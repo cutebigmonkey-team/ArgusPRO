@@ -1,0 +1,602 @@
+{
+  "groups": [
+    {
+      "id": "g-fire",
+      "name": "Пожежі",
+      "color": "rose"
+    },
+    {
+      "id": "g-emergency",
+      "name": "Надзвичайні події",
+      "color": "amber"
+    },
+    {
+      "id": "g-aid",
+      "name": "Допомога населенню",
+      "color": "emerald"
+    },
+    {
+      "id": "g-shelling",
+      "name": "Вибухи та обстріли",
+      "color": "orange"
+    },
+    {
+      "id": "g-training",
+      "name": "Навчання та тренування",
+      "color": "blue"
+    },
+    {
+      "id": "g-ops",
+      "name": "Оперативна діяльність ДСНС",
+      "color": "indigo"
+    },
+    {
+      "id": "g-industrial",
+      "name": "Техногенні події",
+      "color": "slate"
+    },
+    {
+      "id": "g-natural",
+      "name": "Природні явища",
+      "color": "cyan"
+    },
+    {
+      "id": "g-rescue",
+      "name": "Рятувальні операції",
+      "color": "purple"
+    },
+    {
+      "id": "g-info",
+      "name": "Інформаційні запити",
+      "color": "teal"
+    }
+  ],
+  "categories": [
+    {
+      "id": "shelling",
+      "label": "Обстріли"
+    },
+    {
+      "id": "fire",
+      "label": "Пожежі"
+    },
+    {
+      "id": "accident",
+      "label": "Аварії"
+    },
+    {
+      "id": "industrial",
+      "label": "Техногенні"
+    },
+    {
+      "id": "natural",
+      "label": "Природні"
+    },
+    {
+      "id": "ru_platforms",
+      "label": "RU vk-ok-max"
+    },
+    {
+      "id": "info",
+      "label": "Інформаційні"
+    }
+  ],
+  "keywords": [
+    {
+      "id": "kw-0001",
+      "word": "пожежа",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "info",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 14,
+      "matchesDelta": 15,
+      "createdAt": "2026-07-14T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0002",
+      "word": "загоряння",
+      "groupId": "g-shelling",
+      "groupName": "Вибухи та обстріли",
+      "category": "info",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 176,
+      "matchesDelta": 7,
+      "createdAt": "2026-03-29T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0003",
+      "word": "задимлення",
+      "groupId": "g-emergency",
+      "groupName": "Надзвичайні події",
+      "category": "fire",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 116,
+      "matchesDelta": -2,
+      "createdAt": "2026-03-23T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0004",
+      "word": "евакуація",
+      "groupId": "g-info",
+      "groupName": "Інформаційні запити",
+      "category": "shelling",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 312,
+      "matchesDelta": 26,
+      "createdAt": "2025-12-18T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0005",
+      "word": "постраждалі",
+      "groupId": "g-emergency",
+      "groupName": "Надзвичайні події",
+      "category": "info",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 61,
+      "matchesDelta": null,
+      "createdAt": "2026-04-13T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0006",
+      "word": "рятувальники",
+      "groupId": "g-natural",
+      "groupName": "Природні явища",
+      "category": "ru_platforms",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 222,
+      "matchesDelta": -10,
+      "createdAt": "2025-12-31T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0007",
+      "word": "обстріл",
+      "groupId": "g-natural",
+      "groupName": "Природні явища",
+      "category": "fire",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 43,
+      "matchesDelta": null,
+      "createdAt": "2026-01-17T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0008",
+      "word": "вибух",
+      "groupId": "g-aid",
+      "groupName": "Допомога населенню",
+      "category": "ru_platforms",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 238,
+      "matchesDelta": 24,
+      "createdAt": "2025-12-27T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0009",
+      "word": "приліт",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "shelling",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 280,
+      "matchesDelta": null,
+      "createdAt": "2026-06-18T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0010",
+      "word": "уламки",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "info",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 71,
+      "matchesDelta": null,
+      "createdAt": "2026-04-01T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0011",
+      "word": "розмінування",
+      "groupId": "g-fire",
+      "groupName": "Пожежі",
+      "category": "fire",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 149,
+      "matchesDelta": 5,
+      "createdAt": "2026-03-15T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0012",
+      "word": "вибухонебезпечний предмет",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "ru_platforms",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 67,
+      "matchesDelta": 14,
+      "createdAt": "2026-07-06T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0013",
+      "word": "підтоплення",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "natural",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 77,
+      "matchesDelta": 40,
+      "createdAt": "2026-03-09T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0014",
+      "word": "паводок",
+      "groupId": "g-aid",
+      "groupName": "Допомога населенню",
+      "category": "fire",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 76,
+      "matchesDelta": null,
+      "createdAt": "2026-06-07T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0015",
+      "word": "негода",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "natural",
+      "language": "en",
+      "status": "inactive",
+      "matchesTotal": 265,
+      "matchesDelta": null,
+      "createdAt": "2026-03-08T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0016",
+      "word": "шторм",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "shelling",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 97,
+      "matchesDelta": 17,
+      "createdAt": "2026-05-12T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0017",
+      "word": "ожеледиця",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "accident",
+      "language": "ru",
+      "status": "inactive",
+      "matchesTotal": 32,
+      "matchesDelta": null,
+      "createdAt": "2026-03-30T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0018",
+      "word": "штормове попередження",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "industrial",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 273,
+      "matchesDelta": 0,
+      "createdAt": "2025-12-27T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0019",
+      "word": "аварія",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "industrial",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 103,
+      "matchesDelta": null,
+      "createdAt": "2025-12-18T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0020",
+      "word": "ДТП",
+      "groupId": "g-industrial",
+      "groupName": "Техногенні події",
+      "category": "fire",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 37,
+      "matchesDelta": null,
+      "createdAt": "2026-01-31T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0021",
+      "word": "газова аварія",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "ru_platforms",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 79,
+      "matchesDelta": null,
+      "createdAt": "2026-01-19T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0022",
+      "word": "обрив мереж",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "ru_platforms",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 239,
+      "matchesDelta": 10,
+      "createdAt": "2026-05-26T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0023",
+      "word": "відключення світла",
+      "groupId": "g-aid",
+      "groupName": "Допомога населенню",
+      "category": "ru_platforms",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 114,
+      "matchesDelta": 17,
+      "createdAt": "2026-06-10T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0024",
+      "word": "аварійне відключення",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "shelling",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 182,
+      "matchesDelta": null,
+      "createdAt": "2026-05-01T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0025",
+      "word": "гуманітарна допомога",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "shelling",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 225,
+      "matchesDelta": 6,
+      "createdAt": "2026-01-22T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0026",
+      "word": "пункт незламності",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "fire",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 57,
+      "matchesDelta": -10,
+      "createdAt": "2026-01-01T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0027",
+      "word": "волонтери",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "info",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 92,
+      "matchesDelta": 37,
+      "createdAt": "2026-05-13T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0028",
+      "word": "збір допомоги",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "natural",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 274,
+      "matchesDelta": 29,
+      "createdAt": "2026-03-12T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0029",
+      "word": "навчання",
+      "groupId": "g-emergency",
+      "groupName": "Надзвичайні події",
+      "category": "shelling",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 93,
+      "matchesDelta": null,
+      "createdAt": "2026-04-04T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0030",
+      "word": "тренування",
+      "groupId": "g-training",
+      "groupName": "Навчання та тренування",
+      "category": "accident",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 113,
+      "matchesDelta": null,
+      "createdAt": "2026-07-04T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0031",
+      "word": "командно-штабні навчання",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "natural",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 213,
+      "matchesDelta": null,
+      "createdAt": "2026-05-14T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0032",
+      "word": "інструктаж",
+      "groupId": "g-emergency",
+      "groupName": "Надзвичайні події",
+      "category": "fire",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 134,
+      "matchesDelta": 4,
+      "createdAt": "2026-07-09T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0033",
+      "word": "повітряна тривога",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "natural",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 148,
+      "matchesDelta": -4,
+      "createdAt": "2026-03-29T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0034",
+      "word": "відбій тривоги",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "shelling",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 128,
+      "matchesDelta": null,
+      "createdAt": "2026-07-12T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0035",
+      "word": "шахед",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "ru_platforms",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 228,
+      "matchesDelta": 12,
+      "createdAt": "2026-06-24T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0036",
+      "word": "ракетна небезпека",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "accident",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 201,
+      "matchesDelta": null,
+      "createdAt": "2026-03-14T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0037",
+      "word": "техногенна аварія",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "industrial",
+      "language": "en",
+      "status": "inactive",
+      "matchesTotal": 325,
+      "matchesDelta": null,
+      "createdAt": "2026-06-16T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0038",
+      "word": "витік хімікатів",
+      "groupId": "g-fire",
+      "groupName": "Пожежі",
+      "category": "fire",
+      "language": "uk",
+      "status": "inactive",
+      "matchesTotal": 130,
+      "matchesDelta": -10,
+      "createdAt": "2026-04-02T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0039",
+      "word": "промислова аварія",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "fire",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 144,
+      "matchesDelta": null,
+      "createdAt": "2026-02-18T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0040",
+      "word": "землетрус",
+      "groupId": "g-natural",
+      "groupName": "Природні явища",
+      "category": "shelling",
+      "language": "en",
+      "status": "inactive",
+      "matchesTotal": 137,
+      "matchesDelta": 8,
+      "createdAt": "2026-03-29T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0041",
+      "word": "зсув ґрунту",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "fire",
+      "language": "en",
+      "status": "active",
+      "matchesTotal": 17,
+      "matchesDelta": null,
+      "createdAt": "2026-05-03T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0042",
+      "word": "лісова пожежа",
+      "groupId": "g-ops",
+      "groupName": "Оперативна діяльність ДСНС",
+      "category": "natural",
+      "language": "ru",
+      "status": "active",
+      "matchesTotal": 243,
+      "matchesDelta": null,
+      "createdAt": "2026-05-11T21:40:00+03:00"
+    },
+    {
+      "id": "kw-0043",
+      "word": "посуха",
+      "groupId": "g-rescue",
+      "groupName": "Рятувальні операції",
+      "category": "info",
+      "language": "uk",
+      "status": "active",
+      "matchesTotal": 46,
+      "matchesDelta": -6,
+      "createdAt": "2026-05-15T21:40:00+03:00"
+    }
+  ]
+}

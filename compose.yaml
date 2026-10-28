@@ -1,0 +1,421 @@
+# ArgusPRO production stack. Runtime files live in /opt/arguspro/secrets on the VM.
+
+x-native-collector: &native-collector
+  image: arguspro:production
+  build:
+    context: .
+    dockerfile: Dockerfile
+  user: "1000:1000"
+  environment: &native-environment
+    SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+    DB_POOL_SIZE: "1"
+    DB_QUERY_TIMEOUT_SECONDS: "30"
+    ARGUS_COLLECTOR_MODE: "writer"
+    ARGUS_COLLECTOR_BATCH_SIZE: "2"
+    ARGUS_COLLECTOR_MAX_ITEMS: "50"
+    ARGUS_HTTP_CONNECT_TIMEOUT_SECONDS: "5"
+    ARGUS_HTTP_TOTAL_TIMEOUT_SECONDS: "15"
+    ARGUS_HTTP_MAX_BYTES: "5242880"
+  volumes:
+    - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+    - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 45s
+  mem_limit: "256m"
+  cpus: "0.50"
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD-SHELL", "kill -0 1"]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 10s
+  networks: [argus-internal]
+
+x-browser-collector: &browser-collector
+  image: arguspro:production
+  build:
+    context: .
+    dockerfile: Dockerfile
+  entrypoint: ["/app/backend/argus_collector_browser"]
+  user: "1000:1000"
+  environment: &browser-environment
+    SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+    DB_POOL_SIZE: "1"
+    DB_QUERY_TIMEOUT_SECONDS: "30"
+    ARGUS_COLLECTOR_MODE: "writer"
+    ARGUS_COLLECTOR_BATCH_SIZE: "1"
+    ARGUS_COLLECTOR_MAX_ITEMS: "50"
+    ARGUS_BROWSER_NAV_TIMEOUT_SECONDS: "30"
+    ARGUS_BROWSER_ACQUIRE_TIMEOUT_SECONDS: "10"
+    ARGUS_BROWSER_SCROLL_STEPS: "5"
+    ARGUS_BROWSER_SCROLL_PAUSE_MS: "750"
+    ARGUS_CDP_ENDPOINT: "http://argus-chromium:9222"
+  volumes:
+    - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+    - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+    - /opt/arguspro/secrets/collector-cookies:/run/secrets/collector-cookies:ro
+  restart: unless-stopped
+  init: true
+  # Each PostgreSQL wait is bounded to 30 seconds; timeout paths exit instead
+  # of issuing a second DB write. Keep a small margin for CDP cleanup without
+  # waiting three minutes on a wedged DB.
+  stop_grace_period: 45s
+  mem_limit: "384m"
+  cpus: "0.50"
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD-SHELL", "kill -0 1"]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 20s
+  networks: [argus-internal]
+
+services:
+  arguspro:
+    profiles: ["core"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: arguspro:production
+    container_name: arguspro
+    user: "1000:1000"
+
+    environment:
+      ARGUS_BIND_ADDRESS: "0.0.0.0"
+      ARGUS_PORT: "8090"
+      DB_POOL_SIZE: "1"
+      SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+    volumes:
+      - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+      - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+
+    ports:
+      - "127.0.0.1:8091:8090"
+
+    restart: unless-stopped
+    init: true
+
+    # Plain Compose Spec fields — honored by `docker compose up` directly, no
+    # swarm/`deploy:` block needed (deploy.resources.limits is silently
+    # ignored outside `docker stack deploy`).
+    mem_limit: "512m"
+    cpus: "1.5"
+
+    # Same check as the image's own HEALTHCHECK — restated here so
+    # `docker compose ps` reflects it without needing to inspect the image.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/ready"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+    networks:
+      - argus-internal
+
+  cloudflared:
+    profiles: ["core"]
+    image: cloudflare/cloudflared:2026.6.1
+    container_name: arguspro-cloudflared
+    user: "1000:1000"
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/cloudflared.token", "--url", "http://arguspro:8090"]
+    volumes:
+      - /opt/arguspro/secrets/cloudflared.token:/run/secrets/cloudflared.token:ro
+    restart: unless-stopped
+    init: true
+    mem_limit: "128m"
+    cpus: "0.50"
+    depends_on:
+      arguspro:
+        condition: service_healthy
+    networks:
+      - argus-internal
+
+  scheduler:
+    profiles: ["pipeline"]
+    image: arguspro:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/app/backend/argus_scheduler"]
+    user: "1000:1000"
+    environment:
+      SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+      DB_POOL_SIZE: "1"
+      DB_QUERY_TIMEOUT_SECONDS: "30"
+      ARGUS_COLLECTOR_MODE: "writer"
+      ARGUS_SCHEDULER_BATCH_SIZE: "20"
+      ARGUS_SCHEDULER_INTERVAL_SECONDS: "5"
+      # Writer cutover expanded to the configured lightweight collectors on
+      # 2026-07-24. Profiles without enabled sources remain dormant.
+      ARGUS_SCHEDULER_PLATFORMS: "rss,telegram,youtube,facebook,instagram,x,threads,tiktok,vk,reddit,ok,max,gdelt,dsns-http,dsns-browser"
+    volumes:
+      - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+      - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    mem_limit: "192m"
+    cpus: "0.50"
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    networks: [argus-internal]
+
+  normalizer:
+    profiles: ["pipeline"]
+    image: arguspro:production
+    entrypoint: ["/app/backend/argus_normalizer"]
+    user: "1000:1000"
+    environment:
+      SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+      DB_POOL_SIZE: "1"
+      DB_QUERY_TIMEOUT_SECONDS: "30"
+      ARGUS_COLLECTOR_MODE: "writer"
+      ARGUS_NORMALIZER_BATCH_SIZE: "10"
+    volumes:
+      - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+      - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    mem_limit: "256m"
+    cpus: "1.00"
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      scheduler:
+        condition: service_healthy
+    networks: [argus-internal]
+
+  collector-rss:
+    profiles: ["collectors-basic"]
+    image: arguspro:production
+    entrypoint: ["/app/backend/argus_collector_rss"]
+    user: "1000:1000"
+    environment:
+      SUPABASE_CA_CERT_PATH: /run/secrets/supabase-ca.crt
+      DB_POOL_SIZE: "1"
+      DB_QUERY_TIMEOUT_SECONDS: "30"
+      ARGUS_COLLECTOR_MODE: "writer"
+      ARGUS_COLLECTOR_BATCH_SIZE: "2"
+      ARGUS_COLLECTOR_MAX_ITEMS: "50"
+    volumes:
+      - /opt/arguspro/secrets/arguspro.env:/run/secrets/arguspro.env:ro
+      - /opt/arguspro/secrets/supabase-ca.crt:/run/secrets/supabase-ca.crt:ro
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 45s
+    mem_limit: "256m"
+    cpus: "0.50"
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    networks: [argus-internal]
+
+  collector-telegram:
+    <<: *native-collector
+    profiles: ["collectors-telegram"]
+    entrypoint: ["/app/backend/argus_collector_telegram"]
+    environment:
+      <<: *native-environment
+      ARGUS_PLATFORM: "telegram"
+
+  collector-youtube:
+    <<: *native-collector
+    profiles: ["collectors-youtube"]
+    entrypoint: ["/app/backend/argus_collector_youtube"]
+    environment:
+      <<: *native-environment
+      ARGUS_PLATFORM: "youtube"
+
+  collector-facebook:
+    <<: *browser-collector
+    profiles: ["collectors-facebook"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "facebook"
+      FACEBOOK_COOKIES_PATH: /run/secrets/collector-cookies/facebook.json
+
+  collector-instagram:
+    <<: *browser-collector
+    profiles: ["collectors-instagram"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "instagram"
+      INSTAGRAM_COOKIES_PATH: /run/secrets/collector-cookies/instagram.json
+
+  collector-x:
+    <<: *browser-collector
+    profiles: ["collectors-x"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "x"
+      X_COOKIES_PATH: /run/secrets/collector-cookies/x.json
+
+  collector-threads:
+    <<: *browser-collector
+    profiles: ["collectors-threads"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "threads"
+      THREADS_COOKIES_PATH: /run/secrets/collector-cookies/threads.json
+
+  collector-tiktok:
+    <<: *browser-collector
+    profiles: ["collectors-tiktok"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "tiktok"
+      TIKTOK_COOKIES_PATH: /run/secrets/collector-cookies/tiktok.json
+
+  collector-vk:
+    <<: *browser-collector
+    profiles: ["collectors-vk"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "vk"
+      VK_COOKIES_PATH: /run/secrets/collector-cookies/vk.json
+
+  collector-reddit:
+    <<: *native-collector
+    profiles: ["collectors-reddit"]
+    entrypoint: ["/app/backend/argus_collector_reddit"]
+    environment:
+      <<: *native-environment
+      ARGUS_PLATFORM: "reddit"
+
+  collector-ok:
+    <<: *browser-collector
+    profiles: ["collectors-ok"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "ok"
+      OK_COOKIES_PATH: /run/secrets/collector-cookies/ok.json
+
+  collector-max:
+    <<: *browser-collector
+    profiles: ["collectors-max"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "max"
+      MAX_COOKIES_PATH: /run/secrets/collector-cookies/max.json
+
+  collector-gdelt:
+    <<: *native-collector
+    profiles: ["collectors-gdelt"]
+    entrypoint: ["/app/backend/argus_collector_gdelt"]
+    environment:
+      <<: *native-environment
+      ARGUS_PLATFORM: "gdelt"
+
+  collector-dsns-http:
+    <<: *native-collector
+    profiles: ["collectors-dsns-http"]
+    entrypoint: ["/app/backend/argus_collector_dsns_http"]
+    environment:
+      <<: *native-environment
+      ARGUS_PLATFORM: "dsns-http"
+
+  collector-dsns-browser:
+    <<: *browser-collector
+    profiles: ["collectors-dsns-browser"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORM: "dsns-browser"
+
+  # Production-friendly browser worker: one DB pool/connection and one global
+  # Chromium session at a time, with round-robin claims across platforms. Do
+  # not enable the individual browser profiles alongside this profile unless
+  # intentionally increasing browser concurrency.
+  collector-browser-multiplex:
+    <<: *browser-collector
+    profiles: ["collectors-browser-multiplex"]
+    environment:
+      <<: *browser-environment
+      ARGUS_PLATFORMS: "facebook,instagram,x,threads,tiktok,vk,ok,max,dsns-browser"
+      ARGUS_WORKER_ID: "browser-multiplex-writer-vm"
+      FACEBOOK_COOKIES_PATH: /run/secrets/collector-cookies/facebook.json
+      INSTAGRAM_COOKIES_PATH: /run/secrets/collector-cookies/instagram.json
+      X_COOKIES_PATH: /run/secrets/collector-cookies/x.json
+      THREADS_COOKIES_PATH: /run/secrets/collector-cookies/threads.json
+      TIKTOK_COOKIES_PATH: /run/secrets/collector-cookies/tiktok.json
+      VK_COOKIES_PATH: /run/secrets/collector-cookies/vk.json
+      OK_COOKIES_PATH: /run/secrets/collector-cookies/ok.json
+      MAX_COOKIES_PATH: /run/secrets/collector-cookies/max.json
+    depends_on:
+      argus-chromium:
+        condition: service_healthy
+
+  # Chromium exposes CDP only on argus-internal. It deliberately has no host
+  # port and starts with either an individual browser profile or multiplex.
+  argus-chromium:
+    profiles:
+      - "collectors-browser-multiplex"
+      - "collectors-facebook"
+      - "collectors-instagram"
+      - "collectors-x"
+      - "collectors-threads"
+      - "collectors-tiktok"
+      - "collectors-vk"
+      - "collectors-ok"
+      - "collectors-max"
+      - "collectors-dsns-browser"
+    image: chromedp/headless-shell:151.0.7922.47
+    container_name: argus-chromium
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+    command:
+      - "--user-data-dir=/tmp/argus-profile"
+      - "--disk-cache-dir=/tmp/argus-cache"
+      - "--remote-allow-origins=http://argus-chromium"
+      - "--disable-background-networking"
+      - "--disable-component-update"
+      - "--disable-sync"
+      - "--metrics-recording-only"
+      - "--no-first-run"
+      - "--no-default-browser-check"
+      - "--password-store=basic"
+      - "--use-mock-keychain"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m,mode=1777
+    shm_size: "512m"
+    mem_limit: "2048m"
+    cpus: "2.5"
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/usr/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9222 && printf 'GET /json/version HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && timeout 2 grep -q webSocketDebuggerUrl <&3"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 15s
+    networks: [argus-internal]
+
+  health-monitor:
+    profiles: ["monitoring"]
+    image: curlimages/curl:8.12.1
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do curl -fsS http://arguspro:8090/health >/dev/null || true; sleep 30; done"]
+    restart: unless-stopped
+    init: true
+    mem_limit: "32m"
+    cpus: "0.10"
+    networks: [argus-internal]
+
+networks:
+  argus-internal:
+    driver: bridge

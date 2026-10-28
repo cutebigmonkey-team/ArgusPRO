@@ -1,0 +1,40 @@
+#include "DashboardLayout.h"
+
+#include "Sidebar.h"
+#include "Topbar.h"
+#include "core/Dom.h"
+
+using emscripten::val;
+
+namespace argus::layout {
+
+void DashboardLayout::mount(val root, const std::string &path,
+                             std::function<void(val)> pageMount)
+{
+    val shell = dom::createEl("div", "dashboard-shell");
+    dom::appendChild(root, shell);
+
+    Sidebar::mount(shell, path);
+
+    val wrapper = dom::createEl("div", "dashboard-shell__wrapper");
+    dom::appendChild(shell, wrapper);
+
+    Topbar::setOnChange([] {});
+    Topbar::mount(wrapper, path);
+
+    val main = dom::createEl("main", "dashboard-shell__main");
+    dom::appendChild(wrapper, main);
+
+    if (pageMount)
+    {
+        pageMount(main);
+    }
+    else
+    {
+        val notFound = dom::createEl("div", "empty-state");
+        dom::setText(notFound, "Сторінку не знайдено.");
+        dom::appendChild(main, notFound);
+    }
+}
+
+}  // namespace argus::layout

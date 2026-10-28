@@ -1,0 +1,426 @@
+{
+  "channels": [
+    {
+      "id": "1plus1",
+      "name": "1+1",
+      "short": "1+1",
+      "logoColor": "#ef4444",
+      "liveAvailable": true
+    },
+    {
+      "id": "channel5",
+      "name": "5 канал",
+      "short": "5К",
+      "logoColor": "#e11d48",
+      "liveAvailable": true
+    },
+    {
+      "id": "rada",
+      "name": "Рада",
+      "short": "РА",
+      "logoColor": "#eab308",
+      "liveAvailable": false
+    },
+    {
+      "id": "suspilne",
+      "name": "Суспільне (Перший)",
+      "short": "UA",
+      "logoColor": "#1d4ed8",
+      "liveAvailable": true
+    },
+    {
+      "id": "tvrain",
+      "name": "Дощ (TV Rain)",
+      "short": "TVR",
+      "logoColor": "#334155",
+      "liveAvailable": false
+    },
+    {
+      "id": "feygin",
+      "name": "Фейгін Live",
+      "short": "FL",
+      "logoColor": "#4338ca",
+      "liveAvailable": false
+    },
+    {
+      "id": "n24",
+      "name": "Н24",
+      "short": "Н24",
+      "logoColor": "#0f766e",
+      "liveAvailable": true
+    }
+  ],
+  "videos": [
+    {
+      "id": "tv-video-0046",
+      "channelId": "feygin",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-22T15:16:26+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv46/320/180"
+    },
+    {
+      "id": "tv-video-0006",
+      "channelId": "1plus1",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-22T11:42:18+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv6/320/180"
+    },
+    {
+      "id": "tv-video-0034",
+      "channelId": "tvrain",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-22T11:17:46+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv34/320/180"
+    },
+    {
+      "id": "tv-video-0042",
+      "channelId": "feygin",
+      "title": "Економічний огляд тижня",
+      "publishedAt": "2026-07-22T06:10:00+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv42/320/180"
+    },
+    {
+      "id": "tv-video-0039",
+      "channelId": "feygin",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-22T04:13:56+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv39/320/180"
+    },
+    {
+      "id": "tv-video-0052",
+      "channelId": "n24",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-22T01:24:27+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv52/320/180"
+    },
+    {
+      "id": "tv-video-0027",
+      "channelId": "suspilne",
+      "title": "Економічний огляд тижня",
+      "publishedAt": "2026-07-22T01:06:11+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv27/320/180"
+    },
+    {
+      "id": "tv-video-0008",
+      "channelId": "1plus1",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-21T22:59:10+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv8/320/180"
+    },
+    {
+      "id": "tv-video-0020",
+      "channelId": "rada",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-21T21:22:50+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv20/320/180"
+    },
+    {
+      "id": "tv-video-0018",
+      "channelId": "rada",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-21T20:02:10+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv18/320/180"
+    },
+    {
+      "id": "tv-video-0016",
+      "channelId": "rada",
+      "title": "Економічний огляд тижня",
+      "publishedAt": "2026-07-21T16:30:51+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv16/320/180"
+    },
+    {
+      "id": "tv-video-0031",
+      "channelId": "suspilne",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-21T16:26:56+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv31/320/180"
+    },
+    {
+      "id": "tv-video-0022",
+      "channelId": "rada",
+      "title": "Культурні новини та анонси",
+      "publishedAt": "2026-07-20T19:26:33+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv22/320/180"
+    },
+    {
+      "id": "tv-video-0044",
+      "channelId": "feygin",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-20T00:38:54+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv44/320/180"
+    },
+    {
+      "id": "tv-video-0037",
+      "channelId": "tvrain",
+      "title": "Розмова з експертом про відбудову інфраструктури",
+      "publishedAt": "2026-07-19T11:22:38+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv37/320/180"
+    },
+    {
+      "id": "tv-video-0047",
+      "channelId": "feygin",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-19T07:42:38+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv47/320/180"
+    },
+    {
+      "id": "tv-video-0025",
+      "channelId": "suspilne",
+      "title": "Погода та ситуація на дорогах",
+      "publishedAt": "2026-07-19T06:14:54+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv25/320/180"
+    },
+    {
+      "id": "tv-video-0004",
+      "channelId": "1plus1",
+      "title": "Підсумки дня: головні новини України",
+      "publishedAt": "2026-07-19T05:16:01+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv4/320/180"
+    },
+    {
+      "id": "tv-video-0051",
+      "channelId": "n24",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-18T23:13:46+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv51/320/180"
+    },
+    {
+      "id": "tv-video-0053",
+      "channelId": "n24",
+      "title": "Економічний огляд тижня",
+      "publishedAt": "2026-07-18T20:40:25+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv53/320/180"
+    },
+    {
+      "id": "tv-video-0007",
+      "channelId": "1plus1",
+      "title": "Погода та ситуація на дорогах",
+      "publishedAt": "2026-07-18T16:43:24+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv7/320/180"
+    },
+    {
+      "id": "tv-video-0015",
+      "channelId": "rada",
+      "title": "Культурні новини та анонси",
+      "publishedAt": "2026-07-18T16:29:32+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv15/320/180"
+    },
+    {
+      "id": "tv-video-0048",
+      "channelId": "n24",
+      "title": "Погода та ситуація на дорогах",
+      "publishedAt": "2026-07-17T22:40:26+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv48/320/180"
+    },
+    {
+      "id": "tv-video-0028",
+      "channelId": "suspilne",
+      "title": "Розмова з експертом про відбудову інфраструктури",
+      "publishedAt": "2026-07-17T15:08:40+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv28/320/180"
+    },
+    {
+      "id": "tv-video-0014",
+      "channelId": "channel5",
+      "title": "Інтерв'ю з представником ДСНС",
+      "publishedAt": "2026-07-17T07:37:25+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv14/320/180"
+    },
+    {
+      "id": "tv-video-0017",
+      "channelId": "rada",
+      "title": "Інтерв'ю з представником ДСНС",
+      "publishedAt": "2026-07-17T06:45:54+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv17/320/180"
+    },
+    {
+      "id": "tv-video-0021",
+      "channelId": "rada",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-17T05:46:57+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv21/320/180"
+    },
+    {
+      "id": "tv-video-0012",
+      "channelId": "channel5",
+      "title": "Підсумки дня: головні новини України",
+      "publishedAt": "2026-07-17T00:43:20+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv12/320/180"
+    },
+    {
+      "id": "tv-video-0024",
+      "channelId": "suspilne",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-17T00:43:02+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv24/320/180"
+    },
+    {
+      "id": "tv-video-0038",
+      "channelId": "tvrain",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-16T22:36:44+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv38/320/180"
+    },
+    {
+      "id": "tv-video-0030",
+      "channelId": "suspilne",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-16T19:07:31+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv30/320/180"
+    },
+    {
+      "id": "tv-video-0019",
+      "channelId": "rada",
+      "title": "Розмова з експертом про відбудову інфраструктури",
+      "publishedAt": "2026-07-16T11:57:58+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv19/320/180"
+    },
+    {
+      "id": "tv-video-0043",
+      "channelId": "feygin",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-16T10:00:10+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv43/320/180"
+    },
+    {
+      "id": "tv-video-0002",
+      "channelId": "1plus1",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-16T09:05:35+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv2/320/180"
+    },
+    {
+      "id": "tv-video-0041",
+      "channelId": "feygin",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-15T22:04:25+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv41/320/180"
+    },
+    {
+      "id": "tv-video-0029",
+      "channelId": "suspilne",
+      "title": "Економічний огляд тижня",
+      "publishedAt": "2026-07-15T14:19:45+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv29/320/180"
+    },
+    {
+      "id": "tv-video-0050",
+      "channelId": "n24",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-15T12:11:52+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv50/320/180"
+    },
+    {
+      "id": "tv-video-0032",
+      "channelId": "tvrain",
+      "title": "Інтерв'ю з представником ДСНС",
+      "publishedAt": "2026-07-15T07:42:35+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv32/320/180"
+    },
+    {
+      "id": "tv-video-0035",
+      "channelId": "tvrain",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-15T05:56:03+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv35/320/180"
+    },
+    {
+      "id": "tv-video-0049",
+      "channelId": "n24",
+      "title": "Інтерв'ю з представником ДСНС",
+      "publishedAt": "2026-07-15T05:03:32+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv49/320/180"
+    },
+    {
+      "id": "tv-video-0023",
+      "channelId": "suspilne",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-15T02:54:32+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv23/320/180"
+    },
+    {
+      "id": "tv-video-0036",
+      "channelId": "tvrain",
+      "title": "Розмова з експертом про відбудову інфраструктури",
+      "publishedAt": "2026-07-15T00:04:23+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv36/320/180"
+    },
+    {
+      "id": "tv-video-0026",
+      "channelId": "suspilne",
+      "title": "Погода та ситуація на дорогах",
+      "publishedAt": "2026-07-14T22:48:35+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv26/320/180"
+    },
+    {
+      "id": "tv-video-0003",
+      "channelId": "1plus1",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-14T16:22:55+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv3/320/180"
+    },
+    {
+      "id": "tv-video-0009",
+      "channelId": "channel5",
+      "title": "Спецрепортаж з прифронтової зони",
+      "publishedAt": "2026-07-14T15:02:56+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv9/320/180"
+    },
+    {
+      "id": "tv-video-0045",
+      "channelId": "feygin",
+      "title": "Розмова з експертом про відбудову інфраструктури",
+      "publishedAt": "2026-07-14T00:39:50+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv45/320/180"
+    },
+    {
+      "id": "tv-video-0005",
+      "channelId": "1plus1",
+      "title": "Погода та ситуація на дорогах",
+      "publishedAt": "2026-07-13T19:14:50+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv5/320/180"
+    },
+    {
+      "id": "tv-video-0033",
+      "channelId": "tvrain",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-13T13:36:54+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv33/320/180"
+    },
+    {
+      "id": "tv-video-0040",
+      "channelId": "feygin",
+      "title": "Аналітика: що відбувається в регіонах",
+      "publishedAt": "2026-07-13T10:53:16+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv40/320/180"
+    },
+    {
+      "id": "tv-video-0010",
+      "channelId": "channel5",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-13T10:13:34+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv10/320/180"
+    },
+    {
+      "id": "tv-video-0011",
+      "channelId": "channel5",
+      "title": "Ранковий брифінг: коротко про головне",
+      "publishedAt": "2026-07-13T10:09:51+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv11/320/180"
+    },
+    {
+      "id": "tv-video-0001",
+      "channelId": "1plus1",
+      "title": "Прямі включення з місць подій",
+      "publishedAt": "2026-07-13T10:07:36+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv1/320/180"
+    },
+    {
+      "id": "tv-video-0013",
+      "channelId": "channel5",
+      "title": "Підсумки дня: головні новини України",
+      "publishedAt": "2026-07-13T03:20:30+03:00",
+      "thumbnailUrl": "https://picsum.photos/seed/tv13/320/180"
+    }
+  ]
+}

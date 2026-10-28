@@ -1,0 +1,224 @@
+{
+  "kpi": {
+    "totalPosts": 1206,
+    "uniqueSources": 20,
+    "views": 727218,
+    "interactions": 226904,
+    "periodLabel": "Останні 14 днів"
+  },
+  "postsByDay": [
+    {
+      "date": "2026-07-09",
+      "posts": 65,
+      "positive": 19,
+      "neutral": 50,
+      "negative": 8
+    },
+    {
+      "date": "2026-07-10",
+      "posts": 99,
+      "positive": 21,
+      "neutral": 53,
+      "negative": 25
+    },
+    {
+      "date": "2026-07-11",
+      "posts": 118,
+      "positive": 13,
+      "neutral": 50,
+      "negative": 5
+    },
+    {
+      "date": "2026-07-12",
+      "posts": 135,
+      "positive": 7,
+      "neutral": 29,
+      "negative": 16
+    },
+    {
+      "date": "2026-07-13",
+      "posts": 24,
+      "positive": 28,
+      "neutral": 56,
+      "negative": 6
+    },
+    {
+      "date": "2026-07-14",
+      "posts": 31,
+      "positive": 23,
+      "neutral": 30,
+      "negative": 25
+    },
+    {
+      "date": "2026-07-15",
+      "posts": 73,
+      "positive": 16,
+      "neutral": 22,
+      "negative": 6
+    },
+    {
+      "date": "2026-07-16",
+      "posts": 120,
+      "positive": 39,
+      "neutral": 33,
+      "negative": 18
+    },
+    {
+      "date": "2026-07-17",
+      "posts": 84,
+      "positive": 22,
+      "neutral": 20,
+      "negative": 10
+    },
+    {
+      "date": "2026-07-18",
+      "posts": 136,
+      "positive": 35,
+      "neutral": 28,
+      "negative": 25
+    },
+    {
+      "date": "2026-07-19",
+      "posts": 131,
+      "positive": 26,
+      "neutral": 17,
+      "negative": 16
+    },
+    {
+      "date": "2026-07-20",
+      "posts": 29,
+      "positive": 14,
+      "neutral": 58,
+      "negative": 9
+    },
+    {
+      "date": "2026-07-21",
+      "posts": 130,
+      "positive": 30,
+      "neutral": 45,
+      "negative": 13
+    },
+    {
+      "date": "2026-07-22",
+      "posts": 31,
+      "positive": 30,
+      "neutral": 10,
+      "negative": 10
+    }
+  ],
+  "platformBreakdown": [
+    {
+      "platform": "telegram",
+      "label": "Telegram",
+      "count": 284
+    },
+    {
+      "platform": "youtube",
+      "label": "YouTube",
+      "count": 73
+    },
+    {
+      "platform": "x",
+      "label": "X (Twitter)",
+      "count": 242
+    },
+    {
+      "platform": "facebook",
+      "label": "Facebook",
+      "count": 198
+    },
+    {
+      "platform": "instagram",
+      "label": "Instagram",
+      "count": 354
+    },
+    {
+      "platform": "rss",
+      "label": "RSS",
+      "count": 393
+    },
+    {
+      "platform": "tiktok",
+      "label": "TikTok",
+      "count": 354
+    },
+    {
+      "platform": "threads",
+      "label": "Threads",
+      "count": 144
+    },
+    {
+      "platform": "vk",
+      "label": "VK",
+      "count": 309
+    },
+    {
+      "platform": "ok",
+      "label": "OK",
+      "count": 205
+    },
+    {
+      "platform": "max",
+      "label": "MAX",
+      "count": 336
+    },
+    {
+      "platform": "reddit",
+      "label": "Reddit",
+      "count": 200
+    }
+  ],
+  "sentimentTotals": {
+    "positive": 323,
+    "neutral": 501,
+    "negative": 192
+  },
+  "topTopics": [
+    {
+      "topic": "Відключення електроенергії",
+      "count": 214
+    },
+    {
+      "topic": "Гуманітарна допомога",
+      "count": 178
+    },
+    {
+      "topic": "Відбудова інфраструктури",
+      "count": 152
+    },
+    {
+      "topic": "Повітряна тривога",
+      "count": 341
+    },
+    {
+      "topic": "Волонтерство",
+      "count": 96
+    }
+  ],
+  "topRegions": [
+    {
+      "region": "м. Київ",
+      "count": 512
+    },
+    {
+      "region": "Харківська область",
+      "count": 388
+    },
+    {
+      "region": "Львівська область",
+      "count": 301
+    },
+    {
+      "region": "Одеська область",
+      "count": 274
+    },
+    {
+      "region": "Дніпропетровська область",
+      "count": 260
+    },
+    {
+      "region": "Запорізька область",
+      "count": 199
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "general": {
+    "language": "Українська",
+    "timezone": "(UTC+03:00) Київ",
+    "postsPerPage": "25",
+    "dateFormat": "DD.MM.YYYY",
+    "showImagePreview": true,
+    "showCommentCount": true,
+    "autoRefresh": true,
+    "confirmBeforeDelete": true,
+    "retentionPosts": "365 днів",
+    "retentionComments": "180 днів",
+    "retentionMedia": "90 днів",
+    "retentionLogs": "30 днів",
+    "autoBackupEnabled": false
+  },
+  "parsing": {
+    "checkInterval": "15 хвилин",
+    "requestTimeout": "30 секунд",
+    "maxConcurrent": "50",
+    "retryAttempts": "3 спроби",
+    "parseFullText": true,
+    "parseCommentsByDefault": true,
+    "keepDeletedPosts": false,
+    "useProxy": false
+  },
+  "collectors": [
+    { "origin": "all", "platform": "telegram", "ok": 412, "failed": 0, "partial": 3, "lastRunAt": "2026-07-23T06:10:00+03:00" },
+    { "origin": "all", "platform": "rss", "ok": 288, "failed": 0, "partial": 0, "lastRunAt": "2026-07-23T06:05:00+03:00" },
+    { "origin": "all", "platform": "youtube", "ok": 96, "failed": 2, "partial": 1, "lastRunAt": "2026-07-23T05:50:00+03:00" },
+    { "origin": "all", "platform": "x", "ok": 154, "failed": 6, "partial": 4, "lastRunAt": "2026-07-23T05:40:00+03:00" },
+    { "origin": "dsns", "platform": "facebook", "ok": 71, "failed": 0, "partial": 0, "lastRunAt": "2026-07-23T06:00:00+03:00" },
+    { "origin": "dsns", "platform": "telegram", "ok": 133, "failed": 1, "partial": 0, "lastRunAt": "2026-07-23T06:12:00+03:00" }
+  ],
+  "secrets": {
+    "collectors": {
+      "reddit": { "configured": true, "detail": "OAuth токен активний" },
+      "vk": { "configured": false, "detail": null }
+    },
+    "notifications": {
+      "telegram": { "configured": true, "detail": "Бот @argus_alerts_bot" },
+      "email": { "configured": true, "detail": "Resend API" }
+    },
+    "ai": { "provider": "ollama", "model": "llama3.1:8b", "gatewayUrl": "http://127.0.0.1:11434", "enabled": false }
+  },
+  "notificationChannels": [
+    { "name": "Telegram Bot", "icon": "send", "configured": true, "detail": "Бот @argus_alerts_bot" },
+    { "name": "Email (Resend API)", "icon": "mail", "configured": true, "detail": "Налаштовано" },
+    { "name": "Webhook", "icon": "at-sign", "configured": true, "detail": "Без секретів — URL за правилом" },
+    { "name": "In-app", "icon": "bell", "configured": true, "detail": "Завжди доступний" }
+  ],
+  "users": [
+    { "id": "u-1", "email": "admin@argus.local", "displayName": "Адміністратор ARGUS", "isActive": true, "createdAt": "2026-05-02T09:12:00+03:00" },
+    { "id": "u-2", "email": "analyst@argus.local", "displayName": "Аналітик Зміни", "isActive": true, "createdAt": "2026-05-14T11:30:00+03:00" },
+    { "id": "u-3", "email": "viewer@argus.local", "displayName": null, "isActive": false, "createdAt": "2026-06-01T08:05:00+03:00" }
+  ],
+  "infra": {
+    "postgres": { "available": true, "detail": "127.0.0.1:5432" },
+    "d1": { "available": false, "detail": null },
+    "redis": { "available": true, "detail": "127.0.0.1:6379" },
+    "kafka": { "available": false, "detail": null },
+    "opensearch": { "available": false, "detail": null }
+  },
+  "scheduling": {
+    "available": true,
+    "platforms": [
+      { "origin": "all", "platform": "telegram", "sourceCount": 18, "activeCount": 15, "delayedCount": 2, "cooldownCount": 1, "failingCount": 0, "avgPollIntervalSeconds": 300, "avgLatencySeconds": 42, "lastPostAt": "2026-07-23T06:40:00+03:00", "lastCheckedAt": "2026-07-23T06:44:00+03:00" },
+      { "origin": "all", "platform": "rss", "sourceCount": 12, "activeCount": 12, "delayedCount": 0, "cooldownCount": 0, "failingCount": 0, "avgPollIntervalSeconds": 900, "avgLatencySeconds": 18, "lastPostAt": "2026-07-23T06:30:00+03:00", "lastCheckedAt": "2026-07-23T06:45:00+03:00" },
+      { "origin": "dsns", "platform": "facebook", "sourceCount": 5, "activeCount": 4, "delayedCount": 1, "cooldownCount": 0, "failingCount": 0, "avgPollIntervalSeconds": 600, "avgLatencySeconds": 55, "lastPostAt": "2026-07-23T06:10:00+03:00", "lastCheckedAt": "2026-07-23T06:41:00+03:00" }
+    ],
+    "laggingSources": [
+      { "sourceId": "src-011", "name": "Дніпро Новини", "origin": "all", "platform": "x", "overdueSeconds": 5400, "lastPostAt": "2026-07-22T21:00:00+03:00", "consecutiveFailures": 3 },
+      { "sourceId": "src-019", "name": "MediaMonitor RU-OK", "origin": "all", "platform": "ok", "overdueSeconds": 3200, "lastPostAt": "2026-07-22T23:12:00+03:00", "consecutiveFailures": 1 }
+    ]
+  },
+  "auditLog": [
+    { "id": "log-1", "actor": "admin@argus.local", "action": "settings.update", "entityType": "settings", "entityId": "general", "createdAt": "2026-07-22T18:02:00+03:00" },
+    { "id": "log-2", "actor": "analyst@argus.local", "action": "keyword.create", "entityType": "keyword", "entityId": "kw-00042", "createdAt": "2026-07-22T15:40:00+03:00" },
+    { "id": "log-3", "actor": "system", "action": "cache.clear", "entityType": "cache", "entityId": null, "createdAt": "2026-07-21T09:00:00+03:00" },
+    { "id": "log-4", "actor": "admin@argus.local", "action": "source.delete", "entityType": "source", "entityId": "src-00071", "createdAt": "2026-07-20T14:22:00+03:00" }
+  ],
+  "systemLogs": [
+    { "id": "sl-1", "action": "post.collect", "entityType": "post", "entityId": "post-00061", "createdAt": "2026-07-23T06:44:12+03:00" },
+    { "id": "sl-2", "action": "source.update", "entityType": "source", "entityId": "src-00014", "createdAt": "2026-07-23T06:40:03+03:00" },
+    { "id": "sl-3", "action": "keyword.reset", "entityType": "keyword", "entityId": null, "createdAt": "2026-07-23T06:12:55+03:00" },
+    { "id": "sl-4", "action": "post.delete", "entityType": "post", "entityId": "post-00009", "createdAt": "2026-07-23T05:58:41+03:00" },
+    { "id": "sl-5", "action": "settings.update", "entityType": "settings", "entityId": "parsing", "createdAt": "2026-07-23T05:30:10+03:00" }
+  ],
+  "systemInfo": {
+    "environment": "development",
+    "platform": "Localhost (Drogon)"
+  },
+  "cache": {
+    "lastClearedAt": "2026-07-21T09:00:00+03:00"
+  }
+}
