@@ -23,7 +23,8 @@ login sessions and complex JavaScript sites are not part of this baseline.
 Only wget capture files are exported, not ArchiveBox's database, configuration,
 personas or browser profiles. The temporary collection is discarded with the runner.
 
-Sherlock uses its bundled site definitions (`--local`). A `Claimed` result with
+Sherlock uses its bundled site definitions (`--local`) and `--print-all` to retain
+negative and uncertain responses in the CSV. A `Claimed` result with
 HTTP 200 becomes an **unreviewed candidate**. It is not proof of identity and
 does not activate an Argus source. Unknown/WAF results stay in the CSV/report;
 they must not be interpreted as an absent account. Third-party site behaviour

@@ -126,7 +126,7 @@ def archive(binary, output, report, env):
 
 def sherlock(binary, output, report, env):
     sites = ['GitHub', 'GitLab', 'Reddit']
-    command = [str(binary), 'octocat', '--local', '--timeout', '15', '--no-color', '--csv',
+    command = [str(binary), 'octocat', '--local', '--timeout', '15', '--no-color', '--csv', '--print-all',
                '--folderoutput', str(output)]
     for site in sites:
         command += ['--site', site]
@@ -134,7 +134,7 @@ def sherlock(binary, output, report, env):
     with (output / 'octocat.csv').open(encoding='utf-8', newline='') as f:
         rows = list(csv.DictReader(f))
     if len(rows) != len(sites) or {row['name'] for row in rows} != set(sites):
-        raise ValueError('Sherlock did not report all three requested sites')
+        raise ValueError('Sherlock did not report all three requested sites: ' + str([row['name'] for row in rows]))
     candidates = [{'username': row['username'], 'site': row['name'], 'url': row['url_user'],
                    'detection': row['exists'], 'http_status': row['http_status'],
                    'review_status': 'unreviewed', 'identity_confirmed': False, 'active_source': False}
