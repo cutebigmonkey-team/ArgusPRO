@@ -50,6 +50,7 @@ set(ARGUS_LINK_FLAGS
     "-sNO_EXIT_RUNTIME=1"
     "-sMALLOC=emmalloc"
     "-sFILESYSTEM=0"
+    "-sDYNAMIC_EXECUTION=0"
     "-flto"
 )
 list(JOIN ARGUS_LINK_FLAGS " " ARGUS_LINK_FLAGS_STR)
