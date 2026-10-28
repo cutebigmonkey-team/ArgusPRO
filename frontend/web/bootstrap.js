@@ -17,8 +17,20 @@
     const submit = root.querySelector('[type=submit]');
     const error = root.querySelector('[role=alert]');
     error.textContent = message;
-    input.disabled = submit.disabled = !local;
-    root.querySelector('.login-toggle').disabled = !local;
+    if (!local) {
+      // Public Pages cannot authenticate against the loopback-only API.
+      // Navigate first; the access key is entered exclusively on the local origin.
+      root.querySelector('label[for="access-key"]').remove();
+      root.querySelector('.login-input-wrap').remove();
+      submit.disabled = false;
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        location.assign('http://127.0.0.1:8765/#/login');
+      });
+      return;
+    }
+    input.disabled = submit.disabled = false;
+    root.querySelector('.login-toggle').disabled = false;
     root.querySelector('.login-toggle').addEventListener('click', event => {
       const visible = input.type === 'password';
       input.type = visible ? 'text' : 'password';
