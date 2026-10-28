@@ -103,6 +103,8 @@
     let disposed = false, timer, debounce, controller, offset = 0, query = '', sample = 'all', generation = 0;
     let cards = new Map(), signature = '';
     const container = el('section', 'archive-view');
+    const shell = root.closest('.dashboard-shell');
+    shell?.classList.add('archive-shell');
     root.replaceChildren(container);
     const heading = el('header', 'archive-heading');
     const title = el('div');
@@ -114,6 +116,7 @@
     status.setAttribute('role', 'status');
     cleanup = () => {
       disposed = true; generation++;
+      shell?.classList.remove('archive-shell');
       clearInterval(timer); clearTimeout(debounce); controller?.abort();
       for (const video of container.querySelectorAll('video')) {
         video.pause(); video.removeAttribute('src'); video.load();
@@ -162,6 +165,7 @@
       search.value = query; searchLabel.append(search);
       const modeLabel = el('label', '', 'Показувати');
       const mode = el('select');
+      mode.setAttribute('aria-label', 'Показувати');
       for (const [value, name] of [['all', 'Усі матеріали'], ['production', 'Робочі матеріали'], ['demo', 'Тестові матеріали']]) {
         const option = el('option', '', name); option.value = value; mode.append(option);
       }

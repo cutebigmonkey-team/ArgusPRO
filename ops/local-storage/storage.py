@@ -416,7 +416,7 @@ def main():
     imp.add_argument('archive')
     imp.add_argument('--allow-sample', action='store_true')
     receive = commands.add_parser('receive')
-    receive.add_argument('--repo', default='cutebigmonkey/ArgusPRO')
+    receive.add_argument('--repo', default='cutebigmonkey-team/ArgusPRO')
     receive.add_argument('--workflow', default='storage-package.yml')
     receive.add_argument('--artifact', default='argus-package')
     receive.add_argument('--allow-sample', action='store_true')
