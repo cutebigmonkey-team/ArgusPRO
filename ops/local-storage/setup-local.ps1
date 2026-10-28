@@ -27,7 +27,9 @@ Expand-Archive -LiteralPath $pythonZip -DestinationPath (Join-Path $Root 'tools\
 Expand-Archive -LiteralPath $postgresZip -DestinationPath (Join-Path $Root 'tools') -Force
 Add-Content -LiteralPath (Join-Path $Root 'tools\python\python313._pth') -Value '../../app'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'storage.py'),(Join-Path $PSScriptRoot 'schema.sql') -Destination (Join-Path $Root 'app')
-Copy-Item -Path (Join-Path $PSScriptRoot '*.cmd') -Destination $Root
+foreach ($launcher in @('Receive-From-GitHub.cmd', 'Import-Package.cmd', 'Stop-PostgreSQL.cmd')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $launcher) -Destination $Root
+}
 $python = Join-Path $Root 'tools\python\python.exe'
 $bin = Join-Path $Root 'tools\pgsql\bin'
 $adminPassword = & $python -c 'import secrets; print(secrets.token_hex(32))'
