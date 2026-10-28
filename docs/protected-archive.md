@@ -2,7 +2,7 @@
 
 Перший етап працює лише на цьому ПК. Репозиторій тепер належить
 `cutebigmonkey-team/ArgusPRO`. Публікація оболонки на Pages і зовнішній доступ до
-API — окремі кроки. Наявний публічний сайт не змінюється цією гілкою.
+API — окремі кроки. Розподіл компонентів і публікація описані у [branches.md](branches.md).
 
 ## Запуск на ПК
 
@@ -52,10 +52,10 @@ HTTPS на GitHub Pages захищає оболонку, але не замін�
 
 ## Збірка та встановлення
 
-Workflow **Verify protected archive interface (no deployment)** перевіряє HTTP
-межі доступу й збирає Emscripten з `ARGUS_ARCHIVE_SHELL=ON`. Артефакт
+Backend workflow `storage-package.yml` перевіряє HTTP межі доступу.
+Frontend workflow `pages.yml` збирає Emscripten з `ARGUS_ARCHIVE_SHELL=ON`. Артефакт
 `argus-archive-shell` містить тільки `shell.zip` із сімома файлами оболонки.
-Жодних Pages deploy-кроків у workflow немає. Emscripten збирається без
+Pages публікується лише вручну з `deploy=true` у frontend-гілці. Emscripten збирається без
 динамічного eval, щоб працювати зі строгою політикою виконання скриптів.
 
 Після отримання та перевірки артефакту розмісти сім файлів у `D:\argusDB\web`,

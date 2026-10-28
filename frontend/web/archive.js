@@ -123,6 +123,7 @@
       }
     };
     function login(message = '') {
+      if (window.ArgusLogin) { window.ArgusLogin.show(message); return; }
       clearInterval(timer); controller?.abort(); generation++;
       cards.clear(); signature = '';
       heading.querySelector('.archive-logout')?.remove();
