@@ -1,0 +1,30 @@
+name: Build single-PC Argus installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [backend_argusPRO]
+    paths: ['ops/local-storage/**', 'ops/package_desktop.py', 'docs/single-pc.md', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: frontend_argusPRO
+          path: frontend-source
+      - name: Compile local frontend
+        run: |
+          docker run --rm -v "$PWD/frontend-source:/src" -w /src emscripten/emsdk:4.0.12 \
+            sh -c 'emcmake cmake -S frontend -B frontend/build-pages -DCMAKE_BUILD_TYPE=Release -DARGUS_ARCHIVE_SHELL=ON && cmake --build frontend/build-pages --parallel 2'
+          python frontend-source/ops/package_archive.py
+      - name: Package local-only distribution
+        run: python ops/package_desktop.py --shell frontend-source/build-archive-shell/shell.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-single-pc
+          path: build-desktop/Argus-Single-PC.zip*
+          retention-days: 14

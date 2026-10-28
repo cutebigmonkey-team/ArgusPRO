@@ -1,5 +1,4 @@
 """HTTP security boundaries: no real collection and no production database writes."""
-import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -9,12 +8,16 @@ import time
 import unittest
 
 from archive_api import Server, PREFIX, byte_range
+from auth_store import AuthStore
+
+TEST_KEY = 'test-only-key-123456'
 
 
 class FakeArchive:
     def __init__(self, root):
         self.root = root
-        self.config = {'access_key_sha256': hashlib.sha256(b'test-only-key').hexdigest(), 'label': 'Test archive'}
+        self.config = {'label': 'Test archive'}
+        AuthStore(root / 'private/users.sqlite3').create('tester', TEST_KEY)
         self.movie = root / 'movie'
         self.movie.write_bytes(b'\x00\x00\x00\x18ftypmp42' + b'0' * 80)
         self.html = root / 'untrusted'
@@ -60,7 +63,7 @@ class SecurityTests(unittest.TestCase):
         return result
 
     def login(self):
-        code, headers, _ = self.call(PREFIX + '/login', 'POST', {'key': 'test-only-key'})
+        code, headers, _ = self.call(PREFIX + '/login', 'POST', {'username': 'tester', 'key': TEST_KEY})
         self.assertEqual(code, 200)
         self.assertIn('HttpOnly', headers['Set-Cookie'])
         self.assertIn('SameSite=Strict', headers['Set-Cookie'])
@@ -80,7 +83,7 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.call(PREFIX + '/materials')[0], 401)
         self.login()
         for key in self.server.sessions:
-            self.server.sessions[key] = time.time() - 1
+            self.server.sessions[key]['expires'] = time.time() - 1
         self.assertEqual(self.call(PREFIX + '/materials')[0], 401)
 
     def test_origin_host_and_csrf_protection(self):
@@ -126,6 +129,26 @@ class SecurityTests(unittest.TestCase):
         for header in ('bytes=-0', 'bytes=7-3', 'bytes=0-1,3-4', 'bytes=-'):
             with self.assertRaises(ValueError):
                 byte_range(header, 100)
+
+    def test_individual_users_and_immediate_revocation(self):
+        self.login()
+        self.assertEqual(json.loads(self.call(PREFIX + '/session')[2])['username'], 'tester')
+        self.server.auth.create('second', 'another-person-key-123')
+        self.assertEqual(self.call(PREFIX + '/login', 'POST', {'username': 'second', 'key': TEST_KEY})[0], 401)
+        self.server.auth.reset_key('tester', 'replacement-person-key')
+        self.assertEqual(self.call(PREFIX + '/materials')[0], 401)
+        self.assertEqual(self.call(PREFIX + '/login', 'POST', {'username': 'tester', 'key': TEST_KEY})[0], 401)
+        code, headers, _ = self.call(PREFIX + '/login', 'POST', {'username': 'tester', 'key': 'replacement-person-key'})
+        self.assertEqual(code, 200)
+        self.cookie = headers['Set-Cookie'].split(';')[0]
+        self.server.auth.set_enabled('tester', False)
+        self.assertEqual(self.call(PREFIX + '/media/' + 'a' * 64)[0], 401)
+        self.server.auth.set_enabled('tester', True)
+        self.assertEqual(self.call(PREFIX + '/materials')[0], 401)
+
+    def test_keys_are_never_stored_as_plaintext(self):
+        self.assertNotIn(TEST_KEY.encode(), (self.root / 'private/users.sqlite3').read_bytes())
+        self.assertEqual(self.call(PREFIX + '/login', 'POST', {'key': TEST_KEY})[0], 401)
 
 
 if __name__ == '__main__':

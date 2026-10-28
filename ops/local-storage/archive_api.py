@@ -5,8 +5,6 @@ separate deployment decision. No collector runs here.
 """
 import argparse
 from collections import deque
-import hashlib
-import hmac
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -21,6 +19,7 @@ import time
 from urllib.parse import parse_qs, quote, urlsplit
 
 from storage import HEX, read_json, safe_child, start_database
+from auth_store import AuthStore
 
 PREFIX = '/api/archive'
 COOKIE = 'argus_archive_session'
@@ -142,10 +141,12 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, port, archive, web):
         self.archive, self.web = archive, Path(web).resolve()
+        self.auth = AuthStore(safe_child(Path(archive.root) / 'private', archive.config.get('auth_file', 'users.sqlite3')))
         self.sessions = {}
         self.attempts = deque()
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(12)
+        self.hash_slots = threading.BoundedSemaphore(2)
         super().__init__(('127.0.0.1', port), Handler)
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.cookie_name = COOKIE + '_' + str(self.server_port)
@@ -210,10 +211,14 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return False
         with self.server.lock:
-            expired = [k for k, expiry in self.server.sessions.items() if expiry <= time.time()]
+            expired = [k for k, record in self.server.sessions.items() if record['expires'] <= time.time()]
             for k in expired:
                 del self.server.sessions[k]
-            return bool(token and token in self.server.sessions)
+            record = self.server.sessions.get(token)
+        if record and self.server.auth.active(record):
+            self.identity = record['username']
+            return True
+        return False
 
     def do_POST(self):
         self.headers_in = self.headers
@@ -235,16 +240,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(400, {'error': 'Expected small JSON request'})
                     return
                 data = read_json(self.rfile.read(length))
-                token = data.get('key', '')
-                if not isinstance(token, str) or not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), self.server.archive.config['access_key_sha256']):
-                    self.json(401, {'error': 'Invalid access key'})
+                if not self.server.hash_slots.acquire(blocking=False):
+                    self.json(429, {'error': 'Try again shortly'})
+                    return
+                try:
+                    identity = self.server.auth.authenticate(data.get('username', ''), data.get('key', ''))
+                finally:
+                    self.server.hash_slots.release()
+                if not identity:
+                    self.json(401, {'error': 'Invalid login or key'})
                     return
                 session = secrets.token_urlsafe(32)
                 with self.server.lock:
                     if len(self.server.sessions) >= 32:
                         self.server.sessions.pop(next(iter(self.server.sessions)))
-                    self.server.sessions[session] = time.time() + SESSION_SECONDS
-                self.json(200, {'authenticated': True}, {'Set-Cookie': f'{self.server.cookie_name}={session}; HttpOnly; SameSite=Strict; Path={PREFIX}; Max-Age={SESSION_SECONDS}'})
+                    self.server.sessions[session] = {**identity, 'expires': time.time() + SESSION_SECONDS}
+                self.json(200, {'authenticated': True, 'username': identity['username']}, {'Set-Cookie': f'{self.server.cookie_name}={session}; HttpOnly; SameSite=Strict; Path={PREFIX}; Max-Age={SESSION_SECONDS}'})
                 return
             if path == PREFIX + '/logout':
                 cookie = SimpleCookie(self.headers_in.get('Cookie', ''))
@@ -276,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(401, {'error': 'Authentication required'})
                     return
                 if path == PREFIX + '/session':
-                    self.json(200, {'authenticated': True, 'archive_label': self.server.archive.config.get('label', 'Локальний архів')})
+                    self.json(200, {'authenticated': True, 'username': self.identity, 'archive_label': self.server.archive.config.get('label', 'Локальний архів')})
                 elif path == PREFIX + '/materials':
                     self.json(200, self.server.archive.materials(query))
                 elif path.startswith(PREFIX + '/media/'):

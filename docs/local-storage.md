@@ -7,8 +7,8 @@ Windows service is installed. PostgreSQL listens on `127.0.0.1:55432` only.
 ## Use
 
 - Run `D:\argusDB\Receive-From-GitHub.cmd` to download the latest unexpired
-  `argus-package` artifact from a successful `storage-package.yml` run on `main`
-  in `cutebigmonkey/ArgusPRO`, verify it and import it. The process then exits.
+  `argus-package` artifact from a successful `storage-package.yml` run on `backend_argusPRO`
+  in `cutebigmonkey-team/ArgusPRO`, verify it and import it. The process then exits.
 - Alternatively drag a downloaded **inner Argus package ZIP** onto
   `D:\argusDB\Import-Package.cmd`. A GitHub artifact download wraps `package.zip`
   inside another ZIP: extract that one file first for this manual option.
@@ -48,9 +48,8 @@ Historical post/media links are retained. A crash before SQL commit can leave
 unreferenced immutable media, reused safely on retry. Concurrent imports on this
 PC are excluded by an OS file lock; PostgreSQL also serializes import transactions.
 
-This archive schema is separate from the legacy Supabase schema. The public
-Pages interface remains a demonstration; connecting authenticated API reads to
-this local archive is a separate task.
+This archive schema is separate from the legacy Supabase schema. The authenticated local shell reads this archive through a loopback-only API;
+the public Pages shell has no connection to it.
 
 ## Package format and producer
 
@@ -74,7 +73,8 @@ Limits: 2 GiB compressed, 4 GiB total expanded, 512 MiB per file, 64 MiB post li
 
 ## Reinstall and verification
 
-Run `ops/local-storage/setup-local.ps1 -Root D:\argusDB` from PowerShell. It uses
+Use the complete installer described in [single-pc.md](single-pc.md).
+The storage-only bootstrap is `ops/local-storage/setup-local.ps1 -Root D:\argusDB`. It uses
 official pinned Python 3.13.17 and EDB PostgreSQL 17.11 archives with checksum
 verification. It refuses to overwrite an existing cluster. No admin privileges
 or firewall changes are required for normal local use. The installer needs write

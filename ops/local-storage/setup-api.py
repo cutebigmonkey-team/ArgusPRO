@@ -1,6 +1,5 @@
-"""Provision a distinct read-only DB role and local access key; never prints secrets."""
+"""Provision a read-only DB role and individual local accounts; never prints secrets."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +7,7 @@ import secrets
 import subprocess
 
 from storage import read_json, start_database
+from auth_store import AuthStore
 
 
 def configure(root, test=False):
@@ -20,10 +20,10 @@ def configure(root, test=False):
     start_database(root)
     admin = read_json((private / 'postgres-admin.json').read_bytes())
     path = private / ('archive-api-test.json' if test else 'archive-api.json')
-    keyfile = private / ('archive-test-access-key.txt' if test else 'archive-access-key.txt')
     existing = read_json(path.read_bytes()) if path.exists() else None
     password = existing['database']['PGPASSWORD'] if existing else secrets.token_hex(32)
-    key = keyfile.read_text().strip() if keyfile.exists() else secrets.token_urlsafe(32)
+    auth_file = 'users-test.sqlite3' if test else 'users.sqlite3'
+    AuthStore(private / auth_file)
     database = 'argus_storage_test' if test else 'argus'
     role = 'argus_api_test' if test else 'argus_api'
     # Database and role names are fixed constants. Generated passwords are hex only.
@@ -47,14 +47,13 @@ GRANT SELECT ON argus_archive.posts,argus_archive.packages,argus_archive.media,a
         raise RuntimeError('Could not provision read-only API role')
     config = {'database': {**{k: admin[k] for k in ('PGHOST', 'PGPORT')}, 'PGDATABASE': database,
                            'PGUSER': role, 'PGPASSWORD': password},
-              'access_key_sha256': hashlib.sha256(key.encode()).hexdigest(),
+              'auth_file': auth_file,
               'media_subdir': 'verification' if test else '.',
               'label': 'Тестовий архів · публічні приклади' if test else 'Мій архів Argus'}
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
-    keyfile.write_text(key + '\n', encoding='utf-8')
     if os.name != 'nt':
-        path.chmod(0o600); keyfile.chmod(0o600)
-    print('API configured with a read-only database role. Access key saved in the protected private directory.')
+        path.chmod(0o600)
+    print('API configured. Use Manage-Users.cmd to create individual logins and keys. Legacy shared keys are not accepted.')
 
 
 if __name__ == '__main__':

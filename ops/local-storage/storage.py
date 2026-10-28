@@ -339,7 +339,7 @@ def github_token():
         return token
     git = shutil.which('git')
     if git:
-        result = subprocess.run([git, 'credential', 'fill'], input=b'protocol=https\nhost=github.com\n\n',
+        result = subprocess.run([git, 'credential', 'fill'], input=b'protocol=https\nhost=github.com\nusername=cutebigmonkey\n\n',
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
                                 env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'})
         values = dict(line.split('=', 1) for line in result.stdout.decode().splitlines() if '=' in line)
@@ -361,7 +361,7 @@ class ArtifactRedirect(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
-def download_latest(root, repo, workflow, artifact_name):
+def download_latest(root, repo, workflow, artifact_name, branch='backend_argusPRO'):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
         raise ValueError('Invalid repository name')
     opener = urllib.request.build_opener(ArtifactRedirect())
@@ -371,7 +371,7 @@ def download_latest(root, repo, workflow, artifact_name):
     def api(path):
         with opener.open(urllib.request.Request(base + path, headers=headers), timeout=45) as response:
             return read_json(response.read(8 * 1024**2))
-    runs = api('/actions/workflows/' + urllib.parse.quote(workflow, safe='') + '/runs?branch=main&status=success&per_page=20')
+    runs = api('/actions/workflows/' + urllib.parse.quote(workflow, safe='') + '/runs?branch=' + urllib.parse.quote(branch, safe='') + '&status=success&per_page=20')
     selected = None
     for run in runs.get('workflow_runs', []):
         artifacts = api(f"/actions/runs/{int(run['id'])}/artifacts?per_page=100")
@@ -419,6 +419,7 @@ def main():
     receive.add_argument('--repo', default='cutebigmonkey-team/ArgusPRO')
     receive.add_argument('--workflow', default='storage-package.yml')
     receive.add_argument('--artifact', default='argus-package')
+    receive.add_argument('--branch', default='backend_argusPRO')
     receive.add_argument('--allow-sample', action='store_true')
     package = commands.add_parser('pack')
     package.add_argument('--posts', required=True)
@@ -429,7 +430,7 @@ def main():
     if args.command == 'pack':
         print(pack(args.posts, args.media, args.output, args.sample))
         return
-    archive = args.archive if args.command == 'import' else download_latest(args.root, args.repo, args.workflow, args.artifact)
+    archive = args.archive if args.command == 'import' else download_latest(args.root, args.repo, args.workflow, args.artifact, args.branch)
     start_database(args.root)
     print(json.dumps(import_package(archive, args.root, args.allow_sample), ensure_ascii=False))
 
