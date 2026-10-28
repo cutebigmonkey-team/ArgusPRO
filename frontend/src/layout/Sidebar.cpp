@@ -183,6 +183,19 @@ void rebuildContents()
 
     // Nav
     val nav = dom::createEl("nav", "sidebar__nav");
+    if (deployment::archiveShell)
+    {
+        dom::appendChild(nav, navRow("Отримані матеріали", routes::kArchive, "file-bar-chart", false, true, false));
+        dom::appendChild(g_aside, nav);
+        val theme = dom::createEl("button", "sidebar__item");
+        dom::appendChild(theme, dom::icon("sun", 18));
+        val themeLabel = dom::createEl("span");
+        dom::setText(themeLabel, "Світла / темна тема");
+        dom::appendChild(theme, themeLabel);
+        dom::on(theme, "click", toggleTheme);
+        dom::appendChild(g_aside, theme);
+        return;
+    }
 
     // Пости group
     val groupHeader = dom::createEl(
@@ -213,6 +226,7 @@ void rebuildContents()
     }
 
     const std::vector<NavItem> topLevel = {
+        {"Отримані матеріали", routes::kArchive, "file-bar-chart", false},
         {"Карти", routes::kMaps, "map", false},
         {"Телебачення", routes::kTv, "tv", false},
         {"Джерела", routes::kSources, "globe", false},

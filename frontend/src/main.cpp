@@ -2,6 +2,8 @@
 #include "core/Router.h"
 #include "core/Routes.h"
 #include "core/Store.h"
+#include "core/Deployment.h"
+#include "pages/ArchivePage.h"
 #include "pages/AnalyticalReportPage.h"
 #include "pages/AnalyticsPage.h"
 #include "pages/ArgusAiPage.h"
@@ -33,6 +35,13 @@ int main()
     store::applyThemeToDocument();
 
     Router &router = Router::instance();
+    router.addRoute(routes::kArchive, [](val main) { pages::ArchivePage::mount(main); });
+    if (deployment::archiveShell)
+    {
+        router.addRoute(routes::kHome, [](val main) { pages::ArchivePage::mount(main); });
+        router.start(dom::byId("app-root"));
+        return 0;
+    }
 
     router.addRoute(routes::kHome, [](val main) { pages::HomePage::mount(main); });
     router.addRoute(routes::kTv, [](val main) { pages::TelevisionPage::mount(main); });

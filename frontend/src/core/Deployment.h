@@ -9,11 +9,18 @@ inline constexpr bool preview = true;
 inline constexpr bool preview = false;
 #endif
 
+#ifdef ARGUS_ARCHIVE_SHELL
+inline constexpr bool archiveShell = true;
+#else
+inline constexpr bool archiveShell = false;
+#endif
+inline constexpr bool staticShell = preview || archiveShell;
+
 // Hash routes keep the document at the repository root on static hosting.
 // Backend builds retain their existing absolute asset and API URLs.
 inline std::string assetUrl(const std::string &path)
 {
-    if (preview && path.starts_with("/") && !path.starts_with("//"))
+    if (staticShell && path.starts_with("/") && !path.starts_with("//"))
         return "." + path;
     return path;
 }

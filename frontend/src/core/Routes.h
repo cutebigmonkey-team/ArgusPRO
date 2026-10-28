@@ -3,6 +3,7 @@
 namespace argus::routes {
 
 inline constexpr const char *kHome = "/";
+inline constexpr const char *kArchive = "/archive";
 inline constexpr const char *kDsns = "/dsns";
 inline constexpr const char *kComments = "/comments";
 inline constexpr const char *kMaps = "/maps";

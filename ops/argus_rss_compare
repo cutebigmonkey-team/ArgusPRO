@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# argus_rss_compare: read-only diagnostic comparing the old (home-PC)
-# RSS collector's production output against the new C++ shadow collector's
-# reports, via the legacy_id bridge in argus-rss-compare.sql. Never prints
-# post content, only IDs/URLs/counts/hashes/timestamps.
-set -euo pipefail
-exec "$(dirname "$0")/run-readonly-sql.sh" "$(dirname "$0")/argus-rss-compare.sql" "$@"
