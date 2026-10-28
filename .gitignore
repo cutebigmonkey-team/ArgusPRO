@@ -38,3 +38,5 @@ collector-cookies/
 *.key
 *.token
 *.swp
+__pycache__/
+/sample-output/
