@@ -1,4 +1,7 @@
 #include "Fetch.h"
+#include "Deployment.h"
+#include "PreviewData.h"
+#include "Toast.h"
 
 #include <emscripten/fetch.h>
 
@@ -11,6 +14,7 @@ namespace {
 struct FetchContext
 {
     std::function<void(bool, nlohmann::json, int)> callback;
+    std::string url;
 };
 
 void handleDone(emscripten_fetch_t *fetchHandle, bool networkOk)
@@ -24,6 +28,7 @@ void handleDone(emscripten_fetch_t *fetchHandle, bool networkOk)
         {
             body = nlohmann::json::parse(fetchHandle->data,
                                           fetchHandle->data + fetchHandle->numBytes);
+            if (deployment::preview) body = preview::response(ctx->url, std::move(body));
         }
         catch (const std::exception &)
         {
@@ -50,7 +55,13 @@ void onError(emscripten_fetch_t *fetchHandle)
 void getJson(const std::string &url,
              std::function<void(bool, nlohmann::json, int)> callback)
 {
-    auto *ctx = new FetchContext{std::move(callback)};
+    const auto resolved = deployment::preview ? preview::fixtureUrl(url) : url;
+    if (resolved.empty())
+    {
+        callback(false, {{"error", "API is not connected in the Pages preview"}}, 503);
+        return;
+    }
+    auto *ctx = new FetchContext{std::move(callback), url};
 
     emscripten_fetch_attr_t attr;
     emscripten_fetch_attr_init(&attr);
@@ -59,12 +70,18 @@ void getJson(const std::string &url,
     attr.onsuccess = onSuccess;
     attr.onerror = onError;
     attr.userData = ctx;
-    emscripten_fetch(&attr, url.c_str());
+    emscripten_fetch(&attr, resolved.c_str());
 }
 
 void sendJson(const std::string &method, const std::string &url, const std::string &jsonBody,
               std::function<void(bool, nlohmann::json, int)> callback)
 {
+    if (deployment::preview)
+    {
+        toast::show("Збереження недоступне в демоверсії: сервер ще не підключено.", toast::Kind::Info);
+        callback(false, {{"error", "Read-only Pages preview"}}, 503);
+        return;
+    }
     auto *ctx = new FetchContext{std::move(callback)};
 
     emscripten_fetch_attr_t attr;

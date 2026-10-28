@@ -7,6 +7,7 @@
 #include "components/SelectDropdown.h"
 #include "core/DateUtil.h"
 #include "core/Dom.h"
+#include "core/Deployment.h"
 #include "core/EventBridge.h"
 #include "core/Fetch.h"
 #include "core/Models.h"
@@ -409,7 +410,7 @@ void render()
     val header = dom::createEl("div", "dsns-res-header");
     val emblem = dom::createEl("div", "analytics-emblem");
     val emblemImg = dom::createEl("img");
-    dom::setAttr(emblemImg, "src", "/icons/dsns-emblem.svg");
+        dom::setAttr(emblemImg, "src", deployment::assetUrl("/icons/dsns-emblem.svg"));
     dom::setAttr(emblemImg, "alt", "ДСНС");
     dom::appendChild(emblem, emblemImg);
     dom::appendChild(header, emblem);

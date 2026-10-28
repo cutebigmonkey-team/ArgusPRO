@@ -1,0 +1,52 @@
+name: Build and deploy Argus Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'fixtures/**'
+      - 'ops/package_pages.py'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compile the read-only WebAssembly preview
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:4.0.12 \
+            sh -c 'emcmake cmake -S frontend -B frontend/build-pages -DCMAKE_BUILD_TYPE=Release -DARGUS_PAGES_PREVIEW=ON && cmake --build frontend/build-pages --parallel 2'
+      - name: Package and validate public files
+        run: python3 ops/package_pages.py
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check Pages configuration
+        uses: actions/configure-pages@v5
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4

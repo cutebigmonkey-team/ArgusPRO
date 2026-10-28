@@ -3,6 +3,7 @@
 #include "Sidebar.h"
 #include "Topbar.h"
 #include "core/Dom.h"
+#include "core/Deployment.h"
 
 using emscripten::val;
 
@@ -24,6 +25,15 @@ void DashboardLayout::mount(val root, const std::string &path,
 
     val main = dom::createEl("main", "dashboard-shell__main");
     dom::appendChild(wrapper, main);
+
+    if (deployment::preview)
+    {
+        val notice = dom::createEl("div", "preview-notice");
+        dom::setAttr(notice, "role", "status");
+        dom::setText(notice, "Демонстраційний режим · Приклади даних із репозиторію. "
+                            "Парсинг і серверне збереження ще не підключені.");
+        wrapper.call<void>("insertBefore", notice, main);
+    }
 
     if (pageMount)
     {

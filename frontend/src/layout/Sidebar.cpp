@@ -2,6 +2,7 @@
 
 #include "components/ConfirmDialog.h"
 #include "core/Dom.h"
+#include "core/Deployment.h"
 #include "core/Router.h"
 #include "core/Routes.h"
 #include "core/Store.h"
@@ -54,7 +55,10 @@ val navRow(const std::string &label, const std::string &path, const std::string 
     {
         dom::setStyle(iconEl, "width", "18px");
         dom::setStyle(iconEl, "height", "18px");
-        dom::setHtml(iconEl, "<img src=\"/icons/dsns-emblem.svg\" alt=\"\" />");
+        val emblem = dom::createEl("img");
+        dom::setAttr(emblem, "src", deployment::assetUrl("/icons/dsns-emblem.svg"));
+        dom::setAttr(emblem, "alt", "");
+        dom::appendChild(iconEl, emblem);
     }
     dom::appendChild(row, iconEl);
     val labelEl = dom::createEl("span", "sidebar__item-label");

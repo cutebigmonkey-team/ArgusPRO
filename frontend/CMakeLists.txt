@@ -15,6 +15,11 @@ file(GLOB_RECURSE ARGUS_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 
 add_executable(argus_frontend ${ARGUS_SOURCES})
 
+option(ARGUS_PAGES_PREVIEW "Build the read-only GitHub Pages demonstration" OFF)
+if(ARGUS_PAGES_PREVIEW)
+    target_compile_definitions(argus_frontend PRIVATE ARGUS_PAGES_PREVIEW=1)
+endif()
+
 target_include_directories(argus_frontend PRIVATE
     src
     src/third_party

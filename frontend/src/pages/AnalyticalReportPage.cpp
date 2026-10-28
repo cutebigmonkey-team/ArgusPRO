@@ -7,6 +7,7 @@
 #include "components/StatusBadge.h"
 #include "core/DateUtil.h"
 #include "core/Dom.h"
+#include "core/Deployment.h"
 #include "core/EventBridge.h"
 #include "core/Fetch.h"
 #include "core/Models.h"
@@ -157,7 +158,7 @@ void applyEditableState(val iframe)
 
 std::string templateUrl(const std::string &templateId)
 {
-    return templateId == "zvit" ? "/report-templates/zvit.html" : "/report-templates/daily.html";
+    return deployment::assetUrl(templateId == "zvit" ? "/report-templates/zvit.html" : "/report-templates/daily.html");
 }
 
 void buildReportPreview(val container)

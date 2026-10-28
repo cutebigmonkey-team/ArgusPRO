@@ -7,13 +7,16 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div id="app-root"></div>
+  <div id="app-root"><p style="padding: 2rem; font-family: sans-serif">Завантаження ARGUS…</p></div>
   <script src="/app.js"></script>
   <script>
     // Minimal Emscripten bootstrap: instantiate the wasm module produced by
     // the frontend build. All application logic (routing, rendering, state)
     // lives in the C++ that module runs — nothing else is written here.
-    ArgusModule();
+    ArgusModule().catch(function () {
+      document.getElementById('app-root').textContent =
+        'Не вдалося завантажити ARGUS. Оновіть сторінку або перевірте підключення.';
+    });
   </script>
 </body>
 </html>
