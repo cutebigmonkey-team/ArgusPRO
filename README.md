@@ -21,16 +21,16 @@ migration-status table).
 ## Current status
 
 - App shell: sidebar (nav tree, theme toggle, user menu, logout confirmation), the two topbar
-  variants (search + date-range + refresh, shown on Home/DSNS), light/dark theme, the SPA router
+  variants (search + date-range + refresh, shown on Home), light/dark theme, the SPA router
   (all 14 real routes resolve, browser back/forward works), and the login screen are fully built.
 - **All 7 required content pages are fully implemented**: Television (`/tv`), Джерела
-  (`/sources`), Аналітика (`/analytics`, incl. its "Всі пости"/"ДСНС" sub-tabs), Ключові слова
+  (`/sources`), Аналітика (`/analytics`, incl. its "Всі пости" sub-tabs), Ключові слова
   (`/keywords`), Аналітична довідка (`/reports`), ARGUS_AI (`/argus-ai`), and Налаштування
   (`/settings`) — plus Home (`/`) — each with real filtering/search/sort/pagination,
   modals/drawers, and local-state CRUD over fixture data. See
   `docs/ui-migration-inventory.md` for the per-tab breakdown and `docs/ui-inventory.md` §3 for the
   original reference-app analysis.
-- The remaining routes not in scope for this phase (`/dsns`, `/comments`, `/maps`,
+- The remaining routes not in scope for this phase (`/comments`, `/maps`,
   `/notifications`, `/filters`) still render inside the real, fully-working shell with a "this
   section is coming in the next phase" placeholder — navigation, the active sidebar item, and
   routing all work for them already, just not page content yet.
