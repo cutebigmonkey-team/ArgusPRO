@@ -21,11 +21,13 @@
   const basename = name => String(name).replaceAll('\\', '/').split('/').pop();
   function fileUrl(file, download = false) {
     if (!/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('Invalid attachment');
+    if (window.ArgusConnection) return window.ArgusConnection.mediaUrl(file, download);
     const params = new URLSearchParams({name: basename(file.name)});
     if (download) params.set('download', '1');
     return endpoint + '/media/' + file.sha256 + '?' + params;
   }
   async function request(path, options = {}) {
+    if (window.ArgusConnection) return window.ArgusConnection.request(path, options);
     const response = await fetch(endpoint + path, {credentials: 'same-origin', cache: 'no-store', ...options});
     if (!response.ok) {
       const error = new Error(response.status === 401 ? 'Невірний ключ або сеанс завершено.' : response.status === 429 ? 'Забагато спроб. Зачекайте хвилину.' : 'Не вдалося отримати дані. Перевірте, чи працює локальний API.');
@@ -67,6 +69,7 @@
     if (movie) {
       const video = el('video', 'archive-video');
       video.controls = true;
+      video.crossOrigin = 'anonymous';
       video.preload = 'none';
       video.src = fileUrl(movie);
       const caption = files.find(f => /\.vtt$/i.test(f.name));

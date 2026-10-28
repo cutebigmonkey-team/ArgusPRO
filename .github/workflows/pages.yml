@@ -31,6 +31,7 @@ jobs:
         run: |
           node --check frontend/web/bootstrap.js
           node --check frontend/web/archive.js
+          node --check frontend/web/connection.js
       - name: Compile the authenticated archive shell
         run: |
           docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:4.0.12 \

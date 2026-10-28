@@ -21,6 +21,10 @@
       <section class="login-panel">
         <form class="login-form">
           <h2>Вхід до Argus</h2>
+          <label for="login-name">Логін</label>
+          <div class="login-input-wrap login-username">
+            <input id="login-name" type="text" autocomplete="username" required minlength="3" maxlength="64" placeholder="Ваш логін" disabled />
+          </div>
           <label for="access-key">Ключ доступу</label>
           <div class="login-input-wrap">
             <input id="access-key" type="password" autocomplete="off" required maxlength="128" placeholder="Введіть ваш ключ" disabled />
@@ -33,6 +37,7 @@
     </main>
     <noscript>Для входу до Argus увімкніть JavaScript у браузері.</noscript>
   </div>
+  <script src="./connection.js"></script>
   <script src="./archive.js"></script>
   <script src="./app.js"></script>
   <script src="./bootstrap.js"></script>
