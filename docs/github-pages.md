@@ -2,8 +2,8 @@
 
 This branch replaces the public demonstration with the Argus login shell.
 Only seven frontend assets are packaged. Fixtures, collected data, backend
-source and credentials are excluded. The public page currently links to the
-local archive; the access key is accepted only on 127.0.0.1, where the protected
+source and credentials are excluded. The public page is a login shell;
+the access key is accepted only on 127.0.0.1, where the protected
 API runs. This does not enable remote authentication or expose the PC.
 
 ## Deployment

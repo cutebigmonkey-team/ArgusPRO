@@ -18,10 +18,6 @@
     const error = root.querySelector('[role=alert]');
     error.textContent = message;
     input.disabled = submit.disabled = !local;
-    root.querySelector('.login-local-link').hidden = local;
-    root.querySelector('[role=status]').textContent = local
-      ? 'Введіть ключ доступу до вашого архіву.'
-      : 'Ваш архів доступний лише на вашому ПК. Відкрийте його, щоб увійти й переглянути матеріали.';
     root.querySelector('.login-toggle').disabled = !local;
     root.querySelector('.login-toggle').addEventListener('click', event => {
       const visible = input.type === 'password';
