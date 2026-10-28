@@ -29,7 +29,7 @@ void Router::addRoute(const std::string &path, PageMount mount)
 std::string Router::currentPath() const
 {
     val loc = val::global("window")["location"];
-    if (deployment::preview)
+    if (deployment::staticShell)
     {
         const auto hash = loc["hash"].as<std::string>();
         return hash.starts_with("#/") ? hash.substr(1) : "/";
@@ -39,7 +39,7 @@ std::string Router::currentPath() const
 
 void Router::linkify(val anchorEl, const std::string &href)
 {
-    dom::setAttr(anchorEl, "href", deployment::preview ? "#" + href : href);
+    dom::setAttr(anchorEl, "href", deployment::staticShell ? "#" + href : href);
     dom::on(anchorEl, "click", [this, href](val event) {
         // Let modified clicks (open-in-new-tab etc.) behave normally.
         if (event["metaKey"].as<bool>() || event["ctrlKey"].as<bool>() ||
@@ -56,7 +56,7 @@ void Router::navigate(const std::string &path, bool replace)
 {
     val history = val::global("window")["history"];
     val state = val::object();
-    const auto target = deployment::preview ? "#" + path : path;
+    const auto target = deployment::staticShell ? "#" + path : path;
     if (replace)
     {
         history.call<void>("replaceState", state, std::string(""), target);
@@ -90,7 +90,7 @@ void Router::renderCurrent()
 
     if (path == kLoginPath)
     {
-        if (deployment::preview || store::isAuthed())
+        if (deployment::staticShell || store::isAuthed())
         {
             navigate("/", /*replace=*/true);
             return;
@@ -99,7 +99,7 @@ void Router::renderCurrent()
         return;
     }
 
-    if (!deployment::preview && !store::isAuthed())
+    if (!deployment::staticShell && !store::isAuthed())
     {
         navigate(kLoginPath, /*replace=*/true);
         return;

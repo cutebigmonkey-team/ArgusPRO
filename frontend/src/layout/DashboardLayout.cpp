@@ -21,7 +21,7 @@ void DashboardLayout::mount(val root, const std::string &path,
     dom::appendChild(shell, wrapper);
 
     Topbar::setOnChange([] {});
-    Topbar::mount(wrapper, path);
+    if (!deployment::archiveShell) Topbar::mount(wrapper, path);
 
     val main = dom::createEl("main", "dashboard-shell__main");
     dom::appendChild(wrapper, main);
