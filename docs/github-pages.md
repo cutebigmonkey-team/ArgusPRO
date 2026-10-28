@@ -1,22 +1,24 @@
 # GitHub Pages
 
-The public site is a read-only demonstration of the C++/WebAssembly interface.
-It uses the existing sample JSON files in `fixtures/`, not collected user data.
-The notice remains visible on every dashboard page. Login is skipped only in
-this explicitly selected build; backend builds retain their existing behavior.
-Server writes are rejected. TV API requests are unavailable until a backend is
-connected. Existing placeholder features remain placeholders.
+This branch replaces the public demonstration with the Argus login shell.
+Only seven frontend assets are packaged. Fixtures, collected data, backend
+source and credentials are excluded. The public page currently links to the
+local archive; the access key is accepted only on 127.0.0.1, where the protected
+API runs. This does not enable remote authentication or expose the PC.
 
 ## Deployment
 
 1. A repository owner enables **Settings → Pages → Source → GitHub Actions**.
-2. Push frontend changes to `main` or run **Build and deploy Argus Pages** manually.
-3. The workflow compiles with Emscripten 4.0.12 and `ARGUS_PAGES_PREVIEW=ON`,
-   packages an allowlist of public files and deploys the Pages artifact.
+2. Push `frontend_argusPRO` to build and verify the shell without deployment.
+3. Run **Build Argus frontend and optionally publish login** (`pages.yml`)
+   on `frontend_argusPRO`, with the `deploy` input enabled, to publish.
+4. The workflow uses Emscripten 4.0.12 and `ARGUS_ARCHIVE_SHELL=ON`.
+   The `github-pages` environment must allow deployments from this branch.
 
-Expected URL for this repository: https://oper8-collab.github.io/ArgusPRO/
-Routes use hashes, for example `#/analytics`, so bookmarks and refresh work
-without a server rewrite. The normal backend build does not enable this option.
+Configured custom domain: https://argusnews.online/
+Routes use hashes (`#/login`, `#/archive`). The repository is private in
+`cutebigmonkey-team`; deployed frontend assets are public. Domain certificate
+issuance and Enforce HTTPS are managed in Settings → Pages.
 
 The Pages site does not run collectors, the Drogon API or PostgreSQL. Connecting
 remote collection and local PC storage is a separate deployment step. Never put
