@@ -1,9 +1,6 @@
 name: Verify optional collectors on public examples
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['ops/tool-smoke/**', '.github/workflows/tool-smoke.yml']
 permissions:
   contents: read
 concurrency:

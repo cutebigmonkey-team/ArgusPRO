@@ -1,7 +1,7 @@
 name: Verify local storage and publish a SAMPLE package
 on:
   push:
-    branches: [main]
+    branches: [backend_argusPRO]
     paths: ['ops/local-storage/**', '.github/workflows/storage-package.yml']
   workflow_dispatch:
 permissions:

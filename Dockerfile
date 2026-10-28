@@ -1,44 +1,5 @@
 # syntax=docker/dockerfile:1
-#
-# ArgusPRO — multi-stage build.
-#
-#   1. frontend-builder — Emscripten SDK image, compiles frontend/src/*.cpp to
-#      frontend/web/{app.js,app.wasm} (release, same flags as the native build:
-#      -O3, -flto, emmalloc, no virtual filesystem).
-#   2. backend-builder   — plain Debian + CMake + system libdrogon-dev,
-#      compiles backend/src/main.cpp to a native Release binary.
-#   3. runtime            — minimal Debian + only the Drogon *runtime* shared
-#      library (no compiler, no Emscripten, no source), the two build
-#      artifacts above, and the static assets/fixtures the backend serves.
-#
-# Nothing here reuses an on-disk build from the host — every artifact in the
-# final image is produced by `docker build` itself from source, matching the
-# repo's own directory layout (backend/, frontend/web/, fixtures/) so
-# ARGUS_WEB_ROOT / ARGUS_FIXTURES_ROOT (baked in at backend-build time as
-# "<backend source dir>/../frontend/web" and "../fixtures") resolve correctly
-# at runtime without any code change.
-
-########################################################################
-# Stage 1 — frontend (Emscripten -> WebAssembly)
-########################################################################
-FROM emscripten/emsdk:4.0.12 AS frontend-builder
-
-WORKDIR /app/frontend
-COPY frontend/CMakeLists.txt ./CMakeLists.txt
-COPY frontend/src ./src
-
-# Same toolchain the CMakePresets.json "wasm"/"wasm-linux" presets point at
-# (this image already has emcc/emcmake/cmake on PATH) — invoked directly
-# rather than via the presets, which hardcode host-specific tool paths.
-RUN emcmake cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
- && cmake --build build -- -j"$(nproc)"
-
-# frontend/CMakeLists.txt's RUNTIME_OUTPUT_DIRECTORY already points build
-# output at ./web (i.e. /app/frontend/web/app.js + app.wasm).
-
-########################################################################
-# Stage 2 — backend (native CMake + Drogon, Release)
-########################################################################
+# Backend and collectors only. The protected local archive uses ops/local-storage.
 FROM debian:trixie-slim AS backend-builder
 
 RUN apt-get update \
@@ -93,13 +54,8 @@ COPY --from=backend-builder  /app/backend/build/argus_collector_reddit /app/back
 COPY --from=backend-builder  /app/backend/build/argus_collector_gdelt /app/backend/argus_collector_gdelt
 COPY --from=backend-builder  /app/backend/build/argus_collector_dsns_http /app/backend/argus_collector_dsns_http
 COPY --from=backend-builder  /app/backend/build/argus_collector_browser /app/backend/argus_collector_browser
-COPY --from=frontend-builder /app/frontend/web/app.js          /app/frontend/web/app.js
-COPY --from=frontend-builder /app/frontend/web/app.wasm        /app/frontend/web/app.wasm
-COPY frontend/web/index.html        /app/frontend/web/index.html
-COPY frontend/web/styles.css        /app/frontend/web/styles.css
-COPY frontend/web/icons             /app/frontend/web/icons
-COPY frontend/web/report-templates  /app/frontend/web/report-templates
-COPY fixtures                       /app/fixtures
+# Mount a separately built frontend at /app/frontend/web if using the legacy UI server.
+RUN mkdir -p /app/frontend/web /app/fixtures
 
 RUN chown -R argus:argus /app
 USER argus
