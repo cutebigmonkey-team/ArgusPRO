@@ -15,7 +15,7 @@ API runs. This does not enable remote authentication or expose the PC.
 4. The workflow uses Emscripten 4.0.12 and `ARGUS_ARCHIVE_SHELL=ON`.
    The `github-pages` environment must allow deployments from this branch.
 
-Configured custom domain: https://argus.delivery/
+Configured custom domain: https://argusnews.online/
 Routes use hashes (`#/login`, `#/archive`). The repository is private in
 `cutebigmonkey-team`; deployed frontend assets are public. Domain certificate
 issuance and Enforce HTTPS are managed in Settings → Pages.
