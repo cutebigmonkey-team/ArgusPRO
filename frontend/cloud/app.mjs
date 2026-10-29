@@ -92,10 +92,15 @@ function render() {
 function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
   if(!report) {$('content').append(node('div','Звітів ще немає. Перший запуск виконується в GitHub Actions.','empty'));return;}
-  const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо'};
-  $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Інструментів',report.stages.length),stat('Успішно',report.stages.filter(s=>s.status==='passed').length),stat('Run',report.run_id || '—'));
+  const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані'};
+  $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
   for(const stage of report.stages) {
     const el=node('article','','card');el.append(node('h2',stage.tool),node('p',status[stage.status] || 'Невідомо'),node('p',stamp(stage.observed_at),'meta'));
+    if(Number.isInteger(stage.posts)) el.append(node('p',`Публікацій: ${stage.posts}`));
+    for(const [reason,count] of Object.entries(stage.results || {})) {
+      const labels={ok:'Джерел із постами',login_required:'Потрібен вхід',http_429:'Обмеження частоти',http_403:'Доступ відхилено',http_404:'Адресу не знайдено',no_public_posts:'Немає публічних постів',challenge_required:'Перевірка платформи',collection_failed:'Помилка збору',network_error:'Помилка мережі',timeout:'Час очікування вичерпано'};
+      el.append(node('p',`${labels[reason] || reason}: ${count}`,'meta'));
+    }
     for(const metric of stage.metrics || []) if(Number.isFinite(metric.wall_seconds)) el.append(node('p',`${metric.stage}: ${metric.wall_seconds.toFixed(1)} с${Number.isFinite(metric.max_process_rss_kib)?' · RAM процесу '+(metric.max_process_rss_kib/1024).toFixed(1)+' МіБ':''}`,'meta'));
     $('content').append(el);
   }
