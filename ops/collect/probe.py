@@ -12,6 +12,7 @@ def main():
     for platform in ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','whatsapp'):
         candidates=[s for s in catalog['sources'] if s['platform']==platform and run.source_valid(s)]
         if platform=='rss':candidates.sort(key=lambda s:('dsns.gov.ua' not in s['url'],s['url']))
+        if platform=='instagram':candidates.sort(key=lambda s:(s['url']!='https://www.instagram.com/dsns.rivne',s['url']))
         if platform=='tiktok':candidates=[s for s in candidates if '/@' in s['url']]
         selected.extend(candidates[:2])
     root=Path('collection/probe');root.mkdir(parents=True,exist_ok=True)

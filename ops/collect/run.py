@@ -68,10 +68,10 @@ class Redirects(urllib.request.HTTPRedirectHandler):
         safe_url(newurl)
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def fetch(url):
+def fetch(url, timeout=12):
     safe_url(url)
     request = urllib.request.Request(url, headers={'User-Agent':'ArgusPRO/1.0 public-feed-reader','Accept':'application/atom+xml,application/rss+xml,text/html;q=0.8,*/*;q=0.5'})
-    with urllib.request.build_opener(Redirects()).open(request,timeout=12) as response:
+    with urllib.request.build_opener(Redirects()).open(request,timeout=timeout) as response:
         data = response.read(8*1024**2+1)
         if len(data)>8*1024**2: raise ValueError('response_too_large')
         return data, response.url
@@ -207,6 +207,14 @@ async def collect_source(browser,source,limit,media_fallback=False):
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
     profile_path=urllib.parse.urlsplit(source['url']).path
+    if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
+        from rss_gateway import collect as gateway
+        try:
+            items=await asyncio.wait_for(asyncio.to_thread(gateway,source,limit),timeout=35)
+            gateway_status='ok' if items else 'no_public_posts'
+        except Exception as error:gateway_status=error_code(error)
+        attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
+        if items:return items,'ok',attempts
     if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and re.fullmatch(r'/[A-Za-z0-9_]+/?',profile_path)):
         from public_embeds import collect as embed
         try:
@@ -222,7 +230,7 @@ async def collect_source(browser,source,limit,media_fallback=False):
             fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
             items=await asyncio.wait_for(asyncio.to_thread(fn,source,limit),timeout=50)
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
-        if not items:status='no_public_posts'
+        status='ok' if items else 'no_public_posts'
     except Exception as error:status=error_code(error)
     attempts.append({'tool':'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)})
     if browser and not items and platform in ('rss','mailru') and status not in ('invalid_source','http_429','challenge_required'):

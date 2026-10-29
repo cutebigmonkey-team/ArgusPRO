@@ -14,14 +14,16 @@ platform access. The source workbook still contains 507 URLs.
 | TikTok | Public creator embed; browser cards; bounded yt-dlp metadata fallback |
 | X | Public timeline embed; browser cards when the embed is empty/unavailable |
 | Facebook | Platform DOM adapter, own-page verification, public page-plugin fallback |
-| Instagram | Public profile cards and public profile embed where available |
+| Instagram | Validated public RSS-Bridge feed, then public profile cards/embed |
 | VK | Mobile public wall and desktop public wall |
 | Threads, OK | Platform DOM adapters |
 | RSS/news/Mail.ru | RSS/Atom, JSON-LD and dated OpenGraph articles, browser rendering fallback |
 | RuTube | Dated video metadata and yt-dlp fallback |
 | WhatsApp/MAX | No verified anonymous message extractor; explicit unsupported status |
 
-HTTP 429 stops further fallback attempts for that source. CAPTCHA/challenge
+HTTP 429 stops further requests to that provider for the source. The RSS-Bridge
+client also stops using its gateway for the rest of that runner's process after
+HTTP 429; the independent public-page path may still be tried. CAPTCHA/challenge
 pages are reported, not solved. Requests to Facebook, X, Instagram, TikTok and
 VK are serialized with a delay per platform within each runner. The existing
 three-runner limit remains. These measures do not guarantee acceptance by a
@@ -115,3 +117,33 @@ all 15 platform folders, this run ID in every platform report, all 507 unique
 source outcomes, and exact publication identity equality between platform views
 and the main archive. The local evidence is `collector-repair-drive-verification.json`
 and `collector-repair-final-report.json` in the surrounding task workspace.
+
+## RSS gateway verification — 2026-10-29
+
+Run `40907050295` tested the actual catalog profiles `dsns.rivne` (Instagram)
+and `dsns_mykol` (X) against a fresh RSSHub container and five public gateways:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40907050295
+
+Only `https://rss-bridge.sans-nuage.fr/` returned original post links: six
+Instagram posts, newest dated 2026-10-21. X returned no verified post links from
+any tested gateway. The clean RSSHub returned HTTP 503 with authentication
+configuration diagnostics for both routes. Other gateways returned HTTP errors,
+network failures, or RSS error entries. A successful Actions job does not mean
+successful feed retrieval.
+
+The exact diagnostic RSSHub image was
+`diygod/rsshub@sha256:065482850ab87b4e03b6e38176c2e8f674891fbcb3d82b61992b59dae3d2b0bf`.
+The `rss-probe` dispatch mode retains this image digest and a per-gateway report.
+
+Instagram now first tries that single working RSS-Bridge. The parser requires
+the feed's original profile URL to match the source, rejects conflicting item
+authors and error URLs, and uses the same `instagram:<shortcode>` identity as
+browser collection. Full feed content is preferred; media remain links. The
+client spaces gateway requests by at least five seconds per runner, uses a
+25-second request timeout, and has no retries or gateway rotation. A missing
+publication date remains null. Records identify their gateway and capture mode.
+
+No user account or cookies are sent to the gateway. Its operator's upstream
+credentials, cache freshness, uptime and completeness are unknown. The observed
+latest post date does not prove that the feed updates live. Polling is not a
+WebSocket stream; the existing manually dispatched workflow remains unchanged.
