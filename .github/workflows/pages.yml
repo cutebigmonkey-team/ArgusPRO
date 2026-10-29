@@ -6,9 +6,15 @@ on:
     paths:
       - 'frontend/**'
       - 'ops/package_archive.py'
+      - 'ops/package_cloud.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
     inputs:
+      edition:
+        description: Shell edition
+        type: choice
+        options: [cloud, local]
+        default: cloud
       deploy:
         description: 'Publish the login shell to GitHub Pages'
         type: boolean
@@ -25,6 +31,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      ARGUS_EDITION: ${{ inputs.edition || 'cloud' }}
     steps:
       - uses: actions/checkout@v6
       - name: Check login and archive JavaScript
@@ -32,21 +40,48 @@ jobs:
           node --check frontend/web/bootstrap.js
           node --check frontend/web/archive.js
           node --check frontend/web/connection.js
+          node --check frontend/cloud/app.mjs
+          node --check frontend/cloud/drive.mjs
+          node --test frontend/cloud/catalog.test.mjs
       - name: Compile the authenticated archive shell
+        if: env.ARGUS_EDITION == 'local'
         run: |
           docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:4.0.12 \
             sh -c 'emcmake cmake -S frontend -B frontend/build-pages -DCMAKE_BUILD_TYPE=Release -DARGUS_ARCHIVE_SHELL=ON && cmake --build frontend/build-pages --parallel 2'
       - name: Package and validate public files
+        if: env.ARGUS_EDITION == 'local'
         run: |
           python3 ops/package_archive.py
           python3 -m zipfile -e build-archive-shell/shell.zip _site
           touch _site/.nojekyll
       - name: Save local frontend bundle
+        if: env.ARGUS_EDITION == 'local'
         uses: actions/upload-artifact@v4
         with:
           name: argus-archive-shell
           path: build-archive-shell/shell.zip
           retention-days: 7
+      - name: Package private Drive shells
+        if: env.ARGUS_EDITION == 'cloud'
+        env:
+          ARGUS_GOOGLE_CLIENT_ID: ${{ vars.ARGUS_GOOGLE_CLIENT_ID }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          python ops/package_cloud.py
+          cp -R build-cloud-site _site
+      - name: Save cloud frontend bundle
+        if: env.ARGUS_EDITION == 'cloud'
+        uses: actions/upload-artifact@v4
+        with:
+          name: argus-cloud-shell
+          path: build-cloud-site/
+          retention-days: 7
+      - name: Require Drive configuration for deployment
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy && env.ARGUS_EDITION == 'cloud'
+        env:
+          ARGUS_GOOGLE_CLIENT_ID: ${{ vars.ARGUS_GOOGLE_CLIENT_ID }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: test -n "$ARGUS_GOOGLE_CLIENT_ID" && test -n "$ARGUS_DRIVE_FOLDER_ID"
       - name: Upload site
         uses: actions/upload-pages-artifact@v4
         with:

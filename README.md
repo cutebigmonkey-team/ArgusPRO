@@ -1,5 +1,11 @@
 # ArgusPRO — frontend_argusPRO
 
+**Нова цільова схема:** GitHub Actions → приватний Google Drive → дві сторінки
+GitHub Pages (Argus і моніторинг). Без локальної БД. Реалізація й налаштування:
+[cloud-drive.md](docs/cloud-drive.md). Google-акаунт ще не підключений;
+код перевіряється на тестових даних. Нижче — попередня локальна збірка.
+
+
 Інтерфейс Argus, сторінка входу та збірка публічної оболонки.
 Backend, PostgreSQL, імпорт і парсери розміщені у гілці `backend_argusPRO`.
 

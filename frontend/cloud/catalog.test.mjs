@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {validateCatalog,validateSnapshot,filterItems,summarize} from './catalog.mjs';
+const file={sha256:'a'.repeat(64),drive_id:'valid_file_123',size:10,name:'file.png'};
+const items=[{id:'one',text:'Перевірка новини',platform:'rss',sample:false,observed_at:'2026-10-29T00:00:00Z',files:[file]},
+ {id:'two',text:'Тестовий матеріал',platform:'tool-demo',sample:true,files:[file]}];
+test('filters search, platform and sample data',()=>{
+ assert.equal(filterItems(items,'НОВИНИ').length,1);
+ assert.equal(filterItems(items,'','rss').length,1);
+ assert.equal(filterItems(items,'','','production')[0].id,'one');
+ assert.equal(filterItems(items,'','','demo')[0].id,'two');
+});
+test('analytics deduplicates shared media',()=>{
+ const s=summarize(items);assert.equal(s.media,1);assert.equal(s.bytes,10);assert.equal(s.posts,2);assert.equal(s.sources,2);
+});
+test('catalog and snapshot fail closed on invalid metadata',()=>{
+ assert.throws(()=>validateCatalog({format:'wrong'}));
+ assert.throws(()=>validateCatalog({format:'argus-drive-catalog-v1',snapshot_id:'https://evil.test/',snapshot_sha256:'a'.repeat(64)}));
+ assert.throws(()=>validateSnapshot({items:[items[0],items[0]],packages:[]}));
+ assert.throws(()=>validateSnapshot({items:[{...items[0],files:[{...file,drive_id:'bad'}]}],packages:[]}));
+ assert.equal(validateSnapshot({items,packages:[]}).items.length,2);
+});
