@@ -92,6 +92,12 @@ def post(source, key, url, text, published=None, media=()):
             'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
             'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
 
+def social_url(url):
+    parsed=urllib.parse.urlsplit(url)
+    # Facebook query-style permalinks need these two fields; tracking is never identity.
+    query=urllib.parse.urlencode([(k,v) for k,v in urllib.parse.parse_qsl(parsed.query) if k in ('story_fbid','id')])
+    return urllib.parse.urlunsplit((parsed.scheme,parsed.netloc,parsed.path,query,''))
+
 def telegram(source, limit):
     channel=urllib.parse.urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     if not re.fullmatch(r'[A-Za-z0-9_]{3,64}',channel): raise ValueError('invalid_channel')
@@ -176,7 +182,11 @@ async def social(browser, source, limit):
                 if urllib.parse.urlsplit(link).hostname not in HOSTS[platform]: continue
                 identity=re.search(IDENTITIES[platform],link)
                 if not identity or identity[1] in seen: continue
-                seen.add(identity[1]);items.append(post(source,platform+':'+identity[1],link,row['text'],row['time'],row['images']));break
+                seen.add(identity[1])
+                item=post(source,platform+':'+identity[1],social_url(link),row['text'],row['time'],row['images'])
+                item['capture_mode']='visible_public_card'
+                item['text_may_be_truncated']=True
+                items.append(item);break
             if len(items)>=limit: break
         if not items and re.search(r'sign in|log in|увійти|войти',body,re.I): raise ValueError('login_required')
         return items

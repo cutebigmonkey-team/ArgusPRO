@@ -11,6 +11,7 @@ def render_posts(items):
     chunks=['ARGUS — зібрані публікації\nМедіа в цьому запуску збережено як посилання на оригінали.\n']
     for item in items:
         chunks.append('\n'.join([item.get('published_at') or 'Дата не вказана',item.get('source_name',''),
+            'Публічна картка: текст може бути скорочений платформою.' if item.get('text_may_be_truncated') else '',
             item['url'],item['text'],*item.get('media_urls',[]),'\n'+'─'*50]))
     return '\n\n'.join(chunks).encode('utf-8')
 

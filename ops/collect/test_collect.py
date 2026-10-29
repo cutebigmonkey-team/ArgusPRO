@@ -38,4 +38,8 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(collector.error_code(ValueError('login_required')),'login_required')
         self.assertFalse(collector.url_ok('https://example.com:bad/'))
 
+    def test_facebook_permalink_preserves_identity_but_not_tracking(self):
+        self.assertEqual(collector.social_url('https://www.facebook.com/permalink.php?story_fbid=42&id=7&__cft__=tracking'),
+                         'https://www.facebook.com/permalink.php?story_fbid=42&id=7')
+
 if __name__=='__main__': unittest.main()

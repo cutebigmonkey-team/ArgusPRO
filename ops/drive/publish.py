@@ -51,6 +51,7 @@ def publish(store, archive, allow_sample=False):
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
                     'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files,
                     'source_name':str(post.get('source_name',''))[:1000],
+                    'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
