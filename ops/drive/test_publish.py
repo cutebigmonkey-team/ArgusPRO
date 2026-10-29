@@ -1,0 +1,95 @@
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
+from sample_package import create
+from storage import pack,validate_package
+from drive_store import DriveStore,encoded
+from publish import publish,load_snapshot,monitor
+
+class MemoryStore:
+    def __init__(self): self.files={};self.private=True;self.fail=None
+    def assert_private(self):
+        if not self.private: raise ValueError('Not private')
+    def read_json(self,name): return json.loads(self.files[name]) if name in self.files else None
+    def put(self,name,data,mutable=False):
+        if self.fail and name.startswith(self.fail): raise RuntimeError('Simulated lost upload')
+        if name in self.files and self.files[name]!=data and not mutable: raise ValueError('Immutable')
+        self.files[name]=data
+        return 'file_'+hashlib.sha256(name.encode()).hexdigest()
+    def json(self,name,data,mutable=False): return self.put(name,encoded(data),mutable)
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);self.package=self.root/'package.zip';create(self.package);self.store=MemoryStore()
+    def test_replay_and_media_dedup_without_database(self):
+        with patch('storage.psql',side_effect=AssertionError('No local DB allowed')):
+            self.assertEqual(publish(self.store,self.package,True)['status'],'imported')
+            old=copy.deepcopy(self.store.files)
+            self.assertEqual(publish(self.store,self.package,True)['status'],'already_imported')
+            self.assertEqual(self.store.files,old)
+        self.assertEqual(len(load_snapshot(self.store)['items']),2)
+        self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_sample_opt_in_and_public_folder_refused(self):
+        with self.assertRaises(ValueError): publish(self.store,self.package)
+        self.assertEqual(self.store.files,{})
+        self.store.private=False
+        with self.assertRaises(ValueError): publish(self.store,self.package,True)
+        self.assertEqual(self.store.files,{})
+    def test_failed_upload_does_not_advance_index_and_can_retry(self):
+        self.store.fail='snapshot-'
+        with self.assertRaises(RuntimeError): publish(self.store,self.package,True)
+        self.assertNotIn('catalog.json',self.store.files)
+        self.store.fail=None
+        publish(self.store,self.package,True)
+        self.assertEqual(len(load_snapshot(self.store)['items']),2)
+        self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_newer_post_wins_and_original_packages_remain(self):
+        publish(self.store,self.package,True)
+        with validate_package(self.package,self.root) as (_,posts,extracted):
+            for p in posts: p['observed_at']='2030-01-01T00:00:00Z';p['text']='updated'
+            source=self.root/'posts.jsonl';source.write_text(''.join(json.dumps(p)+'\n' for p in posts))
+            newer=self.root/'new.zip';pack(source,extracted/'media',newer,sample=True)
+        publish(self.store,newer,True)
+        create(self.root/'old.zip');publish(self.store,self.root/'old.zip',True)
+        self.assertTrue(all(p['text']=='updated' for p in load_snapshot(self.store)['items']))
+        self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_tampered_catalog_snapshot_rejected(self):
+        publish(self.store,self.package,True)
+        catalog=self.store.read_json('catalog.json')
+        self.store.files[catalog['snapshot_name']]=b'{"items":[]}'
+        with self.assertRaises(ValueError): load_snapshot(self.store)
+    def test_monitor_whitelists_metrics_and_omits_sensitive_details(self):
+        p=self.root/'yt-dlp/result.json';p.parent.mkdir();p.write_text(json.dumps({'status':'passed','error':'secret',
+            'validation':{'source_url':'private'},'capture':{'wall_seconds':1.2,'max_process_rss_kib':100,'token':'secret'}}))
+        monitor(self.store,self.root,'passed')
+        report=self.store.files['monitor.json'].decode()
+        self.assertNotIn('secret',report);self.assertNotIn('source_url',report)
+        self.assertEqual(self.store.read_json('monitor.json')['stages'][0]['metrics'][0]['wall_seconds'],1.2)
+
+class Request:
+    def __init__(self,data): self.data=data
+    def execute(self,**kwargs): return self.data
+class Service:
+    def __init__(self,permission='user'): self.permission=permission;self.query=None
+    def files(self): return self
+    def permissions(self): return self
+    def get(self,**kwargs): return Request({'mimeType':'application/vnd.google-apps.folder','capabilities':{'canAddChildren':True}})
+    def list(self,**kwargs):
+        if 'q' in kwargs: self.query=kwargs['q'];return Request({'files':[]})
+        return Request({'permissions':[{'type':self.permission,'role':'reader'}]})
+class DriveBoundaryTests(unittest.TestCase):
+    def test_permissions_and_queries_are_scoped(self):
+        for permission in ('anyone','domain','group'):
+            with self.assertRaises(ValueError): DriveStore(Service(permission),'test_root_123').assert_private()
+        service=Service();store=DriveStore(service,'test_root_123');store.assert_private();store.find('catalog.json')
+        self.assertIn("'test_root_123' in parents",service.query)
+        with self.assertRaises(ValueError): store.find("x' or trashed=true")
+
+if __name__=='__main__': unittest.main()

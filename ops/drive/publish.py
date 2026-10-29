@@ -1,0 +1,108 @@
+"""Publish validated Argus packages to private Drive; commit index only after uploads."""
+import argparse
+import datetime as dt
+import hashlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
+from storage import validate_package, timestamp
+from drive_store import from_environment, encoded, MAX_JSON
+
+FORMAT = 'argus-drive-catalog-v1'
+
+def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
+
+def load_snapshot(store):
+    catalog = store.read_json('catalog.json')
+    if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
+    if catalog.get('format') != FORMAT: raise ValueError('Unsupported cloud catalog')
+    snapshot = store.read_json(catalog['snapshot_name'])
+    if snapshot is None or hashlib.sha256(encoded(snapshot)).hexdigest() != catalog['snapshot_sha256']:
+        raise ValueError('Stored snapshot integrity check failed')
+    return snapshot
+
+def publish(store, archive, allow_sample=False):
+    store.assert_private()
+    previous = load_snapshot(store)
+    with tempfile.TemporaryDirectory() as temp:
+        with validate_package(archive,temp) as (manifest, posts, extracted):
+            if manifest['sample'] and not allow_sample:
+                raise ValueError('Sample package requires explicit opt-in')
+            package_id = manifest['package_id']
+            if package_id in previous['packages']:
+                return {'status':'already_imported','posts':len(previous['items'])}
+            media = {}
+            for entry in manifest['files']:
+                if entry['path'].startswith('media/'):
+                    sha = entry['sha256']
+                    file_id = store.put('media-'+sha,(extracted/entry['path']).read_bytes())
+                    media[sha] = {'sha256':sha,'drive_id':file_id,'size':entry['size']}
+            items = {item['id']:item for item in previous['items']}
+            for post in posts:
+                old = items.get(post['canonical_key'])
+                if old and timestamp(old['observed_at']) >= timestamp(post['observed_at']): continue
+                names = {entry.get('sha256'):str(entry.get('name','')) for entry in post.get('evidence_files',[]) if isinstance(entry,dict)}
+                files = [{**media[sha],'name':Path(names.get(sha) or sha).name} for sha in post['media']]
+                items[post['canonical_key']] = {
+                    'id':post['canonical_key'],'platform':post['platform'],'url':post['post_url'],
+                    'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
+                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files}
+            snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
+                        'packages':previous['packages']+[package_id],'updated_at':now()}
+            raw = encoded(snapshot)
+            if len(raw)>MAX_JSON or len(items)>50000: raise ValueError('Archive index limit reached; sharding required')
+            # Keep original validated publication metadata, including historical versions.
+            store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
+            sha = hashlib.sha256(raw).hexdigest()
+            snapshot_name = 'snapshot-'+sha+'.json'
+            snapshot_id = store.put(snapshot_name,raw)
+            store.json('catalog.json', {'format':FORMAT,'snapshot_name':snapshot_name,
+                'snapshot_id':snapshot_id,'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
+                'posts':len(items),'packages':len(snapshot['packages'])}, mutable=True)
+            return {'status':'imported','posts':len(items),'packages':len(snapshot['packages'])}
+
+def monitor(store, results, state):
+    from json import loads
+    stages=[]
+    for tool in ('yt-dlp','archivebox','sherlock'):
+        path=Path(results)/tool/'result.json'
+        if path.is_file():
+            report=loads(path.read_text(encoding='utf-8'))
+            # No raw logs, source URLs, usernames, tokens, or environment dumps.
+            metrics=[]
+            for name in ('install','init','capture','decode-check'):
+                values=report.get(name,{})
+                clean={key:values[key] for key in ('wall_seconds','max_process_rss_kib')
+                       if type(values.get(key)) in (int,float) and values[key]>=0}
+                if clean: metrics.append({'stage':name,**clean})
+            stages.append({'tool':tool,'status':report.get('status','unknown'),
+                           'observed_at':report.get('observed_at'),'metrics':metrics})
+    store.assert_private()
+    return store.json('monitor.json',{'format':'argus-monitor-v1','updated_at':now(),
+        'state':state,'stages':stages,'run_id':os.environ.get('GITHUB_RUN_ID',''),
+        'repository':'cutebigmonkey-team/ArgusPRO'},mutable=True)
+
+def main():
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise RuntimeError('Cloud publication runs only on GitHub-hosted Actions')
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--package')
+    parser.add_argument('--allow-sample',action='store_true')
+    parser.add_argument('--monitor')
+    parser.add_argument('--state',choices=('passed','failed'),default='passed')
+    args=parser.parse_args()
+    store=from_environment()
+    if args.package:
+        result=publish(store,args.package,args.allow_sample)
+        print('Drive archive:',result['status'],'; posts:',result['posts'])
+    if args.monitor: monitor(store,args.monitor,args.state)
+
+if __name__=='__main__':
+    try: main()
+    except Exception as error:
+        # Google exceptions can include request URLs. Never log raw exception content.
+        print('Drive publication failed ('+type(error).__name__+'). Check configuration, permissions and quota.',file=sys.stderr)
+        sys.exit(1)

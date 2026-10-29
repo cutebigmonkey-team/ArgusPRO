@@ -1,6 +1,12 @@
 name: Verify optional collectors on public examples
 on:
   workflow_dispatch:
+    inputs:
+      storage:
+        type: choice
+        description: Destination for public acceptance examples
+        options: [artifact, drive]
+        default: artifact
 permissions:
   contents: read
 concurrency:
@@ -8,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   public-examples:
+    if: inputs.storage != 'drive'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -52,3 +59,11 @@ jobs:
           path: build-tool-smoke/export/package.zip
           retention-days: 7
           if-no-files-found: error
+
+  private-drive:
+    if: inputs.storage == 'drive'
+    uses: ./.github/workflows/drive-pipeline.yml
+    with:
+      mode: tools
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

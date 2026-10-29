@@ -1,0 +1,20 @@
+name: Verify private Drive archive
+on:
+  push:
+    branches: [backend_argusPRO]
+    paths: ['ops/drive/**', '.github/workflows/drive-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m unittest discover -s ops/drive -p 'test_*.py' -v
