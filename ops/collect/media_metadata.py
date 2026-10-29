@@ -12,12 +12,12 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-SUPPORTED=('youtube','rutube')
+SUPPORTED=('youtube','rutube','tiktok')
 
 def failure(text):
     text=text.lower()
-    for pattern,code in [(r'sign in|login|log in|not a bot','login_required'),
-                         (r'429|too many requests','rate_limited'),(r'403|forbidden','http_403'),
+    for pattern,code in [(r'429|too many requests','rate_limited'),
+                         (r'sign in|login|log in|not a bot','login_required'),(r'403|forbidden','http_403'),
                          (r'unsupported url','unsupported_url'),(r'404|not found|unavailable|private video','unavailable')]:
         if re.search(pattern,text):return code
     return 'extraction_failed'
@@ -43,6 +43,14 @@ def normalize(source,info,limit):
             # JSON-LD already archives live streams under this canonical video URL.
             url='https://rutube.ru/video/'+identity.lower()+'/'
             key='rutube:'+hashlib.sha256(url.encode()).hexdigest()
+        elif platform=='tiktok':
+            if not re.fullmatch(r'\d{8,}',identity) or not url_ok(url):return
+            if urlsplit(url).hostname not in ('tiktok.com','www.tiktok.com'):return
+            match=re.fullmatch(r'/@([A-Za-z0-9_.-]+)/video/(\d{8,})/?',urlsplit(url).path)
+            if not match or match[2]!=identity:return
+            source_handle=re.match(r'/@([A-Za-z0-9_.-]+)',urlsplit(source['url']).path)
+            if source_handle and match[1].lower()!=source_handle[1].lower():return
+            url='https://www.tiktok.com/@'+match[1]+'/video/'+identity;key='tiktok:'+identity
         else:return
         stamp=None
         if isinstance(row.get('timestamp'),(int,float)):
@@ -68,7 +76,7 @@ async def extract(source,limit=5,timeout=45,flat=True):
     command=[sys.executable,'-m','yt_dlp','--ignore-config','--no-plugin-dirs','--no-cache-dir',
              '--proxy','','--skip-download','--dump-single-json','--ignore-no-formats-error',
              '--playlist-end',str(limit),'--socket-timeout','10','--retries','0','--extractor-retries','0',
-             '--no-warnings','--use-extractors','youtube.*,rutube.*','--js-runtimes','node']
+             '--no-warnings','--use-extractors','youtube.*,rutube.*,tiktok,tiktok:user','--js-runtimes','node']
     if flat:command.append('--flat-playlist')
     command+=['--',source['url']]
     start=time.monotonic();status=None

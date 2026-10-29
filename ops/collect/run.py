@@ -38,7 +38,7 @@ HOSTS = {
     'rutube': ('rutube.ru','www.rutube.ru'), 'whatsapp': ('whatsapp.com','www.whatsapp.com'),
 }
 IDENTITIES = {
-    'facebook': r'(?:/(?:posts|permalink)/|[?&]story_fbid=)([A-Za-z0-9_-]+)',
+    'facebook': r'(?:/(?:posts|permalink|videos|reel|reels)/|[?&](?:story_fbid|fbid)=)([A-Za-z0-9_-]+)',
     'instagram': r'/(?:p|reel)/([A-Za-z0-9_-]+)', 'x': r'/status/(\d+)',
     'threads': r'/post/([A-Za-z0-9_-]+)', 'tiktok': r'/video/(\d+)',
     'vk': r'/wall(-?\d+_\d+)', 'ok': r'/(?:topic|statuses)/(\d+)',
@@ -96,7 +96,7 @@ def post(source, key, url, text, published=None, media=()):
 def social_url(url):
     parsed=urllib.parse.urlsplit(url)
     # Facebook query-style permalinks need these two fields; tracking is never identity.
-    query=urllib.parse.urlencode([(k,v) for k,v in urllib.parse.parse_qsl(parsed.query) if k in ('story_fbid','id')])
+    query=urllib.parse.urlencode([(k,v) for k,v in urllib.parse.parse_qsl(parsed.query) if k in ('story_fbid','fbid','id')])
     return urllib.parse.urlunsplit((parsed.scheme,parsed.netloc,parsed.path,query,''))
 
 def telegram(source, limit):
@@ -127,7 +127,7 @@ def feed_posts(source, body, limit):
         key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
         stamp=entry.get('published_parsed') or entry.get('updated_parsed')
         published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
-        content=entry.get('summary','') or next(iter(entry.get('content',[])),{}).get('value','')
+        content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
         text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
         media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
         items.append(post(source,key,url,text,published,media))
@@ -153,7 +153,12 @@ def feeds(source, limit):
             if link.get('type') not in ('application/rss+xml','application/atom+xml'): continue
             candidate=urllib.parse.urljoin(final,link['href'])
             if urllib.parse.urlsplit(candidate).hostname != urllib.parse.urlsplit(final).hostname: continue
-            feed_body,_=fetch(candidate);items=feed_posts(source,feed_body,limit)
+            try:
+                feed_body,_=fetch(candidate);items=feed_posts(source,feed_body,limit)
+            except urllib.error.HTTPError as error:
+                if error.code==429:raise
+                continue
+            except (ValueError,urllib.error.URLError,TimeoutError):continue
             if items: break
         if not items:
             from web_pages import article_rows,article_links
@@ -177,65 +182,39 @@ def rutube(source,limit):
     return items
 
 async def social(browser, source, limit):
-    platform=source['platform']; context=await browser.new_context(locale='uk-UA',service_workers='block')
-    page=await context.new_page()
-    async def route(request):
-        try:
-            if request.request.resource_type in ('media','font','image'): return await request.abort()
-            safe_url(request.request.url)
-            await request.continue_()
-        except Exception: await request.abort()
-    await context.route('**/*',route)
-    try:
-        response=await page.goto(source['url'],wait_until='domcontentloaded',timeout=18000)
-        if response and response.status>=400: raise ValueError('http_'+str(response.status))
-        await page.wait_for_timeout(1500)
-        if re.search(r'/(?:login|accounts/login|checkpoint|auth)(?:/|\?|$)',page.url,re.I): raise ValueError('login_required')
-        body=await page.locator('body').inner_text(timeout=3000)
-        if re.search(r'captcha|verify you are human|just a moment|проверка браузера',body[:10000],re.I): raise ValueError('challenge_required')
-        for _ in range(2):
-            await page.evaluate('window.scrollBy(0,window.innerHeight*2)'); await page.wait_for_timeout(700)
-        if platform in ('max','whatsapp'):raise ValueError('verified_post_identity_unavailable')
-        adapter={'tiktok':'TikTok','instagram':'Instagram','vk':'Vk','ok':'Ok','threads':'Threads','x':'X'}.get(platform)
-        if adapter:
-            cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
-            expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
-            if not expression:raise ValueError('adapter_expression_missing')
-            extracted=await page.evaluate(expression[1])
-            rows=[{'text':r.get('text',''),'time':r.get('publishedAt'),'links':[r.get('url','')],'images':r.get('images',[])} for r in extracted]
-        else:
-            rows=await page.locator("article,[role=article],.feed-w,.post-card,[data-testid=post],.wall_item").evaluate_all('''nodes => nodes.slice(0,100).map(n=>({text:n.innerText||'',time:n.querySelector('time')?.getAttribute('datetime'),links:[...n.querySelectorAll('a[href]')].map(a=>a.href),images:[...n.querySelectorAll('img[src]')].map(i=>i.src)}))''')
-        items=[];seen=set()
-        for row in rows:
-            for link in row['links']:
-                if urllib.parse.urlsplit(link).hostname not in HOSTS[platform]: continue
-                identity=re.search(IDENTITIES[platform],link)
-                if not identity or identity[1] in seen: continue
-                seen.add(identity[1])
-                item=post(source,platform+':'+identity[1],social_url(link),row['text'],row['time'],row['images'])
-                item['capture_mode']='visible_public_card'
-                item['text_may_be_truncated']=True
-                items.append(item);break
-            if len(items)>=limit: break
-        if not items and re.search(r'sign in|log in|увійти|войти',body,re.I): raise ValueError('login_required')
-        return items
-    finally: await context.close()
+    from browser_public import collect
+    return await collect(browser,source,limit)
+
+
 
 def source_valid(source):
     platform=source.get('platform'); url=source.get('url','')
     if platform not in PLATFORMS or not url_ok(url): return False
     host=urllib.parse.urlsplit(url).hostname
+    if platform=='instagram' and urllib.parse.urlsplit(url).path.strip('/').split('/')[0] in ('accounts','explore','direct'):return False
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 
 def error_code(error):
     if isinstance(error,urllib.error.HTTPError): return 'http_'+str(error.code)
     if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
+    if type(error).__module__.startswith('playwright') and type(error).__name__=='TimeoutError':return 'timeout'
     if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
     if isinstance(error,urllib.error.URLError): return 'network_error'
     return 'collection_failed'
 
 async def collect_source(browser,source,limit,media_fallback=False):
-    items=[];status='ok'
+    items=[];status='ok';attempts=[]
+    if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
+    platform=source['platform']
+    profile_path=urllib.parse.urlsplit(source['url']).path
+    if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and re.fullmatch(r'/[A-Za-z0-9_]+/?',profile_path)):
+        from public_embeds import collect as embed
+        try:
+            items=await asyncio.wait_for(asyncio.to_thread(embed,source,limit),timeout=18)
+            status='ok' if items else 'no_public_posts'
+        except Exception as error:status=error_code(error)
+        attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
+        if items or status=='http_429':return items,status,attempts
     direct=source.get('platform') in ('telegram','rss','youtube','reddit','mailru','rutube')
     try:
         if not source_valid(source):raise ValueError('invalid_source')
@@ -245,13 +224,23 @@ async def collect_source(browser,source,limit,media_fallback=False):
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
         if not items:status='no_public_posts'
     except Exception as error:status=error_code(error)
-    attempts=[{'tool':'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)}]
-    if media_fallback and not items and source.get('platform') in ('youtube','rutube') and status not in ('invalid_source','http_429'):
+    attempts.append({'tool':'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)})
+    if browser and not items and platform in ('rss','mailru') and status not in ('invalid_source','http_429','challenge_required'):
+        from browser_public import website
+        try:
+            recovered=await asyncio.wait_for(website(browser,source,limit),timeout=50)
+            attempts.append({'tool':'playwright_article','status':'ok' if recovered else 'no_public_posts','posts':len(recovered)})
+            if recovered:items=recovered;status='ok'
+        except Exception as error:
+            fallback_status=error_code(error);attempts.append({'tool':'playwright_article','status':fallback_status,'posts':0})
+            if fallback_status in ('http_429','challenge_required'):status=fallback_status
+    if media_fallback and not items and source.get('platform') in ('youtube','rutube','tiktok') and status not in ('invalid_source','http_429','challenge_required'):
         from media_metadata import extract
         try:
             recovered,diagnostic=await extract(source,min(limit,5))
             attempts.append(diagnostic)
             if recovered:items=recovered;status='ok'
+            elif diagnostic['status']=='rate_limited':status='http_429'
         except Exception as error:attempts.append({'tool':'yt-dlp','status':error_code(error),'posts':0})
     return items,status,attempts
 

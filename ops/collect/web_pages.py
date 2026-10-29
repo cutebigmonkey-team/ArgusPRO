@@ -40,7 +40,23 @@ def article_rows(body,url):
         images=[i.get('url','') if isinstance(i,dict) else i for i in images]
         rows.append({'url':identity,'text':str(title)+'\n\n'+str(text),'published_at':stamp,'media':images,
                      'capture_mode':'structured_article' if doc.get('articleBody') else 'public_article_excerpt'})
-    return rows
+    if rows:return rows
+    # Many news sites expose OpenGraph/article metadata instead of JSON-LD.
+    # Require an article type, a publication timestamp, and an article URL.
+    def meta(key):
+        node=soup.find('meta',attrs={'property':key}) or soup.find('meta',attrs={'name':key})
+        return node.get('content','') if node else ''
+    if meta('og:type') not in ('article','news'):return []
+    stamp=meta('article:published_time') or meta('datePublished')
+    title=meta('og:title')
+    canonical=soup.find('link',rel='canonical')
+    identity=urljoin(url,canonical.get('href') if canonical and canonical.get('href') else meta('og:url') or url).split('#')[0]
+    if not stamp or not title or urlsplit(identity).hostname!=urlsplit(url).hostname or urlsplit(identity).path in ('','/'):return []
+    article=soup.find('article') or soup.select_one('[itemprop="articleBody"],.article-body,.news-content')
+    paragraphs=[p.get_text(' ',strip=True) for p in article.select('p')] if article else []
+    text='\n'.join(p for p in paragraphs if p) or meta('og:description') or meta('description')
+    return [{'url':identity,'text':title+'\n\n'+text,'published_at':stamp,'media':[meta('og:image')],
+             'capture_mode':'public_article_excerpt'}]
 
 def article_links(body,url,limit):
     soup,_=documents(body);links=[]
