@@ -8,11 +8,31 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns]
+        options: [verify, sample, tools, dns, catalog, collectors]
         default: verify
 permissions:
   contents: read
 jobs:
+  export-catalog:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'catalog'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'psycopg[binary]==3.2.10'
+      - run: python ops/collect/catalog.py
+        env:
+          ARGUS_LEGACY_CATALOG_DSN: ${{ secrets.ARGUS_LEGACY_CATALOG_DSN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-source-catalog
+          path: collection/sources.json
+          retention-days: 2
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
