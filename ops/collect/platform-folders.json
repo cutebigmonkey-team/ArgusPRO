@@ -48,6 +48,18 @@
     "reddit": {
       "name": "Reddit",
       "folder_id": "1VAUNKT1YW_iE5MIZTh84r_MHsKgTWNio"
+    },
+    "rutube": {
+      "name": "RuTube",
+      "folder_id": "1boYvtOjMYi31EhmZLIwbQRAEesUkGg74"
+    },
+    "mailru": {
+      "name": "Mail.ru",
+      "folder_id": "1zWuE3I9S4iKPOfcClDsZ-BkPDBWWLf3s"
+    },
+    "whatsapp": {
+      "name": "WhatsApp",
+      "folder_id": "1lVn8JYWPi0nUbEOlyUwDxDXG6MMsYFjM"
     }
   }
 }

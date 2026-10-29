@@ -13,7 +13,12 @@ jobs:
   collect:
     if: github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,10 +30,10 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - name: Collect real public posts without archive credentials
-        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 10 --posts 10
+        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12
       - uses: actions/upload-artifact@v4
         with:
-          name: argus-platform-collection
+          name: argus-platform-part-${{ matrix.shard }}
           path: |
             collection/output/package.zip
             collection/output/report.json
@@ -46,11 +51,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install -r ops/drive/requirements.txt
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
       - uses: actions/download-artifact@v4
         with:
-          name: argus-platform-collection
-          path: cloud-input
+          pattern: argus-platform-part-*
+          path: cloud-parts
+      - name: Reconcile all source results and deduplicate shard records
+        run: python ops/collect/merge.py --input cloud-parts --catalog ops/collect/sources.json --output cloud-input --shards 12
       - name: Publish and verify idempotent import
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

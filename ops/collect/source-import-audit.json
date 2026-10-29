@@ -1,0 +1,68 @@
+{
+  "sheet_nonempty_rows": {
+    "Facebook ДСНС": 153,
+    "ДСНС ресурси": 375,
+    "Instagram ДСНС": 8,
+    "Telegram ДСНС": 13,
+    "TikTok ДСНС": 53,
+    "Youtube ДСНС": 25,
+    "Sites ДСНС": 23,
+    "VK Russia": 12,
+    "Sites Russia": 26,
+    "Telegram Russia": 14,
+    "MailRU": 3,
+    "Instagram Russia": 2,
+    "RuTube Russia": 4,
+    "OK Russia": 2
+  },
+  "url_occurrences": 710,
+  "unique_sources": 507,
+  "duplicate_occurrences": 203,
+  "platforms": {
+    "facebook": 225,
+    "rss": 60,
+    "x": 7,
+    "telegram": 48,
+    "instagram": 62,
+    "youtube": 55,
+    "tiktok": 23,
+    "threads": 3,
+    "whatsapp": 3,
+    "vk": 12,
+    "mailru": 3,
+    "rutube": 4,
+    "ok": 2
+  },
+  "issues": [
+    {
+      "sheet": "Telegram ДСНС",
+      "cell": "A1",
+      "value": "https://web.telegram.org/a/#-1001724344498",
+      "reason": "telegram_public_username_required"
+    },
+    {
+      "sheet": "Telegram ДСНС",
+      "cell": "A10",
+      "value": "https://web.telegram.org/a/#-1001841312323",
+      "reason": "telegram_public_username_required"
+    },
+    {
+      "sheet": "Youtube ДСНС",
+      "cell": "A9",
+      "value": "ГУ ДСНС у Запорізькій області",
+      "reason": "missing_url"
+    },
+    {
+      "sheet": "Sites ДСНС",
+      "cell": "A4",
+      "value": "volyn@dsns.gov.ua",
+      "reason": "email_not_monitoring_url"
+    },
+    {
+      "sheet": "Sites ДСНС",
+      "cell": "A5",
+      "value": "dnipropetrovsk@dsns.gov.ua",
+      "reason": "email_not_monitoring_url"
+    }
+  ]
+}

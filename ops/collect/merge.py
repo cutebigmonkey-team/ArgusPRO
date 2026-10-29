@@ -1,0 +1,58 @@
+"""Validate every shard and reconcile every enabled source before publication."""
+import argparse
+import collections
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
+from storage import validate_package,pack
+from run import PLATFORMS,now
+
+def merge(directory,catalog_path,output,shards):
+    root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
+    expected={s['id'] for s in catalog['sources'] if s.get('enabled',True)}
+    digest=hashlib.sha256(Path(catalog_path).read_bytes()).hexdigest()
+    seen=set();posts={};results=[];reports=[]
+    for index in range(shards):
+        directory=root/f'argus-platform-part-{index}'
+        report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
+        if report['shard_index']!=index or report['shard_count']!=shards or report['catalog_sha256']!=digest:
+            raise ValueError('Mismatched shard or catalog')
+        for result in report['sources']:
+            identity=result['source_id']
+            if identity not in expected or identity in seen:raise ValueError('Unexpected or repeated source result')
+            seen.add(identity);results.append(result)
+        with tempfile.TemporaryDirectory() as temp:
+            with validate_package(directory/'package.zip',temp) as (manifest,items,_):
+                if manifest['sample']:raise ValueError('Sample shard rejected')
+                for item in items:
+                    if item['media']:raise ValueError('Binary media are not part of this collection mode')
+                    old=posts.get(item['canonical_key'])
+                    if not old or item['observed_at']>old['observed_at']:posts[item['canonical_key']]=item
+        reports.append(report)
+    if seen!=expected:raise ValueError('Missing enabled sources')
+    summaries=[]
+    for platform in PLATFORMS:
+        configured=[s for s in catalog['sources'] if s['platform']==platform]
+        entries=[r for r in results if r['platform']==platform]
+        count=sum(p['platform']==platform for p in posts.values())
+        summaries.append({'platform':platform,'configured':len(configured),'enabled':len(entries),'selected':len(entries),
+            'disabled':len(configured)-len(entries),'deferred':0,'posts':count,
+            'results':dict(collections.Counter(r['status'] for r in entries)),
+            'status':'no_sources' if not configured else 'collected' if count else 'no_posts'})
+    report={'format':'argus-collection-report-v1','run_id':reports[0]['run_id'],'updated_at':now(),
+            'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
+            'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
+            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards}
+    out=Path(output);out.mkdir(parents=True,exist_ok=True)
+    (out/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
+    (out/'report.json').write_text(json.dumps(report,ensure_ascii=False),encoding='utf-8')
+    (out/'posts.jsonl').write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in posts.values()),encoding='utf-8')
+    (out/'media').mkdir(exist_ok=True);pack(out/'posts.jsonl',out/'media',out/'package.zip')
+    print(json.dumps({'sources_reconciled':len(seen),'unique_posts':len(posts),'platforms':summaries}))
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--input',required=True);p.add_argument('--catalog',required=True);p.add_argument('--output',required=True);p.add_argument('--shards',type=int,required=True);a=p.parse_args()
+    merge(a.input,a.catalog,a.output,a.shards)

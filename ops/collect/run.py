@@ -25,16 +25,17 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 
-PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit')
+PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
     'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
     'x': ('x.com','www.x.com','twitter.com','www.twitter.com'),
     'facebook': ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'),
     'instagram': ('instagram.com','www.instagram.com'),
-    'tiktok': ('tiktok.com','www.tiktok.com'), 'threads': ('threads.net','www.threads.net','threads.com','www.threads.com'),
+    'tiktok': ('tiktok.com','www.tiktok.com','vt.tiktok.com','vm.tiktok.com'), 'threads': ('threads.net','www.threads.net','threads.com','www.threads.com'),
     'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru'),
     'ok': ('ok.ru','www.ok.ru','m.ok.ru'), 'max': ('max.ru','web.max.ru','www.max.ru'),
     'reddit': ('reddit.com','www.reddit.com','old.reddit.com'),
+    'rutube': ('rutube.ru','www.rutube.ru'), 'whatsapp': ('whatsapp.com','www.whatsapp.com'),
 }
 IDENTITIES = {
     'facebook': r'(?:/(?:posts|permalink)/|[?&]story_fbid=)([A-Za-z0-9_-]+)',
@@ -146,14 +147,33 @@ def feeds(source, limit):
         if not match: raise ValueError('invalid_subreddit')
         url='https://www.reddit.com/r/'+match[1]+'/new/.rss'
     body,final=fetch(url); items=feed_posts(source,body,limit)
-    if not items and platform=='rss':
+    if not items and platform in ('rss','mailru'):
         soup=BeautifulSoup(body,'html.parser')
         for link in soup.select('link[rel="alternate"][href]')[:4]:
             if link.get('type') not in ('application/rss+xml','application/atom+xml'): continue
             candidate=urllib.parse.urljoin(final,link['href'])
             if urllib.parse.urlsplit(candidate).hostname != urllib.parse.urlsplit(final).hostname: continue
-            body,_=fetch(candidate);items=feed_posts(source,body,limit)
+            feed_body,_=fetch(candidate);items=feed_posts(source,feed_body,limit)
             if items: break
+        if not items:
+            from web_pages import article_rows,article_links
+            records=article_rows(body,final)
+            if not records:
+                for link in article_links(body,final,min(limit,3)):
+                    try:
+                        article_body,article_url=fetch(link);records+=article_rows(article_body,article_url)
+                    except (ValueError,urllib.error.URLError,TimeoutError):continue
+            for row in records[:limit]:
+                item=post(source,platform+':'+hashlib.sha256(row['url'].encode()).hexdigest(),row['url'],plain(row['text']),row['published_at'],row['media'])
+                item['text_may_be_truncated']=row['capture_mode']=='public_article_excerpt';items.append(item)
+    return items
+
+def rutube(source,limit):
+    from web_pages import article_rows
+    body,url=fetch(source['url']);items=[]
+    for row in article_rows(body,url)[:limit]:
+        item=post(source,'rutube:'+hashlib.sha256(row['url'].encode()).hexdigest(),row['url'],plain(row['text']),row['published_at'],row['media'])
+        item['text_may_be_truncated']=True;items.append(item)
     return items
 
 async def social(browser, source, limit):
@@ -175,7 +195,16 @@ async def social(browser, source, limit):
         if re.search(r'captcha|verify you are human|just a moment|проверка браузера',body[:10000],re.I): raise ValueError('challenge_required')
         for _ in range(2):
             await page.evaluate('window.scrollBy(0,window.innerHeight*2)'); await page.wait_for_timeout(700)
-        rows=await page.locator("article,[role=article],.feed-w,.post-card,[data-testid=post],.wall_item").evaluate_all('''nodes => nodes.slice(0,100).map(n=>({text:n.innerText||'',time:n.querySelector('time')?.getAttribute('datetime'),links:[...n.querySelectorAll('a[href]')].map(a=>a.href),images:[...n.querySelectorAll('img[src]')].map(i=>i.src)}))''')
+        if platform in ('max','whatsapp'):raise ValueError('verified_post_identity_unavailable')
+        adapter={'tiktok':'TikTok','instagram':'Instagram','vk':'Vk','ok':'Ok','threads':'Threads','x':'X'}.get(platform)
+        if adapter:
+            cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
+            expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
+            if not expression:raise ValueError('adapter_expression_missing')
+            extracted=await page.evaluate(expression[1])
+            rows=[{'text':r.get('text',''),'time':r.get('publishedAt'),'links':[r.get('url','')],'images':r.get('images',[])} for r in extracted]
+        else:
+            rows=await page.locator("article,[role=article],.feed-w,.post-card,[data-testid=post],.wall_item").evaluate_all('''nodes => nodes.slice(0,100).map(n=>({text:n.innerText||'',time:n.querySelector('time')?.getAttribute('datetime'),links:[...n.querySelectorAll('a[href]')].map(a=>a.href),images:[...n.querySelectorAll('img[src]')].map(i=>i.src)}))''')
         items=[];seen=set()
         for row in rows:
             for link in row['links']:
@@ -195,7 +224,8 @@ async def social(browser, source, limit):
 def source_valid(source):
     platform=source.get('platform'); url=source.get('url','')
     if platform not in PLATFORMS or not url_ok(url): return False
-    return platform=='rss' or urllib.parse.urlsplit(url).hostname in HOSTS[platform]
+    host=urllib.parse.urlsplit(url).hostname
+    return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 
 def error_code(error):
     if isinstance(error,urllib.error.HTTPError): return 'http_'+str(error.code)
@@ -219,8 +249,8 @@ async def run(args):
                 begin=time.monotonic();items=[];status='ok'
                 try:
                     if not source_valid(source): raise ValueError('invalid_source')
-                    if source['platform'] in ('telegram','rss','youtube','reddit'):
-                        fn=telegram if source['platform']=='telegram' else feeds
+                    if source['platform'] in ('telegram','rss','youtube','reddit','mailru','rutube'):
+                        fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
                         items=await asyncio.wait_for(asyncio.to_thread(fn,source,args.posts),timeout=50)
                     else: items=await asyncio.wait_for(social(browser,source,args.posts),timeout=35)
                     if not items: status='no_public_posts'
@@ -234,7 +264,8 @@ async def run(args):
         for platform in PLATFORMS:
             candidates=[s for s in sources if s.get('platform')==platform]
             active=[s for s in candidates if s.get('enabled',s.get('status','active')=='active')]
-            chosen=active[:args.sources_per_platform];selected+=chosen
+            eligible=active if args.sources_per_platform==0 else active[:args.sources_per_platform]
+            chosen=[s for s in eligible if int(hashlib.sha256(s['id'].encode()).hexdigest(),16)%args.shard_count==args.shard_index];selected+=chosen
             summaries.append({'platform':platform,'configured':len(candidates),'enabled':len(active),'selected':len(chosen),
                               'deferred':max(0,len(active)-len(chosen)),'disabled':len(candidates)-len(active)})
         await asyncio.gather(*(one(s) for s in selected))
@@ -246,7 +277,8 @@ async def run(args):
         summary['status']='no_sources' if not summary['configured'] else ('collected' if summary['posts'] else 'no_posts')
     report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
-            'catalog_provenance':catalog.get('provenance','unknown'),'platforms':summaries,'sources':results}
+            'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
+            'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
@@ -259,6 +291,7 @@ async def run(args):
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--sources',required=True);parser.add_argument('--output',default='collection/output')
     parser.add_argument('--sources-per-platform',type=int,default=10);parser.add_argument('--posts',type=int,default=10)
+    parser.add_argument('--shard-index',type=int,default=0);parser.add_argument('--shard-count',type=int,default=1)
     args=parser.parse_args()
-    if not 1<=args.sources_per_platform<=100 or not 1<=args.posts<=30: parser.error('Bounds exceeded')
+    if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))
