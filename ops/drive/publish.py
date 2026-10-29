@@ -49,7 +49,9 @@ def publish(store, archive, allow_sample=False):
                 items[post['canonical_key']] = {
                     'id':post['canonical_key'],'platform':post['platform'],'url':post['post_url'],
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
-                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files}
+                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files,
+                    'source_name':str(post.get('source_name',''))[:1000],
+                    'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
             raw = encoded(snapshot)

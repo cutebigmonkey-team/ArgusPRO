@@ -1,0 +1,53 @@
+{
+  "root": "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn",
+  "platforms": {
+    "telegram": {
+      "name": "Telegram",
+      "folder_id": "1exHpyP_ktzbFaL91tkutymIl5zRmKqKJ"
+    },
+    "youtube": {
+      "name": "YouTube",
+      "folder_id": "1GJX-ogyO6kMl7KKX_8AmVDnbPDZyF7d_"
+    },
+    "x": {
+      "name": "X (Twitter)",
+      "folder_id": "1qEyFFiuYVVa0gYfg8B856LSJoGLd8Okc"
+    },
+    "facebook": {
+      "name": "Facebook",
+      "folder_id": "16tn08ScxhtxZ6Otg1CLUchKkkd5mUKa1"
+    },
+    "instagram": {
+      "name": "Instagram",
+      "folder_id": "1OlTMjchI9KwqqDHzLIWZgb_EDefWSwl5"
+    },
+    "rss": {
+      "name": "RSS",
+      "folder_id": "1iKJk5jbW9lMwMjSPrq2k_xEMXGscRXE5"
+    },
+    "tiktok": {
+      "name": "TikTok",
+      "folder_id": "1vMK8p4MqN2QOeiLyKIcRfV82OqiMRp1y"
+    },
+    "threads": {
+      "name": "Threads",
+      "folder_id": "1Vk-bANNGGR1b8XhCXxhmdwgmGwW8qot2"
+    },
+    "vk": {
+      "name": "VK",
+      "folder_id": "154ScJJUjDXeTgOfWhniPq7DI4RtFhSJt"
+    },
+    "ok": {
+      "name": "OK",
+      "folder_id": "1Ie2cdhdYhuH1u5PL1oxI-XHRonzi96z-"
+    },
+    "max": {
+      "name": "MAX",
+      "folder_id": "1FPkHicx8cxUTauLpASccG4l7CZqw0P6m"
+    },
+    "reddit": {
+      "name": "Reddit",
+      "folder_id": "1VAUNKT1YW_iE5MIZTh84r_MHsKgTWNio"
+    }
+  }
+}

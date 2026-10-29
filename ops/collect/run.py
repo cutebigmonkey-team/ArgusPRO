@@ -1,0 +1,254 @@
+"""Bounded public collection on GitHub-hosted runners. No database or Drive credentials.
+
+Only post-shaped records are accepted. Login walls, challenges and absent sources
+produce reports, never synthetic posts. Media URLs are retained, not downloaded.
+"""
+import argparse
+import asyncio
+import calendar
+import collections
+import datetime as dt
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from functools import lru_cache
+
+from bs4 import BeautifulSoup
+import feedparser
+
+PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit')
+HOSTS = {
+    'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
+    'x': ('x.com','www.x.com','twitter.com','www.twitter.com'),
+    'facebook': ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'),
+    'instagram': ('instagram.com','www.instagram.com'),
+    'tiktok': ('tiktok.com','www.tiktok.com'), 'threads': ('threads.net','www.threads.net','threads.com','www.threads.com'),
+    'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru'),
+    'ok': ('ok.ru','www.ok.ru','m.ok.ru'), 'max': ('max.ru','web.max.ru','www.max.ru'),
+    'reddit': ('reddit.com','www.reddit.com','old.reddit.com'),
+}
+IDENTITIES = {
+    'facebook': r'(?:/(?:posts|permalink)/|[?&]story_fbid=)([A-Za-z0-9_-]+)',
+    'instagram': r'/(?:p|reel)/([A-Za-z0-9_-]+)', 'x': r'/status/(\d+)',
+    'threads': r'/post/([A-Za-z0-9_-]+)', 'tiktok': r'/video/(\d+)',
+    'vk': r'/wall(-?\d+_\d+)', 'ok': r'/(?:topic|statuses)/(\d+)',
+    'max': r'/c/(-?\d+/[A-Za-z0-9_-]+)',
+}
+
+def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
+
+def url_ok(url):
+    try:
+        u = urllib.parse.urlsplit(url)
+        return u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and u.port in (None,80,443)
+    except (ValueError,TypeError): return False
+
+@lru_cache(maxsize=4096)
+def public_host(host):
+    addresses = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+    if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
+        raise ValueError('private_destination')
+
+def safe_url(url):
+    if not url_ok(url): raise ValueError('invalid_url')
+    public_host(urllib.parse.urlsplit(url).hostname)
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe_url(newurl)
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def fetch(url):
+    safe_url(url)
+    request = urllib.request.Request(url, headers={'User-Agent':'ArgusPRO/1.0 public-feed-reader','Accept':'application/atom+xml,application/rss+xml,text/html;q=0.8,*/*;q=0.5'})
+    with urllib.request.build_opener(Redirects()).open(request,timeout=12) as response:
+        data = response.read(8*1024**2+1)
+        if len(data)>8*1024**2: raise ValueError('response_too_large')
+        return data, response.url
+
+def plain(value): return BeautifulSoup(str(value),'html.parser').get_text(' ',strip=True)[:100000]
+
+def date(value):
+    if not value: return None
+    try:
+        parsed=dt.datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        if parsed.tzinfo is None: return None
+        return parsed.astimezone(dt.timezone.utc).isoformat()
+    except (ValueError,TypeError): return None
+
+def post(source, key, url, text, published=None, media=()):
+    if not url_ok(url): raise ValueError('invalid_post_url')
+    return {'canonical_key':key,'platform':source['platform'],'post_url':url,'text':text[:100000],
+            'published_at':date(published),'observed_at':now(),'media':[],
+            'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
+            'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
+
+def telegram(source, limit):
+    channel=urllib.parse.urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
+    if not re.fullmatch(r'[A-Za-z0-9_]{3,64}',channel): raise ValueError('invalid_channel')
+    body,_=fetch('https://t.me/s/'+channel)
+    soup=BeautifulSoup(body,'html.parser'); items=[]
+    for node in soup.select('.tgme_widget_message[data-post]'):
+        identity=node.get('data-post','')
+        if not re.fullmatch(re.escape(channel)+r'/\d+',identity,re.I): continue
+        text=node.select_one('.tgme_widget_message_text'); stamp=node.select_one('time[datetime]')
+        media=[]
+        for element in node.select('[style]'):
+            media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
+        media += [element.get('src') for element in node.select('video[src],video source[src]')]
+        if text is None and not media: continue
+        items.append(post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
+                          text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media))
+    return items[-limit:]
+
+def feed_posts(source, body, limit):
+    parsed=feedparser.parse(body); items=[]
+    for entry in parsed.entries[:limit]:
+        url=entry.get('link','')
+        if not url_ok(url): continue
+        platform=source['platform']
+        identity=entry.get('yt_videoid') if platform=='youtube' else None
+        key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
+        stamp=entry.get('published_parsed') or entry.get('updated_parsed')
+        published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
+        content=entry.get('summary','') or next(iter(entry.get('content',[])),{}).get('value','')
+        text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
+        media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
+        items.append(post(source,key,url,text,published,media))
+    return items
+
+def feeds(source, limit):
+    url=source['url']; platform=source['platform']
+    if platform=='youtube':
+        match=re.search(r'/channel/(UC[A-Za-z0-9_-]{22})',url)
+        if not match:
+            body,_=fetch(url)
+            match=re.search(r'"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{22})"',body.decode('utf-8','replace'))
+            if not match: raise ValueError('channel_id_unresolved')
+        url='https://www.youtube.com/feeds/videos.xml?channel_id='+match[1]
+    elif platform=='reddit':
+        match=re.search(r'/r/([A-Za-z0-9_]+)',url)
+        if not match: raise ValueError('invalid_subreddit')
+        url='https://www.reddit.com/r/'+match[1]+'/new/.rss'
+    body,final=fetch(url); items=feed_posts(source,body,limit)
+    if not items and platform=='rss':
+        soup=BeautifulSoup(body,'html.parser')
+        for link in soup.select('link[rel="alternate"][href]')[:4]:
+            if link.get('type') not in ('application/rss+xml','application/atom+xml'): continue
+            candidate=urllib.parse.urljoin(final,link['href'])
+            if urllib.parse.urlsplit(candidate).hostname != urllib.parse.urlsplit(final).hostname: continue
+            body,_=fetch(candidate);items=feed_posts(source,body,limit)
+            if items: break
+    return items
+
+async def social(browser, source, limit):
+    platform=source['platform']; context=await browser.new_context(locale='uk-UA',service_workers='block')
+    page=await context.new_page()
+    async def route(request):
+        try:
+            if request.request.resource_type in ('media','font','image'): return await request.abort()
+            safe_url(request.request.url)
+            await request.continue_()
+        except Exception: await request.abort()
+    await context.route('**/*',route)
+    try:
+        response=await page.goto(source['url'],wait_until='domcontentloaded',timeout=18000)
+        if response and response.status>=400: raise ValueError('http_'+str(response.status))
+        await page.wait_for_timeout(1500)
+        if re.search(r'/(?:login|accounts/login|checkpoint|auth)(?:/|\?|$)',page.url,re.I): raise ValueError('login_required')
+        body=await page.locator('body').inner_text(timeout=3000)
+        if re.search(r'captcha|verify you are human|just a moment|проверка браузера',body[:10000],re.I): raise ValueError('challenge_required')
+        for _ in range(2):
+            await page.evaluate('window.scrollBy(0,window.innerHeight*2)'); await page.wait_for_timeout(700)
+        rows=await page.locator("article,[role=article],.feed-w,.post-card,[data-testid=post],.wall_item").evaluate_all('''nodes => nodes.slice(0,100).map(n=>({text:n.innerText||'',time:n.querySelector('time')?.getAttribute('datetime'),links:[...n.querySelectorAll('a[href]')].map(a=>a.href),images:[...n.querySelectorAll('img[src]')].map(i=>i.src)}))''')
+        items=[];seen=set()
+        for row in rows:
+            for link in row['links']:
+                if urllib.parse.urlsplit(link).hostname not in HOSTS[platform]: continue
+                identity=re.search(IDENTITIES[platform],link)
+                if not identity or identity[1] in seen: continue
+                seen.add(identity[1]);items.append(post(source,platform+':'+identity[1],link,row['text'],row['time'],row['images']));break
+            if len(items)>=limit: break
+        if not items and re.search(r'sign in|log in|увійти|войти',body,re.I): raise ValueError('login_required')
+        return items
+    finally: await context.close()
+
+def source_valid(source):
+    platform=source.get('platform'); url=source.get('url','')
+    if platform not in PLATFORMS or not url_ok(url): return False
+    return platform=='rss' or urllib.parse.urlsplit(url).hostname in HOSTS[platform]
+
+def error_code(error):
+    if isinstance(error,urllib.error.HTTPError): return 'http_'+str(error.code)
+    if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
+    if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
+    if isinstance(error,urllib.error.URLError): return 'network_error'
+    return 'collection_failed'
+
+async def run(args):
+    from playwright.async_api import async_playwright
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise RuntimeError('Collection requires a GitHub-hosted runner')
+    start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
+    catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
+    sources=catalog['sources']; results=[]; all_posts={}
+    semaphore=asyncio.Semaphore(3)
+    async with async_playwright() as playwright:
+        browser=await playwright.chromium.launch(headless=True)
+        async def one(source):
+            async with semaphore:
+                begin=time.monotonic();items=[];status='ok'
+                try:
+                    if not source_valid(source): raise ValueError('invalid_source')
+                    if source['platform'] in ('telegram','rss','youtube','reddit'):
+                        fn=telegram if source['platform']=='telegram' else feeds
+                        items=await asyncio.wait_for(asyncio.to_thread(fn,source,args.posts),timeout=50)
+                    else: items=await asyncio.wait_for(social(browser,source,args.posts),timeout=35)
+                    if not items: status='no_public_posts'
+                except Exception as error: status=error_code(error)
+                for item in items: all_posts[item['canonical_key']]=item
+                record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
+                        'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2)}
+                results.append(record)
+                print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
+        selected=[];summaries=[]
+        for platform in PLATFORMS:
+            candidates=[s for s in sources if s.get('platform')==platform]
+            active=[s for s in candidates if s.get('enabled',s.get('status','active')=='active')]
+            chosen=active[:args.sources_per_platform];selected+=chosen
+            summaries.append({'platform':platform,'configured':len(candidates),'enabled':len(active),'selected':len(chosen),
+                              'deferred':max(0,len(active)-len(chosen)),'disabled':len(candidates)-len(active)})
+        await asyncio.gather(*(one(s) for s in selected))
+        await browser.close()
+    for summary in summaries:
+        records=[r for r in results if r['platform']==summary['platform']]
+        summary['posts']=sum(r['posts'] for r in records)
+        summary['results']=dict(collections.Counter(r['status'] for r in records))
+        summary['status']='no_sources' if not summary['configured'] else ('collected' if summary['posts'] else 'no_posts')
+    report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
+            'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
+            'catalog_provenance':catalog.get('provenance','unknown'),'platforms':summaries,'sources':results}
+    (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
+    posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
+    media=root/'media';media.mkdir(exist_ok=True)
+    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
+    from storage import pack
+    pack(posts,media,root/'package.zip')
+    print(json.dumps({'total_posts':len(all_posts),'platforms':summaries}),flush=True)
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--sources',required=True);parser.add_argument('--output',default='collection/output')
+    parser.add_argument('--sources-per-platform',type=int,default=10);parser.add_argument('--posts',type=int,default=10)
+    args=parser.parse_args()
+    if not 1<=args.sources_per_platform<=100 or not 1<=args.posts<=30: parser.error('Bounds exceeded')
+    asyncio.run(run(args))

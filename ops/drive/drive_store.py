@@ -77,7 +77,8 @@ class DriveStore:
             return entry['id']
         if entry and not mutable:
             raise ValueError('Existing immutable archive object has different content')
-        media = MediaIoBaseUpload(io.BytesIO(data), mimetype='application/octet-stream',
+        mimetype = 'text/plain' if name.endswith('.txt') else ('application/json' if name.endswith('.json') else 'application/octet-stream')
+        media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mimetype,
                                  chunksize=4*1024**2, resumable=True)
         if entry:
             request = self.service.files().update(fileId=entry['id'],media_body=media,

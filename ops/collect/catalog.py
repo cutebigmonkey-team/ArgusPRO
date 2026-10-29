@@ -26,6 +26,11 @@ if __name__ == '__main__':
         message=str(error).lower()
         category=next((tag for tag,needle in [('authentication_failed','password authentication failed'),
             ('tenant_unavailable','tenant or user not found'),('startup_parameter','unsupported startup parameter'),
-            ('database_paused','paused'),('timeout','timeout'),('schema_missing','does not exist')] if needle in message),'unclassified')
+            ('database_paused','paused'),('timeout','timeout'),('schema_missing','does not exist'),
+            ('circuit_breaker','circuit breaker'),('authentication_failed','authentication'),
+            ('ssl_closed','ssl connection has been closed'),('ssl_error','ssl'),
+            ('connection_refused','connection refused'),('pool_capacity','maxclients'),
+            ('network_name','could not translate'),('server_closed','server closed'),
+            ('invalid_configuration','invalid'),('permission_denied','not allowed')] if needle in message),'unclassified')
         print('Catalog export failed:', type(error).__name__, category, 'SQLSTATE:',getattr(error,'sqlstate',None))
         raise SystemExit(1)

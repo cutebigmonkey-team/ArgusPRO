@@ -52,6 +52,12 @@ jobs:
       mode: ${{ inputs.mode }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+  platform-collection:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'collectors'
+    needs: verify
+    uses: ./.github/workflows/platform-collect.yml
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
   diagnose-domain:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dns'
     runs-on: ubuntu-latest

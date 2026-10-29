@@ -1,0 +1,253 @@
+{
+  "provenance": "repository_urls_partial_catalog: migration0039_and_ui_fixture_addresses_only",
+  "sources": [
+    {
+      "id": "tg_lachentyt",
+      "name": "Лачен пише",
+      "url": "https://t.me/lachentyt",
+      "platform": "telegram",
+      "origin": "general",
+      "status": "active"
+    },
+    {
+      "id": "src-001",
+      "name": "ДСНС України (офіційний)",
+      "url": "https://t.me/dsns_telegram",
+      "platform": "telegram",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-002",
+      "name": "ДСНС України",
+      "url": "https://facebook.com/dsns.gov.ua",
+      "platform": "facebook",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-003",
+      "name": "Сайт ДСНС України",
+      "url": "https://dsns.gov.ua/rss",
+      "platform": "rss",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-004",
+      "name": "ДСНС Львівщини",
+      "url": "https://instagram.com/dsns.lviv",
+      "platform": "instagram",
+      "origin": "dsns",
+      "status": "inactive"
+    },
+    {
+      "id": "src-005",
+      "name": "ДСНС Харківщини",
+      "url": "https://t.me/dsns_kharkiv",
+      "platform": "telegram",
+      "origin": "dsns",
+      "status": "inactive"
+    },
+    {
+      "id": "src-006",
+      "name": "ДСНС Одещини",
+      "url": "https://facebook.com/dsns.odesa",
+      "platform": "facebook",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-007",
+      "name": "ДСНС Дніпропетровщини",
+      "url": "https://t.me/dsns_dnipro",
+      "platform": "telegram",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-008",
+      "name": "ДСНС Запоріжжя",
+      "url": "https://facebook.com/dsns.zp",
+      "platform": "facebook",
+      "origin": "dsns",
+      "status": "active"
+    },
+    {
+      "id": "src-009",
+      "name": "Суспільне Новини",
+      "url": "https://youtube.com/@suspilnenews",
+      "platform": "youtube",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-010",
+      "name": "Українська правда",
+      "url": "https://pravda.com.ua/rss/",
+      "platform": "rss",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-011",
+      "name": "Телеграф",
+      "url": "https://t.me/telegraf_ua",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-012",
+      "name": "Київ Оперативний",
+      "url": "https://t.me/kyiv_operativ",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-013",
+      "name": "Харків Live",
+      "url": "https://t.me/kharkiv_live",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-014",
+      "name": "Одеса.Онлайн",
+      "url": "https://instagram.com/odesa.online",
+      "platform": "instagram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-015",
+      "name": "Львів сьогодні",
+      "url": "https://facebook.com/lviv.today",
+      "platform": "facebook",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-016",
+      "name": "Дніпро Новини",
+      "url": "https://youtube.com/@dnipro_news",
+      "platform": "youtube",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-017",
+      "name": "Запоріжжя 24",
+      "url": "https://instagram.com/zaporizhzhia24",
+      "platform": "instagram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-018",
+      "name": "Vezha.net",
+      "url": "https://vezha.net/rss",
+      "platform": "rss",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-019",
+      "name": "Полтавщина Live",
+      "url": "https://t.me/poltava_live",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-020",
+      "name": "Чернігів Info",
+      "url": "https://facebook.com/chernihiv.info",
+      "platform": "facebook",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-021",
+      "name": "Суми Онлайн",
+      "url": "https://t.me/sumy_online",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-022",
+      "name": "Рівне Live",
+      "url": "https://instagram.com/rivne.live",
+      "platform": "instagram",
+      "origin": "all",
+      "status": "inactive"
+    },
+    {
+      "id": "src-023",
+      "name": "Тернопіль Сьогодні",
+      "url": "https://facebook.com/ternopil.today",
+      "platform": "facebook",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-024",
+      "name": "Вінниця 24",
+      "url": "https://youtube.com/@vinnytsia24",
+      "platform": "youtube",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-025",
+      "name": "Черкаси Info",
+      "url": "https://cherkasy.info/rss",
+      "platform": "rss",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-026",
+      "name": "Житомир Live",
+      "url": "https://t.me/zhytomyr_live",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-027",
+      "name": "Волинь Новини",
+      "url": "https://facebook.com/volyn.news",
+      "platform": "facebook",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-028",
+      "name": "Закарпаття Онлайн",
+      "url": "https://instagram.com/zakarpattia.online",
+      "platform": "instagram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-029",
+      "name": "Херсон Info",
+      "url": "https://t.me/kherson_info",
+      "platform": "telegram",
+      "origin": "all",
+      "status": "active"
+    },
+    {
+      "id": "src-030",
+      "name": "Миколаїв Live",
+      "url": "https://facebook.com/mykolaiv.live",
+      "platform": "facebook",
+      "origin": "all",
+      "status": "active"
+    }
+  ]
+}
