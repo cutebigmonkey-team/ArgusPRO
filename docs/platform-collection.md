@@ -44,7 +44,13 @@ first pass; videos and images are not archived as binaries.
 Public Telegram HTML and RSS/Atom feeds are parsed directly. YouTube handles are
 resolved to channel feeds. Reddit uses public RSS. Browser platforms only accept
 post cards with platform-specific post IDs; login walls and challenges stop that
-source. Website sources also support dated structured articles when no feed is
+source. Instagram first reads a public RSS-Bridge feed, verifying the original
+profile URL, item authors where supplied, and original post IDs. Empty or failed
+feeds fall back to public browser collection. The gateway requires no user-supplied
+account but controls its own upstream access and cache. Per-source reports identify
+`rss_bridge` attempts; a gateway HTTP 429 disables it for the rest of that runner.
+The separate `rss-probe` mode compares gateways without writing to Drive.
+Website sources also support dated structured articles when no feed is
 available. RuTube accepts dated video metadata; live pages may have none.
 WhatsApp sources currently report unavailable verified post identity, rather than
 turning a channel landing page into a post. There is no CAPTCHA bypass,

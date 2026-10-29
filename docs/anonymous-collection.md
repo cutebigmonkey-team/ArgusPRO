@@ -108,7 +108,7 @@ are not all new to the archive.
 X returned HTTP 429 on all seven sources. Instagram had 14 HTTP 429 responses,
 47 pages without extractable posts, and one invalid login-page URL in the
 catalog. WhatsApp still lacks a verified anonymous message extractor. Thirty-nine
-news URLs returned HTTP 403. These restrictions remain unresolved. MAX and Reddit
+news URLs returned HTTP 403. These restrictions were unresolved in that run. MAX and Reddit
 have no configured sources in this catalog.
 
 All 12 shard artifacts were SHA-256 verified. The publisher checked an idempotent
@@ -147,3 +147,38 @@ No user account or cookies are sent to the gateway. Its operator's upstream
 credentials, cache freshness, uptime and completeness are unknown. The observed
 latest post date does not prove that the feed updates live. Polling is not a
 WebSocket stream; the existing manually dispatched workflow remains unchanged.
+
+The integrated collector passed 32 tests and live probe `40908372167`:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40908372167
+
+Both selected Instagram sources returned three posts through `rss_bridge`:
+`dsns.rivne` and `bc_ru_cz_pd_2025`. The latter included posts published on
+2026-10-29, with captions and media links. This confirms collection through the
+production parser for two profiles, not universal coverage or a refresh SLA.
+
+Full collection at revision `b840039` completed successfully:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40908676805
+
+All 507 sources were reconciled; 317 returned posts. This run produced 938 unique
+publications across platforms. Instagram returned 280 unique publications from
+56 of 62 configured source URLs, all through `rss_bridge`, compared with zero
+Instagram publications in the preceding full run. All 280 were independently
+read back from the private archive. The total archive now contains 1,205 real
+publications, including previously retained records; 938 is not a count of newly
+added publications.
+
+Five Instagram profiles had empty gateway feeds: `dsns_lviv`, `dsns_ukraine`,
+`dsns_bukovyna`, `dsns_mykolaiv`, and `nni_ors`. Their browser fallbacks returned
+no posts or HTTP 429. The sixth unsuccessful URL is `/accounts/login`, rejected
+as an invalid source. The gateway itself returned no HTTP 429 in this run.
+X remains blocked on all seven sources; WhatsApp still lacks verified message
+extraction. This change does not resolve those platforms or blocked news sites.
+
+All 12 artifact digests were verified. Independent Drive checks confirmed the
+507 source outcomes, private access to all 15 configured platform folders,
+matching run IDs, no duplicate publication IDs, and exact identity equality
+between each platform view and the main archive. The publisher also verified
+idempotent replay. The local checker now uses the workflow's platform-folder
+mapping; additional local search folders are outside this collection run.
+Evidence is saved under `collector-repair-reports/40908676805/` in the surrounding
+task workspace (`drive-verification.json` and `final-report.json`).
