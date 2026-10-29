@@ -8,7 +8,7 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools]
+        options: [verify, sample, tools, dns]
         default: verify
 permissions:
   contents: read
@@ -25,10 +25,28 @@ jobs:
           python-version: '3.13'
       - run: python -m unittest discover -s ops/drive -p 'test_*.py' -v
   acceptance:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'verify'
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'sample' || inputs.mode == 'tools')
     needs: verify
     uses: ./.github/workflows/drive-pipeline.yml
     with:
       mode: ${{ inputs.mode }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+  diagnose-domain:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dns'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Compare public and authoritative DNS from GitHub
+        run: |
+          for server in '' '@8.8.8.8' '@1.1.1.1' '@dns1.registrar-servers.com' '@dns2.registrar-servers.com'; do
+            for type in NS A AAAA CAA; do
+              dig $server argusnews.online "$type" +time=3 +tries=1 +noall +answer +comments || true
+            done
+            dig $server www.argusnews.online CNAME +time=3 +tries=1 +noall +answer +comments || true
+          done
+      - name: Verify Pages responses and certificate without bypassing TLS
+        run: |
+          curl --head --max-time 20 http://argusnews.online/
+          curl --head --max-time 20 http://www.argusnews.online/
+          curl --head --max-time 20 https://argusnews.online/ || true
