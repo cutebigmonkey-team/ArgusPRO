@@ -60,7 +60,7 @@ This is a measured sample, not proof that every source on a platform works.
 
 ## Upstream evidence
 
-- [TikTok creator embeds](https://developers.tiktok.com/doc/embed-creator-profiles/)
+- [TikTok creator embeds](https://developers.tiktok.com/docs/en/embed-creator-profiles)
   expose a bounded selection of public videos without a creator login.
 - [yt-dlp TikTok extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/tiktok.py)
   documents the public embed data structure used by the independent parser.
@@ -75,3 +75,43 @@ This is a measured sample, not proof that every source on a platform works.
 Validation: 23 collector tests and 8 archive/Drive tests passed, followed by the
 live GitHub probe. Tests include source ownership, stable identities, feed
 fallbacks, required news metadata, and stopping after rate limits.
+
+## Full catalog verification — 2026-10-29
+
+Completed run (code revision `75b0dc9`):
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40901338935
+
+All 507 catalog sources were processed; 261 returned posts. Cross-source
+deduplication produced 658 unique publications in this run. The independently
+read private archive contains 847 real publications including retained earlier
+records. These are publication counts, not binary video downloads, and the 658
+are not all new to the archive.
+
+| Platform | Sources returning posts / configured | Unique posts this run |
+| --- | ---: | ---: |
+| Telegram | 47 / 48 | 216 |
+| YouTube | 51 / 55 | 159 |
+| Facebook | 124 / 225 | 124 |
+| TikTok | 15 / 23 | 75 |
+| News/RSS | 9 / 60 | 33 |
+| VK | 4 / 12 | 19 |
+| Threads | 3 / 3 | 14 |
+| OK | 2 / 2 | 10 |
+| RuTube | 4 / 4 | 4 |
+| Mail.ru | 2 / 3 | 4 |
+| X | 0 / 7 | 0 |
+| Instagram | 0 / 62 | 0 |
+| WhatsApp | 0 / 3 | 0 |
+
+X returned HTTP 429 on all seven sources. Instagram had 14 HTTP 429 responses,
+47 pages without extractable posts, and one invalid login-page URL in the
+catalog. WhatsApp still lacks a verified anonymous message extractor. Thirty-nine
+news URLs returned HTTP 403. These restrictions remain unresolved. MAX and Reddit
+have no configured sources in this catalog.
+
+All 12 shard artifacts were SHA-256 verified. The publisher checked an idempotent
+replay. Independent Drive reads verified the expected account, private access on
+all 15 platform folders, this run ID in every platform report, all 507 unique
+source outcomes, and exact publication identity equality between platform views
+and the main archive. The local evidence is `collector-repair-drive-verification.json`
+and `collector-repair-final-report.json` in the surrounding task workspace.
