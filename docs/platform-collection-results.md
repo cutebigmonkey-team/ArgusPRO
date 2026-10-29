@@ -1,38 +1,56 @@
-# Live collection verification — 2026-10-29
+# Complete source workbook: first collection — 2026-10-29
 
-GitHub-hosted collection and private Drive publication completed successfully:
-https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40881261113
+Verified successful GitHub-hosted run:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40885706849
 
-The archive contains 59 distinct real records in platform views:
+All 507 unique URLs from the 14-sheet source catalog were attempted exactly once.
+227 sources returned posts. This run produced 548 distinct post identities after
+cross-source deduplication. The private archive now contains 605 real posts,
+including retained records from earlier runs. This is a bounded first pass (up to
+five posts per source), not complete historical coverage or a recurring schedule.
 
-| Platform | Archived records |
-| --- | ---: |
-| Telegram | 24 |
-| YouTube | 20 |
-| Facebook | 4 |
-| RSS | 11 |
+| Platform | Sources | Posts this run | Archive total |
+| --- | ---: | ---: | ---: |
+| telegram | 48 | 217 | 239 |
+| youtube | 55 | 159 | 179 |
+| x | 7 | 0 | 0 |
+| facebook | 225 | 110 | 114 |
+| instagram | 62 | 0 | 0 |
+| rss | 60 | 30 | 41 |
+| tiktok | 23 | 0 | 0 |
+| threads | 3 | 14 | 14 |
+| vk | 12 | 0 | 0 |
+| ok | 2 | 10 | 10 |
+| rutube | 4 | 4 | 4 |
+| mailru | 3 | 4 | 4 |
+| whatsapp | 3 | 0 | 0 |
 
-Both package replay and per-platform identity uniqueness were checked. Existing
-synthetic acceptance records are excluded from the readable platform views.
-Facebook records are visible public cards and may be truncated. Media URLs are
-retained; this run does not archive binary videos/images. Dates remain absent
-when the source does not expose a reliable timestamp.
+MAX and Reddit have no URLs in this workbook. Five unresolved cells are recorded
+in `ops/collect/source-import-audit.json`: two private Telegram references, a
+YouTube channel name without a URL, and two email addresses.
 
-Instagram returned HTTP 429. Some individual sources returned login walls,
-403/404 or no public posts. `status.txt` and `collection-report.json` in each
-private platform folder record the outcomes. X, TikTok, Threads, VK, OK, MAX and
-Reddit have no source URLs in the currently recoverable repository catalog.
-Their empty platform views do not imply successful collection.
+Instagram returned login walls/rate limits; X returned 403; TikTok returned
+login walls or no extractable posts; VK returned login walls/extraction failures.
+WhatsApp does not yet have a verified post extractor. These are incomplete
+platforms, not successful zero-result crawls. Per-source outcomes are in the
+private platform folders as `status.txt` and `collection-report.json`.
 
-The original repository's full `/api/sources` catalog lived in Supabase. Its
-project is paused. On explicit owner-approved Resume, the dashboard refused
-restoration because the 6.0 GB database exceeds Free Plan restore capacity.
-The database-backup download control was disabled. No paid plan was activated.
-The old D1 catalog API credential also returned HTTP 401.
+Validation: 16 unit tests passed. All 12 shard artifacts passed SHA-256 checks.
+The publisher reconciled all 507 source outcomes, validated every package and
+verified replay idempotency. Independent Drive reads confirmed the correct
+account, private permissions on all 15 platform folders, the current run ID in
+every report, and exact identity-set equality between views and the archive.
 
-The temporary `ARGUS_LEGACY_CATALOG_DSN` Actions secret used for the approved
-read-only recovery attempt was deleted. Collection now depends only on the
-saved source catalog; the Drive credential stays in the separate publisher job.
+Each platform folder has `posts.txt`, `posts.json`, `status.txt`, and
+`collection-report.json`. Browser cards and article excerpts can be truncated;
+missing reliable publication dates remain absent. Media are original URLs,
+not archived binary files. No collection ran on the local PC.
 
-To extend coverage, supply an existing source export, or recover access to the
-old Supabase catalog. Do not substitute demo posts or invented source URLs.
+The 12 collector jobs used approximately 18.18 aggregate runner minutes; their
+compressed artifacts totaled 737,255 bytes. This excludes the publisher and
+verification job and is measured execution time, not an invoice estimate.
+
+The workbook replaces the need to recover the old Supabase source catalog.
+No paid Supabase plan was activated. The temporary legacy database credential
+was removed before this run; only the separate Drive publisher receives the
+archive credential.
