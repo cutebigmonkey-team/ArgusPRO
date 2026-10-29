@@ -87,7 +87,7 @@ jobs:
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
-        run: python ops/drive/publish.py --package cloud-input/package.zip --allow-sample
+        run: python ops/drive/publish.py --package cloud-input/package.zip --allow-sample --verify-replay
       - name: Record private collector status
         if: ${{ always() && !cancelled() }}
         env:

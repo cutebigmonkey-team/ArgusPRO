@@ -4,6 +4,12 @@ on:
     branches: [backend_argusPRO]
     paths: ['ops/drive/**', '.github/workflows/drive-verify.yml']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify code only, or test GitHub Actions publication to private Drive
+        type: choice
+        options: [verify, sample, tools]
+        default: verify
 permissions:
   contents: read
 jobs:
@@ -18,3 +24,11 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m unittest discover -s ops/drive -p 'test_*.py' -v
+  acceptance:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'verify'
+    needs: verify
+    uses: ./.github/workflows/drive-pipeline.yml
+    with:
+      mode: ${{ inputs.mode }}
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

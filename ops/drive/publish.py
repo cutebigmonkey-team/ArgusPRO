@@ -91,6 +91,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--package')
     parser.add_argument('--allow-sample',action='store_true')
+    parser.add_argument('--verify-replay',action='store_true')
     parser.add_argument('--monitor')
     parser.add_argument('--state',choices=('passed','failed'),default='passed')
     args=parser.parse_args()
@@ -98,6 +99,12 @@ def main():
     if args.package:
         result=publish(store,args.package,args.allow_sample)
         print('Drive archive:',result['status'],'; posts:',result['posts'])
+        if args.verify_replay:
+            catalog=store.read_json('catalog.json')
+            replay=publish(store,args.package,args.allow_sample)
+            if replay['status']!='already_imported' or replay['posts']!=result['posts'] or store.read_json('catalog.json')!=catalog:
+                raise ValueError('Replay changed the archive')
+            print('Replay verified: same package, unchanged catalog and post count.')
     if args.monitor: monitor(store,args.monitor,args.state)
 
 if __name__=='__main__':
