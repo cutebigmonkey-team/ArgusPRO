@@ -95,7 +95,7 @@ def post(source, key, url, text, published=None, media=()):
 
 def social_url(url):
     parsed=urllib.parse.urlsplit(url)
-    # Facebook query-style permalinks need these two fields; tracking is never identity.
+    # Preserve identity parameters; tracking is never identity.
     query=urllib.parse.urlencode([(k,v) for k,v in urllib.parse.parse_qsl(parsed.query) if k in ('story_fbid','fbid','id')])
     return urllib.parse.urlunsplit((parsed.scheme,parsed.netloc,parsed.path,query,''))
 
@@ -260,9 +260,13 @@ async def run(args):
         args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
         disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
     semaphore=asyncio.Semaphore(3)
+    # One in-flight source per sensitive platform in each runner. Keep other
+    # platforms free to progress while this platform is cooling down.
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0}
+    locks={p:asyncio.Lock() for p in paced};last_finished={}
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
-        async def one(source):
+        async def collect_one(source):
             async with semaphore:
                 begin=time.monotonic()
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
@@ -272,6 +276,14 @@ async def run(args):
                         'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
+        async def one(source):
+            platform=source['platform']
+            if platform not in locks:return await collect_one(source)
+            async with locks[platform]:
+                delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
+                if delay>0:await asyncio.sleep(delay)
+                await collect_one(source)
+                last_finished[platform]=time.monotonic()
         selected=[];summaries=[]
         for platform in PLATFORMS:
             candidates=[s for s in sources if s.get('platform')==platform]
