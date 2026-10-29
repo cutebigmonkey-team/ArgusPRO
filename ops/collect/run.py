@@ -262,13 +262,22 @@ async def run(args):
     start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
     catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
     sources=catalog['sources']; results=[]; all_posts={}
+    registry_hash=None;disabled=set()
+    if args.registry:
+        from registry import validate
+        registry_bytes=Path(args.registry).read_bytes();registry=validate(json.loads(registry_bytes))
+        registry_hash=hashlib.sha256(registry_bytes).hexdigest()
+        args.posts=min(args.posts,registry['execution']['max_posts'])
+        args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
+        disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
     semaphore=asyncio.Semaphore(3)
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
         async def one(source):
             async with semaphore:
                 begin=time.monotonic()
-                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
+                if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
+                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                         'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
@@ -292,7 +301,7 @@ async def run(args):
     report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
-            'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results}
+            'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
@@ -307,6 +316,7 @@ if __name__=='__main__':
     parser.add_argument('--sources-per-platform',type=int,default=10);parser.add_argument('--posts',type=int,default=10)
     parser.add_argument('--shard-index',type=int,default=0);parser.add_argument('--shard-count',type=int,default=1)
     parser.add_argument('--media-fallback',action='store_true')
+    parser.add_argument('--registry')
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))

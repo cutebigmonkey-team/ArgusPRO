@@ -79,6 +79,7 @@ jobs:
     uses: ./.github/workflows/platform-collect.yml
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+      ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   diagnose-domain:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dns'
     runs-on: ubuntu-latest

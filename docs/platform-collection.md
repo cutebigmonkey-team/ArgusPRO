@@ -1,6 +1,21 @@
 # Platform collection into private Drive
 
 Run `Verify private Drive archive` on `backend_argusPRO`, mode `collectors`.
+Before collection, Actions reads the private JSONBin collector registry using
+`ARGUS_JSONBIN_KEY` (Actions Secret) and `ARGUS_JSONBIN_BIN_ID` (Actions Variable).
+This service stores configuration, not executable bots, posts, cookies or passwords.
+The supplied credential is an Access Key; its create/read capabilities were
+verified, but it is not a derived read-only key. It is exposed only to the registry
+snapshot step, never the public site or source-collection jobs.
+
+The registry supports enabling/disabling a platform, a maximum of 1–5 posts per
+source, and the metadata fallback switch. Engine names are a fixed allowlist.
+X/twscrape and Instagram/instagrapi are explicitly marked as not installed and
+requiring authorized account sessions. Changing JSON configuration cannot enable
+them. All 12 collection shards and the publisher use one immutable registry
+snapshot, verified by checksum. Unavailable/public/invalid registries fail before
+collection, preserving the existing Drive archive.
+
 Collection runs on GitHub-hosted Ubuntu in 12 shards (at most three runners,
 three concurrent requests per runner), covering every enabled source and up to
 five recent posts per source. It is a

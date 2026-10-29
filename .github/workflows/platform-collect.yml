@@ -4,13 +4,39 @@ on:
     secrets:
       ARGUS_DRIVE_OAUTH:
         required: true
+      ARGUS_JSONBIN_KEY:
+        required: true
 permissions:
   contents: read
 concurrency:
   group: argus-drive-writer
   cancel-in-progress: false
 jobs:
+  registry:
+    if: github.ref == 'refs/heads/backend_argusPRO'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Snapshot private collector configuration
+        env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+          ARGUS_JSONBIN_KEY_TYPE: access
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-collector-registry
+          path: registry/collectors.json
+          retention-days: 2
+          if-no-files-found: error
   collect:
+    needs: registry
     if: github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -29,8 +55,12 @@ jobs:
       - run: python -m pip install -r ops/collect/requirements.txt
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-collector-registry
+          path: registry
       - name: Collect real public posts without archive credentials
-        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback
+        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json
       - uses: actions/upload-artifact@v4
         with:
           name: argus-platform-part-${{ matrix.shard }}
@@ -56,8 +86,12 @@ jobs:
         with:
           pattern: argus-platform-part-*
           path: cloud-parts
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-collector-registry
+          path: registry
       - name: Reconcile all source results and deduplicate shard records
-        run: python ops/collect/merge.py --input cloud-parts --catalog ops/collect/sources.json --output cloud-input --shards 12
+        run: python ops/collect/merge.py --input cloud-parts --catalog ops/collect/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
       - name: Publish and verify idempotent import
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

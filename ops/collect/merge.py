@@ -10,16 +10,18 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package,pack
 from run import PLATFORMS,now
 
-def merge(directory,catalog_path,output,shards):
+def merge(directory,catalog_path,output,shards,registry_path=None):
     root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
     expected={s['id'] for s in catalog['sources'] if s.get('enabled',True)}
     digest=hashlib.sha256(Path(catalog_path).read_bytes()).hexdigest()
     seen=set();posts={};results=[];reports=[]
+    registry_digest=hashlib.sha256(Path(registry_path).read_bytes()).hexdigest() if registry_path else None
     for index in range(shards):
         directory=root/f'argus-platform-part-{index}'
         report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
         if report['shard_index']!=index or report['shard_count']!=shards or report['catalog_sha256']!=digest:
             raise ValueError('Mismatched shard or catalog')
+        if report.get('registry_sha256')!=registry_digest:raise ValueError('Mismatched collector registry')
         for result in report['sources']:
             identity=result['source_id']
             if identity not in expected or identity in seen:raise ValueError('Unexpected or repeated source result')
@@ -45,7 +47,7 @@ def merge(directory,catalog_path,output,shards):
     report={'format':'argus-collection-report-v1','run_id':reports[0]['run_id'],'updated_at':now(),
             'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
-            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards}
+            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest}
     out=Path(output);out.mkdir(parents=True,exist_ok=True)
     (out/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False),encoding='utf-8')
@@ -54,5 +56,5 @@ def merge(directory,catalog_path,output,shards):
     print(json.dumps({'sources_reconciled':len(seen),'unique_posts':len(posts),'platforms':summaries}))
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--input',required=True);p.add_argument('--catalog',required=True);p.add_argument('--output',required=True);p.add_argument('--shards',type=int,required=True);a=p.parse_args()
-    merge(a.input,a.catalog,a.output,a.shards)
+    p=argparse.ArgumentParser();p.add_argument('--input',required=True);p.add_argument('--catalog',required=True);p.add_argument('--output',required=True);p.add_argument('--shards',type=int,required=True);p.add_argument('--registry');a=p.parse_args()
+    merge(a.input,a.catalog,a.output,a.shards,a.registry)

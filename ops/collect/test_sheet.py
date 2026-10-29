@@ -37,6 +37,8 @@ class SheetTests(unittest.TestCase):
                 (folder/'report.json').write_text(json.dumps(report))
             merge(root,catalog,root/'out',2)
             report=json.loads((root/'out/report.json').read_text());self.assertEqual(report['unique_posts'],1);self.assertEqual(report['attempted_sources'],2)
+            registry=root/'registry.json';registry.write_text('{}')
+            with self.assertRaisesRegex(ValueError,'Mismatched collector registry'):merge(root,catalog,root/'wrong-registry',2,registry)
             p=root/'argus-platform-part-1/report.json';r=json.loads(p.read_text());r['sources']=[];p.write_text(json.dumps(r))
             with self.assertRaisesRegex(ValueError,'Missing enabled sources'):merge(root,catalog,root/'bad',2)
 
