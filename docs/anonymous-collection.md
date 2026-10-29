@@ -1,0 +1,77 @@
+# Anonymous platform collection
+
+Collectors run on GitHub-hosted runners without platform accounts, imported
+cookies, platform API credentials, paid scraping services or proxy rotation.
+The private JSONBin registry and Drive publisher credentials are separate from
+platform access. The source workbook still contains 507 URLs.
+
+## Implemented paths
+
+| Source | Retrieval |
+| --- | --- |
+| Telegram | Public channel HTML with message IDs |
+| YouTube | Channel RSS; bounded yt-dlp metadata fallback |
+| TikTok | Public creator embed; browser cards; bounded yt-dlp metadata fallback |
+| X | Public timeline embed; browser cards when the embed is empty/unavailable |
+| Facebook | Platform DOM adapter, own-page verification, public page-plugin fallback |
+| Instagram | Public profile cards and public profile embed where available |
+| VK | Mobile public wall and desktop public wall |
+| Threads, OK | Platform DOM adapters |
+| RSS/news/Mail.ru | RSS/Atom, JSON-LD and dated OpenGraph articles, browser rendering fallback |
+| RuTube | Dated video metadata and yt-dlp fallback |
+| WhatsApp/MAX | No verified anonymous message extractor; explicit unsupported status |
+
+HTTP 429 stops further fallback attempts for that source. CAPTCHA/challenge
+pages are reported, not solved. Requests to Facebook, X, Instagram, TikTok and
+VK are serialized with a delay per platform within each runner. The existing
+three-runner limit remains. These measures do not guarantee acceptance by a
+platform or complete coverage of its public content.
+
+The browser collects before each scroll so virtualized feeds do not discard
+earlier cards. Facebook comments and unrelated recommendations are rejected.
+Feed discovery continues when an advertised feed fails; full feed content is
+preferred to summaries. News landing pages without article identity and date
+are not stored as posts. Missing publication times remain null, including
+TikTok embeds that supply a caption and video ID but no timestamp. Thumbnail
+URLs can expire; binary media are not archived by this mode.
+
+## Running and checking
+
+In **Verify private Drive archive**, choose `public-probe` for a small live test
+of 20 catalog sources. It uploads an artifact without changing Drive. Choose
+`collectors` for all enabled catalog sources and publication to the existing
+private archive. The workflow is manually dispatched; no new schedule or
+long-running local process is installed.
+
+Inspect each source's `attempts`, not merely the Actions job conclusion.
+A successful workflow means the run completed and produced a report; it does
+not mean blocked platforms returned posts. Up to five recent posts are read
+per source, rather than the entire history.
+
+Probe on 2026-10-29:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40900694713
+
+It returned 3 TikTok videos from `@dsns.kharkiv` with real captions and canonical
+video URLs. Telegram, one YouTube source, one Facebook source and both Threads
+sources also returned posts. X and Instagram returned HTTP 429; the two DSNS
+website samples returned HTTP 403 even through Chromium. The second TikTok
+source was rate limited. VK failed/timed out. WhatsApp remains unsupported.
+This is a measured sample, not proof that every source on a platform works.
+
+## Upstream evidence
+
+- [TikTok creator embeds](https://developers.tiktok.com/doc/embed-creator-profiles/)
+  expose a bounded selection of public videos without a creator login.
+- [yt-dlp TikTok extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/tiktok.py)
+  documents the public embed data structure used by the independent parser.
+- [Public X syndication reference](https://github.com/Lqm1/X-ActivityPub-Bridge/blob/main/src/x/syndication_twitter.ts)
+  describes the timeline endpoint; access is still subject to X restrictions.
+- [RSSHub X route](https://github.com/DIYgod/RSSHub/blob/master/lib/routes/twitter/user.ts)
+  requires authentication configuration; installing RSSHub alone cannot remove it.
+- [yt-dlp Instagram extractor](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/instagram.py)
+  marks the user-profile extractor as non-working; it is deliberately not added
+  as a supposed solution to anonymous Instagram collection.
+
+Validation: 23 collector tests and 8 archive/Drive tests passed, followed by the
+live GitHub probe. Tests include source ownership, stable identities, feed
+fallbacks, required news metadata, and stopping after rate limits.

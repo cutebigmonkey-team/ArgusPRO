@@ -1,5 +1,9 @@
 # Platform collection into private Drive
 
+Anonymous collection improvements and current limitations are documented in
+[anonymous-collection.md](anonymous-collection.md). The live `public-probe`
+workflow tests a small subset without writing to Drive.
+
 Run `Verify private Drive archive` on `backend_argusPRO`, mode `collectors`.
 Before collection, Actions reads the private JSONBin collector registry using
 `ARGUS_JSONBIN_KEY` (Actions Secret) and `ARGUS_JSONBIN_BIN_ID` (Actions Variable).
@@ -46,8 +50,8 @@ WhatsApp sources currently report unavailable verified post identity, rather tha
 turning a channel landing page into a post. There is no CAPTCHA bypass,
 anonymous-login guarantee or local scraping.
 
-The full workflow enables `--media-fallback`: when YouTube feeds or RuTube page
-metadata produce no posts or fail, a bounded `yt-dlp==2026.10.26` subprocess tries
+The full workflow enables `--media-fallback`: when YouTube feeds, TikTok public
+embeds/browser cards or RuTube page metadata produce no posts or fail, a bounded `yt-dlp==2026.10.26` subprocess tries
 public metadata. It does not run after HTTP 429 and does not replace a successful
 primary collector. Each source report retains both attempts and resource metrics.
 No cookies, API keys, proxies, binary media downloads or account sessions are used.
