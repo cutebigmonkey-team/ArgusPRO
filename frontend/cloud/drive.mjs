@@ -6,12 +6,26 @@ let token='', expires=0, generation=0, oauth, cached=null;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
+export const secure = window.isSecureContext && (location.protocol==='https:' || ['localhost','127.0.0.1'].includes(location.hostname));
+export function prepareSignIn() {
+  if(!secure) return Promise.reject(new Error('Для входу потрібне HTTPS-з’єднання. Власник завершує налаштування сертифіката сайту.'));
+  if(!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
+  if(window.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;
+    const timeout=setTimeout(()=>reject(new Error('Google-вхід не завантажився. Оновіть сторінку.')),15000);
+    script.onload=()=>{clearTimeout(timeout);resolve();};
+    script.onerror=()=>{clearTimeout(timeout);reject(new Error('Не вдалося завантажити Google-вхід. Оновіть сторінку.'));};
+    document.head.append(script);
+  });
+}
 export function clearSession() {
   token=''; expires=0; generation++; cached=null;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
 }
 export function signIn() {
+  if (!secure) return Promise.reject(new Error('Вхід дозволений лише через HTTPS.'));
   if (!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
   if (!window.google?.accounts?.oauth2) return Promise.reject(new Error('Вхід Google ще не завантажився. Спробуйте знову.'));
   const current=generation;

@@ -9,13 +9,14 @@ $('archive-link').href=monitor?'../':'./'; $('monitor-link').href=monitor?'./':'
 $('title').textContent=monitor?'Моніторинг колекторів':'Матеріали';
 $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХІВ';
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
-if(!drive.ready) $('login-error').textContent='Сховище ще не підключене. Власник завершує налаштування.';
+drive.prepareSignIn().then(()=>{$('signin').disabled=false;}).catch(e=>{$('login-error').textContent=e.message;});
 function login(message='') {
+  document.body.classList.add('login-view');
   drive.clearSession(); session++; view++; loading=false; clearInterval(timer);
   archive={items:[],packages:[]}; $('content').replaceChildren(); $('stats').replaceChildren(); $('charts').replaceChildren();
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
   $('sample').value='all'; $('workspace').hidden=true; $('login').hidden=false; $('logout').hidden=true;
-  $('signin').disabled=false; $('login-error').textContent=message;
+  $('signin').disabled=!drive.secure || !drive.ready; $('login-error').textContent=message;
 }
 function stat(label,value) {const el=node('div','','stat');el.append(node('span',label),node('strong',String(value)));return el;}
 function sourceLink(url,label) {
@@ -122,6 +123,7 @@ $('signin').onclick=async()=>{
     await drive.signIn(); if(current!==session)return;
     // Verify actual folder access before displaying the workspace.
     archive=await drive.readArchive();if(current!==session)return;
+    document.body.classList.remove('login-view');
     $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
     await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},60000);
   } catch(e) {if(current===session) login(e.message);}
