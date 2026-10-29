@@ -12,8 +12,9 @@ def main():
     dsn = os.environ.get('ARGUS_LEGACY_CATALOG_DSN')
     if not dsn:
         raise RuntimeError('Legacy catalog credential missing')
-    with psycopg.connect(dsn, connect_timeout=20, sslmode='require',
-            options='-c default_transaction_read_only=on -c statement_timeout=20000') as conn:
+    with psycopg.connect(dsn, connect_timeout=20, sslmode='require') as conn:
+        conn.execute('SET TRANSACTION READ ONLY')
+        conn.execute("SET LOCAL statement_timeout='20s'")
         rows = conn.execute('SELECT s.id::text,s.name,s.url,p.key,s.origin,s.enabled FROM sources s JOIN platforms p ON p.id=s.platform_id ORDER BY p.key,s.name').fetchall()
     sources = [dict(zip(('id','name','url','platform','origin','enabled'), row)) for row in rows]
     target.write_text(json.dumps({'sources':sources,'provenance':'legacy_database_readonly'},ensure_ascii=False),encoding='utf-8')
@@ -22,5 +23,9 @@ def main():
 if __name__ == '__main__':
     try: main()
     except Exception as error:
-        print('Catalog export failed:', type(error).__name__)
+        message=str(error).lower()
+        category=next((tag for tag,needle in [('authentication_failed','password authentication failed'),
+            ('tenant_unavailable','tenant or user not found'),('startup_parameter','unsupported startup parameter'),
+            ('database_paused','paused'),('timeout','timeout'),('schema_missing','does not exist')] if needle in message),'unclassified')
+        print('Catalog export failed:', type(error).__name__, category, 'SQLSTATE:',getattr(error,'sqlstate',None))
         raise SystemExit(1)
