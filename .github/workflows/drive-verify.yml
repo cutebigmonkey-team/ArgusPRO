@@ -41,12 +41,12 @@ jobs:
         run: |
           for server in '' '@8.8.8.8' '@1.1.1.1' '@dns1.registrar-servers.com' '@dns2.registrar-servers.com'; do
             for type in NS A AAAA CAA; do
-              dig $server argusnews.online "$type" +time=3 +tries=1 +noall +answer +comments || true
+              dig $server argus.delivery "$type" +time=3 +tries=1 +noall +answer +comments || true
             done
-            dig $server www.argusnews.online CNAME +time=3 +tries=1 +noall +answer +comments || true
+            dig $server www.argus.delivery CNAME +time=3 +tries=1 +noall +answer +comments || true
           done
       - name: Verify Pages responses and certificate without bypassing TLS
         run: |
-          curl --head --max-time 20 http://argusnews.online/
-          curl --head --max-time 20 http://www.argusnews.online/
-          curl --head --max-time 20 https://argusnews.online/ || true
+          curl --head --max-time 20 http://argus.delivery/
+          curl --head --max-time 20 http://www.argus.delivery/
+          curl --head --max-time 20 https://argus.delivery/ || true

@@ -51,7 +51,7 @@
 2. Створити окремі OAuth clients у цьому project:
    - Desktop client для одноразової авторизації власника / GitHub writer.
    - Web application client для читачів, Authorized JavaScript origins:
-     https://argusnews.online (або фактичний HTTPS origin поточного Pages).
+     https://argus.delivery (або фактичний HTTPS origin поточного Pages).
 3. Writer запитує тільки drive.file: файли, створені/відкриті застосунком.
    Reader запитує drive.readonly: Google технічно надає читання всіх доступних
    користувачу файлів Drive. Код запитує лише задану папку Argus, але це не
