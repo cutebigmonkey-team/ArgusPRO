@@ -31,6 +31,25 @@ WhatsApp sources currently report unavailable verified post identity, rather tha
 turning a channel landing page into a post. There is no CAPTCHA bypass,
 anonymous-login guarantee or local scraping.
 
+The full workflow enables `--media-fallback`: when YouTube feeds or RuTube page
+metadata produce no posts or fail, a bounded `yt-dlp==2026.10.26` subprocess tries
+public metadata. It does not run after HTTP 429 and does not replace a successful
+primary collector. Each source report retains both attempts and resource metrics.
+No cookies, API keys, proxies, binary media downloads or account sessions are used.
+The subprocess has a 45-second limit, an 8 MiB stdout limit and a 1 MiB stderr
+limit. Raw extractor output is discarded; only normalized post fields are kept.
+YouTube video IDs and canonical RuTube URLs match the existing archive identities.
+
+`Verify private Drive archive`, mode `media`, runs a separate probe on two catalog
+sources per platform. Its artifact never modifies the main archive. Verified run:
+https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40890013666
+One YouTube channel returned two videos; the other was unavailable. Detailed
+metadata for one video and both RuTube live sources succeeded without credentials.
+No subtitle tracks were reported for that tested video. Five extractor calls used
+10.24 aggregate wall-seconds; the largest measured individual process used
+58,288 KiB RSS. This does not establish that downloading videos or subtitles works
+for every platform or source. Flat channel results may contain only titles.
+
 `mode=catalog` is an optional one-time legacy source export using
 `ARGUS_LEGACY_CATALOG_DSN`. The transaction is read-only and bounded. Remove that
 temporary secret after the export attempt. Neither collectors nor Drive publishing

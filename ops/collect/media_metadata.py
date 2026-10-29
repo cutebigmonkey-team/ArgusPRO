@@ -10,7 +10,7 @@ import signal
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit,parse_qs
+from urllib.parse import urlsplit
 
 SUPPORTED=('youtube','rutube')
 
@@ -40,8 +40,8 @@ def normalize(source,info,limit):
         elif platform=='rutube':
             if not re.fullmatch(r'[a-fA-F0-9]{32}',identity):return
             if not url_ok(url) or urlsplit(url).hostname not in ('rutube.ru','www.rutube.ru'):return
-            # Match the current structured-metadata collector for a direct/live source.
-            if identity.lower() in urlsplit(source['url']).path.lower():url=source['url']
+            # JSON-LD already archives live streams under this canonical video URL.
+            url='https://rutube.ru/video/'+identity.lower()+'/'
             key='rutube:'+hashlib.sha256(url.encode()).hexdigest()
         else:return
         stamp=None

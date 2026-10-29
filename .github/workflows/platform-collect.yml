@@ -30,7 +30,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - name: Collect real public posts without archive credentials
-        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12
+        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback
       - uses: actions/upload-artifact@v4
         with:
           name: argus-platform-part-${{ matrix.shard }}

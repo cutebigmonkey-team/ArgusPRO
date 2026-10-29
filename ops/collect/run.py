@@ -234,6 +234,27 @@ def error_code(error):
     if isinstance(error,urllib.error.URLError): return 'network_error'
     return 'collection_failed'
 
+async def collect_source(browser,source,limit,media_fallback=False):
+    items=[];status='ok'
+    direct=source.get('platform') in ('telegram','rss','youtube','reddit','mailru','rutube')
+    try:
+        if not source_valid(source):raise ValueError('invalid_source')
+        if direct:
+            fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
+            items=await asyncio.wait_for(asyncio.to_thread(fn,source,limit),timeout=50)
+        else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
+        if not items:status='no_public_posts'
+    except Exception as error:status=error_code(error)
+    attempts=[{'tool':'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)}]
+    if media_fallback and not items and source.get('platform') in ('youtube','rutube') and status not in ('invalid_source','http_429'):
+        from media_metadata import extract
+        try:
+            recovered,diagnostic=await extract(source,min(limit,5))
+            attempts.append(diagnostic)
+            if recovered:items=recovered;status='ok'
+        except Exception as error:attempts.append({'tool':'yt-dlp','status':error_code(error),'posts':0})
+    return items,status,attempts
+
 async def run(args):
     from playwright.async_api import async_playwright
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
@@ -246,18 +267,11 @@ async def run(args):
         browser=await playwright.chromium.launch(headless=True)
         async def one(source):
             async with semaphore:
-                begin=time.monotonic();items=[];status='ok'
-                try:
-                    if not source_valid(source): raise ValueError('invalid_source')
-                    if source['platform'] in ('telegram','rss','youtube','reddit','mailru','rutube'):
-                        fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
-                        items=await asyncio.wait_for(asyncio.to_thread(fn,source,args.posts),timeout=50)
-                    else: items=await asyncio.wait_for(social(browser,source,args.posts),timeout=35)
-                    if not items: status='no_public_posts'
-                except Exception as error: status=error_code(error)
+                begin=time.monotonic()
+                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
-                        'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2)}
+                        'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         selected=[];summaries=[]
@@ -292,6 +306,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--sources',required=True);parser.add_argument('--output',default='collection/output')
     parser.add_argument('--sources-per-platform',type=int,default=10);parser.add_argument('--posts',type=int,default=10)
     parser.add_argument('--shard-index',type=int,default=0);parser.add_argument('--shard-count',type=int,default=1)
+    parser.add_argument('--media-fallback',action='store_true')
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))
