@@ -50,7 +50,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_registry(bin_id,key,key_type='access'):
     if not re.fullmatch(r'[a-f0-9]{24}',bin_id) or not key or key_type not in ('access','master'):raise ValueError('Invalid registry credentials')
     header='X-Access-Key' if key_type=='access' else 'X-Master-Key'
-    req=urllib.request.Request('https://api.jsonbin.io/v3/b/'+bin_id+'/latest',headers={header:key,'X-Bin-Meta':'true'})
+    req=urllib.request.Request('https://api.jsonbin.io/v3/b/'+bin_id+'/latest',headers={header:key,'X-Bin-Meta':'true','User-Agent':'Argus-registry-setup','Accept':'application/json'})
     try:
         with urllib.request.build_opener(NoRedirect()).open(req,timeout=25) as response:raw=response.read(MAX_BYTES+1)
     except urllib.error.HTTPError as error:raise RuntimeError('JSONBin HTTP '+str(error.code)) from None

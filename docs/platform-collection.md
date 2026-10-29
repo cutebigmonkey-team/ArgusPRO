@@ -4,8 +4,8 @@ Run `Verify private Drive archive` on `backend_argusPRO`, mode `collectors`.
 Before collection, Actions reads the private JSONBin collector registry using
 `ARGUS_JSONBIN_KEY` (Actions Secret) and `ARGUS_JSONBIN_BIN_ID` (Actions Variable).
 This service stores configuration, not executable bots, posts, cookies or passwords.
-The supplied credential is an Access Key; its create/read capabilities were
-verified, but it is not a derived read-only key. It is exposed only to the registry
+The replacement setup credential allowed creation of a separate read-only Access
+Key. Only that derived key is stored in GitHub Secrets. It is exposed only to the registry
 snapshot step, never the public site or source-collection jobs.
 
 The registry supports enabling/disabling a platform, a maximum of 1–5 posts per
