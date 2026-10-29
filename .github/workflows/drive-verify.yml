@@ -8,11 +8,46 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns, catalog, collectors, media, public-probe]
+        options: [verify, sample, tools, dns, catalog, collectors, media, public-probe, rss-probe]
         default: verify
 permissions:
   contents: read
 jobs:
+  rss-probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'rss-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      rsshub:
+        image: diygod/rsshub:latest
+        ports:
+          - 127.0.0.1:1200:1200
+        options: --memory=1g --cpus=1
+        env:
+          NODE_ENV: production
+          CACHE_TYPE: memory
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12
+      - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
+      - name: Record the exact upstream image used for this diagnostic
+        run: |
+          mkdir -p collection/rss-probe
+          docker image inspect --format '{{json .RepoDigests}}' diygod/rsshub:latest > collection/rss-probe/image.json
+      - name: Test public RSS gateways without platform credentials
+        run: python ops/collect/rss_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: argus-rss-probe
+          path: collection/rss-probe/
+          retention-days: 2
+          if-no-files-found: warn
   public-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'public-probe'
     runs-on: ubuntu-24.04
