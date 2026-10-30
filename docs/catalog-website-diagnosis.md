@@ -25,6 +25,9 @@ that DSNS was returning a security challenge rather than a robots exclusion rule
 Changing article selectors cannot repair a response that contains no article.
 
 The repair adds per-request stage, URL, status/error and byte count to reports.
+Trafilatura now uses a fresh per-document duplicate cache: a process-global cache
+could silently discard a previously extracted article on repeated parsing.
+Archive deduplication still uses canonical keys.
 It does not solve challenges, rotate addresses, weaken TLS, or relabel Telegram
 posts as website captures. Existing separately configured official channels
 remain separate sources in the catalog and archive.

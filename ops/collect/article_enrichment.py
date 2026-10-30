@@ -5,12 +5,13 @@ import os
 
 def enrich(body,url,rows):
     from trafilatura import extract
+    from trafilatura.deduplication import LRUCache
     from browser_public import page_error
     if page_error(url,str(body)[:10000]):return []
     row=dict(rows[0]);row['extraction_tools']=['structured_metadata']
     try:
         text=extract(body,url=url,include_comments=False,include_tables=True,
-                     favor_precision=True,deduplicate=True)
+                     favor_precision=True,deduplicate=LRUCache(maxsize=1024))
         title=row['text'].split('\n',1)[0]
         previous=row['text'].partition('\n\n')[2]
         if text and len(text.strip())>=max(120,len(previous)):
