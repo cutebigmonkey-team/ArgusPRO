@@ -9,19 +9,20 @@ from publish import publish, load_snapshot
 from platform_views import render_posts
 from verify_collection import unique_items
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'local-storage'))
-from storage import pack
+from storage import pack, timestamp
 
 
 def changes(posts, snapshot):
     archived = unique_items(snapshot['items']); changed = []; new = 0
     fields = (('platform','platform'), ('post_url','url'), ('text','text'), ('published_at','published_at'),
               ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'))
+    def value(row, field):
+        result = row.get(field, [] if field=='media_urls' else False if field=='text_may_be_truncated' else None)
+        return timestamp(result) if field=='published_at' and result else result
     for post in posts:
         old = archived.get(post['canonical_key'])
         if old is None: new += 1
-        if old is None or any(post.get(a, [] if a=='media_urls' else False if a=='text_may_be_truncated' else None)
-                              != old.get(b, [] if b=='media_urls' else False if b=='text_may_be_truncated' else None)
-                              for a,b in fields): changed.append(post)
+        if old is None or any(value(post,a) != value(old,b) for a,b in fields): changed.append(post)
     return changed, new
 
 
