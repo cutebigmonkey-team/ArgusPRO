@@ -21,7 +21,7 @@ class CrawlState:
         if not 1<=limit<=5 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
         self.source=source;self.limit=limit;self.max_pages=max_pages
         self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[]
-        self.scheduled={source['url']};self.stopped=False;self.robots={};self.last_request=0.0
+        self.scheduled={source['url']};self.pending=[];self.stopped=False;self.robots={};self.last_request=0.0
 
     def allowed(self,url):
         from run import url_ok
@@ -107,22 +107,35 @@ class CrawlState:
                     if not item.get('published_at'):item['published_at']=previous.get('published_at')
                     self.items[key]=item
             elif len(self.items)<self.limit:self.items[key]=item
-        if self.stopped or (self.items and not is_feed):return []
+        if self.stopped:return []
         soup=BeautifulSoup(body,'html.parser')
         urls=[p['post_url'] for p in posts] if is_feed else []
-        urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')
-              if n.get('type') in ('application/rss+xml','application/atom+xml')]
-        urls+=article_links(body,url,self.max_pages)
-        # Semantic article cards also cover sites whose paths do not contain /news/.
-        urls += [urljoin(url,n['href']) for n in soup.select('article a[href]')
-                 if len(n.get_text(' ',strip=True))>=12]
-        chosen=[]
+        if not self.items:
+            urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')[:4]
+                   if n.get('type') in ('application/rss+xml','application/atom+xml')]
+            urls+=article_links(body,url,self.max_pages)
+            # Semantic article cards also cover nonstandard article paths.
+            urls += [urljoin(url,n['href']) for n in soup.select('article a[href]')[:40]
+                     if len(n.get_text(' ',strip=True))>=12]
+        pending=[]
         for candidate in urls:
             candidate=candidate.split('#')[0]
-            if (self.allowed(candidate) and candidate not in self.scheduled
-                    and urlsplit(candidate).path not in ('','/') and len(self.scheduled)<self.max_pages):
-                self.scheduled.add(candidate);chosen.append(candidate)
-        return chosen
+            if self.allowed(candidate) and urlsplit(candidate).path not in ('','/'):
+                pending.append(candidate)
+        # Enqueue one at a time: newly discovered feed articles take precedence
+        # over alternate feeds, without reserving the entire budget on the homepage.
+        self.pending=list(dict.fromkeys(pending+self.pending))[:20]
+        return self.next_urls()
+
+    def next_urls(self):
+        if self.stopped or len(self.scheduled)>=self.max_pages:return []
+        while self.pending:
+            candidate=self.pending.pop(0)
+            if candidate in self.scheduled:continue
+            if len(self.items)>=self.limit and candidate not in {p['post_url'] for p in self.items.values()}:continue
+            self.scheduled.add(candidate)
+            return [candidate]
+        return []
 
     def result(self):
         return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,

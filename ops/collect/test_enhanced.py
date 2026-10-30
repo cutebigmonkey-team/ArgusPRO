@@ -55,8 +55,16 @@ class EnhancedTests(unittest.TestCase):
         state=CrawlState(SOURCE,5,3)
         body=''.join('<article><a href="'+u+'">A sufficiently long headline</a></article>' for u in ['/story/1','/story/1','https://other.example/a','/story/2','/story/3'])
         links=state.consume(body,SOURCE['url'])
-        self.assertEqual(links,['https://news.example/story/1','https://news.example/story/2'])
+        self.assertEqual(links,['https://news.example/story/1'])
+        self.assertEqual(state.next_urls(),['https://news.example/story/2'])
         self.assertEqual(state.consume(body,SOURCE['url']),[])
+
+    def test_feed_article_takes_priority_over_other_homepage_links(self):
+        state=CrawlState(SOURCE,5,4)
+        homepage='<link rel="alternate" type="application/rss+xml" href="/feed"><link rel="alternate" type="application/rss+xml" href="/other-feed">'
+        self.assertEqual(state.consume(homepage,SOURCE['url']),['https://news.example/feed'])
+        rss='<rss version="2.0"><channel><item><title>Rescue update</title><link>https://news.example/story/42</link><description>Short excerpt</description></item></channel></rss>'
+        self.assertEqual(state.consume(rss,'https://news.example/feed'),['https://news.example/story/42'])
 
     def test_429_stops_queue_without_retry(self):
         state=CrawlState(SOURCE,5,4)

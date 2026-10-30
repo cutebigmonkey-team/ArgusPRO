@@ -19,7 +19,10 @@ async def crawlee_run(state):
     async def handle(context):
         if state.stopped:return
         try:body,url=await asyncio.to_thread(state.read,context.request.url)
-        except Exception:return  # read() records categorized errors; blocked pages are not retried.
+        except Exception:
+            links=state.next_urls()
+            if links:await crawler.add_requests(links)
+            return  # read() records categorized errors; blocked pages are not retried.
         links=state.consume(body,url)
         if links:await crawler.add_requests(links)
 
@@ -51,10 +54,13 @@ def scrapy_run(state):
     class Articles(scrapy.Spider):
         name='argus_catalog_articles'
         async def start(self):
-            yield scrapy.Request(state.source['url'],callback=self.parse)
+            yield scrapy.Request(state.source['url'],callback=self.parse,errback=self.failed)
         def parse(self,response):
             for link in state.consume(response.body,response.url):
-                yield scrapy.Request(link,callback=self.parse)
+                yield scrapy.Request(link,callback=self.parse,errback=self.failed)
+        def failed(self,failure):
+            for link in state.next_urls():
+                yield scrapy.Request(link,callback=self.parse,errback=self.failed)
 
     process=CrawlerProcess({'LOG_ENABLED':False,'TELNETCONSOLE_ENABLED':False,
         'CONCURRENT_REQUESTS':1,'RETRY_ENABLED':False,'REDIRECT_ENABLED':False,

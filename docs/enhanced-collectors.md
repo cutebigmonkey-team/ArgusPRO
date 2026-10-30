@@ -66,10 +66,10 @@ queue bounds, duplicate links, transient retries, rate limits, robots decisions,
 cross-host redirects, gateway ownership, and browser fallback suppression.
 
 The `enhanced-collectors.yml` workflow also probes twenty enabled `rss` entries
-from the existing catalog (ten per queue engine). It stores a private report
-and separately checks RSSHub against one explicit YouTube channel from the catalog,
+from the existing catalog (ten per queue engine). It separately checks RSSHub
+against one explicit YouTube channel from the catalog,
 reporting gateway failures without counting them as successful collection. It stores
-and posts artifact for seven days, without publishing these probe records to
+a private report and posts artifact for seven days, without publishing these probe records to
 Drive. This measures behavior on those websites, not a controlled comparison
 against the old parser or a Cloudflare free-tier benchmark.
 
