@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import remaining_social as social
 from remaining_http import PublicHTTP, StopCollection
-from remaining_worker import evidence_rows, skraper, socialfetch, granary
+from remaining_worker import evidence_rows, skraper, socialfetch, granary, facebook_permalink
 from remaining_worker import fbgql as fbgql_worker
 
 IG = {'data':{'user':{'id':'7','username':'example','is_private':False,
@@ -59,6 +59,12 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(len(evidence_rows(source('instagram'), rows, body)), 1)
         self.assertEqual(evidence_rows(source('instagram'), rows, body.replace('"id": "7"','"id": "8"',1)), [])
         self.assertEqual(evidence_rows(source('instagram'), rows, body.replace('example','foreign')), [])
+
+    def test_numeric_facebook_permalink_needs_matching_proven_ids(self):
+        self.assertEqual(facebook_permalink('https://www.facebook.com/42','42','7'),
+                         'https://www.facebook.com/permalink.php?story_fbid=42&id=7')
+        self.assertEqual(facebook_permalink('https://www.facebook.com/42','43','7'), 'https://www.facebook.com/42')
+        self.assertEqual(facebook_permalink('https://evil.test/42','42','7'), 'https://evil.test/42')
 
     def test_cloud_guard(self):
         with patch.dict(os.environ, {'GITHUB_ACTIONS':'false'}):
@@ -155,7 +161,7 @@ class UpstreamTests(unittest.TestCase):
 
     def test_actual_granary_instagram_converter(self):
         try:
-            import granary.instagram
+            from granary import instagram as upstream_instagram
         except ImportError:
             self.skipTest('Pinned granary is installed in its isolated cloud environment')
         http = type('OfflineHTTP', (), {'request':lambda *args, **kwargs:json.dumps(IG)})()

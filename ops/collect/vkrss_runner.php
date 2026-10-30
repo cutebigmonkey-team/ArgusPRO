@@ -8,7 +8,7 @@ chdir($argv[1]);
 require_once 'Vk2rss.php';
 class ArgusVkRss extends Vk2rss {
     private $requests = 0;
-    protected function getContent($api_method, $offset = null, $donut = false, $params = array('extended'=>1)) {
+    protected function getContent($api_method, $offset = null, $donut = false, $params = array('extended'=>1, 'fields'=>'first_name_ins,last_name_ins,first_name_gen,last_name_gen,screen_name')) {
         if (++$this->requests > 3 || !in_array($api_method, ['wall.get', 'video.get'], true) || $donut) throw new Exception('request_budget');
         $params['access_token'] = $this->access_token;
         $params['v'] = '5.199';

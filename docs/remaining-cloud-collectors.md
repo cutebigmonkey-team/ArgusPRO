@@ -1,0 +1,72 @@
+# Facebook, Instagram, VK and OK collectors
+
+These adapters run on disposable GitHub-hosted Ubuntu runners. Installation,
+live requests and private archive publication require no running desktop process.
+The source list and platform switches remain the existing Argus catalog and
+private registry. The integration creates no new recurring schedule.
+
+## Routing
+
+| Platform | Added chain | Existing fallback |
+| --- | --- | --- |
+| Facebook | fbgql → Skraper → socialfetch for post URLs → granary | facebook-scraper, public browser, eligible video metadata |
+| Instagram | Skraper → socialfetch → granary | Existing RSS bridge runs first; Instaloader and public browser remain available afterward |
+| VK | Skraper → vkrss when `ARGUS_VK_TOKEN` exists | Public browser and eligible video metadata |
+| OK | Skraper | Public browser and eligible video metadata |
+
+A successful adapter ends the chain. HTTP 401/403/429, login walls and challenges
+stop further attempts on that source. HTTP 429 pauses the platform in that shard.
+The additional chain has a 75-second source budget, each subprocess a 55-second
+deadline, five accepted posts maximum, and bounded response/output sizes. There
+are no credential-minting tools, proxies, user sessions or challenge solvers.
+
+## Actual integration boundaries
+
+- **Skraper:** the pinned Kotlin library is compiled with a small offline entry
+  point. Its client supplies exactly one already downloaded response; it cannot
+  paginate or download attachments. The original post parser extracts content,
+  timestamps and media. Argus independently binds each ID to a real permalink
+  and author in that response. In particular, an OK feed ID is not a topic ID.
+  The pinned VK parser's hard-coded Windows-1251 decoding is patched to UTF-8
+  because the guarded HTTP layer has already decoded the original charset.
+- **fbgql:** anonymous session, first feed page only, at most five posts, zero
+  comments/replies and no account credentials. The upstream discovery/parser
+  runs through a bounded no-retry transport. Numeric Facebook permalinks are
+  expanded only when matching post and page IDs are present in parsed data.
+  Single-post stubs are not treated as extracted content.
+- **socialfetch:** the actual Instagram mobile-feed parser processes public
+  profile posts. Item usernames must match the requested profile. Facebook
+  oEmbed is attempted only for an explicit post URL; a profile's Open Graph
+  metadata is never imported as a post. Standard Instagram post URLs remain
+  handled by the existing direct-post adapters.
+- **granary:** converts public Instagram JSON and Facebook timeline HTML to
+  ActivityStreams, with extra fetches disabled. It is a parser/converter, not an
+  alternative login method. Argus verifies post identity and author before import.
+- **vkrss:** reserve PHP RSS generator, owner-only public wall, no ads, paid
+  posts, news feed or embedded-video expansion. Only its worker receives the
+  optional GitHub Actions secret `ARGUS_VK_TOKEN`; it is never put in CLI
+  arguments, logs or artifacts. Without that secret the status is
+  `requires_vk_token`, not success. A token cannot be validated by offline tests.
+
+All five upstream revisions are pinned in
+[`remaining-upstreams.json`](../ops/collect/remaining-upstreams.json). Python
+dependencies are isolated from the previous social libraries. A separate JVM
+parser test covers all four Skraper platforms using Ukrainian text. Tests also
+exercise actual fbgql, socialfetch, granary and vkrss parsers without network.
+
+## Verification and operation
+
+`cloud-remaining.yml` builds the tools, runs regression and parser tests, snapshots
+the private platform registry, and probes up to three valid enabled catalog
+sources per platform (only two OK sources exist). Its private artifact contains
+the bounded source report, accepted posts and an archive package. Empty,
+unverified and blocked responses are distinct from successful post extraction.
+
+On `backend_argusPRO`, dispatching this workflow with `publish=true` imports only
+accepted records through the existing serialized Drive writer and checks replay
+idempotence. The targeted probe does not replace full platform reports with a
+partial sample. The regular `platform-collect.yml` workflow installs the same
+adapters in all shards; its parent forwards the optional VK token secret.
+
+Successful builds and offline fixtures do not establish live platform coverage.
+Live results depend on source visibility, current markup and cloud IP access.
