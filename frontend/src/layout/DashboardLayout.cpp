@@ -26,14 +26,6 @@ void DashboardLayout::mount(val root, const std::string &path,
     val main = dom::createEl("main", "dashboard-shell__main");
     dom::appendChild(wrapper, main);
 
-    if (deployment::cloud)
-    {
-        val notice = dom::createEl("div", "cloud-note");
-        dom::setText(notice, "Зібрані матеріали · Відсутні показники взаємодій відображаються як 0. "
-                            "Оцінки TypeSafe — лише для дозволених матеріалів, потребують перевірки. ДСНС — за позначенням або назвою джерела.");
-        wrapper.call<void>("insertBefore", notice, main);
-    }
-
     if (deployment::preview)
     {
         val notice = dom::createEl("div", "preview-notice");

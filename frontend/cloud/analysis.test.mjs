@@ -22,3 +22,50 @@ test('missing, blocked and uncertain results are never neutral or assessed',()=>
   }
 });
 test('invalid analysis format fails closed',()=>{assert.throws(()=>validateAnalysis({}));assert.equal(validateAnalysis(a),a);});
+
+test('daily totals, platform totals and topic sentiment reconcile including uncertain topics',()=>{
+  const items=[
+    {...p,id:'one',published_at:'2026-10-27T22:30:00Z'}, // 28 October in Kyiv
+    {...p,id:'two',published_at:'2026-10-30T10:00:00Z',platform:'telegram'},
+    {...p,id:'unknown',published_at:'',observed_at:'2026-10-30T10:00:00Z'},
+    {...p,id:'old',published_at:'2010-01-01T10:00:00Z'},
+    {...p,id:'future',published_at:'2099-01-01T10:00:00Z'},
+    {...p,id:'sample',sample:true}];
+  const copy=structuredClone(a);
+  copy.assessments.two=structuredClone(copy.assessments.one);
+  copy.assessments.two.assessments.topic.value=null;
+  copy.assessments.two.assessments.sentiment.value='positive';
+  copy.assessments.unknown=structuredClone(copy.assessments.one);
+  const read=q=>JSON.parse(createWorkspaceData({items},copy)('/api/analytics/summary'+q)).body;
+  const s=read('');
+  assert.equal(s.totalPosts,4);assert.equal(s.undatedPosts,1);
+  assert.equal(s.platformBreakdown.reduce((n,b)=>n+b.count,0),s.totalPosts);
+  assert.equal(s.postsByDay.reduce((n,d)=>n+d.posts,0)+s.undatedPosts,s.totalPosts);
+  assert.equal(s.postsByDay.find(d=>d.date==='2026-10-28').posts,1);
+  assert.equal(s.postsByDay.find(d=>d.date==='2026-10-29').posts,0);
+  for(const tone of ['positive','neutral','negative']){
+    assert.equal(s.postsByDay.reduce((n,d)=>n+d[tone],0)+s.undatedSentiment[tone],s.sentiment[tone]);
+    assert.equal(s.topicSentiment.reduce((n,t)=>n+t[tone],0),s.sentiment[tone]);
+  }
+  assert.equal(s.topicSentiment.find(t=>t.topic==='unclassified').positive,1);
+  const day=read('?from=2026-10-28&to=2026-10-28');
+  assert.equal(day.totalPosts,1);assert.equal(day.sentiment.negative,1);
+  assert.equal(read('?platform=telegram').totalPosts,1);
+  assert.equal(read('?from=2026-10-29&to=2026-10-30').totalPosts,1);
+  assert.equal(s.totalViews,null);assert.equal(s.totalInteractions,null);
+});
+
+test('Kyiv day boundaries include both offsets across daylight-saving transition',()=>{
+  const items=[{...p,id:'one',published_at:'2026-10-24T21:30:00Z'},
+    {...p,id:'two',published_at:'2026-10-25T21:30:00Z'},
+    {...p,id:'three',published_at:'2026-10-25T22:30:00Z'}];
+  const body=JSON.parse(createWorkspaceData({items})('/api/analytics/summary?from=2026-10-25&to=2026-10-25')).body;
+  assert.equal(body.totalPosts,2);assert.deepEqual(body.postsByDay,[{date:'2026-10-25',posts:2,positive:0,neutral:0,negative:0}]);
+});
+
+test('missing source identity is not replaced with a fictitious platform source',()=>{
+  const body=JSON.parse(createWorkspaceData({items:[{...p,source_name:'',url:'https://news.example/article/1'},
+    {...p,id:'two',source_name:'',url:'https://news.example/article/2'},
+    {...p,id:'three',platform:'youtube',source_name:'',url:'https://youtube.com/watch?v=unknown'}]})('/api/analytics/summary')).body;
+  assert.equal(body.uniqueSources,1);
+});

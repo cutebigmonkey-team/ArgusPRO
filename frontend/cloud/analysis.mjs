@@ -1,4 +1,5 @@
 export const topicLabels = {fire:'Пожежі',rescue:'Рятувальні роботи',mines:'Мінна безпека',weather:'Погодні загрози',prevention:'Профілактика',partners:'Допомога партнерів',innovation:'Інновації',other:'Інше'};
+import {publicationDay} from './analytics-date.mjs';
 export function validateAnalysis(value) {
   if (!value || value.format !== 'argus-typesafe-v1' || !/^[a-f0-9]{64}$/.test(value.snapshot_sha256) ||
       !value.assessments || typeof value.assessments !== 'object' || !Array.isArray(value.reports) || value.reports.length > 5000)
@@ -15,6 +16,8 @@ export function enrichSummary(body, posts, analysis) {
   const days = new Map(body.postsByDay.map(d => [d.date,d]));
   for (const d of days.values()) Object.assign(d,{positive:0,neutral:0,negative:0});
   body.sentiment = {positive:0,neutral:0,negative:0};
+  const unclassified={topic:'unclassified',label:'Тему не визначено',count:0,positive:0,neutral:0,negative:0};
+  body.undatedSentiment={positive:0,neutral:0,negative:0};
   for (const post of posts) {
     const row = analysis?.assessments?.[post.id], a = assessment(analysis,post.id);
     if (!a) {counters.unassessed++;continue;}
@@ -23,13 +26,16 @@ export function enrichSummary(body, posts, analysis) {
     const sentiment = a.sentiment?.value;
     if (Object.hasOwn(body.sentiment,sentiment)) {
       body.sentiment[sentiment]++;
-      const day = days.get(post.publishedAt.slice(0,10)); if (day) day[sentiment]++;
+      const day = days.get(publicationDay(post.publicationAt));
+      if (day) day[sentiment]++;else body.undatedSentiment[sentiment]++;
     }
     const topic = a.topic?.value;
     if (Object.hasOwn(topicLabels,topic)) {
       if (!topics.has(topic)) topics.set(topic,{topic,label:topicLabels[topic],count:0,positive:0,neutral:0,negative:0});
       const bucket = topics.get(topic);bucket.count++;
       if (Object.hasOwn(body.sentiment,sentiment)) bucket[sentiment]++;
+    } else if(Object.hasOwn(body.sentiment,sentiment)) {
+      unclassified.count++;unclassified[sentiment]++;
     }
     for (const [key,field] of [['relevant','relevance'],['critical','critical'],['complaints','complaint'],['resonance','resonance']])
       if (a[field]?.value === true) counters[key]++;
@@ -37,5 +43,7 @@ export function enrichSummary(body, posts, analysis) {
   }
   body.ai = {...counters,updatedAt:analysis?.updated_at || '',available:!!analysis};
   body.topics = [...topics.values()].sort((a,b) => b.count-a.count || a.topic.localeCompare(b.topic));
+  body.topicSentiment=body.topics.map(t=>({...t,unknown:t.count-t.positive-t.neutral-t.negative}));
+  if(unclassified.count)body.topicSentiment.push({...unclassified,unknown:0});
   return body;
 }

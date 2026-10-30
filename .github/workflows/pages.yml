@@ -2,7 +2,7 @@ name: Build Argus frontend and publish workspace
 
 on:
   push:
-    branches: [frontend_argusPRO, codex/typesafe-frontend]
+    branches: [frontend_argusPRO, codex/typesafe-frontend, codex/analytics-accuracy]
     paths:
       - 'CNAME'
       - 'frontend/**'
