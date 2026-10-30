@@ -80,7 +80,7 @@ def evidence_rows(source, rows, body):
     return result
 
 
-def skraper(source, tools, http, work):
+def skraper(source, tools, http, work, diagnostics=None):
     body = document(source, http)
     raw, output = work/'page', work/'skraper.json'
     raw.write_text(body, encoding='utf-8')
@@ -88,7 +88,16 @@ def skraper(source, tools, http, work):
                     'ru.sokomishalov.skraper.cli.ArgusOffline', source['platform'],
                     urlsplit(source['url']).path, str(raw), str(output)],
                    timeout=18, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return evidence_rows(source, json.loads(output.read_text()), body)
+    parsed = json.loads(output.read_text())
+    verified = evidence_rows(source, parsed, body)
+    if diagnostics is not None:
+        from run import IDENTITIES
+        soup = BeautifulSoup(body, 'html.parser')
+        diagnostics.update(response_bytes=len(body.encode('utf-8')), raw_posts=len(parsed), verified_posts=len(verified),
+                           post_links=sum(bool(re.search(IDENTITIES[source['platform']],a['href'])) for a in soup.select('a[href]')))
+    if parsed and not verified:
+        raise StopCollection('unverified_posts')
+    return verified
 
 
 def fbgql(source, http):
@@ -229,8 +238,9 @@ def main():
     job = json.loads(request.read_text())
     source, tool, tools = job['source'], job['tool'], Path(job['tools'])
     http = PublicHTTP(source['platform'])
+    diagnostics = {}
     try:
-        if tool == 'skraper': rows = skraper(source, tools, http, request.parent)
+        if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics)
         elif tool == 'fbgql': rows = fbgql(source, http)
         elif tool == 'socialfetch': rows = socialfetch(source, tools, http)
         elif tool == 'granary': rows = granary(source, http)
@@ -244,6 +254,8 @@ def main():
     except Exception as error:
         # Only class name for diagnosis, never upstream messages/HTML/tokens.
         result = {'rows':[], 'status':'extraction_failed', 'error_type':type(error).__name__}
+    if diagnostics:
+        result['details'] = diagnostics
     output.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
 
 

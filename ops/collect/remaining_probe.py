@@ -17,7 +17,10 @@ async def main():
     registry = validate(json.loads(Path('registry/collectors.json').read_text()))
     disabled = {c['platform'] for c in registry['collectors'] if not c['enabled']}
     records, posts = [], {}
-    for platform in ('facebook','instagram','vk','ok'):
+    platforms = os.environ.get('ARGUS_PROBE_PLATFORMS','facebook,instagram,vk,ok').split(',')
+    if not platforms or set(platforms) - {'facebook','instagram','vk','ok'}:
+        raise ValueError('invalid_probe_platforms')
+    for platform in dict.fromkeys(platforms):
         if platform in disabled:
             continue
         selected = [s for s in catalog['sources'] if s['platform']==platform and s.get('enabled',True) and source_valid(s)][:3]
@@ -35,9 +38,13 @@ async def main():
                 break
             await asyncio.sleep(2)
     report = {'run_id':os.environ['GITHUB_RUN_ID'], 'updated_at':now(), 'sources':records,
+              'requested_platforms':platforms,
               'total_posts':len(posts), 'outcomes':dict(collections.Counter(r['status'] for r in records))}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'posts.jsonl').write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in posts.values()),encoding='utf-8')
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+            output.write('posts='+str(len(posts))+'\n')
     import sys
     sys.path.insert(0,str(Path('ops/local-storage').resolve()))
     from storage import pack

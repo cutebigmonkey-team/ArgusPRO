@@ -180,6 +180,21 @@ class UpstreamTests(unittest.TestCase):
         self.assertIn('Український допис', feed.entries[0].summary)
         self.assertNotIn('offline-fixture', result.stdout)
 
+    def test_actual_granary_facebook_permalink_and_attachments(self):
+        try:
+            from granary import facebook as upstream_facebook
+        except ImportError:
+            self.skipTest('Pinned granary installed in isolated cloud environment')
+        body = '''<article id="u_0_1"><header><strong><a href="/example">Example</a></strong></header>
+        <p>Український допис</p><a href="/photo.php?fbid=8"><img src="https://cdn.example/photo.jpg"></a>
+        <footer><a href="/story.php?story_fbid=42&amp;id=7">Post</a>Public</footer></article>'''
+        http = type('OfflineHTTP', (), {'request':lambda *args, **kwargs:body})()
+        rows = granary(source('facebook'), http)
+        got = social.normalize(source('facebook'), rows, 5, 'granary')
+        self.assertEqual(got[0]['canonical_key'], 'facebook:42')
+        self.assertIn('Український допис',got[0]['text'])
+        self.assertIn('https://cdn.example/photo.jpg',got[0]['media_urls'])
+
 
 if __name__ == '__main__':
     unittest.main()

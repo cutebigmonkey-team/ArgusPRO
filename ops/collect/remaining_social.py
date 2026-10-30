@@ -107,6 +107,9 @@ async def adapter(source, limit, tool):
         attempt = diagnostic(tool, status, items)
         if re.fullmatch(r'[A-Za-z]{1,80}', str(data.get('error_type', ''))):
             attempt['error_type'] = data['error_type']
+        if isinstance(data.get('details'), dict):
+            attempt['details'] = {k:v for k,v in data['details'].items()
+                                  if k in ('response_bytes','raw_posts','verified_posts','post_links') and type(v) is int}
         return items, attempt
 
 

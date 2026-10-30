@@ -9,12 +9,18 @@ on:
         description: Import verified public posts into the existing private archive
         type: boolean
         default: false
+      platforms:
+        description: Comma-separated subset of facebook,instagram,vk,ok
+        type: string
+        default: 'facebook,instagram,vk,ok'
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      posts: ${{ steps.probe.outputs.posts }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -37,8 +43,10 @@ jobs:
           ARGUS_JSONBIN_KEY_TYPE: access
         run: python ops/collect/registry.py --output registry/collectors.json
       - name: Collect bounded catalog samples in the cloud
+        id: probe
         env:
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
+          ARGUS_PROBE_PLATFORMS: ${{ inputs.platforms || 'vk,ok' }}
         run: python ops/collect/remaining_probe.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -49,7 +57,7 @@ jobs:
           if-no-files-found: warn
   publish:
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/backend_argusPRO'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && needs.verify.outputs.posts != '0' && needs.verify.outputs.posts != '' && github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
