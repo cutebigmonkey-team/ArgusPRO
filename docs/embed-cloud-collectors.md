@@ -43,5 +43,27 @@ The regular `platform-collect.yml` installs these adapters and enables
 `ARGUS_EMBED_COLLECTION=1`. No additional recurring schedule is created. The
 existing lightweight hourly DSNS workflow is unchanged.
 
-Installation and fixture tests alone do not establish live platform coverage;
-live observations are recorded below after the hosted probe completes.
+## Live verification, 2026-10-30
+
+Hosted run [41067419312](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41067419312)
+verified revision `90620d4c1714830eceebb4d6a15932a52290e9cb`. Installation, all
+upstream InstagramProfiles checks and all 13 Argus embed/gallery tests passed,
+including real PHP parsers and the actual gallery-dl/gallery-dl-web modules.
+The local regression suite also completed before rollout; upstream-dependent
+cases require the hosted environments.
+
+The live probe accepted **zero posts**, so archive publication was skipped:
+
+- Instagram `dsns_dnipro`, `dsns_lviv`, `dsns_ukraine`: HTTP 200 embed responses
+  contained no `contextJSON` marker or parsed profile (`no_embed_data`). This is
+  not an ownership-filter rejection. The gallery-dl fallback returned HTTP 404.
+- Facebook `dsns.gov.ua`, `lvivdsns`, `101obuhiv`: `login_required`. The chain
+  stopped, so gallery-dl was not retried against these blocked profile pages.
+- gallery-dl's Facebook extraction and wrapper integration passed an offline
+  fixture through the real upstream code; live Facebook extraction is unproven.
+- UnSocial remains excluded because of its authenticated Electron-session
+  requirement.
+
+These results establish a working cloud installation and bounded diagnostics,
+not successful live coverage of the sampled Meta profiles. Public availability
+and cloud-IP responses can differ from what a signed-in user sees.

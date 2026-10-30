@@ -7,6 +7,10 @@ private registry. The integration creates no new recurring schedule.
 
 ## Routing
 
+The newer [public embed and gallery adapters](embed-cloud-collectors.md) now
+precede the additional Instagram/Facebook chains below. Their live limitations
+are recorded separately; the existing Instagram RSS gateway still runs first.
+
 | Platform | Added chain | Existing fallback |
 | --- | --- | --- |
 | Facebook | fbgql → Skraper → socialfetch for post URLs → granary | facebook-scraper, public browser, eligible video metadata |
