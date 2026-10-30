@@ -8,11 +8,16 @@ on:
         description: Save discoveries and monitoring baselines to private Argus storage
         type: boolean
         default: true
+      import_run:
+        description: Optional verified run ID to publish without repeating external requests
+        type: string
+        default: ''
   push:
     branches: [codex/cloud-social-discovery]
     paths: ['ops/collect/*discovery*', 'ops/collect/social_links.py', 'ops/drive/*discovery*', '.github/actions/discovery-tools/**', '.github/workflows/cloud-discovery.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: argus-drive-writer
   cancel-in-progress: false
@@ -42,17 +47,32 @@ jobs:
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/social_discovery.py prepare
       - uses: ./.github/actions/discovery-tools
+        if: inputs.import_run == '' || github.event_name != 'workflow_dispatch'
       - name: Test actual change parser, discovery boundaries and replay
         run: |
-          .discovery-tools/python/bin/python -m unittest discover -s ops/collect -p 'test_discovery.py' -v
+          if [ -x .discovery-tools/python/bin/python ]; then
+            .discovery-tools/python/bin/python -m unittest discover -s ops/collect -p 'test_discovery.py' -v
+          else
+            python -m unittest discover -s ops/collect -p 'test_discovery.py' -v
+          fi
           python -m unittest discover -s ops/drive -p 'test_discovery.py' -v
+      - name: Read previously verified discoveries
+        if: github.event_name == 'workflow_dispatch' && inputs.import_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: argus-social-discovery
+          run-id: ${{ inputs.import_run }}
+          github-token: ${{ github.token }}
+          path: collection/discovery
       - name: Search, monitor and extract cross-links without account sessions
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.import_run == '')
         run: .discovery-tools/python/bin/python ops/collect/discovery_probe.py
       - name: Publish discovery index and verify replay
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/backend_argusPRO')
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          ARGUS_IMPORT_RUN: ${{ inputs.import_run }}
         run: python ops/drive/social_discovery.py publish
       - uses: actions/upload-artifact@v4
         if: always()

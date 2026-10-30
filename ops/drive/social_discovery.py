@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from drive_store import from_environment,encoded,MAX_JSON,DriveStore
@@ -72,6 +73,15 @@ def main():
     store=from_environment()
     if args.action=='prepare': return prepare(store,root)
     result=json.loads((root/'result.json').read_text(encoding='utf-8'))
+    imported_run=os.environ.get('ARGUS_IMPORT_RUN','')
+    pins=json.loads(Path('ops/collect/discovery-upstreams.json').read_text())
+    if result['report'].get('upstreams')!=pins: raise ValueError('discovery_parser_revision_mismatch')
+    if imported_run and (not re.fullmatch(r'\d+',imported_run) or result['report']['run_id']!=imported_run):
+        raise ValueError('discovery_run_mismatch')
+    from registry import validate
+    registry=validate(json.loads(Path('registry/collectors.json').read_text()))
+    disabled={r['platform'] for r in registry['collectors'] if not r['enabled']}
+    result['records']=[r for r in result['records'] if r['platform'] not in disabled]
     archive_before=store.read_json('catalog.json')
     state=publish_discovery(store,result); pointer=store.read_json('discovery-catalog.json')
     replay=publish_discovery(store,result)
