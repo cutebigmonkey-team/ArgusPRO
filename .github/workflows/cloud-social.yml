@@ -35,7 +35,7 @@ jobs:
           python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - name: Test the actual upstream Threads parser against its fixtures
         working-directory: .social-tools/threads-crawler
-        run: npm test
+        run: npx --no-install vitest run tests/routes.test.ts
       - name: Snapshot existing private platform switches
         env:
           ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}

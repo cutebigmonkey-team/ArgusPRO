@@ -3,6 +3,8 @@ import os
 import unittest
 import json
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -116,3 +118,13 @@ class SocialTests(unittest.TestCase):
             _,status,attempts=asyncio.run(run.collect_source(None,self.source,5))
         self.assertEqual(status,'login_required')
         self.assertEqual(attempts[0]['tool'],'threads-agent')
+
+    @unittest.skipUnless(os.name=='posix','Linux process groups run in cloud CI')
+    def test_real_worker_deadline_and_output_bounds(self):
+        with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}):
+            root=Path(temp)
+            code,status,_=asyncio.run(social.process([sys.executable,'-c','import time; time.sleep(10)'],root,root/'result',.3))
+            self.assertEqual(status,'timeout')
+            self.assertNotEqual(code,0)
+            code,status,_=asyncio.run(social.process([sys.executable,'-c','print("x"*(9*1024**2))'],root,root/'result',5))
+            self.assertEqual(status,'output_limit')

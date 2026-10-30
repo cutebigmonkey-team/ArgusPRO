@@ -36,4 +36,5 @@ runs:
         python -m venv .social-tools/python
         .social-tools/python/bin/python -m pip install ./.social-tools/instaloader ./.social-tools/facebook-scraper lxml_html_clean==0.4.3
         .social-tools/python/bin/python -m pip check
+        .social-tools/python/bin/python -c "import instaloader, facebook_scraper"
         .social-tools/python/bin/python -m pip freeze > .social-tools/python-packages.txt
