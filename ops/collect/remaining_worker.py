@@ -210,7 +210,7 @@ def granary(source, http):
         u = urlsplit(source['url'])
         body = http.request('https://mbasic.facebook.com' + u.path + ('?' + u.query if u.query else ''))
         if re.search(IDENTITIES['facebook'], source['url']):
-            activity = Facebook().scraped_to_as1_activity(body)
+            activity, _ = Facebook().scraped_to_as1_activity(body)
             activities = [activity] if activity else []
         else:
             activities, _ = Facebook().scraped_to_as1_activities(body)

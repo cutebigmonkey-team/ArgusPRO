@@ -73,3 +73,13 @@ adapters in all shards; its parent forwards the optional VK token secret.
 
 Successful builds and offline fixtures do not establish live platform coverage.
 Live results depend on source visibility, current markup and cloud IP access.
+
+Initial live run [41055063789](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41055063789)
+on 2026-10-30 passed 91 Argus tests (five previous-adapter tests unavailable in
+this separate environment) and all 18 additional parser tests. It produced zero
+posts: three local Facebook pages reached a login wall after fbgql returned no
+usable posts or exhausted its request budget; Instagram returned HTTP 429 on the
+first valid profile and the remaining Instagram probes were stopped; three VK
+pages and two OK groups returned no accepted Skraper posts. The VK reserve
+reported the missing token. This is evidence of installation and bounded failure
+handling, not evidence of successful live coverage for those platforms.
