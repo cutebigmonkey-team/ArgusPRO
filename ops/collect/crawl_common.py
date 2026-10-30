@@ -1,5 +1,6 @@
 """Shared origin, robots, request budget and record rules for both crawler engines."""
 import time
+import re
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit,urljoin
@@ -20,12 +21,12 @@ class CrawlState:
         if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
         if not 1<=limit<=5 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
         self.source=source;self.limit=limit;self.max_pages=max_pages
-        self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[]
+        self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[];self.events=[]
         self.scheduled={source['url']};self.pending=[];self.stopped=False;self.robots={};self.last_request=0.0
 
     def allowed(self,url):
-        from run import url_ok
-        return url_ok(url) and urlsplit(url).hostname==self.origin.hostname
+        from url_identity import same_site
+        return same_site(url,self.source['url'])
 
     def raw(self,url):
         from run import safe_url
@@ -34,12 +35,22 @@ class CrawlState:
         time.sleep(max(0,1-(time.monotonic()-self.last_request)))
         self.last_request=time.monotonic()
         request=urllib.request.Request(url,headers={'User-Agent':USER_AGENT,'Accept':'text/html,application/rss+xml,application/atom+xml'})
-        with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:
-            body=response.read(8*1024**2+1)
-            if len(body)>8*1024**2:raise ValueError('response_too_large')
-            return body,response.url
+        event={'url':url,'stage':'robots' if urlsplit(url).path=='/robots.txt' else 'page'}
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:
+                body=response.read(8*1024**2+1)
+                event.update(status=response.status,bytes=len(body))
+                if len(body)>8*1024**2:raise ValueError('response_too_large')
+                return body,response.url
+        except urllib.error.HTTPError as error:
+            event['status']=error.code;raise
+        except Exception as error:
+            from run import error_code
+            event['error']=error_code(error);raise
+        finally:self.events.append(event)
 
     def robots_allowed(self,url):
+        from browser_public import page_error
         parts=urlsplit(url);base=parts.scheme+'://'+parts.netloc
         if base not in self.robots:
             parser=RobotFileParser()
@@ -53,10 +64,15 @@ class CrawlState:
                         target=urljoin(target,error.headers.get('Location',''))
                         if not self.allowed(target):raise ValueError('robots_cross_origin')
                 else:raise ValueError('robots_redirect_limit')
-                parser.parse(body.decode('utf-8','replace').splitlines())
+                text=body.decode('utf-8-sig','replace')
+                if page_error(target,text):raise ValueError('robots_challenge_required')
+                if re.search(r'<(?:!doctype\s+html|html|body)\b',text,re.I):raise ValueError('robots_invalid_content')
+                parser.parse(text.splitlines())
             except urllib.error.HTTPError as error:
                 if error.code==404:parser.parse([])
-                else:raise ValueError('robots_unavailable') from None
+                else:
+                    failure=page_error(target,error.read(65536).decode('utf-8','replace'))
+                    raise ValueError('robots_challenge_required' if failure else 'robots_http_'+str(error.code)) from None
             self.robots[base]=parser
         if not self.robots[base].can_fetch(USER_AGENT,url):raise ValueError('robots_denied')
         delay=self.robots[base].crawl_delay(USER_AGENT)
@@ -74,7 +90,7 @@ class CrawlState:
                 for attempt in range(2):
                     try:
                         body,final=self.raw(current)
-                        failure=page_error(final,BeautifulSoup(body,'html.parser').get_text(' ',strip=True)[:10000])
+                        failure=page_error(final,body.decode('utf-8','replace'))
                         if failure:raise ValueError(failure)
                         return body,final
                     except urllib.error.HTTPError as error:
@@ -138,5 +154,5 @@ class CrawlState:
         return []
 
     def result(self):
-        return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,
+        return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,'requests':self.events[:32],
                 'status':'ok' if self.items else (self.errors[-1] if self.errors else 'no_public_posts')}

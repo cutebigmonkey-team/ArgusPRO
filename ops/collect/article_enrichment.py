@@ -36,10 +36,18 @@ def enrich(body,url,rows):
 
 def row_post(source,row):
     import hashlib
+    import datetime as dt
     from run import post,plain
     item=post(source,source['platform']+':'+hashlib.sha256(row['url'].encode()).hexdigest(),
               row['url'],plain(row['text']),row['published_at'],row.get('media',[]))
     item['capture_mode']=row['capture_mode']
+    if row.get('published_at') and not item['published_at']:
+        try:
+            stamp=dt.datetime.fromisoformat(str(row['published_at']))
+            if stamp.tzinfo is None:
+                item['published_at_raw']=str(row['published_at'])
+                item['publication_timezone_unknown']=True
+        except ValueError:pass
     item['text_may_be_truncated']=row['capture_mode']=='public_article_excerpt'
     for key in ('markdown','extraction_tools','extraction_warning','markdown_warning'):
         if key in row:item[key]=row[key]

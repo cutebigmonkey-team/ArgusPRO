@@ -43,4 +43,4 @@ async def collect(source,limit,settings):
         if process.returncode or not output.exists():raise ValueError('crawler_worker_failed')
         result=json.loads(output.read_text(encoding='utf-8'))
         return result['posts'],{'tool':engine,'status':result['status'],'posts':len(result['posts']),
-                                'pages':result['pages'],'errors':result['errors']}
+                                'pages':result['pages'],'errors':result['errors'],'requests':result.get('requests',[])}

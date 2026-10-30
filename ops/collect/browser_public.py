@@ -57,6 +57,8 @@ async def context_for(browser):
 
 
 def page_error(url,body):
+    if '__jhash_' in body and '__jua_' in body:return 'challenge_required'
+    if re.search(r'cf-chl-|/cdn-cgi/challenge-platform/|sorry, you have been blocked',body[:65536],re.I):return 'challenge_required'
     if re.search(r'captcha|verify you are human|just a moment|проверка браузера',body[:10000],re.I):return 'challenge_required'
     if re.search(r'/(?:login|accounts/login|checkpoint|auth)(?:/|\?|$)',url,re.I):return 'login_required'
     return None

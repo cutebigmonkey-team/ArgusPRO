@@ -3,6 +3,7 @@ import json
 import re
 from urllib.parse import urljoin,urlsplit
 from bs4 import BeautifulSoup
+from url_identity import article_identity,same_site
 
 def documents(body):
     soup=BeautifulSoup(body,'html.parser');output=[]
@@ -26,8 +27,8 @@ def structured_rows(body,url):
         identity=doc.get('url') or doc.get('mainEntityOfPage') or url
         if isinstance(identity,dict):identity=identity.get('@id') or identity.get('url') or url
         if not isinstance(identity,str):continue
-        identity=urljoin(url,identity)
-        if urlsplit(identity).hostname!=urlsplit(url).hostname:continue
+        identity=article_identity(identity,url)
+        if not identity:continue
         title=doc.get('headline') or doc.get('name');stamp=doc.get('datePublished') or doc.get('uploadDate')
         if not title or not stamp:continue
         text=doc.get('articleBody') or doc.get('description') or ''
@@ -48,10 +49,14 @@ def structured_rows(body,url):
         return node.get('content','') if node else ''
     if meta('og:type') not in ('article','news'):return []
     stamp=meta('article:published_time') or meta('datePublished')
+    if not stamp and urlsplit(url).hostname in ('gorod24.online','www.gorod24.online'):
+        # Only the article header: other time elements belong to recommendations.
+        stamp_node=soup.select_one('.head-single-news-head > .time > time[datetime]')
+        if stamp_node and soup.select_one('.head-single-news-head h1'):stamp=stamp_node['datetime']
     title=meta('og:title')
     canonical=soup.find('link',rel='canonical')
-    identity=urljoin(url,canonical.get('href') if canonical and canonical.get('href') else meta('og:url') or url).split('#')[0]
-    if not stamp or not title or urlsplit(identity).hostname!=urlsplit(url).hostname or urlsplit(identity).path in ('','/'):return []
+    identity=article_identity(canonical.get('href') if canonical and canonical.get('href') else meta('og:url') or url,url)
+    if not stamp or not title or not identity or urlsplit(identity).path in ('','/'):return []
     article=soup.find('article') or soup.select_one('[itemprop="articleBody"],.article-body,.news-content')
     paragraphs=[p.get_text(' ',strip=True) for p in article.select('p')] if article else []
     text='\n'.join(p for p in paragraphs if p) or meta('og:description') or meta('description')
@@ -62,7 +67,7 @@ def article_links(body,url,limit):
     soup,_=documents(body);links=[]
     for anchor in soup.select('article a[href],main a[href],.news-list a[href],.news-item a[href],a[href]'):
         target=urljoin(url,anchor.get('href','')).split('#')[0];p=urlsplit(target)
-        if p.hostname!=urlsplit(url).hostname or target.rstrip('/')==url.rstrip('/') or target in links:continue
+        if not same_site(target,url) or target.rstrip('/')==url.rstrip('/') or target in links:continue
         if not re.search(r'/(?:news|novini|novyny|article|articles|proisshestviya|novosti|politics|society)/.+|/\d{4}/\d{2}/\d{2}/.+|/\d{5,}(?:[-./]|$)',p.path):continue
         if len(anchor.get_text(' ',strip=True))<12:continue
         links.append(target)
@@ -78,8 +83,8 @@ def article_rows(body,url):
     if not rows and not docs and len(soup.find_all('article'))==1:
         article=soup.find('article');title=article.find('h1');stamp=article.find('time',datetime=True)
         canonical=soup.find('link',rel='canonical')
-        identity=urljoin(url,canonical.get('href') or url) if canonical else url
-        if (title and stamp and urlsplit(identity).hostname==urlsplit(url).hostname
+        identity=article_identity(canonical.get('href') or url,url) if canonical else url
+        if (title and stamp and identity
                 and urlsplit(identity).path not in ('','/')):
             rows=[{'url':identity.split('#')[0],'text':title.get_text(' ',strip=True),
                    'published_at':stamp['datetime'],'media':[],'capture_mode':'public_article_excerpt'}]

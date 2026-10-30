@@ -1,7 +1,8 @@
 name: Verify enhanced collectors on catalog sources
 on:
   push:
-    branches: [codex/enhanced-collectors]
+    branches: [codex/enhanced-collectors, codex/dsns-collection-repair]
+    paths: ['ops/collect/**', '.github/workflows/enhanced-collectors.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -199,7 +200,15 @@ def error_code(error):
     if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
     if type(error).__module__.startswith('playwright') and type(error).__name__=='TimeoutError':return 'timeout'
     if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
-    if isinstance(error,urllib.error.URLError): return 'network_error'
+    if isinstance(error,urllib.error.URLError):
+        reason=error.reason
+        if isinstance(reason,ssl.SSLCertVerificationError):return 'tls_certificate_error'
+        if isinstance(reason,ssl.SSLError):return 'tls_error'
+        if isinstance(reason,socket.gaierror):return 'dns_error'
+        if isinstance(reason,TimeoutError):return 'timeout'
+        if isinstance(reason,ConnectionResetError):return 'connection_reset'
+        if isinstance(reason,ConnectionRefusedError):return 'connection_refused'
+        return 'network_error'
     return 'collection_failed'
 
 async def collect_source(browser,source,limit,media_fallback=False):
