@@ -1,0 +1,19 @@
+name: Collect all supplied social sources
+on:
+  schedule:
+    - cron: '31 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    if: github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true'
+    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
+    with:
+      requested_only: true
+      public_page: true
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+      ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+      ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
+      ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
