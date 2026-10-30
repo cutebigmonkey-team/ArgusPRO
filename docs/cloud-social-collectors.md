@@ -71,3 +71,34 @@ returned none, and the three Threads sources returned HTTP 429. The package
 contained 225 unique posts (230 source/post matches before cross-source dedup).
 No Threads extraction success is claimed from this run. Additional adapters and
 the final deployed revision must be judged from their own cloud report.
+
+The subsequent successful run
+[41042895824](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41042895824)
+verified deployed collector revision `c88e371d4f95d9da67ac4cd70d0dd671c83488a5`:
+
+- Telegram: 47 successful channel entries, one empty; 225 unique posts.
+- Threads Go agent: all three catalog profiles, five posts each (15 total).
+- Threads browser: independent compatibility checks read 2, 3 and 5 posts from
+  those profiles. These checks are not added again to the archive package.
+- Combined package: 240 unique Telegram/Threads posts.
+- Instaloader: one catalog login URL rejected as invalid; the tested public
+  profile required login. No Instaloader collection success is claimed.
+- facebook-scraper: both tested catalog pages returned no posts.
+- The catalog has 12 VK and 2 OK sources, but none are direct video URLs.
+  The added exact-video adapters passed normalization tests; live VK/OK video
+  retrieval is not claimed from this run.
+
+Chromium initially failed because the isolated worker's temporary cache changed
+Playwright's browser lookup path. The runner now explicitly retains the installed
+browser path. A regression test launches the actual browser from the sanitized
+subprocess environment and parses a Ukrainian fixture with the upstream parser.
+
+Production run
+[41043348296](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41043348296)
+completed both verification and private Drive publication on 2026-10-30. Its
+package contained 239 unique posts: 224 Telegram and 15 Threads. The independent
+browser checks returned 4, 5 and 5 posts. All 73 Argus tests and 18 upstream parser
+tests passed. The archive contained 1493 records after import; replay returned
+`already_imported` and left the catalog and record count unchanged. The different
+Telegram count from the earlier probe reflects the later live preview snapshot,
+not additional browser probe records being inserted.
