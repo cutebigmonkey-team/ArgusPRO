@@ -1,0 +1,137 @@
+import asyncio
+import copy
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
+from typesafe import ApiError, QUESTIONS, MODEL, request_body, validate, retry_seconds
+from worker import Worker, LEDGER, approved_text, content_hash
+from reporting import build_reports
+from privacy import verified_public
+
+NOW=1793361600.0  # Synthetic clock; no private archive data in tests.
+POST={'id':'test:1','text':'Рятувальна операція завершена.','platform':'rss','url':'https://dsns.gov.ua/news/1',
+      'published_at':dt.datetime.fromtimestamp(NOW-3600,dt.timezone.utc).isoformat(),'source_name':'ДСНС','files':[]}
+SNAPSHOT={'items':[POST],'packages':[],'updated_at':'2026-10-30T12:00:00+00:00'}
+
+def response():
+    answers={}
+    for key,q in QUESTIONS.items():
+        if q['type']=='noul': answers[key]={'type':'noul','noul':.95}
+        else:
+            options=list(q['criteria']);selected=options[0]
+            answers[key]={'type':'choice','choice':selected,'confidence':.9,'probabilities':{o:1.0 if o==selected else 0.0 for o in options}}
+    return {'model':MODEL,'answers':answers,'usage':{'input_tokens':200,'output_tokens':40}}
+
+def policy(post=POST,text='Рятувальна операція завершена.'):
+    return {'publications':{post['id']:{'approved':True,'classification':'public_nonpersonal','reviewer':'test reviewer',
+        'reviewed_at':'2026-10-30T10:00:00Z','expires_at':'2030-01-01T00:00:00Z','text':text,'content_sha256':content_hash(post)}}}
+
+class Store:
+    def __init__(self): self.files={};self.fail=False
+    def assert_private(self): pass
+    def read_json(self,name): return copy.deepcopy(self.files.get(name))
+    def json(self,name,data,mutable=False):
+        if self.fail: raise RuntimeError('checkpoint failure')
+        self.files[name]=copy.deepcopy(data);return 'file_'+str(len(self.files)).zfill(12)
+
+class Client:
+    def __init__(self,error=None): self.calls=[];self.error=error
+    def call(self,body):
+        self.calls.append(json.loads(body))
+        if self.error: raise self.error
+        return response()
+
+class ContractTests(unittest.TestCase):
+    def test_explicit_official_consent_checks_identity_not_name(self):
+        p={**POST,'platform':'telegram','url':'https://t.me/dsns_telegram/123','text':'Публічно повідомляється про допомогу. Ім’я: Олена.'}
+        channels=frozenset({'dsns_telegram'})
+        self.assertIsNone(approved_text(p,{},NOW))
+        self.assertEqual(approved_text(p,{},NOW,True,channels),p['text'])
+        for url in ('https://t.me/impostor/123','https://dsns.gov.ua.evil.example/a','https://dsns.gov.ua@evil.example/a','https://t.me/dsns_telegram/123?comment=1'):
+            self.assertIsNone(approved_text({**p,'url':url},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'text':'Для службового користування'},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'text_may_be_truncated':True},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'sample':True},{},NOW,True,channels))
+    def test_native_api_contract_and_no_metadata(self):
+        body=json.loads(request_body('Public synthetic text'))
+        self.assertEqual(set(body),{'model','state','questions'})
+        self.assertEqual(body['model'],MODEL)
+        self.assertEqual(body['questions']['topic']['type'],'choice')
+        self.assertEqual(validate(response())['assessments']['critical']['value'],True)
+    def test_malformed_uncertain_and_low_confidence(self):
+        data=response();data['answers']['critical']['noul']=float('nan')
+        with self.assertRaises(ValueError):validate(data)
+        data=response();data['answers']['topic']['confidence']=.3
+        self.assertIsNone(validate(data)['assessments']['topic']['value'])
+        self.assertTrue(validate(data)['needs_review'])
+        data=response();del data['usage']['input_tokens']
+        with self.assertRaises(ValueError):validate(data)
+    def test_retry_header_and_size(self):
+        self.assertEqual(retry_seconds('120'),120)
+        self.assertGreater(retry_seconds('Wed, 21 Oct 2030 07:28:00 GMT',NOW),120)
+        with self.assertRaises(ValueError):request_body('я'*24000)
+    def test_privacy_defaults_edit_expiry_and_regex(self):
+        self.assertIsNone(approved_text(POST,{},NOW))
+        changed={**POST,'text':'Changed'}
+        self.assertIsNone(approved_text(changed,policy(),NOW))
+        self.assertIsNone(approved_text(POST,policy(text='person@example.org'),NOW))
+        self.assertIsNone(approved_text(POST,policy(text='+380 67 123 4567'),NOW))
+        self.assertIsNone(approved_text(POST,policy(),2000000000))
+        self.assertEqual(approved_text(POST,policy(),NOW),'Рятувальна операція завершена.')
+
+class WorkerTests(unittest.IsolatedAsyncioTestCase):
+    def worker(self,store,client,**config):
+        return Worker(store,client,{'requests_per_second':100,'tokens_per_second':1000000,**config},clock=lambda:NOW)
+    async def test_replay_dedup_and_private_snapshot_binding(self):
+        store=Store();client=Client();w=self.worker(store,client)
+        await w.run(SNAPSHOT,policy());await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertEqual(len(client.calls),1)
+        self.assertEqual(client.calls[0]['state'],'Рятувальна операція завершена.')
+        product=next(v for k,v in store.files.items() if k.startswith('typesafe-') and v.get('format')=='argus-typesafe-v1')
+        self.assertEqual(product['assessments'][POST['id']]['status'],'completed')
+        self.assertNotIn('catalog.json',store.files)
+    async def test_no_egress_without_approval_and_budget(self):
+        for policy_value,config in [({},{}),(policy(),{'daily_input_tokens':1})]:
+            store=Store();client=Client();await self.worker(store,client,**config).run(SNAPSHOT,policy_value)
+            self.assertEqual(client.calls,[])
+    async def test_checkpoint_failure_never_calls_api(self):
+        store=Store();store.fail=True;client=Client()
+        with self.assertRaises(RuntimeError):await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertFalse(client.calls)
+    async def test_ambiguous_and_inflight_requests_never_replay(self):
+        store=Store();client=Client(ApiError('ambiguous_transport'))
+        await self.worker(store,client).run(SNAPSHOT,policy())
+        await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertEqual(len(client.calls),1)
+        next(iter(store.files[LEDGER]['jobs'].values()))['status']='inflight'
+        await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertEqual(len(client.calls),1)
+    async def test_429_defers_honors_retry_after_and_reserves_cost(self):
+        store=Store();client=Client(ApiError(429,4000))
+        await self.worker(store,client).run(SNAPSHOT,policy())
+        job=next(iter(store.files[LEDGER]['jobs'].values()))
+        self.assertEqual(job['status'],'retry');self.assertGreaterEqual(job['retry_at'],NOW+4000)
+        await self.worker(store,client).run(SNAPSHOT,policy());self.assertEqual(len(client.calls),1)
+        self.assertGreater(next(iter(store.files[LEDGER]['days'].values()))['reserved_tokens'],0)
+    async def test_changed_or_revoked_approval_hides_cached_result(self):
+        store=Store();client=Client();await self.worker(store,client).run(SNAPSHOT,policy())
+        result=await self.worker(store,client).run(SNAPSHOT,{})
+        self.assertEqual(result['completed'],0);self.assertEqual(len(client.calls),1)
+
+class ReportTests(unittest.TestCase):
+    def test_sql_counts_no_fake_metrics_events_or_sample_posts(self):
+        posts=[POST,{**POST,'id':'test:2','sample':True},{**POST,'id':'test:3','published_at':None}]
+        analysis={'test:1':{'status':'completed',**validate(response())}}
+        reports=build_reports({'items':posts},analysis,SNAPSHOT['updated_at'])
+        report=next(r for r in reports if r['filters']['period']=='all' and r['filters']['platform']=='all' and r['filters']['region']=='all' and not r['filters']['dsns'])
+        s=report['statistics'];self.assertEqual(s['posts'],2);self.assertEqual(s['sources'],1)
+        self.assertEqual(s['assessed'],1);self.assertEqual(s['undated'],1);self.assertIsNone(s['engagement']);self.assertIsNone(s['views'])
+        self.assertEqual(report['topics'][0]['count'],1)
+    def test_custom_window_must_be_timezone_aware(self):
+        with self.assertRaises(ValueError):build_reports(SNAPSHOT,{},SNAPSHOT['updated_at'],[{'from':'2026-10-01','to':'2026-10-30'}])
+
+if __name__=='__main__':unittest.main()
