@@ -37,3 +37,18 @@ Every requested destination still passes public-address validation. Metadata
 normalization does not trigger a request to the canonical URL. Gorod24 timestamps
 without a timezone yield `published_at: null`, `published_at_raw`, and
 `publication_timezone_unknown: true`; unrelated recommendation dates are ignored.
+
+## Cloud acceptance result
+
+Run https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41034137725 passed
+52 tests and the same 20-source probe in 31.6 seconds (probe wall time).
+Direct collection improved from 3 to 5 sources and from 11 to 13 unique posts.
+Gorod24 and GTRK Pskov now produce real dated-article records; the other three
+previously working sources still succeed. The run preserved five Markdown posts.
+
+The 15 remaining sources are not reported as repaired: 12 DSNS sites and Banki
+return challenges, Aviales fails TLS validation, and FSB times out. The historically
+published DSNS feed at https://dsns.gov.ua/ua/rss.xml also returned HTTP 403 from
+GitHub Actions. No new accessible official DSNS API was verified. Restoring those
+websites needs an accessible official feed/API or site-owner-authorized cloud
+access. Existing public social channels are not substituted into website counts.
