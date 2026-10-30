@@ -47,5 +47,13 @@ class ArchiveVerificationTests(unittest.TestCase):
                                {'post':{'telegram:dsns_example/456'}}, {'telegram:dsns_example/456'})
         self.assertEqual(result[0]['archived_posts'], 1)
 
+    def test_focused_catalog_does_not_claim_uncollected_alternatives(self):
+        sources=[{'id':'channel','platform':'telegram','url':'https://t.me/example'}]
+        config={'youtube_channels':{},'agencies':[{'agency':'Agency','website_source_id':'site','alternatives':['channel','youtube-absent']}]}
+        result=agency_report(config,{'sources':sources},[{'source_id':'channel','status':'ok','posts':1}],
+                             {'channel':{'telegram:example/1'}},{'telegram:example/1'})
+        self.assertEqual([a['source_id'] for a in result[0]['alternatives']],['channel'])
+        self.assertEqual(result[0]['archived_posts'],1)
+
 
 if __name__ == '__main__': unittest.main()

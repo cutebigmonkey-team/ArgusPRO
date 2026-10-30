@@ -87,6 +87,7 @@ def agency_report(config, catalog, results, memberships, archived):
     for agency in config['agencies']:
         alternatives = []; keys = set()
         for identity in agency['alternatives']:
+            if identity not in sources:continue
             aliases = {identity}
             source = sources[identity]
             if source['platform'] == 'telegram':
@@ -118,19 +119,25 @@ def main():
     p.add_argument('--registry', required=True); p.add_argument('--output', default='verification/report.json'); a = p.parse_args()
     if not a.run_id.isdigit(): raise ValueError('invalid_run_id')
     base = Path(__file__).resolve().parents[1]
-    catalog, results, posts, memberships = read_parts(a.parts, a.run_id, base/'collect/sources.json', a.registry)
+    # New workflows preserve the exact selected catalog beside the registry.
+    # Older all-platform artifacts did not include this snapshot.
+    catalog_path=Path(a.registry).with_name('sources.json')
+    if not catalog_path.is_file():catalog_path=base/'collect/sources.json'
+    catalog, results, posts, memberships = read_parts(a.parts, a.run_id, catalog_path, a.registry)
     root = from_environment(); root.assert_private()
     report = root.read_json('collection-report-'+a.run_id+'.json')
     if not report or report['run_id'] != a.run_id or report['unique_posts'] != len(posts):
         raise ValueError('published_collection_report_mismatch')
     if {r['source_id']:r for r in report['sources']} != {r['source_id']:r for r in results}:
         raise ValueError('published_source_results_mismatch')
+    if report.get('platform_scope')!=catalog.get('platform_scope'):raise ValueError('published_scope_mismatch')
     snapshot = load_snapshot(root); checks = verify_posts(posts, snapshot)
     real = [p for p in snapshot['items'] if not p.get('sample')]
     mapping = json.loads((base/'collect/platform-folders.json').read_text(encoding='utf-8'))
     if mapping['root'] != root.root: raise ValueError('unexpected_archive_root')
     counts = {}
     for platform, folder in mapping['platforms'].items():
+        if catalog.get('platform_scope') and platform not in catalog['platform_scope']:continue
         store = DriveStore(root.service, folder['folder_id']); store.assert_private()
         view = store.read_json('posts.json'); local_report = store.read_json('collection-report.json')
         if not view or not local_report or local_report['run_id'] != a.run_id: raise ValueError('platform_view_not_updated')
@@ -138,10 +145,19 @@ def main():
         expected = {p['id']:p for p in real if p['platform']==platform}
         if indexed != expected: raise ValueError('platform_view_mismatch')
         counts[platform] = len(indexed)
+    full_catalog=json.loads((base/'collect/sources.json').read_text(encoding='utf-8'))
+    saved_catalog=root.read_json('sources.json') or {'sources':[]}
+    if not {s['id'] for s in full_catalog['sources']} <= {s['id'] for s in saved_catalog['sources']}:
+        raise ValueError('full_source_catalog_not_preserved')
+    cursors=root.read_json('collection-cursors.json') or {'sources':{}}
+    for identity,value in report.get('state_updates',{}).items():
+        if cursors['sources'].get(identity)!=value:raise ValueError('history_cursor_readback_mismatch')
     config = json.loads((base/'collect/dsns-official-sources.json').read_text(encoding='utf-8'))
     agencies = agency_report(config, catalog, results, memberships, {p['id'] for p in real})
     result = {'schema':'argus-archive-verification-v1', 'collection_run_id':a.run_id, 'verified_at':now(),
               'verified_sources':len(results), **checks, 'platform_views':counts, 'agencies':agencies,
+              'preserved_catalog_sources':len(saved_catalog['sources']),
+              'verified_history_cursors':len(report.get('state_updates',{})),
               'dsns_agencies_with_archived_posts':sum(bool(r['archived_posts']) for r in agencies),
               'dsns_unique_posts':len({key for r in agencies for key in r['canonical_keys']})}
     output = Path(a.output); output.parent.mkdir(parents=True, exist_ok=True)
