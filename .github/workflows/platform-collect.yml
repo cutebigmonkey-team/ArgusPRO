@@ -60,6 +60,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - uses: ./.github/actions/social-tools
       - uses: ./.github/actions/remaining-tools
+      - uses: ./.github/actions/embed-tools
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - uses: actions/download-artifact@v4
         with:
@@ -70,6 +71,7 @@ jobs:
           ARGUS_ENHANCED_COLLECTION: '1'
           ARGUS_SOCIAL_COLLECTION: '1'
           ARGUS_REMAINING_COLLECTION: '1'
+          ARGUS_EMBED_COLLECTION: '1'
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai

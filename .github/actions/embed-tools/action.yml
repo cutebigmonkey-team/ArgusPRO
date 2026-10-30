@@ -1,0 +1,16 @@
+name: Public embed and gallery parsers
+description: Install pinned PHP parsers and isolated gallery-dl with gallery-dl-web modules
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_embed.py
+    - shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends php-cli php-xml php-mbstring
+        python -m venv .social-tools/embed-python
+        .social-tools/embed-python/bin/python -m pip install ./.social-tools/gallery-dl requests==2.34.2 beautifulsoup4==4.14.3 feedparser==6.0.12
+        .social-tools/embed-python/bin/python -m pip check
+        php -l ops/collect/embed_parser.php
+        php .social-tools/instagramprofiles/tests/checks.php

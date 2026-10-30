@@ -12,12 +12,13 @@ class StopCollection(BaseException):
 
 
 class PublicHTTP:
-    def __init__(self, platform, budget=5):
+    def __init__(self, platform, budget=5, check_html_login=True):
         from run import HOSTS
         self.hosts = set(HOSTS[platform]) | ({'i.instagram.com'} if platform == 'instagram' else set())
         self.budget = budget
         self.platform = platform
         self.last = 0
+        self.check_html_login = check_html_login
 
     def request(self, url, method='GET', headers=None, data=None):
         from run import safe_url
@@ -63,7 +64,9 @@ class PublicHTTP:
                     except (UnicodeDecodeError, LookupError):
                         body = raw.decode('cp1251' if self.platform == 'vk' else 'utf-8', errors='replace')
                     low = body.lower()
-                    if any(x in low for x in ('"login_required"', '"challenge_required"', 'name="login"', 'id="login_form"')):
+                    if any(x in low for x in ('"login_required"', '"challenge_required"')):
+                        raise StopCollection('login_required')
+                    if self.check_html_login and any(x in low for x in ('name="login"', 'id="login_form"')):
                         raise StopCollection('login_required')
                     return body
         raise StopCollection('redirect_limit')

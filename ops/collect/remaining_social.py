@@ -32,7 +32,7 @@ def same_owner(expected, actual):
     return expected == actual.lower().strip('/').removeprefix('@')
 
 
-def normalize(source, rows, limit, tool):
+def normalize(source, rows, limit, tool, commit=None):
     from run import HOSTS, IDENTITIES, post, plain, social_url, url_ok
     expected = owner(source['url'])
     requested = re.search(IDENTITIES[source['platform']], source['url'])
@@ -65,7 +65,7 @@ def normalize(source, rows, limit, tool):
                 stamp = None
         key = source['platform'] + ':' + identity[1]
         item = post(source, key, social_url(url), text, stamp, media)
-        item.update(capture_mode=tool, collector_commit=MANIFEST[tool]['commit'])
+        item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
         if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
             item['published_at_is_estimated'] = True
         result[key] = item

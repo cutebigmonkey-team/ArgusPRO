@@ -229,6 +229,11 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+    if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
+        from embed_social import collect as embed_collect, STOP
+        items, extra_attempts = await embed_collect(source,min(limit,5))
+        attempts.extend(extra_attempts)
+        if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_REMAINING_COLLECTION')=='1' and platform in ('instagram','facebook','vk','ok'):
         from remaining_social import collect as remaining_collect, STOP
         items, extra_attempts = await remaining_collect(source,min(limit,5))
@@ -324,7 +329,7 @@ async def run(args):
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
                 elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
-                if status=='http_429' and (os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' or os.environ.get('ARGUS_REMAINING_COLLECTION')=='1') and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
+                if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
