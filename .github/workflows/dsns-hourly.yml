@@ -1,0 +1,63 @@
+name: Hourly official DSNS collection
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish new and changed posts to the existing private archive
+        type: boolean
+        default: true
+  push:
+    branches: [codex/dsns-hourly]
+    paths: ['ops/collect/dsns_hourly.py', 'ops/collect/requirements-hourly.txt', 'ops/drive/*hourly*', '.github/workflows/dsns-hourly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: argus-drive-writer
+  cancel-in-progress: false
+jobs:
+  hourly:
+    if: github.event_name != 'schedule' || vars.ARGUS_DSNS_HOURLY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name == 'main' && 'backend_argusPRO' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            ops/collect/requirements-hourly.txt
+            ops/drive/requirements.txt
+      - run: python -m pip install -r ops/collect/requirements-hourly.txt
+      - name: Test archive replay and hourly updates
+        run: python -m unittest discover -s ops/drive -p 'test_*.py' -v
+      - name: Test YouTube feed ownership
+        run: python -m unittest discover -s ops/collect -p 'test_youtube_feed.py' -v
+      - name: Read private platform enablement
+        env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+          ARGUS_JSONBIN_KEY_TYPE: access
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - name: Collect the 17 verified official DSNS channels
+        run: python ops/collect/dsns_hourly.py
+      - name: Publish changes and verify archive without duplicates
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/publish_hourly.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: argus-dsns-hourly-report
+          path: |
+            collection/dsns-hourly/report.json
+            collection/dsns-hourly/verification.json
+          retention-days: 1
+          if-no-files-found: warn
