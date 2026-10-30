@@ -34,6 +34,11 @@ jobs:
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
         run: python ops/ai/worker.py --check-models
+      - name: Validate native API contract with synthetic nonpersonal text
+        if: github.ref_name == 'codex/typesafe-backend' && github.event_name == 'push'
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: python ops/ai/worker.py --smoke-test
   analyze:
     if: vars.ARGUS_TYPESAFE_ENABLED == 'true' && github.event_name != 'push' && !inputs.check_models
     runs-on: ubuntu-24.04

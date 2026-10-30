@@ -169,11 +169,16 @@ class Worker:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-models', action='store_true')
+    parser.add_argument('--smoke-test', action='store_true')
     args = parser.parse_args()
     client = Client()
     if args.check_models:
         data = client.call()
         print(json.dumps({'models': data.get('models', [])}, ensure_ascii=False))
+        return
+    if args.smoke_test:
+        result = validate(client.call(request_body('Синтетичний тест інтеграції, не реальна подія. Навчальний матеріал про правила пожежної безпеки.')))
+        print(json.dumps({'contract_valid': True, 'model': result['model'], 'usage': result['usage']}))
         return
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise ValueError('Use the serialized cloud workflow')
