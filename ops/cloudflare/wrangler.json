@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "argus-feeds-prototype",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-10-13",
+  "workers_dev": true,
+  "triggers": { "crons": ["7 * * * *"] },
+  "vars": { "COLLECTION_ENABLED": "false" },
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "workflows": [{ "name": "argus-feed-probe", "binding": "FEED_PROBE", "class_name": "FeedProbe" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "argus-feeds-prototype", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }]
+}

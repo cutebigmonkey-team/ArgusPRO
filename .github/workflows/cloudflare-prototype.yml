@@ -1,0 +1,115 @@
+name: Cloudflare 20-source hourly prototype
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify, deploy and enable, collect reports, run this hour, or pause
+        type: choice
+        options: [verify, deploy, collect, run, pause]
+        default: verify
+  schedule:
+    - cron: '37 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: argus-cloudflare-prototype
+  cancel-in-progress: false
+jobs:
+  prototype:
+    # Copy this workflow to the default branch to activate its schedule.
+    if: github.event_name != 'schedule' || vars.ARGUS_CF_PROTOTYPE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name == 'main' && 'backend_argusPRO' || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: pnpm/action-setup@v4
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        with:
+          version: '11.25.0'
+      - name: Install pinned Wrangler
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        working-directory: ops/cloudflare
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify source allowlist and HTTP safety
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        working-directory: ops/cloudflare
+        run: node --test test/*.test.mjs
+      - name: Verify importer and database invariants
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        run: python -m unittest discover -s ops/cloudflare/test -p 'test_*.py' -v
+      - name: Verify deployment bundle
+        if: inputs.mode == 'verify' || inputs.mode == 'deploy' || inputs.mode == 'pause'
+        working-directory: ops/cloudflare
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: pnpm exec wrangler deploy --dry-run
+      - name: Deploy disabled, install secret, then enable collection
+        if: inputs.mode == 'deploy'
+        working-directory: ops/cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.ARGUS_CF_D1_DATABASE_ID }}
+          ARGUS_CF_TOKEN: ${{ secrets.ARGUS_CF_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          node configure.mjs disabled
+          pnpm exec wrangler d1 migrations apply argus-feeds-prototype --remote --config wrangler.deploy.json
+          pnpm exec wrangler deploy --config wrangler.deploy.json
+          node put-secret.mjs
+          node configure.mjs enabled
+          pnpm exec wrangler deploy --config wrangler.deploy.json
+      - name: Pause hourly collection
+        if: inputs.mode == 'pause'
+        working-directory: ops/cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.ARGUS_CF_D1_DATABASE_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          node configure.mjs disabled
+          pnpm exec wrangler deploy --config wrangler.deploy.json
+      - name: Start bounded current-hour batch
+        if: inputs.mode == 'run'
+        env:
+          ARGUS_CF_URL: ${{ vars.ARGUS_CF_URL }}
+          ARGUS_CF_TOKEN: ${{ secrets.ARGUS_CF_TOKEN }}
+        run: python ops/cloudflare/client.py run
+      - name: Collect private results and measurements
+        id: collect
+        if: github.event_name == 'schedule' || inputs.mode == 'collect'
+        env:
+          ARGUS_CF_URL: ${{ vars.ARGUS_CF_URL }}
+          ARGUS_CF_TOKEN: ${{ secrets.ARGUS_CF_TOKEN }}
+        run: python ops/cloudflare/client.py collect
+      - name: Retrieve actual provider analytics
+        if: steps.collect.outcome == 'success'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_ANALYTICS_TOKEN }}
+        run: python ops/cloudflare/analytics.py
+      - uses: actions/upload-artifact@v4
+        id: upload
+        if: steps.collect.outcome == 'success'
+        with:
+          name: argus-cloudflare-prototype-${{ github.run_id }}-${{ github.run_attempt }}
+          path: collection/cloudflare-prototype/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Acknowledge only after artifact storage succeeds
+        if: steps.upload.outcome == 'success'
+        env:
+          ARGUS_CF_URL: ${{ vars.ARGUS_CF_URL }}
+          ARGUS_CF_TOKEN: ${{ secrets.ARGUS_CF_TOKEN }}
+        run: python ops/cloudflare/client.py ack

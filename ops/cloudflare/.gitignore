@@ -1,0 +1,9 @@
+node_modules/
+.pnpm-store/
+.wrangler/
+.wrangler-config/
+__pycache__/
+test/__pycache__/
+.dev.vars
+wrangler.deploy.json
+reports/
