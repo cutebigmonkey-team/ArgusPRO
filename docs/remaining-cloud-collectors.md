@@ -83,3 +83,14 @@ first valid profile and the remaining Instagram probes were stopped; three VK
 pages and two OK groups returned no accepted Skraper posts. The VK reserve
 reported the missing token. This is evidence of installation and bounded failure
 handling, not evidence of successful live coverage for those platforms.
+
+Run [41057155081](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41057155081)
+verified collector revision `7d08bf5c7046be594995f9debdeb2a821f10a269` and recovered
+**10 real OK posts from both catalog groups**. OK's current cards use vanity
+handles in links while the catalog uses numeric group IDs. The adapter now
+requires matching `ownerContentId`, `feedId` and `mediaTopicId` in the card's
+public structured metadata, and an actual link to that same topic. Private and
+mismatched cards are rejected. Photo links inside the same topic are retained.
+VK's three responses contained no post links or parsed posts; its token reserve
+remains unavailable. All 93 Argus tests completed (six environment-dependent
+skips), and all 20 additional tests passed in the isolated upstream environment.
