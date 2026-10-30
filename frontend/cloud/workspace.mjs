@@ -11,6 +11,7 @@ window.ArgusCloud = {
   logout(message = '') {
     generation++; clearInterval(refreshTimer); drive.clearSession(); response = null;
     this.authenticated = false;
+    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
     error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
@@ -44,6 +45,7 @@ button.onclick = async () => {
     const snapshot = await drive.readArchive();
     if (current !== generation) return;
     update(snapshot); ArgusCloud.authenticated = true;
+    document.body.classList.add('cloud-authenticated');
     login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
     if (!location.hash || location.hash === '#/login') history.replaceState(null, '', '#/');
     if (!booted) { await window.ArgusModule(); booted = true; }
