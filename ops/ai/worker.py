@@ -21,6 +21,7 @@ from drive_store import from_environment, encoded
 from publish import load_snapshot
 from typesafe import ApiError, Client, MODEL, VERSION, request_body, validate
 from reporting import build_reports
+from privacy import official_channels, verified_public, RESTRICTED
 
 LEDGER = 'typesafe-ledger-v1.json'
 POINTER = 'typesafe-catalog.json'
@@ -34,7 +35,11 @@ def content_hash(item):
     return sha(item)
 
 
-def approved_text(item, policy, now):
+def approved_text(item, policy, now, public_dsns_consent=False, channels=frozenset()):
+    if RESTRICTED.search(str(item.get('text', ''))) or item.get('confidential') or item.get('internal'):
+        return None
+    if public_dsns_consent is True and verified_public(item, channels):
+        return item['text']
     approval = policy.get('publications', {}).get(item['id'], {})
     if item.get('sample') or item.get('capture_mode') == 'search_preview' or item.get('text_may_be_truncated'):
         return None
@@ -43,8 +48,9 @@ def approved_text(item, policy, now):
         return None
     if not approval.get('reviewer') or not approval.get('reviewed_at'): return None
     try:
-        expires = dt.datetime.fromisoformat(approval['expires_at'].replace('Z', '+00:00')).timestamp()
-        if expires <= now: return None
+        expires = dt.datetime.fromisoformat(approval['expires_at'].replace('Z', '+00:00'))
+        reviewed = dt.datetime.fromisoformat(approval['reviewed_at'].replace('Z', '+00:00'))
+        if not expires.tzinfo or not reviewed.tzinfo or expires.timestamp() <= now or reviewed.timestamp() > now: return None
     except (KeyError, ValueError, TypeError): return None
     text = approval.get('text')
     if not isinstance(text, str) or not text.strip(): return None
@@ -60,6 +66,8 @@ class Worker:
         self.store, self.client, self.clock = store, client, clock
         self.config = config or {}
         self.model = self.config.get('model', MODEL)
+        self.public_dsns_consent = self.config.get('public_dsns_consent') is True
+        self.channels = official_channels() if self.public_dsns_consent else frozenset()
         if self.model not in ('jev-1.14.0', 'jev-1.13.0'): raise ValueError('Pin a documented versioned model')
         self.batch_size = min(4, max(1, int(self.config.get('concurrency', 2))))
         self.max_posts = min(500, max(1, int(self.config.get('max_posts', 50))))
@@ -96,11 +104,12 @@ class Worker:
         self.ledger = self.store.read_json(LEDGER) or {'format': 'argus-typesafe-ledger-v1', 'jobs': {}, 'days': {}}
         if self.ledger.get('format') != 'argus-typesafe-ledger-v1': raise ValueError('Invalid ledger')
         now = self.clock()
+        self.next_start = time.monotonic() + max(0, self.ledger.get('next_request_at', 0) - now)
         day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
         budget = self.ledger['days'].setdefault(day, {'reserved_tokens': 0, 'requests': 0, 'input_tokens': 0, 'output_tokens': 0})
         bindings, statuses, pending = {}, {}, {}
         for item in snapshot['items']:
-            text = approved_text(item, policy, now)
+            text = approved_text(item, policy, now, self.public_dsns_consent, self.channels)
             if text is None:
                 statuses[item['id']] = 'blocked_privacy'
                 continue
@@ -112,7 +121,7 @@ class Worker:
             bindings[item['id']] = key
             job = self.ledger['jobs'].get(key, {})
             if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now): pending[key] = body
-        keys = list(pending)[:self.max_posts]
+        keys = list(pending)[:self.max_posts] if now >= self.ledger.get('pause_until', 0) else []
         stop = False
         for offset in range(0, len(keys), self.batch_size):
             wave = []
@@ -124,6 +133,7 @@ class Worker:
                 old = self.ledger['jobs'].get(key, {})
                 budget['requests'] += 1
                 budget['reserved_tokens'] += len(body)
+                self.ledger['next_request_at'] = max(self.clock(), self.ledger.get('next_request_at', 0)) + max(1/self.rps, len(body)/self.tps)
                 self.ledger['jobs'][key] = {'status': 'inflight', 'attempts': old.get('attempts', 0) + 1,
                     'reserved_tokens': len(body), 'updated_at': now}
                 wave.append((key, body))
@@ -141,6 +151,8 @@ class Worker:
                         budget['reserved_tokens'] += usage['input_tokens'] - self.ledger['jobs'][key]['reserved_tokens']
                         stop = True
                 if result.get('error') in ('401', '403', '429', '529'): stop = True
+                if result.get('error') in ('429', '529'):
+                    self.ledger['pause_until'] = max(self.ledger.get('pause_until', 0), result['retry_at'])
             self.save()
             if stop: break
         assessments = {}
@@ -149,10 +161,12 @@ class Worker:
             job = self.ledger['jobs'].get(key, {})
             status = statuses.get(item['id'], job.get('status', 'pending_budget'))
             record = {'content_sha256': content_hash(item), 'status': 'uncertain' if status == 'inflight' else status}
+            record['official_source'] = verified_public(item, self.channels)
             if status == 'completed': record.update(job['result'])
             assessments[item['id']] = record
         updated = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
         product = {'format': 'argus-typesafe-v1', 'snapshot_sha256': sha(snapshot), 'updated_at': updated,
+            'public_dsns_consent': self.public_dsns_consent,
             'assessments': assessments, 'budget': budget,
             'estimated_reserved_usd': round(budget['reserved_tokens'] * .042 / 1000000, 8),
             'reports': build_reports(snapshot, assessments, updated, policy.get('report_requests', []))}

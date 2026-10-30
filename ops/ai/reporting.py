@@ -55,7 +55,7 @@ def build_reports(snapshot, assessments, generated_at, extra_requests=()):
         values = result.get('assessments', {}) if result.get('status') == 'completed' else {}
         value = lambda key: values.get(key, {}).get('value')
         conn.execute('INSERT INTO posts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
-            p['id'], p['platform'], p.get('region', ''), int(official(p)), source(p), timestamp(p.get('published_at')),
+            p['id'], p['platform'], p.get('region', ''), int(result.get('official_source') is True or official(p)), source(p), timestamp(p.get('published_at')),
             int(bool(re.search(r'(?<!\w)ДСНС(?!\w)', p.get('text', '')))),
             value('sentiment'), value('topic'), value('risk'), value('relevance'), value('critical'), value('complaint'), value('resonance'),
             metric(p, 'likes'), metric(p, 'comments_count'), metric(p, 'views'), int(bool(values))))

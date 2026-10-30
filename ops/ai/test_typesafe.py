@@ -10,6 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from typesafe import ApiError, QUESTIONS, MODEL, request_body, validate, retry_seconds
 from worker import Worker, LEDGER, approved_text, content_hash
 from reporting import build_reports
+from privacy import verified_public
 
 NOW=1793361600.0  # Synthetic clock; no private archive data in tests.
 POST={'id':'test:1','text':'Рятувальна операція завершена.','platform':'rss','url':'https://dsns.gov.ua/news/1',
@@ -45,6 +46,16 @@ class Client:
         return response()
 
 class ContractTests(unittest.TestCase):
+    def test_explicit_official_consent_checks_identity_not_name(self):
+        p={**POST,'platform':'telegram','url':'https://t.me/dsns_telegram/123','text':'Публічно повідомляється про допомогу. Ім’я: Олена.'}
+        channels=frozenset({'dsns_telegram'})
+        self.assertIsNone(approved_text(p,{},NOW))
+        self.assertEqual(approved_text(p,{},NOW,True,channels),p['text'])
+        for url in ('https://t.me/impostor/123','https://dsns.gov.ua.evil.example/a','https://dsns.gov.ua@evil.example/a','https://t.me/dsns_telegram/123?comment=1'):
+            self.assertIsNone(approved_text({**p,'url':url},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'text':'Для службового користування'},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'text_may_be_truncated':True},{},NOW,True,channels))
+        self.assertIsNone(approved_text({**p,'sample':True},{},NOW,True,channels))
     def test_native_api_contract_and_no_metadata(self):
         body=json.loads(request_body('Public synthetic text'))
         self.assertEqual(set(body),{'model','state','questions'})
