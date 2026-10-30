@@ -43,6 +43,11 @@ pages do not mark history complete. A successful page without another public
 pagination link records `public_history_exhausted`, which describes only the
 anonymously exposed archive.
 
+This is a bounded historical backfill with a refreshed head page, not a verified
+gapless live archive. A high-volume channel can publish more than one preview
+page between daily refreshes. Private/deleted posts and gaps outside the exposed
+pages are not covered by a full-history claim.
+
 `collection-cursors.json` is stored in private Drive only after all accepted
 post IDs are verified in the archive. A failed import cannot skip historical
 pages. Replay uses canonical IDs and existing archive deduplication. Batches
@@ -69,3 +74,68 @@ The final private artifact `argus-all-platform-report` reconciles every source.
 Readable platform folders show the captured posts and per-source failures.
 No local collection, account creation, session harvesting or access-control
 bypass is part of this integration.
+
+Focused seven-platform publication preserves the source catalog, readable views
+and monitor stages of platforms outside this run. The scheduled workflow was
+registered on the default branch at `e8424c69fc077b50f86f5c7d55f525ac097a0021`;
+`ARGUS_ALL_SOCIAL_ENABLED=true` was read back from GitHub.
+
+## Verified rollout evidence — 2026-10-30
+
+[Cloud adapter validation 41077291693](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41077291693)
+passed: 123 collector tests (five environment-specific skips), 22 publisher tests,
+20 isolated remaining-adapter tests, 13 isolated embed tests and the actual MAX
+Go SDK fixture test. The later focused-publication fix adds a regression test
+preserving unrelated catalogs, views and monitor stages; all 23 publisher tests
+passed locally with no live collection. The complete corrected build also passed
+[cloud validation 41079370152](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41079370152).
+
+[Catalog search 41078487959](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41078487959)
+successfully searched the first sixteen catalog queries and committed cursor
+offset 16 of 286. Ten newly discovered Instagram links increased the private
+discovery index from 18 to 28. Replay was unchanged and the post archive was
+unchanged. Google denied access; DuckDuckGo returned CAPTCHA on later queries.
+No Facebook post was accepted. The monitors still found an Instagram login wall,
+no visible Facebook posts and HTTP 403 on the DSNS website. Search matches retain
+their query evidence and do not establish that the matched profile authored them.
+
+GitHub secret-name inspection confirmed that neither `ARGUS_VK_TOKEN` nor
+`ARGUS_MAX_BOT_TOKEN` is configured. No token values were accessed. The MAX SDK
+has been validated offline against its real API client, not against a live
+authorized channel.
+
+[Full catalog run 41079388407](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41079388407)
+completed successfully on collection revision `446af4a0a43e0c090010721f6af0647009a177c7`.
+All twelve shards reconciled 352 source entries and published **2,250 unique
+posts**. This count is the completed batch, not 2,250 additions to the existing
+archive. The cumulative archive contained 3,105 records after import. Replaying
+the package left its catalog and post count unchanged.
+
+| Platform | Catalog entries | Entries returning posts | Unique posts in this batch | Other outcomes |
+| --- | ---: | ---: | ---: | --- |
+| Telegram | 48 | 47 | 1,844 | One unexpected redirect (`ichdrr`); no posts accepted from that destination |
+| Instagram | 62 | 56 | 334 | One login-page URL is not a profile; two HTTP 429 responses; three sources deferred after rate limiting |
+| Facebook | 225 | 0 | 0 | All 225 required login in this run; previously archived Facebook posts were retained |
+| Threads | 3 | 3 | 45 | All three returned accepted posts |
+| VK | 12 | 2 | 7 | Six login walls, two empty public responses, two failed browser collections; vkrss lacked its token |
+| OK | 2 | 2 | 20 | Both returned accepted posts |
+| MAX | 0 | 0 | 0 | No source URLs, channel mappings or bot token |
+
+The publisher read back 47 committed Telegram cursors. Two sources reached the
+end of their exposed public history; 45 remain pending. Platform views retained
+the existing archive and now contain 1,869 Telegram, 296 Facebook, 362 Instagram,
+47 Threads, 30 VK and 29 OK records. These cumulative figures differ from this
+batch's extraction counts. The MAX folder remains empty.
+
+The standalone Drive test workflow's missing Beautiful Soup dependency was
+fixed at `b9dcb83d9d143cfd4cfbe0d9b2d7e3c822cb7bbb`;
+[run 41082874773](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41082874773)
+passed all 24 publisher/readback tests.
+
+[Independent archive readback 41083395647](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41083395647)
+then passed against the completed collection: 352 source outcomes, all 2,250
+expected posts matched exactly, zero duplicate canonical keys or Telegram/YouTube
+identities, all seven scoped platform views matched the archive, all 47 history
+cursors matched their committed reports, and the full 507-source catalog remained
+present. The cumulative archive contained 3,105 real records. Both scheduling
+variables were read back as `true` after verification.
