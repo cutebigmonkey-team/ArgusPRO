@@ -70,3 +70,11 @@ Instagram monitoring returned `login_required`; the two Facebook pages had no
 visible post links; the DSNS website returned HTTP 403. No live baseline was
 created. Actual baseline/change/replay behavior passed fixtures; live change
 detection remains conditional on an anonymously accessible response.
+
+Production run [41071904441](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41071904441)
+published that verified artifact from backend revision
+`2d8232aefdecaa4a10d7f03275b753c181f3206a`, without repeating external requests.
+Readback confirmed 18 discovered links, zero live baselines, unchanged replay,
+and an unchanged captured-post archive. Both platform discovery views were
+written. The default-branch schedule was installed in commit
+`ad7992c22c4eacd6b1ce3d163d696e3ee0dd878a` and its enablement variable set to true.
