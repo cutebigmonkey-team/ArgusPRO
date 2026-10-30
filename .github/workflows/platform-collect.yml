@@ -6,6 +6,8 @@ on:
         required: true
       ARGUS_JSONBIN_KEY:
         required: true
+      ARGUS_VK_TOKEN:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -39,7 +41,7 @@ jobs:
     needs: registry
     if: github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -57,6 +59,7 @@ jobs:
       - run: python -m pip install -r ops/collect/requirements-enhanced.txt
       - run: python -m playwright install --with-deps chromium
       - uses: ./.github/actions/social-tools
+      - uses: ./.github/actions/remaining-tools
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - uses: actions/download-artifact@v4
         with:
@@ -66,6 +69,8 @@ jobs:
         env:
           ARGUS_ENHANCED_COLLECTION: '1'
           ARGUS_SOCIAL_COLLECTION: '1'
+          ARGUS_REMAINING_COLLECTION: '1'
+          ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai
         run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json

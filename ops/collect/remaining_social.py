@@ -1,0 +1,122 @@
+"""Cloud-only adapters with common post identity and ownership validation."""
+import asyncio
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from urllib.parse import parse_qs, urlsplit
+
+from cloud_social import STOP, process, require_cloud, tool_root
+
+MANIFEST = json.loads(Path(__file__).with_name('remaining-upstreams.json').read_text())
+CHAINS = {'facebook': ('fbgql', 'skraper', 'socialfetch', 'granary'),
+          'instagram': ('skraper', 'socialfetch', 'granary'),
+          'vk': ('skraper', 'vkrss'), 'ok': ('skraper',)}
+
+
+def owner(url):
+    u = urlsplit(url)
+    path = u.path.strip('/').lower()
+    if path in ('profile.php', 'permalink.php', 'story.php'):
+        return parse_qs(u.query).get('id', [''])[0]
+    parts = path.split('/')
+    return '/'.join(parts[:2]) if parts[0] in ('groups', 'group', 'profile') else parts[0]
+
+
+def same_owner(expected, actual):
+    if not actual:
+        return False
+    return expected == actual.lower().strip('/').removeprefix('@')
+
+
+def normalize(source, rows, limit, tool):
+    from run import HOSTS, IDENTITIES, post, plain, social_url, url_ok
+    expected = owner(source['url'])
+    requested = re.search(IDENTITIES[source['platform']], source['url'])
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        url = row.get('url', '')
+        if not url_ok(url) or urlsplit(url).hostname not in HOSTS[source['platform']]:
+            continue
+        identity = re.search(IDENTITIES[source['platform']], url)
+        if not identity or (requested and requested[1] != identity[1]):
+            continue
+        # A directly requested post is its own scope. Profile feeds need an
+        # author matched to the requested profile from the same response.
+        if not requested and not same_owner(expected, row.get('source_owner', '')):
+            continue
+        text = plain(row.get('text') or '')
+        media = row.get('media') or []
+        if not isinstance(media, list):
+            continue
+        media = [m for m in media if isinstance(m, str) and url_ok(m)]
+        if not text and not media:
+            continue
+        stamp = row.get('published')
+        if isinstance(stamp, (int, float)):
+            try:
+                stamp = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat() if stamp > 0 else None
+            except (ValueError, OverflowError, OSError):
+                stamp = None
+        key = source['platform'] + ':' + identity[1]
+        item = post(source, key, social_url(url), text, stamp, media)
+        item.update(capture_mode=tool, collector_commit=MANIFEST[tool]['commit'])
+        result[key] = item
+        if len(result) >= limit:
+            break
+    return list(result.values())
+
+
+def diagnostic(tool, status, items):
+    return {'tool':tool, 'status':status, 'posts':len(items), 'upstream_commit':MANIFEST[tool]['commit']}
+
+
+async def adapter(source, limit, tool):
+    require_cloud()
+    from run import source_valid
+    if not source_valid(source) or tool not in CHAINS.get(source['platform'], ()):
+        return [], diagnostic(tool, 'invalid_source', [])
+    if not 1 <= limit <= 5:
+        raise ValueError('invalid_limit')
+    if tool == 'vkrss' and not os.environ.get('ARGUS_VK_TOKEN'):
+        return [], diagnostic(tool, 'requires_vk_token', [])
+    with tempfile.TemporaryDirectory(prefix='argus-remaining-') as directory:
+        work = Path(directory)
+        request, output = work/'request.json', work/'result.json'
+        request.write_text(json.dumps({'source':source,'limit':limit,'tool':tool,'tools':str(tool_root())}), encoding='utf-8')
+        command = [str(tool_root()/'remaining-python/bin/python'), str(Path(__file__).with_name('remaining_worker.py')),
+                   str(request), str(output)]
+        # The token is explicitly scoped to the one reserve worker; archive and
+        # registry credentials never enter collector subprocesses.
+        extra = {'ARGUS_VK_TOKEN':os.environ['ARGUS_VK_TOKEN']} if tool == 'vkrss' else None
+        code, status, _ = await process(command, work, output, timeout=55, extra_env=extra)
+        if status or code or not output.exists():
+            return [], diagnostic(tool, status or 'worker_failed', [])
+        data = json.loads(output.read_text())
+        items = normalize(source, data.get('rows', []), limit, tool)
+        status = 'ok' if items else data.get('status', 'no_public_posts')
+        if not items and status == 'ok':
+            status = 'unverified_posts'
+        attempt = diagnostic(tool, status, items)
+        if re.fullmatch(r'[A-Za-z]{1,80}', str(data.get('error_type', ''))):
+            attempt['error_type'] = data['error_type']
+        return items, attempt
+
+
+async def collect(source, limit):
+    require_cloud()
+    attempts = []
+    for tool in CHAINS[source['platform']]:
+        try:
+            items, attempt = await adapter(source, limit, tool)
+        except Exception:
+            items, attempt = [], diagnostic(tool, 'adapter_failed', [])
+        attempts.append(attempt)
+        if items or attempt['status'] in STOP:
+            return items, attempts
+        await asyncio.sleep(1)
+    return [], attempts

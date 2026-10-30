@@ -153,12 +153,16 @@ def threads_rows(source, rows, limit, tool):
     return list(items.values())
 
 
-async def process(command, root, output, timeout=50):
+async def process(command, root, output, timeout=50, extra_env=None):
     """Kill the entire process tree on deadline, cancellation, or output overflow."""
     require_cloud()
     # No inherited account/session/provider variables or archive credentials.
     env = {k: v for k, v in os.environ.items() if k in
            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
+    if extra_env:
+        if set(extra_env) != {'ARGUS_VK_TOKEN'}:
+            raise ValueError('invalid_worker_environment')
+        env.update(extra_env)
     env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                APIFY_LOCAL_STORAGE_DIR=str(root / 'apify'), CRAWLEE_STORAGE_DIR=str(root / 'crawlee'))
     if command[0]=='node':

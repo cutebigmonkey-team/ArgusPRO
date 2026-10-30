@@ -186,6 +186,7 @@ jobs:
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+      ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
   diagnose-domain:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dns'
     runs-on: ubuntu-latest

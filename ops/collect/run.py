@@ -229,6 +229,11 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+    if os.environ.get('ARGUS_REMAINING_COLLECTION')=='1' and platform in ('instagram','facebook','vk','ok'):
+        from remaining_social import collect as remaining_collect, STOP
+        items, extra_attempts = await remaining_collect(source,min(limit,5))
+        attempts.extend(extra_attempts)
+        if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from cloud_social import library, STOP
         try:
