@@ -104,6 +104,9 @@ def fbgql(source, http):
         def post_form(self, headers, data, cookies=None, proxy=None):
             return http.request(config.GRAPHQL_URL, 'POST', headers, data)
     runner.SyncTransport = Transport
+    # One feed page is sufficient for the five-post Argus snapshot. Do not let
+    # duplicate cursors discard a useful partial page by exhausting the budget.
+    runner._under_post_cap = lambda posts, job: False
     job = ScrapeJob(page=source['url'], max_posts=5, posts_only=True, anonymous=True,
                     workers=1, max_comments=0, reply_fb_cap=0, min_interval_sec=1)
     plan = runner.prepare(job)

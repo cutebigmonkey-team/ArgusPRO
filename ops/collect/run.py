@@ -314,7 +314,7 @@ async def run(args):
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'threads':3.0,'telegram':1.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
@@ -324,7 +324,7 @@ async def run(args):
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
                 elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
-                if status=='http_429' and os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and source['platform'] in ('telegram','threads','instagram','facebook'):
+                if status=='http_429' and (os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' or os.environ.get('ARGUS_REMAINING_COLLECTION')=='1') and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
