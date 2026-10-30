@@ -8,11 +8,59 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns, catalog, collectors, media, public-probe, rss-probe]
+        options: [verify, sample, tools, dns, catalog, collectors, media, public-probe, rss-probe, archive-check]
         default: verify
+      collection_run_id:
+        description: Completed full collection run to verify against the private archive
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
+  archive-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'archive-check'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: argus-drive-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.collection_run_id }}
+          pattern: argus-platform-part-*
+          path: verified-parts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.collection_run_id }}
+          name: argus-collector-registry
+          path: registry
+      - name: Read back archive and platform views, verify all posts and DSNS coverage
+        env:
+          COLLECTION_RUN_ID: ${{ inputs.collection_run_id }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/verify_collection.py --run-id "$COLLECTION_RUN_ID" --parts verified-parts --registry registry/collectors.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: argus-archive-verification
+          path: verification/report.json
+          retention-days: 7
+          if-no-files-found: warn
   rss-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'rss-probe'
     runs-on: ubuntu-24.04
