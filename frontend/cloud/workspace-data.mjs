@@ -12,7 +12,6 @@ export function toPost(item) {
   const official = /(^|\.)dsns\.gov\.ua$/i.test(sourceUrl ? new URL(sourceUrl).hostname : url ? new URL(url).hostname : '') || /\bДСНС\b/u.test(name) || /(^|\s)ДСНС(\s|$|[.,])/u.test(name);
   let text = string(item.text);
   if (item.capture_mode === 'search_preview') text = 'Лише пошукове прев’ю. Повний текст не отримано.\n\n' + text;
-  else if (item.text_may_be_truncated) text = 'Публічна картка: текст може бути скорочений.\n\n' + text;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   return {
     id: item.id, platform: item.platform, origin: item.origin === 'dsns' || official ? 'dsns' : 'general',
