@@ -2,13 +2,13 @@
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
-<title>Вхід · ARGUS</title><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./workspace.css">
+<title>Вхід · ARGUS</title><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./archive.css"><link rel="stylesheet" href="./workspace.css">
 <script src="./config.js"></script><script src="./app.js" defer></script><script src="./workspace.mjs" type="module"></script></head>
 <body>
 <main id="cloud-login" class="login-screen">
   <section class="login-story" aria-label="ARGUS"><a class="login-brand" href="./">A<span>ARGUS</span></a><div class="login-intro"><p class="login-kicker">ВАШ ПРОСТІР МОНІТОРИНГУ</p><h1>Інформація.<br>Контекст.<br><span>Під вашим контролем.</span></h1></div></section>
   <section class="login-panel"><div class="login-form"><h2>Вхід до Argus</h2><p>Увійдіть із дозволеною Google-поштою.</p><button id="signin" class="login-submit" disabled>Увійти через Google</button><p id="login-error" class="login-error" role="alert"></p><p><a href="./archive/">Архів матеріалів</a> · <a href="./monitor/">Моніторинг</a></p></div></section>
 </main>
-<header id="cloud-toolbar" hidden><a href="./#/">ARGUS</a><a href="./archive/">Архів</a><a href="./monitor/">Моніторинг</a><span id="cloud-status" role="status"></span><button id="cloud-refresh">Оновити</button><button id="cloud-logout">Вийти</button></header>
+<header id="cloud-toolbar" hidden><button id="cloud-menu" aria-label="Меню розділів" aria-expanded="false">☰</button><a href="./#/">ARGUS</a><a href="./archive/">Архів</a><a href="./monitor/">Моніторинг</a><span id="cloud-status" role="status"></span><button id="cloud-refresh">Оновити</button><button id="cloud-logout">Вийти</button></header>
 <div id="app-root" hidden></div><noscript>Для входу увімкніть JavaScript.</noscript>
 </body></html>
