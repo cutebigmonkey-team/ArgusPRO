@@ -1,0 +1,31 @@
+name: Pinned public social collectors
+description: Build reviewed upstream tools on GitHub-hosted Linux
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_social.py
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .social-tools/threads-agent/go.mod
+        cache-dependency-path: .social-tools/threads-agent/go.sum
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: .social-tools/threads-crawler/package-lock.json
+    - shell: bash
+      working-directory: .social-tools/threads-agent
+      run: go build -trimpath -o ../th ./cmd/th
+    - shell: bash
+      working-directory: .social-tools/threads-crawler
+      env:
+        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run build
+        npx --no-install playwright install --with-deps chromium
+    - shell: bash
+      run: |
+        python -m pip install selectolax==0.4.0 pydantic==2.12.3
+        cp ops/collect/threads_runner.mjs .social-tools/threads-crawler/argus-runner.mjs

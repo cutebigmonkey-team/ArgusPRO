@@ -104,6 +104,11 @@ def telegram(source, limit):
     channel=urllib.parse.urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     if not re.fullmatch(r'[A-Za-z0-9_]{3,64}',channel): raise ValueError('invalid_channel')
     body,_=fetch('https://t.me/s/'+channel)
+    return telegram_html(source,limit,body)
+
+
+def telegram_html(source,limit,body):
+    channel=urllib.parse.urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     soup=BeautifulSoup(body,'html.parser'); items=[]
     for node in soup.select('.tgme_widget_message[data-post]'):
         identity=node.get('data-post','')
@@ -211,6 +216,10 @@ async def collect_source(browser,source,limit,media_fallback=False):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('telegram','threads'):
+        from cloud_social import collect as cloud_collect
+        items,attempts=await cloud_collect(source,min(limit,5))
+        return items,attempts[-1]['status'],attempts
     profile_path=urllib.parse.urlsplit(source['url']).path
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
         from rss_gateway import collect as gateway
@@ -291,7 +300,7 @@ async def run(args):
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'threads':3.0,'telegram':1.0}
     locks={p:asyncio.Lock() for p in paced};last_finished={}
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)

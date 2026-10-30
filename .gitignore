@@ -39,4 +39,5 @@ collector-cookies/
 *.token
 *.swp
 __pycache__/
+.social-tools/
 /sample-output/

@@ -1,0 +1,205 @@
+"""Account-free upstream collectors, executed only on hosted runners."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+STOP = {'http_401', 'http_403', 'http_429', 'login_required', 'challenge_required'}
+MANIFEST = json.loads(Path(__file__).with_name('social-upstreams.json').read_text())
+
+
+def require_cloud():
+    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise RuntimeError('Social collection requires a GitHub-hosted runner')
+
+
+def tool_root():
+    return Path(os.environ.get('ARGUS_SOCIAL_TOOLS', '.social-tools')).resolve()
+
+
+def diagnostic(tool, status, items):
+    return {'tool': tool, 'status': status, 'posts': len(items),
+            'upstream_commit': MANIFEST[tool]['commit']}
+
+
+def telegram(source, limit):
+    require_cloud()
+    from run import fetch, telegram_html, post
+    from tg_radar.parser import parse_tme_page
+    channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
+    if not re.fullmatch(r'[A-Za-z0-9_]{3,64}', channel):
+        raise ValueError('invalid_channel')
+    body, _ = fetch('https://t.me/s/' + channel)
+    return telegram_rows(source, limit, body, parse_tme_page)
+
+
+def telegram_rows(source, limit, body, parser):
+    from run import telegram_html, post
+    channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
+    # Retain Argus's media-only posts and original paragraph breaks. Radar adds
+    # views, forward and mention metadata from the very same HTTP response.
+    native = {p['canonical_key']: p for p in telegram_html(source, 100, body)}
+    parsed = parser(body.decode('utf-8', errors='replace'), channel)
+    for row in parsed.messages:
+        if row.channel_username.lower() != channel.lower() or row.tg_msg_id <= 0:
+            continue
+        key = 'telegram:' + channel.lower() + '/' + str(row.tg_msg_id)
+        item = native.get(key)
+        if not item and not row.text.strip():
+            continue
+        if not item:
+            item = post(source, key, 'https://t.me/' + channel + '/' + str(row.tg_msg_id), row.text,
+                        row.posted_at.isoformat() if row.posted_at else None)
+        item.update(capture_mode='tg_radar_public_html', views=row.views,
+                    mentions=row.mentions, forwarded_from=row.forward_from,
+                    collector_commit=MANIFEST['tg-radar']['commit'])
+        native[key] = item
+    return sorted(native.values(), key=lambda p: int(p['canonical_key'].rsplit('/', 1)[1]))[-limit:]
+
+
+def threads_target(source):
+    from run import source_valid
+    if source.get('platform') != 'threads' or not source_valid(source):
+        raise ValueError('invalid_source')
+    path = urlsplit(source['url']).path
+    match = re.fullmatch(r'/@([A-Za-z0-9_.]{1,64})(?:/post/([A-Za-z0-9_-]{1,64}))?/?', path)
+    if not match:
+        raise ValueError('unsupported_source_shape')
+    return match[1], match[2]
+
+
+def threads_rows(source, rows, limit, tool):
+    from run import post, url_ok
+    owner, requested = threads_target(source)
+    items = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        url = row.get('permalink') or row.get('post_url') or ''
+        if not url_ok(url) or urlsplit(url).hostname not in ('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'):
+            continue
+        match = re.fullmatch(r'/@([A-Za-z0-9_.]+)/post/([A-Za-z0-9_-]+)/?', urlsplit(url).path)
+        if not match or match[1].lower() != owner.lower() or (requested and match[2] != requested):
+            continue
+        author = row.get('username') or row.get('author')
+        if author and str(author).lstrip('@').lower() != owner.lower():
+            continue
+        text = row.get('text') or ''
+        media = row.get('media_urls') or []
+        if not isinstance(text, str) or not isinstance(media, list) or (not text.strip() and not media):
+            continue
+        key = 'threads:' + match[2]
+        item = post(source, key, 'https://www.threads.com/@' + match[1] + '/post/' + match[2],
+                    text, row.get('timestamp') or row.get('posted_at_iso'), media)
+        # A missing/zero Go timestamp is not an actual publication date.
+        if item['published_at'] and item['published_at'].startswith('0001-'):
+            item['published_at'] = None
+        item.update(capture_mode=tool.replace('-', '_'), collector_commit=MANIFEST[tool]['commit'],
+                    text_may_be_truncated=True)
+        if tool == 'threads-crawler':
+            item['published_at_is_estimated'] = bool(item['published_at'])
+        metrics = {k: row[k] for k in ('like_count','reply_count','repost_count','quote_count','view_count') if k in row}
+        if metrics:
+            item['engagement'] = metrics
+        items[key] = item
+        if len(items) >= limit:
+            break
+    return list(items.values())
+
+
+async def process(command, root, output, timeout=50):
+    """Kill the entire process tree on deadline, cancellation, or output overflow."""
+    require_cloud()
+    # No inherited account/session/provider variables or archive credentials.
+    env = {k: v for k, v in os.environ.items() if k in
+           ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
+    env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
+               APIFY_LOCAL_STORAGE_DIR=str(root / 'apify'), CRAWLEE_STORAGE_DIR=str(root / 'crawlee'))
+    stdout_path, stderr_path = root / 'stdout', root / 'stderr'
+    status = None
+    started = time.monotonic()
+    with stdout_path.open('wb') as out, stderr_path.open('wb') as err:
+        proc = await asyncio.create_subprocess_exec(*command, stdout=out, stderr=err,
+            stdin=asyncio.subprocess.DEVNULL, env=env, start_new_session=True)
+        try:
+            while proc.returncode is None:
+                if time.monotonic() - started > timeout:
+                    status = 'timeout'; break
+                if any(p.exists() and p.stat().st_size > 8 * 1024**2 for p in (stdout_path, stderr_path, output)):
+                    status = 'output_limit'; break
+                await asyncio.sleep(.2)
+        finally:
+            if proc.returncode is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            await proc.wait()
+    if not status and any(p.exists() and p.stat().st_size > 8 * 1024**2 for p in (stdout_path, stderr_path, output)):
+        status = 'output_limit'
+    return proc.returncode, status, stdout_path
+
+
+async def threads(source, limit, tool='threads-agent'):
+    require_cloud()
+    owner, shortcode = threads_target(source)
+    if not 1 <= limit <= 5:
+        raise ValueError('invalid_limit')
+    root = tool_root()
+    with tempfile.TemporaryDirectory(prefix='argus-social-') as temp:
+        work = Path(temp)
+        output = work / 'result.json'
+        if tool == 'threads-agent':
+            command = [str(root / 'th'), 'post' if shortcode else 'feed',
+                       'https://www.threads.com/@' + owner + '/post/' + shortcode if shortcode else '@' + owner,
+                       '--output','jsonl','--limit',str(limit),'--retries','0','--timeout','12s',
+                       '--delay','2s','--no-cache','--quiet','--lang','uk-UA']
+        elif tool == 'threads-crawler':
+            command = ['node', str(root / 'threads-crawler' / 'argus-runner.mjs'),
+                       'https://www.threads.com' + urlsplit(source['url']).path, str(limit), str(output)]
+        else:
+            raise ValueError('invalid_tool')
+        code, status, stdout = await process(command, work, output)
+        if status:
+            return [], diagnostic(tool, status, [])
+        if code:
+            status = {3:'unavailable', 4:'login_required', 5:'http_429', 6:'network_error'}.get(code, 'extraction_failed') if tool == 'threads-agent' else 'browser_failed'
+            return [], diagnostic(tool, status, [])
+        try:
+            if tool == 'threads-agent':
+                rows = [json.loads(line) for line in stdout.read_text(encoding='utf-8').splitlines() if line.strip()]
+                status = 'no_public_posts'
+            else:
+                result = json.loads(output.read_text(encoding='utf-8'))
+                rows, status = result['rows'], result['status']
+                if status not in STOP | {'ok','no_public_posts','http_404','browser_failed'}:
+                    status = 'browser_failed'
+            items = threads_rows(source, rows, limit, tool)
+            return items, diagnostic(tool, 'ok' if items else status if status != 'ok' else 'no_public_posts', items)
+        except (ValueError, KeyError, TypeError, OSError):
+            return [], diagnostic(tool, 'invalid_output', [])
+
+
+async def collect(source, limit):
+    from run import error_code
+    if source['platform'] == 'telegram':
+        try:
+            items = await asyncio.to_thread(telegram, source, limit)
+            return items, [diagnostic('tg-radar', 'ok' if items else 'no_public_posts', items)]
+        except Exception as error:
+            return [], [diagnostic('tg-radar', error_code(error), [])]
+    attempts = []
+    for tool in ('threads-agent', 'threads-crawler'):
+        try:
+            items, attempt = await threads(source, limit, tool)
+        except Exception as error:
+            items, attempt = [], diagnostic(tool, error_code(error), [])
+        attempts.append(attempt)
+        if items or attempt['status'] in STOP:
+            return items, attempts
+    return [], attempts
