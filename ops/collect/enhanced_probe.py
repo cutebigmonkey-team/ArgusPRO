@@ -30,12 +30,23 @@ async def main():
             for item in items:posts[item['canonical_key']]=item
             print(json.dumps(results[-1]),flush=True)
     await asyncio.gather(*(one(s) for s in selected))
+    from rsshub_adapter import channel,collect as rsshub_collect
+    gateway_source=next((s for s in sources if s.get('enabled',True) and channel(s)),None)
+    gateway={'status':'no_supported_catalog_channel'}
+    if gateway_source:
+        try:
+            gateway_posts=await asyncio.wait_for(asyncio.to_thread(rsshub_collect,gateway_source,5,settings['rsshub_base']),timeout=20)
+            gateway={'status':'ok' if gateway_posts else 'no_verified_posts','posts':len(gateway_posts)}
+        except Exception as error:gateway={'status':error_code(error),'posts':0}
+        gateway['source_id']=gateway_source['id']
     report={'schema':'argus-enhanced-probe-v1','sources':results,'unique_posts':len(posts),
+        'rsshub_probe':gateway,
         'seconds':round(time.monotonic()-started,2),'statuses':dict(collections.Counter(r['status'] for r in results)),
         'versions':{p:importlib.metadata.version(p) for p in ('trafilatura','crawlee','crawl4ai','Scrapy')}}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'posts.jsonl').write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in posts.values()),encoding='utf-8')
-    if any(r['status'] in ('crawler_worker_failed','collection_failed') for r in results):
+    if any(r['status'] in ('crawler_worker_failed','collection_failed','crawler_handler_failed')
+           or 'crawler_handler_failed' in r.get('errors',[]) for r in results):
         raise RuntimeError('Crawler integration failure; inspect report')
 
 

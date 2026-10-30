@@ -65,6 +65,16 @@ class EnhancedTests(unittest.TestCase):
             self.assertEqual(fetch.call_count,1)
         self.assertTrue(state.stopped);self.assertEqual(state.result()['status'],'http_429')
 
+    def test_feed_excerpt_is_enriched_with_same_key_even_at_post_limit(self):
+        state=CrawlState(SOURCE,1,3)
+        rss='<rss version="2.0"><channel><item><title>Rescue update</title><link>https://news.example/story/42</link><description>Short excerpt</description></item></channel></rss>'
+        links=state.consume(rss,SOURCE['url'])
+        self.assertEqual(links,['https://news.example/story/42'])
+        key=next(iter(state.items))
+        state.consume(ARTICLE,links[0])
+        self.assertEqual(list(state.items),[key])
+        self.assertIn(PARAGRAPHS[2],state.items[key]['text'])
+
     def test_robots_and_redirects_reject_forbidden_targets(self):
         state=CrawlState(SOURCE,5,4)
         with patch.object(state,'raw',return_value=(b'User-agent: *\nDisallow: /',SOURCE['url']+'robots.txt')):

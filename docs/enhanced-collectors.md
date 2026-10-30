@@ -10,6 +10,8 @@ feed prototype; Python packages run on GitHub-hosted runners.
 - Trafilatura 2.3.1 extracts text from already downloaded HTML after article
   identity and publication metadata have been established. It supplements short
   excerpts. A homepage or undated generic page is not promoted to an article.
+  Feed article links can be fetched within the same four-page budget; a longer
+  extracted body updates the existing canonical key rather than adding a duplicate.
 - Crawlee 1.11.0 BasicCrawler manages the bounded URL queue for RSS/web sources.
   It uses Argus's guarded HTTP downloader rather than browser impersonation.
 - Scrapy 2.19.0 is an alternative queue engine with a custom downloader using the
@@ -65,6 +67,8 @@ cross-host redirects, gateway ownership, and browser fallback suppression.
 
 The `enhanced-collectors.yml` workflow also probes twenty enabled `rss` entries
 from the existing catalog (ten per queue engine). It stores a private report
+and separately checks RSSHub against one explicit YouTube channel from the catalog,
+reporting gateway failures without counting them as successful collection. It stores
 and posts artifact for seven days, without publishing these probe records to
 Drive. This measures behavior on those websites, not a controlled comparison
 against the old parser or a Cloudflare free-tier benchmark.

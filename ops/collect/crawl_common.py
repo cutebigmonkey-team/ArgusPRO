@@ -96,13 +96,21 @@ class CrawlState:
         from run import feed_posts
         from web_pages import article_rows,article_links
         from article_enrichment import row_post
-        posts=feed_posts(self.source,body,self.limit)
+        posts=feed_posts(self.source,body,self.limit);is_feed=bool(posts)
         if not posts:posts=[row_post(self.source,r) for r in article_rows(body,url)]
         for item in posts:
-            if self.allowed(item['post_url']) and len(self.items)<self.limit:self.items[item['canonical_key']]=item
-        if self.items or self.stopped:return []
+            key=item['canonical_key']
+            if not self.allowed(item['post_url']):continue
+            previous=self.items.get(key)
+            if previous:
+                if len(item['text'])>len(previous['text']):
+                    if not item.get('published_at'):item['published_at']=previous.get('published_at')
+                    self.items[key]=item
+            elif len(self.items)<self.limit:self.items[key]=item
+        if self.stopped or (self.items and not is_feed):return []
         soup=BeautifulSoup(body,'html.parser')
-        urls=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')
+        urls=[p['post_url'] for p in posts] if is_feed else []
+        urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')
               if n.get('type') in ('application/rss+xml','application/atom+xml')]
         urls+=article_links(body,url,self.max_pages)
         # Semantic article cards also cover sites whose paths do not contain /news/.

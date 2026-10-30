@@ -17,11 +17,15 @@ async def crawlee_run(state):
 
     @crawler.router.default_handler
     async def handle(context):
-        if state.stopped or len(state.items)>=state.limit:return
+        if state.stopped:return
         try:body,url=await asyncio.to_thread(state.read,context.request.url)
         except Exception:return  # read() records categorized errors; blocked pages are not retried.
         links=state.consume(body,url)
         if links:await crawler.add_requests(links)
+
+    @crawler.failed_request_handler
+    async def failed(context,error):
+        state.errors.append('crawler_handler_failed')
 
     await crawler.run([state.source['url']])
 
@@ -32,6 +36,7 @@ def scrapy_run(state):
     from scrapy.http import HtmlResponse
     from scrapy.exceptions import IgnoreRequest
     from twisted.internet.threads import deferToThread
+    from scrapy import signals
 
     class BoundedDownloader:
         def process_request(self,request,spider=None):
@@ -56,7 +61,10 @@ def scrapy_run(state):
         'COOKIES_ENABLED':False,'DOWNLOAD_TIMEOUT':12,'CLOSESPIDER_TIMEOUT':75,
         'DOWNLOADER_MIDDLEWARES':{BoundedDownloader:50},
         'TWISTED_REACTOR':'twisted.internet.asyncioreactor.AsyncioSelectorReactor'})
-    process.crawl(Articles);process.start(install_signal_handlers=False)
+    crawler=process.create_crawler(Articles)
+    def failed(failure,response,spider):state.errors.append('crawler_handler_failed')
+    crawler.signals.connect(failed,signal=signals.spider_error,weak=False)
+    process.crawl(crawler);process.start(install_signal_handlers=False)
 
 
 def main():

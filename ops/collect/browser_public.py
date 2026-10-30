@@ -105,9 +105,9 @@ async def collect(browser,source,limit):
 
 async def website(browser,source,limit):
     """Render JavaScript news sites using the same dated-article acceptance rules."""
-    from run import post, plain, feed_posts
+    from run import feed_posts
+    from article_enrichment import row_post
     from web_pages import article_rows,article_links
-    import hashlib
     context=await context_for(browser)
     try:
         page=await context.new_page()
@@ -132,7 +132,7 @@ async def website(browser,source,limit):
                     continue
         items=[]
         for row in rows[:limit]:
-            item=post(source,source['platform']+':'+hashlib.sha256(row['url'].encode()).hexdigest(),row['url'],plain(row['text']),row['published_at'],row['media'])
-            item.update(capture_mode='browser_article',text_may_be_truncated=row['capture_mode']=='public_article_excerpt');items.append(item)
+            item=row_post(source,row)
+            item['rendered_by']='playwright';items.append(item)
         return items
     finally:await context.close()
