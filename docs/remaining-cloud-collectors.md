@@ -94,3 +94,12 @@ mismatched cards are rejected. Photo links inside the same topic are retained.
 VK's three responses contained no post links or parsed posts; its token reserve
 remains unavailable. All 93 Argus tests completed (six environment-dependent
 skips), and all 20 additional tests passed in the isolated upstream environment.
+
+Production run [41057834235](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41057834235)
+completed on backend revision `53f634571b4416b331046bf5774e7a1cd8118a28`. It
+collected and published ten OK posts from both groups to the existing private
+Drive archive. Replay verification confirmed an unchanged catalog and post count.
+The central DSNS, Lviv DSNS and local Facebook pages still reached a login wall;
+fbgql returned no posts or exhausted the bounded request budget. No live Facebook
+success is claimed. Instagram was not retried after its earlier HTTP 429. The
+independent hourly DSNS changes were merged and preserved before deployment.
