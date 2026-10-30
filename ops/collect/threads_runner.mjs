@@ -64,6 +64,7 @@ const crawler = new PlaywrightCrawler({
     else if (/log in or sign up|log in to (see|view|continue)/i.test(await page.locator('body').innerText())) result.status = 'login_required';
   },
   async failedRequestHandler({response}, error) {
+    result.error_detail = String(error.message).replace(/https?:\/\/\S+/g, '<url>').slice(0, 600);
     result.status = response?.status() >= 400 ? 'http_' + response.status() :
       /429/.test(error.message) ? 'http_429' : /403/.test(error.message) ? 'http_403' : 'browser_failed';
   }

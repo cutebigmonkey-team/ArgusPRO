@@ -210,7 +210,15 @@ async def threads(source, limit, tool='threads-agent'):
             return [], diagnostic(tool, status, [])
         if code:
             status = {3:'unavailable', 4:'login_required', 5:'http_429', 6:'network_error'}.get(code, 'extraction_failed') if tool == 'threads-agent' else 'browser_failed'
-            return [], diagnostic(tool, status, [])
+            attempt=diagnostic(tool,status,[])
+            if tool=='threads-crawler':
+                # Only the credential-free worker's bounded diagnostic; URLs
+                # and query strings are removed before the private report.
+                lines=(work/'stderr').read_text(encoding='utf-8',errors='replace').splitlines()
+                detail=' '.join(line.strip() for line in lines if re.search(r'Error:|ArgumentError|Expected|Unexpected|Cannot|Executable',line))[:600]
+                attempt['error_detail']=re.sub(r'https?://\S+','<url>',detail)
+                attempt['exit_code']=code
+            return [], attempt
         try:
             if tool == 'threads-agent':
                 rows = [json.loads(line) for line in stdout.read_text(encoding='utf-8').splitlines() if line.strip()]
@@ -221,7 +229,10 @@ async def threads(source, limit, tool='threads-agent'):
                 if status not in STOP | {'ok','no_public_posts','http_404','browser_failed'}:
                     status = 'browser_failed'
             items = threads_rows(source, rows, limit, tool)
-            return items, diagnostic(tool, 'ok' if items else status if status != 'ok' else 'no_public_posts', items)
+            attempt=diagnostic(tool, 'ok' if items else status if status != 'ok' else 'no_public_posts', items)
+            if tool=='threads-crawler' and result.get('error_detail'):
+                attempt['error_detail']=re.sub(r'https?://\S+','<url>',str(result['error_detail']))[:600]
+            return items, attempt
         except (ValueError, KeyError, TypeError, OSError):
             return [], diagnostic(tool, 'invalid_output', [])
 
