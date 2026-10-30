@@ -137,12 +137,8 @@ def feed_posts(source, body, limit):
 def feeds(source, limit):
     url=source['url']; platform=source['platform']
     if platform=='youtube':
-        match=re.search(r'/channel/(UC[A-Za-z0-9_-]{22})',url)
-        if not match:
-            body,_=fetch(url)
-            match=re.search(r'"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{22})"',body.decode('utf-8','replace'))
-            if not match: raise ValueError('channel_id_unresolved')
-        url='https://www.youtube.com/feeds/videos.xml?channel_id='+match[1]
+        from youtube_feed import collect as youtube_collect
+        return youtube_collect(source,limit,fetch)
     elif platform=='reddit':
         match=re.search(r'/r/([A-Za-z0-9_]+)',url)
         if not match: raise ValueError('invalid_subreddit')

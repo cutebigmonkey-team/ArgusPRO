@@ -1,0 +1,73 @@
+"""Native YouTube Atom with channel ownership, never recommended-video IDs."""
+import json
+from pathlib import Path
+import re
+from urllib.parse import urlsplit, parse_qs
+from bs4 import BeautifulSoup
+import feedparser
+
+CHANNEL = r'UC[A-Za-z0-9_-]{22}'
+
+
+def page_channel(body):
+    text = body.decode('utf-8', 'replace')
+    soup = BeautifulSoup(text, 'html.parser')
+    identities = set()
+    for node in soup.select('meta[itemprop="channelId"][content]'):
+        identities.add(node['content'])
+    for node in soup.select('link[rel="alternate"][type="application/rss+xml"][href]'):
+        url = urlsplit(node['href'])
+        if url.hostname in ('youtube.com', 'www.youtube.com') and url.path == '/feeds/videos.xml':
+            identities.update(parse_qs(url.query).get('channel_id', []))
+    for match in re.finditer(r'"channelMetadataRenderer"\s*:\s*', text):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(text[match.end():])
+            identities.add(value.get('externalId', ''))
+        except (ValueError, AttributeError):
+            continue
+    identities.discard('')
+    if len(identities) != 1 or not re.fullmatch(CHANNEL, next(iter(identities), '')):
+        raise ValueError('channel_owner_unresolved')
+    return identities.pop()
+
+
+def resolve(source, fetch, use_pins=True):
+    if use_pins:
+        settings = json.loads(Path(__file__).with_name('dsns-official-sources.json').read_text(encoding='utf-8'))
+        pin = settings.get('youtube_channels', {}).get(source.get('id'))
+        if pin and pin['source_url'] == source['url'] and re.fullmatch(CHANNEL, pin['channel_id']):
+            return pin['channel_id']
+    match = re.fullmatch('/channel/(' + CHANNEL + ')/?', urlsplit(source['url']).path)
+    if match:
+        return match[1]
+    body, _ = fetch(source['url'])
+    return page_channel(body)
+
+
+def parse(source, body, identity, limit):
+    from run import feed_posts
+    parsed = feedparser.parse(body)
+    # YouTube currently omits UC in yt:channelId on some feeds.
+    if parsed.feed.get('yt_channelid') not in (identity, identity[2:]):
+        raise ValueError('feed_owner_mismatch')
+    owner = urlsplit(parsed.feed.get('link', ''))
+    if owner.hostname not in ('www.youtube.com', 'youtube.com') or owner.path.rstrip('/') != '/channel/' + identity:
+        raise ValueError('feed_owner_mismatch')
+    for entry in parsed.entries[:limit]:
+        url = urlsplit(entry.get('link', ''))
+        video = entry.get('yt_videoid', '')
+        if (entry.get('yt_channelid') not in (identity, identity[2:])
+                or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video)
+                or url.hostname not in ('www.youtube.com', 'youtube.com')
+                or url.path != '/watch' or parse_qs(url.query).get('v') != [video]):
+            raise ValueError('feed_entry_owner_mismatch')
+    items = feed_posts(source, body, limit)
+    for item in items:
+        item.update(capture_mode='youtube_native_atom', text_may_be_truncated=True)
+    return items
+
+
+def collect(source, limit, fetch):
+    identity = resolve(source, fetch)
+    body, _ = fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + identity)
+    return parse(source, body, identity, limit)

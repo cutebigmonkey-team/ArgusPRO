@@ -1,0 +1,110 @@
+{
+  "schema": "argus-dsns-official-sources-v1",
+  "provenance": "Existing Argus DSNS catalog; channel owners additionally validated by native Atom metadata. Alternative coverage is not website recovery.",
+  "agencies": [
+    {
+      "website_source_id": "sheet-0d5b6650998a82a9b7b8a6c8",
+      "website_url": "https://avia.dsns.gov.ua/",
+      "agency": "Спеціальний авіаційний загін Оперативно-рятувальної служби цивільного захисту ДСНС України",
+      "alternatives": [
+        "sheet-97ae0e4b6a5287d972ff5750"
+      ]
+    },
+    {
+      "website_source_id": "sheet-82867f2e40be0f3f67037d83",
+      "website_url": "https://ck.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Черкаській області",
+      "alternatives": [
+        "sheet-64140c7b0cd6ca56189e08c5",
+        "sheet-aaee38c31fe2c4f05b713e6e"
+      ]
+    },
+    {
+      "website_source_id": "sheet-416746e046ec3b8e46ef327e",
+      "website_url": "https://cn.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Чернігівській області",
+      "alternatives": [
+        "sheet-2be33ab1fff3401267531db4"
+      ],
+      "note": "Catalog website label incorrectly names Lviv university; agency association uses cn.dsns.gov.ua and Chernihiv channel catalog references."
+    },
+    {
+      "website_source_id": "sheet-f84ebcc8a97ec3a51ad02d7b",
+      "website_url": "https://cv.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Чернівецькій області",
+      "alternatives": [
+        "sheet-bdbdb3e357d8468c9e4a3095"
+      ]
+    },
+    {
+      "website_source_id": "sheet-3bedb9b0809766bfc6012270",
+      "website_url": "https://dn.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Донецькій області",
+      "alternatives": [
+        "sheet-1451858049fdc9a923bb17bf"
+      ]
+    },
+    {
+      "website_source_id": "sheet-5f3acfde0071d14a78d92eda",
+      "website_url": "https://dp.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Дніпропетровській області",
+      "alternatives": [
+        "sheet-1fee5075326b38b20614f6d4",
+        "sheet-3d30f2b41a07fcc15d0079a1"
+      ]
+    },
+    {
+      "website_source_id": "sheet-a21c7a48bcb0a7c6c8f79d24",
+      "website_url": "https://dsns.gov.ua/",
+      "agency": "ДСНС України",
+      "alternatives": [
+        "sheet-25b1486dd4632b6564d37bf7",
+        "sheet-962d3ce3191bac02912f112a"
+      ]
+    },
+    {
+      "website_source_id": "sheet-fffcfa4510252638a3105b2c",
+      "website_url": "https://dvgrz.dsns.gov.ua/",
+      "agency": "Державний воєнізований гірничорятувальний загін ДСНС України (м.Кривий Ріг)",
+      "alternatives": [
+        "sheet-0d6772e539b9c38434970b0c"
+      ]
+    },
+    {
+      "website_source_id": "sheet-78c3c9ffef12d7d0676c5afe",
+      "website_url": "https://if.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України в Івано-Франківській  області",
+      "alternatives": [
+        "sheet-a6584aacbae6deaa6713f2a6",
+        "sheet-fc6af5aabc2cf3e373411b17"
+      ]
+    },
+    {
+      "website_source_id": "sheet-dab8c24203bdb875488cf00a",
+      "website_url": "https://indcz.dsns.gov.ua/",
+      "agency": "Інститут наукових досліджень з цивільного захисту НУЦЗ України",
+      "alternatives": [
+        "sheet-884bce3f3fa1b6167a5d2130"
+      ],
+      "note": "Official PDF lists YouTube UCkryaU-NhNB1uArBmBTxW0Q, absent from catalog and therefore not enabled."
+    },
+    {
+      "website_source_id": "sheet-a0df317af7a6fb83a51d344c",
+      "website_url": "https://kh.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Харківській області",
+      "alternatives": [
+        "sheet-9970e9fccba7d2195a8369a4",
+        "sheet-bc23ac7d06526533a15bd515"
+      ]
+    },
+    {
+      "website_source_id": "sheet-9daeefbc4d1d2b884acb2b2e",
+      "website_url": "https://km.dsns.gov.ua/",
+      "agency": "Головне управління ДСНС України у Хмельницькій області",
+      "alternatives": [
+        "sheet-c3b9fac0948af5c259de90f4"
+      ]
+    }
+  ],
+  "youtube_channels": {}
+}

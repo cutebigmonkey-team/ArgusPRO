@@ -1,0 +1,61 @@
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from youtube_feed import page_channel, parse, resolve
+import run
+
+OWNER = 'UC' + 'a'*22
+OTHER = 'UC' + 'b'*22
+VIDEO = 'c'*11
+
+
+def feed(owner=OWNER, entry_owner=OWNER, video=VIDEO):
+    return f'''<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+    <yt:channelId>{owner[2:]}</yt:channelId><link rel="alternate" href="https://www.youtube.com/channel/{owner}"/>
+    <entry><yt:channelId>{entry_owner}</yt:channelId><yt:videoId>{video}</yt:videoId><title>Example</title>
+    <link href="https://www.youtube.com/watch?v={video}"/><published>2026-10-29T12:00:00Z</published></entry></feed>'''.encode()
+
+
+class YouTubeFeedTests(unittest.TestCase):
+    def setUp(self):
+        self.source = {'id':'fixture', 'platform':'youtube', 'url':'https://www.youtube.com/@example'}
+
+    def test_recommended_video_channel_is_never_owner(self):
+        body = ('<script>{"channelId":"'+OTHER+'","metadata":{"channelMetadataRenderer":{"externalId":"'+OWNER+'"}}}</script>').encode()
+        self.assertEqual(page_channel(body), OWNER)
+        with self.assertRaisesRegex(ValueError, 'channel_owner_unresolved'):
+            page_channel(('"channelId":"'+OTHER+'"').encode())
+
+    def test_conflicting_owner_metadata_rejected(self):
+        body = (f'<meta itemprop="channelId" content="{OTHER}"><script>{{"channelMetadataRenderer":{{"externalId":"{OWNER}"}}}}</script>').encode()
+        with self.assertRaisesRegex(ValueError, 'channel_owner_unresolved'): page_channel(body)
+
+    def test_feed_and_entry_owners_are_checked(self):
+        item = parse(self.source, feed(), OWNER, 5)[0]
+        self.assertEqual(item['canonical_key'], 'youtube:'+VIDEO)
+        self.assertEqual(item['source_id'], 'fixture')
+        self.assertEqual(item['platform'], 'youtube')
+        for body in (feed(OTHER), feed(entry_owner=OTHER), feed(video='invalid')):
+            with self.assertRaises(ValueError): parse(self.source, body, OWNER, 5)
+
+    def test_existing_collector_uses_native_atom_with_ownership(self):
+        source = {**self.source, 'url':'https://www.youtube.com/channel/'+OWNER}
+        with patch.object(run, 'fetch', return_value=(feed(), source['url'])) as fetch:
+            self.assertEqual(run.feeds(source, 5)[0]['capture_mode'], 'youtube_native_atom')
+            fetch.assert_called_once_with('https://www.youtube.com/feeds/videos.xml?channel_id='+OWNER)
+
+    def test_mapping_contains_only_catalog_sources_and_correct_chernihiv(self):
+        root = Path(__file__).parent
+        catalog = {s['id']:s for s in json.loads((root/'sources.json').read_text(encoding='utf-8'))['sources']}
+        config = json.loads((root/'dsns-official-sources.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(config['agencies']), 12)
+        for agency in config['agencies']:
+            self.assertEqual(catalog[agency['website_source_id']]['url'], agency['website_url'])
+            for identity in agency['alternatives']:
+                self.assertTrue(catalog[identity].get('enabled', True))
+            if agency['website_url'] == 'https://cn.dsns.gov.ua/':
+                self.assertEqual(agency['alternatives'], ['sheet-2be33ab1fff3401267531db4'])
+
+
+if __name__ == '__main__': unittest.main()

@@ -1,0 +1,37 @@
+name: Verify DSNS official catalog alternatives
+on:
+  push:
+    branches: [codex/dsns-official-sources]
+    paths: ['ops/collect/**', '.github/workflows/dsns-official-sources.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: ops/collect/requirements*.txt
+      - run: python -m pip install -r ops/collect/requirements-enhanced.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Test channel ownership and collectors
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+          CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai-tests
+        run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
+      - name: Verify official alternatives from the catalog
+        run: python ops/collect/dsns_probe.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: argus-dsns-official-sources
+          path: collection/dsns-probe/
+          retention-days: 7
+          if-no-files-found: warn
