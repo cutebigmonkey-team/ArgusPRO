@@ -88,6 +88,13 @@ def agency_report(config, catalog, results, memberships, archived):
         alternatives = []; keys = set()
         for identity in agency['alternatives']:
             aliases = {identity}
+            source = sources[identity]
+            if source['platform'] == 'telegram':
+                def telegram_channel(url):
+                    return urlsplit(url).path.strip('/').removeprefix('s/').split('/')[0].lower()
+                owner = telegram_channel(source['url'])
+                aliases.update(s['id'] for s in catalog['sources'] if s['platform']=='telegram'
+                               and telegram_channel(s['url'])==owner)
             channel = pins.get(identity, {}).get('channel_id')
             if channel:
                 aliases.update(s['id'] for s in catalog['sources'] if s['platform']=='youtube'

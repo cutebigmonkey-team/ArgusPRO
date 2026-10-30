@@ -38,5 +38,14 @@ class ArchiveVerificationTests(unittest.TestCase):
                                {'direct':{'youtube:abcdefghijk'}}, {'youtube:abcdefghijk'})
         self.assertEqual(result[0]['archived_posts'], 1)
 
+    def test_telegram_post_url_alias_retains_channel_provenance(self):
+        sources = [{'id':'channel', 'platform':'telegram', 'url':'https://t.me/dsns_example'},
+                   {'id':'post', 'platform':'telegram', 'url':'https://t.me/DSNS_Example/123'}]
+        config = {'youtube_channels':{},
+                  'agencies':[{'agency':'Agency', 'website_source_id':'site', 'alternatives':['channel']}]}
+        result = agency_report(config, {'sources':sources}, [{'source_id':'channel','status':'ok','posts':1}],
+                               {'post':{'telegram:dsns_example/456'}}, {'telegram:dsns_example/456'})
+        self.assertEqual(result[0]['archived_posts'], 1)
+
 
 if __name__ == '__main__': unittest.main()
