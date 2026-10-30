@@ -1,6 +1,9 @@
 import asyncio
 import os
 import unittest
+import json
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -73,6 +76,38 @@ class SocialTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             with self.assertRaisesRegex(RuntimeError,'GitHub-hosted'):
                 asyncio.run(social.threads(self.source,5))
+
+    def test_freshrss_parser_when_installed(self):
+        target=social.tool_root()/'telegramchannels'
+        if not target.exists():self.skipTest('Pinned PHP parser runs in cloud CI')
+        request={'channel':'example','html':'<meta charset="utf-8"><div class="tgme_widget_message" data-post="example/42"><div class="tgme_widget_message_text">Actual publication</div><a class="tgme_widget_message_date" href="https://t.me/example/42"><time datetime="2026-10-30T10:00:00Z"></time></a></div>'}
+        result=subprocess.run(['php',str(Path(social.__file__).with_name('telegramchannels_runner.php')),str(target)],
+            input=json.dumps(request),text=True,capture_output=True,timeout=8,check=True)
+        items=social.telegram_enrich({'platform':'telegram','url':'https://t.me/example'},[],json.loads(result.stdout),5)
+        self.assertEqual(len(items),1)
+        self.assertEqual(items[0]['canonical_key'],'telegram:example/42')
+
+    def test_library_owner_and_direct_permalink_validation(self):
+        source={'platform':'instagram','url':'https://www.instagram.com/example/'}
+        row={'url':'https://www.instagram.com/p/ABC/','owner':'other','text':'Post'}
+        self.assertEqual(social.library_rows(source,[row],5,'instaloader'),[])
+        row['owner']='example'
+        self.assertEqual(social.library_rows(source,[row],5,'instaloader')[0]['canonical_key'],'instagram:ABC')
+        source={'platform':'facebook','url':'https://www.facebook.com/example'}
+        row={'url':'https://www.facebook.com/other/posts/42','text':'Recommendation','owner':'other'}
+        self.assertEqual(social.library_rows(source,[row],5,'facebook-scraper'),[])
+
+    def test_media_adapters_require_exact_video_identity(self):
+        from media_metadata import eligible,normalize
+        for platform,url,other,key in (
+            ('vk','https://vk.com/video-12_34','https://vk.com/video-12_35','vk:video-12_34'),
+            ('ok','https://ok.ru/video/123','https://ok.ru/video/456','ok:video123')):
+            source={'platform':platform,'url':url}
+            self.assertTrue(eligible(source))
+            self.assertFalse(eligible({'platform':platform,'url':url.split('/video')[0]+'/profile'}))
+            row={'id':'123','title':'Video','webpage_url':url}
+            self.assertEqual(normalize(source,row,5)[0]['canonical_key'],key)
+            self.assertEqual(normalize(source,{**row,'webpage_url':other},5),[])
 
     def test_pipeline_routes_to_upstream(self):
         import run

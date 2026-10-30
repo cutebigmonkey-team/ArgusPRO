@@ -1,0 +1,73 @@
+# Social collectors on GitHub-hosted runners
+
+All live collection and publication runs on `ubuntu-24.04` GitHub-hosted runners.
+The existing private Drive archive remains the durable store. No desktop process,
+local Docker server, Telegram account, Meta session, Apify subscription or paid
+LLM is needed by these adapters. This integration does not create a new schedule;
+it is enabled in the existing `platform-collect.yml` cloud collection workflow.
+
+## Integrated components
+
+| Upstream | Role in Argus | Limits |
+| --- | --- | --- |
+| [tg-radar](https://github.com/bigidulka/tg-radar) | Public Telegram parser, dates, views, mentions and forward metadata | One public preview per channel; does not deploy its separate PostgreSQL/Vespa/API/agent stack |
+| [TelegramChannels](https://github.com/shcheglovnd/FreshRSS-xExtension-TelegramChannels) | Standalone PHP parser adds album images, attachment captions and polls from the same downloaded page | No FreshRSS server; no extra Telegram request |
+| [threads-content-research-agent](https://github.com/Egor01KKK/threads-content-research-agent) | Compiled Go `th feed` / `th post`, structured JSONL | Anonymous public profile/post URLs; no research/LLM/session mode |
+| [threads-crawler](https://github.com/zrkluke/threads-crawler) | Upstream parser with a bounded Crawlee/Playwright entry point | Chromium; all languages; only genuine post permalinks; no Camoufox, personalized feed, cookies, notifications, or synthetic profile-as-post fallback |
+| [Instaloader](https://github.com/instaloader/instaloader) | Public profile/post metadata in an isolated Python environment | No login; sources may require a session and are reported accordingly; media links only |
+| [facebook-scraper](https://github.com/kevinzg/facebook-scraper) | One anonymous page or explicit post, ownership checked | No cookies, comments, reactors or authentication; modern Facebook may reject access |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Existing bounded metadata collector extended to exact VK video/clip, OK video and Instagram post/Reel URLs | No profile-wide VK/OK crawler; catalog profile URLs are not treated as video URLs; no media download |
+
+The reviewed [saver_backend](https://github.com/KatantDev/saver_backend) revision
+`6827079c3275cae3ddc131b812cd939a62ca0088` is **not deployed**: its application is
+a Telegram media delivery bot with Redis/PostgreSQL and bot credentials. Its
+Instagram downloaders declare cookies/session requirements; the VK downloader
+selects a regional proxy. Argus uses the underlying Instaloader/yt-dlp libraries
+directly. This is not an installation of the saver bot and does not provide its
+media delivery features.
+
+Upstream source revisions are pinned in `ops/collect/social-upstreams.json`.
+Go modules and the crawler's npm dependencies use upstream lock files. Python
+dependencies for the legacy libraries are isolated from the main collectors;
+`python-packages.txt` records the resolved versions in each runner. Upstream
+source is fetched during cloud setup rather than copied into Argus.
+
+## Data integrity and runtime bounds
+
+The canonical Telegram, Threads, Instagram and Facebook keys match existing
+Argus records. Both Telegram parsers consume one HTTP response. Media-only
+Telegram posts and paragraph breaks survive. Recommendations from another
+profile and rows without post identities are rejected. Unknown dates remain
+unknown; browser-relative dates are marked as estimates. Extra metadata remains
+in the package's original JSONL; the archive's compact index keeps its existing
+fields.
+
+Each source returns at most five posts. Go/browser workers have a 50-second
+deadline, Python library workers 35 seconds, and an 8 MiB output bound. Workers
+and descendants are killed on timeout or cancellation. Account/provider/Drive
+secrets are not passed to collection subprocesses. HTTP 401/403/429, login walls
+and challenges stop the tool chain. After 429, subsequent sources on that
+platform in the same runner are deferred; shards are independent.
+
+The existing private registry continues to control platform enablement. Set
+`ARGUS_SOCIAL_COLLECTION=0` in `platform-collect.yml` to return Telegram/Threads/
+Instagram/Facebook to their previous collection paths. `--media-fallback` and
+the registry's media switch continue to control yt-dlp.
+
+## Cloud verification and publication
+
+`cloud-social.yml` builds the actual tools, runs Argus tests and upstream Threads
+fixture tests, reads platform switches, and measures all enabled Telegram and
+Threads catalog entries plus two Instagram and two Facebook entries. It writes
+a private seven-day report, JSONL and validated archive package. `workflow_dispatch`
+with `publish=true` on `backend_argusPRO` imports that package through the existing
+serialized Drive writer and verifies that replay does not change the archive.
+This targeted run does not replace the all-platform monitor or overwrite its
+per-platform views with partial coverage.
+
+Initial cloud run [41040839373](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41040839373)
+tested the first three tools: 47 of 48 Telegram sources returned posts, one
+returned none, and the three Threads sources returned HTTP 429. The package
+contained 225 unique posts (230 source/post matches before cross-source dedup).
+No Threads extraction success is claimed from this run. Additional adapters and
+the final deployed revision must be judged from their own cloud report.

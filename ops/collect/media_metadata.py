@@ -12,7 +12,16 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-SUPPORTED=('youtube','rutube','tiktok')
+SUPPORTED=('youtube','rutube','tiktok','vk','ok','instagram')
+
+
+def eligible(source):
+    platform=source.get('platform');path=urlsplit(source.get('url','')).path
+    if platform in ('youtube','rutube','tiktok'):return True
+    if platform=='vk':return bool(re.fullmatch(r'/(?:video|clip)-?\d+_\d+/?',path))
+    if platform=='ok':return bool(re.fullmatch(r'/video/\d+/?',path))
+    if platform=='instagram':return bool(re.fullmatch(r'/(?:p|reel)/[A-Za-z0-9_-]+/?',path))
+    return False
 
 def failure(text):
     text=text.lower()
@@ -51,6 +60,19 @@ def normalize(source,info,limit):
             source_handle=re.match(r'/@([A-Za-z0-9_.-]+)',urlsplit(source['url']).path)
             if source_handle and match[1].lower()!=source_handle[1].lower():return
             url='https://www.tiktok.com/@'+match[1]+'/video/'+identity;key='tiktok:'+identity
+        elif platform in ('vk','ok','instagram'):
+            if not eligible(source) or not url_ok(url):return
+            from run import HOSTS
+            if urlsplit(url).hostname not in HOSTS[platform]:return
+            pattern={'vk':r'/(?:video|clip)(-?\d+_\d+)/?','ok':r'/video/(\d+)/?',
+                     'instagram':r'/(?:p|reel)/([A-Za-z0-9_-]+)/?'}[platform]
+            source_match=re.fullmatch(pattern,urlsplit(source['url']).path)
+            match=re.fullmatch(pattern,urlsplit(url).path)
+            if not match or match[1]!=source_match[1]:return
+            identity=match[1]
+            if platform=='instagram':url='https://www.instagram.com/p/'+identity+'/';key='instagram:'+identity
+            elif platform=='vk':url='https://vk.com/video'+identity;key='vk:video'+identity
+            else:url='https://ok.ru/video/'+identity;key='ok:video'+identity
         else:return
         stamp=None
         if isinstance(row.get('timestamp'),(int,float)):
@@ -71,12 +93,12 @@ async def extract(source,limit=5,timeout=45,flat=True):
     from run import source_valid
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Metadata collection requires a GitHub-hosted runner')
-    if source.get('platform') not in SUPPORTED or not source_valid(source) or not 1<=limit<=5:
+    if source.get('platform') not in SUPPORTED or not eligible(source) or not source_valid(source) or not 1<=limit<=5:
         raise ValueError('invalid_media_source')
     command=[sys.executable,'-m','yt_dlp','--ignore-config','--no-plugin-dirs','--no-cache-dir',
              '--proxy','','--skip-download','--dump-single-json','--ignore-no-formats-error',
              '--playlist-end',str(limit),'--socket-timeout','10','--retries','0','--extractor-retries','0',
-             '--no-warnings','--use-extractors','youtube.*,rutube.*,tiktok,tiktok:user','--js-runtimes','node']
+             '--no-warnings','--use-extractors','youtube.*,rutube.*,tiktok,tiktok:user,vk,odnoklassniki,instagram','--js-runtimes','node']
     if flat:command.append('--flat-playlist')
     command+=['--',source['url']]
     start=time.monotonic();status=None

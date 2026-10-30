@@ -39,7 +39,7 @@ jobs:
     needs: registry
     if: github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       max-parallel: 3

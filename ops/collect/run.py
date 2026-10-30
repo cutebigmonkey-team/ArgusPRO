@@ -229,6 +229,14 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+    if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('instagram','facebook'):
+        from cloud_social import library, STOP
+        try:
+            items,attempt=await library(source,min(limit,5))
+        except Exception as error:
+            items=[];attempt={'tool':'instaloader' if platform=='instagram' else 'facebook-scraper','status':error_code(error),'posts':0}
+        attempts.append(attempt)
+        if items or attempt['status'] in STOP:return items,attempt['status'],attempts
     if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and re.fullmatch(r'/[A-Za-z0-9_]+/?',profile_path)):
         from public_embeds import collect as embed
         try:
@@ -272,7 +280,8 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:
             fallback_status=error_code(error);attempts.append({'tool':'playwright_article','status':fallback_status,'posts':0})
             if fallback_status in ('http_429','challenge_required'):status=fallback_status
-    if media_fallback and not items and source.get('platform') in ('youtube','rutube','tiktok') and status not in ('invalid_source','http_429','challenge_required'):
+    from media_metadata import eligible as media_eligible
+    if media_fallback and not items and media_eligible(source) and status not in ('invalid_source','http_401','http_403','http_429','login_required','challenge_required'):
         from media_metadata import extract
         try:
             recovered,diagnostic=await extract(source,min(limit,5))
@@ -301,14 +310,17 @@ async def run(args):
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'threads':3.0,'telegram':1.0}
-    locks={p:asyncio.Lock() for p in paced};last_finished={}
+    locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
         async def collect_one(source):
             async with semaphore:
                 begin=time.monotonic()
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
+                elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
+                if status=='http_429' and os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and source['platform'] in ('telegram','threads','instagram','facebook'):
+                    paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                         'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}

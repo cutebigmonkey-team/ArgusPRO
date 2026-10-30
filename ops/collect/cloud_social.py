@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -35,7 +36,47 @@ def telegram(source, limit):
     if not re.fullmatch(r'[A-Za-z0-9_]{3,64}', channel):
         raise ValueError('invalid_channel')
     body, _ = fetch('https://t.me/s/' + channel)
-    return telegram_rows(source, limit, body, parse_tme_page)
+    items = telegram_rows(source, 100, body, parse_tme_page)
+    # FreshRSS's standalone parser adds polls, attachment captions and albums.
+    # Both parsers consume one response; there is no second Telegram request.
+    request = json.dumps({'html':body.decode('utf-8',errors='replace'),'channel':channel})
+    result = subprocess.run(['php',str(Path(__file__).with_name('telegramchannels_runner.php')),
+        str(tool_root()/'telegramchannels')],input=request,text=True,encoding='utf-8',
+        capture_output=True,timeout=8,check=True)
+    data = json.loads(result.stdout)
+    return telegram_enrich(source,items,data,limit)
+
+
+def telegram_enrich(source, items, data, limit):
+    import datetime as dt
+    from bs4 import BeautifulSoup
+    from run import post, url_ok
+    channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
+    indexed = {p['canonical_key']:p for p in items}
+    for row in (data or {}).get('posts',[]):
+        url = row.get('link','')
+        if not url_ok(url) or urlsplit(url).hostname != 't.me':
+            continue
+        match = re.fullmatch('/'+re.escape(channel)+r'/(\d+)',urlsplit(url).path,re.I)
+        if not match:
+            continue
+        soup = BeautifulSoup(row.get('html',''),'html.parser')
+        for tag in soup(['script','style']):
+            tag.decompose()
+        text = soup.get_text('\n',strip=True)
+        media = [e.get('src','') for e in soup.select('img[src],video[src]')]
+        key = 'telegram:'+channel.lower()+'/'+match[1]
+        stamp = dt.datetime.fromtimestamp(row['date'],dt.timezone.utc).isoformat() if isinstance(row.get('date'),int) and row['date']>0 else None
+        item = indexed.get(key) or post(source,key,url,text,stamp,media)
+        if not text and not media and not item['text']:
+            continue
+        if len(text)>len(item['text']):
+            item['text']=text[:100000]
+        item['media_urls']=list(dict.fromkeys(item['media_urls']+[m for m in media if url_ok(m)]))[:12]
+        item['extraction_tools']=['tg-radar','TelegramChannels','argus-media']
+        item['telegramchannels_commit']=MANIFEST['telegramchannels']['commit']
+        indexed[key]=item
+    return sorted(indexed.values(),key=lambda p:int(p['canonical_key'].rsplit('/',1)[1]))[-limit:]
 
 
 def telegram_rows(source, limit, body, parser):
@@ -203,3 +244,51 @@ async def collect(source, limit):
         if items or attempt['status'] in STOP:
             return items, attempts
     return [], attempts
+
+
+def library_rows(source, rows, limit, tool):
+    from run import HOSTS, IDENTITIES, post, url_ok, social_url
+    from browser_public import facebook_owned
+    items={}; platform=source['platform'];target=urlsplit(source['url'])
+    requested=re.search(IDENTITIES[platform],source['url'])
+    for row in rows:
+        if not isinstance(row,dict):continue
+        url=row.get('url','')
+        if not url_ok(url) or urlsplit(url).hostname not in HOSTS[platform]:continue
+        identity=re.search(IDENTITIES[platform],url)
+        if not identity or (requested and identity[1]!=requested[1]):continue
+        if platform=='instagram':
+            if not requested and str(row.get('owner','')).lower()!=target.path.strip('/').lower():continue
+        elif not requested:
+            owned={'ownerUrl':'https://www.facebook.com/'+str(row.get('owner') or ''),
+                   'ownerId':row.get('owner_id')}
+            if not facebook_owned(source,owned,url):continue
+        text=row.get('text') or '';media=row.get('media_urls') or []
+        if not isinstance(text,str) or not isinstance(media,list) or (not text.strip() and not media):continue
+        key=platform+':'+identity[1]
+        item=post(source,key,social_url(url),text,row.get('published_at'),media)
+        item.update(capture_mode=tool.replace('-','_'),collector_commit=MANIFEST[tool]['commit'])
+        items[key]=item
+        if len(items)>=limit:break
+    return list(items.values())
+
+
+async def library(source,limit):
+    from run import source_valid
+    require_cloud()
+    if not source_valid(source) or source['platform'] not in ('instagram','facebook'):
+        raise ValueError('invalid_source')
+    tool='instaloader' if source['platform']=='instagram' else 'facebook-scraper'
+    with tempfile.TemporaryDirectory(prefix='argus-python-social-') as temp:
+        root=Path(temp);output=root/'result.json'
+        command=[str(tool_root()/'python/bin/python'),str(Path(__file__).with_name('python_social_worker.py')),
+                 tool,source['url'],str(limit),str(output)]
+        code,status,_=await process(command,root,output,35)
+        if status or code:return [],diagnostic(tool,status or 'worker_failed',[])
+        try:
+            data=json.loads(output.read_text(encoding='utf-8'))
+            items=library_rows(source,data['rows'],limit,tool)
+            status=data['status']
+            if status not in STOP|{'ok','no_public_posts','unavailable','timeout','extraction_failed'}:status='invalid_output'
+            return items,diagnostic(tool,'ok' if items else status if status!='ok' else 'no_public_posts',items)
+        except (ValueError,KeyError,TypeError,OSError):return [],diagnostic(tool,'invalid_output',[])
