@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from cloud_social import STOP, process, require_cloud, tool_root
@@ -65,6 +66,8 @@ def normalize(source, rows, limit, tool):
         key = source['platform'] + ':' + identity[1]
         item = post(source, key, social_url(url), text, stamp, media)
         item.update(capture_mode=tool, collector_commit=MANIFEST[tool]['commit'])
+        if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
+            item['published_at_is_estimated'] = True
         result[key] = item
         if len(result) >= limit:
             break
@@ -110,9 +113,17 @@ async def adapter(source, limit, tool):
 async def collect(source, limit):
     require_cloud()
     attempts = []
+    deadline = time.monotonic() + 75
     for tool in CHAINS[source['platform']]:
         try:
-            items, attempt = await adapter(source, limit, tool)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                attempts.append(diagnostic(tool, 'source_budget', []))
+                break
+            items, attempt = await asyncio.wait_for(adapter(source, limit, tool), timeout=remaining)
+        except TimeoutError:
+            attempts.append(diagnostic(tool, 'source_budget', []))
+            break
         except Exception:
             items, attempt = [], diagnostic(tool, 'adapter_failed', [])
         attempts.append(attempt)

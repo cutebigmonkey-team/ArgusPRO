@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import time
 from remaining_social import collect, require_cloud
-from run import now
+from run import now, source_valid
 
 
 async def main():
@@ -20,7 +20,7 @@ async def main():
     for platform in ('facebook','instagram','vk','ok'):
         if platform in disabled:
             continue
-        selected = [s for s in catalog['sources'] if s['platform']==platform and s.get('enabled',True)][:3]
+        selected = [s for s in catalog['sources'] if s['platform']==platform and s.get('enabled',True) and source_valid(s)][:3]
         for source in selected:
             start = time.monotonic()
             items, attempts = await collect(source, 5)

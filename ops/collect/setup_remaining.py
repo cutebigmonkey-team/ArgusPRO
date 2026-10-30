@@ -20,5 +20,12 @@ for name, entry in json.loads(Path(__file__).with_name('remaining-upstreams.json
         raise RuntimeError('Upstream revision mismatch')
 shutil.copyfile(Path(__file__).with_name('ArgusOffline.kt'),
     root/'skraper/cli/src/main/kotlin/ru/sokomishalov/skraper/cli/ArgusOffline.kt')
+# Argus decodes the HTTP charset and writes UTF-8 for all offline parsers.
+# The pinned VK parser otherwise hard-codes Windows-1251 and corrupts Ukrainian.
+vk = root/'skraper/skrapers/src/main/kotlin/ru/sokomishalov/skraper/provider/vk/VkSkraper.kt'
+original = vk.read_text()
+if original.count('charset = WIN_1251_ENCODING') != 1:
+    raise RuntimeError('Unexpected pinned VK parser')
+vk.write_text(original.replace('charset = WIN_1251_ENCODING', 'charset = Charsets.UTF_8'))
 with open(os.environ['GITHUB_ENV'], 'a') as env:
     env.write('ARGUS_SOCIAL_TOOLS=' + str(root) + '\n')

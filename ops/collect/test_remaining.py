@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import remaining_social as social
 from remaining_http import PublicHTTP, StopCollection
 from remaining_worker import evidence_rows, skraper, socialfetch, granary
+from remaining_worker import fbgql as fbgql_worker
 
 IG = {'data':{'user':{'id':'7','username':'example','is_private':False,
       'edge_owner_to_timeline_media':{'edges':[{'node':{'id':'42','shortcode':'AbC',
@@ -136,6 +137,22 @@ class UpstreamTests(unittest.TestCase):
         rows = socialfetch(source('instagram'), self.tools, http)
         self.assertEqual(social.normalize(source('instagram'),rows,5,'socialfetch')[0]['text'], 'Допис')
 
+    def test_actual_fbgql_discovery_and_feed_parser(self):
+        try:
+            import fbgql
+        except ImportError:
+            self.skipTest('Pinned fbgql installed in isolated cloud environment')
+        import runpy
+        fixture = runpy.run_path(str(self.tools/'fbgql/tests/fixtures.py'))['TIMELINE_PAGE']
+        fixture = fixture.replace('https://www.facebook.com/999', 'https://www.facebook.com/example/posts/999')
+        class OfflineHTTP:
+            def request(self, url, method='GET', *args, **kwargs):
+                return fixture if method == 'POST' else '<meta property="al:android:url" content="fb://page/?id=123456789" />'
+        rows = fbgql_worker(source('facebook'), OfflineHTTP())
+        got = social.normalize(source('facebook'), rows, 5, 'fbgql')
+        self.assertEqual(got[0]['canonical_key'], 'facebook:999')
+        self.assertEqual(got[0]['text'], 'a post')
+
     def test_actual_granary_instagram_converter(self):
         try:
             import granary.instagram
@@ -144,6 +161,18 @@ class UpstreamTests(unittest.TestCase):
         http = type('OfflineHTTP', (), {'request':lambda *args, **kwargs:json.dumps(IG)})()
         rows = granary(source('instagram'), http)
         self.assertEqual(social.normalize(source('instagram'),rows,5,'granary')[0]['canonical_key'], 'instagram:AbC')
+
+    def test_actual_vkrss_generator(self):
+        if not (self.tools/'vkrss/Vk2rss.php').exists():
+            self.skipTest('Pinned PHP library installed in cloud CI')
+        import subprocess
+        import feedparser
+        result = subprocess.run(['php',str(Path(__file__).with_name('vkrss_smoke.php')),str(self.tools/'vkrss')],
+                                capture_output=True, text=True, encoding='utf-8', timeout=8, check=True)
+        feed = feedparser.parse(result.stdout)
+        self.assertEqual(feed.entries[0].link, 'https://vk.ru/wall-7_42')
+        self.assertIn('Український допис', feed.entries[0].summary)
+        self.assertNotIn('offline-fixture', result.stdout)
 
 
 if __name__ == '__main__':

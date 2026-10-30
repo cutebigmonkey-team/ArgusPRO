@@ -1,5 +1,6 @@
 """Anonymous, no-retry HTTP shared by extra collectors."""
 import time
+import re
 from urllib.parse import urlsplit, urljoin
 import requests
 
@@ -15,6 +16,7 @@ class PublicHTTP:
         from run import HOSTS
         self.hosts = set(HOSTS[platform]) | ({'i.instagram.com'} if platform == 'instagram' else set())
         self.budget = budget
+        self.platform = platform
         self.last = 0
 
     def request(self, url, method='GET', headers=None, data=None):
@@ -53,7 +55,13 @@ class PublicHTTP:
                         if size > 4*1024**2:
                             raise StopCollection('response_too_large')
                         chunks.append(chunk)
-                    body = b''.join(chunks).decode('utf-8', errors='replace')
+                    raw = b''.join(chunks)
+                    charset = re.search(r'charset=["\s]*([A-Za-z0-9_-]+)', response.headers.get('Content-Type',''), re.I)
+                    encoding = charset[1] if charset else 'utf-8'
+                    try:
+                        body = raw.decode(encoding)
+                    except (UnicodeDecodeError, LookupError):
+                        body = raw.decode('cp1251' if self.platform == 'vk' else 'utf-8', errors='replace')
                     low = body.lower()
                     if any(x in low for x in ('"login_required"', '"challenge_required"', 'name="login"', 'id="login_form"')):
                         raise StopCollection('login_required')

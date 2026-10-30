@@ -112,6 +112,7 @@ def fbgql(source, http):
     for post in plan.posts[:5]:
         p = dataclasses.asdict(post)
         url = p.get('permalink') or ''
+        url = facebook_permalink(url, p.get('post_id'), plan.resolved_page_id)
         actual = owner(url)
         # A numeric permalink is allowed only for the page resolved by this
         # very execution plan; unrelated feed recommendations are discarded.
@@ -120,6 +121,16 @@ def fbgql(source, http):
         rows.append({'url':url, 'source_owner':expected, 'text':p.get('text'),
                      'published':p.get('created_time'), 'media':[]})
     return rows
+
+
+def facebook_permalink(url, post_id, owner_id):
+    """Expand numeric FB links only when the parser supplied matching post IDs."""
+    u = urlsplit(url)
+    if (u.hostname in ('www.facebook.com','facebook.com','m.facebook.com','mbasic.facebook.com')
+            and re.fullmatch(r'\d+', str(post_id or '')) and re.fullmatch(r'\d+', str(owner_id or ''))
+            and u.path.strip('/') == str(post_id)):
+        return 'https://www.facebook.com/permalink.php?' + urlencode({'story_fbid':post_id,'id':owner_id})
+    return url
 
 
 def socialfetch(source, tools, http):
@@ -162,7 +173,15 @@ def granary_rows(source, activities):
         if isinstance(images, dict):
             images = [images]
         media = [i['url'] for i in images if isinstance(i, dict) and i.get('url')]
-        rows.append({'url':obj.get('url') or activity.get('url') or '',
+        for attachment in obj.get('attachments') or []:
+            for key in ('image','stream'):
+                value = attachment.get(key) or {}
+                if isinstance(value,dict) and value.get('url'):
+                    media.append(value['url'])
+        url = obj.get('url') or activity.get('url') or ''
+        if source['platform'] == 'facebook':
+            url = facebook_permalink(url, obj.get('fb_id'), str(author.get('id','')).rsplit(':',1)[-1])
+        rows.append({'url':url,
                      'source_owner':owner(author_url), 'text':plain(obj.get('content') or ''),
                      'published':obj.get('published'), 'media':media})
     return rows
@@ -180,6 +199,8 @@ def granary(source, http):
 
 
 def vkrss(source, tools, work):
+    import datetime as dt
+    import calendar
     import feedparser
     from run import plain
     target = owner(source['url'])
@@ -194,7 +215,8 @@ def vkrss(source, tools, work):
     feed = feedparser.parse(data['rss'])
     return [{'url':e.get('link', ''), 'source_owner':target,
              'text':plain(e.get('summary', '')), 'media':[],
-             'published':e.get('published')} for e in feed.entries[:5]]
+             'published':dt.datetime.fromtimestamp(calendar.timegm(e['published_parsed']),dt.timezone.utc).isoformat()
+             if e.get('published_parsed') else None} for e in feed.entries[:5]]
 
 
 def main():
