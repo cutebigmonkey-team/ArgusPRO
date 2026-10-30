@@ -48,6 +48,8 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
             'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
             'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest}
+    from dsns_coverage import coverage
+    report['dsns_coverage']=coverage(results,list(posts.values()),report['updated_at'])
     out=Path(output);out.mkdir(parents=True,exist_ok=True)
     (out/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False),encoding='utf-8')

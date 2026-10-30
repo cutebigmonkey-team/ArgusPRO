@@ -57,5 +57,17 @@ class YouTubeFeedTests(unittest.TestCase):
             if agency['website_url'] == 'https://cn.dsns.gov.ua/':
                 self.assertEqual(agency['alternatives'], ['sheet-2be33ab1fff3401267531db4'])
 
+    def test_coverage_does_not_claim_website_recovery_or_freshness_for_old_posts(self):
+        from dsns_coverage import coverage
+        source = 'sheet-2be33ab1fff3401267531db4'
+        website = 'sheet-416746e046ec3b8e46ef327e'
+        result = coverage([{'source_id':website, 'status':'robots_challenge_required'},
+                           {'source_id':source, 'status':'ok'}],
+                          [{'source_id':source, 'published_at':'2025-01-01T00:00:00+00:00'}],
+                          '2026-10-30T00:00:00+00:00')
+        agency = next(a for a in result['agencies'] if a['website_source_id'] == website)
+        self.assertTrue(agency['covered']); self.assertFalse(agency['recent_covered'])
+        self.assertEqual(agency['website_status'], 'robots_challenge_required')
+
 
 if __name__ == '__main__': unittest.main()

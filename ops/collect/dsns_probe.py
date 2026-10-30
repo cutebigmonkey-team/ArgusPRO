@@ -34,9 +34,11 @@ async def main():
                         channel = await asyncio.to_thread(resolve, source, fetch, False)
                         row.update(channel_id=channel, feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=' + channel)
                         body, _ = await asyncio.to_thread(fetch, row['feed_url'])
-                        items = parse(source, body, channel, 5)
                         import feedparser
-                        row['feed_title'] = feedparser.parse(body).feed.get('title', '')
+                        parsed = feedparser.parse(body)
+                        row['feed_title'] = parsed.feed.get('title', '')
+                        row['entry_identities'] = [{k: entry.get(k) for k in ('yt_channelid', 'yt_videoid', 'link')} for entry in parsed.entries[:5]]
+                        items = parse(source, body, channel, 5)
                     elif source['platform'] == 'telegram':
                         items = await asyncio.to_thread(telegram, source, 5)
                     else:
