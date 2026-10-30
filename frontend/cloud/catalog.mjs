@@ -1,5 +1,10 @@
 export const FORMAT = 'argus-drive-catalog-v1';
 export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(value);
+export function captureLabel(item) {
+  if (item.capture_mode === 'search_preview') return 'Лише пошукове прев’ю. Повний текст не отримано.';
+  if (item.text_may_be_truncated) return 'Публічна картка: текст може бути скорочений.';
+  return '';
+}
 export function validateCatalog(value) {
   if (!value || value.format !== FORMAT || !fileId(value.snapshot_id) ||
       !/^[a-f0-9]{64}$/.test(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');

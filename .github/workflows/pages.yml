@@ -1,4 +1,4 @@
-name: Build Argus frontend and optionally publish login
+name: Build Argus frontend and publish workspace
 
 on:
   push:
@@ -44,6 +44,13 @@ jobs:
           node --check frontend/cloud/app.mjs
           node --check frontend/cloud/drive.mjs
           node --test frontend/cloud/catalog.test.mjs
+          node --check frontend/cloud/workspace.mjs
+          node --test frontend/cloud/workspace-data.test.mjs
+      - name: Compile the full cloud Argus interface
+        if: env.ARGUS_EDITION == 'cloud'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:4.0.12 \
+            sh -c 'emcmake cmake -S frontend -B frontend/build-cloud -DCMAKE_BUILD_TYPE=Release -DARGUS_CLOUD_APP=ON && cmake --build frontend/build-cloud --parallel 2'
       - name: Compile the authenticated archive shell
         if: env.ARGUS_EDITION == 'local'
         run: |

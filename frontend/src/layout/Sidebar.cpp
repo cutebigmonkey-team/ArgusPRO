@@ -95,6 +95,11 @@ void openLogoutModal(val)
          .cancelLabel = "Скасувати",
          .danger = true},
         [] {
+            if (deployment::cloud)
+            {
+                val::global("ArgusCloud").call<void>("logout");
+                return;
+            }
             store::setAuthed(false);
             Router::instance().navigate(routes::kLogin, /*replace=*/true);
         });
@@ -113,7 +118,7 @@ void buildUserMenu(val parent)
     val name = dom::createEl("div", "sidebar__user-name");
     dom::setText(name, "Медіа моніторинг");
     val role = dom::createEl("div", "sidebar__user-role");
-    dom::setText(role, "Адміністратор");
+    dom::setText(role, deployment::cloud ? "Читач архіву" : "Адміністратор");
     dom::appendChild(info, name);
     dom::appendChild(info, role);
     dom::appendChild(button, info);
@@ -157,7 +162,7 @@ void buildUserMenu(val parent)
         dom::appendChild(panel, logoutBtn);
 
         val meta = dom::createEl("div", "sidebar__user-meta");
-        dom::setHtml(meta,
+        dom::setHtml(meta, deployment::cloud ? "ARGUS · Хмарний доступ" :
                      "Версія v2.6.0<br/>Роль: Адміністратор<br/>Останній вхід: 22.07.2026 08:43");
         dom::appendChild(panel, meta);
 

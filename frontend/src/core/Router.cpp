@@ -39,6 +39,11 @@ std::string Router::currentPath() const
 
 void Router::linkify(val anchorEl, const std::string &href)
 {
+    if (deployment::cloud && href == "/archive")
+    {
+        dom::setAttr(anchorEl, "href", "./archive/");
+        return;
+    }
     dom::setAttr(anchorEl, "href", deployment::staticShell ? "#" + href : href);
     dom::on(anchorEl, "click", [this, href](val event) {
         // Let modified clicks (open-in-new-tab etc.) behave normally.
@@ -85,6 +90,8 @@ void Router::renderCurrent()
 {
     EventBridge::instance().firePageUnmount();
     EventBridge::instance().beginNewPage();
+    if (deployment::cloud && !val::global("ArgusCloud")["authenticated"].as<bool>())
+        return;
     const std::string path = currentPath();
     dom::empty(root_);
 

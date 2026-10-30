@@ -1,0 +1,8 @@
+[hidden]{display:none!important}
+#cloud-toolbar{display:flex;align-items:center;gap:18px;padding:10px 24px;border-bottom:1px solid var(--border,#dce2e9);background:var(--bg-surface,#fff);font-size:13px;min-height:54px;flex-wrap:wrap}
+#cloud-toolbar a{color:inherit;text-decoration:none;font-weight:600}
+#cloud-status{margin-left:auto;color:var(--muted-foreground,#64748b)}
+#cloud-toolbar button{border:1px solid var(--border,#dce2e9);border-radius:7px;padding:6px 12px;background:transparent;color:inherit;cursor:pointer}
+#app-root .dashboard-shell{height:calc(100dvh - 55px)}
+.cloud-note{padding:10px 24px;background:var(--muted,#f1f5f9);color:var(--muted-foreground,#64748b);font-size:12px}
+@media(max-width:700px){#cloud-toolbar{gap:12px;padding:10px 12px}#cloud-status{order:2;flex-basis:100%;margin-left:0}#app-root .dashboard-shell{height:auto;min-height:calc(100dvh - 90px)}.cloud-note{padding:10px 14px}}

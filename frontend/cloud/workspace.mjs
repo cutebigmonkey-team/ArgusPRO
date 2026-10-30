@@ -1,0 +1,63 @@
+import * as drive from './drive.mjs';
+import {createWorkspaceData} from './workspace-data.mjs';
+const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
+const button = document.getElementById('signin'), error = document.getElementById('login-error');
+const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
+if (location.hash === '#/archive') location.replace('./archive/');
+let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, busy = false;
+window.ArgusCloud = {
+  authenticated:false,
+  response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
+  logout(message = '') {
+    generation++; clearInterval(refreshTimer); drive.clearSession(); response = null;
+    this.authenticated = false;
+    if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
+    root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
+    error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
+    button.disabled = !drive.secure || !drive.ready;
+  },
+};
+function update(snapshot) {
+  response = createWorkspaceData(snapshot); snapshotDate = snapshot.updated_at;
+  status.textContent = 'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній');
+}
+async function refresh() {
+  if (busy || !ArgusCloud.authenticated) return;
+  busy = true; const current = generation;
+  try {
+    const snapshot = await drive.readArchive();
+    if (current !== generation) return;
+    const changed = snapshot.updated_at !== snapshotDate;
+    update(snapshot);
+    if (changed) window.dispatchEvent(new PopStateEvent('popstate'));
+  } catch(e) {
+    if (current === generation) {
+      if ([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
+      else status.textContent = e.message;
+    }
+  } finally {busy = false;}
+}
+button.onclick = async () => {
+  button.disabled = true; error.textContent = ''; const current = generation;
+  try {
+    await drive.signIn();
+    const snapshot = await drive.readArchive();
+    if (current !== generation) return;
+    update(snapshot); ArgusCloud.authenticated = true;
+    login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
+    if (!location.hash || location.hash === '#/login') history.replaceState(null, '', '#/');
+    if (!booted) { await window.ArgusModule(); booted = true; }
+    else window.dispatchEvent(new PopStateEvent('popstate'));
+    if (current !== generation) {root.replaceChildren(); return;}
+    refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, 60000);
+  } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
+  finally {button.disabled = !drive.secure || !drive.ready;}
+};
+document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
+document.getElementById('cloud-refresh').onclick = refresh;
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
+  else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
+});
+window.addEventListener('pagehide', () => ArgusCloud.logout());
+drive.prepareSignIn().then(() => {button.disabled = false;}).catch(e => {error.textContent = e.message;});

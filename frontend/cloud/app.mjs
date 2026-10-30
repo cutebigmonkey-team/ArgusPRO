@@ -1,11 +1,11 @@
 import * as drive from './drive.mjs';
-import {filterItems,summarize} from './catalog.mjs';
+import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const stamp=value=>value ? new Date(value).toLocaleString('uk-UA') : '—';
 const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+' МіБ':n>=1024?(n/1024).toFixed(1)+' КіБ':n+' Б';
 let archive={items:[],packages:[]}, offset=0, timer, session=0, view=0, loading=false;
-$('archive-link').href=monitor?'../':'./'; $('monitor-link').href=monitor?'./':'./monitor/';
+$('archive-link').href='../archive/'; $('monitor-link').href='../monitor/';
 $('title').textContent=monitor?'Моніторинг колекторів':'Матеріали';
 $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХІВ';
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
@@ -27,7 +27,17 @@ function sourceLink(url,label) {
 function card(item) {
   const el=node('article','','card'), title=node('h2',item.tool || item.platform);
   if(item.sample) title.append(node('span','Тестовий матеріал','badge'));
-  el.append(title,node('p',stamp(item.published_at || item.observed_at),'meta'),node('p',item.text.slice(0,2500),'text'));
+  el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.observed_at),'meta'));
+  if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
+  if(item.source_match==='search_query_only') el.append(node('p','Авторство не підтверджено: знайдено за пошуковим запитом.','meta'));
+  el.append(node('p',item.text.slice(0,2500),'text'));
+  if(Array.isArray(item.search_evidence) && item.search_evidence.length) {
+    const evidence=node('details','');evidence.append(node('summary','Як знайдено'));
+    for(const entry of item.search_evidence.slice(0,10)) {
+      if(entry && typeof entry==='object') evidence.append(node('p',`${entry.provider || ''} · ${entry.query || ''} · ${stamp(entry.discovered_at)}`,'meta'));
+    }
+    el.append(evidence);
+  }
   if(item.text.length>2500) {const more=node('button','Читати повністю');more.onclick=()=>{el.querySelector('.text').textContent=item.text;more.remove();};el.append(more);}
   const original=sourceLink(item.url,'Відкрити оригінал ↗');if(original) el.append(original);
   if(item.tool==='sherlock') el.append(node('p','Збіги username — лише кандидати. Особу не підтверджено.','meta'));
@@ -92,13 +102,13 @@ function render() {
 function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
   if(!report) {$('content').append(node('div','Звітів ще немає. Перший запуск виконується в GitHub Actions.','empty'));return;}
-  const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані'};
+  const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані',completed:'Пошук завершено',not_configured:'Потрібен ключ пошукового API',disabled:'Вимкнено'};
   $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
   for(const stage of report.stages) {
     const el=node('article','','card');el.append(node('h2',stage.tool),node('p',status[stage.status] || 'Невідомо'),node('p',stamp(stage.observed_at),'meta'));
     if(Number.isInteger(stage.posts)) el.append(node('p',`Публікацій: ${stage.posts}`));
     for(const [reason,count] of Object.entries(stage.results || {})) {
-      const labels={ok:'Джерел із постами',login_required:'Потрібен вхід',http_429:'Обмеження частоти',http_403:'Доступ відхилено',http_404:'Адресу не знайдено',no_public_posts:'Немає публічних постів',challenge_required:'Перевірка платформи',collection_failed:'Помилка збору',network_error:'Помилка мережі',timeout:'Час очікування вичерпано'};
+      const labels={ok:'Джерел із постами',login_required:'Потрібен вхід',http_429:'Обмеження частоти',http_403:'Доступ відхилено',http_404:'Адресу не знайдено',no_public_posts:'Немає публічних постів',challenge_required:'Перевірка платформи',collection_failed:'Помилка збору',network_error:'Помилка мережі',timeout:'Час очікування вичерпано',requests:'Пошукових запитів',candidates:'Знайдених кандидатів',hydrated:'Отримано публічних карток',previews:'Збережено пошукових прев’ю'};
       el.append(node('p',`${labels[reason] || reason}: ${count}`,'meta'));
     }
     for(const metric of stage.metrics || []) if(Number.isFinite(metric.wall_seconds)) el.append(node('p',`${metric.stage}: ${metric.wall_seconds.toFixed(1)} с${Number.isFinite(metric.max_process_rss_kib)?' · RAM процесу '+(metric.max_process_rss_kib/1024).toFixed(1)+' МіБ':''}`,'meta'));

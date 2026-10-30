@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createWorkspaceData, toPost} from './workspace-data.mjs';
+const item = (id, extra={}) => ({id, platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
+const read = (response, path) => JSON.parse(response(path));
+test('real archive maps to the main feed; samples are excluded; all rows are searchable', () => {
+  const response = createWorkspaceData({items:[...Array.from({length:1205}, (_,i)=>item(String(i))),item('sample',{sample:true})]});
+  const result = read(response,'/api/posts?limit=1000&origin=general');
+  assert.equal(result.status,200); assert.equal(result.body.posts.length,1205);
+  assert.equal(read(response,'/api/analytics/summary').body.totalPosts,1205);
+  assert.equal(read(response,'/api/sources').body.sources[0].postCountTotal,1205);
+});
+test('DSNS classification uses source identity, not news text, and filters dates and platforms', () => {
+  const response = createWorkspaceData({items:[item('one',{source_name:'ГУ ДСНС України'}),item('two',{text:'ДСНС врятували людей',platform:'rss'}),item('three',{origin:'dsns',published_at:'2026-10-25T12:00:00Z'})]});
+  assert.deepEqual(read(response,'/api/posts?origin=dsns').body.posts.map(p=>p.id),['one','three']);
+  assert.equal(read(response,'/api/analytics/summary?origin=dsns&from=2026-10-29').body.totalPosts,1);
+  assert.equal(read(response,'/api/analytics/summary?platform=rss').body.totalPosts,1);
+});
+test('untrusted links are blocked and partial capture remains visibly identified', () => {
+  const p = toPost(item('x',{url:'javascript:alert(1)',capture_mode:'search_preview',source_match:'search_query_only',media_urls:['https://tracker.example/pixel']}));
+  assert.equal(p.url,''); assert.equal(p.imageUrl,''); assert.match(p.text,/пошукове прев’ю/); assert.match(p.text,/Авторство не підтверджено/);
+});
+test('unknown functions fail explicitly and analytics do not invent sentiment', () => {
+  const response = createWorkspaceData({items:[item('x')]});
+  assert.equal(read(response,'/fixtures/ai-conversations.json').status,503);
+  assert.deepEqual(read(response,'/api/analytics/summary').body.sentiment,{positive:0,neutral:0,negative:0});
+});

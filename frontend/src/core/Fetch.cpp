@@ -4,6 +4,7 @@
 #include "Toast.h"
 
 #include <emscripten/fetch.h>
+#include <emscripten/val.h>
 
 #include <cstring>
 
@@ -55,6 +56,14 @@ void onError(emscripten_fetch_t *fetchHandle)
 void getJson(const std::string &url,
              std::function<void(bool, nlohmann::json, int)> callback)
 {
+    if (deployment::cloud)
+    {
+        auto response = emscripten::val::global("ArgusCloud").call<std::string>("response", url);
+        auto result = nlohmann::json::parse(response);
+        const int status = result.value("status", 503);
+        callback(status == 200, result["body"], status);
+        return;
+    }
     const auto resolved = deployment::preview ? preview::fixtureUrl(url) : url;
     if (resolved.empty())
     {
@@ -76,6 +85,12 @@ void getJson(const std::string &url,
 void sendJson(const std::string &method, const std::string &url, const std::string &jsonBody,
               std::function<void(bool, nlohmann::json, int)> callback)
 {
+    if (deployment::cloud)
+    {
+        toast::show("Зміни в цьому розділі ще не підключені до хмарного сховища.", toast::Kind::Info);
+        callback(false, {{"error", "Cloud writing is unavailable"}}, 503);
+        return;
+    }
     if (deployment::preview)
     {
         toast::show("Збереження недоступне в демоверсії: сервер ще не підключено.", toast::Kind::Info);

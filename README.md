@@ -1,5 +1,8 @@
 # ArgusPRO — frontend_argusPRO
 
+**Головний інтерфейс:** `/`; **архів:** `/archive/`; **моніторинг:** `/monitor/`.
+Актуальна збірка та межі хмарних розділів: [cloud-workspace.md](docs/cloud-workspace.md).
+
 **Нова цільова схема:** GitHub Actions → приватний Google Drive → дві сторінки
 GitHub Pages (Argus і моніторинг). Без локальної БД. Реалізація й налаштування:
 [cloud-drive.md](docs/cloud-drive.md). Google-акаунт ще не підключений;

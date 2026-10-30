@@ -1,9 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {validateCatalog,validateSnapshot,filterItems,summarize} from './catalog.mjs';
+import {validateCatalog,validateSnapshot,filterItems,summarize,captureLabel} from './catalog.mjs';
 const file={sha256:'a'.repeat(64),drive_id:'valid_file_123',size:10,name:'file.png'};
 const items=[{id:'one',text:'Перевірка новини',platform:'rss',sample:false,observed_at:'2026-10-29T00:00:00Z',files:[file]},
  {id:'two',text:'Тестовий матеріал',platform:'tool-demo',sample:true,files:[file]}];
+test('search previews cannot be labelled as collected public cards',()=>{
+ assert.match(captureLabel({capture_mode:'search_preview',text_may_be_truncated:true}),/Лише пошукове прев’ю/);
+ assert.match(captureLabel({capture_mode:'visible_public_card',text_may_be_truncated:true}),/Публічна картка/);
+ assert.equal(captureLabel({}), '');
+});
+
 test('filters search, platform and sample data',()=>{
  assert.equal(filterItems(items,'НОВИНИ').length,1);
  assert.equal(filterItems(items,'','rss').length,1);

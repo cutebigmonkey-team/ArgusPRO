@@ -62,6 +62,18 @@ int main()
     registerPlaceholder(routes::kNotifications, "Сповіщення", note);
     registerPlaceholder(routes::kFilters, "Фільтри", note);
 
+    if (deployment::cloud)
+    {
+        const std::string unavailable = "Цей розділ ще не підключений до хмарного сховища. "
+            "Стрічка, ДСНС, джерела, аналітика та архів працюють із зібраними матеріалами.";
+        registerPlaceholder(routes::kTv, "Телебачення", unavailable);
+        registerPlaceholder(routes::kComments, "Коментарі", unavailable);
+        registerPlaceholder(routes::kKeywords, "Ключові слова", unavailable);
+        registerPlaceholder(routes::kReports, "Аналітична довідка", unavailable);
+        registerPlaceholder(routes::kArgusAi, "ARGUS_AI", unavailable);
+        registerPlaceholder(routes::kSettings, "Налаштування", unavailable);
+    }
+
     val root = dom::byId("app-root");
     router.start(root);
 
