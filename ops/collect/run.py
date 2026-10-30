@@ -303,6 +303,7 @@ async def run(args):
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                         'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
+                record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):

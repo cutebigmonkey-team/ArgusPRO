@@ -45,11 +45,21 @@ class YouTubeFeedTests(unittest.TestCase):
             self.assertEqual(run.feeds(source, 5)[0]['capture_mode'], 'youtube_native_atom')
             fetch.assert_called_once_with('https://www.youtube.com/feeds/videos.xml?channel_id='+OWNER)
 
+    def test_native_shorts_and_watch_have_same_identity(self):
+        shorts = feed().replace(('watch?v='+VIDEO).encode(), ('shorts/'+VIDEO).encode())
+        self.assertEqual(parse(self.source, shorts, OWNER, 5)[0]['canonical_key'], 'youtube:'+VIDEO)
+        mismatch = shorts.replace(('shorts/'+VIDEO).encode(), ('shorts/'+'d'*11).encode())
+        with self.assertRaises(ValueError): parse(self.source, mismatch, OWNER, 5)
+
     def test_mapping_contains_only_catalog_sources_and_correct_chernihiv(self):
         root = Path(__file__).parent
         catalog = {s['id']:s for s in json.loads((root/'sources.json').read_text(encoding='utf-8'))['sources']}
         config = json.loads((root/'dsns-official-sources.json').read_text(encoding='utf-8'))
         self.assertEqual(len(config['agencies']), 12)
+        for identity, pin in config['youtube_channels'].items():
+            self.assertEqual(catalog[identity]['url'], pin['source_url'])
+            with patch('run.fetch', side_effect=AssertionError('Pinned channel should not fetch its profile')):
+                self.assertEqual(resolve(catalog[identity], run.fetch), pin['channel_id'])
         for agency in config['agencies']:
             self.assertEqual(catalog[agency['website_source_id']]['url'], agency['website_url'])
             for identity in agency['alternatives']:
@@ -68,6 +78,14 @@ class YouTubeFeedTests(unittest.TestCase):
         agency = next(a for a in result['agencies'] if a['website_source_id'] == website)
         self.assertTrue(agency['covered']); self.assertFalse(agency['recent_covered'])
         self.assertEqual(agency['website_status'], 'robots_challenge_required')
+
+    def test_coverage_survives_cross_source_post_deduplication(self):
+        from dsns_coverage import coverage
+        source = 'sheet-2be33ab1fff3401267531db4'
+        result = coverage([{'source_id':source, 'status':'ok', 'posts':5,
+                            'latest_published_at':'2026-10-29T00:00:00+00:00'}], [], '2026-10-30T00:00:00+00:00')
+        self.assertEqual(result['covered'], 1)
+        self.assertEqual(result['recent_covered'], 1)
 
 
 if __name__ == '__main__': unittest.main()

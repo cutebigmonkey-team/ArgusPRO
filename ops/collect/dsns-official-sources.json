@@ -86,7 +86,11 @@
       "alternatives": [
         "sheet-884bce3f3fa1b6167a5d2130"
       ],
-      "note": "Official PDF lists YouTube UCkryaU-NhNB1uArBmBTxW0Q, absent from catalog and therefore not enabled."
+      "note": "Official PDF lists YouTube UCkryaU-NhNB1uArBmBTxW0Q, absent from catalog and therefore not enabled.",
+      "official_evidence": [
+        "https://indcz.dsns.gov.ua/en/misceznahodzhennya-institutu",
+        "https://indcz.dsns.gov.ua/upload/1/5/4/6/0/8/6/zvit-eg-pb-2022.pdf"
+      ]
     },
     {
       "website_source_id": "sheet-a0df317af7a6fb83a51d344c",
@@ -106,5 +110,83 @@
       ]
     }
   ],
-  "youtube_channels": {}
+  "youtube_channels": {
+    "sheet-0d6772e539b9c38434970b0c": {
+      "source_url": "https://www.youtube.com/@dvgrzua",
+      "channel_id": "UCJ6FDa-PxXEog0Z35Hukm_g",
+      "channel_title": "ДВГРЗ ДСНС України",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-1451858049fdc9a923bb17bf": {
+      "source_url": "https://www.youtube.com/user/MNSDonetsk",
+      "channel_id": "UCdHbuyyqgIIyym87mz-HGxg",
+      "channel_title": "ГУ ДСНС України у Донецькій області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-25b1486dd4632b6564d37bf7": {
+      "source_url": "https://www.youtube.com/@dsnsgovua",
+      "channel_id": "UCBxh8xqw4u9iruZ8Rx_lc9Q",
+      "channel_title": "ДСНС України",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-1fee5075326b38b20614f6d4": {
+      "source_url": "https://www.youtube.com/@DSNS_DNIPRO",
+      "channel_id": "UCT3ZTEAnWML45ScZvaU3aBw",
+      "channel_title": "ГУ ДСНС України у Дніпропетровській області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-2be33ab1fff3401267531db4": {
+      "source_url": "https://www.youtube.com/user/MNSCHERNIGIV",
+      "channel_id": "UC_hK5i1IUPysiLNI-s9L7-A",
+      "channel_title": "Головне управління ДСНС у Чернігівській області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-64140c7b0cd6ca56189e08c5": {
+      "source_url": "https://www.youtube.com/@DSNS_Cherkasy/videos",
+      "channel_id": "UCwZri6YiwO9GySx5xBGs8Eg",
+      "channel_title": "Головне управління ДСНС у Черкаській області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-97ae0e4b6a5287d972ff5750": {
+      "source_url": "https://www.youtube.com/@%D0%A1%D0%BF%D0%B5%D1%86%D1%96%D0%B0%D0%BB%D1%8C%D0%BD%D0%B8%D0%B9%D0%B0%D0%B2%D1%96%D0%B0%D1%86%D1%96%D0%B9%D0%BD%D0%B8%D0%B9%D0%B7%D0%B0%D0%B3%D1%96%D0%BD%D0%9E%D0%A0%D0%A1%D0%A6",
+      "channel_id": "UCBkfXNXph2n4FqiiIBypEMA",
+      "channel_title": "Спеціальний авіаційний загін ОРСЦЗ ДСНС України",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-9970e9fccba7d2195a8369a4": {
+      "source_url": "https://www.youtube.com/@kharkiv_dsns",
+      "channel_id": "UCp60pNU9mGv8ZfkELqe0k4w",
+      "channel_title": "ГУ ДСНС України у Харківській області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-a6584aacbae6deaa6713f2a6": {
+      "source_url": "https://www.youtube.com/@MNSIFR",
+      "channel_id": "UCRjAPQyNmH9BB2GObpHK7eQ",
+      "channel_title": "ГУ ДСНС в Івано-Франківській області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-bdbdb3e357d8468c9e4a3095": {
+      "source_url": "https://www.youtube.com/user/MNSCHE/videos",
+      "channel_id": "UCZVAEZ-j8hEW6yCKGz6yYeA",
+      "channel_title": "ГУ ДСНС України у Чернівецькій області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    },
+    "sheet-c3b9fac0948af5c259de90f4": {
+      "source_url": "https://www.youtube.com/@DSNSKHM",
+      "channel_id": "UCoPXdkbQ6I3dYm49F_ogiPw",
+      "channel_title": "ГУ ДСНС України у Хмельницькій області",
+      "verified_at": "2026-10-30T09:54:58.408131+00:00",
+      "evidence_run": "https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/41036715090"
+    }
+  }
 }

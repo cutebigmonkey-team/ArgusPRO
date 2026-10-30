@@ -28,6 +28,10 @@ jobs:
         run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - name: Verify official alternatives from the catalog
         run: python ops/collect/dsns_probe.py
+      - name: Verify Cloudflare source mapping and importer
+        run: |
+          node --test ops/cloudflare/test/*.test.mjs
+          python -m unittest discover -s ops/cloudflare/test -p 'test_*.py' -v
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

@@ -149,7 +149,7 @@ export const SOURCES = [
     "name": "Головне управління ДСНС України у Хмельницькій області",
     "url": "https://www.youtube.com/@DSNSKHM",
     "platform": "youtube",
-    "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBxh8xqw4u9iruZ8Rx_lc9Q",
+    "feed_url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCoPXdkbQ6I3dYm49F_ogiPw",
     "status": "verified_feed",
     "bytes": 36894
   },

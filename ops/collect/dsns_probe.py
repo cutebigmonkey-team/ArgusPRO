@@ -32,6 +32,7 @@ async def main():
                 try:
                     if source['platform'] == 'youtube':
                         channel = await asyncio.to_thread(resolve, source, fetch, False)
+                        if resolve(source, fetch) != channel: raise ValueError('pinned_channel_owner_changed')
                         row.update(channel_id=channel, feed_url='https://www.youtube.com/feeds/videos.xml?channel_id=' + channel)
                         body, _ = await asyncio.to_thread(fetch, row['feed_url'])
                         import feedparser
@@ -60,8 +61,9 @@ async def main():
     for agency in config['agencies']:
         working = [i for i in agency['alternatives'] if by_id[i]['posts']]
         recent = [i for i in working if by_id[i]['latest_age_days'] is not None and 0 <= by_id[i]['latest_age_days'] <= 30]
+        undated = any(by_id[i]['latest_age_days'] is None for i in working)
         coverage.append({**agency, 'working_alternatives': working, 'recent_alternatives': recent,
-                         'status': 'recent_alternative' if recent else 'historical_alternative' if working else 'uncovered'})
+                         'status': 'recent_alternative' if recent else 'undated_alternative' if undated else 'historical_alternative' if working else 'uncovered'})
     report = {'schema': 'argus-dsns-official-probe-v1', 'observed_at': now(), 'sources': results,
               'agencies': coverage, 'unique_posts': len(posts), 'covered': sum(bool(r['working_alternatives']) for r in coverage),
               'recent_covered': sum(bool(r['recent_alternatives']) for r in coverage)}

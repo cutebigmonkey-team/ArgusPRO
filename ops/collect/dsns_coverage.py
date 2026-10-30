@@ -15,12 +15,13 @@ def coverage(results, posts, observed_at):
     for agency in settings['agencies']:
         alternatives = []
         for identity in agency['alternatives']:
+            result = by_id.get(identity, {})
             rows = by_source.get(identity, [])
             stamps = [p['published_at'] for p in rows if p.get('published_at')]
-            latest = max(stamps, default=None)
+            latest = result.get('latest_published_at') or max(stamps, default=None)
             age = (observed-dt.datetime.fromisoformat(latest.replace('Z', '+00:00'))).total_seconds()/86400 if latest else None
-            alternatives.append({'source_id': identity, 'status': by_id.get(identity, {}).get('status', 'not_selected'),
-                                 'posts': len(rows), 'latest_published_at': latest,
+            alternatives.append({'source_id': identity, 'status': result.get('status', 'not_selected'),
+                                 'posts': result.get('posts', len(rows)), 'latest_published_at': latest,
                                  'recent': age is not None and 0 <= age <= 30})
         agencies.append({'website_source_id': agency['website_source_id'], 'agency': agency['agency'],
                          'website_status': by_id.get(agency['website_source_id'], {}).get('status', 'not_selected'),

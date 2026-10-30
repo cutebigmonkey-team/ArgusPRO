@@ -56,10 +56,13 @@ def parse(source, body, identity, limit):
     for entry in parsed.entries[:limit]:
         url = urlsplit(entry.get('link', ''))
         video = entry.get('yt_videoid', '')
+        video_link = ((url.path == '/watch' and parse_qs(url.query).get('v') == [video])
+                      or url.path == '/shorts/' + video)
         if (entry.get('yt_channelid') not in (identity, identity[2:])
                 or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video)
+                or url.scheme != 'https' or url.username or url.password
                 or url.hostname not in ('www.youtube.com', 'youtube.com')
-                or url.path != '/watch' or parse_qs(url.query).get('v') != [video]):
+                or not video_link):
             raise ValueError('feed_entry_owner_mismatch')
     items = feed_posts(source, body, limit)
     for item in items:
