@@ -1,0 +1,38 @@
+"""Package main Argus, /archive/ and /monitor/. No private data or fixtures."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+root=Path(__file__).resolve().parents[1]
+source=root/'frontend/cloud'
+out=root/'build-cloud-site'
+out.mkdir(exist_ok=True)
+client=os.environ.get('ARGUS_GOOGLE_CLIENT_ID','')
+folder=os.environ.get('ARGUS_DRIVE_FOLDER_ID','')
+if client and not re.fullmatch(r'[\w-]+\.apps\.googleusercontent\.com',client): raise ValueError('Invalid public OAuth client ID')
+if folder and not re.fullmatch(r'[A-Za-z0-9_-]{10,200}',folder): raise ValueError('Invalid folder ID')
+if bool(client)!=bool(folder): raise ValueError('Configure both OAuth client and folder ID')
+config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder})+';\n'
+web=root/'frontend/web'
+for name in ('app.js','app.wasm'):
+    if not (web/name).is_file(): raise ValueError('Compile ARGUS_CLOUD_APP=ON first: '+name)
+expected={'.nojekyll'}
+def copy(src,relative):
+    target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(src,target);expected.add(relative)
+for name in ('app.js','app.wasm','styles.css'): copy(web/name,name)
+for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
+copy(source/'workspace.html','index.html')
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','catalog.mjs'): copy(source/name,name)
+(out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
+for relative in ('archive','monitor'):
+    target=out/relative;target.mkdir(exist_ok=True)
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','catalog.mjs'):
+        copy(source/name,relative+'/'+name)
+    (target/'config.js').write_text(config,encoding='utf-8')
+    expected.add(relative+'/config.js')
+(out/'.nojekyll').touch()
+# Reject stale files if this output directory was reused for another kind of build.
+if {p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file()}!=expected: raise ValueError('Unexpected file in Pages output')
+print('Main Argus: /, archive: /archive/, monitor: /monitor/. No private data or fixtures included.')

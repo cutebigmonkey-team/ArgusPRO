@@ -14,7 +14,12 @@ inline constexpr bool archiveShell = true;
 #else
 inline constexpr bool archiveShell = false;
 #endif
-inline constexpr bool staticShell = preview || archiveShell;
+#ifdef ARGUS_CLOUD_APP
+inline constexpr bool cloud = true;
+#else
+inline constexpr bool cloud = false;
+#endif
+inline constexpr bool staticShell = preview || archiveShell || cloud;
 
 // Hash routes keep the document at the repository root on static hosting.
 // Backend builds retain their existing absolute asset and API URLs.
