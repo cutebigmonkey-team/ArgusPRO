@@ -26,6 +26,7 @@ export function toPost(item) {
 export function createWorkspaceData(snapshot, analysis = null) {
   const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
   for (const p of posts) {
+    if (analysis?.assessments?.[p.id]?.official_source === true) p.origin='dsns';
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
   }
