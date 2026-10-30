@@ -53,6 +53,24 @@ class IdentityTests(unittest.TestCase):
         body = HTML['vk'].replace('href="/example">Example', 'href="/foreign">Foreign') + '<a href="/example">Example</a>'
         self.assertEqual(evidence_rows(source('vk'), [{'id':'wall-7_42','text':'x'}], body), [])
 
+    def test_ok_numeric_group_matches_vanity_permalink_using_card_context(self):
+        import html
+        s = {**source('ok'),'url':'https://ok.ru/group/7'}
+        context = {'type':'FEED','data':{'feedLocation':'GROUP','ownerContentId':'7',
+                   'feedId':'opaque-feed-id','mediaTopicId':'42','isFriendsOnly':False}}
+        def body(value):
+            return '<div data-feed-id="opaque-feed-id" data-seen-params="'+html.escape(json.dumps(value),quote=True)+'"><div class="feed-header"><a href="/vanity">Group</a></div><a href="/vanity/topic/42?tracking=x"><img src="//cdn.example/photo.jpg"></a></div>'
+        rows = [{'id':'opaque-feed-id','text':'Post'}]
+        verified = evidence_rows(s,rows,body(context))
+        got = social.normalize(s,verified,5,'skraper')
+        self.assertEqual(got[0]['canonical_key'],'ok:42')
+        self.assertEqual(got[0]['post_url'],'https://ok.ru/vanity/topic/42')
+        self.assertEqual(got[0]['media_urls'],['https://cdn.example/photo.jpg'])
+        for field, value in [('ownerContentId','8'),('feedId','wrong'),('mediaTopicId','43'),('isFriendsOnly',True)]:
+            with self.subTest(field=field):
+                altered = {**context,'data':{**context['data'],field:value}}
+                self.assertEqual(evidence_rows(s,rows,body(altered)),[])
+
     def test_ig_owner_is_bound_to_profile_and_media_owner(self):
         rows = [{'id':'42','text':'post'}]
         body = json.dumps(IG)

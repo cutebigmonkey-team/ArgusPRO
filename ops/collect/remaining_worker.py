@@ -56,6 +56,36 @@ def evidence_rows(source, rows, body):
     selector = {'facebook':'article', 'vk':'.post', 'ok':'[data-feed-id]'}[platform]
     for card in soup.select(selector):
         links = [urljoin(source['url'], a['href']) for a in card.select('a[href]')]
+        if platform == 'ok' and card.get('data-seen-params'):
+            try:
+                envelope = json.loads(card['data-seen-params'])
+                context = envelope.get('data') or {}
+            except (ValueError, TypeError):
+                continue
+            # Current OK group pages use vanity handles in author/permalink
+            # URLs even when the catalog uses a numeric /group/ URL. The card's
+            # own structured context binds group, feed ID and topic ID together.
+            rid = card.get('data-feed-id')
+            topic = str(context.get('mediaTopicId',''))
+            if (envelope.get('type') != 'FEED' or context.get('feedLocation') != 'GROUP'
+                    or expected != 'group/' + str(context.get('ownerContentId',''))
+                    or context.get('feedId') != rid or context.get('isFriendsOnly') is not False
+                    or not re.fullmatch(r'\d+', topic)):
+                continue
+            anchors = [a for a in card.select('a[href]')
+                       if re.search(r'/(?:topic|statuses)/'+re.escape(topic)+r'(?:[/?#]|$)', a['href'])]
+            if not anchors:
+                continue
+            for row in rows:
+                if str(row.get('id','')) != rid:
+                    continue
+                media = list(row.get('media') or [])
+                # New OK photo markup differs from the pinned parser's legacy
+                # collage selector. Retain photos linked to this exact topic.
+                media.extend(urljoin(source['url'], img['src']) for a in anchors for img in a.select('img[src]'))
+                result.append({**row, 'url':urljoin(source['url'],anchors[0]['href']),
+                               'source_owner':expected, 'media':list(dict.fromkeys(media))[:12]})
+            continue
         # Only explicit author/profile links qualify; links nested in text or
         # reposts cannot establish the owner of the surrounding card.
         authors = card.select('header a[href], .PostHeaderTitle a[href], .post_author a[href], .feed_author a[href], .feed-author a[href], .feed_ava a[href]')
