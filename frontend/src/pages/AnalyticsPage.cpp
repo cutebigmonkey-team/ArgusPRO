@@ -83,6 +83,8 @@ struct AnalyticsSummary
     std::vector<DayBucket> postsByDay;
     std::vector<PlatformCount> platformBreakdown;
     std::vector<RegionCount> regionBreakdown;
+    nlohmann::json ai = nlohmann::json::object();
+    nlohmann::json topics = nlohmann::json::array();
 };
 
 AnalyticsSummary g_allSummary;   // /api/analytics/summary (every origin)
@@ -157,6 +159,8 @@ std::string summaryUrl(const std::string &origin, const std::string &region, con
 AnalyticsSummary parseSummary(const nlohmann::json &body)
 {
     AnalyticsSummary s;
+    if (body.contains("ai")) s.ai = body["ai"];
+    if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
     s.totalPosts = models::jsonLong(body, "totalPosts");
     s.uniqueSources = models::jsonLong(body, "uniqueSources");
     s.totalViews = models::jsonLong(body, "totalViews");
@@ -472,15 +476,25 @@ void renderAllPostsTab(val container)
 
     val topicsRow = dom::createEl("div", "analytics-grid analytics-grid--3");
     val topicsCard = cardBegin("Топ тем");
-    // No backend concept of "topics" exists yet (see /api/keywords for the
-    // closest thing — manually curated keywords, not auto-detected themes) —
-    // an honest empty state beats inventing numbers.
-    dom::appendChild(topicsCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+    std::vector<components::ChartSlice> topicSlices;
+    for (const auto &t : g_allSummary.topics)
+        topicSlices.push_back({models::jsonStr(t, "label"), static_cast<double>(models::jsonLong(t, "count")), "#3B82F6"});
+    if (topicSlices.empty())
+        dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", "TypeSafe ще не оцінив дозволені матеріали або потрібна перевірка"));
+    else dom::appendChild(topicsCard, components::barList(topicSlices));
     dom::appendChild(topicsRow, topicsCard);
 
     val topicSentCard = cardBegin("Тональність за темами");
     dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-    dom::appendChild(topicSentCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+    if (g_allSummary.topics.empty())
+        dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", "Неоцінені матеріали не зараховуються до нейтральних"));
+    for (const auto &t : g_allSummary.topics)
+    {
+        val row = dom::createEl("div", "analytics-legend");
+        dom::setText(row, models::jsonStr(t, "label") + ": + " + std::to_string(models::jsonLong(t, "positive")) +
+            " / нейтральні " + std::to_string(models::jsonLong(t, "neutral")) + " / − " + std::to_string(models::jsonLong(t, "negative")));
+        dom::appendChild(topicSentCard, row);
+    }
     dom::appendChild(topicsRow, topicSentCard);
 
     val geoCard = cardBegin("Географія постів (топ)");
@@ -932,6 +946,22 @@ void render()
     dom::setStyle(body, "flex-direction", "column");
     dom::setStyle(body, "gap", "20px");
     dom::setStyle(body, "margin-top", "20px");
+    const auto &ai = (g_tab == "dsns" ? g_dsnsSummary : g_allSummary).ai;
+    if (!ai.empty())
+    {
+        val note = dom::createEl("div", "section-card");
+        dom::setStyle(note, "padding", "16px");
+        dom::setText(note, "TypeSafe AI · Оцінено: " + std::to_string(models::jsonLong(ai, "assessed")) +
+            "; без оцінки: " + std::to_string(models::jsonLong(ai, "unassessed")) +
+            "; неоднозначні: " + std::to_string(models::jsonLong(ai, "needsReview")) +
+            "; релевантні ДСНС: " + std::to_string(models::jsonLong(ai, "relevant")) +
+            "; критичні: " + std::to_string(models::jsonLong(ai, "critical")) +
+            "; скарги: " + std::to_string(models::jsonLong(ai, "complaints")) +
+            "; сигнали резонансу: " + std::to_string(models::jsonLong(ai, "resonance")) +
+            "; високий інформаційний ризик: " + std::to_string(models::jsonLong(ai, "highRisk")) +
+            ". Це оцінки матеріалів, а не підтверджені факти чи кількість подій.");
+        dom::appendChild(body, note);
+    }
     if (g_tab == "dsns")
         renderDsnsTab(body);
     else

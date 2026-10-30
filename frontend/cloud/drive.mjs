@@ -1,4 +1,5 @@
 import {fileId,validateCatalog,validateSnapshot} from './catalog.mjs';
+import {validateAnalysis} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const api='https://www.googleapis.com/drive/v3/';
@@ -103,6 +104,20 @@ export async function readMonitor() {
   const report=await json('files/'+file.id+'?alt=media');
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return report;
+}
+export async function readAnalysis() {
+  const pointerFile = await named('typesafe-catalog.json');
+  if (!pointerFile) return null;
+  const pointer = await json('files/'+pointerFile.id+'?alt=media');
+  if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
+    throw new Error('Пошкоджений індекс аналітики.');
+  // Never attach stale assessments to a newly collected/edited publication.
+  if (!cached || pointer.snapshot_sha256 !== cached.sha) return null;
+  const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+  if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
+  const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  if (result.snapshot_sha256 !== cached.sha) return null;
+  return result;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
