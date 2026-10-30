@@ -161,6 +161,11 @@ async def process(command, root, output, timeout=50):
            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
     env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                APIFY_LOCAL_STORAGE_DIR=str(root / 'apify'), CRAWLEE_STORAGE_DIR=str(root / 'crawlee'))
+    if command[0]=='node':
+        # Playwright's default installation path uses XDG_CACHE_HOME. Keep the
+        # installed browser location when isolating the worker's other caches.
+        cache=Path(os.environ.get('XDG_CACHE_HOME',str(Path.home()/'.cache')))
+        env['PLAYWRIGHT_BROWSERS_PATH']=os.environ.get('PLAYWRIGHT_BROWSERS_PATH',str(cache/'ms-playwright'))
     stdout_path, stderr_path = root / 'stdout', root / 'stderr'
     status = None
     started = time.monotonic()

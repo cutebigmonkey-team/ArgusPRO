@@ -128,3 +128,14 @@ class SocialTests(unittest.TestCase):
             self.assertNotEqual(code,0)
             code,status,_=asyncio.run(social.process([sys.executable,'-c','print("x"*(9*1024**2))'],root,root/'result',5))
             self.assertEqual(status,'output_limit')
+
+    @unittest.skipUnless(os.name=='posix','Linux browser worker runs in cloud CI')
+    def test_browser_launches_inside_sanitized_worker_environment(self):
+        script=social.tool_root()/'threads-crawler/argus-smoke.mjs'
+        if not script.exists():self.skipTest('Browser toolchain installed in cloud CI')
+        with tempfile.TemporaryDirectory() as temp,patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}):
+            root=Path(temp)
+            code,status,stdout=asyncio.run(social.process(['node',str(script)],root,root/'result',25))
+            self.assertIsNone(status)
+            self.assertEqual(code,0,(root/'stderr').read_text())
+            self.assertIn('Ukrainian fixture passed',stdout.read_text())
