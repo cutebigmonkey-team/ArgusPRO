@@ -1,0 +1,64 @@
+name: TypeSafe analysis of private ARGUS archive
+on:
+  push:
+    branches: [codex/typesafe-backend]
+    paths: ['ops/ai/**', '.github/workflows/typesafe-analysis.yml']
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+    inputs:
+      check_models:
+        description: Only verify the existing API key and list available models
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: argus-drive-writer
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m unittest discover -s ops/ai -p 'test_*.py' -v
+      - name: Verify existing key using GET models only
+        if: github.ref_name == 'codex/typesafe-backend' || inputs.check_models
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: python ops/ai/worker.py --check-models
+  analyze:
+    if: vars.ARGUS_TYPESAFE_ENABLED == 'true' && github.event_name != 'push' && !inputs.check_models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name == 'main' && 'backend_argusPRO' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt
+      - name: Verify analysis, privacy and report contracts
+        run: python -m unittest discover -s ops/ai -p 'test_*.py' -v
+      - name: Check account model availability
+        if: inputs.check_models
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: python ops/ai/worker.py --check-models
+      - name: Analyze approved publications and publish private derived data
+        if: ${{ !inputs.check_models }}
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG || '{}' }}
+        run: python ops/ai/worker.py

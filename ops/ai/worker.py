@@ -1,0 +1,188 @@
+"""Scheduled, single-writer async enrichment of the existing private Drive archive.
+
+Every outbound attempt is durably reserved BEFORE sending. An interrupted or
+ambiguous attempt requires explicit operator review, never automatic replay.
+Run only under the repository-wide argus-drive-writer concurrency group.
+"""
+import argparse
+import asyncio
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'drive'))
+from drive_store import from_environment, encoded
+from publish import load_snapshot
+from typesafe import ApiError, Client, MODEL, VERSION, request_body, validate
+from reporting import build_reports
+
+LEDGER = 'typesafe-ledger-v1.json'
+POINTER = 'typesafe-catalog.json'
+
+
+def sha(value): return hashlib.sha256(encoded(value)).hexdigest()
+
+
+def content_hash(item):
+    # An edit to any publication field invalidates its egress approval.
+    return sha(item)
+
+
+def approved_text(item, policy, now):
+    approval = policy.get('publications', {}).get(item['id'], {})
+    if item.get('sample') or item.get('capture_mode') == 'search_preview' or item.get('text_may_be_truncated'):
+        return None
+    if approval.get('content_sha256') != content_hash(item): return None
+    if approval.get('classification') != 'public_nonpersonal' or approval.get('approved') is not True:
+        return None
+    if not approval.get('reviewer') or not approval.get('reviewed_at'): return None
+    try:
+        expires = dt.datetime.fromisoformat(approval['expires_at'].replace('Z', '+00:00')).timestamp()
+        if expires <= now: return None
+    except (KeyError, ValueError, TypeError): return None
+    text = approval.get('text')
+    if not isinstance(text, str) or not text.strip(): return None
+    # Secondary guard only; human review of names/locations/sensitive details
+    # is still required. Never pretend regex is a complete PII detector.
+    if re.search(r'https?://|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?:\+?\d[\s().-]*){9,}|(?:api[_ -]?key|bearer|password)\s*[:=]', text, re.I):
+        return None
+    return text
+
+
+class Worker:
+    def __init__(self, store, client, config=None, clock=time.time):
+        self.store, self.client, self.clock = store, client, clock
+        self.config = config or {}
+        self.model = self.config.get('model', MODEL)
+        if self.model not in ('jev-1.14.0', 'jev-1.13.0'): raise ValueError('Pin a documented versioned model')
+        self.batch_size = min(4, max(1, int(self.config.get('concurrency', 2))))
+        self.max_posts = min(500, max(1, int(self.config.get('max_posts', 50))))
+        self.rps = float(self.config.get('requests_per_second', 1))
+        self.tps = float(self.config.get('tokens_per_second', 1000))
+        self.daily_tokens = int(self.config.get('daily_input_tokens', 100000))
+        self.daily_requests = int(self.config.get('daily_requests', 100))
+        if not 0 < self.rps <= 100 or not 0 < self.tps <= 1000000 or not 0 < self.daily_tokens <= 100000000 or not 0 < self.daily_requests <= 100000:
+            raise ValueError('Invalid budget or rate limit')
+        self.gate = asyncio.Lock()
+        self.next_start = 0
+
+    def save(self): self.store.json(LEDGER, self.ledger, mutable=True)
+
+    async def request(self, key, body):
+        async with self.gate:
+            await asyncio.sleep(max(0, self.next_start - time.monotonic()))
+            self.next_start = time.monotonic() + max(1 / self.rps, len(body) / self.tps)
+        try:
+            raw = await asyncio.to_thread(self.client.call, body)
+            result = validate(raw)
+            return key, {'status': 'completed', 'result': result}
+        except ApiError as exc:
+            if exc.code in (429, 529):
+                n = self.ledger['jobs'][key]['attempts']
+                delay = max(exc.retry_after, min(3600, 30 * 2 ** n) + random.uniform(0, 10))
+                return key, {'status': 'retry' if n < 4 else 'failed', 'error': str(exc.code), 'retry_at': self.clock() + delay}
+            return key, {'status': 'failed' if exc.code in (400, 401, 403, 413, 415, 422) else 'uncertain', 'error': str(exc.code)}
+        except (ValueError, TypeError, KeyError):
+            return key, {'status': 'uncertain', 'error': 'invalid_response'}
+
+    async def run(self, snapshot, policy):
+        self.store.assert_private()
+        self.ledger = self.store.read_json(LEDGER) or {'format': 'argus-typesafe-ledger-v1', 'jobs': {}, 'days': {}}
+        if self.ledger.get('format') != 'argus-typesafe-ledger-v1': raise ValueError('Invalid ledger')
+        now = self.clock()
+        day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
+        budget = self.ledger['days'].setdefault(day, {'reserved_tokens': 0, 'requests': 0, 'input_tokens': 0, 'output_tokens': 0})
+        bindings, statuses, pending = {}, {}, {}
+        for item in snapshot['items']:
+            text = approved_text(item, policy, now)
+            if text is None:
+                statuses[item['id']] = 'blocked_privacy'
+                continue
+            try: body = request_body(text, self.model)
+            except ValueError:
+                statuses[item['id']] = 'payload_limit'
+                continue
+            key = hashlib.sha256(body + VERSION.encode()).hexdigest()
+            bindings[item['id']] = key
+            job = self.ledger['jobs'].get(key, {})
+            if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now): pending[key] = body
+        keys = list(pending)[:self.max_posts]
+        stop = False
+        for offset in range(0, len(keys), self.batch_size):
+            wave = []
+            for key in keys[offset:offset + self.batch_size]:
+                body = pending[key]
+                if budget['requests'] >= self.daily_requests or budget['reserved_tokens'] + len(body) > self.daily_tokens:
+                    stop = True
+                    break
+                old = self.ledger['jobs'].get(key, {})
+                budget['requests'] += 1
+                budget['reserved_tokens'] += len(body)
+                self.ledger['jobs'][key] = {'status': 'inflight', 'attempts': old.get('attempts', 0) + 1,
+                    'reserved_tokens': len(body), 'updated_at': now}
+                wave.append((key, body))
+            # Checkpoint failure aborts before ANY request in this wave.
+            self.save()
+            results = await asyncio.gather(*(self.request(k, b) for k, b in wave))
+            for key, result in results:
+                self.ledger['jobs'][key].update(result, updated_at=self.clock())
+                if result['status'] == 'completed':
+                    usage = result['result']['usage']
+                    budget['input_tokens'] += usage['input_tokens']
+                    budget['output_tokens'] += usage['output_tokens']
+                    # Keep conservative reservations, including failed calls.
+                    if usage['input_tokens'] > self.ledger['jobs'][key]['reserved_tokens']:
+                        budget['reserved_tokens'] += usage['input_tokens'] - self.ledger['jobs'][key]['reserved_tokens']
+                        stop = True
+                if result.get('error') in ('401', '403', '429', '529'): stop = True
+            self.save()
+            if stop: break
+        assessments = {}
+        for item in snapshot['items']:
+            key = bindings.get(item['id'])
+            job = self.ledger['jobs'].get(key, {})
+            status = statuses.get(item['id'], job.get('status', 'pending_budget'))
+            record = {'content_sha256': content_hash(item), 'status': 'uncertain' if status == 'inflight' else status}
+            if status == 'completed': record.update(job['result'])
+            assessments[item['id']] = record
+        updated = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
+        product = {'format': 'argus-typesafe-v1', 'snapshot_sha256': sha(snapshot), 'updated_at': updated,
+            'assessments': assessments, 'budget': budget,
+            'estimated_reserved_usd': round(budget['reserved_tokens'] * .042 / 1000000, 8),
+            'reports': build_reports(snapshot, assessments, updated, policy.get('report_requests', []))}
+        # Separate immutable derived snapshot: never rewrite the collector index.
+        digest = sha(product)
+        name = 'typesafe-' + digest + '.json'
+        file_id = self.store.json(name, product)
+        self.store.json(POINTER, {'format': 'argus-typesafe-catalog-v1', 'id': file_id, 'sha256': digest,
+            'snapshot_sha256': sha(snapshot), 'updated_at': updated}, mutable=True)
+        return {'posts': len(assessments), 'completed': sum(r['status'] == 'completed' for r in assessments.values()),
+                'requests_today': budget['requests'], 'reserved_tokens': budget['reserved_tokens']}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-models', action='store_true')
+    args = parser.parse_args()
+    client = Client()
+    if args.check_models:
+        data = client.call()
+        print(json.dumps({'models': data.get('models', [])}, ensure_ascii=False))
+        return
+    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+        raise ValueError('Use the serialized cloud workflow')
+    store = from_environment()
+    store.assert_private()
+    policy = store.read_json('typesafe-policy.json') or {}
+    config = json.loads(os.environ.get('ARGUS_TYPESAFE_CONFIG', '{}'))
+    result = asyncio.run(Worker(store, client, config).run(load_snapshot(store), policy))
+    print(json.dumps(result))
+
+
+if __name__ == '__main__': main()
