@@ -186,7 +186,7 @@ class UpstreamTests(unittest.TestCase):
         except ImportError:
             self.skipTest('Pinned granary installed in isolated cloud environment')
         body = '''<article id="u_0_1"><header><strong><a href="/example">Example</a></strong></header>
-        <p>Український допис</p><a href="/photo.php?fbid=8"><img src="https://cdn.example/photo.jpg"></a>
+        <div><div><p>Український допис</p></div></div><a href="/photo.php?fbid=8"><img src="https://cdn.example/photo.jpg"></a>
         <footer><a href="/story.php?story_fbid=42&amp;id=7">Post</a>Public</footer></article>'''
         http = type('OfflineHTTP', (), {'request':lambda *args, **kwargs:body})()
         rows = granary(source('facebook'), http)

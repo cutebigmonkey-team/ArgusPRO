@@ -61,10 +61,13 @@ the private platform registry, and probes up to three valid enabled catalog
 sources per platform (only two OK sources exist). Its private artifact contains
 the bounded source report, accepted posts and an archive package. Empty,
 unverified and blocked responses are distinct from successful post extraction.
+The `platforms` input restricts a manual probe to a subset; branch push checks
+probe only VK/OK to avoid repeating Meta requests after an access restriction.
+Facebook samples include the central and Lviv DSNS pages from the existing catalog.
 
 On `backend_argusPRO`, dispatching this workflow with `publish=true` imports only
 accepted records through the existing serialized Drive writer and checks replay
-idempotence. The targeted probe does not replace full platform reports with a
+idempotence. Publication is skipped when the probe contains no posts. The targeted probe does not replace full platform reports with a
 partial sample. The regular `platform-collect.yml` workflow installs the same
 adapters in all shards; its parent forwards the optional VK token secret.
 

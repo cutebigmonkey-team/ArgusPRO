@@ -200,13 +200,20 @@ def granary_rows(source, activities):
 
 
 def granary(source, http):
-    body = document(source, http)
     if source['platform'] == 'instagram':
+        body = document(source, http)
         from granary.instagram import Instagram
         activities, _ = Instagram().scraped_json_to_as1(json.loads(body), count=5, fetch_extras=False)
     else:
         from granary.facebook import Facebook
-        activities, _ = Facebook().scraped_to_as1_activities(body)
+        from run import IDENTITIES
+        u = urlsplit(source['url'])
+        body = http.request('https://mbasic.facebook.com' + u.path + ('?' + u.query if u.query else ''))
+        if re.search(IDENTITIES['facebook'], source['url']):
+            activity = Facebook().scraped_to_as1_activity(body)
+            activities = [activity] if activity else []
+        else:
+            activities, _ = Facebook().scraped_to_as1_activities(body)
     return granary_rows(source, activities[:5])
 
 

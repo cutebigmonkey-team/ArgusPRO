@@ -23,7 +23,13 @@ async def main():
     for platform in dict.fromkeys(platforms):
         if platform in disabled:
             continue
-        selected = [s for s in catalog['sources'] if s['platform']==platform and s.get('enabled',True) and source_valid(s)][:3]
+        candidates = [s for s in catalog['sources'] if s['platform']==platform and s.get('enabled',True) and source_valid(s)]
+        # Include central/regional DSNS pages, rather than judging Facebook
+        # coverage solely by the first alphabetically sorted local stations.
+        if platform == 'facebook':
+            preferred = ('https://www.facebook.com/dsns.gov.ua','https://www.facebook.com/lvivdsns')
+            candidates.sort(key=lambda s: (0 if s['url'] in preferred else 1, s['url']))
+        selected = candidates[:3]
         for source in selected:
             start = time.monotonic()
             items, attempts = await collect(source, 5)
