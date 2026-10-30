@@ -18,7 +18,7 @@ from run import error_code
 class WebsiteRepairTests(unittest.TestCase):
     def test_www_canonical_keeps_catalog_identity(self):
         url='https://gtrkpskov.ru/television/example.html'
-        html=ARTICLE+'<link rel="canonical" href="https://www.gtrkpskov.ru/television/example.html">'
+        html=ARTICLE.replace('</head>','<link rel="canonical" href="https://www.gtrkpskov.ru/television/example.html"></head>')
         rows=article_rows(html,url)
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]['url'],url)

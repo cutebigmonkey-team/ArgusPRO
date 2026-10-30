@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import time
 from enhanced import collect,config
-from run import error_code
+from run import error_code,fetch,feed_posts
 
 
 async def main():
@@ -30,6 +30,19 @@ async def main():
             for item in items:posts[item['canonical_key']]=item
             print(json.dumps(results[-1]),flush=True)
     await asyncio.gather(*(one(s) for s in selected))
+    # Historically published RSS URL; one direct cloud request, no guessed API
+    # paths or challenge-solving. Its result is separate from website success.
+    dsns_source=next((s for s in selected if s['url'].rstrip('/')=='https://dsns.gov.ua'),None)
+    official_feed={'url':'https://dsns.gov.ua/ua/rss.xml','status':'source_not_in_catalog'}
+    if dsns_source:
+        official_feed['source_id']=dsns_source['id']
+        try:
+            body,final=await asyncio.wait_for(asyncio.to_thread(fetch,official_feed['url'],12),timeout=15)
+            from browser_public import page_error
+            failure=page_error(final,body.decode('utf-8','replace'))
+            feed_items=[] if failure else feed_posts(dsns_source,body,5)
+            official_feed.update(status=failure or ('ok' if feed_items else 'no_public_posts'),posts=len(feed_items))
+        except Exception as error:official_feed.update(status=error_code(error),posts=0)
     from rsshub_adapter import channel,collect as rsshub_collect
     gateway_source=next((s for s in sources if s.get('enabled',True) and channel(s)),None)
     gateway={'status':'no_supported_catalog_channel'}
@@ -41,6 +54,7 @@ async def main():
         gateway['source_id']=gateway_source['id']
     report={'schema':'argus-enhanced-probe-v1','sources':results,'unique_posts':len(posts),
         'rsshub_probe':gateway,
+        'dsns_official_feed_probe':official_feed,
         'seconds':round(time.monotonic()-started,2),'statuses':dict(collections.Counter(r['status'] for r in results)),
         'versions':{p:importlib.metadata.version(p) for p in ('trafilatura','crawlee','crawl4ai','Scrapy')}}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
