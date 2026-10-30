@@ -50,6 +50,6 @@ def row_post(source,row):
                 item['publication_timezone_unknown']=True
         except ValueError:pass
     item['text_may_be_truncated']=row['capture_mode']=='public_article_excerpt'
-    for key in ('markdown','extraction_tools','extraction_warning','markdown_warning'):
+    for key in ('markdown','extraction_tools','extraction_warning','markdown_warning','outbound_social_links'):
         if key in row:item[key]=row[key]
     return item

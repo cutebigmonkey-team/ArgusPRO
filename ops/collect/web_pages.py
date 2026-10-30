@@ -93,4 +93,8 @@ def article_rows(body,url):
     if len(rows)==1 and len(docs)<=1 and urlsplit(url).path not in ('','/'):
         rows=enrich(body,url,rows)
     if dom_candidate and (not rows or rows[0]['capture_mode']!='trafilatura_article'):return []
+    if len(rows)==1:
+        from social_links import extract
+        scope=soup.find('article') or soup.select_one('[itemprop="articleBody"],.article-body,.news-content') or soup.find('main')
+        rows[0]['outbound_social_links']=extract(str(scope),url) if scope else extract(rows[0]['text'],url)
     return rows

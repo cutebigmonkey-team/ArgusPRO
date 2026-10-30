@@ -15,9 +15,10 @@ from storage import pack, timestamp
 def changes(posts, snapshot):
     archived = unique_items(snapshot['items']); changed = []; new = 0
     fields = (('platform','platform'), ('post_url','url'), ('text','text'), ('published_at','published_at'),
-              ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'))
+              ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'),
+              ('outbound_social_links','outbound_social_links'))
     def value(row, field):
-        result = row.get(field, [] if field=='media_urls' else False if field=='text_may_be_truncated' else None)
+        result = row.get(field, [] if field in ('media_urls','outbound_social_links') else False if field=='text_may_be_truncated' else None)
         return timestamp(result) if field=='published_at' and result else result
     for post in posts:
         old = archived.get(post['canonical_key'])

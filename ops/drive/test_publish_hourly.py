@@ -26,5 +26,12 @@ class HourlyPublicationTests(unittest.TestCase):
         self.assertEqual(result['new_posts'], 0); self.assertEqual(result['updated_posts'], 1)
         self.assertEqual(len(snapshot['items']), 2)
 
+    def test_new_anchor_metadata_is_saved_even_when_body_is_unchanged(self):
+        store=MemoryStore(); publish_delta(store,[self.post()])
+        updated=self.post(observed_at='2026-10-30T11:00:00Z',outbound_social_links=['https://www.instagram.com/p/ABCDE/'])
+        snapshot,result,_=publish_delta(store,[updated])
+        self.assertEqual(result['updated_posts'],1)
+        self.assertEqual(snapshot['items'][0]['outbound_social_links'],updated['outbound_social_links'])
+
 
 if __name__ == '__main__': unittest.main()

@@ -1,0 +1,191 @@
+"""Bounded hosted search, public-HTML monitoring and archive cross-link discovery."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+import types
+from urllib.parse import urlsplit
+import requests
+from bs4 import BeautifulSoup
+from cloud_social import require_cloud
+from run import now, plain, source_valid, error_code
+from social_links import identity, extract, from_posts, merge_records
+
+TOOLS=Path('.discovery-tools').resolve()
+MANIFEST=json.loads(Path(__file__).with_name('discovery-upstreams.json').read_text())
+
+
+def change_modules():
+    # Load only the reviewed, unmodified parsing/diff package. Do not initialize
+    # the application's Flask server, notifications, browser or credential store.
+    root=TOOLS/'changedetection/changedetectionio'
+    if not root.is_dir(): raise RuntimeError('changedetection_not_installed')
+    if 'changedetectionio' not in sys.modules:
+        package=types.ModuleType('changedetectionio'); package.__path__=[str(root)]
+        sys.modules['changedetectionio']=package
+    from changedetectionio.html_tools import html_to_text
+    from changedetectionio.diff import render_diff
+    return html_to_text,render_diff
+
+
+def snapshot(source,body,previous=None):
+    from browser_public import page_error
+    problem=page_error(source['url'],body)
+    if problem: return None,{'status':problem}
+    soup=BeautifulSoup(body,'html.parser')
+    for element in soup.select('script,style,template,noscript,nav,footer,header,[hidden],[aria-hidden="true"]'):
+        element.decompose()
+    for element in list(soup.select('[style]')):
+        if element.attrs and re.search(r'display\s*:\s*none|visibility\s*:\s*hidden',element.get('style',''),re.I): element.decompose()
+    scope=soup.find('main') or soup.find('article') or soup.body or soup
+    links=extract(str(scope),source['url'])
+    if source['platform'] in ('facebook','instagram') and not links:
+        return None,{'status':'no_visible_posts'}
+    html_to_text,render_diff=change_modules()
+    text='\n'.join(' '.join(line.split()) for line in html_to_text(str(scope),render_anchor_tag_content=True).splitlines() if line.strip())[:30000]
+    if len(text)<40: return None,{'status':'no_visible_content'}
+    digest=hashlib.sha256(text.encode()).hexdigest()
+    state={'url':source['url'],'sha256':digest,'text':text,'observed_at':now(),'tool':'changedetection.io',
+           'upstream_commit':MANIFEST['changedetection']['commit']}
+    if previous and previous.get('upstream_commit')!=state['upstream_commit']:
+        return state,{'status':'baseline_reset','reason':'parser_revision_changed','links':links}
+    status='baseline_created' if not previous else 'unchanged' if previous['sha256']==digest else 'changed'
+    result={'status':status,'links':links}
+    if status=='changed': result['diff']=render_diff(previous['text'],text,patch_format=True)[:10000]
+    return state,result
+
+
+def search_rows(query,payload,limit,stamp):
+    records=[]
+    for row in payload.get('results',[])[:100]:
+        item=identity(row.get('url'))
+        if not item or item['platform']!=query['platform']: continue
+        snippet=plain(row.get('content',''))[:2000]
+        records.append({**item,'status':'search_snippet' if snippet else 'link_only','content_status':'not_fetched',
+            'text':'','published_at':None,'observed_at':stamp,'title':plain(row.get('title',''))[:500],
+            'snippet':snippet,'evidence':[{'method':'searxng','query':query['q'],
+                'engines':[str(e)[:60] for e in row.get('engines',[])[:5]],
+                'upstream_commit':MANIFEST['searxng']['commit']}]})
+        if len(records)>=limit: break
+    return records
+
+
+def start_search(root):
+    settings={'use_default_settings':{'engines':{'keep_only':['google','bing','duckduckgo']}},
+        'general':{'debug':False,'enable_metrics':False},
+        'server':{'secret_key':secrets.token_hex(32),'limiter':False,'public_instance':False},
+        'search':{'formats':['json'],'autocomplete':'','default_lang':'uk-UA'},
+        'outgoing':{'request_timeout':8.0,'max_request_timeout':10.0},
+        'engines':[{'name':n,'disabled':False,'timeout':8.0} for n in ('google','bing','duckduckgo')]}
+    config=root/'settings.yml'; config.write_text(json.dumps(settings),encoding='utf-8')
+    home=root/'home'; home.mkdir(exist_ok=True)
+    env={k:os.environ[k] for k in ('PATH','LANG','LD_LIBRARY_PATH') if k in os.environ}
+    env.update(HOME=str(home),SEARXNG_SETTINGS_PATH=str(config),SEARXNG_DEBUG='false')
+    logfile=(root/'searxng.log').open('wb')
+    process=subprocess.Popen([sys.executable,'-m','gunicorn','--bind','127.0.0.1:8888','--workers','1','--threads','2',
+        '--timeout','35','searx.webapp:app'],cwd=TOOLS/'searxng',env=env,stdout=logfile,stderr=logfile,start_new_session=True)
+    logfile.close()
+    return process
+
+
+def searches(config,disabled,root):
+    rows=[]; reports=[]; process=start_search(root)
+    try:
+        ready=False
+        with requests.Session() as session:
+            session.trust_env=False
+            for _ in range(40):
+                if process.poll() is not None: break
+                try:
+                    ready=session.get('http://127.0.0.1:8888/healthz',timeout=1).status_code==200
+                except requests.RequestException: pass
+                if ready: break
+                time.sleep(1)
+            if not ready: raise RuntimeError('searxng_start_failed')
+            for query in config['queries'][:8]:
+                if query['platform'] in disabled: continue
+                try:
+                    with session.get('http://127.0.0.1:8888/search',params={'q':query['q'],'format':'json',
+                        'pageno':1,'language':'uk-UA','safesearch':0},timeout=20,allow_redirects=False,stream=True) as response:
+                        response.raise_for_status(); raw=b''
+                        for chunk in response.iter_content(65536):
+                            raw+=chunk
+                            if len(raw)>2*1024**2: raise ValueError('search_response_too_large')
+                    payload=json.loads(raw); accepted=search_rows(query,payload,min(10,config['max_results_per_query']),now())
+                    rows+=accepted
+                    failed=payload.get('unresponsive_engines',[])
+                    reports.append({**query,'status':'partial' if failed and accepted else 'search_unavailable' if failed and not payload.get('results') else 'ok' if accepted else 'no_matching_posts',
+                        'results':len(payload.get('results',[])),'accepted':len(accepted),'unresponsive_engines':failed})
+                except Exception as error:
+                    reports.append({**query,'status':'search_failed','error_type':type(error).__name__})
+                time.sleep(2)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid,signal.SIGTERM)
+            try: process.wait(timeout=5)
+            except subprocess.TimeoutExpired: os.killpg(process.pid,signal.SIGKILL); process.wait()
+    return rows,reports
+
+
+def main():
+    require_cloud()
+    from registry import validate
+    from remaining_http import PublicHTTP,StopCollection
+    from run import fetch
+    root=Path('collection/discovery').resolve(); root.mkdir(parents=True,exist_ok=True)
+    config=json.loads(Path(__file__).with_name('discovery-config.json').read_text(encoding='utf-8'))
+    input_data=json.loads((root/'input.json').read_text(encoding='utf-8'))
+    registry=validate(json.loads(Path('registry/collectors.json').read_text()))
+    disabled={r['platform'] for r in registry['collectors'] if not r['enabled']}
+    incoming=from_posts(input_data['posts'],disabled)
+    reports={'archive_posts_scanned':len(input_data['posts']),'cross_links':len(incoming)}
+    try:
+        indexed,report=searches(config,disabled,root); incoming+=indexed; reports['searches']=report
+    except Exception as error:
+        reports['searches']=[{'status':'service_failed','error_type':type(error).__name__}]
+    catalog=json.loads(Path(__file__).with_name('sources.json').read_text(encoding='utf-8'))['sources']
+    by_url={s['url'].rstrip('/'):s for s in catalog if s.get('enabled',True) and source_valid(s)}
+    monitors=[]; baselines={}; paused=set()
+    for url in config['watch_urls'][:8]:
+        source=by_url.get(url.rstrip('/'))
+        if not source:
+            monitors.append({'url':url,'status':'not_in_enabled_catalog'}); continue
+        if source['platform'] in disabled or source['platform'] in paused:
+            monitors.append({'url':url,'status':'disabled_or_rate_limited'}); continue
+        try:
+            if source['platform'] in ('facebook','instagram'):
+                body=PublicHTTP(source['platform'],budget=4).request(url)
+            else:
+                raw,final=fetch(url,timeout=10)
+                if urlsplit(final).hostname!=urlsplit(url).hostname: raise ValueError('unexpected_redirect')
+                body=raw.decode('utf-8',errors='replace')
+            baseline,result=snapshot(source,body,input_data['baselines'].get(url))
+            monitors.append({'url':url,**result})
+            if baseline:
+                baselines[url]=baseline
+                for target in result['links']:
+                    found=identity(target)
+                    if found and found['platform'] not in disabled:
+                        incoming.append({**found,'status':'link_only','content_status':'not_fetched','text':'',
+                            'published_at':None,'observed_at':now(),'evidence':[{'method':'public_html','source_url':url}]})
+        except StopCollection as error:
+            monitors.append({'url':url,'status':error.status})
+            if error.status=='http_429': paused.add(source['platform'])
+        except Exception as error: monitors.append({'url':url,'status':error_code(error),'error_type':type(error).__name__})
+        time.sleep(1)
+    records=merge_records([],incoming)
+    reports.update(format='argus-social-discovery-report-v1',run_id=os.environ['GITHUB_RUN_ID'],updated_at=now(),
+                   discovered_links=len(records),monitors=monitors,upstreams=MANIFEST)
+    output={'records':records,'baselines':baselines,'report':reports}
+    (root/'result.json').write_text(json.dumps(output,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps({'links':len(records),'cross_links':reports['cross_links'],'searches':reports['searches'],
+                      'monitors':[{k:r[k] for k in ('url','status')} for r in monitors]},ensure_ascii=True))
+
+
+if __name__=='__main__': main()

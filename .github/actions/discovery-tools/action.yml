@@ -1,0 +1,12 @@
+name: Cloud search and HTML monitoring tools
+description: Install pinned SearXNG and changedetection.io parsing modules
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        python ops/collect/setup_discovery.py
+        python -m venv .discovery-tools/python
+        .discovery-tools/python/bin/python -m pip install -r .discovery-tools/searxng/requirements.txt
+        .discovery-tools/python/bin/python -m pip install gunicorn==23.0.0 requests==2.34.2 beautifulsoup4==4.14.3 feedparser==6.0.12 inscriptis==2.7.6 loguru==0.7.3 diff-match-patch==20241021
+        .discovery-tools/python/bin/python -m pip check

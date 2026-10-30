@@ -73,6 +73,8 @@ def telegram_enrich(source, items, data, limit):
         if len(text)>len(item['text']):
             item['text']=text[:100000]
         item['media_urls']=list(dict.fromkeys(item['media_urls']+[m for m in media if url_ok(m)]))[:12]
+        from social_links import extract,validated_urls
+        item['outbound_social_links']=validated_urls(item.get('outbound_social_links',[])+extract(str(soup),url))
         item['extraction_tools']=['tg-radar','TelegramChannels','argus-media']
         item['telegramchannels_commit']=MANIFEST['telegramchannels']['commit']
         indexed[key]=item

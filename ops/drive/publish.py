@@ -10,6 +10,8 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package, timestamp
 from drive_store import from_environment, encoded, MAX_JSON
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'collect'))
+from social_links import validated_urls
 
 FORMAT = 'argus-drive-catalog-v1'
 
@@ -51,6 +53,7 @@ def publish(store, archive, allow_sample=False):
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
                     'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files,
                     'source_name':str(post.get('source_name',''))[:1000],
+                    'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),

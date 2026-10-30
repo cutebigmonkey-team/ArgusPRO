@@ -119,8 +119,11 @@ def telegram_html(source,limit,body):
             media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
         media += [element.get('src') for element in node.select('video[src],video source[src]')]
         if text is None and not media: continue
-        items.append(post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
-                          text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media))
+        item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
+                  text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media)
+        from social_links import extract
+        item['outbound_social_links']=extract(str(text)) if text else []
+        items.append(item)
     return items[-limit:]
 
 def feed_posts(source, body, limit):
@@ -136,7 +139,10 @@ def feed_posts(source, body, limit):
         content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
         text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
         media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
-        items.append(post(source,key,url,text,published,media))
+        item=post(source,key,url,text,published,media)
+        from social_links import extract
+        item['outbound_social_links']=extract(content,url)
+        items.append(item)
     return items
 
 def feeds(source, limit):
