@@ -1,0 +1,18 @@
+{
+  "schema": "argus-enhanced-collection-v1",
+  "default_engine": "crawlee",
+  "source_engines": {
+    "sheet-0d5b6650998a82a9b7b8a6c8": "scrapy",
+    "sheet-97339e81647ee7f33999f2ed": "scrapy",
+    "sheet-82867f2e40be0f3f67037d83": "scrapy",
+    "sheet-f84ebcc8a97ec3a51ad02d7b": "scrapy",
+    "sheet-5f3acfde0071d14a78d92eda": "scrapy",
+    "sheet-fffcfa4510252638a3105b2c": "scrapy",
+    "sheet-de00a4df43baf6b90e446445": "scrapy",
+    "sheet-78c3c9ffef12d7d0676c5afe": "scrapy",
+    "sheet-a2636664461fafd91143da7e": "scrapy",
+    "sheet-9daeefbc4d1d2b884acb2b2e": "scrapy"
+  },
+  "max_pages": 4,
+  "rsshub_base": "https://rsshub.app"
+}

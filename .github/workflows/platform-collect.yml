@@ -52,7 +52,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install -r ops/collect/requirements.txt
+          cache: pip
+          cache-dependency-path: ops/collect/requirements*.txt
+      - run: python -m pip install -r ops/collect/requirements-enhanced.txt
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
       - uses: actions/download-artifact@v4
@@ -60,6 +62,10 @@ jobs:
           name: argus-collector-registry
           path: registry
       - name: Collect real public posts without archive credentials
+        env:
+          ARGUS_ENHANCED_COLLECTION: '1'
+          LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+          CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai
         run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json
       - uses: actions/upload-artifact@v4
         with:

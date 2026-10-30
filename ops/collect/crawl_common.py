@@ -1,0 +1,121 @@
+"""Shared origin, robots, request budget and record rules for both crawler engines."""
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit,urljoin
+from urllib.robotparser import RobotFileParser
+from bs4 import BeautifulSoup
+
+USER_AGENT='ArgusPRO/1.0 public-feed-reader'
+STOP={'http_401','http_403','http_429','challenge_required','login_required','robots_denied'}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args):return None
+
+
+class CrawlState:
+    def __init__(self,source,limit,max_pages):
+        from run import source_valid
+        if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
+        if not 1<=limit<=5 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
+        self.source=source;self.limit=limit;self.max_pages=max_pages
+        self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[]
+        self.scheduled={source['url']};self.stopped=False;self.robots={};self.last_request=0.0
+
+    def allowed(self,url):
+        from run import url_ok
+        return url_ok(url) and urlsplit(url).hostname==self.origin.hostname
+
+    def raw(self,url):
+        from run import safe_url
+        if not self.allowed(url):raise ValueError('cross_origin_redirect')
+        safe_url(url)
+        time.sleep(max(0,1-(time.monotonic()-self.last_request)))
+        self.last_request=time.monotonic()
+        request=urllib.request.Request(url,headers={'User-Agent':USER_AGENT,'Accept':'text/html,application/rss+xml,application/atom+xml'})
+        with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:
+            body=response.read(8*1024**2+1)
+            if len(body)>8*1024**2:raise ValueError('response_too_large')
+            return body,response.url
+
+    def robots_allowed(self,url):
+        parts=urlsplit(url);base=parts.scheme+'://'+parts.netloc
+        if base not in self.robots:
+            parser=RobotFileParser()
+            try:
+                target=base+'/robots.txt'
+                for _ in range(4):
+                    try:
+                        body,_=self.raw(target);break
+                    except urllib.error.HTTPError as error:
+                        if error.code not in (301,302,303,307,308):raise
+                        target=urljoin(target,error.headers.get('Location',''))
+                        if not self.allowed(target):raise ValueError('robots_cross_origin')
+                else:raise ValueError('robots_redirect_limit')
+                parser.parse(body.decode('utf-8','replace').splitlines())
+            except urllib.error.HTTPError as error:
+                if error.code==404:parser.parse([])
+                else:raise ValueError('robots_unavailable') from None
+            self.robots[base]=parser
+        if not self.robots[base].can_fetch(USER_AGENT,url):raise ValueError('robots_denied')
+        delay=self.robots[base].crawl_delay(USER_AGENT)
+        if delay and delay>30:raise ValueError('robots_delay_exceeds_budget')
+        if delay:time.sleep(max(0,delay-(time.monotonic()-self.last_request)))
+
+    def read(self,url):
+        from run import error_code
+        from browser_public import page_error
+        if self.stopped or self.pages>=self.max_pages:raise ValueError('crawl_budget_reached')
+        self.pages+=1;current=url
+        try:
+            for redirect in range(4):
+                self.robots_allowed(current)
+                for attempt in range(2):
+                    try:
+                        body,final=self.raw(current)
+                        failure=page_error(final,BeautifulSoup(body,'html.parser').get_text(' ',strip=True)[:10000])
+                        if failure:raise ValueError(failure)
+                        return body,final
+                    except urllib.error.HTTPError as error:
+                        if error.code in (301,302,303,307,308):
+                            current=urljoin(current,error.headers.get('Location',''))
+                            if not self.allowed(current):raise ValueError('cross_origin_redirect')
+                            break
+                        if error.code not in (502,503,504) or attempt:raise
+                    except (urllib.error.URLError,TimeoutError):
+                        if attempt:raise
+                else:continue
+            raise ValueError('redirect_limit')
+        except Exception as error:
+            code=error_code(error);self.errors.append(code)
+            if code in STOP or code.startswith('robots_'):self.stopped=True
+            raise
+
+    def consume(self,body,url):
+        from run import feed_posts
+        from web_pages import article_rows,article_links
+        from article_enrichment import row_post
+        posts=feed_posts(self.source,body,self.limit)
+        if not posts:posts=[row_post(self.source,r) for r in article_rows(body,url)]
+        for item in posts:
+            if self.allowed(item['post_url']) and len(self.items)<self.limit:self.items[item['canonical_key']]=item
+        if self.items or self.stopped:return []
+        soup=BeautifulSoup(body,'html.parser')
+        urls=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')
+              if n.get('type') in ('application/rss+xml','application/atom+xml')]
+        urls+=article_links(body,url,self.max_pages)
+        # Semantic article cards also cover sites whose paths do not contain /news/.
+        urls += [urljoin(url,n['href']) for n in soup.select('article a[href]')
+                 if len(n.get_text(' ',strip=True))>=12]
+        chosen=[]
+        for candidate in urls:
+            candidate=candidate.split('#')[0]
+            if (self.allowed(candidate) and candidate not in self.scheduled
+                    and urlsplit(candidate).path not in ('','/') and len(self.scheduled)<self.max_pages):
+                self.scheduled.add(candidate);chosen.append(candidate)
+        return chosen
+
+    def result(self):
+        return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,
+                'status':'ok' if self.items else (self.errors[-1] if self.errors else 'no_public_posts')}

@@ -169,8 +169,8 @@ def feeds(source, limit):
                         article_body,article_url=fetch(link);records+=article_rows(article_body,article_url)
                     except (ValueError,urllib.error.URLError,TimeoutError):continue
             for row in records[:limit]:
-                item=post(source,platform+':'+hashlib.sha256(row['url'].encode()).hexdigest(),row['url'],plain(row['text']),row['published_at'],row['media'])
-                item['text_may_be_truncated']=row['capture_mode']=='public_article_excerpt';items.append(item)
+                from article_enrichment import row_post
+                items.append(row_post(source,row))
     return items
 
 def rutube(source,limit):
@@ -224,16 +224,32 @@ async def collect_source(browser,source,limit,media_fallback=False):
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
         if items or status=='http_429':return items,status,attempts
     direct=source.get('platform') in ('telegram','rss','youtube','reddit','mailru','rutube')
+    enhanced_web=os.environ.get('ARGUS_ENHANCED_COLLECTION')=='1' and platform in ('rss','mailru')
     try:
         if not source_valid(source):raise ValueError('invalid_source')
-        if direct:
+        if enhanced_web:
+            from enhanced import collect as enhanced_collect,config
+            items,diagnostic=await enhanced_collect(source,limit,config())
+            attempts.append(diagnostic);status=diagnostic['status']
+        elif direct:
             fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
             items=await asyncio.wait_for(asyncio.to_thread(fn,source,limit),timeout=50)
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
-        status='ok' if items else 'no_public_posts'
+        if not enhanced_web:status='ok' if items else 'no_public_posts'
     except Exception as error:status=error_code(error)
-    attempts.append({'tool':'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)})
-    if browser and not items and platform in ('rss','mailru') and status not in ('invalid_source','http_429','challenge_required'):
+    if not enhanced_web or not attempts:
+        attempts.append({'tool':'enhanced_web' if enhanced_web else 'public_feed_or_page' if direct else 'playwright','status':status,'posts':len(items)})
+    if os.environ.get('ARGUS_ENHANCED_COLLECTION')=='1' and platform=='youtube' and not items and status=='no_public_posts':
+        from rsshub_adapter import channel,collect as rsshub_collect
+        from enhanced import config
+        if channel(source):
+            try:
+                items=await asyncio.wait_for(asyncio.to_thread(rsshub_collect,source,limit,config()['rsshub_base']),timeout=20)
+                status='ok' if items else 'no_public_posts'
+            except Exception as error:status=error_code(error)
+            attempts.append({'tool':'rsshub','status':status,'posts':len(items)})
+    from enhanced import STOP
+    if browser and not items and platform in ('rss','mailru') and status not in STOP|{'invalid_source'} and not status.startswith('robots_'):
         from browser_public import website
         try:
             recovered=await asyncio.wait_for(website(browser,source,limit),timeout=50)

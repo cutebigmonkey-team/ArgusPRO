@@ -20,7 +20,7 @@ def documents(body):
         except (ValueError,TypeError):pass
     return soup,output
 
-def article_rows(body,url):
+def structured_rows(body,url):
     soup,docs=documents(body);rows=[]
     for doc in docs:
         identity=doc.get('url') or doc.get('mainEntityOfPage') or url
@@ -68,3 +68,24 @@ def article_links(body,url,limit):
         links.append(target)
         if len(links)>=limit:break
     return links
+
+
+def article_rows(body,url):
+    """Use extraction libraries only after identifying an actual article."""
+    from article_enrichment import enrich
+    rows=structured_rows(body,url);dom_candidate=False
+    soup,docs=documents(body)
+    if not rows and not docs and len(soup.find_all('article'))==1:
+        article=soup.find('article');title=article.find('h1');stamp=article.find('time',datetime=True)
+        canonical=soup.find('link',rel='canonical')
+        identity=urljoin(url,canonical.get('href') or url) if canonical else url
+        if (title and stamp and urlsplit(identity).hostname==urlsplit(url).hostname
+                and urlsplit(identity).path not in ('','/')):
+            rows=[{'url':identity.split('#')[0],'text':title.get_text(' ',strip=True),
+                   'published_at':stamp['datetime'],'media':[],'capture_mode':'public_article_excerpt'}]
+            dom_candidate=True
+    # Never apply the full page's text to several separate JSON-LD articles.
+    if len(rows)==1 and len(docs)<=1 and urlsplit(url).path not in ('','/'):
+        rows=enrich(body,url,rows)
+    if dom_candidate and (not rows or rows[0]['capture_mode']!='trafilatura_article'):return []
+    return rows
