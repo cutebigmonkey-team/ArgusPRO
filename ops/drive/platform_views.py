@@ -18,6 +18,7 @@ def render_posts(items):
 def write_views(stores, items, report):
     output={}
     for platform, store in stores.items():
+        if report.get('platform_scope') and platform not in report['platform_scope']:continue
         store.assert_private()
         posts=sorted((p for p in items if p['platform']==platform and not p.get('sample')),
                      key=lambda p:(p.get('published_at') or p['observed_at'],p['id']),reverse=True)
@@ -35,27 +36,46 @@ def write_views(stores, items, report):
         output[platform]=len(posts)
     return output
 
+def merge_catalog(previous,current):
+    scope=current.get('platform_scope')
+    if not scope:return current
+    # A focused collection updates its own source list, never removes platforms
+    # whose collectors did not participate in this run.
+    merged={**(previous or current)}
+    merged['sources']=[s for s in (previous or {}).get('sources',[]) if s['platform'] not in scope]+current['sources']
+    merged.pop('platform_scope',None)
+    merged['collection_scope']='all supplied platform sources'
+    return merged
+
+def monitor_stages(previous,report):
+    stages=[{'tool':p['platform'],'status':p['status'],'observed_at':report['updated_at'],
+             'posts':p['posts'],'results':p['results'],'metrics':[]} for p in report['platforms']]
+    if report.get('platform_scope'):
+        stages=[s for s in (previous or {}).get('stages',[]) if s['tool'] not in report['platform_scope']]+stages
+    return stages
+
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Publication requires GitHub-hosted Actions')
     parser=argparse.ArgumentParser();parser.add_argument('--input',required=True);args=parser.parse_args()
     root=from_environment();root.assert_private()
+    directory=Path(args.input);report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
     mapping=json.loads(Path('ops/collect/platform-folders.json').read_text(encoding='utf-8'))
     if mapping['root']!=root.root: raise ValueError('Root mismatch')
     stores={}
     for key,folder in mapping['platforms'].items():
+        if report.get('platform_scope') and key not in report['platform_scope']:continue
         info=root.service.files().get(fileId=folder['folder_id'],fields='parents,name').execute(num_retries=3)
         if root.root not in info.get('parents',[]) or info.get('name')!=folder['name']: raise ValueError('Unexpected platform folder')
         stores[key]=DriveStore(root.service,folder['folder_id'])
-    directory=Path(args.input);report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
     items=load_snapshot(root)['items']
     counts=write_views(stores,items,report)
-    root.json('sources.json',json.loads((directory/'sources.json').read_text(encoding='utf-8')),mutable=True)
+    catalog=json.loads((directory/'sources.json').read_text(encoding='utf-8'))
+    root.json('sources.json',merge_catalog(root.read_json('sources.json'),catalog),mutable=True)
     root.json('collection-report-'+report['run_id']+'.json',report,mutable=True)
     root.json('monitor.json',{'format':'argus-monitor-v1','updated_at':now(),'run_id':report['run_id'],
         'repository':'cutebigmonkey-team/ArgusPRO','state':'partial' if any(p['status']!='collected' or p.get('deferred') or any(k!='ok' for k in p.get('results',{})) for p in report['platforms']) else 'passed',
-        'stages':[{'tool':p['platform'],'status':p['status'],'observed_at':report['updated_at'],
-                   'posts':p['posts'],'results':p['results'],'metrics':[]} for p in report['platforms']]},mutable=True)
+        'stages':monitor_stages(root.read_json('monitor.json'),report)},mutable=True)
     print(json.dumps({'private_platform_post_counts':counts}))
 
 if __name__=='__main__':

@@ -3,7 +3,8 @@
 These adapters run on disposable GitHub-hosted Ubuntu runners. Installation,
 live requests and private archive publication require no running desktop process.
 The source list and platform switches remain the existing Argus catalog and
-private registry. The integration creates no new recurring schedule.
+private registry. The [full-source rollout](all-platform-posts.md) adds a daily
+schedule covering every supplied source on the requested platforms.
 
 ## Routing
 
@@ -21,7 +22,8 @@ are recorded separately; the existing Instagram RSS gateway still runs first.
 A successful adapter ends the chain. HTTP 401/403/429, login walls and challenges
 stop further attempts on that source. HTTP 429 pauses the platform in that shard.
 The additional chain has a 75-second source budget, each subprocess a 55-second
-deadline, five accepted posts maximum, and bounded response/output sizes. There
+deadline and bounded response/output sizes. Snapshot mode accepts five posts;
+full-source public-page mode permits 100 from the available response. There
 are no credential-minting tools, proxies, user sessions or challenge solvers.
 
 ## Actual integration boundaries
@@ -33,7 +35,7 @@ are no credential-minting tools, proxies, user sessions or challenge solvers.
   and author in that response. In particular, an OK feed ID is not a topic ID.
   The pinned VK parser's hard-coded Windows-1251 decoding is patched to UTF-8
   because the guarded HTTP layer has already decoded the original charset.
-- **fbgql:** anonymous session, first feed page only, at most five posts, zero
+- **fbgql:** anonymous session, first feed page only, zero
   comments/replies and no account credentials. The upstream discovery/parser
   runs through a bounded no-retry transport. Numeric Facebook permalinks are
   expanded only when matching post and page IDs are present in parsed data.

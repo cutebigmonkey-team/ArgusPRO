@@ -1,9 +1,24 @@
 import copy
 import unittest
 from test_publish import MemoryStore
-from platform_views import write_views
+from platform_views import write_views,merge_catalog,monitor_stages
 
 class ViewTests(unittest.TestCase):
+    def test_focused_run_preserves_other_catalog_views_and_monitor_stages(self):
+        previous={'sources':[{'id':'tg-old','platform':'telegram'},{'id':'rss-keep','platform':'rss'}]}
+        current={'platform_scope':['telegram','max'],'sources':[{'id':'tg-new','platform':'telegram'}]}
+        self.assertEqual([s['id'] for s in merge_catalog(previous,current)['sources']],['rss-keep','tg-new'])
+        report={'platform_scope':['telegram','max'],'platforms':[{'platform':'telegram','status':'collected','posts':2,'results':{'ok':1}}],
+                'sources':[],'updated_at':'2026-10-30T00:00:00Z','run_id':'456'}
+        stores={p:MemoryStore() for p in ('telegram','rss')}
+        stores['rss'].put('status.txt',b'Existing RSS result',mutable=True)
+        write_views(stores,[],report)
+        self.assertEqual(stores['rss'].files,{'status.txt':b'Existing RSS result'})
+        old={'stages':[{'tool':'rss','status':'collected','observed_at':'previous'},{'tool':'telegram','status':'old'}]}
+        stages=monitor_stages(old,report)
+        self.assertEqual(stages[0],old['stages'][0])
+        self.assertEqual(stages[1]['status'],'collected')
+
     def test_replay_reuses_views_and_keeps_platforms_separate(self):
         stores={p:MemoryStore() for p in ('telegram','vk')}
         posts=[{'id':'telegram:a/1','platform':'telegram','url':'https://t.me/a/1','text':'Real post',

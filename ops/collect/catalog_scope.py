@@ -10,6 +10,8 @@ REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max'}
 def select(catalog,requested_only=False):
     selected={**catalog,'sources':[s for s in catalog['sources'] if not requested_only or s['platform'] in REQUESTED]}
     selected['collection_scope']='all supplied sources for seven requested platforms' if requested_only else 'all supplied platform sources'
+    if requested_only: selected['platform_scope']=sorted(REQUESTED)
+    else: selected.pop('platform_scope',None)
     return selected
 
 

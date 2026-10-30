@@ -26,8 +26,10 @@ HTML-only login wall is classified. HTTP 429 pauses further sources of that
 platform in the current shard.
 
 Each worker has a 45-second deadline, a four-request budget for PHP parsers or
-eight-request budget for gallery-dl, a 4 MiB response bound and a five-post
-limit. Media URLs are retained without downloading attachments. InstagramProfiles
+eight-request budget for gallery-dl and a 4 MiB response bound. The five-post
+snapshot limit becomes 100 in [full-source public-page mode](all-platform-posts.md),
+subject to the records actually exposed by each parser. Media URLs are retained
+without downloading attachments. InstagramProfiles
 media are explicitly marked `media_are_previews`; video covers are not video files.
 Canonical post IDs feed the existing deduplication and replay verification.
 

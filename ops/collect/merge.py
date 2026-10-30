@@ -40,6 +40,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
     if seen!=expected:raise ValueError('Missing enabled sources')
     summaries=[]
     for platform in PLATFORMS:
+        if catalog.get('platform_scope') and platform not in catalog['platform_scope']:continue
         configured=[s for s in catalog['sources'] if s['platform']==platform]
         entries=[r for r in results if r['platform']==platform]
         count=sum(p['platform']==platform for p in posts.values())
@@ -52,6 +53,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
             'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest,
             'state_updates':state_updates,'full_history_verified':False}
+    if catalog.get('platform_scope'): report['platform_scope']=catalog['platform_scope']
     from dsns_coverage import coverage
     report['dsns_coverage']=coverage(results,list(posts.values()),report['updated_at'])
     out=Path(output);out.mkdir(parents=True,exist_ok=True)

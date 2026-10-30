@@ -1,5 +1,9 @@
 # Platform collection into private Drive
 
+The current [full-source rollout](all-platform-posts.md) covers all supplied
+social sources, raises public-page capture to 100 records and persists Telegram
+history cursors. The registry's 1–5 limit below describes snapshot mode.
+
 Anonymous collection improvements and current limitations are documented in
 [anonymous-collection.md](anonymous-collection.md). The live `public-probe`
 workflow tests a small subset without writing to Drive.

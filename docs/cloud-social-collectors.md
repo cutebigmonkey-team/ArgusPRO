@@ -3,14 +3,14 @@
 All live collection and publication runs on `ubuntu-24.04` GitHub-hosted runners.
 The existing private Drive archive remains the durable store. No desktop process,
 local Docker server, Telegram account, Meta session, Apify subscription or paid
-LLM is needed by these adapters. This integration does not create a new schedule;
-it is enabled in the existing `platform-collect.yml` cloud collection workflow.
+LLM is needed by these adapters. The [full-source rollout](all-platform-posts.md)
+adds daily collection through the existing `platform-collect.yml` workflow.
 
 ## Integrated components
 
 | Upstream | Role in Argus | Limits |
 | --- | --- | --- |
-| [tg-radar](https://github.com/bigidulka/tg-radar) | Public Telegram parser, dates, views, mentions and forward metadata | One public preview per channel; does not deploy its separate PostgreSQL/Vespa/API/agent stack |
+| [tg-radar](https://github.com/bigidulka/tg-radar) | Public Telegram parser, dates, views, mentions and forward metadata | Resumable public pages in full-source mode; does not deploy its separate PostgreSQL/Vespa/API/agent stack |
 | [TelegramChannels](https://github.com/shcheglovnd/FreshRSS-xExtension-TelegramChannels) | Standalone PHP parser adds album images, attachment captions and polls from the same downloaded page | No FreshRSS server; no extra Telegram request |
 | [threads-content-research-agent](https://github.com/Egor01KKK/threads-content-research-agent) | Compiled Go `th feed` / `th post`, structured JSONL | Anonymous public profile/post URLs; no research/LLM/session mode |
 | [threads-crawler](https://github.com/zrkluke/threads-crawler) | Upstream parser with a bounded Crawlee/Playwright entry point | Chromium; all languages; only genuine post permalinks; no Camoufox, personalized feed, cookies, notifications, or synthetic profile-as-post fallback |
@@ -42,7 +42,9 @@ unknown; browser-relative dates are marked as estimates. Extra metadata remains
 in the package's original JSONL; the archive's compact index keeps its existing
 fields.
 
-Each source returns at most five posts. Go/browser workers have a 50-second
+Snapshot mode returns at most five posts; full-source public-page mode permits
+100 accepted records per page and resumes Telegram history across batches.
+This does not establish complete platform history. Go/browser workers have a 50-second
 deadline, Python library workers 35 seconds, and an 8 MiB output bound. Workers
 and descendants are killed on timeout or cancellation. Account/provider/Drive
 secrets are not passed to collection subprocesses. HTTP 401/403/429, login walls
