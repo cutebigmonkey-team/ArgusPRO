@@ -46,6 +46,11 @@ async def adapter(source,limit,tool):
         if tool=='instagramprofiles':
             for item in items: item['media_are_previews'] = True
         attempt = diagnostic(tool,status,items)
+        details = data.get('parser_diagnostics',{})
+        if isinstance(details,dict):
+            allowed = ('response_bytes','context_marker','context_null','profile_parsed','profile_matches','parsed_posts')
+            safe = {key:value for key,value in details.items() if key in allowed and type(value) in (bool,int)}
+            if safe: attempt['parser_diagnostics'] = safe
         for field in ('error_type','stop_reason'):
             if re.fullmatch(r'[A-Za-z0-9_]{1,80}',str(data.get(field,''))):
                 attempt[field] = data[field]

@@ -43,6 +43,16 @@ def instagram_rows(source, data):
     return rows
 
 
+def embed_diagnostics(source, data, body):
+    profile = data.get('profile')
+    return {'response_bytes':len(body.encode('utf-8')),
+            'context_marker':'"contextJSON"' in body,
+            'context_null':bool(re.search(r'"contextJSON"\s*:\s*null',body)),
+            'profile_parsed':isinstance(profile,dict),
+            'profile_matches':isinstance(profile,dict) and str(profile.get('user','')).lower()==owner(source['url']),
+            'parsed_posts':len((profile or {}).get('posts',[]))}
+
+
 def facebook_rows(source, data):
     from run import HOSTS, IDENTITIES
     expected = owner(source['url'])
@@ -194,6 +204,7 @@ def main():
     http = PublicHTTP(source['platform'],budget=8 if tool=='gallery-dl' else 4,check_html_login=tool=='gallery-dl')
     try:
         reason = None
+        diagnostics = None
         if tool == 'gallery-dl':
             rows, reason = gallery(source,tools,http,request.parent)
         else:
@@ -204,10 +215,17 @@ def main():
             body = http.request(url,headers={'User-Agent':UA,'Accept-Language':'en-US,en;q=0.9'})
             data = php_parse(tool,tools,body,request.parent)
             rows = instagram_rows(source,data) if tool=='instagramprofiles' else facebook_rows(source,data)
+            if tool=='instagramprofiles':
+                diagnostics = embed_diagnostics(source,data,body)
+                if not diagnostics['profile_parsed']:
+                    reason = 'embed_data_unavailable' if diagnostics['context_null'] else 'unrecognized_embed' if diagnostics['context_marker'] else 'no_embed_data'
+                elif not diagnostics['profile_matches']:
+                    reason = 'profile_mismatch'
             if not rows and any(x in body.lower() for x in ('name="login"','id="login_form"')):
                 reason = 'login_required'
         status = reason if reason in STOP else 'ok' if rows else reason or 'no_public_posts'
         result = {'rows':rows,'status':status}
+        if diagnostics is not None: result['parser_diagnostics'] = diagnostics
         if reason: result['stop_reason'] = reason
     except StopCollection as error:
         result = {'rows':[],'status':error.status}

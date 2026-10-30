@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import embed_social as social
-from embed_worker import instagram_rows, facebook_rows, gallery_row, php_parse, gallery
+from embed_worker import instagram_rows, facebook_rows, gallery_row, php_parse, gallery, embed_diagnostics
 
 
 def source(platform='instagram'):
@@ -24,6 +24,14 @@ def instagram_fixture():
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_embed_diagnostics_distinguish_missing_payload_and_foreign_profile(self):
+        details = embed_diagnostics(source(),{'profile':None},'<script>{"contextJSON":null}</script>')
+        self.assertTrue(details['context_null'])
+        self.assertFalse(details['profile_parsed'])
+        details = embed_diagnostics(source(),{'profile':{'user':'foreign','posts':[]}},instagram_fixture())
+        self.assertTrue(details['profile_parsed'])
+        self.assertFalse(details['profile_matches'])
+
     def test_foreign_embed_and_post_owner_are_rejected(self):
         post = {'code':'ABCDE','caption':'post','owner':'foreign'}
         self.assertEqual(instagram_rows(source(),{'profile':{'user':'foreign','posts':[post]}}),[])
