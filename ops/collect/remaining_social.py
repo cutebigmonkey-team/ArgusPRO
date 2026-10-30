@@ -83,7 +83,7 @@ async def adapter(source, limit, tool):
     from run import source_valid
     if not source_valid(source) or tool not in CHAINS.get(source['platform'], ()):
         return [], diagnostic(tool, 'invalid_source', [])
-    if not 1 <= limit <= 5:
+    if not 1 <= limit <= 100:
         raise ValueError('invalid_limit')
     if tool == 'vkrss' and not os.environ.get('ARGUS_VK_TOKEN'):
         return [], diagnostic(tool, 'requires_vk_token', [])

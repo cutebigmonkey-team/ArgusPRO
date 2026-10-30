@@ -2,6 +2,8 @@
 // No public endpoint, token-bearing URL, or upstream exception is emitted.
 if (getenv('GITHUB_ACTIONS') !== 'true' || getenv('RUNNER_ENVIRONMENT') !== 'github-hosted') exit(2);
 $output = $argv[3];
+$limit = isset($argv[4]) ? (int)$argv[4] : 5;
+if ($limit < 1 || $limit > 100) exit(2);
 $token = getenv('ARGUS_VK_TOKEN');
 if (!$token) { file_put_contents($output, json_encode(['status'=>'requires_vk_token'])); exit(0); }
 chdir($argv[1]);
@@ -12,7 +14,8 @@ class ArgusVkRss extends Vk2rss {
         if (++$this->requests > 3 || !in_array($api_method, ['wall.get', 'video.get'], true) || $donut) throw new Exception('request_budget');
         $params['access_token'] = $this->access_token;
         $params['v'] = '5.199';
-        $params['count'] = 5;
+        global $limit;
+        $params['count'] = $limit;
         if ($api_method === 'wall.get') {
             $params['filter'] = 'owner';
             if ($this->domain) $params['domain'] = $this->domain;
@@ -39,7 +42,7 @@ class ArgusVkRss extends Vk2rss {
 }
 ob_start();
 try {
-    $feed = new ArgusVkRss(['id'=>$argv[2], 'access_token'=>$token, 'count'=>5, 'owner_only'=>true,
+    $feed = new ArgusVkRss(['id'=>$argv[2], 'access_token'=>$token, 'count'=>$limit, 'owner_only'=>true,
                           'skip_ads'=>true, 'donut'=>false, 'allow_embedded_video'=>false]);
     $feed->generateRSS();
     $rss = ob_get_clean();

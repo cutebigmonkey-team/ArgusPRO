@@ -18,6 +18,14 @@ runs:
       working-directory: .social-tools/threads-agent
       run: go build -trimpath -o ../th ./cmd/th
     - shell: bash
+      run: |
+        mkdir -p .social-tools/max-sdk/cmd/argus-read
+        cp ops/collect/max_runner.go .social-tools/max-sdk/cmd/argus-read/main.go
+        cp ops/collect/max_runner_test.go .social-tools/max-sdk/cmd/argus-read/main_test.go
+        cd .social-tools/max-sdk
+        go test ./cmd/argus-read
+        go build -trimpath -o ../max-read ./cmd/argus-read
+    - shell: bash
       working-directory: .social-tools/threads-crawler
       env:
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'

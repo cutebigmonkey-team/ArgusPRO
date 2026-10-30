@@ -1,12 +1,21 @@
 name: Collect configured platform posts into private Drive
 on:
   workflow_call:
+    inputs:
+      requested_only:
+        type: boolean
+        default: false
+      public_page:
+        type: boolean
+        default: true
     secrets:
       ARGUS_DRIVE_OAUTH:
         required: true
       ARGUS_JSONBIN_KEY:
         required: true
       ARGUS_VK_TOKEN:
+        required: false
+      ARGUS_MAX_BOT_TOKEN:
         required: false
 permissions:
   contents: read
@@ -15,13 +24,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   registry:
-    if: github.ref == 'refs/heads/backend_argusPRO'
+    if: github.ref == 'refs/heads/backend_argusPRO' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ github.ref_name == 'main' && 'backend_argusPRO' || github.sha }}
           persist-credentials: false
+      - id: revision
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -31,15 +45,28 @@ jobs:
           ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
           ARGUS_JSONBIN_KEY_TYPE: access
         run: python ops/collect/registry.py --output registry/collectors.json
+      - run: python -m pip install -r ops/drive/requirements.txt
+      - name: Prepare full source scope and committed history cursors
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          REQUESTED_ONLY: ${{ inputs.requested_only }}
+        run: |
+          if [ "$REQUESTED_ONLY" = "true" ]; then
+            python ops/collect/catalog_scope.py --requested-only
+          else
+            python ops/collect/catalog_scope.py
+          fi
+          python ops/drive/collection_state.py prepare --path registry/cursors.json
       - uses: actions/upload-artifact@v4
         with:
           name: argus-collector-registry
-          path: registry/collectors.json
+          path: registry/
           retention-days: 2
           if-no-files-found: error
   collect:
     needs: registry
-    if: github.ref == 'refs/heads/backend_argusPRO'
+    if: github.ref == 'refs/heads/backend_argusPRO' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -50,6 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.registry.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -73,9 +101,14 @@ jobs:
           ARGUS_REMAINING_COLLECTION: '1'
           ARGUS_EMBED_COLLECTION: '1'
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
+          ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
+          PUBLIC_PAGE: ${{ inputs.public_page }}
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai
-        run: python ops/collect/run.py --sources ops/collect/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json
+        run: |
+          options=()
+          if [ "$PUBLIC_PAGE" = "true" ]; then options+=(--public-page --telegram-history --cursors registry/cursors.json); fi
+          python ops/collect/run.py --sources registry/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json "${options[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: argus-platform-part-${{ matrix.shard }}
@@ -86,12 +119,13 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   publish:
-    needs: collect
+    needs: [collect, registry]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.registry.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -106,14 +140,26 @@ jobs:
           name: argus-collector-registry
           path: registry
       - name: Reconcile all source results and deduplicate shard records
-        run: python ops/collect/merge.py --input cloud-parts --catalog ops/collect/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
+        run: python ops/collect/merge.py --input cloud-parts --catalog registry/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
       - name: Publish and verify idempotent import
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/publish.py --package cloud-input/package.zip --verify-replay
+      - name: Commit history cursors after archive readback
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/collection_state.py commit --path cloud-input/report.json
       - name: Update readable platform folders and collection reports
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/platform_views.py --input cloud-input
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: argus-all-platform-report
+          path: cloud-input/report.json
+          retention-days: 7
+          if-no-files-found: warn

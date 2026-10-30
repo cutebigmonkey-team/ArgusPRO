@@ -1,0 +1,29 @@
+name: Validate complete-source collection adapters
+on:
+  push:
+    branches: [codex/all-platform-posts]
+    paths: ['ops/collect/**', 'ops/drive/**', '.github/actions/social-tools/**', '.github/workflows/*platform*', '.github/workflows/all-social-posts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install requests==2.34.2 beautifulsoup4==4.14.3 feedparser==6.0.12 trafilatura==2.1.0
+      - uses: ./.github/actions/social-tools
+      - uses: ./.github/actions/remaining-tools
+      - uses: ./.github/actions/embed-tools
+      - name: Test scope, pagination, ownership and archive transactions
+        run: |
+          python -m unittest discover -s ops/collect -p 'test_*.py' -v
+          python -m unittest discover -s ops/drive -p 'test_*.py' -v
+          .social-tools/remaining-python/bin/python -m unittest discover -s ops/collect -p 'test_remaining.py' -v
+          .social-tools/embed-python/bin/python -m unittest discover -s ops/collect -p 'test_embed.py' -v

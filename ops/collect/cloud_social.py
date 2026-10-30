@@ -36,6 +36,12 @@ def telegram(source, limit):
     if not re.fullmatch(r'[A-Za-z0-9_]{3,64}', channel):
         raise ValueError('invalid_channel')
     body, _ = fetch('https://t.me/s/' + channel)
+    return telegram_page(source,body,limit)
+
+
+def telegram_page(source,body,limit=100):
+    from tg_radar.parser import parse_tme_page
+    channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     items = telegram_rows(source, 100, body, parse_tme_page)
     # FreshRSS's standalone parser adds polls, attachment captions and albums.
     # Both parsers consume one response; there is no second Telegram request.
@@ -162,7 +168,7 @@ async def process(command, root, output, timeout=50, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k in
            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
     if extra_env:
-        if set(extra_env) != {'ARGUS_VK_TOKEN'}:
+        if set(extra_env) not in ({'ARGUS_VK_TOKEN'},{'ARGUS_MAX_BOT_TOKEN'}):
             raise ValueError('invalid_worker_environment')
         env.update(extra_env)
     env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
@@ -200,7 +206,7 @@ async def process(command, root, output, timeout=50, extra_env=None):
 async def threads(source, limit, tool='threads-agent'):
     require_cloud()
     owner, shortcode = threads_target(source)
-    if not 1 <= limit <= 5:
+    if not 1 <= limit <= 100:
         raise ValueError('invalid_limit')
     root = tool_root()
     with tempfile.TemporaryDirectory(prefix='argus-social-') as temp:

@@ -14,7 +14,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
     root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
     expected={s['id'] for s in catalog['sources'] if s.get('enabled',True)}
     digest=hashlib.sha256(Path(catalog_path).read_bytes()).hexdigest()
-    seen=set();posts={};results=[];reports=[]
+    seen=set();posts={};results=[];reports=[];state_updates={}
     registry_digest=hashlib.sha256(Path(registry_path).read_bytes()).hexdigest() if registry_path else None
     for index in range(shards):
         directory=root/f'argus-platform-part-{index}'
@@ -34,6 +34,9 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
                     old=posts.get(item['canonical_key'])
                     if not old or item['observed_at']>old['observed_at']:posts[item['canonical_key']]=item
         reports.append(report)
+        for key,value in report.get('state_updates',{}).items():
+            if key in state_updates or key not in {s['source_id'] for s in report['sources']}:raise ValueError('Invalid cursor shard')
+            state_updates[key]=value
     if seen!=expected:raise ValueError('Missing enabled sources')
     summaries=[]
     for platform in PLATFORMS:
@@ -47,7 +50,8 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
     report={'format':'argus-collection-report-v1','run_id':reports[0]['run_id'],'updated_at':now(),
             'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
-            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest}
+            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest,
+            'state_updates':state_updates,'full_history_verified':False}
     from dsns_coverage import coverage
     report['dsns_coverage']=coverage(results,list(posts.values()),report['updated_at'])
     out=Path(output);out.mkdir(parents=True,exist_ok=True)

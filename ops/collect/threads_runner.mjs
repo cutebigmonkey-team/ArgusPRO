@@ -14,7 +14,7 @@ const url = new URL(target);
 const profile = /^\/@([A-Za-z0-9_.]+)\/?$/.exec(url.pathname);
 const single = /^\/@([A-Za-z0-9_.]+)\/post\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname);
 if (url.protocol !== 'https:' || !['www.threads.com', 'www.threads.net'].includes(url.hostname) ||
-    (!profile && !single) || !/^[1-5]$/.test(count)) throw new Error('Invalid source');
+    (!profile && !single) || !/^\d{1,3}$/.test(count) || Number(count)<1 || Number(count)>100) throw new Error('Invalid source');
 let result = {status: 'no_public_posts', rows: []};
 const config = new Configuration({persistStorage: false});
 const crawler = new PlaywrightCrawler({
@@ -43,7 +43,7 @@ const crawler = new PlaywrightCrawler({
     if (/captcha|verify you are human|just a moment/i.test(title)) { result.status = 'challenge_required'; return; }
     if (/\/(login|accounts|checkpoint)/.test(new URL(page.url()).pathname)) { result.status = 'login_required'; return; }
     const cards = await page.locator('div[data-pressable-container="true"], [role="article"]').evaluateAll(nodes =>
-      nodes.slice(0, 50).map(n => ({text: n.innerText || '', links: [...n.querySelectorAll('a[href]')].map(a => a.href)})));
+      nodes.slice(0, 200).map(n => ({text: n.innerText || '', links: [...n.querySelectorAll('a[href]')].map(a => a.href)})));
     const seen = new Set();
     for (const card of cards) {
       const link = card.links.find(value => {

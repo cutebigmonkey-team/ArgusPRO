@@ -24,7 +24,7 @@ async def adapter(source,limit,tool):
     from run import source_valid
     if not source_valid(source) or tool not in CHAINS.get(source['platform'],()):
         return [],diagnostic(tool,'invalid_source',[])
-    if not 1 <= limit <= 5:
+    if not 1 <= limit <= 100:
         raise ValueError('invalid_limit')
     if tool=='instagramprofiles' and not re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',urlsplit(source['url']).path):
         return [],diagnostic(tool,'unsupported_source_shape',[])
@@ -33,7 +33,7 @@ async def adapter(source,limit,tool):
     with tempfile.TemporaryDirectory(prefix='argus-embed-') as directory:
         work = Path(directory)
         request, output = work/'request.json', work/'result.json'
-        request.write_text(json.dumps({'source':source,'tool':tool,'tools':str(tool_root())}),encoding='utf-8')
+        request.write_text(json.dumps({'source':source,'tool':tool,'limit':limit,'tools':str(tool_root())}),encoding='utf-8')
         command = [str(tool_root()/'embed-python/bin/python'),str(Path(__file__).with_name('embed_worker.py')),str(request),str(output)]
         code,status,_ = await process(command,work,output,timeout=45)
         if code or status or not output.exists():

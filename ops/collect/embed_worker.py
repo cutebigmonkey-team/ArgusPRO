@@ -102,7 +102,7 @@ def gallery_row(source, metadata, media_url, resolved_ids):
             'published':stamp,'media':[media_url]}
 
 
-def gallery(source, tools, http, work):
+def gallery(source, tools, http, work, limit=5):
     # Reuse the actual web wrapper's anonymous configuration and empty-profile
     # handling, without its web server, cookie storage or downloading worker.
     sys.path.insert(0,str(tools/'gallery-dl-web/backend/src'))
@@ -116,7 +116,7 @@ def gallery(source, tools, http, work):
     config_builder.apply({'platform':source['platform'],'output_dir':str(work),'anonymous':True,
         'cookies':None,'options':{'include':'posts' if source['platform']=='instagram' else 'photos',
         'fallback-retries':0,'sleep-request':2.0,'sleep':0.0}},config)
-    for key,value in {'retries':0,'timeout':12,'max-posts':5,'netrc':False,'cookies':None,
+    for key,value in {'retries':0,'timeout':12,'max-posts':limit,'netrc':False,'cookies':None,
                       'cookies-from-browser':None,'username':None,'password':None}.items():
         config.set(('extractor',),key,value)
     upstream_patches.install()
@@ -162,7 +162,7 @@ def gallery(source, tools, http, work):
     rows, reason = {}, None
     try:
         for index,message in enumerate(parser):
-            if index >= 80:
+            if index >= 1000:
                 reason = 'item_budget'; break
             if message[0] != Message.Url:
                 continue # no avatar/info/queue conversion and no media downloads
@@ -174,7 +174,7 @@ def gallery(source, tools, http, work):
                 rows[key]['media'] = list(dict.fromkeys(rows[key]['media']+row['media']))[:12]
             else:
                 rows[key] = row
-            if len(rows) >= 5:
+            if len(rows) >= limit:
                 break
     except StopCollection as error:
         reason = error.status
@@ -206,7 +206,7 @@ def main():
         reason = None
         diagnostics = None
         if tool == 'gallery-dl':
-            rows, reason = gallery(source,tools,http,request.parent)
+            rows, reason = gallery(source,tools,http,request.parent,job.get('limit',5))
         else:
             url = source['url'].rstrip('/') + ('/embed/' if tool=='instagramprofiles' else '/')
             # Profiles only: do not append path components after query strings.

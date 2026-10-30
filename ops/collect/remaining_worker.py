@@ -110,13 +110,13 @@ def evidence_rows(source, rows, body):
     return result
 
 
-def skraper(source, tools, http, work, diagnostics=None):
+def skraper(source, tools, http, work, diagnostics=None, limit=5):
     body = document(source, http)
     raw, output = work/'page', work/'skraper.json'
     raw.write_text(body, encoding='utf-8')
     subprocess.run(['java', '-Xmx256m', '-cp', str(tools/'skraper/cli/target/cli.jar'),
                     'ru.sokomishalov.skraper.cli.ArgusOffline', source['platform'],
-                    urlsplit(source['url']).path, str(raw), str(output)],
+                    urlsplit(source['url']).path, str(raw), str(output), str(limit)],
                    timeout=18, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     parsed = json.loads(output.read_text())
     verified = evidence_rows(source, parsed, body)
@@ -130,7 +130,7 @@ def skraper(source, tools, http, work, diagnostics=None):
     return verified
 
 
-def fbgql(source, http):
+def fbgql(source, http, limit=5):
     from fbgql import runner, ScrapeJob, config
     from run import IDENTITIES
     # Upstream posts_only does not hydrate a single-post stub. Do not turn the
@@ -143,15 +143,15 @@ def fbgql(source, http):
         def post_form(self, headers, data, cookies=None, proxy=None):
             return http.request(config.GRAPHQL_URL, 'POST', headers, data)
     runner.SyncTransport = Transport
-    # One feed page is sufficient for the five-post Argus snapshot. Do not let
+    # Read the available feed page. Do not let
     # duplicate cursors discard a useful partial page by exhausting the budget.
     runner._under_post_cap = lambda posts, job: False
-    job = ScrapeJob(page=source['url'], max_posts=5, posts_only=True, anonymous=True,
+    job = ScrapeJob(page=source['url'], max_posts=limit, posts_only=True, anonymous=True,
                     workers=1, max_comments=0, reply_fb_cap=0, min_interval_sec=1)
     plan = runner.prepare(job)
     expected = owner(source['url'])
     rows = []
-    for post in plan.posts[:5]:
+    for post in plan.posts[:limit]:
         p = dataclasses.asdict(post)
         url = p.get('permalink') or ''
         url = facebook_permalink(url, p.get('post_id'), plan.resolved_page_id)
@@ -175,24 +175,24 @@ def facebook_permalink(url, post_id, owner_id):
     return url
 
 
-def socialfetch(source, tools, http):
+def socialfetch(source, tools, http, limit=5):
     loader = importlib.machinery.SourceFileLoader('argus_socialfetch', str(tools/'socialfetch/socialfetch'))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     module._request = lambda url, timeout=12, ua=None, extra_headers=None: (200, http.request(url, headers=extra_headers))
-    args = SimpleNamespace(timeout=12, limit=5, target=source['url'], ua=module.DEFAULT_UA)
+    args = SimpleNamespace(timeout=12, limit=limit, target=source['url'], ua=module.DEFAULT_UA)
     if source['platform'] == 'instagram':
         name = profile(source)
         raw = module._ig_feed(name, args)
         rows = []
-        for item in raw.get('items', [])[:12]:
+        for item in raw.get('items', [])[:limit]:
             if not same_owner(name, (item.get('user') or {}).get('username', '')):
                 continue
             parsed = module._ig_item(item)
             rows.append({'url':parsed['url'], 'source_owner':name, 'text':parsed['caption'],
                          'published':parsed['taken_at'], 'media':parsed['media']})
-        return rows[:5]
+        return rows[:limit]
     from run import IDENTITIES
     if not re.search(IDENTITIES['facebook'], source['url']):
         raise StopCollection('unsupported_source_shape')
@@ -229,11 +229,11 @@ def granary_rows(source, activities):
     return rows
 
 
-def granary(source, http):
+def granary(source, http, limit=5):
     if source['platform'] == 'instagram':
         body = document(source, http)
         from granary.instagram import Instagram
-        activities, _ = Instagram().scraped_json_to_as1(json.loads(body), count=5, fetch_extras=False)
+        activities, _ = Instagram().scraped_json_to_as1(json.loads(body), count=limit, fetch_extras=False)
     else:
         from granary.facebook import Facebook
         from run import IDENTITIES
@@ -244,10 +244,10 @@ def granary(source, http):
             activities = [activity] if activity else []
         else:
             activities, _ = Facebook().scraped_to_as1_activities(body)
-    return granary_rows(source, activities[:5])
+    return granary_rows(source, activities[:limit])
 
 
-def vkrss(source, tools, work):
+def vkrss(source, tools, work, limit=5):
     import datetime as dt
     import calendar
     import feedparser
@@ -257,7 +257,7 @@ def vkrss(source, tools, work):
         raise StopCollection('unsupported_source_shape')
     output = work/'vk.json'
     subprocess.run(['php', str(Path(__file__).with_name('vkrss_runner.php')), str(tools/'vkrss'),
-                    target, str(output)], timeout=35, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    target, str(output),str(limit)], timeout=35, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     data = json.loads(output.read_text())
     if data['status'] != 'ok':
         raise StopCollection(data['status'])
@@ -265,7 +265,7 @@ def vkrss(source, tools, work):
     return [{'url':e.get('link', ''), 'source_owner':target,
              'text':plain(e.get('summary', '')), 'media':[],
              'published':dt.datetime.fromtimestamp(calendar.timegm(e['published_parsed']),dt.timezone.utc).isoformat()
-             if e.get('published_parsed') else None} for e in feed.entries[:5]]
+             if e.get('published_parsed') else None} for e in feed.entries[:limit]]
 
 
 def main():
@@ -275,13 +275,15 @@ def main():
     job = json.loads(request.read_text())
     source, tool, tools = job['source'], job['tool'], Path(job['tools'])
     http = PublicHTTP(source['platform'])
+    limit=job.get('limit',5)
+    if type(limit) is not int or not 1<=limit<=100: raise ValueError('invalid_limit')
     diagnostics = {}
     try:
-        if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics)
-        elif tool == 'fbgql': rows = fbgql(source, http)
-        elif tool == 'socialfetch': rows = socialfetch(source, tools, http)
-        elif tool == 'granary': rows = granary(source, http)
-        elif tool == 'vkrss': rows = vkrss(source, tools, request.parent)
+        if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics,limit)
+        elif tool == 'fbgql': rows = fbgql(source, http,limit)
+        elif tool == 'socialfetch': rows = socialfetch(source, tools, http,limit)
+        elif tool == 'granary': rows = granary(source, http,limit)
+        elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit)
         else: raise StopCollection('unsupported_tool')
         result = {'rows':rows, 'status':'ok' if rows else 'no_public_posts'}
     except StopCollection as error:

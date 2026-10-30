@@ -222,9 +222,12 @@ async def collect_source(browser,source,limit,media_fallback=False):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if platform=='max':
+        from max_sdk import collect as max_collect
+        return await max_collect(source,limit)
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('telegram','threads'):
         from cloud_social import collect as cloud_collect
-        items,attempts=await cloud_collect(source,min(limit,5))
+        items,attempts=await cloud_collect(source,min(limit,100))
         return items,attempts[-1]['status'],attempts
     profile_path=urllib.parse.urlsplit(source['url']).path
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
@@ -237,18 +240,18 @@ async def collect_source(browser,source,limit,media_fallback=False):
         if items:return items,'ok',attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from embed_social import collect as embed_collect, STOP
-        items, extra_attempts = await embed_collect(source,min(limit,5))
+        items, extra_attempts = await embed_collect(source,min(limit,100))
         attempts.extend(extra_attempts)
         if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_REMAINING_COLLECTION')=='1' and platform in ('instagram','facebook','vk','ok'):
         from remaining_social import collect as remaining_collect, STOP
-        items, extra_attempts = await remaining_collect(source,min(limit,5))
+        items, extra_attempts = await remaining_collect(source,min(limit,100))
         attempts.extend(extra_attempts)
         if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from cloud_social import library, STOP
         try:
-            items,attempt=await library(source,min(limit,5))
+            items,attempt=await library(source,min(limit,100))
         except Exception as error:
             items=[];attempt={'tool':'instaloader' if platform=='instagram' else 'facebook-scraper','status':error_code(error),'posts':0}
         attempts.append(attempt)
@@ -319,9 +322,14 @@ async def run(args):
         from registry import validate
         registry_bytes=Path(args.registry).read_bytes();registry=validate(json.loads(registry_bytes))
         registry_hash=hashlib.sha256(registry_bytes).hexdigest()
-        args.posts=min(args.posts,registry['execution']['max_posts'])
+        args.posts=100 if getattr(args,'public_page',False) else min(args.posts,registry['execution']['max_posts'])
         args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
         disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
+    cursors={}; state_updates={}
+    if getattr(args,'cursors',None):
+        state=json.loads(Path(args.cursors).read_text())
+        if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
+        cursors=state['sources']
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
@@ -334,6 +342,13 @@ async def run(args):
                 begin=time.monotonic()
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
                 elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
+                elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
+                    from telegram_history import collect as collect_history
+                    try:
+                        if not source_valid(source): raise ValueError('invalid_source')
+                        items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursors.get(source['id']))
+                        if update: state_updates[source['id']]=update
+                    except Exception as error: items,status,attempts=[],error_code(error),[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
                 if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
                     paused_platforms.add(source['platform'])
@@ -341,6 +356,9 @@ async def run(args):
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                         'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
                 record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
+                record['canonical_keys']=sorted({p['canonical_key'] for p in items})
+                record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
+                record['full_history_verified']=False
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):
@@ -369,7 +387,8 @@ async def run(args):
     report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
-            'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash}
+            'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
+            'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
@@ -385,6 +404,9 @@ if __name__=='__main__':
     parser.add_argument('--shard-index',type=int,default=0);parser.add_argument('--shard-count',type=int,default=1)
     parser.add_argument('--media-fallback',action='store_true')
     parser.add_argument('--registry')
+    parser.add_argument('--public-page',action='store_true')
+    parser.add_argument('--telegram-history',action='store_true')
+    parser.add_argument('--cursors')
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))

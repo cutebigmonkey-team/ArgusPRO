@@ -69,7 +69,7 @@ def main():
         raise RuntimeError('GitHub-hosted runner required')
     tool,url,count,output=sys.argv[1:]
     limit=int(count)
-    if not 1<=limit<=5:raise ValueError('invalid_limit')
+    if not 1<=limit<=100:raise ValueError('invalid_limit')
     host=urlsplit(url).hostname
     if tool=='instaloader' and host not in ('instagram.com','www.instagram.com'):raise ValueError('invalid_source')
     if tool=='facebook-scraper' and host not in ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'):raise ValueError('invalid_source')

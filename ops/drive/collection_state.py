@@ -1,0 +1,42 @@
+"""Publish collection cursors after durable post import, under the writer lock."""
+import argparse
+import json
+from pathlib import Path
+import sys
+from drive_store import from_environment
+from publish import load_snapshot
+sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
+from cloud_social import require_cloud
+
+
+def commit(store,report):
+    state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+    archived={p['id'] for p in load_snapshot(store)['items']}
+    for source in report['sources']:
+        for key in source.get('canonical_keys',[]):
+            if key not in archived: raise ValueError('cursor_before_archive')
+    valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram'}
+    for key,value in report.get('state_updates',{}).items():
+        if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
+        before=value.get('before')
+        if before is not None and (type(before) is not int or before<1): raise ValueError('invalid_cursor')
+        old=state['sources'].get(key)
+        if old and old['updated_at']>value['updated_at']: continue
+        state['sources'][key]=value
+    state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
+    if store.read_json('collection-cursors.json')!=state: raise ValueError('cursor_readback_mismatch')
+    return {'telegram_sources_with_cursor':len(state['sources']),
+            'public_history_exhausted':sum(bool(s.get('exhausted')) for s in state['sources'].values())}
+
+
+def main():
+    require_cloud(); p=argparse.ArgumentParser(); p.add_argument('action',choices=['prepare','commit']); p.add_argument('--path',required=True); args=p.parse_args()
+    store=from_environment(); store.assert_private(); path=Path(args.path)
+    if args.action=='prepare':
+        state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+        path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(state),encoding='utf-8')
+        print(json.dumps({'prepared_cursors':len(state['sources'])}))
+    else: print(json.dumps(commit(store,json.loads(path.read_text(encoding='utf-8')))))
+
+
+if __name__=='__main__': main()

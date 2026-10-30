@@ -33,7 +33,9 @@ fun main(args: Array<String>) = runBlocking {
         "ok" -> OdnoklassnikiSkraper(client)
         else -> error("unsupported_platform")
     }
-    val rows = parser.getPosts(args[1]).take(5).toList().map {
+    val limit = if (args.size > 4) args[4].toInt() else 5
+    require(limit in 1..100)
+    val rows = parser.getPosts(args[1]).take(limit).toList().map {
         mapOf("id" to it.id, "text" to it.text,
               "published" to it.publishedAt?.toString(),
               "media" to it.media.map { media -> media.url })

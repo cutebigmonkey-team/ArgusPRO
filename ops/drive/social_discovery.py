@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from drive_store import from_environment,encoded,MAX_JSON,DriveStore
 from publish import load_snapshot
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'collect'))
+sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import identity,merge_records
 from cloud_social import require_cloud
 
