@@ -21,7 +21,7 @@ expected={'.nojekyll'}
 def copy(src,relative):
     target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(src,target);expected.add(relative)
-for name in ('app.js','app.wasm','styles.css'): copy(web/name,name)
+for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','catalog.mjs'): copy(source/name,name)

@@ -55,6 +55,13 @@ button.onclick = async () => {
 };
 document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
 document.getElementById('cloud-refresh').onclick = refresh;
+const menu = document.getElementById('cloud-menu');
+menu.onclick = () => menu.setAttribute('aria-expanded', String(document.body.classList.toggle('cloud-menu-open')));
+document.addEventListener('click', event => {
+  if (event.target.closest('.sidebar a')) {
+    document.body.classList.remove('cloud-menu-open'); menu.setAttribute('aria-expanded', 'false');
+  }
+});
 window.addEventListener('hashchange', () => {
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));

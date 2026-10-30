@@ -46,7 +46,7 @@ export function createWorkspaceData(snapshot) {
     switch (u.pathname) {
       // The main feed is all collected posts, including DSNS; its own tab filters DSNS.
       case '/api/posts': case '/fixtures/posts.json': body = {posts: match}; break;
-      case '/api/platforms': case '/fixtures/platforms.json': body = {platforms}; break;
+      case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/analytics/summary': {
