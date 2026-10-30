@@ -67,11 +67,13 @@ def search_rows(query,payload,limit,stamp):
         item=identity(row.get('url'))
         if not item or item['platform']!=query['platform']: continue
         snippet=plain(row.get('content',''))[:2000]
+        evidence={'method':'searxng','query':query['q'],'engines':[str(e)[:60] for e in row.get('engines',[])[:5]],
+                  'upstream_commit':MANIFEST['searxng']['commit'],'association':'query_match_only'}
+        for field in ('source_id','source_url'):
+            if field in query:evidence[field]=query[field]
         records.append({**item,'status':'search_snippet' if snippet else 'link_only','content_status':'not_fetched',
             'text':'','published_at':None,'observed_at':stamp,'title':plain(row.get('title',''))[:500],
-            'snippet':snippet,'evidence':[{'method':'searxng','query':query['q'],
-                'engines':[str(e)[:60] for e in row.get('engines',[])[:5]],
-                'upstream_commit':MANIFEST['searxng']['commit']}]})
+            'snippet':snippet,'evidence':[evidence]})
         if len(records)>=limit: break
     return records
 
@@ -108,7 +110,7 @@ def searches(config,disabled,root):
                 if ready: break
                 time.sleep(1)
             if not ready: raise RuntimeError('searxng_start_failed')
-            for query in config['queries'][:8]:
+            for query in config['queries'][:16]:
                 if query['platform'] in disabled: continue
                 try:
                     with session.get('http://127.0.0.1:8888/search',params={'q':query['q'],'format':'json',
@@ -145,11 +147,20 @@ def main():
     disabled={r['platform'] for r in registry['collectors'] if not r['enabled']}
     incoming=from_posts(input_data['posts'],disabled)
     reports={'archive_posts_scanned':len(input_data['posts']),'cross_links':len(incoming)}
+    catalog=json.loads(Path(__file__).with_name('sources.json').read_text(encoding='utf-8'))['sources']
+    search_cursor=input_data.get('search_cursor')
+    if config.get('catalog_queries'):
+        from discovery_plan import plan
+        queries,search_cursor=plan(catalog,search_cursor,disabled,min(16,config.get('queries_per_run',16)))
+        config={**config,'queries':queries}
+        reports['search_scope']={**search_cursor,'selected':len(queries)}
     try:
         indexed,report=searches(config,disabled,root); incoming+=indexed; reports['searches']=report
+        if config.get('catalog_queries'):
+            from discovery_plan import advance
+            search_cursor=advance(search_cursor,len(report))
     except Exception as error:
         reports['searches']=[{'status':'service_failed','error_type':type(error).__name__}]
-    catalog=json.loads(Path(__file__).with_name('sources.json').read_text(encoding='utf-8'))['sources']
     by_url={s['url'].rstrip('/'):s for s in catalog if s.get('enabled',True) and source_valid(s)}
     monitors=[]; baselines={}; paused=set()
     for url in config['watch_urls'][:8]:
@@ -182,7 +193,7 @@ def main():
     records=merge_records([],incoming)
     reports.update(format='argus-social-discovery-report-v1',run_id=os.environ['GITHUB_RUN_ID'],updated_at=now(),
                    discovered_links=len(records),monitors=monitors,upstreams=MANIFEST)
-    output={'records':records,'baselines':baselines,'report':reports}
+    output={'records':records,'baselines':baselines,'report':reports,'search_cursor':search_cursor}
     (root/'result.json').write_text(json.dumps(output,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({'links':len(records),'cross_links':reports['cross_links'],'searches':reports['searches'],
                       'monitors':[{k:r[k] for k in ('url','status')} for r in monitors]},ensure_ascii=True))

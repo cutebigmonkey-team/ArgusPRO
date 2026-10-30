@@ -45,7 +45,8 @@ def publish_discovery(store,result):
     baselines=dict(previous['baselines'])
     for url,snapshot in result['baselines'].items():
         if not baselines.get(url) or snapshot['observed_at']>=baselines[url]['observed_at']: baselines[url]=snapshot
-    state={'records':records,'baselines':baselines,'report':result['report']}
+    state={'records':records,'baselines':baselines,'report':result['report'],
+           'search_cursor':result.get('search_cursor',previous.get('search_cursor'))}
     raw=encoded(state)
     if len(raw)>MAX_JSON: raise ValueError('discovery_state_needs_sharding')
     digest=hashlib.sha256(raw).hexdigest(); name='discovery-state-'+digest+'.json'
@@ -62,7 +63,7 @@ def prepare(store,root):
     store.assert_private(); state=load_state(store); snapshot=load_snapshot(store)
     fields=('id','platform','url','text','observed_at','sample','outbound_social_links')
     posts=[{k:p[k] for k in fields if k in p} for p in snapshot['items'] if not p.get('sample') and p['platform'] in ('telegram','rss','mailru')]
-    data={'posts':posts,'baselines':state['baselines']}
+    data={'posts':posts,'baselines':state['baselines'],'search_cursor':state.get('search_cursor')}
     (root/'input.json').write_bytes(encoded(data))
     print(json.dumps({'archived_posts_for_discovery':len(posts),'previous_baselines':len(state['baselines'])}))
 

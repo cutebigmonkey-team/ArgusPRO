@@ -5,6 +5,10 @@ Instagram/Facebook feed or the body of a post that was never fetched.
 
 ## Three paths
 
+The [all-source rollout](all-platform-posts.md) supersedes the initial fixed DSNS
+query set below: SearXNG now rotates over all valid Meta catalog sources, sixteen
+queries per batch, with its position committed in the cloud discovery snapshot.
+
 1. **SearXNG:** an ephemeral private Gunicorn service on the GitHub-hosted runner
    searches Google, Bing and DuckDuckGo. Four initial queries cover Instagram
    post URLs and Facebook pages/posts related to DSNS. At most ten matching

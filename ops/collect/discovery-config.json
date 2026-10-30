@@ -1,4 +1,6 @@
 {
+  "catalog_queries":true,
+  "queries_per_run":16,
   "queries":[
     {"platform":"instagram","q":"site:instagram.com/p/ \"ДСНС\""},
     {"platform":"instagram","q":"site:instagram.com/p/ \"dsns_ukraine\""},

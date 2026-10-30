@@ -18,6 +18,18 @@ def page(ids,before=None):
 
 
 class FullCollectionTests(unittest.TestCase):
+    def test_search_rotation_covers_every_source_and_resumes(self):
+        from discovery_plan import plan,advance
+        sources=[{'id':str(i),'platform':p,'url':'https://www.'+p+'.com/user'+str(i)} for p in ('instagram','facebook') for i in range(20)]
+        first,cursor=plan(sources,budget=16)
+        second,cursor=plan(sources,advance(cursor,len(first)),budget=16)
+        third,cursor=plan(sources,advance(cursor,len(second)),budget=16)
+        self.assertEqual(len(first+second+third),40)
+        self.assertEqual(len({(q['platform'],q['source_id']) for q in first+second+third}),40)
+        self.assertEqual(advance(cursor,len(third))['offset'],0)
+        blocked,_=plan(sources,disabled={'instagram'},budget=16)
+        self.assertTrue(all(q['platform']=='facebook' for q in blocked))
+
     def run_history(self,pages,previous=None):
         calls=[]
         def fetch(url):
