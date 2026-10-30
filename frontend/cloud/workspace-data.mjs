@@ -1,5 +1,6 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
+import {assessment,enrichSummary} from './analysis.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
   catch { return ''; }
@@ -22,8 +23,12 @@ export function toPost(item) {
     likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
   };
 }
-export function createWorkspaceData(snapshot) {
+export function createWorkspaceData(snapshot, analysis = null) {
   const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
+  for (const p of posts) {
+    const a = assessment(analysis,p.id);
+    p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
+  }
   const platforms = [...new Set(posts.map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
@@ -63,6 +68,7 @@ export function createWorkspaceData(snapshot) {
           postsByDay:[...days].sort().map(([date,posts])=>({date,posts})),
           platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})),
           regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
+        enrichSummary(body,match,analysis);
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
