@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 from cloud_social import library, require_cloud
 from embed_social import adapter as embed
@@ -27,6 +28,7 @@ async def main():
         ('gallery-dl', 'https://www.instagram.com/dniprovske_dsns', embed),
         ('TikTok-Api', 'https://www.tiktok.com/@dsns.kharkiv', adapter),
         ('yt-dlp', 'https://www.youtube.com/@DSNSCV', extract),
+        ('yt-dlp', 'https://www.youtube.com/@' + quote('СпеціальнийавіаційнийзагінОРСЦ'), extract),
         ('snscrape', 'https://x.com/sesu_ua', adapter),
     ]
     paused = set()

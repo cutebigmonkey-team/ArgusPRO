@@ -111,7 +111,7 @@ async def adapter(source, limit, tool):
             attempt['error_type'] = data['error_type']
         if isinstance(data.get('details'), dict):
             attempt['details'] = {k:v for k,v in data['details'].items()
-                                  if k in ('response_bytes','raw_posts','verified_posts','post_links') and type(v) is int}
+                                  if k in ('response_bytes','raw_posts','verified_posts','post_links','graphql_calls') and type(v) is int}
         return items, attempt
 
 
