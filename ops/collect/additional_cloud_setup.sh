@@ -39,11 +39,12 @@ case "$1" in
     ;;
   grab-site)
     sudo apt-get update -qq
-    sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev libre2-dev pkg-config
+    sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev libre2-dev liblmdb-dev pkg-config
     # The upstream CLI hardcodes TLS verification off and ignores robots.txt. Restore wpull defaults.
     sed -i '/^\s*"--no-check-certificate",$/d; /^\s*"--no-robots",$/d' upstream/libgrabsite/main.py
     python -m pip install 'setuptools<75' wheel
-    GRAB_SITE_NO_CCHARDET=1 python -m pip install --no-binary lxml 'lxml==4.9.4' 'html5-parser==0.4.12' 'google-re2==1.1.20240702' 'click<8.2' 'websockets<10' 'autobahn<23' 'warcio==1.7.5' ./upstream
+    GRAB_SITE_NO_CCHARDET=1 python -m pip install --no-binary lxml 'lxml==4.9.4' 'html5-parser==0.4.12' 'google-re2==1.1.20240702' 'lmdb==1.4.1' 'click<8.2' 'websockets<10' 'autobahn<23' 'warcio==1.7.5' ./upstream
+    python -c 'import lmdb, html5_parser, re2'
     grab-site --help >/dev/null
     ;;
 esac

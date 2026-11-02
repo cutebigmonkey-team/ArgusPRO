@@ -47,6 +47,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.tool == 'grab-site' && '3.8' || matrix.tool == 'granary' && '3.13' || '3.11' }}
+          cache: pip
+          cache-dependency-path: ops/collect/additional_cloud_setup.sh
       - run: bash ops/collect/additional_cloud_setup.sh "${{ matrix.tool }}"
       - name: Verify speech recognition and keyword indexing on a generated sample
         if: matrix.tool == 'instareelrag'
