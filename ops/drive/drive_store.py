@@ -8,6 +8,9 @@ import re
 SCOPES = ['https://www.googleapis.com/auth/drive.file']
 ID = re.compile(r'[A-Za-z0-9_-]{10,200}\Z')
 MAX_JSON = 20 * 1024**2
+PART_BYTES = 8 * 1024**2
+MAX_PARTS = 16
+PARTS_FORMAT = 'argus-drive-parts-v1'
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -16,6 +19,37 @@ def valid_id(value):
     if not isinstance(value, str) or not ID.fullmatch(value):
         raise ValueError('Invalid Drive file ID')
     return value
+
+
+def write_parts(store, raw):
+    if not 0 < len(raw) <= PART_BYTES * MAX_PARTS:
+        raise ValueError('Partitioned archive exceeds the supported size')
+    parts = []
+    for offset in range(0, len(raw), PART_BYTES):
+        chunk = raw[offset:offset+PART_BYTES]
+        sha = hashlib.sha256(chunk).hexdigest()
+        file_id = store.put('part-'+sha+'.bin', chunk)
+        parts.append({'id':file_id, 'sha256':sha, 'size':len(chunk)})
+    return parts
+
+
+def read_parts(store, parts, expected_sha):
+    if not isinstance(parts,list) or not 1 <= len(parts) <= MAX_PARTS:
+        raise ValueError('Invalid archive parts')
+    raw = bytearray()
+    for part in parts:
+        if (not isinstance(part,dict) or not isinstance(part.get('sha256'),str)
+                or not re.fullmatch(r'[0-9a-f]{64}',part['sha256'])
+                or type(part.get('size')) is not int or not 1 <= part['size'] <= PART_BYTES):
+            raise ValueError('Invalid archive part descriptor')
+        valid_id(part.get('id'))
+        chunk = store.read_bytes('part-'+part['sha256']+'.bin', part['size'])
+        if chunk is None or len(chunk)!=part['size'] or hashlib.sha256(chunk).hexdigest()!=part['sha256']:
+            raise ValueError('Archive part integrity check failed')
+        raw.extend(chunk)
+    if hashlib.sha256(raw).hexdigest()!=expected_sha:
+        raise ValueError('Stored snapshot integrity check failed')
+    return json.loads(raw)
 
 def service_from_info(info):
     from google.oauth2.credentials import Credentials
@@ -59,14 +93,22 @@ class DriveStore:
             raise ValueError('Duplicate archive objects require owner review')
         return files[0] if files else None
 
-    def read_json(self, name):
+    def read_bytes(self, name, limit):
         entry = self.find(name)
         if not entry: return None
-        if int(entry.get('size', MAX_JSON + 1)) > MAX_JSON:
+        if int(entry.get('size', limit + 1)) > limit:
             raise ValueError('Archive JSON is too large')
         data = self.service.files().get_media(fileId=entry['id']).execute(num_retries=3)
-        if len(data) > MAX_JSON: raise ValueError('Archive JSON is too large')
-        return json.loads(data)
+        if len(data) > limit: raise ValueError('Archive JSON is too large')
+        return data
+
+    def read_json(self, name):
+        data = self.read_bytes(name, MAX_JSON)
+        if data is None:return None
+        value = json.loads(data)
+        if name=='posts.json' and isinstance(value,dict) and value.get('format')==PARTS_FORMAT:
+            return read_parts(self,value['parts'],value['sha256'])
+        return value
 
     def put(self, name, data, mutable=False):
         """Single workflow writer. Retry-safe immutable names; pointer is committed last."""
@@ -97,6 +139,8 @@ class DriveStore:
 
     def json(self, name, value, mutable=False):
         data = encoded(value)
+        if name=='posts.json' and len(data)>MAX_JSON:
+            data=encoded({'format':PARTS_FORMAT,'parts':write_parts(self,data),'sha256':hashlib.sha256(data).hexdigest()})
         if len(data) > MAX_JSON: raise ValueError('Archive index exceeds 20 MiB; shard before expanding')
         return self.put(name, data, mutable)
 

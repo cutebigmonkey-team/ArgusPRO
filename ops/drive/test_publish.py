@@ -17,6 +17,10 @@ class MemoryStore:
     def assert_private(self):
         if not self.private: raise ValueError('Not private')
     def read_json(self,name): return json.loads(self.files[name]) if name in self.files else None
+    def read_bytes(self,name,limit):
+        data=self.files.get(name)
+        if data is not None and len(data)>limit:raise ValueError('Archive JSON is too large')
+        return data
     def put(self,name,data,mutable=False):
         if self.fail and name.startswith(self.fail): raise RuntimeError('Simulated lost upload')
         if name in self.files and self.files[name]!=data and not mutable: raise ValueError('Immutable')
@@ -88,6 +92,21 @@ class PublicationTests(unittest.TestCase):
         self.store.files[catalog['snapshot_name']]=b'{"items":[]}'
         with self.assertRaises(ValueError): load_snapshot(self.store)
 
+    def test_partitioned_snapshot_replay_and_interrupted_part_upload(self):
+        with patch('publish.MAX_JSON',100),patch('drive_store.PART_BYTES',256):
+            self.store.fail='part-'
+            with self.assertRaises(RuntimeError):publish(self.store,self.package,True,measure=True)
+            self.assertNotIn('catalog.json',self.store.files)
+            self.store.fail=None
+            result=publish(self.store,self.package,True,measure=True)
+            catalog=self.store.read_json('catalog.json')
+            self.assertGreater(len(catalog['snapshot_parts']),1)
+            self.assertEqual(len(load_snapshot(self.store)['items']),2)
+            self.assertEqual(publish(self.store,self.package,True,measure=True)['new_keys'],result['new_keys'])
+            first=catalog['snapshot_parts'][0]
+            self.store.files['part-'+first['sha256']+'.bin']=b'x'*first['size']
+            with self.assertRaisesRegex(ValueError,'integrity'):load_snapshot(self.store)
+
     def test_legacy_facebook_aliases_share_one_archive_delta(self):
         media=self.root/'empty';media.mkdir()
         posts=self.root/'observations.jsonl'
@@ -127,6 +146,16 @@ class Service:
         if 'q' in kwargs: self.query=kwargs['q'];return Request({'files':[]})
         return Request({'permissions':[{'type':self.permission,'role':'reader'}]})
 class DriveBoundaryTests(unittest.TestCase):
+    def test_large_platform_view_and_legacy_view_use_the_same_reader(self):
+        memory=MemoryStore()
+        store=DriveStore(Service(),'test_root_123')
+        with patch.object(store,'read_bytes',side_effect=memory.read_bytes),patch.object(store,'put',side_effect=memory.put),patch('drive_store.MAX_JSON',1024),patch('drive_store.PART_BYTES',768):
+            large={'posts':[{'text':'Допомога'*200}]}
+            store.json('posts.json',large,mutable=True)
+            self.assertGreater(len(memory.read_json('posts.json')['parts']),1)
+            self.assertEqual(store.read_json('posts.json'),large)
+            store.json('posts.json',{'posts':[]},mutable=True)
+            self.assertEqual(store.read_json('posts.json'),{'posts':[]})
     def test_permissions_and_queries_are_scoped(self):
         for permission in ('anyone','domain','group'):
             with self.assertRaises(ValueError): DriveStore(Service(permission),'test_root_123').assert_private()
