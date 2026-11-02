@@ -11,19 +11,25 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package, timestamp
-from drive_store import from_environment, encoded, MAX_JSON
+from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_parts
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
 from record_quality import merge_observations
 from url_identity import archive_identities, identity_keys
 
 FORMAT = 'argus-drive-catalog-v1'
+PARTITIONED_FORMAT = 'argus-drive-catalog-v2'
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
 
 def load_snapshot(store):
     catalog = store.read_json('catalog.json')
     if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
+    if catalog.get('format') == PARTITIONED_FORMAT:
+        snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'])
+        if len(snapshot['items'])!=catalog['posts'] or len(snapshot['packages'])!=catalog['packages']:
+            raise ValueError('Archive catalog count mismatch')
+        return snapshot
     if catalog.get('format') != FORMAT: raise ValueError('Unsupported cloud catalog')
     snapshot = store.read_json(catalog['snapshot_name'])
     if snapshot is None or hashlib.sha256(encoded(snapshot)).hexdigest() != catalog['snapshot_sha256']:
@@ -110,15 +116,18 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                 recent = [p for p in snapshot['packages'] if p in deltas][-8:]
                 snapshot['collection_deltas'] = {p:deltas[p] for p in recent}
             raw = encoded(snapshot)
-            if len(raw)>MAX_JSON or len(items)>50000: raise ValueError('Archive index limit reached; sharding required')
+            if len(items)>50000: raise ValueError('Archive record limit reached')
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
             sha = hashlib.sha256(raw).hexdigest()
-            snapshot_name = 'snapshot-'+sha+'.json'
-            snapshot_id = store.put(snapshot_name,raw)
-            store.json('catalog.json', {'format':FORMAT,'snapshot_name':snapshot_name,
-                'snapshot_id':snapshot_id,'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
-                'posts':len(items),'packages':len(snapshot['packages'])}, mutable=True)
+            catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
+                       'posts':len(items),'packages':len(snapshot['packages'])}
+            if len(raw)>MAX_JSON:
+                catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_parts(store,raw))
+            else:
+                name = 'snapshot-'+sha+'.json'
+                catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,raw))
+            store.json('catalog.json',catalog,mutable=True)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):
