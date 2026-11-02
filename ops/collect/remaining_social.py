@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from cloud_social import STOP, process, require_cloud, tool_root, platform_token
 
@@ -33,30 +33,41 @@ def same_owner(expected, actual):
     return expected == actual.lower().strip('/').removeprefix('@')
 
 
-def normalize(source, rows, limit, tool, commit=None):
+def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
     from run import HOSTS, IDENTITIES, post, plain, social_url, url_ok
     expected = owner(source['url']).removeprefix('@')
     requested = re.search(IDENTITIES[source['platform']], source['url'])
     result = {}
+    from collections import Counter
+    reasons = rejected if rejected is not None else Counter()
     for row in rows:
         if not isinstance(row, dict):
+            reasons['invalid_row']+=1
             continue
         url = row.get('url', '')
+        if not isinstance(url,str) or not url.strip():
+            reasons['missing_permalink']+=1
+            continue
+        url=urljoin(source['url'],url)
         if not url_ok(url) or urlsplit(url).hostname not in HOSTS[source['platform']]:
+            reasons['invalid_permalink']+=1
             continue
         identity = re.search(IDENTITIES[source['platform']], url)
         if not identity or (requested and requested[1] != identity[1]):
+            reasons['unverified_post_identity']+=1
             continue
         # A directly requested post is its own scope. Profile feeds need an
         # author matched to the requested profile from the same response.
         if not requested and not same_owner(expected, row.get('source_owner', '')):
+            reasons['source_owner_mismatch']+=1
             continue
         text = plain(row.get('text') or '')
         media = row.get('media') or []
         if not isinstance(media, list):
-            continue
+            media=[]
         media = [m for m in media if isinstance(m, str) and url_ok(m)]
         if not text and not media:
+            reasons['no_public_content']+=1
             continue
         stamp = row.get('published')
         if isinstance(stamp, (int, float)):
@@ -69,12 +80,14 @@ def normalize(source, rows, limit, tool, commit=None):
         item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
         if tool == 'fbgql' and str(row.get('facebook_story_id','')).isdigit():
             if identity[1].isdigit() and identity[1]!=str(row['facebook_story_id']):
+                reasons['story_id_conflict']+=1
                 continue
             item['facebook_story_id'] = str(row['facebook_story_id'])
             if item['published_at']:
                 item['facebook_date_source'] = 'story_creation_time'
         if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
             item['published_at'] = None
+        if key in result:reasons['duplicate_in_response']+=1
         result[key] = item
         if len(result) >= limit:
             break
@@ -108,11 +121,17 @@ async def adapter(source, limit, tool):
         if status or code or not output.exists():
             return [], diagnostic(tool, status or 'worker_failed', [])
         data = json.loads(output.read_text())
-        items = normalize(source, data.get('rows', []), limit, tool)
+        from collections import Counter
+        rejected=Counter()
+        items = normalize(source, data.get('rows', []), limit, tool, rejected=rejected)
         status = data.get('status', 'ok' if items else 'no_public_posts')
         if not items and status == 'ok':
             status = 'unverified_posts'
         attempt = diagnostic(tool, status, items)
+        attempt['raw_rows']=len(data.get('rows', []))
+        remaining=attempt['raw_rows']-len(items)-sum(rejected.values())
+        if remaining:rejected['source_limit']=remaining
+        attempt['rejected_rows']=dict(rejected)
         if re.fullmatch(r'[A-Za-z]{1,80}', str(data.get('error_type', ''))):
             attempt['error_type'] = data['error_type']
         if isinstance(data.get('details'), dict):

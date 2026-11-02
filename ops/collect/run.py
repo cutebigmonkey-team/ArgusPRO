@@ -120,7 +120,8 @@ def telegram_html(source,limit,body):
         media=[]
         for element in node.select('[style]'):
             media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
-        media += [element.get('src') for element in node.select('video[src],video source[src]')]
+        media += [element.get('src') for element in node.select('video[src],audio[src],video source[src],audio source[src],img.tgme_widget_message_sticker[src]')]
+        media += [element['href'] for element in node.select('a.tgme_widget_message_document[href]') if url_ok(element['href']) and urllib.parse.urlsplit(element['href']).hostname!='t.me']
         if text is None and not media: continue
         item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
                   text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media)
@@ -129,11 +130,17 @@ def telegram_html(source,limit,body):
         items.append(item)
     return items[-limit:]
 
-def feed_posts(source, body, limit):
-    parsed=feedparser.parse(body); items=[]
+def feed_posts(source, body, limit, *, base_url=None):
+    return feed_entries(source,feedparser.parse(body).entries,limit,base_url=base_url)
+
+
+def feed_entries(source, entries, limit, *, base_url=None):
+    items=[]
     seen = set()
-    for entry in parsed.entries:
+    for entry in entries:
         url=entry.get('link','')
+        if url and base_url and source['platform'] in ('rss','mailru'):
+            url=urllib.parse.urljoin(base_url,url)
         if not url_ok(url): continue
         platform=source['platform']
         if platform in ('rss','mailru'):
@@ -182,7 +189,7 @@ def feeds(source, limit):
         match=re.search(r'/r/([A-Za-z0-9_]+)',url)
         if not match: raise ValueError('invalid_subreddit')
         url='https://www.reddit.com/r/'+match[1]+'/new/.rss'
-    body,final=fetch(url); items=feed_posts(source,body,limit)
+    body,final=fetch(url); items=feed_posts(source,body,limit,base_url=final)
     if not items and platform in ('rss','mailru'):
         soup=BeautifulSoup(body,'html.parser')
         for link in soup.select('link[rel="alternate"][href]')[:4]:
@@ -190,7 +197,7 @@ def feeds(source, limit):
             candidate=urllib.parse.urljoin(final,link['href'])
             if urllib.parse.urlsplit(candidate).hostname != urllib.parse.urlsplit(final).hostname: continue
             try:
-                feed_body,_=fetch(candidate);items=feed_posts(source,feed_body,limit)
+                feed_body,feed_url=fetch(candidate);items=feed_posts(source,feed_body,limit,base_url=feed_url)
             except urllib.error.HTTPError as error:
                 if error.code==429:raise
                 continue
@@ -490,10 +497,16 @@ async def run(args):
                     cursor=cursors.get(source['id'],{})
                     items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None)
                     if update: state_updates[source['id']]=update
-                except Exception as error: items,status,attempts=[],error_code(error),[]
+                except Exception as error:
+                    status=error_code(error)
+                    items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
             else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
             if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
-                items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
+                try:
+                    async with asyncio.timeout(max(.01,150-(time.monotonic()-begin))):
+                        items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
+                except Exception as error:
+                    attempts.append({'tool':'tinyfish_fetch','status':error_code(error),'posts':0})
             if can_request and items and status=='ok':
                 try:
                     async with asyncio.timeout(max(.01,155-(time.monotonic()-begin))):
@@ -531,6 +544,9 @@ async def run(args):
                     'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
             record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
+            record['collector_rows']=len(items)
+            record['undated_posts']=sum(not p.get('published_at') for p in items)
+            record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
             record['checked_at']=checked_at
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)

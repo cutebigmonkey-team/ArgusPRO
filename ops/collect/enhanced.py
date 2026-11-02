@@ -28,7 +28,7 @@ async def collect(source,limit,settings):
     engine=settings['source_engines'].get(str(source.get('id','')),settings['default_engine'])
     with tempfile.TemporaryDirectory(prefix='argus-crawler-') as temp:
         root=Path(temp);request=root/'request.json';output=root/'result.json'
-        request.write_text(json.dumps({'source':source,'limit':min(limit,5),'max_pages':settings['max_pages']}),encoding='utf-8')
+        request.write_text(json.dumps({'source':source,'limit':min(limit,100),'max_pages':settings['max_pages']}),encoding='utf-8')
         from cloud_social import worker_env
         env={**worker_env(),'CRAWLEE_STORAGE_DIR':str(root/'storage'),'CRAWLEE_PURGE_ON_START':'true',
              'CRAWL4_AI_BASE_DIRECTORY':str(root),'ARGUS_ENHANCED_COLLECTION':'1','LITELLM_LOCAL_MODEL_COST_MAP':'True'}

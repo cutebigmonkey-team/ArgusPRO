@@ -50,9 +50,19 @@ class FullCollectionTests(unittest.TestCase):
 
     def test_unparsed_owned_page_does_not_commit_a_cursor_or_report_quiet_source(self):
         with patch('cloud_social.require_cloud'):
-            result=collect(SOURCE,fetcher=lambda url:(page([42],42),url),parser=lambda *args:[],pause=lambda _:None)
+            empty_card=b'<div class="tgme_widget_message" data-post="example/42"></div>'
+            result=collect(SOURCE,fetcher=lambda url:(empty_card,url),parser=lambda *args:[],pause=lambda _:None)
         self.assertEqual(result[1],'unverified_markup')
         self.assertIsNone(result[3])
+
+    def test_partial_success_preserves_missing_native_cards_before_cursor_advance(self):
+        body=page([41,42])
+        with patch('cloud_social.require_cloud'):
+            rows,status,_,cursor=collect(SOURCE,fetcher=lambda url:(body,url),
+                parser=lambda source,body,limit:telegram_html(source,1,body))
+        self.assertEqual({r['canonical_key'] for r in rows},{'telegram:example/41','telegram:example/42'})
+        self.assertEqual(status,'ok')
+        self.assertTrue(cursor['exhausted'])
 
     def test_failed_telegram_parser_keeps_native_cards_and_retries_same_page(self):
         def fail(*args):

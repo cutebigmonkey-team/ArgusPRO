@@ -19,7 +19,7 @@ class CrawlState:
     def __init__(self,source,limit,max_pages):
         from run import source_valid
         if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
-        if not 1<=limit<=5 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
+        if not 1<=limit<=100 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
         self.empty_feed=False
         self.source=source;self.limit=limit;self.max_pages=max_pages
         self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[];self.events=[]
@@ -113,7 +113,7 @@ class CrawlState:
         from run import feed_posts
         from web_pages import article_rows,article_links
         from article_enrichment import row_post
-        posts=feed_posts(self.source,body,self.limit);is_feed=bool(posts)
+        posts=feed_posts(self.source,body,self.limit,base_url=url);is_feed=bool(posts)
         if not posts:posts=[row_post(self.source,r) for r in article_rows(body,url)]
         for item in posts:
             key=item['canonical_key']

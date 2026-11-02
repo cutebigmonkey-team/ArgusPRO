@@ -45,7 +45,7 @@ def resolve(source, fetch, use_pins=True):
 
 
 def parse(source, body, identity, limit):
-    from run import feed_posts
+    from run import feed_entries
     parsed = feedparser.parse(body)
     # YouTube currently omits UC in yt:channelId on some feeds.
     if parsed.feed.get('yt_channelid') not in (identity, identity[2:]):
@@ -53,6 +53,7 @@ def parse(source, body, identity, limit):
     owner = urlsplit(parsed.feed.get('link', ''))
     if owner.hostname not in ('www.youtube.com', 'youtube.com') or owner.path.rstrip('/') != '/channel/' + identity:
         raise ValueError('feed_owner_mismatch')
+    accepted=[]
     for entry in parsed.entries:
         url = urlsplit(entry.get('link', ''))
         video = entry.get('yt_videoid', '')
@@ -63,8 +64,11 @@ def parse(source, body, identity, limit):
                 or url.scheme != 'https' or url.username or url.password
                 or url.hostname not in ('www.youtube.com', 'youtube.com')
                 or not video_link):
-            raise ValueError('feed_entry_owner_mismatch')
-    items = feed_posts(source, body, limit)
+            continue
+        accepted.append(entry)
+    if parsed.entries and not accepted:
+        raise ValueError('feed_entry_owner_mismatch')
+    items = feed_entries(source, accepted, limit)
     for item in items:
         item.update(capture_mode='youtube_native_atom', text_may_be_truncated=True)
     return items

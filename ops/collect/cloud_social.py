@@ -269,6 +269,7 @@ async def threads(source, limit, tool='threads-agent'):
                     status = 'browser_failed'
             items = threads_rows(source, rows, limit, tool)
             attempt=diagnostic(tool, 'ok' if items else status if status != 'ok' else 'no_public_posts', items)
+            attempt['raw_rows']=len(rows)
             if tool=='threads-crawler' and result.get('error_detail'):
                 attempt['error_detail']=re.sub(r'https?://\S+','<url>',str(result['error_detail']))[:600]
             return items, attempt

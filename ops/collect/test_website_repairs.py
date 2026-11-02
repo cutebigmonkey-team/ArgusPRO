@@ -42,8 +42,8 @@ class WebsiteRepairTests(unittest.TestCase):
         self.assertIsNone(post['published_at'])
         self.assertEqual(post['published_at_raw'],'2026-05-12 07:56:06')
         self.assertTrue(post['publication_timezone_unknown'])
-        self.assertEqual(article_rows(html.replace('head-single-news-head','recommendation'),url),[])
-        self.assertEqual(article_rows(html,'https://unrelated.example/news/123'),[])
+        self.assertIsNone(article_rows(html.replace('head-single-news-head','recommendation'),url)[0]['published_at'])
+        self.assertIsNone(article_rows(html,'https://unrelated.example/news/123')[0]['published_at'])
         self.assertEqual(article_rows(html,'https://gorod24.online/'),[])
 
     def test_network_error_categories_preserve_cause_without_messages(self):

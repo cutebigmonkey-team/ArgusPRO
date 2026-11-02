@@ -267,7 +267,7 @@ async def supplement_threads(source, limit, items, attempts):
                    for a in attempts)):
         return
     try:
-        rows, attempt = await threads(source, min(limit, 5), 'threads-crawler')
+        rows, attempt = await threads(source, min(limit, 100), 'threads-crawler')
     except Exception as error:
         rows, attempt = [], {'tool': 'threads-crawler', 'status': error_code(error), 'posts': 0}
     existing = {row['canonical_key'] for row in items}

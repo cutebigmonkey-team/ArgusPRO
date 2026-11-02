@@ -35,7 +35,7 @@ def parse_tiktok(body,source,limit):
     except ValueError:return []
     # Scope to this exact profile, not recommended videos elsewhere in the payload.
     profile=data.get('source',{}).get('data',{}).get('/embed/@'+name,{})
-    for row in (profile.get('videoList') or [])[:30]:
+    for row in profile.get('videoList') or []:
         if not isinstance(row,dict):continue
         identity=str(row.get('id',''))
         if not re.fullmatch(r'\d{8,}',identity):continue

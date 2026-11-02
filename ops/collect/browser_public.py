@@ -32,7 +32,10 @@ def normalize_rows(source,rows,limit):
     for row in rows:
         if not isinstance(row,dict):continue
         url=row.get('url','')
-        if not isinstance(url,str) or urlsplit(url).hostname not in HOSTS[platform]:continue
+        if not isinstance(url,str) or not url.strip():continue
+        from urllib.parse import urljoin
+        url=urljoin(source['url'],url)
+        if urlsplit(url).hostname not in HOSTS[platform]:continue
         match=re.search(IDENTITIES[platform],url)
         if not match:continue
         if platform=='facebook':

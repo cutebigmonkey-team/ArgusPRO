@@ -29,6 +29,21 @@ ARTICLE=('<html><head><meta property="og:type" content="article"><meta property=
 
 
 class EnhancedTests(unittest.TestCase):
+    def test_long_native_feed_relative_permalinks_and_pagination(self):
+        state=CrawlState(SOURCE,100,4)
+        entries=''.join(f'<entry><title>Story {n}</title><link href="/news/{n}"/></entry>' for n in range(20))
+        body=f'<feed xmlns="http://www.w3.org/2005/Atom"><link rel="next" href="/feed/page2"/>{entries}</feed>'
+        self.assertEqual(state.consume(body,SOURCE['url']),['https://news.example/feed/page2'])
+        self.assertEqual(len(state.items),20)
+
+    def test_structured_media_only_article_without_date(self):
+        doc={'@type':'NewsArticle','url':'/news/photo','image':'/media/photo.jpg'}
+        body='<script type="application/ld+json">'+json.dumps(doc)+'</script>'
+        row=article_rows(body,SOURCE['url'])[0]
+        self.assertIsNone(row['published_at'])
+        self.assertEqual(row['text'],'')
+        self.assertEqual(row['media'],['https://news.example/media/photo.jpg'])
+
     def test_real_trafilatura_recovers_text_without_known_article_selector(self):
         rows=article_rows(ARTICLE,'https://news.example/story/42')
         self.assertEqual(len(rows),1)
@@ -37,7 +52,7 @@ class EnhancedTests(unittest.TestCase):
         self.assertNotIn('MENU NOISE',rows[0]['text'])
         self.assertEqual(rows[0]['published_at'],'2026-10-30T10:00:00Z')
         self.assertEqual(article_rows(ARTICLE,'https://news.example/'),[])
-        self.assertEqual(article_rows(ARTICLE.replace('article:published_time','missing'),'https://news.example/story/42'),[])
+        self.assertIsNone(article_rows(ARTICLE.replace('article:published_time','missing'),'https://news.example/story/42')[0]['published_at'])
 
     def test_real_crawl4ai_markdown_is_offline_and_article_only(self):
         with patch.dict(os.environ,{'ARGUS_ENHANCED_COLLECTION':'1','LITELLM_LOCAL_MODEL_COST_MAP':'True'}):

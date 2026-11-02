@@ -28,9 +28,8 @@ def structured_rows(body,url):
         if isinstance(identity,dict):identity=identity.get('@id') or identity.get('url') or url
         if not isinstance(identity,str):continue
         identity=article_identity(identity,url)
-        if not identity:continue
+        if not identity or urlsplit(identity).path in ('','/'):continue
         title=doc.get('headline') or doc.get('name');stamp=doc.get('datePublished') or doc.get('uploadDate')
-        if not title or not stamp:continue
         text=doc.get('articleBody') or doc.get('description') or ''
         if not doc.get('articleBody') and len(docs)==1:
             article=soup.find('article')
@@ -39,11 +38,15 @@ def structured_rows(body,url):
         images=doc.get('image') or doc.get('thumbnailUrl') or []
         images=[images] if isinstance(images,(str,dict)) else images
         images=[i.get('url','') if isinstance(i,dict) else i for i in images]
-        rows.append({'url':identity,'text':str(title)+'\n\n'+str(text),'published_at':stamp,'media':images,
+        from run import url_ok
+        images=[urljoin(identity,i) for i in images if isinstance(i,str) and i and url_ok(urljoin(identity,i))]
+        content='\n\n'.join(v for v in (title,text) if isinstance(v,str) and v.strip())
+        if not content and not images:continue
+        rows.append({'url':identity,'text':content,'published_at':stamp,'media':images,
                      'capture_mode':'structured_article' if doc.get('articleBody') else 'public_article_excerpt'})
     if rows:return rows
     # Many news sites expose OpenGraph/article metadata instead of JSON-LD.
-    # Require an article type, a publication timestamp, and an article URL.
+    # The article type and its permalink establish identity independently of its date.
     def meta(key):
         node=soup.find('meta',attrs={'property':key}) or soup.find('meta',attrs={'name':key})
         return node.get('content','') if node else ''
@@ -56,11 +59,16 @@ def structured_rows(body,url):
     title=meta('og:title')
     canonical=soup.find('link',rel='canonical')
     identity=article_identity(canonical.get('href') if canonical and canonical.get('href') else meta('og:url') or url,url)
-    if not stamp or not title or not identity or urlsplit(identity).path in ('','/'):return []
+    if not identity or urlsplit(identity).path in ('','/'):return []
     article=soup.find('article') or soup.select_one('[itemprop="articleBody"],.article-body,.news-content')
     paragraphs=[p.get_text(' ',strip=True) for p in article.select('p')] if article else []
     text='\n'.join(p for p in paragraphs if p) or meta('og:description') or meta('description')
-    return [{'url':identity,'text':title+'\n\n'+text,'published_at':stamp,'media':[meta('og:image')],
+    content='\n\n'.join(v for v in (title,text) if v)
+    from run import url_ok
+    image=urljoin(identity,meta('og:image')) if meta('og:image') else None
+    media=[image] if image and url_ok(image) else []
+    if not content and not media:return []
+    return [{'url':identity,'text':content,'published_at':stamp or None,'media':media,
              'capture_mode':'public_article_excerpt'}]
 
 def article_links(body,url,limit):
@@ -84,10 +92,10 @@ def article_rows(body,url):
         article=soup.find('article');title=article.find('h1');stamp=article.find('time',datetime=True)
         canonical=soup.find('link',rel='canonical')
         identity=article_identity(canonical.get('href') or url,url) if canonical else url
-        if (title and stamp and identity
+        if (title and identity
                 and urlsplit(identity).path not in ('','/')):
             rows=[{'url':identity.split('#')[0],'text':title.get_text(' ',strip=True),
-                   'published_at':stamp['datetime'],'media':[],'capture_mode':'public_article_excerpt'}]
+                   'published_at':stamp['datetime'] if stamp else None,'media':[],'capture_mode':'public_article_excerpt'}]
             dom_candidate=True
     # Never apply the full page's text to several separate JSON-LD articles.
     if len(rows)==1 and len(docs)<=1 and urlsplit(url).path not in ('','/'):

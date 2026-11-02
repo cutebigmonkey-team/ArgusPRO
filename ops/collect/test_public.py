@@ -38,10 +38,10 @@ class PublicTests(unittest.TestCase):
         rows=[{'url':'https://www.facebook.com/permalink.php?story_fbid=123&id=42','text':'Actual post'}]
         self.assertEqual(len(normalize_rows(source,rows,5)),1)
 
-    def test_article_metadata_requires_date_type_and_same_host(self):
+    def test_article_metadata_requires_article_identity_but_date_is_optional(self):
         body='<meta property="og:type" content="article"><meta property="og:title" content="News"><meta property="article:published_time" content="2026-10-29T10:00:00Z"><article><p>Complete paragraph</p></article>'
         self.assertEqual(article_rows(body,'https://news.example/news/1')[0]['text'],'News\n\nComplete paragraph')
-        self.assertEqual(article_rows(body.replace('article:published_time','other'),'https://news.example/news/1'),[])
+        self.assertIsNone(article_rows(body.replace('article:published_time','other'),'https://news.example/news/1')[0]['published_at'])
         self.assertEqual(article_rows(body,'https://news.example/'),[])
         self.assertEqual(article_rows(body+'<link rel="canonical" href="https://evil.example/post">','https://news.example/news/1'),[])
 

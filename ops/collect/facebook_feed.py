@@ -249,7 +249,7 @@ async def collect(browser, source, limit):
                 combine(items, rows)
                 if required_key:
                     return 'permalink_read'
-                if label == 'posts_tab' and len(discovered) < 16:
+                if label in ('timeline','posts_tab') and len(discovered) < limit:
                     links = await page.locator('a[href]').evaluate_all('(a)=>a.slice(0,1600).map(n=>n.href)')
                     discovered.update(owned_story_links(scope, links))
                 if page_flags and page_flags[-1] is False:
@@ -288,7 +288,7 @@ async def collect(browser, source, limit):
         inspected=set()
         for label,url in surfaces:
             if label == 'photos_tab':
-                if len(items) >= min(limit, 2):
+                if len(items) >= limit:
                     continue
                 from facebook_older import candidate, page_data
                 page = await context.new_page()
@@ -314,12 +314,11 @@ async def collect(browser, source, limit):
             stops.append({'surface':label,'stop':outcome})
             if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout'):
                 break
-            targets = {k:r['post_url'] for k,r in items.items()
-                       if not (r['text'] and not r['text_may_be_truncated'] and r['published_at'])}
-            if len(items) < limit:
-                targets.update({k:v for k,v in discovered.items() if k not in items})
+            targets = {k:v for k,v in discovered.items() if k not in items and len(items)<limit}
+            targets.update({k:r['post_url'] for k,r in items.items()
+                            if not (r['text'] and not r['text_may_be_truncated'] and r['published_at'])})
             for key,permalink in targets.items():
-                if time.monotonic()>=deadline or len(inspected)>=3:
+                if time.monotonic()>=deadline or len(inspected)>=min(limit,12):
                     break
                 if key in inspected:
                     continue

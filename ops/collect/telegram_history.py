@@ -48,6 +48,11 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             parser_error = None
             try:
                 rows=parser(source,body,100)
+                # A parser can succeed while omitting media-only cards from the same page.
+                owned={p['canonical_key']:p for p in rows}
+                for row in telegram_html(source,100,body):
+                    owned.setdefault(row['canonical_key'],row)
+                rows=list(owned.values())
             except Exception as error:
                 parser_error = error_code(error)
                 rows = telegram_html(source,100,body)

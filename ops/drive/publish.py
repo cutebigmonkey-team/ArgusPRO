@@ -66,6 +66,8 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     file_id = store.put('media-'+sha,(extracted/entry['path']).read_bytes())
                     media[sha] = {'sha256':sha,'drive_id':file_id,'size':entry['size']}
             items = {item['id']:item for item in previous['items']}
+            if len(items)!=len(previous['items']):
+                raise ValueError('Repeated ID in previous archive')
             aliases = archive_identities(previous['items'])
             origins = catalog_origins(store)
             new_keys = []
@@ -120,6 +122,8 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
                 merged = merge_observations(old, items[archive_id])
                 merged['origin'] = origins.resolve(merged)
+                merged['quality_flags'] = (['publication_date_unknown'] if not merged.get('published_at') else []) + (
+                    ['media_only'] if not merged.get('text') and (merged.get('media_urls') or merged.get('files')) else [])
                 if (old and merged['origin'] == 'unknown' and not merged.get('source_id')
                         and not merged.get('source_url') and not merged.get('source_match')
                         and merged.get('capture_mode') != 'search_preview'):
@@ -137,7 +141,6 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                 recent = [p for p in snapshot['packages'] if p in deltas][-8:]
                 snapshot['collection_deltas'] = {p:deltas[p] for p in recent}
             raw = encoded(snapshot)
-            if len(items)>50000: raise ValueError('Archive record limit reached')
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
             commit_snapshot(store, snapshot, raw)

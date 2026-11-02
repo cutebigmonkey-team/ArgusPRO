@@ -45,6 +45,11 @@ class YouTubeFeedTests(unittest.TestCase):
             self.assertEqual(run.feeds(source, 5)[0]['capture_mode'], 'youtube_native_atom')
             fetch.assert_called_once_with('https://www.youtube.com/feeds/videos.xml?channel_id='+OWNER)
 
+    def test_one_foreign_entry_does_not_discard_verified_siblings(self):
+        foreign=feed(entry_owner=OTHER,video='x'*11).split(b'<entry>')[1].split(b'</entry>')[0]
+        body=feed().replace(b'</feed>',b'<entry>'+foreign+b'</entry></feed>')
+        self.assertEqual([p['canonical_key'] for p in parse(self.source,body,OWNER,5)],['youtube:'+VIDEO])
+
     def test_native_shorts_and_watch_have_same_identity(self):
         shorts = feed().replace(('watch?v='+VIDEO).encode(), ('shorts/'+VIDEO).encode())
         self.assertEqual(parse(self.source, shorts, OWNER, 5)[0]['canonical_key'], 'youtube:'+VIDEO)
