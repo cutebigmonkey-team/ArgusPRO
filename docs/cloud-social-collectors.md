@@ -136,3 +136,7 @@ after free reads return no posts. The Threads cap is five posts per source.
 The Reels actor receives one specific URL. Access restrictions stop the chain.
 The manifest `ops/collect/source-adapters.json` pins executable dependencies
 and the reviewed documents for the hosted actors and social-fetch.
+
+On 2026-11-02 Apify returned 404 for the RiseHaza README's actor, both by
+slug and by its original ID `LvIta9V0cdWV8f9E5`. Keep the single-Reels
+switch disabled until the publisher restores it.

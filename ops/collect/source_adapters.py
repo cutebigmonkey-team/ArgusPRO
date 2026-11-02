@@ -150,10 +150,10 @@ def apify(tool, source, limit, token):
     limit = min(5, limit)
     if tool == 'logiover-threads':
         owner, code = threads_target(source)
-        body = {'postUrls': [source['url']]} if code else {'usernames': [owner]}
+        body = {'postUrls': [f'https://www.threads.com/@{owner}/post/{code}']} if code else {'usernames': [owner]}
         body.update(maxResults=limit, includeReplies=False, expandFromProfiles=False, expandFromSearch=False)
     else:
-        body = {'urls': [source['url']]}
+        body = {'urls': [identity(source['url'])['url']]}
     data = http_json('https://api.apify.com/v2/acts/' + ACTORS[tool] + '/run-sync-get-dataset-items',
                      body=body, token=token, params={'timeout': 60, 'limit': limit})
     if not isinstance(data, list):
@@ -218,7 +218,7 @@ async def collect(browser, source, limit, media_fallback, legacy, token):
             return items, attempt['status'], attempts
     items, status, earlier = await legacy(browser, source, limit, media_fallback)
     attempts.extend(earlier)
-    if items or status in WALL:
+    if items or status in WALL or any(a['status'] in WALL or a['status'].startswith('robots_') for a in earlier):
         return items, status, attempts
     platform, url = source['platform'], source['url']
     if detail_key(platform, url):

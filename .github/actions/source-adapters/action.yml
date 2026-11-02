@@ -58,6 +58,6 @@ runs:
       run: |
         python ops/collect/setup_source_adapter.py scrapedog-cobalt
         docker build --quiet -t argus-scrapedog .social-tools/scrapedog-cobalt
-        docker run --rm -d --name argus-scrapedog -p 127.0.0.1:9000:9000 -e API_URL=http://127.0.0.1:9000/ argus-scrapedog
-        curl -fsS --retry 12 --retry-all-errors --retry-delay 2 http://127.0.0.1:9000/ >/dev/null
+        docker run -d --name argus-scrapedog -p 127.0.0.1:9000:9000 -e API_URL=http://127.0.0.1:9000/ argus-scrapedog
+        curl -fsS --retry 8 --retry-all-errors --retry-delay 2 http://127.0.0.1:9000/ >/dev/null || { docker logs --tail 30 argus-scrapedog; exit 1; }
         echo ARGUS_COBALT_READY=1 >> "$GITHUB_ENV"
