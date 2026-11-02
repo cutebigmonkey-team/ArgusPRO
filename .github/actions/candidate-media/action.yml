@@ -9,8 +9,6 @@ runs:
   steps:
     - shell: bash
       run: python ops/collect/setup_candidates.py media
-    - uses: ./.github/actions/candidate-tt
-      if: inputs.analyze == 'true'
     - uses: actions/setup-python@v6
       id: saver
       with:
@@ -34,6 +32,10 @@ runs:
       env:
         VIDEO_PY: ${{ steps.analyzer.outputs.python-path }}
       run: |
+        if ! tesseract --list-langs 2>/dev/null | grep -qx ukr; then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ukr tesseract-ocr-eng
+        fi
         "$VIDEO_PY" -m venv .social-tools/video-python
         .social-tools/video-python/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
-        .social-tools/video-python/bin/pip install openai-whisper==20250625 rapidocr-onnxruntime==1.4.4 pillow
+        .social-tools/video-python/bin/pip install openai-whisper==20250625
