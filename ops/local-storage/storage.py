@@ -307,7 +307,7 @@ COMMIT;
         return result
 
 
-def pack(posts_path, media_dir, output, sample=False):
+def pack(posts_path, media_dir, output, sample=False, *, created_at=None):
     posts_bytes = Path(posts_path).read_bytes()
     data = {'posts.jsonl': posts_bytes}
     for path in sorted(Path(media_dir).iterdir()):
@@ -315,7 +315,7 @@ def pack(posts_path, media_dir, output, sample=False):
             raise ValueError('Media directory must contain regular files only')
         blob = path.read_bytes()
         data['media/' + hashlib.sha256(blob).hexdigest()] = blob
-    manifest = {'format': FORMAT, 'created_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'sample': sample,
+    manifest = {'format': FORMAT, 'created_at': created_at or dt.datetime.now(dt.timezone.utc).isoformat(), 'sample': sample,
                 'files': [{'path': name, 'size': len(blob), 'sha256': hashlib.sha256(blob).hexdigest()}
                           for name, blob in sorted(data.items())]}
     manifest['package_id'] = hashlib.sha256(canonical(manifest)).hexdigest()

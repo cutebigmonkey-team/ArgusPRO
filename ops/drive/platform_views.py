@@ -38,7 +38,11 @@ def write_views(stores, items, report):
 
 def merge_catalog(previous,current):
     scope=current.get('platform_scope')
-    if not scope:return current
+    if not scope:
+        # A full run can finish after a newer incremental writer registered
+        # reviewed profiles. Preserve those independently maintained sources.
+        from import_sheet import preserve_verified_profiles
+        return preserve_verified_profiles(current,previous) if previous else current
     # A focused collection updates its own source list, never removes platforms
     # whose collectors did not participate in this run.
     merged={**(previous or current)}

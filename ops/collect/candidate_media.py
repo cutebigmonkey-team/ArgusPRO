@@ -100,7 +100,8 @@ async def main():
     p.add_argument("--registry", type=Path, required=True)
     args = p.parse_args()
     posts = args.input / "posts.jsonl"
-    items = [json.loads(line) for line in posts.read_text(encoding="utf-8").splitlines() if line]
+    with posts.open(encoding="utf-8") as stream:
+        items = [json.loads(line) for line in stream if line.strip()]
     selection = select(items, json.loads(args.registry.read_text()))
     if args.action == "plan":
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:

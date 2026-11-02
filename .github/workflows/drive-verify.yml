@@ -8,7 +8,7 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns, catalog, collectors, facebook-collectors, facebook-older-pilot, facebook-older-all, facebook-older-continue, media, public-probe, rss-probe, archive-check, incident]
+        options: [verify, sample, tools, dns, catalog, collectors, facebook-collectors, facebook-older-pilot, facebook-older-all, facebook-older-continue, media, public-probe, rss-probe, archive-check, recover-shards, incident]
         default: verify
       collection_run_id:
         description: Completed full collection run to verify against the private archive
@@ -17,6 +17,72 @@ on:
 permissions:
   contents: read
 jobs:
+  recover-shards:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/backend_argusPRO' && inputs.mode == 'recover-shards'
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: argus-drive-writer
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_RUN: ${{ inputs.collection_run_id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check provenance of retained public collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "failure" and .head_repository.full_name == $repo and
+            (.head_branch == "backend_argusPRO" or .head_branch == "main") and
+            .path == ".github/workflows/all-social-posts.yml" and (.event == "workflow_dispatch" or .event == "schedule")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" | jq -e '
+            any(.jobs[]; .name == "collect / prepare-package" and .conclusion == "failure") and
+            any(.jobs[]; .name == "collect / publish" and .conclusion == "skipped")'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.collection_run_id }}
+          pattern: argus-platform-part-*
+          path: cloud-parts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.collection_run_id }}
+          name: argus-collector-registry
+          path: registry
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - name: Reconcile all original shards without public requests
+        run: |
+          jq -es --arg id "$SOURCE_RUN" 'length == 12 and all(.[]; .run_id == $id)' cloud-parts/argus-platform-part-*/report.json
+          python ops/collect/merge.py --input cloud-parts --catalog registry/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-prepared-collection
+          path: cloud-input/
+          retention-days: 7
+      - name: Publish and acknowledge the original source checks
+        env:
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: |
+          python ops/drive/publish.py --package cloud-input/package.zip --verify-replay --collection-report cloud-input/report.json
+          python ops/drive/collection_state.py commit --path cloud-input/report.json
+          python ops/drive/platform_views.py --input cloud-input
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-all-platform-report
+          path: cloud-input/report.json
+          retention-days: 7
   incident:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'incident'
     runs-on: ubuntu-24.04

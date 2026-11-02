@@ -199,6 +199,7 @@ jobs:
         run: python ops/collect/merge.py --input cloud-parts --catalog registry/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
       - id: media
         if: ${{ !inputs.facebook_only }}
+        continue-on-error: true
         run: python ops/collect/candidate_media.py plan --input cloud-input --registry registry/collectors.json
       - uses: ./.github/actions/candidate-media
         id: media-tools
@@ -215,7 +216,7 @@ jobs:
           python ops/collect/candidate_media.py apply --input enriched --registry registry/collectors.json
           cp enriched/{package.zip,posts.jsonl,report.json} cloud-input/
       - name: Record optional media failure and keep verified feed records
-        if: steps.media-tools.outcome == 'failure' || steps.enrichment.outcome == 'failure'
+        if: steps.media.outcome == 'failure' || steps.media-tools.outcome == 'failure' || steps.enrichment.outcome == 'failure'
         run: |
           jq '.media_enrichment_error = "setup_or_enrichment_failed"' cloud-input/report.json > report.tmp
           mv report.tmp cloud-input/report.json

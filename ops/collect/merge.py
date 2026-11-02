@@ -92,7 +92,11 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
     (out/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False),encoding='utf-8')
     (out/'posts.jsonl').write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in posts.values()),encoding='utf-8')
-    (out/'media').mkdir(exist_ok=True);pack(out/'posts.jsonl',out/'media',out/'package.zip')
+    (out/'media').mkdir(exist_ok=True)
+    # Replaying immutable shards must produce the same package identity, even
+    # if the first writer stopped after publishing but before saving cursors.
+    collected_at=max((r.get('updated_at','') for r in reports),default='')
+    pack(out/'posts.jsonl',out/'media',out/'package.zip',created_at=collected_at)
     print(json.dumps({'sources_reconciled':len(seen),'unique_posts':len(posts),'platforms':summaries}))
 
 if __name__=='__main__':

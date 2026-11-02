@@ -69,7 +69,8 @@ def main():
         raise RuntimeError('Hourly publication requires GitHub-hosted Actions')
     directory = Path('collection/dsns-hourly')
     report = json.loads((directory/'report.json').read_text(encoding='utf-8'))
-    posts = [json.loads(line) for line in (directory/'posts.jsonl').read_text(encoding='utf-8').splitlines()]
+    with (directory/'posts.jsonl').open(encoding='utf-8') as stream:
+        posts = [json.loads(line) for line in stream if line.strip()]
     root = from_environment(); root.assert_private()
     snapshot, result, changed_platforms = publish_delta(root, posts)
     mapping = json.loads(Path('ops/collect/platform-folders.json').read_text(encoding='utf-8'))

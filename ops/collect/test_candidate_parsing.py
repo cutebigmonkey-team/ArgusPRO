@@ -1,6 +1,7 @@
 from email.message import Message
 from io import BytesIO
 import json
+import asyncio
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +18,20 @@ from tiktok_clip import cdn_url
 
 
 class Parsers(unittest.TestCase):
+    def test_media_plan_accepts_unicode_separators_inside_a_jsonl_record(self):
+        import candidate_media
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            posts=root/'posts.jsonl'
+            posts.write_text(json.dumps({'text':'one\u2028two\u0085three','platform':'rss'},ensure_ascii=False)+'\n',encoding='utf-8')
+            registry=root/'registry.json'
+            registry.write_text(json.dumps({'collectors':[],'execution':{'media_fallback':True}}))
+            output=root/'output'
+            with patch.object(candidate_media,'require_cloud'), patch.dict('os.environ',{'GITHUB_OUTPUT':str(output)}), patch('sys.argv',[
+                    'candidate_media','plan','--input',str(root),'--registry',str(registry)]):
+                asyncio.run(candidate_media.main())
+            self.assertIn('enabled=false',output.read_text())
+
     profile = {"platform": "tiktok", "url": "https://www.tiktok.com/@dsns"}
     url = "https://www.tiktok.com/@dsns/video/123456789"
     row = {"url": url, "id": "123456789", "author": "dsns", "desc": "Опис"}

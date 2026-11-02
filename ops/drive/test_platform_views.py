@@ -4,6 +4,13 @@ from test_publish import MemoryStore
 from platform_views import write_views,merge_catalog,monitor_stages
 
 class ViewTests(unittest.TestCase):
+    def test_older_full_plan_retains_profiles_registered_while_running(self):
+        feed={'id':'feed','url':'https://example.com','platform':'rss'}
+        profile={'id':'media','name':'Media','origin':'general','url':'https://x.com/media','platform':'x',
+                 'references':[{'kind':'verified_public_profile','url':'https://example.org'}]}
+        old={'sources':[feed]}
+        self.assertEqual(merge_catalog({'sources':[feed,profile]},old)['sources'],[feed,profile])
+
     def test_focused_run_preserves_other_catalog_views_and_monitor_stages(self):
         previous={'sources':[{'id':'tg-old','platform':'telegram'},{'id':'rss-keep','platform':'rss'}]}
         current={'platform_scope':['telegram','max'],'sources':[{'id':'tg-new','platform':'telegram'}]}
