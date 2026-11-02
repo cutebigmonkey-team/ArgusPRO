@@ -1,0 +1,12 @@
+name: Build pinned TikTok and Threads readers
+description: Prepare anonymous feed readers on hosted Linux
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_candidates.py feeds
+    - uses: ./.github/actions/candidate-tt
+    - shell: bash
+      run: |
+        python -m venv .social-tools/threads-python
+        .social-tools/threads-python/bin/pip install curl_cffi==0.13.0

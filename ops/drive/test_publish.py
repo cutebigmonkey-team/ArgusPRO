@@ -60,6 +60,28 @@ class PublicationTests(unittest.TestCase):
         create(self.root/'old.zip');publish(self.store,self.root/'old.zip',True)
         self.assertTrue(all(p['text']=='updated' for p in load_snapshot(self.store)['items']))
         self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_tiktok_analysis_retained_once_when_caption_refreshes(self):
+        media = self.root / 'empty-media'
+        media.mkdir()
+        caption = 'Original caption'
+        analysis = 'Speech from the verified clip'
+        item = {'platform': 'tiktok', 'canonical_key': 'tiktok:123456789',
+                'post_url':'https://www.tiktok.com/@example/video/123456789',
+                'published_at': None, 'observed_at':'2026-01-01T00:00:00Z', 'media': [],
+                'text': caption + '\n\n' + analysis, 'video_analysis_text': analysis}
+        posts = self.root / 'posts.jsonl'
+        for day in (1, 2):
+            if day == 2:
+                item.update(text='Updated caption', observed_at='2026-01-02T00:00:00Z')
+                del item['video_analysis_text']
+            posts.write_text(json.dumps(item) + '\n')
+            package = self.root / f'video-{day}.zip'
+            pack(posts, media, package)
+            publish(self.store, package)
+            saved = load_snapshot(self.store)['items'][0]
+            self.assertEqual(saved['text'].count(analysis), 1)
+            self.assertTrue(saved['text'].startswith(caption if day == 1 else 'Updated caption'))
+
     def test_tampered_catalog_snapshot_rejected(self):
         publish(self.store,self.package,True)
         catalog=self.store.read_json('catalog.json')

@@ -1,0 +1,39 @@
+name: Prepare public media readers
+description: Isolated Python environments for saver metadata and CPU video analysis
+inputs:
+  analyze:
+    required: true
+    description: Prepare Whisper and OCR for an exact TikTok video
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_candidates.py media
+    - uses: ./.github/actions/candidate-tt
+      if: inputs.analyze == 'true'
+    - uses: actions/setup-python@v6
+      id: saver
+      with:
+        python-version: '3.14'
+        update-environment: false
+    - shell: bash
+      env:
+        SAVER_PY: ${{ steps.saver.outputs.python-path }}
+      run: |
+        "$SAVER_PY" -m venv .social-tools/saver-python
+        .social-tools/saver-python/bin/pip install yt-dlp==2026.10.26 ffmpeg-python==0.2.0 instaloader==4.15.3 ymdantic==0.2.3 aiogram==3.31.0 pydantic-settings==2.15.0 yarl==1.24.5 Babel==2.18.0 emoji-country-flag==2.1.0
+        command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
+    - uses: actions/setup-python@v6
+      if: inputs.analyze == 'true'
+      id: analyzer
+      with:
+        python-version: '3.12'
+        update-environment: false
+    - shell: bash
+      if: inputs.analyze == 'true'
+      env:
+        VIDEO_PY: ${{ steps.analyzer.outputs.python-path }}
+      run: |
+        "$VIDEO_PY" -m venv .social-tools/video-python
+        .social-tools/video-python/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
+        .social-tools/video-python/bin/pip install openai-whisper==20250625 rapidocr-onnxruntime==1.4.4 pillow

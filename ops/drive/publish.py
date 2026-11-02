@@ -57,6 +57,13 @@ def publish(store, archive, allow_sample=False):
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
+                if post['platform'] == 'tiktok':
+                    saved = items[post['canonical_key']]
+                    analysis_text = post.get('video_analysis_text') or (old or {}).get('video_analysis_text')
+                    if isinstance(analysis_text, str) and analysis_text.strip():
+                        saved['video_analysis_text'] = analysis_text[:20000]
+                        if not saved['text'].endswith(saved['video_analysis_text']):
+                            saved['text'] = (saved['text'][:79998] + '\n\n' + saved['video_analysis_text']).strip()
                 if post['platform']=='facebook':
                     saved=items[post['canonical_key']]
                     for field in ('facebook_text_source','facebook_date_source','facebook_story_id'):

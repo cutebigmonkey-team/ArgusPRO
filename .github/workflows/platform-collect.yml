@@ -102,6 +102,8 @@ jobs:
       - uses: ./.github/actions/remaining-tools
         with:
           facebook_only: ${{ inputs.facebook_only }}
+      - uses: ./.github/actions/candidate-feeds
+        if: ${{ !inputs.facebook_only }}
       - uses: ./.github/actions/embed-tools
         if: ${{ !inputs.facebook_only }}
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
@@ -120,6 +122,7 @@ jobs:
           ARGUS_SOCIAL_COLLECTION: '1'
           ARGUS_REMAINING_COLLECTION: '1'
           ARGUS_EMBED_COLLECTION: '1'
+          ARGUS_CANDIDATE_FEEDS: ${{ inputs.facebook_only && '0' || '1' }}
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
           PUBLIC_PAGE: ${{ inputs.public_page }}
@@ -140,13 +143,10 @@ jobs:
             collection/output/sources.json
           if-no-files-found: error
           retention-days: 2
-  publish:
+  prepare-package:
     needs: [collect, registry]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    concurrency:
-      group: argus-drive-writer
-      cancel-in-progress: false
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -166,6 +166,55 @@ jobs:
           path: registry
       - name: Reconcile all source results and deduplicate shard records
         run: python ops/collect/merge.py --input cloud-parts --catalog registry/sources.json --output cloud-input --shards 12 --registry registry/collectors.json
+      - id: media
+        if: ${{ !inputs.facebook_only }}
+        run: python ops/collect/candidate_media.py plan --input cloud-input --registry registry/collectors.json
+      - uses: ./.github/actions/candidate-media
+        id: media-tools
+        continue-on-error: true
+        if: steps.media.outputs.enabled == 'true'
+        with:
+          analyze: ${{ steps.media.outputs.analyze }}
+      - name: Enrich verified posts and repack
+        id: enrichment
+        continue-on-error: true
+        if: steps.media-tools.outcome == 'success'
+        run: |
+          cp -r cloud-input enriched
+          python ops/collect/candidate_media.py apply --input enriched --registry registry/collectors.json
+          cp enriched/{package.zip,posts.jsonl,report.json} cloud-input/
+      - name: Record optional media failure and keep verified feed records
+        if: steps.media-tools.outcome == 'failure' || steps.enrichment.outcome == 'failure'
+        run: |
+          jq '.media_enrichment_error = "setup_or_enrichment_failed"' cloud-input/report.json > report.tmp
+          mv report.tmp cloud-input/report.json
+          echo "::warning::Optional media enrichment failed. See the prepare-package job."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-prepared-collection
+          path: cloud-input/
+          retention-days: 2
+          if-no-files-found: error
+  publish:
+    needs: [prepare-package, registry]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: argus-drive-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.registry.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-prepared-collection
+          path: cloud-input
       - name: Publish and verify idempotent import
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

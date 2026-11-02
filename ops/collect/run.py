@@ -284,6 +284,16 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:status=error_code(error)
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
         if items or status in ('http_401','http_403','http_429','login_required','challenge_required'):return items,status,attempts
+    if platform == 'tiktok' and os.environ.get('ARGUS_CANDIDATE_FEEDS') == '1':
+        from candidate_feeds import feed
+        from cloud_social import STOP
+        try:
+            items, attempt = await feed(source, min(limit, 100))
+        except Exception as error:
+            items, attempt = [], {'tool': 'tiktok-cli', 'status': error_code(error), 'posts': 0}
+        attempts.append(attempt)
+        if items or attempt['status'] in STOP:
+            return items, attempt['status'], attempts
     if remaining_enabled and platform in ('tiktok', 'x'):
         from remaining_social import collect as remaining_collect, STOP
         items, extra_attempts = await remaining_collect(source, min(limit, 100))
