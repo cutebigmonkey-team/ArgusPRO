@@ -24,6 +24,7 @@ test "$(git -C upstream rev-parse HEAD)" = "$revision"
 case "$1" in
   instareelrag)
     python -m pip install instaloader==4.15 python-dotenv sqlalchemy faster-whisper==1.2.1
+    python -m pip install 'git+https://github.com/parthmax2/parth-dl.git@5cc152587688ea01c964885ba78723d1f314b5e2'
     sudo apt-get update -qq
     sudo apt-get install -y --no-install-recommends ffmpeg espeak
     echo "PYTHONPATH=$PWD/upstream:$PWD/upstream/database" >> "$GITHUB_ENV"
@@ -42,7 +43,7 @@ case "$1" in
     # The upstream CLI hardcodes TLS verification off and ignores robots.txt. Restore wpull defaults.
     sed -i '/^\s*"--no-check-certificate",$/d; /^\s*"--no-robots",$/d' upstream/libgrabsite/main.py
     python -m pip install 'setuptools<75' wheel
-    GRAB_SITE_NO_CCHARDET=1 python -m pip install --no-binary lxml 'lxml==4.9.4' 'click<8.2' 'websockets<10' 'autobahn<23' 'warcio==1.7.5' ./upstream
+    GRAB_SITE_NO_CCHARDET=1 python -m pip install --no-binary lxml 'lxml==4.9.4' 'html5-parser==0.4.12' 'google-re2==1.1.20240702' 'click<8.2' 'websockets<10' 'autobahn<23' 'warcio==1.7.5' ./upstream
     grab-site --help >/dev/null
     ;;
 esac

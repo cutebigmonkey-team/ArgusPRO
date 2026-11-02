@@ -72,6 +72,7 @@ jobs:
           TARGET: ${{ inputs.target }}
         run: |
           set +e
+          ulimit -f 65536
           timeout -k 5s 135s python ops/collect/additional_cloud.py "${{ matrix.tool }}"
           status=$?
           if [[ $status -eq 124 ]]; then

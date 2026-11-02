@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
@@ -12,7 +13,7 @@ from urllib.request import urlopen
 OUT = Path("additional-output")
 HERE = Path(__file__).resolve().parent
 DEFAULT = {
-    "instareelrag": "dsns_kyiv",
+    "instareelrag": "https://www.instagram.com/p/DevnTScCq1F/",
     "parth-dl": "https://www.instagram.com/p/DevnTScCq1F/",
     "granary": "https://www.instagram.com/dsns_kyiv",
     "grab-site": "https://www.iana.org/help/example-domains",
@@ -25,7 +26,8 @@ def bluesky(target):
     endpoint = "getAuthorFeed" if feed else "searchPosts"
     params = {"actor": target[1:]} if feed else {"q": target}
     params["limit"] = 10
-    url = "https://public.api.bsky.app/xrpc/app.bsky.feed." + endpoint + "?" + urlencode(params)
+    host = "public.api.bsky.app" if feed else "api.bsky.app"
+    url = "https://" + host + "/xrpc/app.bsky.feed." + endpoint + "?" + urlencode(params)
     try:
         with urlopen(url, timeout=25) as response:
             data = json.load(response)
@@ -45,19 +47,40 @@ def bluesky(target):
     return {"status": "ok" if rows else "no_public_posts", "method": endpoint, "rows": rows}
 
 
-def instagram_media(target):
-    from parth_dl import DownloadError, NetworkError, RateLimitError, get_info
+def instagram_media(target, video_only=False):
+    from parth_dl import DownloadError, InstagramDownloader, NetworkError, RateLimitError
     match = re.fullmatch(r"https://(?:www\.)?instagram\.com/(?:p|reel)/([\w-]+)/?", target, re.ASCII)
     if not match:
         raise ValueError("Expected an Instagram post or Reel permalink")
+    downloader = InstagramDownloader(quiet=True)
     try:
-        info = get_info(target)
+        info = downloader.get_info(target)
     except (DownloadError, NetworkError, RateLimitError) as error:
         return {"status": "media_unavailable", "reason": type(error).__name__}
     if info["id"] != match[1] or not any(e["formats"] for e in info["entries"]):
         raise ValueError("Missing or mismatched Instagram media")
-    return {"status": "ok", "url": target, **{k: info[k] for k in ("id", "title", "uploader", "type")},
-            "media": [e["kind"] for e in info["entries"]]}
+    report = {"status": "ok", "url": target, **{k: info[k] for k in ("id", "title", "uploader", "type")},
+              "media": [e["kind"] for e in info["entries"]]}
+    entries = info["entries"][:10]
+    if video_only:
+        entries = [e for e in entries if e["kind"] == "video"][:1]
+        if not entries:
+            return {**report, "status": "no_video"}
+    with TemporaryDirectory() as stage:
+        try:
+            files = downloader.download(target, stage, quality="worst", output_mode="directory",
+                                        info={**info, "entries": entries})
+        except (DownloadError, NetworkError, RateLimitError) as error:
+            return {**report, "status": "download_unavailable", "reason": type(error).__name__}
+        paths = [Path(p) for p in (files if isinstance(files, list) else [files])]
+        if len(paths) != len(entries) or not all(p.stat().st_size for p in paths):
+            raise ValueError("Incomplete media download")
+        if video_only:
+            report["rows"] = [speech_index(paths[0], info["title"], target, OUT)]
+        else:
+            for idx, path in enumerate(paths, 1):
+                path.replace(OUT / (f"{match[1]}-{idx:02}" + path.suffix))
+    return report
 
 
 def normalize_profile(target):
@@ -129,6 +152,8 @@ def speech_index(video, caption, url, output):
 def reels_profile(target):
     import instaloader.exceptions as ig
     from scraper.ig_scraper import IGScraper
+    if target.startswith("https://"):
+        return instagram_media(target, video_only=True)
     if not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", target):
         raise ValueError("Expected an Instagram username")
     scraper = IGScraper()
@@ -154,4 +179,3 @@ if __name__ == "__main__":
     (OUT / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"**{tool}** · {result['status']}\n")
-
