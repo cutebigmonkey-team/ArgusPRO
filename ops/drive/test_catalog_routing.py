@@ -61,6 +61,11 @@ class CatalogRoutingTests(unittest.TestCase):
         regenerated=preserve_verified_profiles(old,catalog)
         self.assertEqual(regenerated['sources'],catalog['sources'])
         self.assertEqual(preserve_verified_profiles(regenerated,catalog),regenerated)
+        catalog_origins(self.store,register=True)
+        updated=self.store.read_json('sources.json')
+        self.assertEqual(updated['sources'],old['sources']+profiles)
+        catalog_origins(self.store,register=True)
+        self.assertEqual(updated,self.store.read_json('sources.json'))
 
     def test_multipart_legacy_reclassification_preserves_every_other_field_and_is_idempotent(self):
         with patch('publish.MAX_JSON', 100), patch('drive_store.PART_BYTES', 512):

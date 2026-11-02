@@ -2,6 +2,10 @@ name: Poll due ARGUS sources
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      reviewed_social:
+        type: boolean
+        default: false
     secrets:
       ARGUS_DRIVE_OAUTH:
         required: true
@@ -11,7 +15,7 @@ permissions:
   contents: read
 # Coalesce ticks before collection starts. Completed batches use the writer queue.
 concurrency:
-  group: argus-incremental-poll
+  group: ${{ inputs.reviewed_social && 'argus-reviewed-social-poll' || 'argus-incremental-poll' }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -38,8 +42,14 @@ jobs:
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/collection_state.py prepare --path registry/cursors.json
       - id: plan
+        env:
+          REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
         run: |
-          python ops/collect/catalog_scope.py --incremental
+          if [ "$REVIEWED_SOCIAL" = "true" ]; then
+            python ops/collect/catalog_scope.py --reviewed-social
+          else
+            python ops/collect/catalog_scope.py --incremental
+          fi
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "size=$(jq '.sources|length' registry/sources.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -52,7 +62,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.size != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: ${{ inputs.reviewed_social && 30 || 12 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -66,7 +76,17 @@ jobs:
         with:
           name: incremental-plan
           path: registry
-      - run: python ops/collect/run.py --incremental --public-page --telegram-history --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json --cursors registry/cursors.json
+      - if: inputs.reviewed_social
+        run: python -m playwright install chromium
+      - env:
+          REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+        run: |
+          if [ "$REVIEWED_SOCIAL" = "true" ]; then
+            options=(--posts 5)
+          else
+            options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
+          fi
+          python ops/collect/run.py "${options[@]}" --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json
       - uses: actions/upload-artifact@v4
         with:
           name: incremental-batch

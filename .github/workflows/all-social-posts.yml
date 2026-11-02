@@ -7,14 +7,16 @@ on:
       operation:
         description: Run the collectors or backfill catalog origin in the existing archive
         type: choice
-        options: [collect, collect-public, incremental, reclassify]
+        options: [collect, collect-public, incremental, reviewed-social, reclassify]
         default: collect
 permissions:
   contents: read
 jobs:
   incremental:
-    if: inputs.operation == 'incremental'
+    if: inputs.operation == 'incremental' || inputs.operation == 'reviewed-social'
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
+    with:
+      reviewed_social: ${{ inputs.operation == 'reviewed-social' }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
@@ -39,7 +41,7 @@ jobs:
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/reclassify.py --apply
   collect:
-    if: inputs.operation != 'reclassify' && inputs.operation != 'incremental' && (github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true')
+    if: inputs.operation != 'reclassify' && inputs.operation != 'incremental' && inputs.operation != 'reviewed-social' && (github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true')
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
     with:
       requested_only: false

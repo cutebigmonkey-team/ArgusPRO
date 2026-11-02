@@ -4,7 +4,7 @@ import re
 from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
-from import_sheet import normalize
+from import_sheet import normalize, is_verified_profile
 
 
 def catalog_url(url):
@@ -50,7 +50,7 @@ class SourceOrigins:
         return candidates.pop() if len(candidates) == 1 else 'unknown'
 
 
-def catalog_origins(store):
+def catalog_origins(store, *, register=False):
     catalog = store.read_json('sources.json')
     shipped = json.loads(Path(__file__).with_name('sources.json').read_bytes())
     if catalog is None:
@@ -58,6 +58,13 @@ def catalog_origins(store):
     # The normal writer commits the first package before refreshing sources.json in Drive.
     # Existing Drive decisions still take precedence for previously registered IDs.
     registered = {s['id'] for s in catalog['sources']}
-    additions = [s for s in shipped['sources'] if s['id'] not in registered
-                 and any(r.get('kind') == 'verified_public_profile' for r in s.get('references', []))]
+    additions = [s for s in shipped['sources'] if s['id'] not in registered and is_verified_profile(s)]
+    if register and additions:
+        registered_urls={catalog_url(s.get('url')) for s in catalog['sources']}
+        if any(catalog_url(s['url']) in registered_urls for s in additions):
+            raise ValueError('Reviewed profile already registered under a different ID')
+        updated={**catalog,'sources':catalog['sources']+additions}
+        store.json('sources.json',updated,mutable=True)
+        if store.read_json('sources.json')!=updated:
+            raise ValueError('Source catalog registration readback failed')
     return SourceOrigins(catalog['sources'] + additions)
