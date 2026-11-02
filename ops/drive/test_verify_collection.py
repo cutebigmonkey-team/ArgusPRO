@@ -16,6 +16,17 @@ class ArchiveVerificationTests(unittest.TestCase):
         result = verify_posts(expected, {'items':[self.item]})
         self.assertEqual(result['exact_matches'], 1)
 
+    def test_tiktok_readback_checks_complete_caption_and_retained_analysis(self):
+        from record_quality import video_caption
+        key='tiktok:42'
+        post={**self.post,'canonical_key':key,'platform':'tiktok','post_url':'https://www.tiktok.com/@example/video/42'}
+        item={**self.item,'id':key,'platform':'tiktok','url':post['post_url'],'video_analysis_text':'Transcript',
+              'text':post['text']+'\n\nTranscript'}
+        self.assertEqual(verify_posts({key:post},{'items':[item]})['retained_richer_records'],1)
+        with self.assertRaisesRegex(ValueError,'archive_content_mismatch'):
+            verify_posts({key:post},{'items':[{**item,'text':'Different caption\n\nTranscript'}]})
+        self.assertEqual(video_caption('x'*100000,'Transcript'),'x'*100000)
+
     def test_short_and_watch_duplicates_fail_even_under_different_keys(self):
         with self.assertRaisesRegex(ValueError, 'duplicate_canonical_keys'):
             unique_items([self.item, self.item])

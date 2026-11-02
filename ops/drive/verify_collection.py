@@ -37,6 +37,7 @@ def unique_items(items):
 
 def verify_posts(expected, snapshot):
     from url_identity import archive_identities
+    from record_quality import video_caption
     archived = unique_items(snapshot['items']); exact = 0; newer = 0; retained = 0
     aliases = archive_identities(snapshot['items'])
     for key, post in expected.items():
@@ -57,6 +58,8 @@ def verify_posts(expected, snapshot):
                     expected_date=item['published_at']
                 if post.get('text_may_be_truncated') and item.get('facebook_retained_text') and item['text'].startswith(re.split(r'(?:…|\.\.\.)',expected_text)[0].strip()):
                     expected_text=item['text']
+            if post['platform']=='tiktok' and item.get('text')!=expected_text:
+                expected_text=video_caption(expected_text,item.get('video_analysis_text'))
             if item.get('url')!=post.get('post_url') or item.get('text')!=expected_text or item.get('published_at')!=expected_date:
                 raise ValueError('archive_content_mismatch')
             if expected_text==post.get('text') and expected_date==post.get('published_at'):

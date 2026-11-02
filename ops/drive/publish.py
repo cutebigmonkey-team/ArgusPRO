@@ -15,7 +15,7 @@ from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_p
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
 from source_origin import catalog_origins
-from record_quality import merge_observations
+from record_quality import merge_observations, video_caption
 from url_identity import archive_identities, identity_keys
 
 FORMAT = 'argus-drive-catalog-v1'
@@ -102,8 +102,7 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     analysis_text = post.get('video_analysis_text') or (old or {}).get('video_analysis_text')
                     if isinstance(analysis_text, str) and analysis_text.strip():
                         saved['video_analysis_text'] = analysis_text[:20000]
-                        if not saved['text'].endswith(saved['video_analysis_text']):
-                            saved['text'] = (saved['text'][:79998] + '\n\n' + saved['video_analysis_text']).strip()
+                        saved['text'] = video_caption(saved['text'], saved['video_analysis_text'])
                 if post['platform']=='facebook':
                     saved=items[archive_id]
                     if post.get('public_comments'):

@@ -6,6 +6,14 @@ def full_text(row):
     return bool(row.get('text') and row.get('text_may_be_truncated') is False)
 
 
+def video_caption(text, analysis):
+    if not analysis or text.endswith(analysis):
+        return text
+    combined = text + '\n\n' + analysis if text else analysis
+    # The analysis is also stored separately. Preserve a long original caption.
+    return combined if len(combined) <= 100000 else text
+
+
 def merge_observations(previous, incoming):
     if not previous:
         return incoming
