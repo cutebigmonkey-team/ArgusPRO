@@ -14,9 +14,12 @@ from source_health import SKIPPED, platform_status
 
 def merge(directory,catalog_path,output,shards,registry_path=None):
     root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
-    expected={s['id'] for s in catalog['sources'] if s.get('enabled',True)}
+    if len({s['id'] for s in catalog['sources']})!=len(catalog['sources']):
+        raise ValueError('Repeated source ID in catalog')
+    expected={s['id'] for s in catalog['sources'] if s.get('enabled',s.get('status','active')=='active')}
     digest=hashlib.sha256(Path(catalog_path).read_bytes()).hexdigest()
     seen=set();posts={};results=[];reports=[];state_updates={}
+    mismatched_shards=[]
     registry_digest=hashlib.sha256(Path(registry_path).read_bytes()).hexdigest() if registry_path else None
     for index in range(shards):
         directory=root/f'argus-platform-part-{index}'
@@ -31,6 +34,10 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
         with tempfile.TemporaryDirectory() as temp:
             with validate_package(directory/'package.zip',temp) as (manifest,items,_):
                 if manifest['sample']:raise ValueError('Sample shard rejected')
+                if all('canonical_keys' in r for r in report['sources']):
+                    measured={k for r in report['sources'] for k in r['canonical_keys']}
+                    if measured!={item['canonical_key'] for item in items}:
+                        mismatched_shards.append(index)
                 for item in items:
                     if item['media']:raise ValueError('Binary media are not part of this collection mode')
                     old=posts.get(item['canonical_key'])
@@ -40,6 +47,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
             if key in state_updates or key not in {s['source_id'] for s in report['sources']}:raise ValueError('Invalid cursor shard')
             state_updates[key]=value
     if seen!=expected:raise ValueError('Missing enabled sources')
+    if mismatched_shards:raise ValueError(f'Shard package differs from source records: {mismatched_shards}')
     # The same Facebook story may be returned with a numeric ID and an opaque
     # permalink. Join only when a reader supplied the matching native story ID.
     from url_identity import identity_keys

@@ -27,6 +27,7 @@ from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
 from source_health import instant, reader_history, platform_status
+import candidate_audit
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -135,13 +136,16 @@ def feed_posts(source, body, limit, *, base_url=None):
 
 
 def feed_entries(source, entries, limit, *, base_url=None):
+    candidate_audit.count('raw_input',len(entries))
     items=[]
     seen = set()
     for entry in entries:
         url=entry.get('link','')
         if url and base_url and source['platform'] in ('rss','mailru'):
             url=urllib.parse.urljoin(base_url,url)
-        if not url_ok(url): continue
+        if not url_ok(url):
+            candidate_audit.count('invalid_feed_permalink')
+            continue
         platform=source['platform']
         if platform in ('rss','mailru'):
             from url_identity import clean_permalink
@@ -155,14 +159,18 @@ def feed_entries(source, entries, limit, *, base_url=None):
             identity=target[2].lower()
             url='https://www.reddit.com/r/'+target[1]+'/comments/'+identity+'/'
         key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
-        if key in seen: continue
+        if key in seen:
+            candidate_audit.count('repeated_feed_identity')
+            continue
         published=feed_date(entry)
         content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
         text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
         media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
         media.extend(e.get('url','') for e in entry.get('media_thumbnail',[]))
         item=post(source,key,url,text,published,media)
-        if not text and not item['media_urls']: continue
+        if not text and not item['media_urls']:
+            candidate_audit.count('no_public_content')
+            continue
         item['capture_mode']='native_feed'
         item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
         from social_links import extract
@@ -219,7 +227,9 @@ def feeds(source, limit):
 def rutube(source,limit):
     from web_pages import article_rows
     body,url=fetch(source['url']);items=[]
-    for row in article_rows(body,url)[:limit]:
+    rows=article_rows(body,url)
+    candidate_audit.count('raw_input',len(rows))
+    for row in rows[:limit]:
         item=post(source,'rutube:'+hashlib.sha256(row['url'].encode()).hexdigest(),row['url'],plain(row['text']),row['published_at'],row['media'])
         item['text_may_be_truncated']=True;items.append(item)
     return items
@@ -479,6 +489,7 @@ async def run(args):
                             'canonical_keys':[],'attempts':[],'full_history_verified':False})
 
         async def collect_one(source):
+            normalization=candidate_audit.start()
             primary_result=x_reads.get(source['id'])
             begin=time.monotonic()-(primary_result[1]['primary_seconds'] if primary_result else 0)
             can_request=source['platform'] not in paused_platforms
@@ -545,6 +556,8 @@ async def run(args):
             record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
+            record['parser_inputs']=normalization.pop('raw_input',0)
+            record['parser_exclusions']=dict(normalization)
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
             record['checked_at']=checked_at

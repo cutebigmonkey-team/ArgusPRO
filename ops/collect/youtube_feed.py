@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit, parse_qs
 from bs4 import BeautifulSoup
 import feedparser
+from candidate_audit import count
 
 CHANNEL = r'UC[A-Za-z0-9_-]{22}'
 
@@ -64,6 +65,8 @@ def parse(source, body, identity, limit):
                 or url.scheme != 'https' or url.username or url.password
                 or url.hostname not in ('www.youtube.com', 'youtube.com')
                 or not video_link):
+            count('raw_input')
+            count('feed_entry_owner_or_video_mismatch')
             continue
         accepted.append(entry)
     if parsed.entries and not accepted:

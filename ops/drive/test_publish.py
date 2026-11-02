@@ -154,6 +154,9 @@ class DriveBoundaryTests(unittest.TestCase):
             store.json('posts.json',large,mutable=True)
             self.assertGreater(len(memory.read_json('posts.json')['parts']),1)
             self.assertEqual(store.read_json('posts.json'),large)
+            name='package-'+'a'*64+'.json'
+            store.json(name,large)
+            self.assertEqual(store.read_json(name),large)
             store.json('posts.json',{'posts':[]},mutable=True)
             self.assertEqual(store.read_json('posts.json'),{'posts':[]})
     def test_permissions_and_queries_are_scoped(self):

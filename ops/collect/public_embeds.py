@@ -5,6 +5,7 @@ import json
 import re
 from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
+from candidate_audit import count
 
 
 def timestamp(value):
@@ -35,13 +36,17 @@ def parse_tiktok(body,source,limit):
     except ValueError:return []
     # Scope to this exact profile, not recommended videos elsewhere in the payload.
     profile=data.get('source',{}).get('data',{}).get('/embed/@'+name,{})
-    for row in profile.get('videoList') or []:
+    videos=profile.get('videoList') or []
+    count('raw_input',len(videos))
+    for row in videos:
         if not isinstance(row,dict):continue
         identity=str(row.get('id',''))
         if not re.fullmatch(r'\d{8,}',identity):continue
         author=row.get('author')
         author=author.get('uniqueId') if isinstance(author,dict) else author
-        if author and str(author).lower()!=name.lower():continue
+        if author and str(author).lower()!=name.lower():
+            count('source_owner_mismatch')
+            continue
         cover=row.get('cover') or row.get('coverUrl') or ''
         if isinstance(cover,dict):cover=cover.get('url','')
         item=post(source,'tiktok:'+identity,'https://www.tiktok.com/@'+name+'/video/'+identity,
@@ -59,6 +64,7 @@ def parse_x(body,source,limit):
     try:data=json.loads(script.string or script.get_text())
     except ValueError:return []
     entries=data.get('props',{}).get('pageProps',{}).get('timeline',{}).get('entries',[]);items={}
+    count('raw_input',len(entries))
     for entry in entries[:100]:
         if not isinstance(entry,dict):continue
         row=entry.get('content',{}).get('tweet',{})

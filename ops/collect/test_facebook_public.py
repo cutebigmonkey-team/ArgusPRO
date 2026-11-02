@@ -9,6 +9,14 @@ from run import collect_source
 
 
 class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
+    def test_owned_media_attachment_survives_without_story_text_or_date(self):
+        from facebook_feed import story_post
+        source={'platform':'facebook','url':'https://www.facebook.com/example'}
+        media='https://cdn.example/photo.jpg'
+        story={'post_id':'123','url':source['url']+'/posts/123','attachments':[
+            {'styles':{'attachment':{'media':{'image':{'uri':media}}}}}]}
+        item=story_post(source,story)
+        self.assertEqual((item['text'],item['published_at'],item['media_urls']),('',None,[media]))
     def test_native_story_text_date_and_feed_ownership(self):
         from facebook_feed import extract,story_post,combine
         source={'platform':'facebook','url':'https://www.facebook.com/example'}

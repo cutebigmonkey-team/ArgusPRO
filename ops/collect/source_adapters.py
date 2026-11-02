@@ -47,17 +47,22 @@ def http_json(url, *, body=None, token=None, params=None, accepted=(200, 201)):
 
 
 def pravaha(source, limit):
+    from candidate_audit import count
     owner, sid = X.fullmatch(urlsplit(source['url']).path).groups()
     route = 'tweet/' + sid if sid else 'timeline/' + owner
     data = http_json('http://127.0.0.1:4000/api/' + route)
     if data.get('ok') is not True:
         raise ValueError('upstream_rejected')
     accepted = {}
-    for tweet in [data.get('tweet')] if sid else data.get('tweets', []):
+    tweets=[data.get('tweet')] if sid else data.get('tweets', [])
+    count('raw_input',len(tweets))
+    for tweet in tweets:
         if not isinstance(tweet, dict) or str(tweet.get('authorHandle')).lower() != owner.lower():
+            count('source_owner_mismatch')
             continue
         key = str(tweet.get('id', ''))
         if not re.fullmatch(r'\d{1,22}', key) or (sid and sid != key):
+            count('invalid_post_identity')
             continue
         item = post(source, 'x:' + key, f'https://x.com/{owner}/status/{key}', tweet.get('text') or '',
                     tweet.get('createdAt'), [m.get('url') for m in tweet.get('media', [])])
@@ -78,6 +83,8 @@ async def threads_cli(source, limit):
         if status or rc:
             raise ValueError(status or {3:'unavailable', 4:'login_required', 5:'http_429', 6:'network_error'}.get(rc, 'worker_failed'))
         rows = [json.loads(line) for line in output.read_text(encoding='utf-8').splitlines() if line.strip()]
+        from candidate_audit import count
+        count('raw_input',len(rows))
     return threads_rows(source, rows, limit, 'threads-cli', PINS['threads-cli']['commit'])
 
 
@@ -171,6 +178,10 @@ def apify(tool, source, limit, token):
 
 async def read(tool, source, limit, token=None):
     require_cloud()
+    import candidate_audit
+    from collections import Counter
+    counts=Counter()
+    context_token=candidate_audit.current.set(counts)
     provenance = {'actor_id': ACTORS[tool]} if tool in ACTORS else {'upstream_commit': PINS[tool]['commit']}
     try:
         if tool == 'threads-cli':
@@ -198,7 +209,12 @@ async def read(tool, source, limit, token=None):
         items, status = [], 'tool_unavailable'
     except Exception as error:
         items, status = [], error_code(error)
-    return items, {'tool': tool, **provenance, 'posts': len(items), 'status': status}
+    finally:
+        candidate_audit.current.reset(context_token)
+    audit={}
+    if 'raw_input' in counts:
+        audit={'raw_rows':counts.pop('raw_input'),'rejected_rows':dict(counts)}
+    return items, {'tool': tool, **provenance, **audit, 'posts': len(items), 'status': status}
 
 
 def primary(source):

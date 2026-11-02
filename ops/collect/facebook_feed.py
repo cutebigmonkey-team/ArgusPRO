@@ -121,7 +121,14 @@ def story_post(source, story, required_key=None):
     full = isinstance(text, str) and bool(text.strip()) and len(text) <= 100000 and not re.search(
         r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$',text,re.I) and not any(
         obj.get('is_truncated') is True for obj in (story, content, message_story, message) if isinstance(obj, dict))
-    row = post(source, found['canonical_key'], found['url'], text if isinstance(text, str) else '', published)
+    media=[]
+    for attachment in (content.get('attachments') or story.get('attachments') or [])[:12]:
+        if not isinstance(attachment,dict):continue
+        asset=branch(attachment,'styles','attachment','media') or branch(attachment,'media')
+        for image_name in ('image','thumbnailImage','preview_image'):
+            uri=branch(asset,image_name).get('uri')
+            if isinstance(uri,str):media.append(uri)
+    row = post(source, found['canonical_key'], found['url'], text if isinstance(text, str) else '', published, media)
     row.update(capture_mode='facebook_public_story', text_may_be_truncated=not full,
                facebook_text_source='story_message' if full else 'unverified', facebook_story_id=post_id)
     if published:
@@ -179,7 +186,9 @@ async def collect(browser, source, limit):
     discovered = {}
     started = time.monotonic()
     deadline = started + 80
-    diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0}
+    diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0, 'raw_rows':0}
+    from collections import Counter
+    exclusions=Counter()
     status = 'no_public_posts'
     scope = source
 
@@ -196,10 +205,12 @@ async def collect(browser, source, limit):
         async def consume(raw):
             for payload in objects(raw):
                 stories, flags = extract(payload, detail=bool(required_key))
+                diagnostics['raw_rows']+=len(stories)
                 # A new link has to prove ownership on the detail page too.
                 bound = required_key if required_key in items else None
                 rows = [r for node in stories if (r:=story_post(scope, node, bound))
                         and (not required_key or r['canonical_key'] == required_key)]
+                exclusions['unverified_story_identity_or_owner']+=len(stories)-len(rows)
                 seen_here.update(r['canonical_key'] for r in rows)
                 combine(items, rows)
                 if not required_key:
@@ -242,9 +253,11 @@ async def collect(browser, source, limit):
                         await consume(raw.decode(errors='replace'))
                         diagnostics['feed_responses'] += 1
                 cards = await page.evaluate(CARDS)
+                diagnostics['raw_rows']+=len(cards)
                 rows = normalize_rows(scope, cards, max(1,len(cards)))
                 if required_key:
                     rows = [r for r in rows if r['canonical_key']==required_key]
+                exclusions['unmatched_or_repeated_rendered_card']+=len(cards)-len(rows)
                 seen_here.update(r['canonical_key'] for r in rows)
                 combine(items, rows)
                 if required_key:
@@ -295,6 +308,7 @@ async def collect(browser, source, limit):
                 try:
                     async with asyncio.timeout(max(.1, min(24, deadline-time.monotonic()))):
                         nodes, links, _ = await page_data(page, url)
+                        diagnostics['raw_rows']+=len(nodes)
                         combine(items, [r for n in nodes if (r := story_post(scope, n))])
                         photos = dict.fromkeys(c['url'] for link in links if (c := candidate(link))
                                               and c['url'].startswith('https://www.facebook.com/photo/'))
@@ -302,6 +316,7 @@ async def collect(browser, source, limit):
                             if len(items) >= limit:
                                 break
                             _, _, parents = await page_data(page, photo, detail=True)
+                            diagnostics['raw_rows']+=len(parents)
                             combine(items, [r for n in parents if (r := story_post(scope, n))])
                             discovered.update(owned_story_links(scope, [n.get('url') or n.get('wwwURL') for n in parents]))
                         outcome = 'verified_media_parents' if photos else 'no_media_links'
@@ -333,6 +348,8 @@ async def collect(browser, source, limit):
     finally:
         await context.close()
     posts=[r for r in items.values() if r['text'].strip() or r['media_urls']]
+    exclusions['no_public_content']+=len(items)-len(posts)
+    diagnostics['rejected_rows']={k:v for k,v in exclusions.items() if v}
     posts=posts[:limit]
     for row in posts:
         row['source_url']=source['url']

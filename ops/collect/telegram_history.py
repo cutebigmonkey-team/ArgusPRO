@@ -64,6 +64,8 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             if not rows and status != 'no_verified_page':
                 status = 'unverified_markup'
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
+            cards=BeautifulSoup(body,'html.parser').select('.tgme_widget_message[data-post]')
+            pages[-1]['raw_rows']=len(cards)
             if parser_error:
                 # Keep recoverable cards but retry this page before advancing the cursor.
                 pages[-1].update(status=parser_error, fallback='telegram_html')
@@ -95,5 +97,6 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
     status=pages[-1]['status'] if pages else 'no_public_posts'
     overall='ok' if result and status in ('more_public_history','public_history_exhausted') else status
     return list(result.values()),overall,[{'tool':'telegram_public_history','status':overall,'posts':len(result),
+        'raw_rows':sum(p.get('raw_rows',0) for p in pages),
         'pages':pages,'history_state':'public_history_exhausted' if exhausted else 'pending',
         'full_platform_history_guaranteed':False}],update

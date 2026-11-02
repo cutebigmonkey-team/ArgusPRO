@@ -12,6 +12,9 @@ PART_BYTES = 8 * 1024**2
 MAX_PARTS = 16
 PARTS_FORMAT = 'argus-drive-parts-v1'
 
+def can_partition(name):
+    return name=='posts.json' or bool(re.fullmatch(r'package-[0-9a-f]{64}\.json',name))
+
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
@@ -106,7 +109,7 @@ class DriveStore:
         data = self.read_bytes(name, MAX_JSON)
         if data is None:return None
         value = json.loads(data)
-        if name=='posts.json' and isinstance(value,dict) and value.get('format')==PARTS_FORMAT:
+        if can_partition(name) and isinstance(value,dict) and value.get('format')==PARTS_FORMAT:
             return read_parts(self,value['parts'],value['sha256'])
         return value
 
@@ -139,7 +142,7 @@ class DriveStore:
 
     def json(self, name, value, mutable=False):
         data = encoded(value)
-        if name=='posts.json' and len(data)>MAX_JSON:
+        if can_partition(name) and len(data)>MAX_JSON:
             data=encoded({'format':PARTS_FORMAT,'parts':write_parts(self,data),'sha256':hashlib.sha256(data).hexdigest()})
         if len(data) > MAX_JSON: raise ValueError('Archive index exceeds 20 MiB; shard before expanding')
         return self.put(name, data, mutable)

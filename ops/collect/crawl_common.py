@@ -21,6 +21,8 @@ class CrawlState:
         if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
         if not 1<=limit<=100 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
         self.empty_feed=False
+        from candidate_audit import start
+        self.exclusions=start()
         self.source=source;self.limit=limit;self.max_pages=max_pages
         self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[];self.events=[]
         self.scheduled={source['url']};self.pending=[];self.stopped=False;self.robots={};self.last_request=0.0
@@ -114,10 +116,15 @@ class CrawlState:
         from web_pages import article_rows,article_links
         from article_enrichment import row_post
         posts=feed_posts(self.source,body,self.limit,base_url=url);is_feed=bool(posts)
-        if not posts:posts=[row_post(self.source,r) for r in article_rows(body,url)]
+        if not posts:
+            rows=article_rows(body,url)
+            self.exclusions['raw_input']+=len(rows)
+            posts=[row_post(self.source,r) for r in rows]
         for item in posts:
             key=item['canonical_key']
-            if not self.allowed(item['post_url']):continue
+            if not self.allowed(item['post_url']):
+                self.exclusions['off_site_permalink']+=1
+                continue
             previous=self.items.get(key)
             if previous:
                 if len(item['text'])>len(previous['text']):
@@ -165,4 +172,6 @@ class CrawlState:
 
     def result(self):
         return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,'requests':self.events[:32],
+                'raw_rows':self.exclusions['raw_input'],
+                'rejected_rows':{k:v for k,v in self.exclusions.items() if k!='raw_input'},
                 'status':'ok' if self.items else (self.errors[-1] if self.errors else 'no_public_posts' if self.empty_feed else 'unverified_markup')}
