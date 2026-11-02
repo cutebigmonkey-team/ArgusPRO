@@ -131,6 +131,13 @@ class ReportTests(unittest.TestCase):
         s=report['statistics'];self.assertEqual(s['posts'],2);self.assertEqual(s['sources'],1)
         self.assertEqual(s['assessed'],1);self.assertEqual(s['undated'],1);self.assertIsNone(s['engagement']);self.assertIsNone(s['views'])
         self.assertEqual(report['topics'][0]['count'],1)
+    def test_official_report_uses_catalog_origin_even_when_name_or_assessment_suggests_dsns(self):
+        items=[{**POST,'id':origin,'origin':origin} for origin in ('dsns','general','unknown')]
+        reports=build_reports({'items':items},{'general':{'official_source':True}},'2026-10-30T12:00:00Z')
+        counts={r['filters']['dsns']:r['statistics']['posts'] for r in reports
+                if r['filters']['period']=='all' and r['filters']['platform']=='all' and r['filters']['region']=='all'}
+        self.assertEqual(counts,{True:1,False:3})
+
     def test_custom_window_must_be_timezone_aware(self):
         with self.assertRaises(ValueError):build_reports(SNAPSHOT,{},SNAPSHOT['updated_at'],[{'from':'2026-10-01','to':'2026-10-30'}])
 

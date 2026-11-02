@@ -17,11 +17,6 @@ def timestamp(value):
     except (ValueError, TypeError): return None
 
 
-def official(item):
-    host = urlsplit(item.get('source_url') or item.get('url') or '').hostname or ''
-    return item.get('origin') == 'dsns' or host == 'dsns.gov.ua' or host.endswith('.dsns.gov.ua') or bool(re.search(r'(?<!\w)ДСНС(?!\w)', item.get('source_name', '')))
-
-
 def source(item):
     # Do not count every article URL as a separate source, or every platform
     # as one source. Unknown sources remain unknown.
@@ -55,7 +50,7 @@ def build_reports(snapshot, assessments, generated_at, extra_requests=()):
         values = result.get('assessments', {}) if result.get('status') == 'completed' else {}
         value = lambda key: values.get(key, {}).get('value')
         conn.execute('INSERT INTO posts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
-            p['id'], p['platform'], p.get('region', ''), int(result.get('official_source') is True or official(p)), source(p), timestamp(p.get('published_at')),
+            p['id'], p['platform'], p.get('region', ''), int(p.get('origin') == 'dsns'), source(p), timestamp(p.get('published_at')),
             int(bool(re.search(r'(?<!\w)ДСНС(?!\w)', p.get('text', '')))),
             value('sentiment'), value('topic'), value('risk'), value('relevance'), value('critical'), value('complaint'), value('resonance'),
             metric(p, 'likes'), metric(p, 'comments_count'), metric(p, 'views'), int(bool(values))))
