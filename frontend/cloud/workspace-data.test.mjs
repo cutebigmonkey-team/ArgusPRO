@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
+test('the real DSNS Air Alert post is in the Kyiv November 2 feed', () => {
+  const url='https://t.me/dsns_telegram/79375';
+  const post=item('telegram:dsns_telegram/79375',{url,origin:'dsns',published_at:'2026-11-01T22:00:03+00:00'});
+  const response=createWorkspaceData({items:[post]});
+  const from=Date.now; Date.now=()=>Date.parse('2026-11-02T12:00:00Z');
+  try {
+    const result=read(response,'/api/posts?origin=dsns&from=2026-11-02&to=2026-11-02');
+    assert.equal(result.body.posts[0].publicationDay,'2026-11-02');
+    assert.equal(result.body.posts[0].url,url);
+    assert.equal(read(response,'/api/posts?origin=general').body.posts.length,0);
+  } finally {Date.now=from;}
+});
 test('rediscovery does not promote an undated post or include it in a publication window', () => {
   const response = createWorkspaceData({items:[item('undated',{published_at:null,discovered_at:'2026-11-02T12:00:00Z'}),item('known')]});
   const ids = query => read(response,'/api/posts?'+query).body.posts.map(p=>p.id);

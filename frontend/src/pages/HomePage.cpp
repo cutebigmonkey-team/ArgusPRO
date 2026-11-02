@@ -48,10 +48,7 @@ AutoRefreshContext *g_autoRefreshContext = nullptr;
 
 std::string lower(const std::string &s)
 {
-    std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(),
-                    [](unsigned char c) { return std::tolower(c); });
-    return out;
+    return val(s).call<std::string>("toLowerCase");
 }
 
 std::string nowHms()
@@ -84,7 +81,7 @@ std::vector<Post> filteredPosts()
         }
         if (!from.empty())
         {
-            const std::string day = p.publishedAt.substr(0, 10);
+            const std::string &day = p.publicationDay;
             if (day < from) continue;
             if (!to.empty() && day > to) continue;
         }

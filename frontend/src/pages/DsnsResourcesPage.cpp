@@ -128,9 +128,7 @@ void scheduleAutoRefresh(int epoch, unsigned long generation)
 
 std::string lower(const std::string &s)
 {
-    std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::tolower(c); });
-    return out;
+    return val(s).call<std::string>("toLowerCase");
 }
 
 std::vector<const Post *> filteredPosts()
@@ -146,8 +144,7 @@ std::vector<const Post *> filteredPosts()
         if (g_region != "all" && p.region != g_region) continue;
         if (!fromDate.empty())
         {
-            const std::string d = p.publishedAt.substr(0, std::min<size_t>(10, p.publishedAt.size()));
-            if (d < fromDate || d > toDate) continue;
+            if (p.publicationDay < fromDate || (!toDate.empty() && p.publicationDay > toDate)) continue;
         }
         if (!q.empty())
         {

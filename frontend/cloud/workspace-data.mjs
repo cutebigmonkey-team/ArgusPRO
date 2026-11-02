@@ -30,6 +30,7 @@ export function toPost(item) {
     publishedAt: string(item.published_at),
     discoveredAt: string(item.discovered_at) || string(item.observed_at),
     publicationAt: string(item.published_at),
+    publicationDay: publicationDay(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
     likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
     viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
@@ -62,9 +63,8 @@ export function createWorkspaceData(snapshot, analysis = null) {
       (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
-      (isAnalytics ? withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now) :
-      (!q.get('from') || Date.parse(p.publishedAt) >= Date.parse(q.get('from'))) &&
-      (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to')))));
+      ((!isAnalytics && !q.has('from') && !q.has('to')) ||
+       withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
     let body;
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json':
