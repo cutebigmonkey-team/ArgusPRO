@@ -106,6 +106,10 @@ jobs:
           facebook_only: ${{ inputs.facebook_only }}
       - uses: ./.github/actions/candidate-feeds
         if: ${{ !inputs.facebook_only }}
+      - uses: ./.github/actions/facebook-x
+        id: facebook-x
+        if: ${{ !inputs.facebook_only }}
+        continue-on-error: true
       - uses: ./.github/actions/embed-tools
         if: ${{ !inputs.facebook_only }}
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
@@ -134,6 +138,7 @@ jobs:
           ARGUS_REMAINING_COLLECTION: '1'
           ARGUS_EMBED_COLLECTION: '1'
           ARGUS_CANDIDATE_FEEDS: ${{ inputs.facebook_only && '0' || '1' }}
+          ARGUS_FACEBOOK_X: ${{ steps.facebook-x.outcome == 'success' && '1' || '0' }}
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
           PUBLIC_PAGE: ${{ inputs.public_page }}
