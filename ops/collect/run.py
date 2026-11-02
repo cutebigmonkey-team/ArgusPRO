@@ -218,7 +218,15 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
-async def collect_source(browser,source,limit,media_fallback=False):
+async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None):
+    if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
+            and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
+        from source_adapters import collect
+        return await collect(browser, source, limit, media_fallback, collect_existing, actor_token)
+    return await collect_existing(browser, source, limit, media_fallback)
+
+
+async def collect_existing(browser,source,limit,media_fallback=False):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
@@ -362,6 +370,7 @@ async def run(args):
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Collection requires a GitHub-hosted runner')
     from tinyfish_fetch import TinyFetch
+    actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None)
     tinyfish = TinyFetch()
     start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
     catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
@@ -398,13 +407,19 @@ async def run(args):
                         items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursors.get(source['id']))
                         if update: state_updates[source['id']]=update
                     except Exception as error: items,status,attempts=[],error_code(error),[]
-                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
+                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token)
                 if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                     items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
                 if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
                     from facebook_x import enrich_one
                     await enrich_one(source, items, attempts)
-                if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
+                if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
+                    from source_adapters import WALL, enrich_detail, enrich_media
+                    if not any(a['status'] in WALL for a in attempts):
+                        await enrich_detail(source, items, attempts, actor_token)
+                    if args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in WALL for a in attempts):
+                        await enrich_media(items, attempts)
+                if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
