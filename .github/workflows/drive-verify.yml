@@ -8,7 +8,7 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns, catalog, collectors, facebook-collectors, media, public-probe, rss-probe, archive-check]
+        options: [verify, sample, tools, dns, catalog, collectors, facebook-collectors, facebook-older-pilot, facebook-older-all, media, public-probe, rss-probe, archive-check]
         default: verify
       collection_run_id:
         description: Completed full collection run to verify against the private archive
@@ -17,6 +17,15 @@ on:
 permissions:
   contents: read
 jobs:
+  facebook-older:
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'facebook-older-pilot' || inputs.mode == 'facebook-older-all')
+    uses: ./.github/workflows/facebook-older.yml
+    with:
+      phase: ${{ inputs.mode == 'facebook-older-all' && 'all' || 'pilot' }}
+      pilot: ${{ inputs.collection_run_id }}
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+      ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   archive-check:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'archive-check'
     needs: verify
