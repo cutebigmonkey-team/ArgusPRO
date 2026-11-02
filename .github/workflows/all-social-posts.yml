@@ -18,3 +18,4 @@ jobs:
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
       ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
       ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
+      ARGUS_APIFY_TOKEN: ${{ secrets.ARGUS_APIFY_TOKEN }}
