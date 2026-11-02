@@ -22,6 +22,8 @@ on:
         required: false
       ARGUS_MAX_BOT_TOKEN:
         required: false
+      ARGUS_APIFY_TOKEN:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -104,6 +106,10 @@ jobs:
           facebook_only: ${{ inputs.facebook_only }}
       - uses: ./.github/actions/candidate-feeds
         if: ${{ !inputs.facebook_only }}
+      - uses: ./.github/actions/additional-social
+        id: additional
+        if: ${{ !inputs.facebook_only }}
+        continue-on-error: true
       - uses: ./.github/actions/embed-tools
         if: ${{ !inputs.facebook_only }}
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
@@ -123,6 +129,9 @@ jobs:
           ARGUS_REMAINING_COLLECTION: '1'
           ARGUS_EMBED_COLLECTION: '1'
           ARGUS_CANDIDATE_FEEDS: ${{ inputs.facebook_only && '0' || '1' }}
+          ARGUS_ADDITIONAL_SOCIAL: ${{ steps.additional.outcome == 'success' && '1' || '0' }}
+          ARGUS_APIFY_REELS_ENABLED: ${{ vars.ARGUS_APIFY_REELS_ENABLED }}
+          ARGUS_APIFY_TOKEN: ${{ vars.ARGUS_APIFY_REELS_ENABLED == 'true' && secrets.ARGUS_APIFY_TOKEN || '' }}
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
           PUBLIC_PAGE: ${{ inputs.public_page }}

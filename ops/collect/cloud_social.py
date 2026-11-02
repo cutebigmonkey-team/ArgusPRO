@@ -168,7 +168,7 @@ async def process(command, root, output, timeout=50, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k in
            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
     if extra_env:
-        if set(extra_env) not in ({'ARGUS_VK_TOKEN'},{'ARGUS_MAX_BOT_TOKEN'}):
+        if set(extra_env) not in ({'ARGUS_VK_TOKEN'},{'ARGUS_MAX_BOT_TOKEN'},{'ARGUS_APIFY_TOKEN'}):
             raise ValueError('invalid_worker_environment')
         env.update(extra_env)
     env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),

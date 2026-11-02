@@ -218,7 +218,7 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
-async def collect_source(browser,source,limit,media_fallback=False):
+async def collect_source(browser,source,limit,media_fallback=False,*,apify_token=None):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
@@ -245,9 +245,19 @@ async def collect_source(browser,source,limit,media_fallback=False):
     if platform=='max':
         from max_sdk import collect as max_collect
         return await max_collect(source,limit)
+    if os.environ.get('ARGUS_ADDITIONAL_SOCIAL') == '1' and platform in ('facebook', 'threads', 'x'):
+        from additional_social import read, reader_for
+        from cloud_social import STOP
+        tool = reader_for(source)
+        if tool:
+            items, attempt = await read(tool, source, min(limit, 100))
+            attempts.append(attempt)
+            if items or attempt['status'] in STOP | {'unexpected_destination'}:
+                return items, attempt['status'], attempts
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('telegram','threads'):
         from cloud_social import collect as cloud_collect
-        items,attempts=await cloud_collect(source,min(limit,100))
+        items,extra_attempts=await cloud_collect(source,min(limit,100))
+        attempts.extend(extra_attempts)
         return items,attempts[-1]['status'],attempts
     profile_path=urllib.parse.urlsplit(source['url']).path
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
@@ -258,6 +268,16 @@ async def collect_source(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+        if os.environ.get('ARGUS_ADDITIONAL_SOCIAL') == '1':
+            from additional_social import read, reader_for
+            from cloud_social import STOP
+            if gateway_status in STOP:
+                return [], gateway_status, attempts
+            tool = reader_for(source)
+            if tool:
+                items, attempt = await read(tool, source, min(limit, 100), apify_token=apify_token)
+                attempts.append(attempt)
+                if items:return items, 'ok', attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from embed_social import collect as embed_collect, STOP
         items, extra_attempts = await embed_collect(source,min(limit,100))
@@ -355,6 +375,7 @@ async def run(args):
         raise RuntimeError('Collection requires a GitHub-hosted runner')
     from tinyfish_fetch import TinyFetch
     tinyfish = TinyFetch()
+    apify_token = os.environ.pop('ARGUS_APIFY_TOKEN', None)
     start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
     catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
     sources=catalog['sources']; results=[]; all_posts={}
@@ -390,10 +411,13 @@ async def run(args):
                         items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursors.get(source['id']))
                         if update: state_updates[source['id']]=update
                     except Exception as error: items,status,attempts=[],error_code(error),[]
-                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
+                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,apify_token=apify_token)
                 if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                     items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
-                if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
+                if items and status == 'ok' and os.environ.get('ARGUS_ADDITIONAL_SOCIAL') == '1' and source['platform'] in ('x', 'instagram'):
+                    from additional_social import enrich_one
+                    await enrich_one(items, attempts)
+                if (status=='http_429' or any(a['status']=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_ADDITIONAL_SOCIAL','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],

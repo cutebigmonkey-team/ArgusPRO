@@ -113,3 +113,23 @@ tests passed. The archive contained 1493 records after import; replay returned
 `already_imported` and left the catalog and record count unchanged. The different
 Telegram count from the earlier probe reflects the later live preview snapshot,
 not additional browser probe records being inserted.
+
+## Additional public readers
+
+The full platform workflow prepares the revisions in `ops/collect/additional-upstreams.json`.
+Each source report records the attempted reader, status and record count. The Facebook-only
+browser job keeps its dedicated collection path.
+
+| Reader | Data used by ARGUS |
+| --- | --- |
+| tamnd/facebook-cli | Anonymous feed or permalink JSONL. A profile result requires an owned post URL or matching author metadata. |
+| vladyslav-hord/Threads-Scraper-Meta and data-scrape/threads-scraper | Two parsers share one public Threads page. ARGUS checks the author's username and post code before accepting text, media or counts. |
+| yshmarov/x2md | A known X status can supply text, article blocks and media through FxTwitter. ARGUS checks the response ID and author. |
+| andresayac/instapick | An ARGUS port of the public HTML and GraphQL reader collects up to 20 unique comments, including replies, from one verified Instagram post per source. Comment IDs and parent IDs are stored separately from the caption. |
+| SirMist/instagram-profile-reels-scraper | The repository describes the hosted actor `scrapebase/instagram-profile-reels-scraper`. The optional fallback requests up to five items for one profile and checks each returned owner. |
+
+The Apify fallback requires the GitHub repository variable `ARGUS_APIFY_REELS_ENABLED=true`
+and the Actions secret `ARGUS_APIFY_TOKEN` on the calling workflow. Enabling it allows
+billable actor runs. Its GitHub pin identifies the reviewed input/output documentation.
+The actor implementation is hosted by Apify. Public access restrictions and empty results
+are recorded in the source report.

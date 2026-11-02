@@ -82,6 +82,27 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(saved['text'].count(analysis), 1)
             self.assertTrue(saved['text'].startswith(caption if day == 1 else 'Updated caption'))
 
+    def test_instagram_comments_survive_caption_only_refresh(self):
+        media = self.root / 'media-only-links'
+        media.mkdir()
+        item = {'platform': 'instagram', 'canonical_key': 'instagram:Abc123',
+                'post_url': 'https://www.instagram.com/reel/Abc123/', 'media': [],
+                'published_at': None, 'text': 'Caption'}
+        comments = [{'id': '123', 'text': 'Reply', 'author': 'user'}]
+        for day in (1, 2):
+            row = {**item, 'observed_at': f'2026-01-0{day}T00:00:00Z'}
+            if day == 1:
+                row.update(instagram_comments=comments, instagram_comments_commit='c' * 40)
+            source = self.root / 'posts.jsonl'
+            source.write_text(json.dumps(row) + '\n')
+            package = self.root / f'instagram-{day}.zip'
+            pack(source, media, package)
+            publish(self.store, package)
+            saved = load_snapshot(self.store)['items'][0]
+            self.assertEqual(saved['text'], 'Caption')
+            self.assertEqual(saved['instagram_comments'], comments)
+            self.assertEqual(saved['instagram_comments_commit'], 'c' * 40)
+
     def test_tampered_catalog_snapshot_rejected(self):
         publish(self.store,self.package,True)
         catalog=self.store.read_json('catalog.json')

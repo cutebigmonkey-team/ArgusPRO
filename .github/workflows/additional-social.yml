@@ -1,0 +1,44 @@
+name: Verify additional public social parsers
+on:
+  push:
+    branches: [codex/additional-social-parsers]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 requests==2.34.2
+      - uses: ./.github/actions/additional-social
+      - run: python -m unittest discover -s ops/collect -p test_additional_social.py -v
+      - name: Probe four public surfaces without archive credentials
+        working-directory: ops/collect
+        env:
+          ARGUS_SOCIAL_TOOLS: ${{ github.workspace }}/.social-tools
+        run: |
+          python - <<'PY'
+          import asyncio, json, os
+          from additional_social import read
+          async def probe():
+              cases = [('facebook-cli', 'facebook', 'https://www.facebook.com/DSNSKyiv'),
+                       ('threads-meta', 'threads', 'https://www.threads.com/@dsns_kyiv'),
+                       ('instapick', 'instagram', 'https://www.instagram.com/p/DMNbY-TRBlZ/'),
+                       ('x2md', 'x', 'https://x.com/yarotheslav/status/2015892349688111187')]
+              for tool, platform, url in cases:
+                  items, attempt = await read(tool, {'platform': platform, 'url': url}, 3)
+                  attempt.pop('comments', None)
+                  print(json.dumps(attempt), flush=True)
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                      print(tool, attempt['status'], len(items), 'posts,', attempt.get('comment_count', 0), 'comments  ', file=out)
+                  if attempt['status'] in ('collection_failed', 'worker_failed', 'tool_unavailable', 'invalid_source'):
+                      raise RuntimeError('Reader failed its execution contract')
+          asyncio.run(probe())
+          PY

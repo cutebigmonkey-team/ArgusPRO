@@ -1,0 +1,8 @@
+{
+  "facebook-cli": {"repository":"tamnd/facebook-cli","commit":"f50ef61d4d8444d7902f5c15791b097f49e72e5e"},
+  "instapick": {"repository":"andresayac/instapick","commit":"c89ce99756f06948465163727c23fedae7bbb2a2"},
+  "instagram-profile-reels-scraper": {"repository":"SirMist/instagram-profile-reels-scraper","commit":"c6f874104f47c89fd1784548f65d1d7bb8025f11"},
+  "x2md": {"repository":"yshmarov/x2md","commit":"6fd2ed7d0e61af72cfd677ed67bfe23e6c58fe91"},
+  "threads-meta": {"repository":"vladyslav-hord/Threads-Scraper-Meta","commit":"3abd7dabcb1bfa24e9f1ac90bcac78f50b4f63c9"},
+  "threads-data-scrape": {"repository":"data-scrape/threads-scraper","commit":"068bf10b0999da7e20329eb4a75a4f1a44e6d0d9"}
+}

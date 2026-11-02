@@ -1,0 +1,26 @@
+name: Prepare additional public social parsers
+description: Fetch reviewed parsers and compile the anonymous Facebook CLI
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        python - <<'PY'
+        import json, sys
+        from pathlib import Path
+        sys.path.insert(0, 'ops/collect')
+        from cloud_social import require_cloud, tool_root
+        from setup_social import checkout
+        require_cloud()
+        pins = json.loads(Path('ops/collect/additional-upstreams.json').read_text())
+        root = tool_root()
+        root.mkdir(exist_ok=True)
+        checkout(root, {name: pins[name] for name in ('facebook-cli', 'x2md', 'threads-meta', 'threads-data-scrape')})
+        PY
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .social-tools/facebook-cli/go.mod
+        cache-dependency-path: .social-tools/facebook-cli/go.sum
+    - shell: bash
+      working-directory: .social-tools/facebook-cli
+      run: go build -mod=readonly -trimpath -o ../fb ./cmd/fb
