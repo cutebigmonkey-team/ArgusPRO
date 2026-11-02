@@ -27,7 +27,8 @@ export function toPost(item) {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
     sourceName: name || item.platform, region: string(item.region),
-    publishedAt: string(item.published_at) || string(item.observed_at),
+    publishedAt: string(item.published_at),
+    discoveredAt: string(item.discovered_at) || string(item.observed_at),
     publicationAt: string(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
     likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
@@ -35,7 +36,8 @@ export function toPost(item) {
   };
 }
 export function createWorkspaceData(snapshot, analysis = null) {
-  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
+  const newest = field => (a,b) => (Date.parse(b[field]) || -Infinity) - (Date.parse(a[field]) || -Infinity);
+  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
@@ -61,7 +63,8 @@ export function createWorkspaceData(snapshot, analysis = null) {
       (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to')))));
     let body;
     switch (u.pathname) {
-      case '/api/posts': case '/fixtures/posts.json': body = {posts: match}; break;
+      case '/api/posts': case '/fixtures/posts.json':
+        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;

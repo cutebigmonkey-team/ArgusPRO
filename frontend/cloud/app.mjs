@@ -27,7 +27,7 @@ function sourceLink(url,label) {
 function card(item) {
   const el=node('article','','card'), title=node('h2',item.tool || item.platform);
   if(item.sample) title.append(node('span','Тестовий матеріал','badge'));
-  el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.observed_at),'meta'));
+  el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.discovered_at || item.observed_at),'meta'));
   if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
   if(item.source_match==='search_query_only') el.append(node('p','Авторство не підтверджено: знайдено за пошуковим запитом.','meta'));
   el.append(node('p',item.text.slice(0,2500),'text'));

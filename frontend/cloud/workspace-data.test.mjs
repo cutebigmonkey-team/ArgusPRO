@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
+test('rediscovery does not promote an undated post or include it in a publication window', () => {
+  const response = createWorkspaceData({items:[item('undated',{published_at:null,discovered_at:'2026-11-02T12:00:00Z'}),item('known')]});
+  const ids = query => read(response,'/api/posts?'+query).body.posts.map(p=>p.id);
+  assert.deepEqual(ids(''),['known','undated']);
+  assert.deepEqual(ids('sort=discovered_at'),['undated','known']);
+  assert.deepEqual(ids('from=2026-11-02'),[]);
+});
 test('real archive maps to the main feed; samples are excluded; all rows are searchable', () => {
   const response = createWorkspaceData({items:[...Array.from({length:1205}, (_,i)=>item(String(i))),item('sample',{sample:true})]});
   const result = read(response,'/api/posts?limit=1000&origin=general');

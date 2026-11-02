@@ -39,7 +39,7 @@ async function refresh() {
     const {snapshot,analysis,warning} = await readData();
     if (current !== generation) return;
     const changed = snapshot.updated_at !== snapshotDate || analysis?.updated_at !== analysisDate;
-    update(snapshot,analysis,warning);
+    if (changed || warning) update(snapshot,analysis,warning);
     if (changed) window.dispatchEvent(new PopStateEvent('popstate'));
   } catch(e) {
     if (current === generation) {
@@ -67,6 +67,7 @@ button.onclick = async () => {
 };
 document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
 document.getElementById('cloud-refresh').onclick = refresh;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const menu = document.getElementById('cloud-menu');
 menu.onclick = () => menu.setAttribute('aria-expanded', String(document.body.classList.toggle('cloud-menu-open')));
 document.addEventListener('click', event => {

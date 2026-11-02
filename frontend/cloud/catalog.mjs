@@ -62,7 +62,7 @@ export function summarize(items) {
   const files = new Map();
   for (const item of items) {
     platforms[item.platform] = (platforms[item.platform] || 0) + 1;
-    const date = String(item.published_at || item.observed_at || '').slice(0,10);
+    const date = String(item.published_at || '').slice(0,10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days[date] = (days[date] || 0) + 1;
     for (const f of item.files) files.set(f.sha256,f.size);
   }

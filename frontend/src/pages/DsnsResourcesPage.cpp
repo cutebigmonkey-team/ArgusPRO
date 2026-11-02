@@ -351,7 +351,7 @@ val buildCard(const Post &p)
     dom::appendChild(submeta, dotSpan);
     val timeSpan = dom::createEl("span");
     dom::appendChild(timeSpan, dom::icon("calendar", 11));
-    dom::appendText(timeSpan, dateutil::relativeFromNow(p.publishedAt));
+    dom::appendText(timeSpan, p.publishedAt.empty() ? "Дата публікації невідома" : dateutil::relativeFromNow(p.publishedAt));
     dom::appendChild(submeta, timeSpan);
     dom::appendChild(metaText, submeta);
     dom::appendChild(metaRow, metaText);
