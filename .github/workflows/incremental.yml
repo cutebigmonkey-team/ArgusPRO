@@ -12,6 +12,9 @@ on:
       reviewed_social:
         type: boolean
         default: false
+      reviewed_platform:
+        type: string
+        default: all
     secrets:
       ARGUS_DRIVE_OAUTH:
         required: true
@@ -52,9 +55,10 @@ jobs:
           BACKFILL_SOURCE: ${{ inputs.source_id }}
           BACKFILL_URL: ${{ inputs.post_url }}
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+          REVIEWED_PLATFORM: ${{ inputs.reviewed_platform }}
         run: |
           if [ "$REVIEWED_SOCIAL" = "true" ]; then
-            python ops/collect/catalog_scope.py --reviewed-social
+            python ops/collect/catalog_scope.py --reviewed-social --platform "$REVIEWED_PLATFORM"
           else
             python ops/collect/catalog_scope.py --incremental
           fi
@@ -86,7 +90,7 @@ jobs:
           path: registry
       - if: inputs.reviewed_social
         run: python -m playwright install chromium
-      - if: inputs.reviewed_social
+      - if: inputs.reviewed_social && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform)
         uses: ./.github/actions/source-adapters
         with:
           media: 'false'
@@ -96,7 +100,7 @@ jobs:
           if [ "$REVIEWED_SOCIAL" = "true" ]; then
             python -m pip install requests==2.34.2
             export ARGUS_SOURCE_ADAPTERS=1
-            options=(--public-page)
+            options=(--public-page --cursors registry/cursors.json)
           else
             options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
           fi

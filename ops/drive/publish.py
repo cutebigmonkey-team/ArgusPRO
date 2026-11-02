@@ -106,7 +106,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
-                for field in ('source_match','capture_mode'):
+                for field in ('source_match','capture_mode','publisher_embed_url'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
                 if post['platform'] == 'instagram':

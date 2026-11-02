@@ -479,7 +479,7 @@ async def run(args):
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     if incremental:paced['youtube']=1.0
-    locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
+    locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set(catalog.get('cooling_platforms',[]))
     x_reads = {}
     async with async_playwright() as playwright:
         import shutil
@@ -550,6 +550,16 @@ async def run(args):
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
             if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in paced:
                 paused_platforms.add(source['platform'])
+            if (not items and source['platform']=='tiktok' and
+                    any(r.get('kind')=='publisher_embed' for r in source.get('references',[]))):
+                from public_embeds import publisher_tiktok
+                try:
+                    async with asyncio.timeout(max(.01,155-(time.monotonic()-begin))):
+                        recovered,attempt=await asyncio.to_thread(publisher_tiktok,source,args.posts)
+                    attempts.append(attempt)
+                    items=recovered
+                except Exception as error:
+                    attempts.append({'tool':'publisher_tiktok_embed','status':error_code(error),'posts':0})
             checked_at=now()
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
             for item in items:
@@ -649,7 +659,7 @@ async def run(args):
             for source in group:
                 await one(source)
 
-        batch_x = 'x' not in disabled and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
+        batch_x = 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
         x_group = [s for s in ready if batch_x and s['platform'] == 'x']
         jobs = [one(s) for s in ready if not batch_x or s['platform'] != 'x']
         if x_group:

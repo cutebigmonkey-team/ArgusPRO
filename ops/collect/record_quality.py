@@ -28,12 +28,18 @@ def merge_observations(previous, incoming):
     teaser=newer.get('text','').rstrip('…. ').strip()
     shorter_preview=(newer.get('text_may_be_truncated') is True and bool(teaser) and
                      older.get('text','').startswith(teaser) and len(older['text'])>len(newer['text']))
-    if older.get('text') and (not newer.get('text') or shorter_preview or
+    native_before_embed=(newer.get('capture_mode')=='publisher_tiktok_embed' and
+                         older.get('capture_mode')!='publisher_tiktok_embed' and bool(older.get('text')))
+    if older.get('text') and (not newer.get('text') or shorter_preview or native_before_embed or
             (full_text(older) and newer.get('text_may_be_truncated') is True)):
         result['retained_text_observed_at']=older['observed_at']
         for field in ('text', 'text_may_be_truncated', 'facebook_text_source'):
             if field in older:
                 result[field] = older[field]
+        if native_before_embed:
+            for field in ('capture_mode','tool'):
+                if field in older: result[field]=older[field]
+                else: result.pop(field,None)
     if not newer.get('published_at') and older.get('published_at') and not older.get('published_at_is_estimated'):
         result['published_at'] = older['published_at']
         result['retained_date_observed_at']=older['observed_at']

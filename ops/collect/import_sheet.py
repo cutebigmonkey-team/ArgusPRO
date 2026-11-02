@@ -141,7 +141,7 @@ def preserve_verified_profiles(catalog, previous):
     for profile in previous.get('sources', []):
         if not is_verified_profile(profile):
             continue
-        evidence = [ref for ref in profile['references'] if ref.get('kind') == 'verified_public_profile']
+        evidence = [ref for ref in profile['references'] if ref.get('kind') in ('verified_public_profile','publisher_embed')]
         key = (profile['platform'], profile['url'])
         if key not in sources:
             sources[key] = profile

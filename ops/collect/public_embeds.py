@@ -27,6 +27,68 @@ def handle(source):
     return name
 
 
+def publisher_tiktok_rows(source, body, page_url):
+    """Read the publisher's own native TikTok blockquotes without loading TikTok."""
+    from candidate_feeds import tiktok_target
+    from run import post
+    owner=handle(source).lower()
+    rows={}
+    for block in BeautifulSoup(body,'html.parser').select('blockquote.tiktok-embed[cite][data-video-id]'):
+        target=tiktok_target(block['cite'])
+        if not target or target[1].lower()!=owner or target[2]!=block['data-video-id']:
+            continue
+        section=block.find('section',recursive=False)
+        author=section.find('a',href=True) if section else None
+        byline=tiktok_target(author['href']) if author else None
+        if not byline or byline[2] or byline[1].lower()!=owner:
+            continue
+        author.decompose()
+        for node in section.select('script,style,a[href]'):
+            link=urlsplit(node.get('href',''))
+            if node.name!='a' or (link.hostname in ('www.tiktok.com','tiktok.com') and link.path.startswith('/music/')):
+                node.decompose()
+        stamp=section.select_one('time[datetime]')
+        text=section.get_text(' ',strip=True)
+        if text.lower()=='@'+owner:text=''
+        media=[n['src'] for n in section.select('video[src],video source[src],img[src]')]
+        if not text and not media:continue
+        key='tiktok:'+target[2]
+        item=post(source,key,'https://www.tiktok.com/@'+owner+'/video/'+target[2],text,
+                  stamp['datetime'] if stamp else None,media)
+        if not item['text'] and not item['media_urls']:continue
+        item.update(capture_mode='publisher_tiktok_embed',publisher_embed_url=page_url,text_may_be_truncated=True)
+        rows[key]=item
+    return list(rows.values())
+
+
+def publisher_tiktok(source, limit):
+    from crawl_common import CrawlState
+    from import_sheet import is_verified_profile
+    from run import error_code
+    from url_identity import same_site
+    refs=source.get('references',[])
+    homes=[r['url'] for r in refs if r.get('kind')=='verified_public_profile']
+    pages=list(dict.fromkeys(r['url'] for r in refs if r.get('kind')=='publisher_embed'
+                             and any(same_site(r['url'],home) for home in homes)))[:4]
+    rows={}; errors=[]
+    if source['platform']!='tiktok' or not is_verified_profile(source) or not pages:
+        return [],{'tool':'publisher_tiktok_embed','status':'no_verified_pages','posts':0}
+    reader=CrawlState({'platform':'rss','url':pages[0]},min(5,limit),len(pages))
+    for url in pages:
+        if not same_site(url,pages[0]):continue
+        try:
+            body,final=reader.read(url)
+            for item in publisher_tiktok_rows(source,body,final):
+                rows[item['canonical_key']]=item
+        except Exception as error:
+            errors.append(error_code(error))
+            if reader.stopped:break
+        if len(rows)>=limit:break
+    items=list(rows.values())[:limit]
+    return items,{'tool':'publisher_tiktok_embed','status':'ok' if items else errors[-1] if errors else 'unverified_markup',
+                  'posts':len(items),'errors':errors,'keys':[r['canonical_key'] for r in items]}
+
+
 def parse_tiktok(body,source,limit):
     from run import post
     name=handle(source);soup=BeautifulSoup(body,'html.parser');items={}
