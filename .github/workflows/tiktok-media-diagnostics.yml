@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
       - run: python3 ops/collect/diagnose_tiktok_clip.py
       - uses: actions/upload-artifact@v4
         with:
