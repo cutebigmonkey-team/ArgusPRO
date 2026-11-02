@@ -1,4 +1,4 @@
-import {fileId,validateCatalog,validateSnapshot} from './catalog.mjs';
+import {fileId,validateCatalog,readSnapshotDocument} from './catalog.mjs';
 import {validateAnalysis} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
@@ -85,15 +85,18 @@ async function checkFolder() {
   if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
 }
 export async function readArchive() {
+  const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
   if(!catalogFile) return {items:[],packages:[],updated_at:null};
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
   if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalog.snapshot_id) return cached.value;
-  const data=await fetchBytes('files/'+catalog.snapshot_id+'?alt=media',MAX_INDEX);
-  const hash=await checksum(data);
-  if(hash!==catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
-  const value=validateSnapshot(JSON.parse(new TextDecoder().decode(data)));
+  const fetchFile=(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  };
+  const value=await readSnapshotDocument(catalog,fetchFile,checksum);
+  if(current!==generation) throw new Error('Сеанс завершено.');
   cached={sha:catalog.snapshot_sha256,id:catalog.snapshot_id,value};
   return value;
 }

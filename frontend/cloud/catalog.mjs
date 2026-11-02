@@ -6,8 +6,38 @@ export function captureLabel(item) {
 }
 export function validateCatalog(value) {
   if (!value || value.format !== FORMAT || !fileId(value.snapshot_id) ||
-      !/^[a-f0-9]{64}$/.test(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');
+      !/^[a-f0-9]{64}$/.test(value.snapshot_sha256) ||
+      ('snapshot_manifest_sha256' in value && !/^[a-f0-9]{64}$/.test(value.snapshot_manifest_sha256))) throw new Error('Невірний формат каталогу.');
   return value;
+}
+export async function readSnapshotDocument(catalog, fetchFile, checksum) {
+  const decoder=new TextDecoder('utf-8',{fatal:true}), maxPart=8*1024*1024;
+  const damaged=()=>new Error('Не збігається контрольна сума або розмір індексу.');
+  let bytes=await fetchFile(catalog.snapshot_id,20*1024*1024);
+  if (await checksum(bytes)!==(catalog.snapshot_manifest_sha256 || catalog.snapshot_sha256)) throw damaged();
+  if (catalog.snapshot_manifest_sha256) {
+    const m=JSON.parse(decoder.decode(bytes));
+    if (m?.format!=='argus-json-parts-v1' || m.sha256!==catalog.snapshot_sha256 ||
+        !Number.isSafeInteger(m.size) || m.size<=0 || m.size>16*maxPart ||
+        !Array.isArray(m.parts) || !m.parts.length || m.parts.length>16) throw damaged();
+    let total=0;
+    for (const part of m.parts) {
+      if (!fileId(part?.id) || !/^[a-f0-9]{64}$/.test(part.sha256) ||
+          !Number.isSafeInteger(part.size) || part.size<=0 || part.size>maxPart) throw damaged();
+      total+=part.size;
+    }
+    if (total!==m.size) throw damaged();
+    bytes=new Uint8Array(total);
+    let offset=0;
+    for (const part of m.parts) {
+      const data=await fetchFile(part.id,part.size);
+      if (data.length!==part.size || await checksum(data)!==part.sha256) throw damaged();
+      bytes.set(data,offset);
+      offset+=data.length;
+    }
+    if (await checksum(bytes)!==catalog.snapshot_sha256) throw damaged();
+  }
+  return validateSnapshot(JSON.parse(decoder.decode(bytes)));
 }
 export function validateSnapshot(value) {
   if (!value || !Array.isArray(value.items) || value.items.length > 50000 || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
