@@ -30,7 +30,6 @@ jobs:
           async def probe():
               cases = [('facebook-cli', 'facebook', 'https://www.facebook.com/DSNSKyiv'),
                        ('threads-meta', 'threads', 'https://www.threads.com/@dsns_kyiv'),
-                       ('instapick', 'instagram', 'https://www.instagram.com/p/DMNbY-TRBlZ/'),
                        ('x2md', 'x', 'https://x.com/yarotheslav/status/2015892349688111187')]
               for tool, platform, url in cases:
                   items, attempt = await read(tool, {'platform': platform, 'url': url}, 3)
@@ -42,3 +41,16 @@ jobs:
                       raise RuntimeError('Reader failed its execution contract')
           asyncio.run(probe())
           PY
+      - name: Build the pinned free Threads reader
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, 'ops/collect')
+          from cloud_social import MANIFEST, tool_root
+          from setup_social import checkout
+          checkout(tool_root(), {'threads-agent': MANIFEST['threads-agent']})
+          PY
+          cd .social-tools/threads-agent
+          go build -mod=readonly -trimpath -o ../th ./cmd/th
+      - name: Check free Threads and Instagram access on catalog URLs
+        run: python ops/collect/probe_free_meta.py
