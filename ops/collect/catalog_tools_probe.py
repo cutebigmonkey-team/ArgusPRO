@@ -18,13 +18,11 @@ async def main():
     sources = {s['url']: s for s in catalog['sources'] if s.get('enabled', True) and source_valid(s)}
     registry = validate(json.loads(Path('registry/collectors.json').read_text()))
     enabled = {c['platform'] for c in registry['collectors'] if c['enabled']}
-    checks = [
-        ('fbgql', 'https://www.facebook.com/dsns.gov.ua', adapter),
-        ('fbgql', 'https://www.facebook.com/dsns.rivne', adapter),
-        ('fbgql', 'https://www.facebook.com/dsnskharkiv', adapter),
-        ('fbgql', 'https://www.facebook.com/dsnschernihiv', adapter),
-        ('fbgql', 'https://www.facebook.com/dsnspoltava', adapter),
-        ('facebook-scraper', 'https://www.facebook.com/lvivdsns', library),
+    regional = [s['url'] for s in catalog['sources'] if s['platform'] == 'facebook'
+                and ' '.join(s['name'].lower().split()).startswith(('головне управління дснс', 'гу дснс'))]
+    facebook_pages = ['https://www.facebook.com/dsns.gov.ua', *regional]
+    checks = [('fbgql', url, adapter) for url in dict.fromkeys(facebook_pages)] + [
+        ('facebook-scraper', 'https://www.facebook.com/101obuhiv', library),
         ('instaloader', 'https://www.instagram.com/bs_dsns', library),
         ('gallery-dl', 'https://www.instagram.com/dniprovske_dsns', embed),
         ('TikTok-Api', 'https://www.tiktok.com/@dsns.kharkiv', adapter),
@@ -51,7 +49,7 @@ async def main():
             records.extend({'tool': tool, 'post': post} for post in items)
             if report['status'] in ('http_429', 'rate_limited'):
                 paused.add(source['platform'])
-        reports.append({**report, 'url': url})
+        reports.append({**report, 'url': url, 'name': source['name'] if source else ''})
         print(json.dumps(reports[-1]), flush=True)
     out = Path('collection/catalog-tools')
     out.mkdir(parents=True, exist_ok=True)

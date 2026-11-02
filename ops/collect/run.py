@@ -235,7 +235,8 @@ async def collect_source(browser,source,limit,media_fallback=False):
     if platform=='facebook' and browser:
         from facebook_feed import collect as collect_feed
         try:
-            items,status,attempts=await collect_feed(browser,source,limit)
+            items,status,feed_attempts=await collect_feed(browser,source,limit)
+            attempts.extend(feed_attempts)
         except Exception as error:
             status=error_code(error)
             attempts.append({'tool':'facebook_public_feed','status':status,'posts':0})

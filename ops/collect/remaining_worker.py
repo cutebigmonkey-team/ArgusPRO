@@ -148,7 +148,12 @@ def fbgql(source, http, limit=5):
     runner._under_post_cap = lambda posts, job: False
     job = ScrapeJob(page=source['url'], max_posts=limit, posts_only=True, anonymous=True,
                     workers=1, max_comments=0, reply_fb_cap=0, min_interval_sec=1)
-    plan = runner.prepare(job)
+    try:
+        plan = runner.prepare(job)
+    except ValueError as error:
+        if str(error).startswith("Could not resolve numeric id"):
+            raise StopCollection('page_id_unresolved')
+        raise
     expected = owner(source['url'])
     rows = []
     for post in plan.posts[:limit]:
