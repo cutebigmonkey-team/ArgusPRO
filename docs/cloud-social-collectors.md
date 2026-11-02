@@ -113,3 +113,30 @@ tests passed. The archive contained 1493 records after import; replay returned
 `already_imported` and left the catalog and record count unchanged. The different
 Telegram count from the earlier probe reflects the later live preview snapshot,
 not additional browser probe records being inserted.
+
+## Public source adapters
+
+The platform workflow starts pinned Pravaha, tamnd/threads-cli and scrapedog-cobalt
+on disposable runners for the relevant catalog shards. Pravaha uses its loopback
+API and ephemeral PostgreSQL/Redis stores. It reads one timeline page or a known
+tweet. The Threads CLI reads an anonymous profile feed or a single post.
+
+For identified Instagram, Threads and TikTok URLs, ARGUS implements the public
+Open Graph strategy from makerskills/social-fetch. It requires a matching page
+identity and marks preview text as potentially truncated. Cobalt resolves media
+for at most one verified post per source when media fallback is enabled and
+media links are missing. Only public HTTPS URLs can be retained. Runner-local
+tunnels are reported as `temporary_tunnel`.
+
+Two optional Apify fallbacks require the Actions secret `ARGUS_APIFY_TOKEN`.
+Set the repository variable `ARGUS_LOGIOVER_ENABLED=true` to allow the
+`logiover/threads-scraper` actor or `ARGUS_SOCIALDATAAPI_REELS_ENABLED=true` for
+`socialdataapi/instagram-single-reels-scraper`. Each permits a billable call
+after free reads return no posts. The Threads cap is five posts per source.
+The Reels actor receives one specific URL. Access restrictions stop the chain.
+The manifest `ops/collect/source-adapters.json` pins executable dependencies
+and the reviewed documents for the hosted actors and social-fetch.
+
+On 2026-11-02 Apify returned 404 for the RiseHaza README's actor, both by
+slug and by its original ID `LvIta9V0cdWV8f9E5`. The separately enabled replacement uses socialdataapi actor ID
+`ZOChpvBhFGxNLydzz` and its flat result schema.
