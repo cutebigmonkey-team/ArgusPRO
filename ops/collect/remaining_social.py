@@ -123,6 +123,8 @@ async def adapter(source, limit, tool):
 
 async def collect(source, limit, *, skip=()):
     require_cloud()
+    from record_quality import merge_observations
+    collected = {}
     attempts = []
     deadline = time.monotonic() + 75
     from source_health import preferred
@@ -143,7 +145,10 @@ async def collect(source, limit, *, skip=()):
             items, attempt = [], diagnostic(tool, 'adapter_failed', [])
         attempt['seconds'] = round(time.monotonic()-started,2)
         attempts.append(attempt)
-        if items or attempt['status'] in STOP:
-            return items, attempts
+        for item in items:
+            key = item['canonical_key']
+            collected[key] = merge_observations(collected.get(key), item)
+        if len(collected) >= limit or attempt['status'] in STOP:
+            break
         await asyncio.sleep(1)
-    return [], attempts
+    return list(collected.values())[:limit], attempts

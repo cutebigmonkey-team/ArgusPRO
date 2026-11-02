@@ -48,6 +48,12 @@ class FullCollectionTests(unittest.TestCase):
         self.assertEqual(select(source,True)['sources'],sources)
         self.assertEqual(select(source,False)['sources'],source['sources'])
 
+    def test_unparsed_owned_page_does_not_commit_a_cursor_or_report_quiet_source(self):
+        with patch('cloud_social.require_cloud'):
+            result=collect(SOURCE,fetcher=lambda url:(page([42],42),url),parser=lambda *args:[],pause=lambda _:None)
+        self.assertEqual(result[1],'unverified_markup')
+        self.assertIsNone(result[3])
+
     def test_more_than_five_posts_and_backward_progress(self):
         result,calls=self.run_history({None:page(range(21,41),21),21:page(range(11,21),11),11:page(range(1,11))})
         posts,status,attempts,state=result

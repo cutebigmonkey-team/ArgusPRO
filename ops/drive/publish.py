@@ -14,6 +14,7 @@ from storage import validate_package, timestamp
 from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_parts
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
+from source_origin import catalog_origins
 from record_quality import merge_observations
 from url_identity import archive_identities, identity_keys
 
@@ -36,6 +37,17 @@ def load_snapshot(store):
         raise ValueError('Stored snapshot integrity check failed')
     return snapshot
 
+def commit_snapshot(store, snapshot, raw):
+    sha = hashlib.sha256(raw).hexdigest()
+    catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
+               'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
+    if len(raw)>MAX_JSON:
+        catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_parts(store,raw))
+    else:
+        name = 'snapshot-'+sha+'.json'
+        catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,raw))
+    store.json('catalog.json',catalog,mutable=True)
+
 def publish(store, archive, allow_sample=False, *, measure=False):
     store.assert_private()
     previous = load_snapshot(store)
@@ -55,6 +67,7 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     media[sha] = {'sha256':sha,'drive_id':file_id,'size':entry['size']}
             items = {item['id']:item for item in previous['items']}
             aliases = archive_identities(previous['items'])
+            origins = catalog_origins(store)
             new_keys = []
             for post in posts:
                 keys = identity_keys(post)
@@ -75,6 +88,9 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
+                for field in ('source_match','capture_mode'):
+                    if post.get(field):
+                        items[archive_id][field] = post[field]
                 if post['platform'] == 'instagram':
                     comments = post.get('instagram_comments') or (old or {}).get('instagram_comments')
                     if isinstance(comments, list) and comments:
@@ -103,6 +119,11 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
                 merged = merge_observations(old, items[archive_id])
+                merged['origin'] = origins.resolve(merged)
+                if (old and merged['origin'] == 'unknown' and not merged.get('source_id')
+                        and not merged.get('source_url') and not merged.get('source_match')
+                        and merged.get('capture_mode') != 'search_preview'):
+                    merged['origin'] = old.get('origin', 'unknown')
                 linked = set((old or {}).get('identity_aliases',[])).union(keys)-{archive_id}
                 if linked: merged['identity_aliases'] = sorted(linked)
                 items[archive_id] = merged
@@ -119,15 +140,7 @@ def publish(store, archive, allow_sample=False, *, measure=False):
             if len(items)>50000: raise ValueError('Archive record limit reached')
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
-            sha = hashlib.sha256(raw).hexdigest()
-            catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
-                       'posts':len(items),'packages':len(snapshot['packages'])}
-            if len(raw)>MAX_JSON:
-                catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_parts(store,raw))
-            else:
-                name = 'snapshot-'+sha+'.json'
-                catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,raw))
-            store.json('catalog.json',catalog,mutable=True)
+            commit_snapshot(store, snapshot, raw)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):

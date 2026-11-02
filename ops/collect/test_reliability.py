@@ -58,6 +58,18 @@ class ReliabilityTests(unittest.TestCase):
             rows,status,_=asyncio.run(run.collect_source(object(),source,5))
         self.assertEqual((status,len(rows),rows[0]['text']),('ok',2,'Complete post'))
 
+    def test_complete_single_facebook_card_does_not_end_timeline_scan(self):
+        source={'platform':'facebook','url':'https://www.facebook.com/example','origin':'dsns'}
+        row=run.post(source,'facebook:1',source['url']+'/posts/1','Full post','2026-01-01T00:00:00Z')
+        row['text_may_be_truncated']=False
+        second={**row,'canonical_key':'facebook:2','post_url':source['url']+'/posts/2'}
+        with patch.dict('os.environ',{'ARGUS_REMAINING_COLLECTION':'1'}), patch('remaining_social.adapter',new=AsyncMock(
+                return_value=([row],{'tool':'fbgql','status':'ok','posts':1}))), patch('facebook_feed.collect',new=AsyncMock(
+                return_value=([row,second],'ok',[{'tool':'facebook_public_feed','status':'ok','posts':2}]))):
+            rows,status,_=asyncio.run(run.collect_source(object(),source,2))
+        self.assertEqual([r['canonical_key'] for r in rows],['facebook:1','facebook:2'])
+        self.assertTrue(all(r['origin']=='dsns' for r in rows))
+
     def test_replays_and_stale_results_do_not_reset_health(self):
         record={'url':'https://t.me/example','checked_at':'2026-11-01T00:00:00Z','new_keys':[],'status':'ok',
                 'seconds':4,'attempts':[{'tool':'a','status':'timeout'},{'tool':'b','status':'ok'}]}

@@ -49,8 +49,10 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             if cursor is not None: rows=[p for p in rows if int(p['canonical_key'].rsplit('/',1)[1])<cursor]
             for post in rows: result[post['canonical_key']]=post
             next_cursor,status=next_before(source,body,cursor)
+            if not rows and status != 'no_verified_page':
+                status = 'unverified_markup'
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
-            if status=='no_verified_page': break
+            if status in ('no_verified_page','unverified_markup'): break
             if index==0:
                 ids=[int(p['canonical_key'].rsplit('/',1)[1]) for p in rows]
                 if not ids: break

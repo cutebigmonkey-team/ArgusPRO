@@ -94,6 +94,7 @@ def post(source, key, url, text, published=None, media=()):
     return {'canonical_key':key,'platform':source['platform'],'post_url':url,'text':text[:100000],
             'published_at':date(published),'observed_at':now(),'media':[],
             'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
+            'origin':source.get('origin') if source.get('origin') in ('general','dsns') else 'unknown',
             'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
 
 def social_url(url):
@@ -288,7 +289,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
                 verified[key] = merge_observations(verified.get(key), row)
             if status in BLOCKS | {'unexpected_destination'}:
                 return list(verified.values())[:limit], status, attempts
-            if rows and all(row.get('published_at') and row.get('text_may_be_truncated') is False for row in rows):
+            if len(verified) >= limit and all(row.get('published_at') and row.get('text_may_be_truncated') is False for row in rows):
                 break
         if verified or (readers and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true'):
             return list(verified.values())[:limit], 'ok' if verified else status, attempts
@@ -334,7 +335,9 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from remaining_social import collect as remaining_collect, STOP
         items, extra_attempts = await remaining_collect(source,min(limit,100),skip=('fbgql',))
         attempts.extend(extra_attempts)
-        if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
+        if items or attempts[-1]['status'] in STOP:
+            status = attempts[-1]['status']
+            return items,'ok' if items and status not in STOP else status,attempts
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from cloud_social import library, STOP
         try:

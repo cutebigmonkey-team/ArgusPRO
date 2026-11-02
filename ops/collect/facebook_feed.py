@@ -263,12 +263,36 @@ async def collect(browser, source, limit):
         posts_tab = source_tab(source['url'], 'posts')
         if posts_tab and not identity(source['url']):
             surfaces.append(('posts_tab', posts_tab))
+            if '/groups/' not in source['url']:
+                surfaces.append(('photos_tab', source_tab(source['url'], 'photos')))
         if '/groups/' not in source['url'] and not identity(source['url']):
             surfaces.append(('page_plugin','https://www.facebook.com/plugins/page.php?'+urlencode(
                 {'href':source['url'],'tabs':'timeline','width':500,'height':800})))
         inspected=set()
         for label,url in surfaces:
-            outcome=await bounded(url,label)
+            if label == 'photos_tab':
+                if len(items) >= min(limit, 2):
+                    continue
+                from facebook_older import candidate, page_data
+                page = await context.new_page()
+                try:
+                    async with asyncio.timeout(max(.1, min(24, deadline-time.monotonic()))):
+                        nodes, links, _ = await page_data(page, url)
+                        combine(items, [r for n in nodes if (r := story_post(scope, n))])
+                        photos = dict.fromkeys(c['url'] for link in links if (c := candidate(link))
+                                              and c['url'].startswith('https://www.facebook.com/photo/'))
+                        for photo in list(photos)[:3]:
+                            if len(items) >= limit:
+                                break
+                            _, _, parents = await page_data(page, photo, detail=True)
+                            combine(items, [r for n in parents if (r := story_post(scope, n))])
+                        outcome = 'verified_media_parents' if photos else 'no_media_links'
+                except Exception as error:
+                    outcome = error_code(error)
+                finally:
+                    await page.close()
+            else:
+                outcome=await bounded(url,label)
             stops.append({'surface':label,'stop':outcome})
             if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout'):
                 break

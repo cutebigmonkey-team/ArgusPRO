@@ -20,6 +20,7 @@ class CrawlState:
         from run import source_valid
         if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
         if not 1<=limit<=5 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
+        self.empty_feed=False
         self.source=source;self.limit=limit;self.max_pages=max_pages
         self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[];self.events=[]
         self.scheduled={source['url']};self.pending=[];self.stopped=False;self.robots={};self.last_request=0.0
@@ -131,7 +132,11 @@ class CrawlState:
             more=[urljoin(url,link['href']) for link in feedparser.parse(body).feed.get('links',[])
                   if link.get('rel')=='next' and link.get('href')]
             urls=more[:1]+urls
-        if not self.items:
+        if not posts and not is_feed:
+            import feedparser
+            parsed = feedparser.parse(body)
+            self.empty_feed |= bool(parsed.version and not parsed.bozo and not parsed.entries)
+        if not is_feed and len(self.items)<self.limit:
             urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')[:4]
                    if n.get('type') in ('application/rss+xml','application/atom+xml')]
             urls+=article_links(body,url,self.max_pages)
@@ -160,4 +165,4 @@ class CrawlState:
 
     def result(self):
         return {'posts':list(self.items.values()),'pages':self.pages,'errors':self.errors,'requests':self.events[:32],
-                'status':'ok' if self.items else (self.errors[-1] if self.errors else 'no_public_posts')}
+                'status':'ok' if self.items else (self.errors[-1] if self.errors else 'no_public_posts' if self.empty_feed else 'unverified_markup')}
