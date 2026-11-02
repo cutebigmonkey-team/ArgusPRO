@@ -38,5 +38,5 @@ runs:
         fi
         "$VIDEO_PY" -m venv .social-tools/video-python
         .social-tools/video-python/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
-        .social-tools/video-python/bin/pip install openai-whisper==20250625
+        .social-tools/video-python/bin/pip install openai-whisper==20250625 silero-vad==6.2.3
         .social-tools/video-python/bin/python -c 'import whisper; whisper.load_model("small", device="cpu", download_root=".social-tools/whisper-models")'

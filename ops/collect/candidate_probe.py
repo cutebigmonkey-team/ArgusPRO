@@ -10,7 +10,7 @@ from candidate_media import enrich
 
 PROFILE = "https://www.tiktok.com/@dsns.kharkiv"
 VIDEO = PROFILE + "/video/7702050405622058261"
-NARRATION = PROFILE + "/video/7701760188952497415"
+NARRATION = "https://www.tiktok.com/@dsns_if/video/7698242285544197397"
 THREADS = "https://www.threads.com/@dsns_kyiv"
 
 
@@ -31,6 +31,8 @@ async def main():
     else:
         outcomes = []
         for url in (VIDEO, NARRATION):
+            if url.rsplit("/video/", 1)[0] not in sources:
+                raise RuntimeError("Acceptance source absent from the enabled catalog")
             item = {"platform": "tiktok", "canonical_key": "tiktok:" + url.rsplit("/", 1)[-1],
                     "post_url": url, "text": "", "media_urls": []}
             outcome = await enrich(item)
@@ -46,7 +48,7 @@ async def main():
         if not outcomes[0]["screen_frames"]:
             raise RuntimeError("No frame text from the DSNS safety clip")
         if not outcomes[1]["speech_segments"] or outcomes[1]["language"] != "uk":
-            raise RuntimeError("No Ukrainian speech verified in the DSNS field report")
+            raise RuntimeError("No Ukrainian speech verified in the DSNS safety briefing")
     if any(r.get(k) in {"invalid_output", "worker_failed", "invalid_source", "unsupported_source_shape"}
            for r in outcomes for k in ("status", "saver_backend", "tiktok-video-analyzer")):
         raise RuntimeError("Adapter failed its cloud contract")

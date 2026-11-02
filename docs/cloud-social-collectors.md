@@ -30,7 +30,7 @@ provides its VideoDTO for public video metadata. The TikTok worker verifies the 
 anonymous in-memory HTTP session reads both the page and its signed CDN stream. Other
 video sources use yt-dlp metadata. For an accessible TikTok
 clip up to 120 seconds and 40 MiB, the [video analyzer](https://github.com/Sisazal1/tiktok-video-analyzer)
-runs Whisper small with language detection and samples frames for Ukrainian and English OCR every five seconds.
+uses Silero voice detection and Whisper small with language detection and samples frames for Ukrainian and English OCR every five seconds.
 The package retains text and timestamps. The clip, audio and frames are discarded.
 The final report lists individual media outcomes under `media_enrichment`.
 `ops/collect/candidate-upstreams.json` pins the four upstream revisions.
