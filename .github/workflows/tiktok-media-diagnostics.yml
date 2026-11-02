@@ -7,21 +7,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y ffmpeg; }
-      - name: Cross-check the audio with Ukrainian Vosk
-        run: |
-          python3 -m venv .qa-venv
-          .qa-venv/bin/pip install vosk==0.3.45
-          curl --fail --location --max-time 100 https://alphacephei.com/vosk/models/vosk-model-small-uk-v3-small.zip --output "$RUNNER_TEMP/uk.zip"
-          unzip -q "$RUNNER_TEMP/uk.zip" -d "$RUNNER_TEMP"
-          .qa-venv/bin/python ops/collect/diagnose_tiktok_clip.py "$RUNNER_TEMP/vosk-model-small-uk-v3-small"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dsns-sampled-frame
-          path: audio-qa/*.jpg
-          retention-days: 1
+      - run: python3 ops/collect/diagnose_tiktok_clip.py
