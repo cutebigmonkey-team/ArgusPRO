@@ -1,0 +1,73 @@
+name: Verify public social adapters
+on:
+  push:
+    branches: [codex/social-cloud-adapters]
+    paths: ['ops/collect/**', '.github/workflows/social-adapters.yml']
+  workflow_call:
+    inputs:
+      tool: {type: string, default: all}
+      target: {type: string, default: ''}
+    secrets:
+      SOCIALCRAWL_API_KEY: {required: false}
+permissions:
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      tools: ${{ steps.select.outputs.tools }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'backend_argusPRO' }}
+          persist-credentials: false
+      - id: select
+        env:
+          TOOL: ${{ inputs.tool || 'all' }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          test "$TOOL" != all || test -z "$TARGET"
+          tools=$(jq -ce --arg t "$TOOL" 'keys | if $t=="all" then . else map(select(.==$t)) | select(length==1) end' ops/collect/cloud-adapter-pins.json)
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+  collect:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.select.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'backend_argusPRO' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12
+      - run: bash ops/collect/setup_cloud_adapter.sh "${{ matrix.tool }}"
+      - name: Exercise reader on a public source
+        env:
+          TOOL: ${{ matrix.tool }}
+          TARGET: ${{ inputs.target }}
+          SOCIALCRAWL_API_KEY: ${{ matrix.tool == 'socialcrawl' && inputs.tool == 'socialcrawl' && secrets.SOCIALCRAWL_API_KEY || '' }}
+        run: |
+          set +e
+          timeout -k 5 150 python ops/collect/public_cloud_adapters.py "$TOOL" --output report.json
+          code=$?
+          set -e
+          if [ "$code" = 124 ]; then
+            jq -n --arg tool "$TOOL" '{tool:$tool,status:"timeout",posts:0}' > report.json
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+          jq -r '"**\(.tool)** · \(.status) · \(.posts) verified posts"' report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adapter-${{ matrix.tool }}
+          path: report.json
+          retention-days: 7
