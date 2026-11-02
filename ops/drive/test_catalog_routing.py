@@ -55,7 +55,8 @@ class CatalogRoutingTests(unittest.TestCase):
         self.store.json('sources.json',old,mutable=True)
         lookup=catalog_origins(self.store)
         self.assertEqual({(s['platform'],s['references'][0]['owner_kind']) for s in profiles},
-                         {(p,k) for p in ('facebook','instagram') for k in ('media','politician')})
+                         {(p,k) for p in ('facebook','instagram','x','youtube','tiktok') for k in ('media','politician')}
+                         | {('threads','media')})
         for s in profiles:
             self.assertEqual(lookup.resolve({'platform':s['platform'],'source_id':s['id'],'source_url':s['url']}),'general')
         regenerated=preserve_verified_profiles(old,catalog)

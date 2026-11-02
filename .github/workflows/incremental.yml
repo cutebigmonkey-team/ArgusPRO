@@ -90,7 +90,7 @@ jobs:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
         run: |
           if [ "$REVIEWED_SOCIAL" = "true" ]; then
-            options=(--posts 5)
+            options=(--public-page)
           else
             options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
           fi

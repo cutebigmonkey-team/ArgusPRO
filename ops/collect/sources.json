@@ -6669,6 +6669,36 @@
       ]
     },
     {
+      "id": "profile-629f36c04e271f376c386113",
+      "name": "hromadske",
+      "url": "https://www.threads.com/@hromadske.ua",
+      "platform": "threads",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-c64e61ebb7886dcd1f19f5a4",
+      "name": "LIGA.net",
+      "url": "https://www.threads.com/@liga_net",
+      "platform": "threads",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
+        }
+      ]
+    },
+    {
       "id": "sheet-6eb876702135328c9d56c29e",
       "name": "Український гідрометеорологічний центр",
       "url": "https://www.threads.com/@ukr_hmc",
@@ -6683,6 +6713,41 @@
       ]
     },
     {
+      "id": "profile-0f9d9823e55b399126af5761",
+      "name": "Українська правда",
+      "url": "https://www.threads.com/@ukr_pravda",
+      "platform": "threads",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-1bf2ed980bb48e1ba12e6791",
+      "name": "УНІАН",
+      "url": "https://www.threads.com/@uniannet",
+      "platform": "threads",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://okno.unian.ua/socials"
+        },
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.unian.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-7d2d5d0da5ecbd026ef784b0",
       "name": "Факультет психології та соціального захисту ЛДУБЖД",
       "url": "https://vt.tiktok.com/ZSCdLGtvB",
@@ -6693,6 +6758,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C331"
+        }
+      ]
+    },
+    {
+      "id": "profile-3afe3bf95a4b9a08ffcc3d59",
+      "name": "24 Канал",
+      "url": "https://www.tiktok.com/@24tv.ua",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://24tv.ua/"
         }
       ]
     },
@@ -7047,6 +7127,21 @@
       ]
     },
     {
+      "id": "profile-fa5d8e8e80ef0cc537692ec6",
+      "name": "hromadske",
+      "url": "https://www.tiktok.com/@hromadske.ua",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-9a786477aef38f6465d49565",
       "name": "Навчально-науковий інститут пожежної та техногенної безпеки ЛДУБЖД",
       "url": "https://www.tiktok.com/@institute_of_fire_safety",
@@ -7071,6 +7166,36 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C328"
+        }
+      ]
+    },
+    {
+      "id": "profile-744ef183c8aa26e21bbece8a",
+      "name": "Віталій Кличко",
+      "url": "https://www.tiktok.com/@klitschko.v",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://kyiv.klichko.org/"
+        }
+      ]
+    },
+    {
+      "id": "profile-84d9894639000c258f62526e",
+      "name": "LIGA.net",
+      "url": "https://www.tiktok.com/@liga.net.ua",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
         }
       ]
     },
@@ -7131,6 +7256,71 @@
       ]
     },
     {
+      "id": "profile-db5d21f0f34b56d05650deb3",
+      "name": "Українська правда",
+      "url": "https://www.tiktok.com/@pravda_com_ua",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/"
+        },
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/mediakit/"
+        }
+      ]
+    },
+    {
+      "id": "profile-c1f9cb88ee5cf4436acd12ec",
+      "name": "РБК-Україна",
+      "url": "https://www.tiktok.com/@rbcua",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.rbc.ua/ukr"
+        }
+      ]
+    },
+    {
+      "id": "profile-3fa02f82d5b058b65a7e17ce",
+      "name": "Суспільне Новини",
+      "url": "https://www.tiktok.com/@suspilne.news",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://t.me/s/suspilnenews/73664"
+        }
+      ]
+    },
+    {
+      "id": "profile-f2035f11a5bfdf63e2f2ae1c",
+      "name": "ТСН",
+      "url": "https://www.tiktok.com/@tsn_ua_official",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://tsn.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-9beaf211bed5a2939c374042",
       "name": "Український гідрометеорологічний центр",
       "url": "https://www.tiktok.com/@ukr_hmc",
@@ -7141,6 +7331,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C266"
+        }
+      ]
+    },
+    {
+      "id": "profile-a0bd9f567b8411f796bcafdb",
+      "name": "Укрінформ",
+      "url": "https://www.tiktok.com/@ukrinform.official",
+      "platform": "tiktok",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.ukrinform.ua/"
         }
       ]
     },
@@ -7423,6 +7628,21 @@
       ]
     },
     {
+      "id": "profile-f0d6e92b533ede81e51b109f",
+      "name": "24 Канал",
+      "url": "https://x.com/24tvua",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://24tv.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-deb36898dc76b1408efe0953",
       "name": "Вище професійне училище Львівського державного університету безпеки життєдіяльності (м. Вінниця)",
       "url": "https://x.com/ds5n86mjjehhonw",
@@ -7465,6 +7685,36 @@
       ]
     },
     {
+      "id": "profile-61cb13a1b4bd7533896982ab",
+      "name": "hromadske",
+      "url": "https://x.com/hromadskeua",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-0a3899e313aa5407af21b07c",
+      "name": "LIGA.net",
+      "url": "https://x.com/liganet",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
+        }
+      ]
+    },
+    {
       "id": "sheet-0a02fe651a5271024d9a0e3b",
       "name": "Головне управління ДСНС України у Полтавській області",
       "url": "https://x.com/pl_dsns",
@@ -7475,6 +7725,36 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C153"
+        }
+      ]
+    },
+    {
+      "id": "profile-b9ae38817deb7c871f486613",
+      "name": "Радіо Свобода",
+      "url": "https://x.com/radiosvoboda",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.radiosvoboda.org/contacts"
+        }
+      ]
+    },
+    {
+      "id": "profile-46fa668891a5ba736c0c1a74",
+      "name": "РБК-Україна",
+      "url": "https://x.com/rbc_ukraine",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.rbc.ua/ukr"
         }
       ]
     },
@@ -7503,6 +7783,136 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C40"
+        }
+      ]
+    },
+    {
+      "id": "profile-9f9866f4526e2c426dc2f65a",
+      "name": "Суспільне Новини",
+      "url": "https://x.com/suspilne_news",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
+      "id": "profile-69548a78c5d5b4c9802ecd3b",
+      "name": "ТСН",
+      "url": "https://x.com/tsnua",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://tsn.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-7d19d830bc3d9fe7b5a94d4b",
+      "name": "Укрінформ",
+      "url": "https://x.com/ukrinform",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.ukrinform.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-d4f66d83be72140c5746503e",
+      "name": "Українська правда",
+      "url": "https://x.com/ukrpravda_news",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/"
+        },
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/mediakit/"
+        }
+      ]
+    },
+    {
+      "id": "profile-0383050cb5e65adba9be7d3a",
+      "name": "УНІАН",
+      "url": "https://x.com/unian",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://okno.unian.ua/socials"
+        },
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.unian.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-26e574b031946508b220cb4d",
+      "name": "Віталій Кличко",
+      "url": "https://x.com/vitaliy_klychko",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://kyiv.klichko.org/"
+        }
+      ]
+    },
+    {
+      "id": "profile-eb13f6e6023a16ee42322a25",
+      "name": "Володимир Зеленський",
+      "url": "https://x.com/zelenskyyua",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://nbuviap.gov.ua/images/e_biblioteka/naukovi_resursi/bizenci%20ta%20vimuseno%20peremiseni%20osobi/2026_Dovidnyk_VPO_2_vydannia.pdf"
+        }
+      ]
+    },
+    {
+      "id": "profile-3d23630c420272280f5a3195",
+      "name": "Дзеркало тижня",
+      "url": "https://x.com/zn_ua",
+      "platform": "x",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://zn.ua/ukr/"
         }
       ]
     },
@@ -7747,6 +8157,36 @@
       ]
     },
     {
+      "id": "profile-3b2af11a2acaa3fc84f0b043",
+      "name": "РБК-Україна",
+      "url": "https://www.youtube.com/@RBCUkraine",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.rbc.ua/ukr"
+        }
+      ]
+    },
+    {
+      "id": "profile-d847ba8dc7533a58775e8ba0",
+      "name": "Суспільне Новини",
+      "url": "https://www.youtube.com/@SuspilneNews",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
       "id": "sheet-b730a4b8684006da71e10a7b",
       "name": "Український гідрометеорологічний центр",
       "url": "https://www.youtube.com/@UkrHMC",
@@ -7895,6 +8335,21 @@
       ]
     },
     {
+      "id": "profile-0f34b8d6abeebadc51c49e47",
+      "name": "hromadske",
+      "url": "https://www.youtube.com/@hromadske_ua",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-cfe01b37684fdc701ab5cd39",
       "name": "Міжрегіональний центр гуманітарного розмінування та швидкого реагування ДСНС України",
       "url": "https://www.youtube.com/@ichdrr2020",
@@ -7933,6 +8388,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C13"
+        }
+      ]
+    },
+    {
+      "id": "profile-da9de322b05a1483e7dffcba",
+      "name": "LIGA.net",
+      "url": "https://www.youtube.com/@liga_net",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
         }
       ]
     },
@@ -7979,6 +8449,41 @@
       ]
     },
     {
+      "id": "profile-b1f8cfbeee4825f343c16f25",
+      "name": "Укрінформ",
+      "url": "https://www.youtube.com/@ukrinformtvideo",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.ukrinform.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-c876b08abdca2f90a5a436a8",
+      "name": "УНІАН",
+      "url": "https://www.youtube.com/@unian",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://okno.unian.ua/socials"
+        },
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.unian.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-c35e379c897e3dc43cf9d719",
       "name": "channel/UC1sDjqaKNdh8crPZQIc2OOg",
       "url": "https://www.youtube.com/channel/UC1sDjqaKNdh8crPZQIc2OOg",
@@ -8003,6 +8508,21 @@
         {
           "sheet": "Youtube ДСНС",
           "cell": "A12"
+        }
+      ]
+    },
+    {
+      "id": "profile-409d5ba575646729d57b34cd",
+      "name": "Радіо Свобода",
+      "url": "https://www.youtube.com/channel/UC7qnYpVcuFbURi3E2E6_f6Q",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.radiosvoboda.org/contacts"
         }
       ]
     },
@@ -8081,6 +8601,36 @@
       ]
     },
     {
+      "id": "profile-fcc884ef0c62ad95a9cdeea3",
+      "name": "ТСН",
+      "url": "https://www.youtube.com/channel/UCXoJ8kY9zpLBEz-8saaT3ew",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://tsn.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-ce5538981ff275e25aa533bf",
+      "name": "Дзеркало тижня",
+      "url": "https://www.youtube.com/channel/UCYOYoDmGQBDu7lPe2Qbh6pw",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://zn.ua/ukr/"
+        }
+      ]
+    },
+    {
       "id": "sheet-00ee279f3b58220f872988fa",
       "name": "channel/UCbgB81j9gfeRnPXwHcfE5FA",
       "url": "https://www.youtube.com/channel/UCbgB81j9gfeRnPXwHcfE5FA",
@@ -8119,6 +8669,21 @@
         {
           "sheet": "Youtube ДСНС",
           "cell": "A18"
+        }
+      ]
+    },
+    {
+      "id": "profile-c05fb6e9035041c1a81c75a7",
+      "name": "Українська правда",
+      "url": "https://www.youtube.com/channel/UChparf_xrUZ_CJGQY5g4aEg",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/"
         }
       ]
     },
@@ -8309,6 +8874,21 @@
       ]
     },
     {
+      "id": "profile-837d8e1f7ddb4dd1e7f596ba",
+      "name": "24 Канал",
+      "url": "https://www.youtube.com/user/news24",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://24tv.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-83c5bb3a089f3797f9b600f5",
       "name": "Національний університет цивільного захисту України",
       "url": "https://www.youtube.com/user/nuczu",
@@ -8319,6 +8899,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C342"
+        }
+      ]
+    },
+    {
+      "id": "profile-66fb041520fd3afa48152fde",
+      "name": "Віталій Кличко",
+      "url": "https://www.youtube.com/user/pressklichko",
+      "platform": "youtube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://kyiv.klichko.org/"
         }
       ]
     }

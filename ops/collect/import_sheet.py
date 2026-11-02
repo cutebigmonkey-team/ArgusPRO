@@ -131,7 +131,7 @@ def extract(path):
     return result,audit
 
 def is_verified_profile(source):
-    return (source.get('origin') == 'general' and source.get('platform') in ('facebook','instagram')
+    return (source.get('origin') == 'general' and source.get('platform') in ('facebook','instagram','x','youtube','threads','tiktok')
             and any(ref.get('kind') == 'verified_public_profile' for ref in source.get('references', [])))
 
 
