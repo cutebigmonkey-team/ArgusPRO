@@ -43,7 +43,7 @@ def parse(body,source,limit):
             # Reject recommendations/reposts attributed to a different owner.
             authors=entry.get('authors',[])
             if authors and any(str(a.get('name','')).lstrip('@').lower()!=name.lower() for a in authors):continue
-            stamp=entry.get('published_parsed') or entry.get('updated_parsed')
+            stamp=entry.get('published_parsed')
             published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
             content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
             text=plain(content) or plain(entry.get('title',''))

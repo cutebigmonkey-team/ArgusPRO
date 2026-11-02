@@ -41,7 +41,7 @@ def candidates(body,source):
             identity=re.search(IDENTITIES[platform],parts.path)
             if not identity:continue
             if platform=='x' and parts.path.split('/')[1].lower()!=urllib.parse.urlsplit(source['url']).path.strip('/').lower():continue
-            stamp=entry.get('published_parsed') or entry.get('updated_parsed')
+            stamp=entry.get('published_parsed')
             published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
             items[identity[1]]={'url':url,'published_at':published}
         except (ValueError,TypeError,IndexError,OverflowError):continue

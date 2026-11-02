@@ -1,0 +1,66 @@
+"""Source polling and reader preferences saved in the existing collection checkpoint."""
+from contextvars import ContextVar
+from datetime import datetime, timedelta
+
+
+reader_history = ContextVar('reader_history', default={})
+SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_budget'}
+LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
+BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
+EMPTY = {'no_public_posts', 'no_new_posts'}
+
+
+def instant(value):
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def preferred(tools):
+    # Ties preserve the installed chain. Untried readers get a neutral prior.
+    stats = reader_history.get()
+    return sorted(tools, key=lambda tool: -stats.get(tool, {}).get('score', 0))
+
+
+def update(previous, record):
+    when = record['checked_at']
+    if previous.get('url') != record['url']:
+        previous = {}
+    if previous.get('last_checked_at') and instant(previous['last_checked_at']) >= instant(when):
+        return previous
+    status = record['status']
+    if status in SKIPPED:
+        return previous
+    checked = instant(when)
+    new = set(record['new_keys'])
+    success = status == 'ok' or status in EMPTY
+    failures = 0 if success else previous.get('consecutive_errors', 0) + 1
+    quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
+    interval = min(168, 6 * 2**min(failures, 5)) if failures else min(72, 6 * 2**min(quiet, 4))
+    if status in LIMITED | BLOCKED:
+        interval = max(interval, 24)
+    engines = dict(previous.get('engines', {}))
+    for attempt in record['attempts']:
+        tool = attempt.get('tool')
+        if not tool:
+            continue
+        verified = attempt.get('keys', [])
+        fresh = len(new.intersection(verified))
+        ok = attempt['status'] == 'ok' or attempt['status'] in EMPTY
+        prior = engines.get(tool, {})
+        # Wall time estimates runtime cost. Publication lag is available only for dated posts.
+        seconds = attempt.get('seconds', record['seconds'] / max(1, len(record['attempts'])))
+        lag = attempt.get('publication_lag_hours')
+        score = (int(ok) + min(4, fresh) + attempt.get('full', 0)/max(1,len(verified))
+                 + attempt.get('dated', 0)/max(1,len(verified)) - 2*int(not ok)
+                 - 2*int(attempt['status'] in LIMITED) - min(seconds/60, 2))
+        if fresh and lag is not None:
+            score += 1 / (1 + lag/24)
+        engines[tool] = {'runs':prior.get('runs',0)+1, 'successes':prior.get('successes',0)+int(ok),
+                         'errors':prior.get('errors',0)+int(not ok), 'new_posts':prior.get('new_posts',0)+fresh,
+                         'last_seconds':round(seconds,2), 'last_publication_lag_hours':lag,
+                         'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
+    return {'url':record['url'], 'last_checked_at':when,
+            'last_success_at':when if success else previous.get('last_success_at'),
+            'last_new_post_at':when if new else previous.get('last_new_post_at'),
+            'next_check_at':(checked+timedelta(hours=interval)).isoformat(), 'quiet_checks':quiet,
+            'collector_status':('no_new_posts' if status=='ok' and not new else status),
+            'consecutive_errors':failures, 'engines':engines}

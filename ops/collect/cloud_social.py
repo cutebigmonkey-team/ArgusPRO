@@ -155,7 +155,7 @@ def threads_rows(source, rows, limit, tool, commit=None):
         item.update(capture_mode=tool.replace('-', '_'), collector_commit=commit or MANIFEST[tool]['commit'],
                     text_may_be_truncated=True)
         if tool == 'threads-crawler':
-            item['published_at_is_estimated'] = bool(item['published_at'])
+            item['published_at'] = None
         metrics = {k: row[k] for k in ('like_count','reply_count','repost_count','quote_count','view_count') if k in row}
         if metrics:
             item['engagement'] = metrics
@@ -272,7 +272,10 @@ async def collect(source, limit):
         chain.insert(1, 'threads-scraper')
     if os.environ.get('ARGUS_PUBLIC_SOCIAL_ADAPTERS') == '1' and re.fullmatch(r'/@[\w.]+/?', urlsplit(source['url']).path, re.ASCII):
         chain.insert(1, 'ckelepel')
-    for tool in chain:
+    from source_health import preferred
+    from time import monotonic
+    for tool in preferred(chain):
+        started = monotonic()
         try:
             if tool == 'ckelepel':
                 from public_cloud_adapters import hosted_ckelepel
@@ -284,6 +287,7 @@ async def collect(source, limit):
                 items, attempt = await threads(source, limit, tool)
         except Exception as error:
             items, attempt = [], {'tool': tool, 'status': error_code(error), 'posts': 0}
+        attempt['seconds'] = round(monotonic()-started,2)
         attempts.append(attempt)
         if items or attempt['status'] in STOP:
             return items, attempts

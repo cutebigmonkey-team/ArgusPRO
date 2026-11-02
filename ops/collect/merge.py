@@ -9,6 +9,8 @@ import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package,pack
 from run import PLATFORMS,now
+from record_quality import merge_observations
+from source_health import SKIPPED
 
 def merge(directory,catalog_path,output,shards,registry_path=None):
     root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
@@ -32,7 +34,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
                 for item in items:
                     if item['media']:raise ValueError('Binary media are not part of this collection mode')
                     old=posts.get(item['canonical_key'])
-                    if not old or item['observed_at']>old['observed_at']:posts[item['canonical_key']]=item
+                    posts[item['canonical_key']]=merge_observations(old,item)
         reports.append(report)
         for key,value in report.get('state_updates',{}).items():
             if key in state_updates or key not in {s['source_id'] for s in report['sources']}:raise ValueError('Invalid cursor shard')
@@ -43,15 +45,18 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
         if catalog.get('platform_scope') and platform not in catalog['platform_scope']:continue
         configured=[s for s in catalog['sources'] if s['platform']==platform]
         entries=[r for r in results if r['platform']==platform]
+        attempted=[r for r in entries if r['status'] not in SKIPPED]
         count=sum(p['platform']==platform for p in posts.values())
-        summaries.append({'platform':platform,'configured':len(configured),'enabled':len(entries),'selected':len(entries),
-            'disabled':len(configured)-len(entries),'deferred':0,'posts':count,
+        summaries.append({'platform':platform,'configured':len(configured),'enabled':len(entries),'selected':len(attempted),
+            'disabled':len(configured)-len(entries),'deferred':sum(r['status'] in SKIPPED-{'disabled_by_registry'} for r in entries),'posts':count,
             'results':dict(collections.Counter(r['status'] for r in entries)),
             'status':'no_sources' if not configured else 'collected' if count else 'no_posts'})
     report={'format':'argus-collection-report-v1','run_id':reports[0]['run_id'],'updated_at':now(),
             'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,
-            'unique_posts':len(posts),'attempted_sources':len(seen),'shards':shards,'registry_sha256':registry_digest,
+            'unique_posts':len(posts),'attempted_sources':sum(r['status'] not in SKIPPED for r in results),'shards':shards,'registry_sha256':registry_digest,
+            'confirmed_dates':sum(bool(p.get('published_at')) for p in posts.values()),
+            'full_texts':sum(bool(p['text']) and p.get('text_may_be_truncated') is False for p in posts.values()),
             'state_updates':state_updates,'full_history_verified':False}
     if catalog.get('platform_scope'): report['platform_scope']=catalog['platform_scope']
     from dsns_coverage import coverage

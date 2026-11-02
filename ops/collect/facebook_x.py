@@ -51,6 +51,10 @@ def facebook_rows(source, rows, limit):
         item = post(source, found['canonical_key'], found['url'], (row.get('message') or {}).get('text') or '',
                     row.get('created_at'), media)
         if item['text'].strip() or item['media_urls']:
+            item['text_may_be_truncated'] = (not item['text'] or
+                item['text'].rstrip().endswith(('…', '...')) or bool((row.get('message') or {}).get('is_truncated')))
+            if item['published_at']:
+                item['facebook_date_source'] = 'facebook_cli_created_at'
             if story_id.isdigit():
                 item['facebook_story_id'] = story_id
             result[item['canonical_key']] = item
@@ -137,8 +141,10 @@ async def enrich_one(source, items, attempts):
             if same:
                 if len(row['text']) > len(item['text']):
                     item['text'] = row['text']
-                    item['text_may_be_truncated'] = source['platform'] == 'facebook'
+                    item['text_may_be_truncated'] = row.get('text_may_be_truncated', True)
                 item['media_urls'] = list(dict.fromkeys(item.get('media_urls', []) + row['media_urls']))[:12]
                 item['published_at'] = item.get('published_at') or row['published_at']
+                if row.get('published_at') == item['published_at'] and row.get('facebook_date_source'):
+                    item['facebook_date_source'] = row['facebook_date_source']
                 item['detail_reader'] = attempt['tool']
         break

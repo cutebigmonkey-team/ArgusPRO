@@ -7,6 +7,7 @@ from drive_store import from_environment
 from publish import load_snapshot
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from cloud_social import require_cloud
+from source_health import update
 
 
 def commit(store,report):
@@ -23,6 +24,17 @@ def commit(store,report):
         old=state['sources'].get(key)
         if old and old['updated_at']>value['updated_at']: continue
         state['sources'][key]=value
+    for row in report['sources']:
+        if 'checked_at' not in row or 'new_keys' not in row:
+            continue
+        health = state.setdefault('polling', {})
+        key = row['source_id']
+        updated = update(health.get(key, {}), row)
+        if updated:
+            health[key] = updated
+            cursor = state['sources'].get(key, {})
+            if cursor.get('url') == row['url']:
+                updated['pagination_cursor'] = cursor.get('before')
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
     if store.read_json('collection-cursors.json')!=state: raise ValueError('cursor_readback_mismatch')
     return {'telegram_sources_with_cursor':len(state['sources']),

@@ -6,6 +6,7 @@ import sys
 import tempfile
 from drive_store import DriveStore, from_environment
 from publish import publish, load_snapshot
+from record_quality import merge_observations
 from platform_views import render_posts
 from verify_collection import unique_items
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'local-storage'))
@@ -18,12 +19,13 @@ def changes(posts, snapshot):
               ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'),
               ('outbound_social_links','outbound_social_links'))
     def value(row, field):
-        result = row.get(field, [] if field in ('media_urls','outbound_social_links') else False if field=='text_may_be_truncated' else None)
+        result = row.get(field, [] if field in ('media_urls','outbound_social_links') else None)
         return timestamp(result) if field=='published_at' and result else result
     for post in posts:
         old = archived.get(post['canonical_key'])
         if old is None: new += 1
-        if old is None or any(value(post,a) != value(old,b) for a,b in fields): changed.append(post)
+        effective = merge_observations(old, {**post, 'url':post['post_url']})
+        if old is None or any(value(effective,b) != value(old,b) for a,b in fields): changed.append(post)
     return changed, new
 
 

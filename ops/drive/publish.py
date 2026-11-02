@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -13,6 +14,7 @@ from storage import validate_package, timestamp
 from drive_store import from_environment, encoded, MAX_JSON
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
+from record_quality import merge_observations
 
 FORMAT = 'argus-drive-catalog-v1'
 
@@ -27,7 +29,7 @@ def load_snapshot(store):
         raise ValueError('Stored snapshot integrity check failed')
     return snapshot
 
-def publish(store, archive, allow_sample=False):
+def publish(store, archive, allow_sample=False, *, measure=False):
     store.assert_private()
     previous = load_snapshot(store)
     with tempfile.TemporaryDirectory() as temp:
@@ -36,7 +38,8 @@ def publish(store, archive, allow_sample=False):
                 raise ValueError('Sample package requires explicit opt-in')
             package_id = manifest['package_id']
             if package_id in previous['packages']:
-                return {'status':'already_imported','posts':len(previous['items'])}
+                return {'status':'already_imported','posts':len(previous['items']),
+                        'new_keys':previous.get('collection_deltas', {}).get(package_id)}
             media = {}
             for entry in manifest['files']:
                 if entry['path'].startswith('media/'):
@@ -44,18 +47,21 @@ def publish(store, archive, allow_sample=False):
                     file_id = store.put('media-'+sha,(extracted/entry['path']).read_bytes())
                     media[sha] = {'sha256':sha,'drive_id':file_id,'size':entry['size']}
             items = {item['id']:item for item in previous['items']}
+            new_keys = []
             for post in posts:
                 old = items.get(post['canonical_key'])
-                if old and timestamp(old['observed_at']) >= timestamp(post['observed_at']): continue
+                if not old:
+                    new_keys.append(post['canonical_key'])
                 names = {entry.get('sha256'):str(entry.get('name','')) for entry in post.get('evidence_files',[]) if isinstance(entry,dict)}
                 files = [{**media[sha],'name':Path(names.get(sha) or sha).name} for sha in post['media']]
                 items[post['canonical_key']] = {
                     'id':post['canonical_key'],'platform':post['platform'],'url':post['post_url'],
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
-                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool',''), 'files':files,
+                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool') or post.get('capture_mode',''), 'files':files,
+                    'source_id':post.get('source_id',''),'source_url':post.get('source_url',''),
                     'source_name':str(post.get('source_name',''))[:1000],
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
-                    'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
+                    'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
                 if post['platform'] == 'instagram':
                     comments = post.get('instagram_comments') or (old or {}).get('instagram_comments')
@@ -80,8 +86,16 @@ def publish(store, archive, allow_sample=False):
                         teaser=re.sub(r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$','',saved['text'],flags=re.I).strip()
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
+                items[post['canonical_key']] = merge_observations(old, items[post['canonical_key']])
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
+            # Couple insertion deltas to the same atomic catalog pointer as the posts.
+            deltas = previous.get('collection_deltas', {}).copy()
+            if measure:
+                deltas[package_id] = new_keys
+            if deltas:
+                recent = [p for p in snapshot['packages'] if p in deltas][-8:]
+                snapshot['collection_deltas'] = {p:deltas[p] for p in recent}
             raw = encoded(snapshot)
             if len(raw)>MAX_JSON or len(items)>50000: raise ValueError('Archive index limit reached; sharding required')
             # Keep original validated publication metadata, including historical versions.
@@ -92,7 +106,7 @@ def publish(store, archive, allow_sample=False):
             store.json('catalog.json', {'format':FORMAT,'snapshot_name':snapshot_name,
                 'snapshot_id':snapshot_id,'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
                 'posts':len(items),'packages':len(snapshot['packages'])}, mutable=True)
-            return {'status':'imported','posts':len(items),'packages':len(snapshot['packages'])}
+            return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):
     from json import loads
@@ -122,12 +136,13 @@ def main():
     parser.add_argument('--package')
     parser.add_argument('--allow-sample',action='store_true')
     parser.add_argument('--verify-replay',action='store_true')
+    parser.add_argument('--collection-report')
     parser.add_argument('--monitor')
     parser.add_argument('--state',choices=('passed','failed'),default='passed')
     args=parser.parse_args()
     store=from_environment()
     if args.package:
-        result=publish(store,args.package,args.allow_sample)
+        result=publish(store,args.package,args.allow_sample,measure=bool(args.collection_report))
         print('Drive archive:',result['status'],'; posts:',result['posts'])
         if args.verify_replay:
             catalog=store.read_json('catalog.json')
@@ -135,6 +150,16 @@ def main():
             if replay['status']!='already_imported' or replay['posts']!=result['posts'] or store.read_json('catalog.json')!=catalog:
                 raise ValueError('Replay changed the archive')
             print('Replay verified: same package, unchanged catalog and post count.')
+        if args.collection_report:
+            path = Path(args.collection_report)
+            report = json.loads(path.read_text(encoding='utf-8'))
+            if result['new_keys'] is None:
+                raise ValueError('archive_delta_unavailable')
+            inserted = set(result['new_keys'])
+            report['new_to_archive'] = len(inserted)
+            for row in report['sources']:
+                row['new_keys'] = sorted(inserted.intersection(row['canonical_keys']))
+            path.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
     if args.monitor: monitor(store,args.monitor,args.state)
 
 if __name__=='__main__':

@@ -26,7 +26,7 @@ def identity(value):
                 page=query.get('id',[''])[0]
                 if not page.isdigit(): return None
                 values['id']=page
-            canonical='https://www.facebook.com'+path+'/?'+urlencode(values)
+            canonical='https://www.facebook.com'+path+('?' if path.endswith('.php') else '/?')+urlencode(values)
         else:
             match=re.fullmatch(r'/((?:(?:groups/[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+)/)?(?:posts|videos|permalink|reel|reels))/([A-Za-z0-9_-]+)',path)
             if match:

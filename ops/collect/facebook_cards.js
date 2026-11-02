@@ -32,8 +32,9 @@
     const author = within('h2 a[href],h3 a[href],strong a[href]').find(a => a !== permalink);
     let metadata = {};
     try { metadata = JSON.parse(card.getAttribute('data-ft') || '{}'); } catch {}
-    const time = within('time,abbr[data-utime]')[0];
-    const stamp = time?.dateTime || time?.getAttribute('data-utime') || '';
+    const time = permalink.querySelector('time[datetime],[data-utime]') ||
+      within('header time[datetime],header [data-utime],abbr[data-utime],time[datetime]')[0];
+    const stamp = time?.dateTime || time?.getAttribute('data-utime') || permalink.getAttribute('data-utime') || '';
     rows.push({url: permalink.href, ownerUrl: author?.href || '',
       ownerId: String(metadata.content_owner_id_new || metadata.page_id || ''),
       text, expanded, images, videos, publishedAt: /^\d{9,10}$/.test(stamp) ? new Date(Number(stamp)*1000).toISOString() : stamp});

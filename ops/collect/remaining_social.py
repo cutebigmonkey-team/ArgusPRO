@@ -67,8 +67,12 @@ def normalize(source, rows, limit, tool, commit=None):
         key = source['platform'] + ':' + identity[1]
         item = post(source, key, social_url(url), text, stamp, media)
         item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
+        if tool == 'fbgql' and str(row.get('facebook_story_id','')).isdigit():
+            item['facebook_story_id'] = str(row['facebook_story_id'])
+            if item['published_at']:
+                item['facebook_date_source'] = 'story_creation_time'
         if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
-            item['published_at_is_estimated'] = True
+            item['published_at'] = None
         result[key] = item
         if len(result) >= limit:
             break
@@ -103,7 +107,7 @@ async def adapter(source, limit, tool):
             return [], diagnostic(tool, status or 'worker_failed', [])
         data = json.loads(output.read_text())
         items = normalize(source, data.get('rows', []), limit, tool)
-        status = 'ok' if items else data.get('status', 'no_public_posts')
+        status = data.get('status', 'ok' if items else 'no_public_posts')
         if not items and status == 'ok':
             status = 'unverified_posts'
         attempt = diagnostic(tool, status, items)
@@ -119,9 +123,11 @@ async def collect(source, limit, *, skip=()):
     require_cloud()
     attempts = []
     deadline = time.monotonic() + 75
-    for tool in CHAINS[source['platform']]:
+    from source_health import preferred
+    for tool in preferred(CHAINS[source['platform']]):
         if tool in skip:
             continue
+        started = time.monotonic()
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -133,6 +139,7 @@ async def collect(source, limit, *, skip=()):
             break
         except Exception:
             items, attempt = [], diagnostic(tool, 'adapter_failed', [])
+        attempt['seconds'] = round(time.monotonic()-started,2)
         attempts.append(attempt)
         if items or attempt['status'] in STOP:
             return items, attempts

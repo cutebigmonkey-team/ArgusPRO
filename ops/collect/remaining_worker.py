@@ -141,16 +141,32 @@ def fbgql(source, http, limit=5, diagnostics=None):
     if diagnostics is None:
         diagnostics = {}
     diagnostics['graphql_calls'] = 0
+    last_count = 0
+    continuations = 0
+    def more(posts, job):
+        nonlocal last_count, continuations
+        if len(posts) <= last_count or len(posts) >= limit or continuations >= 2 or getattr(http,'budget',1) < 1:
+            return False
+        last_count = len(posts)
+        continuations += 1
+        return True
     class Transport:
         def get(self, url, cookies=None, proxy=None, headers=None):
             return http.request(url, headers=headers)
         def post_form(self, headers, data, cookies=None, proxy=None):
             diagnostics['graphql_calls'] += 1
-            return http.request(config.GRAPHQL_URL, 'POST', headers, data)
+            try:
+                return http.request(config.GRAPHQL_URL, 'POST', headers, data)
+            except StopCollection as error:
+                if not last_count:
+                    raise
+                diagnostics['pagination_stop'] = error.status
+                raise RequestRejected(error.status) from None
     runner.SyncTransport = Transport
     # Read the available feed page. Do not let
     # duplicate cursors discard a useful partial page by exhausting the budget.
-    runner._under_post_cap = lambda posts, job: False
+    original_cap = runner._under_post_cap
+    runner._under_post_cap = more
     job = ScrapeJob(page=source['url'], max_posts=limit, posts_only=True, anonymous=True,
                     workers=1, max_comments=0, reply_fb_cap=0, min_interval_sec=1)
     try:
@@ -167,6 +183,8 @@ def fbgql(source, http, limit=5, diagnostics=None):
         if str(error).startswith("Could not resolve numeric id"):
             raise StopCollection('page_id_unresolved')
         raise
+    finally:
+        runner._under_post_cap = original_cap
     diagnostics['raw_posts'] = len(plan.posts)
     expected = owner(source['url'])
     rows = []
@@ -180,7 +198,7 @@ def fbgql(source, http, limit=5, diagnostics=None):
         if actual != expected and actual != str(plan.resolved_page_id):
             continue
         rows.append({'url':url, 'source_owner':expected, 'text':p.get('text'),
-                     'published':p.get('created_time'), 'media':[]})
+                       'published':p.get('created_time'), 'facebook_story_id':p.get('post_id'), 'media':[]})
     return rows
 
 
@@ -308,7 +326,7 @@ def main():
         elif tool == 'granary': rows = granary(source, http,limit)
         elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit)
         else: raise StopCollection('unsupported_tool')
-        result = {'rows':rows, 'status':'ok' if rows else 'no_public_posts'}
+        result = {'rows':rows, 'status':diagnostics.get('pagination_stop') or ('ok' if rows else 'no_public_posts')}
     except StopCollection as error:
         result = {'rows':[], 'status':error.status}
     except subprocess.TimeoutExpired:

@@ -53,7 +53,7 @@ def parse(source, body, identity, limit):
     owner = urlsplit(parsed.feed.get('link', ''))
     if owner.hostname not in ('www.youtube.com', 'youtube.com') or owner.path.rstrip('/') != '/channel/' + identity:
         raise ValueError('feed_owner_mismatch')
-    for entry in parsed.entries[:limit]:
+    for entry in parsed.entries:
         url = urlsplit(entry.get('link', ''))
         video = entry.get('yt_videoid', '')
         video_link = ((url.path == '/watch' and parse_qs(url.query).get('v') == [video])

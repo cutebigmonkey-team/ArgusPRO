@@ -79,6 +79,7 @@ def story_post(source, story, required_key=None):
     content = (sections.get('content') or {}).get('story') or {}
     timed = (sections.get('timestamp') or {}).get('story') or {}
     post_id = str(story.get('post_id') or '')
+    post_id = post_id or str(content.get('post_id') or '')
     if not post_id.isdigit() or str(content.get('post_id') or post_id) != post_id:
         return None
     message_story = ((content.get('comet_sections') or {}).get('message') or {}).get('story') or {}
@@ -100,13 +101,19 @@ def story_post(source, story, required_key=None):
         return None
     message = content.get('message') or message_story.get('message') or story.get('message') or {}
     text = message.get('text') if isinstance(message, dict) else None
-    stamp = story.get('creation_time') or timed.get('creation_time')
-    published = date(timestamp(stamp)) if type(stamp) is int and 1072915200 <= stamp <= time.time()+86400 else None
+    published = None
+    for part in (story, content, timed, message_story):
+        if str(part.get('post_id') or post_id) != post_id:
+            continue
+        stamp = str(part.get('creation_time') or '')
+        if re.fullmatch(r'\d{10}', stamp) and 1072915200 <= int(stamp) <= time.time()+86400:
+            published = date(timestamp(stamp))
+            break
     # A textless story may still supply a date for the matching rendered media card.
     full = isinstance(text, str) and bool(text.strip()) and len(text) <= 100000 and not re.search(
         r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)$',text,re.I) and not any(
         obj.get('is_truncated') is True for obj in (story, content, message_story, message) if isinstance(obj, dict))
-    row = post(source, found['canonical_key'], social_url(url), text if isinstance(text, str) else '', published)
+    row = post(source, found['canonical_key'], found['url'], text if isinstance(text, str) else '', published)
     row.update(capture_mode='facebook_public_story', text_may_be_truncated=not full,
                facebook_text_source='story_message' if full else 'unverified', facebook_story_id=post_id)
     if published:
@@ -207,7 +214,7 @@ async def collect(browser, source, limit):
                     return 'permalink_read'
                 if page_flags and page_flags[-1] is False:
                     return 'server_end'
-                if limit < 100 and len(items) >= limit:
+                if len(items) >= limit:
                     return 'snapshot_limit'
                 idle = idle+1 if len(items)==before else 0
                 if idle>=3:
@@ -228,7 +235,11 @@ async def collect(browser, source, limit):
             return error_code(error)
 
     try:
+        from facebook_older import source_tab
         surfaces=[('timeline',source['url'])]
+        posts_tab = source_tab(source['url'], 'posts')
+        if posts_tab and not identity(source['url']):
+            surfaces.append(('posts_tab', posts_tab))
         if '/groups/' not in source['url'] and not identity(source['url']):
             surfaces.append(('page_plugin','https://www.facebook.com/plugins/page.php?'+urlencode(
                 {'href':source['url'],'tabs':'timeline','width':500,'height':800})))
@@ -236,10 +247,10 @@ async def collect(browser, source, limit):
         for label,url in surfaces:
             outcome=await bounded(url,label)
             stops.append({'surface':label,'stop':outcome})
-            if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout','snapshot_limit'):
+            if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout'):
                 break
             for key,row in list(items.items()):
-                if time.monotonic()>=deadline:
+                if time.monotonic()>=deadline or len(inspected)>=3:
                     break
                 if key in inspected or (row['text'] and not row['text_may_be_truncated'] and row['published_at']):
                     continue
@@ -249,13 +260,12 @@ async def collect(browser, source, limit):
                 if outcome in BLOCKS:
                     stops.append({'surface':'permalink','stop':outcome})
                     break
-            if stops[-1]['stop'] in BLOCKS:
+            if stops[-1]['stop'] in BLOCKS or len(items)>=limit:
                 break
     finally:
         await context.close()
     posts=[r for r in items.values() if r['text'].strip() or r['media_urls']]
-    if limit < 100:
-        posts=posts[:limit]
+    posts=posts[:limit]
     for row in posts:
         row['source_url']=source['url']
     outcomes=[s['stop'] for s in stops]

@@ -11,6 +11,9 @@ on:
       public_page:
         type: boolean
         default: true
+      adaptive:
+        type: boolean
+        default: false
     secrets:
       TINYFISH_API_KEY:
         required: false
@@ -151,12 +154,14 @@ jobs:
           ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
           ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
           PUBLIC_PAGE: ${{ inputs.public_page }}
+          ADAPTIVE: ${{ inputs.adaptive }}
           ARGUS_FACEBOOK_BROWSER_ONLY: ${{ inputs.facebook_only }}
           TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'
           CRAWL4_AI_BASE_DIRECTORY: ${{ runner.temp }}/argus-crawl4ai
         run: |
           options=()
+          if [ "$ADAPTIVE" = "true" ]; then options+=(--adaptive); fi
           if [ "$PUBLIC_PAGE" = "true" ]; then options+=(--public-page --telegram-history --cursors registry/cursors.json); fi
           python ops/collect/run.py --sources registry/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json "${options[@]}"
       - uses: actions/upload-artifact@v4
@@ -244,7 +249,7 @@ jobs:
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
-        run: python ops/drive/publish.py --package cloud-input/package.zip --verify-replay
+        run: python ops/drive/publish.py --package cloud-input/package.zip --verify-replay --collection-report cloud-input/report.json
       - name: Commit history cursors after archive readback
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}

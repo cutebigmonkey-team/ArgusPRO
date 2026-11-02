@@ -25,6 +25,8 @@ from functools import lru_cache
 
 from bs4 import BeautifulSoup
 import feedparser
+from record_quality import merge_observations
+from source_health import instant, reader_history, SKIPPED
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -128,21 +130,28 @@ def telegram_html(source,limit,body):
 
 def feed_posts(source, body, limit):
     parsed=feedparser.parse(body); items=[]
-    for entry in parsed.entries[:limit]:
+    seen = set()
+    for entry in parsed.entries:
         url=entry.get('link','')
         if not url_ok(url): continue
         platform=source['platform']
         identity=entry.get('yt_videoid') if platform=='youtube' else None
         key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
-        stamp=entry.get('published_parsed') or entry.get('updated_parsed')
+        if key in seen: continue
+        stamp=entry.get('published_parsed')
         published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
         content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
         text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
         media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
         item=post(source,key,url,text,published,media)
+        if not text and not item['media_urls']: continue
+        item['capture_mode']='native_feed'
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content))
         from social_links import extract
         item['outbound_social_links']=extract(content,url)
         items.append(item)
+        seen.add(key)
+        if len(items)>=limit: break
     return items
 
 def feeds(source, limit):
@@ -231,25 +240,37 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
     remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
-    if platform == 'facebook' and remaining_enabled:
-        from remaining_social import adapter, diagnostic, STOP
-        try:
-            items, attempt = await adapter(source, min(limit, 100), 'fbgql')
-        except Exception as error:
-            items, attempt = [], diagnostic('fbgql', error_code(error), [])
-        attempts.append(attempt)
-        if items or attempt['status'] in STOP | {'unexpected_destination'}:
-            return items, attempt['status'], attempts
-    if platform=='facebook' and browser:
-        from facebook_feed import collect as collect_feed
-        try:
-            items,status,feed_attempts=await collect_feed(browser,source,limit)
-            attempts.extend(feed_attempts)
-        except Exception as error:
-            status=error_code(error)
-            attempts.append({'tool':'facebook_public_feed','status':status,'posts':0})
-        if items or status in ('http_401','http_403','http_429','login_required','challenge_required','unexpected_destination') or os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true':
-            return items,status,attempts
+    if platform == 'facebook':
+        from source_health import preferred
+        from facebook_feed import collect as collect_feed, BLOCKS
+        from remaining_social import adapter
+        readers = (['fbgql'] if remaining_enabled else []) + (['facebook_public_feed'] if browser else [])
+        verified = {}
+        for tool in preferred(readers):
+            started = time.monotonic()
+            try:
+                if tool == 'fbgql':
+                    rows, attempt = await adapter(source, min(limit,100), tool)
+                    status = attempt['status']
+                    extra = [attempt]
+                else:
+                    rows, status, extra = await collect_feed(browser, source, limit)
+            except Exception as error:
+                rows, status = [], error_code(error)
+                extra = [{'tool':tool, 'status':status, 'posts':0}]
+            for attempt in extra:
+                attempt['seconds'] = round(time.monotonic()-started,2)
+                attempt['keys'] = sorted({row['canonical_key'] for row in rows})
+            attempts.extend(extra)
+            for row in rows:
+                key = row['canonical_key']
+                verified[key] = merge_observations(verified.get(key), row)
+            if status in BLOCKS | {'unexpected_destination'}:
+                return list(verified.values())[:limit], status, attempts
+            if rows and all(row.get('published_at') and row.get('text_may_be_truncated') is False for row in rows):
+                break
+        if verified or (readers and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true'):
+            return list(verified.values())[:limit], 'ok' if verified else status, attempts
     if platform=='max':
         from max_sdk import collect as max_collect
         return await max_collect(source,limit)
@@ -392,11 +413,14 @@ async def run(args):
         args.posts=100 if getattr(args,'public_page',False) else min(args.posts,registry['execution']['max_posts'])
         args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
         disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
-    cursors={}; state_updates={}
+    cursors={}; state_updates={}; polling={}
+    adaptive=getattr(args,'adaptive',False)
+    batch_time=dt.datetime.now(dt.timezone.utc)
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
         cursors=state['sources']
+        polling=state.get('polling',{})
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
@@ -404,53 +428,99 @@ async def run(args):
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
+        def health(source):
+            previous=polling.get(source['id'],{})
+            return previous if previous.get('url')==source['url'] else {}
+
+        def skipped(source,status):
+            results.append({'source_id':source['id'],'name':source.get('name',''),'url':source['url'],
+                            'platform':source['platform'],'status':status,'posts':0,'seconds':0,
+                            'canonical_keys':[],'attempts':[],'full_history_verified':False})
+
         async def collect_one(source):
-            async with semaphore:
-                begin=time.monotonic()
-                if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
-                elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
-                elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
-                    from telegram_history import collect as collect_history
-                    try:
-                        if not source_valid(source): raise ValueError('invalid_source')
-                        items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursors.get(source['id']))
-                        if update: state_updates[source['id']]=update
-                    except Exception as error: items,status,attempts=[],error_code(error),[]
-                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token)
-                if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
-                    items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
-                if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
-                    from facebook_x import enrich_one
-                    await enrich_one(source, items, attempts)
-                if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
-                    from source_adapters import WALL, enrich_detail, enrich_media
-                    if not any(a['status'] in WALL for a in attempts):
-                        await enrich_detail(source, items, attempts, actor_token)
-                    if args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in WALL for a in attempts):
-                        await enrich_media(items, attempts)
-                if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
-                    paused_platforms.add(source['platform'])
-                for item in items: all_posts[item['canonical_key']]=item
-                record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
-                        'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
-                record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
-                record['canonical_keys']=sorted({p['canonical_key'] for p in items})
-                record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
-                if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
-                    record['coverage']='available_page_only'
-                record['full_history_verified']=False
-                if source['platform']=='facebook':
-                    record['coverage']='anonymous_feed'
-                    record['full_text_with_date']=sum(bool(p['text'] and not p.get('text_may_be_truncated',True) and p.get('published_at')) for p in items)
-                results.append(record)
-                print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
+            begin=time.monotonic()
+            if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
+            elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
+            elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
+                from telegram_history import collect as collect_history
+                try:
+                    if not source_valid(source): raise ValueError('invalid_source')
+                    cursor=cursors.get(source['id'],{})
+                    items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None)
+                    if update: state_updates[source['id']]=update
+                except Exception as error: items,status,attempts=[],error_code(error),[]
+            else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token)
+            if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
+                items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
+            if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
+                from facebook_x import enrich_one
+                await enrich_one(source, items, attempts)
+            if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
+                from source_adapters import WALL, enrich_detail, enrich_media
+                if not any(a['status'] in WALL for a in attempts):
+                    await enrich_detail(source, items, attempts, actor_token)
+                if args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in WALL for a in attempts):
+                    await enrich_media(items, attempts)
+            if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
+                paused_platforms.add(source['platform'])
+            checked_at=now()
+            producing=[a for a in attempts if a.get('posts') and a.get('tool')]
+            for item in items:
+                engine=item.get('capture_mode') or (producing[0]['tool'] if producing else 'unknown')
+                item.setdefault('tool',engine)
+                owner=next((a for a in producing if a['tool'].replace('-','_')==engine.replace('-','_')),None)
+                if owner is None and len(producing)==1:owner=producing[0]
+                if owner is not None:
+                    if item['canonical_key'] not in owner.setdefault('keys',[]):
+                        owner['keys'].append(item['canonical_key'])
+                    owner['full']=owner.get('full',0)+int(bool(item['text']) and item.get('text_may_be_truncated') is False)
+                    if item.get('published_at'):
+                        owner['dated']=owner.get('dated',0)+1
+                        lag=max(0,(instant(checked_at)-instant(item['published_at'])).total_seconds()/3600)
+                        owner['publication_lag_hours']=round(min(lag,owner.get('publication_lag_hours',lag)),2)
+                key=item['canonical_key']
+                all_posts[key]=merge_observations(all_posts.get(key),item)
+            record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
+                    'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
+            record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
+            record['canonical_keys']=sorted({p['canonical_key'] for p in items})
+            record['checked_at']=checked_at
+            record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
+            record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
+            record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
+            if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
+                record['coverage']='available_page_only'
+            record['full_history_verified']=False
+            if source['platform']=='facebook':
+                record['coverage']='anonymous_feed'
+                record['full_text_with_date']=sum(bool(p['text'] and not p.get('text_may_be_truncated',True) and p.get('published_at')) for p in items)
+            results.append(record)
+            print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):
             platform=source['platform']
-            if platform not in locks:return await collect_one(source)
+            previous=health(source)
+            if platform in disabled:
+                return skipped(source,'disabled_by_registry')
+            if adaptive and previous.get('next_check_at') and instant(previous['next_check_at'])>batch_time:
+                return skipped(source,'not_due')
+            reader_history.set(previous.get('engines',{}))
+            async def bounded():
+                if adaptive and time.monotonic()-start>18*60:
+                    return skipped(source,'deferred_budget')
+                try:
+                    async with semaphore:
+                        if adaptive and time.monotonic()-start>18*60:
+                            return skipped(source,'deferred_budget')
+                        await asyncio.wait_for(collect_one(source),timeout=165)
+                except Exception as exc:
+                    state_updates.pop(source['id'],None)
+                    skipped(source,error_code(exc))
+                    results[-1].update(checked_at=now())
+            if platform not in locks:return await bounded()
             async with locks[platform]:
                 delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
                 if delay>0:await asyncio.sleep(delay)
-                await collect_one(source)
+                await bounded()
                 last_finished[platform]=time.monotonic()
         selected=[];summaries=[]
         for platform in PLATFORMS:
@@ -460,7 +530,11 @@ async def run(args):
             chosen=[s for s in eligible if int(hashlib.sha256(s['id'].encode()).hexdigest(),16)%args.shard_count==args.shard_index];selected+=chosen
             summaries.append({'platform':platform,'configured':len(candidates),'enabled':len(active),'selected':len(chosen),
                               'deferred':max(0,len(active)-len(chosen)),'disabled':len(candidates)-len(active)})
-        await asyncio.gather(*(one(s) for s in selected))
+        # Queue overdue sources first within each platform; interleave platforms at admission.
+        from itertools import zip_longest
+        groups=[[s for s in selected if s['platform']==p] for p in PLATFORMS]
+        for group in groups:group.sort(key=lambda s:health(s).get('next_check_at',''))
+        await asyncio.gather(*(one(s) for batch in zip_longest(*groups) for s in batch if s))
         await browser.close()
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]
@@ -490,6 +564,7 @@ if __name__=='__main__':
     parser.add_argument('--public-page',action='store_true')
     parser.add_argument('--telegram-history',action='store_true')
     parser.add_argument('--cursors')
+    parser.add_argument('--adaptive',action='store_true')
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))

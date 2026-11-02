@@ -1,12 +1,39 @@
 name: Validate complete-source collection adapters
 on:
   push:
-    branches: [codex/all-platform-posts, codex/catalog-tool-verification]
+    branches: [codex/all-platform-posts, codex/catalog-tool-verification, codex/cloud-collection-reliability]
     paths: ['ops/collect/**', 'ops/drive/**', '.github/actions/social-tools/**', '.github/workflows/*platform*', '.github/workflows/all-social-posts.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  public-controls:
+    if: github.ref_name == 'codex/cloud-collection-reliability'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ffaeae7a8150549853e0f85a5fcb12c95f154e00
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/collect/requirements.txt
+      - run: python ops/collect/reliability_probe.py baseline before.json
+      - run: python ops/collect/reliability_probe.py . after.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: argus-public-controls
+          path: |
+            before.json
+            after.json
+          retention-days: 7
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -28,12 +55,14 @@ jobs:
           .social-tools/remaining-python/bin/python -m unittest discover -s ops/collect -p 'test_remaining.py' -v
           .social-tools/embed-python/bin/python -m unittest discover -s ops/collect -p 'test_embed.py' -v
       - name: Read platform switches for the live checks
+        if: github.ref_name != 'codex/cloud-collection-reliability'
         env:
           ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
           ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
           ARGUS_JSONBIN_KEY_TYPE: access
         run: python ops/collect/registry.py --output registry/collectors.json
       - name: Check seven collectors on public catalog URLs
+        if: github.ref_name != 'codex/cloud-collection-reliability'
         run: python ops/collect/catalog_tools_probe.py
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('collection/catalog-tools/report.json') != ''
