@@ -239,6 +239,24 @@ async def collect(browser, source, limit, media_fallback, legacy, token):
     return items, attempts[-1]['status'] if attempts else status, attempts
 
 
+async def supplement_threads(source, limit, items, attempts):
+    """Use one public profile page to fill the remaining feed budget."""
+    from cloud_social import threads
+
+    if (len(items) >= limit or not re.fullmatch(r'/@[A-Za-z0-9_.]{1,64}/?', urlsplit(source['url']).path)
+            or any(a['tool'] == 'threads-crawler' or a['status'] in WALL or a['status'].startswith('robots_')
+                   for a in attempts)):
+        return
+    try:
+        rows, attempt = await threads(source, min(limit, 5), 'threads-crawler')
+    except Exception as error:
+        rows, attempt = [], {'tool': 'threads-crawler', 'status': error_code(error), 'posts': 0}
+    existing = {row['canonical_key'] for row in items}
+    added = [row for row in rows if row['canonical_key'] not in existing][:limit - len(items)]
+    items.extend(added)
+    attempts.append({**attempt, 'added_posts': len(added)})
+
+
 async def enrich_detail(source, items, attempts, token):
     """Try one identified permalink discovered on a catalog profile."""
     platform = source['platform']

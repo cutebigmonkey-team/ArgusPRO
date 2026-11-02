@@ -221,8 +221,11 @@ def error_code(error):
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None):
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
-        from source_adapters import collect
-        return await collect(browser, source, limit, media_fallback, collect_existing, actor_token)
+        from source_adapters import collect, supplement_threads
+        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, actor_token)
+        if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
+            await supplement_threads(source, limit, items, attempts)
+        return items, status, attempts
     return await collect_existing(browser, source, limit, media_fallback)
 
 

@@ -11,6 +11,36 @@ class SourceAdapterTests(unittest.TestCase):
     reel = {'platform':'instagram', 'url':'https://www.instagram.com/reel/ABC123/'}
     threads = {'platform':'threads', 'url':'https://www.threads.net/@example/post/ABC123'}
 
+    def test_browser_supplements_successful_profile_without_replacing_primary_rows(self):
+        profile = {**self.threads, 'url': 'https://www.threads.com/@example'}
+        old = {'canonical_key': 'threads:ONE', 'text': 'primary'}
+        rows = [{**old, 'text': 'preview'}, {'canonical_key': 'threads:TWO'}, {'canonical_key': 'threads:THREE'}]
+        env = {'ARGUS_SOURCE_ADAPTERS':'1', 'ARGUS_SOCIAL_COLLECTION':'1'}
+        first = {'tool':'threads-cli', 'status':'ok', 'posts':1}
+        attempt = {'tool':'threads-crawler', 'status':'ok', 'posts':3}
+        with patch.dict(os.environ, env), patch.object(adapters, 'read', new_callable=AsyncMock) as read, patch('cloud_social.threads', new_callable=AsyncMock) as browser:
+            read.return_value = ([old], first)
+            browser.return_value = (rows, attempt)
+            items, status, attempts = asyncio.run(collect_source(None, profile, 2))
+        self.assertEqual(items, [old, rows[1]])
+        self.assertEqual(status, 'ok')
+        self.assertEqual(attempts, [first, {**attempt, 'added_posts':1}])
+
+    def test_supplement_honors_walls_limits_permalinks_and_previous_attempts(self):
+        profile = {**self.threads, 'url':'https://www.threads.com/@example'}
+        row = {'canonical_key':'threads:ONE'}
+        with patch('cloud_social.threads', new_callable=AsyncMock) as browser:
+            for source, limit, attempts in [(profile,1,[]), (self.threads,5,[]),
+                    (profile,5,[{'tool':'threads-cli','status':'http_429'}]),
+                    (profile,5,[{'tool':'threads-crawler','status':'ok'}])]:
+                asyncio.run(adapters.supplement_threads(source, limit, [row], attempts))
+            browser.assert_not_awaited()
+            browser.side_effect = TimeoutError()
+            items, attempts = [row], []
+            asyncio.run(adapters.supplement_threads(profile, 5, items, attempts))
+            self.assertEqual(items, [row])
+            self.assertEqual(attempts[0]['status'], 'timeout')
+
     def test_pravaha_filters_owner_id_and_duplicates(self):
         source = {'platform':'x','url':'https://x.com/alice'}
         tweet = {'id':'123','authorHandle':'Alice','text':'News', 'media':[], 'createdAt':'2026-10-31T10:00:00Z'}
