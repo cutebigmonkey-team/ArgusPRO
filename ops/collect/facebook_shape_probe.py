@@ -53,7 +53,20 @@ async def main():
             if page_error(page.url,await page.locator('body').inner_text()):
                 print('hard login redirect');await ctx.close();continue
             ids=[]
-            for label in ('timeline','permalink'):
+            start=page.url
+            for label in ('timeline','permalink','posts_tab','page_plugin'):
+                if label=='posts_tab':
+                    from urllib.parse import urlsplit as split
+                    canonical=(await page.locator('link[rel=canonical]').get_attribute('href') if await page.locator('link[rel=canonical]').count() else None) or start
+                    if split(canonical).hostname!='www.facebook.com':continue
+                    target=canonical.rstrip('/')+'/posts' if '?' not in canonical else canonical+'&sk=posts'
+                    await page.goto(target,wait_until='domcontentloaded',timeout=20000)
+                    await page.wait_for_timeout(1000)
+                if label=='page_plugin':
+                    from urllib.parse import urlencode
+                    await page.goto('https://www.facebook.com/plugins/page.php?'+urlencode({'href':source['url'],'tabs':'timeline','height':800,'width':500}),wait_until='domcontentloaded',timeout=20000)
+                    await page.wait_for_timeout(1000)
+                print('surface',label,'cards',await page.locator('article,[role=article],.userContentWrapper').count(),'links',await page.locator('a[href*="/posts/"]').count(),'path',urlsplit(page.url).path,'op',await page.evaluate("Array.from(document.scripts).some(s=>s.textContent.includes('ProfileCometTimelineFeedRefetchQuery'))"),flush=True)
                 raw=await page.locator('script[type="application/json"]').all_text_contents()
                 seen=[];feeds=[]
                 for s in raw:
@@ -66,9 +79,9 @@ async def main():
                 print(label, 'story_count',len(seen),'shapes',json.dumps(seen[:2]),'feeds',feeds,flush=True)
                 if label=='timeline':
                     links=await page.locator('article a[href*="/posts/"],[role="article"] a[href*="/posts/"]').evaluate_all('(nodes)=>nodes.map(n=>n.href)')
-                    if not links:break
+                    if not links:continue
                     target=next((u for u in links if urlsplit(u).hostname=='www.facebook.com' and 'comment_id=' not in u),None)
-                    if not target:break
+                    if not target:continue
                     await page.goto(target,wait_until='domcontentloaded',timeout=20000)
                     await page.wait_for_timeout(1000)
             await ctx.close()
@@ -77,9 +90,10 @@ async def main():
                 http=PublicHTTP('facebook',budget=2)
                 try:
                     query=payloads.posts_payload(user_id=actor,cursor=None,c_user='0',fb_dtsg='',doc_id=config.DocIdRegistry().get('timeline'))
-                    body=http.request(config.GRAPHQL_URL,'POST',data=query)
+                    from fbgql.runner import _timeline_headers
+                    body=http.request(config.GRAPHQL_URL,'POST',headers=_timeline_headers(actor),data=query)
                     result=parsing.fb_json(body)
-                    print('anonymous_query',list(result)[:8],[(e.get('code'),str(e.get('summary',''))[:60]) for e in (result.get('errors') or [])[:4]],inspect(result)[1],flush=True)
+                    print('anonymous_query',list(result)[:8],[(e.get('code'),str(e.get('message',''))[:200],str(e.get('summary',''))[:60]) for e in (result.get('errors') or [])[:4]],inspect(result)[1],flush=True)
                 except (Exception,StopCollection) as e:print('query_failure',type(e).__name__,getattr(e,'status',''))
         await browser.close()
 
