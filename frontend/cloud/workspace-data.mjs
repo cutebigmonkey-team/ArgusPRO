@@ -36,7 +36,11 @@ export function toPost(item) {
   };
 }
 export function createWorkspaceData(snapshot, analysis = null) {
-  const newest = field => (a,b) => (Date.parse(b[field]) || -Infinity) - (Date.parse(a[field]) || -Infinity);
+  const orderTime = value => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
   const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);

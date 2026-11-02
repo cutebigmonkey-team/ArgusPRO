@@ -25,12 +25,18 @@ export async function readSnapshot(catalog, read, checksum) {
   } else {
     bytes = new Uint8Array(catalog.snapshot_parts.reduce((sum,p) => sum+p.size, 0));
     let offset = 0;
-    for (const part of catalog.snapshot_parts) {
-      const chunk = await read(part.id, part.size);
-      if (chunk.byteLength !== part.size || await checksum(chunk) !== part.sha256)
-        throw new Error('Не збігається контрольна сума частини архіву.');
-      bytes.set(chunk, offset);
-      offset += part.size;
+    for (let i = 0; i < catalog.snapshot_parts.length; i += 2) {
+      const pair = catalog.snapshot_parts.slice(i,i+2);
+      const chunks = await Promise.all(pair.map(async part => {
+        const chunk = await read(part.id,part.size);
+        if (chunk.byteLength !== part.size || await checksum(chunk) !== part.sha256)
+          throw new Error('Не збігається контрольна сума частини архіву.');
+        return chunk;
+      }));
+      for (const chunk of chunks) {
+        bytes.set(chunk,offset);
+        offset += chunk.byteLength;
+      }
     }
   }
   if (await checksum(bytes) !== catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
