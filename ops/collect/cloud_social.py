@@ -173,7 +173,7 @@ async def process(command, root, output, timeout=50, extra_env=None):
         env.update(extra_env)
     env.update(XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'),
                APIFY_LOCAL_STORAGE_DIR=str(root / 'apify'), CRAWLEE_STORAGE_DIR=str(root / 'crawlee'))
-    if command[0]=='node':
+    if command[0]=='node' or Path(command[0]).parent.parent.name == 'short-post-python':
         # Playwright's default installation path uses XDG_CACHE_HOME. Keep the
         # installed browser location when isolating the worker's other caches.
         cache=Path(os.environ.get('XDG_CACHE_HOME',str(Path.home()/'.cache')))

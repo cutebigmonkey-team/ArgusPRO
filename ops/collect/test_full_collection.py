@@ -45,8 +45,8 @@ class FullCollectionTests(unittest.TestCase):
     def test_all_supplied_sources_are_selected_not_first_few(self):
         sources=[{'id':str(i),'platform':p} for p in REQUESTED for i in range(20)]
         source={'sources':sources+[{'platform':'youtube','id':'other'}]}
-        self.assertEqual(len(select(source,True)['sources']),140)
-        self.assertEqual(len(select(source,False)['sources']),141)
+        self.assertEqual(select(source,True)['sources'],sources)
+        self.assertEqual(select(source,False)['sources'],source['sources'])
 
     def test_more_than_five_posts_and_backward_progress(self):
         result,calls=self.run_history({None:page(range(21,41),21),21:page(range(11,21),11),11:page(range(1,11))})

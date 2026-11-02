@@ -130,17 +130,22 @@ def skraper(source, tools, http, work, diagnostics=None, limit=5):
     return verified
 
 
-def fbgql(source, http, limit=5):
+def fbgql(source, http, limit=5, diagnostics=None):
     from fbgql import runner, ScrapeJob, config
+    from fbgql.errors import DocIdStale, RateLimited, RequestRejected, SessionInvalid
     from run import IDENTITIES
     # Upstream posts_only does not hydrate a single-post stub. Do not turn the
     # stub into an empty or manufactured record; other adapters handle URLs.
     if re.search(IDENTITIES['facebook'], source['url']):
         raise StopCollection('unsupported_source_shape')
+    if diagnostics is None:
+        diagnostics = {}
+    diagnostics['graphql_calls'] = 0
     class Transport:
         def get(self, url, cookies=None, proxy=None, headers=None):
             return http.request(url, headers=headers)
         def post_form(self, headers, data, cookies=None, proxy=None):
+            diagnostics['graphql_calls'] += 1
             return http.request(config.GRAPHQL_URL, 'POST', headers, data)
     runner.SyncTransport = Transport
     # Read the available feed page. Do not let
@@ -148,7 +153,21 @@ def fbgql(source, http, limit=5):
     runner._under_post_cap = lambda posts, job: False
     job = ScrapeJob(page=source['url'], max_posts=limit, posts_only=True, anonymous=True,
                     workers=1, max_comments=0, reply_fb_cap=0, min_interval_sec=1)
-    plan = runner.prepare(job)
+    try:
+        plan = runner.prepare(job)
+    except DocIdStale:
+        raise StopCollection('graphql_query_stale')
+    except RateLimited:
+        raise StopCollection('http_429')
+    except SessionInvalid:
+        raise StopCollection('login_required')
+    except RequestRejected:
+        raise StopCollection('graphql_request_rejected')
+    except ValueError as error:
+        if str(error).startswith("Could not resolve numeric id"):
+            raise StopCollection('page_id_unresolved')
+        raise
+    diagnostics['raw_posts'] = len(plan.posts)
     expected = owner(source['url'])
     rows = []
     for post in plan.posts[:limit]:
@@ -274,13 +293,17 @@ def main():
     request, output = map(Path, sys.argv[1:])
     job = json.loads(request.read_text())
     source, tool, tools = job['source'], job['tool'], Path(job['tools'])
-    http = PublicHTTP(source['platform'])
+    # A Facebook page can expose multiple candidate IDs before the first timeline response.
+    http = PublicHTTP(source['platform'], budget=12 if tool == 'fbgql' else 5)
     limit=job.get('limit',5)
     if type(limit) is not int or not 1<=limit<=100: raise ValueError('invalid_limit')
     diagnostics = {}
     try:
         if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics,limit)
-        elif tool == 'fbgql': rows = fbgql(source, http,limit)
+        elif tool == 'fbgql': rows = fbgql(source, http,limit,diagnostics)
+        elif tool in ('TikTok-Api', 'snscrape'):
+            from short_posts import read
+            rows = read(tool, source['url'], limit)
         elif tool == 'socialfetch': rows = socialfetch(source, tools, http,limit)
         elif tool == 'granary': rows = granary(source, http,limit)
         elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit)

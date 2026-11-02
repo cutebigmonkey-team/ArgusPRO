@@ -1,7 +1,7 @@
 name: Validate complete-source collection adapters
 on:
   push:
-    branches: [codex/all-platform-posts]
+    branches: [codex/all-platform-posts, codex/catalog-tool-verification]
     paths: ['ops/collect/**', 'ops/drive/**', '.github/actions/social-tools/**', '.github/workflows/*platform*', '.github/workflows/all-social-posts.yml']
   workflow_dispatch:
 permissions:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,3 +27,17 @@ jobs:
           python -m unittest discover -s ops/drive -p 'test_*.py' -v
           .social-tools/remaining-python/bin/python -m unittest discover -s ops/collect -p 'test_remaining.py' -v
           .social-tools/embed-python/bin/python -m unittest discover -s ops/collect -p 'test_embed.py' -v
+      - name: Read platform switches for the live checks
+        env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+          ARGUS_JSONBIN_KEY_TYPE: access
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - name: Check seven collectors on public catalog URLs
+        run: python ops/collect/catalog_tools_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('collection/catalog-tools/report.json') != ''
+        with:
+          name: argus-seven-collectors
+          path: collection/catalog-tools/
+          retention-days: 7

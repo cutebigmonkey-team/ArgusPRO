@@ -100,7 +100,8 @@ jobs:
       - uses: ./.github/actions/social-tools
         if: ${{ !inputs.facebook_only }}
       - uses: ./.github/actions/remaining-tools
-        if: ${{ !inputs.facebook_only }}
+        with:
+          facebook_only: ${{ inputs.facebook_only }}
       - uses: ./.github/actions/embed-tools
         if: ${{ !inputs.facebook_only }}
       - run: python -m unittest discover -s ops/collect -p 'test_*.py' -v
