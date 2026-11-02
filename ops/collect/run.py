@@ -326,6 +326,8 @@ async def run(args):
     from playwright.async_api import async_playwright
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Collection requires a GitHub-hosted runner')
+    from tinyfish_fetch import TinyFetch
+    tinyfish = TinyFetch()
     start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
     catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
     sources=catalog['sources']; results=[]; all_posts={}
@@ -362,6 +364,8 @@ async def run(args):
                         if update: state_updates[source['id']]=update
                     except Exception as error: items,status,attempts=[],error_code(error),[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
+                if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
+                    items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
                 if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
@@ -370,6 +374,8 @@ async def run(args):
                 record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
                 record['canonical_keys']=sorted({p['canonical_key'] for p in items})
                 record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
+                if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
+                    record['coverage']='available_page_only'
                 record['full_history_verified']=False
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
