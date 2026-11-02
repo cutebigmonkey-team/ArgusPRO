@@ -30,14 +30,15 @@ def analyze(root, work):
     if not 0 < duration <= 121 or any(s.get("width", 0) * s.get("height", 0) > 4096 * 2160 for s in info["streams"]):
         return {"status": "outside_video_bounds"}
     wav = upstream.step_audio(video, work)
-    transcript = upstream.step_transcribe(wav, work, "small", None)
+    transcript = upstream.step_transcribe(wav, work, str(root / "whisper-models/small.pt"), None)
     frames = upstream.step_frames(video, work, 5)
     stamps = upstream.estimate_frame_times(frames, duration)
     speech = [{"start": s["start"], "end": s["end"], "text": s["text"].strip()}
               for s in transcript.get("segments", []) if s.get("text", "").strip()]
     screens = [{"seconds_approx": stamps.get(f.name), "text": frame_text(f)} for f in frames]
     screens = [s for s in screens if s["text"]]
-    return {"status": "ok" if speech or screens else "no_text_extracted", "speech": speech, "screen": screens}
+    return {"status": "ok" if speech or screens else "no_text_extracted", "speech": speech,
+            "language": transcript.get("language"), "screen": screens}
 
 
 if __name__ == "__main__":

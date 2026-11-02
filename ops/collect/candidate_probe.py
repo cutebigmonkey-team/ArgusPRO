@@ -10,6 +10,7 @@ from candidate_media import enrich
 
 PROFILE = "https://www.tiktok.com/@dsns.kharkiv"
 VIDEO = PROFILE + "/video/7702050405622058261"
+NARRATION = PROFILE + "/video/7701760188952497415"
 THREADS = "https://www.threads.com/@dsns_kyiv"
 
 
@@ -28,19 +29,24 @@ async def main():
             items, attempt = await feed(source, 3)
             outcomes.append({**attempt, "url": source["url"], "keys": [p["canonical_key"] for p in items]})
     else:
-        item = {"platform": "tiktok", "canonical_key": "tiktok:" + VIDEO.rsplit("/", 1)[-1],
-                "post_url": VIDEO, "text": "", "media_urls": []}
-        outcome = await enrich(item)
-        analysis = item.get("video_analysis") or {}
-        outcomes = [{**outcome, "url": VIDEO, "speech_sample": analysis.get("speech", [])[:4],
-                     "screen_sample": analysis.get("screen", [])[:4], "speech_segments": len(analysis.get("speech", [])),
-                     "screen_frames": len(analysis.get("screen", []))}]
+        outcomes = []
+        for url in (VIDEO, NARRATION):
+            item = {"platform": "tiktok", "canonical_key": "tiktok:" + url.rsplit("/", 1)[-1],
+                    "post_url": url, "text": "", "media_urls": []}
+            outcome = await enrich(item)
+            analysis = item.get("video_analysis") or {}
+            outcomes.append({**outcome, "url": url, "language": analysis.get("language"),
+                             "speech_sample": analysis.get("speech", [])[:8], "screen_sample": analysis.get("screen", [])[:6],
+                             "speech_segments": len(analysis.get("speech", [])), "screen_frames": len(analysis.get("screen", []))})
     print(json.dumps(outcomes), flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         out.write("```json\n" + json.dumps(outcomes, indent=2) + "\n```\n")
     Path(mode+"-outcomes.json").write_text(json.dumps(outcomes, indent=2))
-    if mode == "media" and not (outcomes[0]["speech_segments"] and outcomes[0]["screen_frames"]):
-        raise RuntimeError("Live DSNS video did not produce both timed speech and frame text")
+    if mode == "media":
+        if not outcomes[0]["screen_frames"]:
+            raise RuntimeError("No frame text from the DSNS safety clip")
+        if not outcomes[1]["speech_segments"] or outcomes[1]["language"] != "uk":
+            raise RuntimeError("No Ukrainian speech verified in the DSNS field report")
     if any(r.get(k) in {"invalid_output", "worker_failed", "invalid_source", "unsupported_source_shape"}
            for r in outcomes for k in ("status", "saver_backend", "tiktok-video-analyzer")):
         raise RuntimeError("Adapter failed its cloud contract")
