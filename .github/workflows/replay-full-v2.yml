@@ -1,0 +1,193 @@
+name: Replay production collection and read it back with the deployed archive reader
+on:
+  push:
+    branches: [codex/drive-publish-recovery]
+    paths: ['.github/workflows/replay-full-v2.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: argus-drive-writer
+      cancel-in-progress: false
+    env:
+      SOURCE_RUN: '41438412236'
+      PYTHONPATH: ops/drive:ops/collect
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: b6a58350970aeba9ba3abbe3ff850b5fcf79668e
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: dd11f0fa56fd1574bb49d5163ad9c9cc516093a2
+          path: site
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - name: Verify the live site can read v2 before changing the archive pointer
+        run: |
+          set -euo pipefail
+          for path in '' 'archive/' 'monitor/'; do
+            for module in drive.mjs catalog.mjs; do
+              curl --fail --silent --show-error --retry 3 --max-time 30 "https://argusnews.online/${path}${module}?release=${GITHUB_RUN_ID}" -o live-module
+              cmp live-module "site/frontend/cloud/${module}"
+            done
+            curl --fail --silent --show-error --retry 3 --max-time 30 "https://argusnews.online/${path}?release=${GITHUB_RUN_ID}" -o live-page
+            if [[ -z "$path" ]]; then cmp live-page site/frontend/cloud/workspace.html; else cmp live-page site/frontend/cloud/index.html; fi
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: argus-prepared-collection
+          path: prepared
+      - name: Check package provenance and preserve the pre-publication ID set
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          python - <<'PY'
+          import json,os,tempfile
+          from pathlib import Path
+          from drive_store import from_environment
+          from publish import load_snapshot
+          from storage import validate_package
+          report=json.loads(Path('prepared/report.json').read_text())
+          assert str(report['run_id'])==os.environ['SOURCE_RUN'] and report['shards']==12
+          with tempfile.TemporaryDirectory() as t,validate_package('prepared/package.zip',t) as (m,posts,_):
+              assert not m['sample'] and len(posts)==report['unique_posts']
+              assert {p['canonical_key'] for p in posts}=={k for s in report['sources'] for k in s['canonical_keys']}
+          store=from_environment();store.assert_private()
+          before=load_snapshot(store)
+          Path('before-ids.json').write_text(json.dumps([p['id'] for p in before['items']]))
+          if m['package_id'] not in before['packages'] or m['package_id'] in before.get('collection_deltas',{}):
+              Path('measure-delta').touch()
+          PY
+      - name: Publish every prepared record and check idempotent replay
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          opts=()
+          if [[ -f measure-delta ]]; then opts+=(--collection-report prepared/report.json); fi
+          python ops/drive/publish.py --package prepared/package.zip --verify-replay "${opts[@]}"
+      - name: Update platform folders without replacing a more recent report or cursor
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          python - <<'PY'
+          import json,subprocess,sys
+          from pathlib import Path
+          from drive_store import DriveStore,from_environment
+          from publish import load_snapshot
+          from platform_views import write_views
+          path=Path('prepared/report.json');report=json.loads(path.read_text())
+          root=from_environment();root.assert_private()
+          snapshot=load_snapshot(root)
+          saved=root.read_json('collection-report-'+report['run_id']+'.json')
+          if saved and saved.get('new_to_archive') is not None:
+              report=saved
+          path.write_text(json.dumps(report,ensure_ascii=False))
+          cursor=root.read_json('collection-cursors.json') or {}
+          if int(cursor.get('run_id') or 0)<=int(report['run_id']):
+              subprocess.run([sys.executable,'ops/drive/collection_state.py','commit','--path',str(path)],check=True)
+              report=json.loads(path.read_text())
+          mapping=json.loads(Path('ops/collect/platform-folders.json').read_text())
+          assert mapping['root']==root.root
+          prior={}
+          for platform in report['platform_scope']:
+              folder=mapping['platforms'][platform]
+              info=root.service.files().get(fileId=folder['folder_id'],fields='name,parents').execute(num_retries=3)
+              assert root.root in info['parents'] and info['name']==folder['name']
+              store=DriveStore(root.service,folder['folder_id']);store.assert_private()
+              prior[platform]=(store,store.read_json('collection-report.json') or {})
+          if all(p.get('updated_at','')<=report['updated_at'] for _,p in prior.values()):
+              subprocess.run([sys.executable,'ops/drive/platform_views.py','--input','prepared'],check=True)
+          else:
+              for platform,(store,p) in prior.items():
+                  effective={**p,'platforms':[p['summary']]} if p.get('updated_at','')>report['updated_at'] else report
+                  write_views({platform:store},snapshot['items'],effective)
+              root.json('collection-report-'+report['run_id']+'.json',report,mutable=True)
+          PY
+      - name: Independently read every part, verify all package records and selected platform folders
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          python - <<'PY'
+          import json,os,tempfile
+          from pathlib import Path
+          from drive_store import from_environment,DriveStore
+          from publish import load_snapshot
+          from verify_collection import verify_posts
+          from storage import validate_package
+          root=from_environment();root.assert_private()
+          pointer=root.read_json('catalog.json');snapshot=load_snapshot(root)
+          assert pointer['format']=='argus-drive-catalog-v2'
+          assert set(json.loads(Path('before-ids.json').read_text()))<={p['id'] for p in snapshot['items']}
+          report=root.read_json('collection-report-'+os.environ['SOURCE_RUN']+'.json')
+          assert report==json.loads(Path('prepared/report.json').read_text())
+          expected={}
+          with tempfile.TemporaryDirectory() as t,validate_package('prepared/package.zip',t) as (manifest,posts,_):
+              assert manifest['package_id'] in snapshot['packages']
+              expected={p['canonical_key']:p for p in posts}
+          checks=verify_posts(expected,snapshot)
+          mapping=json.loads(Path('ops/collect/platform-folders.json').read_text())
+          counts={}
+          for platform in report['platform_scope']:
+              folder=DriveStore(root.service,mapping['platforms'][platform]['folder_id'])
+              view=folder.read_json('posts.json')['posts']
+              index={p['id']:p for p in snapshot['items'] if p['platform']==platform and not p.get('sample')}
+              assert len(view)==len(index) and all(index[p['id']]==p for p in view)
+              counts[platform]=len(index)
+          assert not ({s['id'] for s in json.loads(Path('ops/collect/sources.json').read_text())['sources']}-
+                      {s['id'] for s in root.read_json('sources.json')['sources']})
+          # Match the browser's addressing by Drive ID as well as the backend's immutable name.
+          files=Path('private-files'); files.mkdir()
+          (files/'pointer.json').write_text(json.dumps(pointer))
+          for part in pointer['snapshot_parts']:
+              from drive_store import valid_id
+              file_id=valid_id(part['id'])
+              entry=root.find('part-'+part['sha256']+'.bin')
+              assert entry['id']==file_id and int(entry['size'])==part['size']
+              raw=root.service.files().get_media(fileId=file_id).execute(num_retries=3)
+              (files/file_id).write_bytes(raw)
+          result={**checks,'run':report['run_id'],'verified_sources':len(report['sources']),
+                  'new_to_archive':report.get('new_to_archive'),'folders':counts,'parts':[p['size'] for p in pointer['snapshot_parts']],
+                  'snapshot_sha256':pointer['snapshot_sha256']}
+          Path('readback.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          PY
+      - name: Open the real Drive snapshot with the same reader served on the production site
+        run: |
+          node --input-type=module <<'JS'
+          import {readFile,writeFile} from 'node:fs/promises';
+          import {createHash} from 'node:crypto';
+          import {readSnapshot} from './site/frontend/cloud/catalog.mjs';
+          const pointer=JSON.parse(await readFile('private-files/pointer.json','utf8'));
+          const result=JSON.parse(await readFile('readback.json','utf8'));
+          const hash=b=>createHash('sha256').update(b).digest('hex');
+          const snapshot=await readSnapshot(pointer,async(id,limit)=>{
+            const bytes=await readFile('private-files/'+id);
+            if(bytes.length>limit) throw Error('Oversized part');
+            return bytes;
+          },hash);
+          if(snapshot.items.length!==result.archive_posts) throw Error('Browser/backend count mismatch');
+          result.site_records=snapshot.items.length;
+          result.site_paths=['/','/archive/','/monitor/'];
+          await writeFile('readback.json',JSON.stringify(result,null,2));
+          console.log('Verified site reader records',result.site_records);
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-drive-site-readback
+          path: readback.json
+          retention-days: 30
+          if-no-files-found: error
