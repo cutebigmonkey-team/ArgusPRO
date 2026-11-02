@@ -4,6 +4,9 @@ inputs:
   shard:
     description: Collection shard, or all for a credential-free verification job
     default: all
+  media:
+    description: Prepare optional media downloading service
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -52,7 +55,7 @@ runs:
         # Keep database/cache ports internal and expose only a loopback API.
         docker compose -f .social-tools/pravaha/argus-compose.yml up -d --build --wait --wait-timeout 100
         curl -fsS --retry 12 --retry-all-errors --retry-delay 2 http://127.0.0.1:4000/api/health >/dev/null
-    - if: steps.plan.outputs.cobalt == 'true'
+    - if: steps.plan.outputs.cobalt == 'true' && inputs.media == 'true'
       shell: bash
       continue-on-error: true
       run: |

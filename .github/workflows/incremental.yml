@@ -62,7 +62,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.size != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.reviewed_social && 30 || 12 }}
+    timeout-minutes: ${{ inputs.reviewed_social && 45 || 12 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -78,11 +78,17 @@ jobs:
           path: registry
       - if: inputs.reviewed_social
         run: python -m playwright install chromium
+      - if: inputs.reviewed_social
+        uses: ./.github/actions/source-adapters
+        with:
+          media: 'false'
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
         run: |
           if [ "$REVIEWED_SOCIAL" = "true" ]; then
-            options=(--posts 5)
+            python -m pip install requests==2.34.2
+            export ARGUS_SOURCE_ADAPTERS=1
+            options=(--public-page)
           else
             options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
           fi
