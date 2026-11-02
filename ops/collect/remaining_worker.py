@@ -281,6 +281,9 @@ def main():
     try:
         if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics,limit)
         elif tool == 'fbgql': rows = fbgql(source, http,limit)
+        elif tool in ('TikTok-Api', 'snscrape'):
+            from short_posts import read
+            rows = read(tool, source['url'], limit)
         elif tool == 'socialfetch': rows = socialfetch(source, tools, http,limit)
         elif tool == 'granary': rows = granary(source, http,limit)
         elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit)

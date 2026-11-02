@@ -1,24 +1,54 @@
 name: Additional pinned social collectors
 description: Build Skraper and isolated Python and PHP adapters in the cloud
+inputs:
+  facebook_only:
+    description: Install only the anonymous Facebook GraphQL worker
+    default: 'false'
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        FACEBOOK_ONLY: ${{ inputs.facebook_only }}
       run: python ops/collect/setup_remaining.py
+    - shell: bash
+      run: |
+        python -m venv .social-tools/remaining-python
+        .social-tools/remaining-python/bin/python -m pip install ./.social-tools/fbgql beautifulsoup4==4.14.3 feedparser==6.0.12
+        .social-tools/remaining-python/bin/python -c 'from fbgql import ScrapeJob, runner'
     - uses: actions/setup-java@v4
+      if: inputs.facebook_only != 'true'
       with:
         distribution: temurin
         java-version: '17'
         cache: maven
     - shell: bash
+      if: inputs.facebook_only != 'true'
       working-directory: .social-tools/skraper
       run: mvn -B -pl cli -am package -DskipTests=true
     - shell: bash
+      if: inputs.facebook_only != 'true'
       run: |
-        python -m venv .social-tools/remaining-python
-        .social-tools/remaining-python/bin/python -m pip install ./.social-tools/fbgql ./.social-tools/granary beautifulsoup4==4.14.3 feedparser==6.0.12
+        .social-tools/remaining-python/bin/python -m pip install ./.social-tools/granary
         .social-tools/remaining-python/bin/python -m pip check
         .social-tools/remaining-python/bin/python -c 'import fbgql; from granary import facebook, instagram'
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends php-cli php-xml php-mbstring php-curl
         php -l ops/collect/vkrss_runner.php
+    - uses: actions/setup-python@v6
+      if: inputs.facebook_only != 'true'
+      id: legacy
+      with:
+        python-version: '3.11'
+        update-environment: false
+    - shell: bash
+      if: inputs.facebook_only != 'true'
+      env:
+        PYTHON_311: ${{ steps.legacy.outputs.python-path }}
+      run: |
+        "$PYTHON_311" -m venv .social-tools/short-post-python
+        py=.social-tools/short-post-python/bin/python
+        "$py" -m pip install ./.social-tools/TikTok-Api ./.social-tools/snscrape playwright==1.55.0 beautifulsoup4==4.14.3 feedparser==6.0.12
+        "$py" -m pip check
+        "$py" -c 'from TikTokApi import TikTokApi; from snscrape.modules.twitter import TwitterUserScraper'
+        "$py" -m playwright install --with-deps chromium

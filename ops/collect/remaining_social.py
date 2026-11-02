@@ -14,7 +14,8 @@ from cloud_social import STOP, process, require_cloud, tool_root
 MANIFEST = json.loads(Path(__file__).with_name('remaining-upstreams.json').read_text())
 CHAINS = {'facebook': ('fbgql', 'skraper', 'socialfetch', 'granary'),
           'instagram': ('skraper', 'socialfetch', 'granary'),
-          'vk': ('skraper', 'vkrss'), 'ok': ('skraper',)}
+          'vk': ('skraper', 'vkrss'), 'ok': ('skraper',),
+          'x': ('snscrape',), 'tiktok': ('TikTok-Api',)}
 
 
 def owner(url):
@@ -34,7 +35,7 @@ def same_owner(expected, actual):
 
 def normalize(source, rows, limit, tool, commit=None):
     from run import HOSTS, IDENTITIES, post, plain, social_url, url_ok
-    expected = owner(source['url'])
+    expected = owner(source['url']).removeprefix('@')
     requested = re.search(IDENTITIES[source['platform']], source['url'])
     result = {}
     for row in rows:
@@ -91,7 +92,8 @@ async def adapter(source, limit, tool):
         work = Path(directory)
         request, output = work/'request.json', work/'result.json'
         request.write_text(json.dumps({'source':source,'limit':limit,'tool':tool,'tools':str(tool_root())}), encoding='utf-8')
-        command = [str(tool_root()/'remaining-python/bin/python'), str(Path(__file__).with_name('remaining_worker.py')),
+        environment = 'short-post-python' if tool in ('TikTok-Api', 'snscrape') else 'remaining-python'
+        command = [str(tool_root()/environment/'bin/python'), str(Path(__file__).with_name('remaining_worker.py')),
                    str(request), str(output)]
         # The token is explicitly scoped to the one reserve worker; archive and
         # registry credentials never enter collector subprocesses.
@@ -113,11 +115,13 @@ async def adapter(source, limit, tool):
         return items, attempt
 
 
-async def collect(source, limit):
+async def collect(source, limit, *, skip=()):
     require_cloud()
     attempts = []
     deadline = time.monotonic() + 75
     for tool in CHAINS[source['platform']]:
+        if tool in skip:
+            continue
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

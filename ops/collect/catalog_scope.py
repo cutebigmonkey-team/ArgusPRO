@@ -4,7 +4,7 @@ import collections
 import json
 from pathlib import Path
 
-REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max'}
+REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok','x'}
 
 
 def select(catalog,requested_only=False,facebook_only=False):
@@ -12,7 +12,7 @@ def select(catalog,requested_only=False,facebook_only=False):
         return {**catalog,'sources':[s for s in catalog['sources'] if s['platform']=='facebook'],
                 'platform_scope':['facebook'],'collection_scope':'all supplied Facebook sources'}
     selected={**catalog,'sources':[s for s in catalog['sources'] if not requested_only or s['platform'] in REQUESTED]}
-    selected['collection_scope']='all supplied sources for seven requested platforms' if requested_only else 'all supplied platform sources'
+    selected['collection_scope']='all supplied sources for requested social platforms' if requested_only else 'all supplied platform sources'
     if requested_only: selected['platform_scope']=sorted(REQUESTED)
     else: selected.pop('platform_scope',None)
     return selected

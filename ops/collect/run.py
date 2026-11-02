@@ -222,6 +222,16 @@ async def collect_source(browser,source,limit,media_fallback=False):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
+    if platform == 'facebook' and remaining_enabled:
+        from remaining_social import adapter, diagnostic, STOP
+        try:
+            items, attempt = await adapter(source, min(limit, 100), 'fbgql')
+        except Exception as error:
+            items, attempt = [], diagnostic('fbgql', error_code(error), [])
+        attempts.append(attempt)
+        if items or attempt['status'] in STOP | {'unexpected_destination'}:
+            return items, attempt['status'], attempts
     if platform=='facebook' and browser:
         try:
             items=await asyncio.wait_for(social(browser,source,limit),timeout=40)
@@ -254,7 +264,7 @@ async def collect_source(browser,source,limit,media_fallback=False):
         if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_REMAINING_COLLECTION')=='1' and platform in ('instagram','facebook','vk','ok'):
         from remaining_social import collect as remaining_collect, STOP
-        items, extra_attempts = await remaining_collect(source,min(limit,100))
+        items, extra_attempts = await remaining_collect(source,min(limit,100),skip=('fbgql',))
         attempts.extend(extra_attempts)
         if items or attempts[-1]['status'] in STOP:return items,attempts[-1]['status'],attempts
     if os.environ.get('ARGUS_SOCIAL_COLLECTION')=='1' and platform in ('instagram','facebook'):
@@ -272,7 +282,13 @@ async def collect_source(browser,source,limit,media_fallback=False):
             status='ok' if items else 'no_public_posts'
         except Exception as error:status=error_code(error)
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
-        if items or status=='http_429':return items,status,attempts
+        if items or status in ('http_401','http_403','http_429','login_required','challenge_required'):return items,status,attempts
+    if remaining_enabled and platform in ('tiktok', 'x'):
+        from remaining_social import collect as remaining_collect, STOP
+        items, extra_attempts = await remaining_collect(source, min(limit, 100))
+        attempts.extend(extra_attempts)
+        if items or attempts[-1]['status'] in STOP:
+            return items, attempts[-1]['status'], attempts
     direct=source.get('platform') in ('telegram','rss','youtube','reddit','mailru','rutube')
     enhanced_web=os.environ.get('ARGUS_ENHANCED_COLLECTION')=='1' and platform in ('rss','mailru')
     try:
@@ -362,7 +378,7 @@ async def run(args):
                         if update: state_updates[source['id']]=update
                     except Exception as error: items,status,attempts=[],error_code(error),[]
                 else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback)
-                if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok'):
+                if status=='http_429' and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item
                 record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],

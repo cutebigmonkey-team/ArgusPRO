@@ -1,9 +1,9 @@
 # All supplied social sources and resumable public history
 
-The requested scope contains 352 catalog entries: 48 Telegram, 62 Instagram,
-225 Facebook, 3 Threads, 12 VK and 2 OK. There are no MAX URLs in the supplied
-catalog. `catalog_scope.py` selects every entry in these seven platforms rather
-than a few representative profiles. Each configured source receives an outcome,
+The daily scope contains 382 catalog entries across Telegram, Instagram, Facebook,
+Threads, VK, OK, TikTok and X. MAX is enabled in the scope and has no catalog URLs.
+The 352-entry results below predate the addition of the 23 TikTok and seven X sources.
+Each configured source receives an outcome,
 including invalid URLs, disabled sources, missing credentials and rate-limit
 deferrals. The report never labels a successful batch as verified full history.
 
@@ -13,7 +13,9 @@ deferrals. The report never labels a successful batch as verified full history.
 | --- | --- | --- |
 | Telegram | tg-radar, TelegramChannels | All accepted posts on each public page; new head plus two older pages per batch, with a persistent history cursor |
 | Instagram | Instaloader, SearXNG, InstagramProfiles, gallery-dl, existing fallbacks | Available anonymous posts; search snippets are a separate discovery index, not full posts |
-| Facebook | facebook-scraper, RSS-Bridge, fbgql, Skraper, existing fallbacks | Available anonymous timeline/page content; access denials stop that source |
+| Facebook | fbgql first, then public browser and existing fallbacks including facebook-scraper | Anonymous timeline posts. The Facebook-only run uses fbgql and the browser. |
+| TikTok | Public embeds, TikTok-Api, browser, yt-dlp | Account-free profile and video metadata. Known access blocks stop the source. |
+| X | Public embeds, snscrape, browser | Account-free profile and status URLs, with author and post identity checks. |
 | Threads | threads-content-research-agent, threads-crawler | Accessible profile/post data; no authenticated feed or guaranteed archive traversal |
 | VK | Skraper, vkrss | Public HTML; vkrss requires `ARGUS_VK_TOKEN` |
 | OK | Skraper | Accepted public cards from the supplied groups; anonymous full-history pagination is unverified |
