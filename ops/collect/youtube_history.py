@@ -39,9 +39,13 @@ def watch(source, channel, video):
                 resolve({'url':author.geturl()},fetch)!=channel):
             raise ValueError('video_owner_mismatch')
         soup=BeautifulSoup(body,'html.parser')
-        canonical=soup.select_one('meta[property="og:url"][content]')
-        stamp=soup.select_one('meta[itemprop="datePublished"][content]')
-        when=stamp['content'] if stamp and canonical and canonical['content']==url else None
+        stamp=soup.select_one('head meta[itemprop="datePublished"][content], head meta[property="article:published_time"][content]')
+        same_watch=(urlsplit(final).path=='/watch' and parse_qs(urlsplit(final).query).get('v')==[video])
+        when=stamp['content'] if stamp and same_watch else None
+        # The public watch document can expose the owner's microformat even
+        # when the player declines playback. It must describe this exact card.
+        if same_watch and details.get('videoId')==video and details.get('channelId')==channel:
+            when=player.get('microformat',{}).get('playerMicroformatRenderer',{}).get('publishDate') or when
         result=post(source,'youtube:'+video,url,info['title'],when)
         result.update(capture_mode='youtube_public_oembed',text_may_be_truncated=True)
         return result

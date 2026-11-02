@@ -7,6 +7,19 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_public_video_metadata_is_independent_of_playback(self):
+        import youtube_history as history
+        import json
+        video='QVI2ubEKAOA'; channel='UCXoJ8kY9zpLBEz-8saaT3ew'
+        source={'platform':'youtube','url':'https://www.youtube.com/channel/'+channel}
+        player={'playabilityStatus':{'status':'UNPLAYABLE'},'videoDetails':{'videoId':video,'channelId':channel},
+                'microformat':{'playerMicroformatRenderer':{'publishDate':'2026-11-02T00:42:35-08:00'}}}
+        embed={'type':'video','title':'Regression fixture','author_url':source['url'],
+               'html':'<iframe src="https://www.youtube.com/embed/'+video+'"></iframe>'}
+        responses=[(('var ytInitialPlayerResponse = '+json.dumps(player)).encode(),'https://www.youtube.com/watch?v='+video),
+                   (json.dumps(embed).encode(),'https://www.youtube.com/oembed')]
+        with patch.object(history,'fetch',side_effect=responses):row=history.watch(source,channel,video)
+        self.assertEqual(row['published_at'],'2026-11-02T08:42:35+00:00')
     def test_only_stale_primary_rows_trigger_secondary_without_promoting_unknown_dates(self):
         import asyncio
         from unittest.mock import AsyncMock
