@@ -23,6 +23,40 @@ from storage import pack
 
 BASELINE='41412547663'
 
+def continuation_plan(store,run_id,sources):
+    from facebook_continue import legacy_tail
+    if not run_id.isdigit():raise ValueError('prior_full_run_required')
+    parent=json.loads(Path('prior-report/report.json').read_text())
+    original=json.loads(Path('prior-input/plan.json').read_text())
+    gate=store.read_json('facebook-older-gate-'+run_id+'.json')
+    if (not gate or gate!=parent['summary'] or gate['run']!=run_id or gate['phase']!='all' or
+            gate['baseline']!=BASELINE or original['phase']!='all' or original['baseline']!=BASELINE):
+        raise ValueError('unverified_prior_run')
+    catalog={s['id']:s for s in sources}
+    if {s['id'] for s in original['sources']}!=catalog.keys() or parent['sources'].keys()!=catalog.keys():
+        raise ValueError('prior_catalog_mismatch')
+    remaining={};anchors={};excluded={}
+    for sid,record in parent['sources'].items():
+        if record['stages'].get('detail')!='candidate_budget':
+            continue
+        if record['id']!=sid or record['url']!=catalog[sid]['url']:raise ValueError('source_identity_mismatch')
+        remaining[sid]=legacy_tail(record,original)
+        excluded[sid]=[r['candidate'] for r in record['reads']]
+        if record.get('anchor'):anchors[sid]=record['anchor']
+    if not remaining or (run_id=='41417079087' and len(remaining)!=23):
+        raise ValueError('unexpected_budget_cohort')
+    snapshot=load_snapshot(store)
+    fb=[p for p in snapshot['items'] if p['platform']=='facebook' and not p.get('sample')]
+    known={p['id'] for p in fb}
+    known.update(f['canonical_key'] for p in fb if (f:=candidate(p['url'])))
+    native_ids={p['facebook_story_id'] for p in fb if p.get('facebook_story_id')}
+    native_ids.update(k[9:] for k in known if k.startswith('facebook:') and k[9:].isdigit())
+    return {'phase':'resume','baseline':BASELINE,'prior_run':run_id,'sources':[s for s in sources if s['id'] in remaining],
+            'anchors':anchors,'remaining':remaining,'excluded':excluded,'known':sorted(known),
+            'known_native':sorted(native_ids),
+            'qualified_before':sorted(p['id'] for p in fb if qualified(p)),
+            'archive_before':{'facebook_posts':len(fb),'snapshot_time':snapshot.get('updated_at')}}
+
 
 def prepare(store,phase,pilot):
     registry=validate(json.loads(Path('registry/collectors.json').read_text()))
@@ -34,6 +68,13 @@ def prepare(store,phase,pilot):
     by_id={s['source_id']:s for s in report['sources']}
     if len(sources)!=225 or {s['id'] for s in sources}!=set(by_id):
         raise ValueError('catalog_does_not_match_verified_baseline')
+    if phase=='resume':
+        plan=continuation_plan(store,pilot,sources)
+        Path('input').mkdir(exist_ok=True)
+        Path('input/plan.json').write_text(json.dumps(plan,ensure_ascii=False),encoding='utf-8')
+        print(json.dumps({'resume_sources':len(plan['sources']),'pending_pairs':sum(map(len,plan['remaining'].values())),
+                          'archive_before':plan['archive_before']}))
+        return
     if phase=='all':
         if not pilot.isdigit():
             raise ValueError('pilot_run_required')
@@ -88,6 +129,12 @@ def finish(store,run):
                 raise ValueError('unexpected_source')
             if sid in plan['anchors'] and s['anchor']!=plan['anchors'][sid]:
                 raise ValueError('changed_comparator')
+            if plan['phase']=='resume':
+                queue=plan['remaining'][sid]
+                read=[v['candidate'] for v in s['reads']]
+                if (read!=[v['key'] for v in queue[:len(read)]] or set(read).intersection(plan['excluded'][sid]) or
+                        s['remaining_queue']!=queue[len(read):]):
+                    raise ValueError('continuation_order_or_overlap_mismatch')
             records[sid]=s
             members[sid]=set()
             for key in s['accepted']:
@@ -95,6 +142,8 @@ def finish(store,run):
                 if not strictly_older(row,s['anchor']) or row['platform']!='facebook' or candidate(row['post_url'])['canonical_key']!=key:
                     raise ValueError('unverified_older_record')
                 native=row.get('facebook_story_id') or key
+                if plan['phase']=='resume' and row['facebook_known_before']!=(key in plan['known'] or native in plan['known_native']):
+                    raise ValueError('archive_baseline_mismatch')
                 members[sid].add(native)
                 reported.add(key)
                 prev=posts.get(native)
@@ -137,9 +186,19 @@ def finish(store,run):
           'newly_qualified_full':len(enriched),'independently_discovered_full':len(independent),
           'methods_full':dict(Counter(p['facebook_older_method'] for p in good)),
           'passed':bool(independent or enriched),'readback':checked}
+    if plan['phase']=='resume':
+        read=[r['candidate'] for s in records.values() for r in s['reads']]
+        gate.update(prior_run=plan['prior_run'],skipped_prior_pairs=sum(map(len,plan['excluded'].values())),
+                    pending_at_start=sum(map(len,plan['remaining'].values())),checked_pairs=len(read),
+                    checked_distinct_urls=len(set(read)),still_pending=sum(len(s['remaining_queue']) for s in records.values()),
+                    reasons=dict(Counter(r['status'] for s in records.values() for r in s['reads'])),
+                    archive_before=plan['archive_before'])
     lines=[f"ARGUS · Старіші дописи Facebook · запуск {run}",f"Контрольний запуск {BASELINE}",
            f"Перевірено джерел — {len(records)}. Старіших дописів — {len(posts)}. З повним текстом і датою — {len(good)}.",
            f"Нових для архіву серед повних — {gate['new_to_archive_full']}.",'']
+    if plan['phase']=='resume':
+        lines.extend([f"Продовження запуску {plan['prior_run']} з позиції 21 для кожного джерела.",
+                      f"Перевірено пар джерело–посилання: {gate['checked_pairs']} із {gate['pending_at_start']}. Унікальних URL: {gate['checked_distinct_urls']}.",''])
     for sid,s in sorted(records.items(),key=lambda x:x[1]['url']):
         group=[posts[k] for k in members[sid]]
         lines.extend([s['name'],s['url'],f"Старіших — {len(group)}. Повних із датою — {sum(qualified(p) for p in group)}.",
@@ -160,7 +219,7 @@ def finish(store,run):
 
 
 if __name__=='__main__':
-    require_cloud();p=argparse.ArgumentParser();p.add_argument('action',choices=['prepare','finish']);p.add_argument('--phase',choices=['pilot','all'],default='pilot');p.add_argument('--pilot',default='')
+    require_cloud();p=argparse.ArgumentParser();p.add_argument('action',choices=['prepare','finish']);p.add_argument('--phase',choices=['pilot','all','resume'],default='pilot');p.add_argument('--pilot',default='')
     a=p.parse_args();store=from_environment();store.assert_private()
     if a.action=='prepare':prepare(store,a.phase,a.pilot)
     else:finish(store,os.environ['GITHUB_RUN_ID'])

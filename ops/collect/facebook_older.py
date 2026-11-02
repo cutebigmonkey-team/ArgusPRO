@@ -242,12 +242,19 @@ async def run(part,parts):
     results=[];posts={};state={'blocked':False}
     async with async_playwright() as pw:
         browser=await pw.chromium.launch()
-        for source in plan['sources'][part::parts]:
-            record,items=await collect_source(browser,source,plan,state)
-            results.append(record)
-            for row in items:posts[row['canonical_key']]=row
-            print(json.dumps({'source_id':source['id'],'older':len(items),'candidates':record.get('candidates',0)}),flush=True)
-            await asyncio.sleep(1)
+        if plan['phase']=='resume':
+            from facebook_continue import resume
+            if (part,parts)!=(0,1):raise ValueError('resume_requires_one_shared_reader')
+            results,items,requests=await resume(browser,plan)
+            posts={r['canonical_key']:r for r in items}
+            print(json.dumps({'unique_permalink_checks':requests,'sources':len(results)}))
+        else:
+            for source in plan['sources'][part::parts]:
+                record,items=await collect_source(browser,source,plan,state)
+                results.append(record)
+                for row in items:posts[row['canonical_key']]=row
+                print(json.dumps({'source_id':source['id'],'older':len(items),'candidates':record.get('candidates',0)}),flush=True)
+                await asyncio.sleep(1)
         await browser.close()
     Path('out').mkdir(exist_ok=True)
     Path('out/part.json').write_text(json.dumps({'phase':plan['phase'],'baseline':plan['baseline'],'sources':results,'posts':list(posts.values())},ensure_ascii=False),encoding='utf-8')

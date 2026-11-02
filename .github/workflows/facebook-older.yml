@@ -17,6 +17,9 @@ permissions:
   contents: read
 jobs:
   prepare:
+    permissions:
+      contents: read
+      actions: read
     if: github.ref == 'refs/heads/backend_argusPRO'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -29,7 +32,22 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
       - name: Discover public publisher citations without archive credentials
+        if: inputs.phase != 'resume'
         run: python ops/collect/facebook_public_citations.py
+      - uses: actions/download-artifact@v4
+        if: inputs.phase == 'resume'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.pilot }}
+          name: older-input
+          path: prior-input
+      - uses: actions/download-artifact@v4
+        if: inputs.phase == 'resume'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.pilot }}
+          name: older-verification
+          path: prior-report
       - run: python ops/collect/registry.py --output registry/collectors.json
         env:
           ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
@@ -54,7 +72,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        part: [0,1,2,3,4,5]
+        part: ${{ fromJSON(inputs.phase == 'resume' && '[0]' || '[0,1,2,3,4,5]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -68,7 +86,7 @@ jobs:
         with:
           name: older-input
           path: input/
-      - run: python ops/collect/facebook_older.py --part ${{ matrix.part }} --parts 6
+      - run: python ops/collect/facebook_older.py --part ${{ matrix.part }} --parts ${{ inputs.phase == 'resume' && 1 || 6 }}
       - uses: actions/upload-artifact@v4
         with:
           name: older-part-${{ matrix.part }}
