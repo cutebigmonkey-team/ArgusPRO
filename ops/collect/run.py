@@ -223,12 +223,12 @@ async def collect_source(browser,source,limit,media_fallback=False):
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
     if platform=='facebook' and browser:
+        from facebook_feed import collect as collect_feed
         try:
-            items=await asyncio.wait_for(social(browser,source,limit),timeout=40)
-            status='ok' if items else 'no_public_posts'
+            items,status,attempts=await collect_feed(browser,source,limit)
         except Exception as error:
             status=error_code(error)
-        attempts.append({'tool':'facebook_public_browser','status':status,'posts':len(items)})
+            attempts.append({'tool':'facebook_public_feed','status':status,'posts':0})
         if items or status in ('http_401','http_403','http_429','login_required','challenge_required','unexpected_destination') or os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true':
             return items,status,attempts
     if platform=='max':
@@ -371,6 +371,9 @@ async def run(args):
                 record['canonical_keys']=sorted({p['canonical_key'] for p in items})
                 record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
                 record['full_history_verified']=False
+                if source['platform']=='facebook':
+                    record['coverage']='anonymous_feed'
+                    record['full_text_with_date']=sum(bool(p['text'] and not p.get('text_may_be_truncated',True) and p.get('published_at')) for p in items)
                 results.append(record)
                 print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):

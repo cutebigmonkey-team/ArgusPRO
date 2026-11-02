@@ -36,7 +36,7 @@ def unique_items(items):
 
 
 def verify_posts(expected, snapshot):
-    archived = unique_items(snapshot['items']); exact = 0; newer = 0
+    archived = unique_items(snapshot['items']); exact = 0; newer = 0; retained = 0
     for key, post in expected.items():
         item = archived.get(key)
         if not item or item.get('sample'): raise ValueError('collected_post_missing_from_archive')
@@ -44,11 +44,21 @@ def verify_posts(expected, snapshot):
         old, current = timestamp(post['observed_at']), timestamp(item['observed_at'])
         if current < old: raise ValueError('archive_post_older_than_collection')
         if current == old:
-            if any(item.get(a) != post.get(b) for a,b in (('url','post_url'),('text','text'),('published_at','published_at'))):
+            expected_date=post.get('published_at')
+            expected_text=post.get('text')
+            if post['platform']=='facebook':
+                if expected_date is None and item.get('facebook_date_source')=='archived_publication_date':
+                    expected_date=item['published_at']
+                if post.get('text_may_be_truncated') and item.get('facebook_retained_text') and item['text'].startswith(re.split(r'(?:…|\.\.\.)',expected_text)[0].strip()):
+                    expected_text=item['text']
+            if item.get('url')!=post.get('post_url') or item.get('text')!=expected_text or item.get('published_at')!=expected_date:
                 raise ValueError('archive_content_mismatch')
-            exact += 1
+            if expected_text==post.get('text') and expected_date==post.get('published_at'):
+                exact += 1
+            else:
+                retained += 1
         else: newer += 1
-    return {'expected_posts':len(expected), 'exact_matches':exact, 'newer_versions':newer,
+    return {'expected_posts':len(expected), 'exact_matches':exact, 'newer_versions':newer,'retained_richer_records':retained,
             'archive_posts':len(archived), 'archive_real_posts':sum(not p.get('sample') for p in archived.values()),
             'duplicate_canonical_keys':0, 'duplicate_youtube_telegram_identities':0}
 

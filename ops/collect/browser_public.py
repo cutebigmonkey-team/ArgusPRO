@@ -46,6 +46,10 @@ def normalize_rows(source,rows,limit):
         if not text.strip() and not media:continue
         item=post(source,platform+':'+match[1],social_url(url),text,timestamp(row.get('publishedAt')),media)
         item.update(capture_mode='visible_public_card',text_may_be_truncated=True)
+        if platform=='facebook' and row.get('expanded') and len(text)<=100000:
+            item.update(text_may_be_truncated=False,facebook_text_source='expanded_card')
+        if platform=='facebook' and item.get('published_at'):
+            item['facebook_date_source']='card_timestamp'
         items[item['canonical_key']]=item
         if len(items)>=limit:break
     return list(items.values())
@@ -75,20 +79,22 @@ def page_error(url,body):
 async def collect(browser,source,limit):
     from run import error_code
     platform=source['platform']
+    if platform=='facebook':
+        from facebook_feed import collect as collect_feed
+        items,status,_=await collect_feed(browser,source,limit)
+        if not items and status!='no_public_posts':
+            raise ValueError(status)
+        return items
     if platform in ('max','whatsapp'):raise ValueError('verified_post_identity_unavailable')
     adapter={'facebook':'Facebook','tiktok':'TikTok','instagram':'Instagram','vk':'Vk','ok':'Ok','threads':'Threads','x':'X'}[platform]
-    if platform=='facebook':
-        script=Path(__file__).with_name('facebook_cards.js').read_text(encoding='utf-8')
-    else:
-        cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
-        expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
-        if not expression:raise ValueError('adapter_expression_missing')
-        script=expression[1]
+    cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
+    expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
+    if not expression:raise ValueError('adapter_expression_missing')
+    script=expression[1]
     targets=[source['url']]
     parsed=urlsplit(source['url'])
     if platform=='vk':targets=[urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')),source['url']]
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]+/?',parsed.path):targets.append('https://www.instagram.com/'+parsed.path.strip('/')+'/embed/')
-    if platform=='facebook':targets.append('https://www.facebook.com/plugins/page.php?'+urlencode({'href':source['url'],'tabs':'timeline','width':'500','height':'800'}))
     context=await context_for(browser);items={};last='no_public_posts'
     try:
         page=await context.new_page()
@@ -100,19 +106,10 @@ async def collect(browser,source,limit):
                 body=await page.locator('body').inner_text(timeout=2500)
                 failure=page_error(page.url,body)
                 if failure:raise ValueError(failure)
-                scope=source
-                if platform=='facebook':
-                    from run import source_valid
-                    if not source_valid({**source,'url':page.url}):raise ValueError('unexpected_destination')
-                    if target==source['url'] and parsed.path.startswith('/share/') and not urlsplit(page.url).path.startswith('/share/'):
-                        scope={**source,'url':page.url}
                 # Collect before each scroll: virtualized feeds remove earlier cards.
                 for step in range(4):
                     rows=await page.evaluate(script)
-                    for item in normalize_rows(scope,rows,limit):
-                        if platform=='facebook':
-                            item['source_url']=source['url']
-                            item['capture_mode']='facebook_page_plugin' if target!=source['url'] else 'facebook_public_timeline'
+                    for item in normalize_rows(source,rows,limit):
                         items[item['canonical_key']]=item
                     if len(items)>=limit:break
                     await page.evaluate('window.scrollBy(0,window.innerHeight)')
@@ -121,7 +118,7 @@ async def collect(browser,source,limit):
                 last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'no_public_posts'
             except Exception as error:
                 last=error_code(error)
-                if last in ('http_429','challenge_required') or (platform=='facebook' and last in ('http_401','http_403','login_required','unexpected_destination')):
+                if last in ('http_429','challenge_required'):
                     raise ValueError(last) from None
         if last!='no_public_posts':raise ValueError(last)
         return []
