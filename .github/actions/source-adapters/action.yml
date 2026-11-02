@@ -1,0 +1,63 @@
+name: Prepare public source adapters
+description: Build pinned readers for the platforms assigned to this runner
+inputs:
+  shard:
+    description: Collection shard, or all for a credential-free verification job
+    default: all
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
+      run: |
+        python - <<'PY'
+        import hashlib, json, os
+        from pathlib import Path
+        shard = os.environ['SHARD']
+        if shard == 'all':
+            platforms = {'threads', 'x', 'instagram'}
+        else:
+            catalog = json.loads(Path('registry/sources.json').read_text())
+            registry = json.loads(Path('registry/collectors.json').read_text())
+            enabled = {entry['platform'] for entry in registry['collectors'] if entry['enabled']}
+            platforms = {s['platform'] for s in catalog['sources']
+                         if s.get('enabled', s.get('status', 'active') == 'active')
+                         and int(hashlib.sha256(s['id'].encode()).hexdigest(), 16) % 12 == int(shard)} & enabled
+        media = bool(platforms & {'x','youtube','tiktok','instagram','facebook','vk','ok'})
+        if shard != 'all':
+            media = media and registry['execution']['media_fallback']
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            for name, needed in [('threads', 'threads' in platforms), ('pravaha', 'x' in platforms), ('cobalt', media)]:
+                print(name + '=' + str(needed).lower(), file=out)
+        PY
+    - if: steps.plan.outputs.threads == 'true'
+      uses: actions/setup-go@v6
+      with:
+        go-version: '1.26.x'
+        cache: false
+    - if: steps.plan.outputs.threads == 'true'
+      shell: bash
+      continue-on-error: true
+      run: |
+        python ops/collect/setup_source_adapter.py threads-cli
+        cd .social-tools/threads-cli
+        go build -mod=readonly -trimpath -o ../tamnd-th ./cmd/th
+    - if: steps.plan.outputs.pravaha == 'true'
+      shell: bash
+      continue-on-error: true
+      run: |
+        python ops/collect/setup_source_adapter.py pravaha
+        # Keep database/cache ports internal and expose only a loopback API.
+        docker compose -f .social-tools/pravaha/argus-compose.yml up -d --build --wait --wait-timeout 100
+        curl -fsS --retry 12 --retry-all-errors --retry-delay 2 http://127.0.0.1:4000/api/health >/dev/null
+    - if: steps.plan.outputs.cobalt == 'true'
+      shell: bash
+      continue-on-error: true
+      run: |
+        python ops/collect/setup_source_adapter.py scrapedog-cobalt
+        docker build --quiet -t argus-scrapedog .social-tools/scrapedog-cobalt
+        docker run --rm -d --name argus-scrapedog -p 127.0.0.1:9000:9000 -e API_URL=http://127.0.0.1:9000/ argus-scrapedog
+        curl -fsS --retry 12 --retry-all-errors --retry-delay 2 http://127.0.0.1:9000/ >/dev/null
+        echo ARGUS_COBALT_READY=1 >> "$GITHUB_ENV"

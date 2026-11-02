@@ -1,0 +1,77 @@
+import asyncio
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import source_adapters as adapters
+from run import collect_source
+
+
+class SourceAdapterTests(unittest.TestCase):
+    reel = {'platform':'instagram', 'url':'https://www.instagram.com/reel/ABC123/'}
+    threads = {'platform':'threads', 'url':'https://www.threads.net/@example/post/ABC123'}
+
+    def test_pravaha_filters_owner_id_and_duplicates(self):
+        source = {'platform':'x','url':'https://x.com/alice'}
+        tweet = {'id':'123','authorHandle':'Alice','text':'News', 'media':[], 'createdAt':'2026-10-31T10:00:00Z'}
+        with patch.object(adapters, 'http_json', return_value={'ok':True, 'tweets':[tweet,tweet,{**tweet,'authorHandle':'bob'}]}) as call:
+            item, = adapters.pravaha(source, 5)
+            self.assertEqual(item['canonical_key'], 'x:123')
+            call.assert_called_once_with('http://127.0.0.1:4000/api/timeline/alice')
+        with patch.object(adapters, 'http_json', return_value={'ok': True, 'tweet':tweet, 'thread':[tweet]}):
+            self.assertEqual(adapters.pravaha({**source, 'url':source['url']+'/status/124'}, 1), [])
+
+    def test_og_metadata_is_bound_to_exact_permalink(self):
+        html = '<meta property="og:url" content="%s"><meta property="og:description" content="Caption">'
+        for url, count in [(self.reel['url'], 1), (self.reel['url'].replace('ABC123','ABC124'), 0),
+                           ('https://example.org/reel/ABC123/', 0)]:
+            with patch('source_adapters.PublicHTTP.request', return_value=html % url):
+                rows = adapters.social_fetch(self.reel)
+                self.assertEqual(len(rows), count)
+                if rows:
+                    self.assertTrue(rows[0]['text_may_be_truncated'])
+
+    def test_reels_requires_matching_nested_id_and_keeps_comments_separate(self):
+        raw = {'code':'ABC123', 'caption':{'text':'My reel'}, 'video_versions':[{'url':'https://cdn.example/video'}]}
+        data = [{'success':True, 'url':self.reel['url'], 'media_info':{'items':[raw]},
+                 'comments':{'edges':[{'node':{'pk':'123','text':'A comment'}}]}}]
+        item, = adapters.single_reel_rows(self.reel, data)
+        self.assertEqual(item['text'], 'My reel')
+        self.assertEqual(item['instagram_comments'][0]['text'], 'A comment')
+        raw['code'] = 'ABC124'
+        self.assertEqual(adapters.single_reel_rows(self.reel, data), [])
+
+    def test_actor_routes_are_bounded(self):
+        raw = {'url':self.threads['url'], 'text':'Hello', 'author':{'username':'example'}, 'likeCount':2}
+        with patch.object(adapters, 'http_json', return_value=[raw, {**raw, 'author':{'username':'other'}}]) as call:
+            row, = adapters.apify('logiover-threads', self.threads, 100, 'test')
+            self.assertEqual(row['engagement']['like_count'], 2)
+            self.assertEqual(call.call_args.kwargs['body']['maxResults'], 5)
+            self.assertFalse(call.call_args.kwargs['body']['includeReplies'])
+        with patch.object(adapters,'require_cloud'), patch.object(adapters,'http_json') as http:
+            _, attempt = asyncio.run(adapters.read('single-reels', self.reel, 1))
+            self.assertEqual(attempt['status'], 'not_configured')
+            http.assert_not_called()
+
+    def test_primary_wall_stops_and_free_fallback_precedes_actor(self):
+        source = {**self.threads, 'url':'https://www.threads.net/@example'}
+        env = {'ARGUS_SOURCE_ADAPTERS':'1','ARGUS_LOGIOVER_ENABLED':'true'}
+        for status in ('http_429','no_public_posts'):
+            with patch.dict(os.environ,env), patch.object(adapters,'read',new_callable=AsyncMock) as read, patch('run.collect_existing',new_callable=AsyncMock) as legacy:
+                read.side_effect = [([],{'tool':'threads-cli','status':status}), ([],{'tool':'logiover-threads','status':'ok'})]
+                legacy.return_value = [],'no_public_posts',[{'tool':'legacy','status':'no_public_posts'}]
+                _, _, attempts = asyncio.run(collect_source(None, source, 3, actor_token='test'))
+                expected = ['threads-cli'] if status == 'http_429' else ['threads-cli','legacy','logiover-threads']
+                self.assertEqual([a['tool'] for a in attempts],expected)
+
+    def test_media_only_for_verified_item_and_no_temporary_tunnel(self):
+        item = {'platform':'instagram', 'post_url':self.reel['url'], 'canonical_key':'instagram:ABC123','media_urls':[]}
+        attempts = []
+        with patch.object(adapters, 'http_json', return_value={'status':'tunnel','url':'http://127.0.0.1:9000/tunnel?id=1'}) as http:
+            asyncio.run(adapters.enrich_media([{**item,'canonical_key':'instagram:other'},item],attempts))
+            self.assertEqual(attempts[0]['status'],'temporary_tunnel')
+            self.assertEqual(item['media_urls'],[])
+            http.assert_called_once()
+        with patch.object(adapters,'http_json',return_value={'status':'picker','picker':[{'url':'https://cdn.example/a'}]}), patch('run.safe_url'):
+            asyncio.run(adapters.enrich_media([item],attempts))
+            self.assertEqual(item['media_urls'],['https://cdn.example/a'])

@@ -22,6 +22,8 @@ on:
         required: false
       ARGUS_MAX_BOT_TOKEN:
         required: false
+      ARGUS_APIFY_TOKEN:
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -116,8 +118,17 @@ jobs:
         with:
           name: argus-collector-registry
           path: registry
+      - uses: ./.github/actions/source-adapters
+        if: ${{ !inputs.facebook_only }}
+        continue-on-error: true
+        with:
+          shard: ${{ matrix.shard }}
       - name: Collect real public posts without archive credentials
         env:
+          ARGUS_SOURCE_ADAPTERS: ${{ inputs.facebook_only && '0' || '1' }}
+          ARGUS_LOGIOVER_ENABLED: ${{ vars.ARGUS_LOGIOVER_ENABLED }}
+          ARGUS_SINGLE_REELS_ENABLED: ${{ vars.ARGUS_SINGLE_REELS_ENABLED }}
+          ARGUS_SOURCE_ACTOR_TOKEN: ${{ (vars.ARGUS_LOGIOVER_ENABLED == 'true' || vars.ARGUS_SINGLE_REELS_ENABLED == 'true') && secrets.ARGUS_APIFY_TOKEN || '' }}
           ARGUS_ENHANCED_COLLECTION: '1'
           ARGUS_SOCIAL_COLLECTION: '1'
           ARGUS_REMAINING_COLLECTION: '1'

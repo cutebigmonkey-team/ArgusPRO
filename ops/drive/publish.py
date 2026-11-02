@@ -57,6 +57,10 @@ def publish(store, archive, allow_sample=False):
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
+                if post['platform'] == 'instagram':
+                    comments = post.get('instagram_comments') or (old or {}).get('instagram_comments')
+                    if isinstance(comments, list) and comments:
+                        items[post['canonical_key']]['instagram_comments'] = comments[:20]
                 if post['platform'] == 'tiktok':
                     saved = items[post['canonical_key']]
                     analysis_text = post.get('video_analysis_text') or (old or {}).get('video_analysis_text')
