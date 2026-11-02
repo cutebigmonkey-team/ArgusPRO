@@ -15,6 +15,11 @@ on:
       post_url:
         description: Public permalink on that publisher's site
         type: string
+      platform:
+        description: Platform for the reviewed-social collection
+        type: choice
+        options: [all, facebook, instagram, x, youtube, threads, tiktok]
+        default: all
 permissions:
   contents: read
 jobs:
@@ -25,6 +30,7 @@ jobs:
       source_id: ${{ inputs.operation == 'article-backfill' && inputs.source_id || '' }}
       post_url: ${{ inputs.operation == 'article-backfill' && inputs.post_url || '' }}
       reviewed_social: ${{ inputs.operation == 'reviewed-social' }}
+      reviewed_platform: ${{ inputs.platform || 'all' }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}

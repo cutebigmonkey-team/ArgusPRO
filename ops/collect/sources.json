@@ -7088,6 +7088,22 @@
           "kind": "verified_public_profile",
           "owner_kind": "media",
           "url": "https://24tv.ua/"
+        },
+        {
+          "kind": "publisher_embed",
+          "url": "https://24tv.ua/24-kanal-providniy-novinniy-kanal-tiktok-ukrayini_n2853311/amp"
+        },
+        {
+          "kind": "publisher_embed",
+          "url": "https://24tv.ua/tiktok-24-kanalu-400-tisyach-pidpisnikiv-chomu-tse-vazhlivo-dlya_n2681427/amp"
+        },
+        {
+          "kind": "publisher_embed",
+          "url": "https://24tv.ua/tiktok-24-kanalu-nabrav-300-tisyach-pidpisnikiv-yak-pidpisatisya_n2537667/amp"
+        },
+        {
+          "kind": "publisher_embed",
+          "url": "https://24tv.ua/tiktok-24-kanalu-nabrav-200-tisyach-yuzeriv-yak-pidpisatisya_n2344781/amp"
         }
       ]
     },

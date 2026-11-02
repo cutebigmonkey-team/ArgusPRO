@@ -55,6 +55,29 @@ class PublicTests(unittest.TestCase):
             items,status,attempts=asyncio.run(run.collect_source(None,source,3,True))
         browser.assert_not_called();self.assertEqual(status,'ok')
 
+    def test_publisher_embed_matches_cite_video_id_and_byline(self):
+        from public_embeds import publisher_tiktok_rows
+        source={'id':'sample','platform':'tiktok','url':'https://www.tiktok.com/@example','origin':'general'}
+        url='https://news.example/article'
+        card=('<blockquote class="tiktok-embed" cite="https://www.tiktok.com/@example/video/123456789" '
+              'data-video-id="123456789"><section><a href="https://www.tiktok.com/@example?refer=embed">@example</a>'
+              '<p>Original caption</p><a href="https://www.tiktok.com/music/song-42">Music title</a></section></blockquote>')
+        rows=publisher_tiktok_rows(source,'<time datetime="2026-11-01T12:00:00Z"></time>'+card+card,url)
+        self.assertEqual([(r['canonical_key'],r['text'],r['published_at'],r['publisher_embed_url']) for r in rows],
+                         [('tiktok:123456789','Original caption',None,url)])
+        for invalid in (card.replace('123456789"','123456780"',1),card.replace('@example?','@foreign?'),
+                        card.replace('@example/video','@foreign/video'),card.replace('Original caption','')):
+            self.assertEqual(publisher_tiktok_rows(source,invalid,url),[])
+
+    def test_publisher_embeds_do_not_replace_native_caption_on_rereads(self):
+        from record_quality import merge_observations
+        native={'capture_mode':'public_creator_embed','text':'Original native caption','observed_at':'2026-10-01T00:00:00Z',
+                'text_may_be_truncated':True}
+        embed={**native,'capture_mode':'publisher_tiktok_embed','text':'Cached caption','observed_at':'2026-11-01T00:00:00Z'}
+        row=merge_observations(native,embed)
+        row=merge_observations(row,{**embed,'observed_at':'2026-11-02T00:00:00Z'})
+        self.assertEqual((row['capture_mode'],row['text']),(native['capture_mode'],native['text']))
+
     def test_broken_feed_discovery_does_not_hide_working_second_feed(self):
         source={'platform':'rss','url':'https://example.com'}
         html='<link rel="alternate" type="application/rss+xml" href="/broken"><link rel="alternate" type="application/rss+xml" href="/feed">'
