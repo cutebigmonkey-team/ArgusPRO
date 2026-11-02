@@ -11,6 +11,36 @@ class SourceAdapterTests(unittest.TestCase):
     reel = {'platform':'instagram', 'url':'https://www.instagram.com/reel/ABC123/'}
     threads = {'platform':'threads', 'url':'https://www.threads.net/@example/post/ABC123'}
 
+    def test_browser_supplements_successful_profile_without_replacing_primary_rows(self):
+        profile = {**self.threads, 'url': 'https://www.threads.com/@example'}
+        old = {'canonical_key': 'threads:ONE', 'text': 'primary'}
+        rows = [{**old, 'text': 'preview'}, {'canonical_key': 'threads:TWO'}, {'canonical_key': 'threads:THREE'}]
+        env = {'ARGUS_SOURCE_ADAPTERS':'1', 'ARGUS_SOCIAL_COLLECTION':'1'}
+        first = {'tool':'threads-cli', 'status':'ok', 'posts':1}
+        attempt = {'tool':'threads-crawler', 'status':'ok', 'posts':3}
+        with patch.dict(os.environ, env), patch.object(adapters, 'read', new_callable=AsyncMock) as read, patch('cloud_social.threads', new_callable=AsyncMock) as browser:
+            read.return_value = ([old], first)
+            browser.return_value = (rows, attempt)
+            items, status, attempts = asyncio.run(collect_source(None, profile, 2))
+        self.assertEqual(items, [old, rows[1]])
+        self.assertEqual(status, 'ok')
+        self.assertEqual(attempts, [first, {**attempt, 'added_posts':1}])
+
+    def test_supplement_honors_walls_limits_permalinks_and_previous_attempts(self):
+        profile = {**self.threads, 'url':'https://www.threads.com/@example'}
+        row = {'canonical_key':'threads:ONE'}
+        with patch('cloud_social.threads', new_callable=AsyncMock) as browser:
+            for source, limit, attempts in [(profile,1,[]), (self.threads,5,[]),
+                    (profile,5,[{'tool':'threads-cli','status':'http_429'}]),
+                    (profile,5,[{'tool':'threads-crawler','status':'ok'}])]:
+                asyncio.run(adapters.supplement_threads(source, limit, [row], attempts))
+            browser.assert_not_awaited()
+            browser.side_effect = TimeoutError()
+            items, attempts = [row], []
+            asyncio.run(adapters.supplement_threads(profile, 5, items, attempts))
+            self.assertEqual(items, [row])
+            self.assertEqual(attempts[0]['status'], 'timeout')
+
     def test_pravaha_filters_owner_id_and_duplicates(self):
         source = {'platform':'x','url':'https://x.com/alice'}
         tweet = {'id':'123','authorHandle':'Alice','text':'News', 'media':[], 'createdAt':'2026-10-31T10:00:00Z'}
@@ -20,6 +50,24 @@ class SourceAdapterTests(unittest.TestCase):
             call.assert_called_once_with('http://127.0.0.1:4000/api/timeline/alice')
         with patch.object(adapters, 'http_json', return_value={'ok': True, 'tweet':tweet, 'thread':[tweet]}):
             self.assertEqual(adapters.pravaha({**source, 'url':source['url']+'/status/124'}, 1), [])
+
+    def test_x_first_pass_reads_later_profile_after_empty_and_stops_at_429(self):
+        sources = [{'platform':'x', 'id':k, 'url':'https://x.com/'+k} for k in ('one','two','three','four')]
+        found = {'canonical_key':'x:10'}
+        responses = [([], {'status':'no_public_posts'}), ([found], {'status':'ok'}), ([], {'status':'http_429'})]
+        with patch.object(adapters, 'read', new_callable=AsyncMock, side_effect=responses) as read:
+            prepared, stopped = asyncio.run(adapters.prime_x_sources(sources, 30, 0))
+        self.assertTrue(stopped)
+        self.assertEqual(list(prepared), ['one','two','three'])
+        self.assertEqual(read.await_count, 3)
+        legacy = AsyncMock(return_value=([], 'http_429', [{'tool':'public_embed','status':'http_429'}]))
+        with patch.object(adapters, 'read', new_callable=AsyncMock) as reread:
+            empty = asyncio.run(adapters.collect(None, sources[0], 30, False, legacy, None, prepared['one']))
+            success = asyncio.run(adapters.collect(None, sources[1], 30, False, legacy, None, prepared['two']))
+        self.assertEqual(empty[1], 'http_429')
+        self.assertEqual(success[0], [found])
+        self.assertEqual(legacy.await_count, 1)
+        reread.assert_not_awaited()
 
     def test_og_metadata_is_bound_to_exact_permalink(self):
         html = '<meta property="og:url" content="%s"><meta property="og:description" content="Caption">'
