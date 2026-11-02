@@ -51,6 +51,24 @@ class SourceAdapterTests(unittest.TestCase):
         with patch.object(adapters, 'http_json', return_value={'ok': True, 'tweet':tweet, 'thread':[tweet]}):
             self.assertEqual(adapters.pravaha({**source, 'url':source['url']+'/status/124'}, 1), [])
 
+    def test_x_first_pass_reads_later_profile_after_empty_and_stops_at_429(self):
+        sources = [{'platform':'x', 'id':k, 'url':'https://x.com/'+k} for k in ('one','two','three','four')]
+        found = {'canonical_key':'x:10'}
+        responses = [([], {'status':'no_public_posts'}), ([found], {'status':'ok'}), ([], {'status':'http_429'})]
+        with patch.object(adapters, 'read', new_callable=AsyncMock, side_effect=responses) as read:
+            prepared, stopped = asyncio.run(adapters.prime_x_sources(sources, 30, 0))
+        self.assertTrue(stopped)
+        self.assertEqual(list(prepared), ['one','two','three'])
+        self.assertEqual(read.await_count, 3)
+        legacy = AsyncMock(return_value=([], 'http_429', [{'tool':'public_embed','status':'http_429'}]))
+        with patch.object(adapters, 'read', new_callable=AsyncMock) as reread:
+            empty = asyncio.run(adapters.collect(None, sources[0], 30, False, legacy, None, prepared['one']))
+            success = asyncio.run(adapters.collect(None, sources[1], 30, False, legacy, None, prepared['two']))
+        self.assertEqual(empty[1], 'http_429')
+        self.assertEqual(success[0], [found])
+        self.assertEqual(legacy.await_count, 1)
+        reread.assert_not_awaited()
+
     def test_og_metadata_is_bound_to_exact_permalink(self):
         html = '<meta property="og:url" content="%s"><meta property="og:description" content="Caption">'
         for url, count in [(self.reel['url'], 1), (self.reel['url'].replace('ABC123','ABC124'), 0),

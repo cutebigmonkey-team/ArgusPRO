@@ -218,11 +218,11 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
-async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None):
+async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None):
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
-        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, actor_token)
+        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, actor_token, primary_result)
         if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
             await supplement_threads(source, limit, items, attempts)
         return items, status, attempts
@@ -405,13 +405,22 @@ async def run(args):
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
+    x_reads = {}
     async with async_playwright() as playwright:
         browser=await playwright.chromium.launch(headless=True)
         async def collect_one(source):
             async with semaphore:
-                begin=time.monotonic()
+                primary_result = x_reads.get(source['id'])
+                begin=time.monotonic() - (primary_result[1]['primary_seconds'] if primary_result else 0)
                 if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
-                elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
+                elif source['platform'] in paused_platforms:
+                    items,status,attempts=[],'deferred_rate_limit',[]
+                    if primary_result:
+                        from source_adapters import WALL
+                        items, attempt = primary_result
+                        attempts = [attempt]
+                        if items or attempt['status'] in WALL:
+                            status = attempt['status']
                 elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
                     from telegram_history import collect as collect_history
                     try:
@@ -419,13 +428,14 @@ async def run(args):
                         items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursors.get(source['id']))
                         if update: state_updates[source['id']]=update
                     except Exception as error: items,status,attempts=[],error_code(error),[]
-                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token)
-                if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
+                else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
+                can_request = source['platform'] not in paused_platforms
+                if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                     items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
-                if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
+                if can_request and items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
                     from facebook_x import enrich_one
                     await enrich_one(source, items, attempts)
-                if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
+                if can_request and items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
                     from source_adapters import WALL, enrich_detail, enrich_media
                     if not any(a['status'] in WALL for a in attempts):
                         await enrich_detail(source, items, attempts, actor_token)
@@ -463,7 +473,23 @@ async def run(args):
             chosen=[s for s in eligible if int(hashlib.sha256(s['id'].encode()).hexdigest(),16)%args.shard_count==args.shard_index];selected+=chosen
             summaries.append({'platform':platform,'configured':len(candidates),'enabled':len(active),'selected':len(chosen),
                               'deferred':max(0,len(active)-len(chosen)),'disabled':len(candidates)-len(active)})
-        await asyncio.gather(*(one(s) for s in selected))
+        async def collect_x_batch(group):
+            from source_adapters import prime_x_sources
+            prepared, throttled = await prime_x_sources(group, args.posts, paced['x'])
+            x_reads.update(prepared)
+            if prepared:
+                last_finished['x'] = time.monotonic()
+            if throttled:
+                paused_platforms.add('x')
+            for source in group:
+                await one(source)
+
+        batch_x = 'x' not in disabled and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
+        x_group = [s for s in selected if batch_x and s['platform'] == 'x']
+        jobs = [one(s) for s in selected if not batch_x or s['platform'] != 'x']
+        if x_group:
+            jobs.append(collect_x_batch(x_group))
+        await asyncio.gather(*jobs)
         await browser.close()
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 import requests
@@ -209,11 +210,29 @@ def primary(source):
     return None
 
 
-async def collect(browser, source, limit, media_fallback, legacy, token):
+async def prime_x_sources(sources, limit, pause):
+    """Read all eligible X timelines before an empty one can start a fallback."""
+    prepared = {}
+    for source in sources:
+        if not source_valid(source) or primary(source) != 'pravaha':
+            continue
+        if prepared:
+            await asyncio.sleep(pause)
+        started = time.monotonic()
+        items, attempt = await read('pravaha', source, min(limit, 100))
+        prepared[source['id']] = (items, {**attempt, 'primary_seconds': round(time.monotonic() - started, 2)})
+        if attempt['status'] == 'http_429':
+            return prepared, True
+    return prepared, False
+
+
+async def collect(browser, source, limit, media_fallback, legacy, token, primary_result=None):
     attempts = []
     first = primary(source)
     if first:
-        items, attempt = await read(first, source, min(limit, 100))
+        if primary_result is None:
+            primary_result = await read(first, source, min(limit, 100))
+        items, attempt = primary_result
         attempts.append(attempt)
         if items or attempt['status'] in WALL:
             return items, attempt['status'], attempts

@@ -19,6 +19,7 @@ jobs:
       - run: python -m pip install -r ops/collect/requirements.txt requests==2.34.2
       - run: python -m unittest discover -s ops/collect -p 'test_source_adapters.py' -v
       - uses: ./.github/actions/social-tools
+      - uses: ./.github/actions/facebook-x
       - uses: ./.github/actions/source-adapters
       - name: Select all active X and Threads catalog sources
         run: |
@@ -31,6 +32,7 @@ jobs:
         env:
           ARGUS_SOURCE_ADAPTERS: '1'
           ARGUS_SOCIAL_COLLECTION: '1'
+          ARGUS_FACEBOOK_X: '1'
         run: python ops/collect/run.py --sources catalog.json --sources-per-platform 0 --posts 30 --output coverage
       - uses: actions/upload-artifact@v4
         with:
