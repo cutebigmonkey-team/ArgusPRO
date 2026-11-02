@@ -2,12 +2,19 @@ name: Collect all supplied social sources
 on:
   schedule:
     - cron: '31 3 * * *'
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  incremental:
+    if: github.event.schedule == '2-59/5 * * * *' && vars.ARGUS_INCREMENTAL_ENABLED == 'true'
+    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
+    secrets:
+      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+      ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   collect:
-    if: github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true'
+    if: github.event_name != 'schedule' || (github.event.schedule == '31 3 * * *' && vars.ARGUS_ALL_SOCIAL_ENABLED == 'true')
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
     with:
       requested_only: false

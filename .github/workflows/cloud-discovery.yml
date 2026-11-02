@@ -20,7 +20,7 @@ permissions:
   actions: read
 concurrency:
   group: argus-drive-writer
-  cancel-in-progress: false
+  queue: max
 jobs:
   discovery:
     if: github.event_name != 'schedule' || vars.ARGUS_SOCIAL_DISCOVERY_ENABLED == 'true'
