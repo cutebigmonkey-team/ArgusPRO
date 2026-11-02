@@ -63,6 +63,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
         with validate_package(archive,temp) as (manifest, posts, extracted):
             if manifest['sample'] and not allow_sample:
                 raise ValueError('Sample package requires explicit opt-in')
+            origins = catalog_origins(store,register=not manifest['sample'])
             package_id = manifest['package_id']
             if package_id in previous['packages']:
                 return {'status':'already_imported','posts':len(previous['items']),
@@ -83,7 +84,6 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             if len(items)!=len(previous['items']):
                 raise ValueError('Repeated ID in previous archive')
             aliases = archive_identities(previous['items'])
-            origins = catalog_origins(store)
             new_keys = []
             for post in observations:
                 keys = identity_keys(post)

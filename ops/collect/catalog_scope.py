@@ -61,9 +61,14 @@ if __name__=='__main__':
     group.add_argument('--requested-only',action='store_true')
     group.add_argument('--facebook-only',action='store_true')
     group.add_argument('--incremental',action='store_true')
+    group.add_argument('--reviewed-social',action='store_true')
     a=p.parse_args()
     catalog=select(json.loads(Path('ops/collect/sources.json').read_text(encoding='utf-8')),a.requested_only,a.facebook_only)
     root=Path('registry');root.mkdir(exist_ok=True)
+    if a.reviewed_social:
+        from import_sheet import is_verified_profile
+        catalog={**catalog,'sources':[s for s in catalog['sources'] if is_verified_profile(s) and s.get('enabled',True)],
+                 'collection_scope':'verified general social profiles','platform_scope':['facebook','instagram']}
     if a.incremental:
         from registry import validate
         registry = validate(json.loads((root/'collectors.json').read_bytes()))

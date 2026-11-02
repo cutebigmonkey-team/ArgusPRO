@@ -130,13 +130,18 @@ def extract(path):
            'issues':issues}
     return result,audit
 
+def is_verified_profile(source):
+    return (source.get('origin') == 'general' and source.get('platform') in ('facebook','instagram')
+            and any(ref.get('kind') == 'verified_public_profile' for ref in source.get('references', [])))
+
+
 def preserve_verified_profiles(catalog, previous):
     """Keep independently reviewed public profiles when the workbook is reimported."""
     sources = {(s['platform'], s['url']):s for s in catalog['sources']}
     for profile in previous.get('sources', []):
-        evidence = [ref for ref in profile.get('references', []) if ref.get('kind') == 'verified_public_profile']
-        if not evidence:
+        if not is_verified_profile(profile):
             continue
+        evidence = [ref for ref in profile['references'] if ref.get('kind') == 'verified_public_profile']
         key = (profile['platform'], profile['url'])
         if key not in sources:
             sources[key] = profile
