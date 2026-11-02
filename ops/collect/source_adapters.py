@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 import requests
@@ -209,11 +210,29 @@ def primary(source):
     return None
 
 
-async def collect(browser, source, limit, media_fallback, legacy, token):
+async def prime_x_sources(sources, limit, pause):
+    """Read all eligible X timelines before an empty one can start a fallback."""
+    prepared = {}
+    for source in sources:
+        if not source_valid(source) or primary(source) != 'pravaha':
+            continue
+        if prepared:
+            await asyncio.sleep(pause)
+        started = time.monotonic()
+        items, attempt = await read('pravaha', source, min(limit, 100))
+        prepared[source['id']] = (items, {**attempt, 'primary_seconds': round(time.monotonic() - started, 2)})
+        if attempt['status'] == 'http_429':
+            return prepared, True
+    return prepared, False
+
+
+async def collect(browser, source, limit, media_fallback, legacy, token, primary_result=None):
     attempts = []
     first = primary(source)
     if first:
-        items, attempt = await read(first, source, min(limit, 100))
+        if primary_result is None:
+            primary_result = await read(first, source, min(limit, 100))
+        items, attempt = primary_result
         attempts.append(attempt)
         if items or attempt['status'] in WALL:
             return items, attempt['status'], attempts
@@ -237,6 +256,24 @@ async def collect(browser, source, limit, media_fallback, legacy, token):
         attempts.append(attempt)
         return items, attempt['status'], attempts
     return items, attempts[-1]['status'] if attempts else status, attempts
+
+
+async def supplement_threads(source, limit, items, attempts):
+    """Use one public profile page to fill the remaining feed budget."""
+    from cloud_social import threads
+
+    if (len(items) >= limit or not re.fullmatch(r'/@[A-Za-z0-9_.]{1,64}/?', urlsplit(source['url']).path)
+            or any(a['tool'] == 'threads-crawler' or a['status'] in WALL or a['status'].startswith('robots_')
+                   for a in attempts)):
+        return
+    try:
+        rows, attempt = await threads(source, min(limit, 5), 'threads-crawler')
+    except Exception as error:
+        rows, attempt = [], {'tool': 'threads-crawler', 'status': error_code(error), 'posts': 0}
+    existing = {row['canonical_key'] for row in items}
+    added = [row for row in rows if row['canonical_key'] not in existing][:limit - len(items)]
+    items.extend(added)
+    attempts.append({**attempt, 'added_posts': len(added)})
 
 
 async def enrich_detail(source, items, attempts, token):

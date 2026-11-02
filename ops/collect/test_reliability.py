@@ -101,23 +101,25 @@ class ReliabilityTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root=Path(directory)
             sources=[{'id':sid,'platform':'rss','url':'https://news.test/'+sid} for sid in ('overdue','later')]
+            sources.append({'id':'x-later','platform':'x','url':'https://x.com/example'})
             catalog=root/'catalog.json'
             catalog.write_text(json.dumps({'provenance':'fixture','sources':sources}))
             checkpoint=root/'state.json'
             checkpoint.write_text(json.dumps({'schema':'argus-collection-cursors-v1','sources':{},'polling':{
                 s['id']:{'url':s['url'],'next_check_at':year+'-01-01T00:00:00Z'}
-                for s,year in zip(sources,('2000','2100'))}}))
+                for s,year in zip(sources,('2000','2100','2100'))}}))
             args=SimpleNamespace(output=root/'argus-platform-part-0',sources=catalog,registry=None,cursors=checkpoint,
                 adaptive=True,sources_per_platform=0,shard_count=1,shard_index=0,posts=5,media_fallback=False)
             raw=run.post(sources[0],'rss:article','https://news.test/article','Full article')
             adapter=AsyncMock(return_value=([raw],'ok',[{'tool':'rss','status':'ok','posts':1}]))
             runtime=MagicMock()
             runtime.__aenter__.return_value.chromium.launch=AsyncMock(return_value=AsyncMock())
-            env={'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}
-            with patch.dict('os.environ',env,clear=True),patch('playwright.async_api.async_playwright',return_value=runtime),patch('run.collect_source',adapter):
+            env={'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','ARGUS_SOURCE_ADAPTERS':'1'}
+            with patch.dict('os.environ',env,clear=True),patch('playwright.async_api.async_playwright',return_value=runtime),patch('run.collect_source',adapter),patch('source_adapters.prime_x_sources',new_callable=AsyncMock) as prime:
                 asyncio.run(run.run(args))
+            prime.assert_not_awaited()
             adapter.assert_awaited_once()
             merge(root,catalog,root/'merged',1)
             report=json.loads((root/'merged/report.json').read_text(encoding='utf-8'))
             self.assertEqual(report['attempted_sources'],1)
-            self.assertEqual({r['source_id']:r['status'] for r in report['sources']},{'later':'not_due','overdue':'ok'})
+            self.assertEqual({r['source_id']:r['status'] for r in report['sources']},{'later':'not_due','x-later':'not_due','overdue':'ok'})
