@@ -1,0 +1,270 @@
+"""Read Facebook's public story objects and rendered cards in an anonymous browser."""
+import asyncio
+import json
+import re
+import time
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from browser_public import context_for, facebook_owned, normalize_rows, page_error
+from public_embeds import timestamp
+from run import HOSTS, error_code, post, social_url
+from social_links import identity
+
+MAX_RESPONSE = 8 * 1024 * 1024
+BLOCKS = {'http_401', 'http_403', 'http_429', 'login_required', 'challenge_required'}
+CARDS = Path(__file__).with_name('facebook_cards.js').read_text(encoding='utf-8')
+ADVANCE = """() => {
+  const feed = document.querySelector('[role=feed]') || document;
+  const controls = feed.querySelectorAll('button,[role=button]');
+  const next = Array.from(controls).find(el => !el.closest('article,[role=article],a[href]') &&
+    /^(older posts|show more posts|see more posts|попередні дописи|показати більше дописів|більше дописів)$/iu.test(el.innerText.trim()));
+  if (next) { next.click(); return; }
+  let scroller = document.querySelector('article,[role=article]')?.parentElement;
+  while (scroller && !(scroller.clientHeight && scroller.scrollHeight > scroller.clientHeight + 20 &&
+    /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+  (scroller || document.scrollingElement).scrollTop = (scroller || document.scrollingElement).scrollHeight;
+}"""
+FRESH_SCRIPTS = """() => {
+  const seen = window.argusSeenScripts ||= new WeakSet();
+  return Array.from(document.querySelectorAll('script[type="application/json"]')).filter(s => {
+    if (seen.has(s)) return false;
+    seen.add(s);
+    return s.textContent.length <= 8388608 && /timeline_list_feed_units|group_feed|node_v2/.test(s.textContent);
+  }).map(s => s.textContent);
+}"""
+
+
+def objects(raw):
+    """Facebook can send several JSON envelopes separated by newlines."""
+    for line in raw.removeprefix('for (;;);').splitlines():
+        if line.lstrip().startswith(('{', '[')):
+            try:
+                yield json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+
+
+def extract(payload, detail=False):
+    stories, flags = [], []
+    stack = [payload]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, list):
+            stack.extend(reversed(value))
+        elif isinstance(value, dict):
+            path = value.get('path')
+            if isinstance(path,list) and any(k in path for k in ('timeline_list_feed_units','group_feed')) and 'edges' in path:
+                edge = value.get('data')
+                if isinstance(edge,dict) and isinstance(edge.get('node'),dict):
+                    stories.append(edge['node'])
+            for key, child in value.items():
+                if key in ('timeline_list_feed_units', 'group_feed') and isinstance(child, dict):
+                    stories.extend(edge['node'] for edge in child.get('edges') or []
+                                   if isinstance(edge, dict) and isinstance(edge.get('node'), dict))
+                    more = (child.get('page_info') or {}).get('has_next_page')
+                    if isinstance(more, bool):
+                        flags.append(more)
+                elif detail and key == 'node_v2' and isinstance(child, dict):
+                    stories.append(child)
+                elif key not in ('comments', 'feedback', 'attachments', 'attached_story', 'suggested_content'):
+                    if isinstance(child, (dict, list)):
+                        stack.append(child)
+    return stories, flags
+
+
+def story_post(source, story, required_key=None):
+    from run import date
+    sections = story.get('comet_sections') or {}
+    content = (sections.get('content') or {}).get('story') or {}
+    timed = (sections.get('timestamp') or {}).get('story') or {}
+    post_id = str(story.get('post_id') or '')
+    if not post_id.isdigit() or str(content.get('post_id') or post_id) != post_id:
+        return None
+    message_story = ((content.get('comet_sections') or {}).get('message') or {}).get('story') or {}
+    if str(message_story.get('post_id') or post_id) != post_id:
+        return None
+    actors = content.get('actors') or story.get('actors') or timed.get('actors') or []
+    author = actors[0] if actors and isinstance(actors[0], dict) else {}
+    owner = {'ownerId': str(author.get('id', '')), 'ownerUrl': author.get('url') or ''}
+    for url in (content.get('wwwURL'), timed.get('url'), message_story.get('url'), story.get('url')):
+        found = identity(url)
+        if not found or found['platform'] != 'facebook':
+            continue
+        if required_key and found['canonical_key'] != required_key:
+            continue
+        if not required_key and not facebook_owned(source, owner, url):
+            continue
+        break
+    else:
+        return None
+    message = content.get('message') or message_story.get('message') or story.get('message') or {}
+    text = message.get('text') if isinstance(message, dict) else None
+    stamp = story.get('creation_time') or timed.get('creation_time')
+    published = date(timestamp(stamp)) if type(stamp) is int and 1072915200 <= stamp <= time.time()+86400 else None
+    # A textless story may still supply a date for the matching rendered media card.
+    full = isinstance(text, str) and bool(text.strip()) and len(text) <= 100000 and not re.search(
+        r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)$',text,re.I) and not any(
+        obj.get('is_truncated') is True for obj in (story, content, message_story, message) if isinstance(obj, dict))
+    row = post(source, found['canonical_key'], social_url(url), text if isinstance(text, str) else '', published)
+    row.update(capture_mode='facebook_public_story', text_may_be_truncated=not full,
+               facebook_text_source='story_message' if full else 'unverified', facebook_story_id=post_id)
+    if published:
+        row['facebook_date_source'] = 'story_creation_time'
+    return row
+
+
+def combine(items, incoming):
+    for row in incoming:
+        key = row['canonical_key']
+        old = items.get(key)
+        if old is None:
+            items[key] = row
+            continue
+        if row.get('facebook_text_source') == 'story_message' or (row.get('facebook_text_source')=='expanded_card' and old.get('text_may_be_truncated')) or (not old['text'] and row['text']):
+            for field in ('text', 'text_may_be_truncated', 'capture_mode', 'facebook_text_source'):
+                if field in row:
+                    old[field] = row[field]
+        if row.get('published_at'):
+            old['published_at'] = row['published_at']
+            old['facebook_date_source'] = row.get('facebook_date_source', 'card_timestamp')
+        if row.get('facebook_story_id'):
+            old['facebook_story_id'] = row['facebook_story_id']
+        old['media_urls'] = list(dict.fromkeys(old['media_urls'] + row['media_urls']))[:12]
+
+
+async def collect(browser, source, limit):
+    context = await context_for(browser)
+    items, stops = {}, []
+    started = time.monotonic()
+    deadline = started + 80
+    diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0}
+    status = 'no_public_posts'
+    scope = source
+
+    async def read_surface(url, label, required_key=None):
+        nonlocal scope
+        page = await context.new_page()
+        responses = []
+        seen_here = set()
+        def observe(response):
+            u = urlsplit(response.url)
+            if u.hostname in HOSTS['facebook'] and u.path.rstrip('/') in ('/api/graphql','/graphql'):
+                responses.append(response)
+        page.on('response', observe)
+        async def consume(raw):
+            for payload in objects(raw):
+                stories, flags = extract(payload, detail=bool(required_key))
+                rows = [r for node in stories if (r:=story_post(scope, node, required_key))]
+                seen_here.update(r['canonical_key'] for r in rows)
+                combine(items, rows)
+                if rows and not required_key:
+                    page_flags.extend(flags)
+        page_flags = []
+        try:
+            response = await page.goto(url, wait_until='domcontentloaded', timeout=14000)
+            if response and response.status >= 400:
+                return 'http_' + str(response.status)
+            final = urlsplit(page.url)
+            if final.hostname not in HOSTS['facebook']:
+                return 'unexpected_destination'
+            if page_error(page.url, ''):
+                return 'login_required'
+            if label=='timeline' and urlsplit(source['url']).path.startswith('/share/') and re.fullmatch(r'/(?:groups/)?[\w.-]+/?', final.path):
+                scope = {**source, 'url':page.url}
+            await page.wait_for_timeout(850)
+            idle = 0
+            while time.monotonic() < deadline:
+                before = len(items)
+                body = await page.locator('body').inner_text(timeout=2500)
+                failure = page_error(page.url, body)
+                if failure:
+                    return failure
+                for raw in await page.evaluate(FRESH_SCRIPTS):
+                    await consume(raw)
+                batch = responses.copy()
+                responses.clear()
+                for response in batch:
+                    if response.status in (401,403,429):
+                        return 'http_' + str(response.status)
+                    size = await response.header_value('content-length')
+                    if size and size.isdigit() and int(size)>MAX_RESPONSE:
+                        continue
+                    try:
+                        raw = await asyncio.wait_for(response.body(), 2)
+                    except Exception:
+                        continue
+                    if len(raw) <= MAX_RESPONSE:
+                        await consume(raw.decode(errors='replace'))
+                        diagnostics['feed_responses'] += 1
+                cards = await page.evaluate(CARDS)
+                rows = normalize_rows(scope, cards, max(1,len(cards)))
+                if required_key:
+                    rows = [r for r in rows if r['canonical_key']==required_key]
+                seen_here.update(r['canonical_key'] for r in rows)
+                combine(items, rows)
+                if required_key:
+                    return 'permalink_read'
+                if page_flags and page_flags[-1] is False:
+                    return 'server_end'
+                if limit < 100 and len(items) >= limit:
+                    return 'snapshot_limit'
+                idle = idle+1 if len(items)==before else 0
+                if idle>=3:
+                    if page_flags and page_flags[-1]:
+                        return 'more_advertised_without_progress'
+                    return 'no_further_visible_posts' if seen_here else 'login_prompt' if re.search(r'log in|увійти|войти',body,re.I) else 'no_visible_posts'
+                await page.evaluate(ADVANCE)
+                diagnostics['scrolls'] += 1
+                await page.wait_for_timeout(1000)
+            return 'time_budget'
+        finally:
+            await page.close()
+
+    async def bounded(url,label,key=None):
+        try:
+            return await asyncio.wait_for(read_surface(url,label,key),max(.1,deadline-time.monotonic()))
+        except Exception as error:
+            return error_code(error)
+
+    try:
+        surfaces=[('timeline',source['url'])]
+        if '/groups/' not in source['url'] and not identity(source['url']):
+            surfaces.append(('page_plugin','https://www.facebook.com/plugins/page.php?'+urlencode(
+                {'href':source['url'],'tabs':'timeline','width':500,'height':800})))
+        inspected=set()
+        for label,url in surfaces:
+            outcome=await bounded(url,label)
+            stops.append({'surface':label,'stop':outcome})
+            if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout','snapshot_limit'):
+                break
+            for key,row in list(items.items()):
+                if time.monotonic()>=deadline:
+                    break
+                if key in inspected or (row['text'] and not row['text_may_be_truncated'] and row['published_at']):
+                    continue
+                inspected.add(key)
+                diagnostics['permalinks_read']+=1
+                outcome=await bounded(row['post_url'],'permalink',key)
+                if outcome in BLOCKS:
+                    stops.append({'surface':'permalink','stop':outcome})
+                    break
+            if stops[-1]['stop'] in BLOCKS:
+                break
+    finally:
+        await context.close()
+    posts=[r for r in items.values() if r['text'].strip() or r['media_urls']]
+    if limit < 100:
+        posts=posts[:limit]
+    for row in posts:
+        row['source_url']=source['url']
+    outcomes=[s['stop'] for s in stops]
+    status='http_429' if 'http_429' in outcomes else 'ok' if posts else next((v for v in outcomes if v in BLOCKS),None)
+    if not status:
+        status='ok' if posts else 'login_required' if 'login_prompt' in outcomes else next(
+            (v for v in outcomes if v in ('timeout','time_budget','collection_failed','unexpected_destination')),'no_public_posts')
+    diagnostics.update(tool='facebook_public_feed', status=status,posts=len(posts),surfaces=stops,
+                       distinct_story_ids=len({r['facebook_story_id'] for r in posts if r.get('facebook_story_id')}),
+                       full_text_with_date=sum(bool(r['text'] and not r['text_may_be_truncated'] and r['published_at']) for r in posts),
+                       with_date=sum(bool(r['published_at']) for r in posts))
+    return posts,status,[diagnostics]

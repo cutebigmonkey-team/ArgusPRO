@@ -9,12 +9,36 @@ from run import collect_source
 
 
 class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_story_text_date_and_feed_ownership(self):
+        from facebook_feed import extract,story_post,combine
+        source={'platform':'facebook','url':'https://www.facebook.com/example'}
+        url=source['url']+'/posts/pfbidVerified'
+        story={'post_id':'123','creation_time':1793602800,'comet_sections':{'content':{'story':{
+            'post_id':'123','wwwURL':url,'message':{'text':'Повний текст допису'},
+            'actors':[{'url':source['url'],'id':'55'}]}}}}
+        feed={'timeline_list_feed_units':{'edges':[{'node':story}],'page_info':{'has_next_page':False}},
+              'feedback':{'group_feed':{'edges':[{'node':{'post_id':'foreign'}}]}}}
+        nodes,flags=extract(feed)
+        self.assertEqual((len(nodes),flags),(1,[False]))
+        item=story_post(source,nodes[0])
+        self.assertEqual(item['text'],'Повний текст допису')
+        self.assertFalse(item['text_may_be_truncated'])
+        self.assertTrue(item['published_at'].startswith('2026-11-02'))
+        self.assertIsNone(story_post({**source,'url':'https://www.facebook.com/foreign'},story))
+        self.assertIsNone(story_post(source,story,'facebook:789'))
+        items={}
+        combine(items,[item,{**item,'text':'Preview…','facebook_text_source':'unverified',
+                             'text_may_be_truncated':True,'published_at':None}])
+        self.assertEqual(items[item['canonical_key']]['text'],'Повний текст допису')
+        self.assertEqual(len(extract({'path':['node','timeline_list_feed_units','edges',2],
+                                      'data':{'node':story}})[0]),1)
+
     async def test_public_browser_precedes_static_login_result(self):
         source = {'platform':'facebook','url':'https://www.facebook.com/example'}
-        with patch.dict(os.environ, {'ARGUS_EMBED_COLLECTION':'1'}), patch('run.social',new_callable=AsyncMock) as read:
-            read.return_value = [{'canonical_key':'facebook:123'}]
+        with patch.dict(os.environ, {'ARGUS_EMBED_COLLECTION':'1'}), patch('facebook_feed.collect',new_callable=AsyncMock) as read:
+            read.return_value = ([{'canonical_key':'facebook:123'}],'ok',[{'tool':'facebook_public_feed'}])
             posts,status,attempts = await collect_source(object(),source,10)
-        self.assertEqual((len(posts),status,attempts[0]['tool']),(1,'ok','facebook_public_browser'))
+        self.assertEqual((len(posts),status,attempts[0]['tool']),(1,'ok','facebook_public_feed'))
 
     async def test_real_browser_markup(self):
         if os.environ.get('ARGUS_FACEBOOK_DOM_TEST') != '1':

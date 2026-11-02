@@ -3,6 +3,7 @@ import argparse
 import datetime as dt
 import hashlib
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -56,6 +57,18 @@ def publish(store, archive, allow_sample=False):
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'text_may_be_truncated':bool(post.get('text_may_be_truncated',False)),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
+                if post['platform']=='facebook':
+                    saved=items[post['canonical_key']]
+                    for field in ('facebook_text_source','facebook_date_source','facebook_story_id'):
+                        if post.get(field):
+                            saved[field]=post[field]
+                    if old and old.get('published_at') and not saved['published_at']:
+                        saved['published_at']=old['published_at']
+                        saved['facebook_date_source']='archived_publication_date'
+                    if old and old.get('facebook_text_source') in ('story_message','expanded_card') and saved['text_may_be_truncated']:
+                        teaser=re.sub(r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$','',saved['text'],flags=re.I).strip()
+                        if teaser and old['text'].startswith(teaser):
+                            saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
             raw = encoded(snapshot)

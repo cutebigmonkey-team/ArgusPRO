@@ -1,5 +1,5 @@
 // Read only post content inside the rendered public story that owns the permalink.
-(() => {
+(async () => {
   const storyCards = 'article,[role="article"],.userContentWrapper';
   const cards = document.querySelector(storyCards) ? storyCards : '[data-ft*="top_level_post_id"]';
   const rows = [];
@@ -13,6 +13,17 @@
       !/[?&](?:reply_)?comment_id=/.test(link.href));
     if (!permalink) continue;
     const messages = within('[data-ad-preview="message"],[data-ad-comet-preview="message"],.userContent,.text_exposed_root');
+    let expanded = false;
+    for (const message of messages) {
+      const button = Array.from(message.querySelectorAll('button,[role="button"]')).find(el =>
+        !el.closest('a[href]') && /^(see more|show more|більше|показати більше|ещё|показать ещё)$/iu.test(el.innerText.trim()));
+      if (button) {
+        const length = message.innerText.length;
+        button.click();
+        await new Promise(resolve => setTimeout(resolve, 180));
+        expanded ||= message.isConnected && !message.contains(button) && message.innerText.length > length;
+      }
+    }
     const blocks = messages.length ? messages : within('p').filter(node => !node.closest('a,header,footer'));
     const text = [...new Set(blocks.map(node => node.innerText?.trim()).filter(Boolean))].join('\n');
     const videos = within('video').map(el => el.currentSrc || el.poster).filter(Boolean);
@@ -25,7 +36,7 @@
     const stamp = time?.dateTime || time?.getAttribute('data-utime') || '';
     rows.push({url: permalink.href, ownerUrl: author?.href || '',
       ownerId: String(metadata.content_owner_id_new || metadata.page_id || ''),
-      text, images, videos, publishedAt: /^\d{9,10}$/.test(stamp) ? new Date(Number(stamp)*1000).toISOString() : stamp});
+      text, expanded, images, videos, publishedAt: /^\d{9,10}$/.test(stamp) ? new Date(Number(stamp)*1000).toISOString() : stamp});
   }
   return rows;
 })()
