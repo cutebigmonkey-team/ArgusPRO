@@ -2,6 +2,7 @@ import unittest
 
 from candidate_feeds import tiktok_rows
 from candidate_media import select, video_id
+from tiktok_clip import cdn_url
 
 
 class Parsers(unittest.TestCase):
@@ -14,6 +15,12 @@ class Parsers(unittest.TestCase):
                 {**self.row, "url": self.url.replace("www.tiktok.com", "evil.test")}]
         self.assertEqual([i["canonical_key"] for i in tiktok_rows(self.profile, rows, 5)], ["tiktok:123456789"])
         self.assertEqual(tiktok_rows({**self.profile, "url": self.url + "0"}, rows, 5), [])
+
+    def test_public_stream_host_validation(self):
+        self.assertTrue(cdn_url("https://v16.tiktokcdn-us.com/video.mp4"))
+        for url in ("http://v.tiktok.com/v", "https://evil.test/v", "https://tiktok.com.evil.test/v",
+                    "https://example@v.tiktok.com/v", "https://v.tiktok.com:8080/v"):
+            self.assertFalse(cdn_url(url))
 
     def test_media_requires_exact_owned_identity_and_registry(self):
         post = {"post_url": self.url, "platform": "tiktok", "canonical_key": "tiktok:123456789"}

@@ -2,8 +2,8 @@
 import json
 from pathlib import Path
 import resource
+import subprocess
 import sys
-from urllib.parse import urlsplit
 
 
 def extract(root, url, expected, work, analyze):
@@ -15,10 +15,15 @@ def extract(root, url, expected, work, analyze):
 
     cap = 40 * 1024 * 1024
     resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
-    clip = work / "video.mp4"
+    if analyze:
+        from tiktok_clip import extract as extract_clip
+        try:
+            return extract_clip(root / "tt", url, expected, work, VideoDTO)
+        except subprocess.TimeoutExpired:
+            return {"status": "timeout"}
     options = {"quiet": True, "noplaylist": True, "cachedir": False, "proxy": "", "socket_timeout": 12,
                "retries": 0, "extractor_retries": 0, "fragment_retries": 0, "max_filesize": cap,
-               "format": "best[protocol=https][ext=mp4]/best[protocol=https]", "outtmpl": str(clip),
+               "format": "best",
                "allowed_extractors": ["TikTok", "Youtube", "Facebook", "Twitter", "Instagram"],
                "ignore_no_formats_error": True}
     try:
@@ -28,23 +33,10 @@ def extract(root, url, expected, work, analyze):
                 return {"status": "unverified_video"}
             if str(info.get("id")) != expected:
                 return {"status": "unverified_video"}
-            if analyze:
-                handle = urlsplit(url).path.split("/")[1].lower()
-                if str(info.get("uploader") or "").lower().lstrip("@") != handle.lstrip("@"):
-                    return {"status": "unverified_video"}
             dto = VideoDTO.from_yt_dlp(info)
             fields = {"title": dto.title, "duration": dto.duration, "width": dto.width, "height": dto.height,
                       "thumbnail": dto.thumbnail_url, "format_count": len(dto.formats)}
             result = {"status": "ok", "metadata": {k: v for k, v in fields.items() if v is not None}}
-            if analyze:
-                result["clip_status"] = "outside_video_bounds"
-                if dto.duration and 0 < dto.duration <= 120 and info.get("protocol") == "https" and info.get("url"):
-                    try:
-                        ydl.process_info(info)
-                    except DownloadError as exc:
-                        result["clip_status"] = failure(str(exc))
-                    else:
-                        result["clip_status"] = "ok" if clip.is_file() and 0 < clip.stat().st_size <= cap else "unavailable"
             return result
     except DownloadError as exc:
         return {"status": failure(str(exc))}

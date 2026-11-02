@@ -26,7 +26,9 @@ and rate limits are recorded in the source report.
 After the shards finish, one packaging job selects at most one recent verified
 TikTok video and one additional exact YouTube, Facebook or X link missing media.
 The registry media switch controls this step. [saver_backend](https://github.com/KatantDev/saver_backend)
-provides its VideoDTO media parser for yt-dlp metadata. For an accessible TikTok
+provides its VideoDTO for public video metadata. The TikTok worker verifies the CLI's
+exact post ID and author and uses the stream published with that record. Other
+video sources use yt-dlp metadata. For an accessible TikTok
 clip up to 120 seconds and 40 MiB, the [video analyzer](https://github.com/Sisazal1/tiktok-video-analyzer)
 runs Whisper tiny with language detection and samples frames for OCR every five seconds.
 The package retains text and timestamps. The clip, audio and frames are discarded.

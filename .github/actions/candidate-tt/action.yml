@@ -1,0 +1,14 @@
+name: Build the pinned public TikTok CLI
+description: Compile the TikTok page and profile reader
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_candidates.py tt
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .social-tools/tiktok-cli/go.mod
+        cache-dependency-path: .social-tools/tiktok-cli/go.sum
+    - shell: bash
+      working-directory: .social-tools/tiktok-cli
+      run: go build -mod=readonly -trimpath -o ../tt ./cmd/tt

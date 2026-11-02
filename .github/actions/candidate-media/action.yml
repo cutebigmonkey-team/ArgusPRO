@@ -9,6 +9,8 @@ runs:
   steps:
     - shell: bash
       run: python ops/collect/setup_candidates.py media
+    - uses: ./.github/actions/candidate-tt
+      if: inputs.analyze == 'true'
     - uses: actions/setup-python@v6
       id: saver
       with:

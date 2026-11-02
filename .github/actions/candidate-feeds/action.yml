@@ -5,13 +5,7 @@ runs:
   steps:
     - shell: bash
       run: python ops/collect/setup_candidates.py feeds
-    - uses: actions/setup-go@v6
-      with:
-        go-version-file: .social-tools/tiktok-cli/go.mod
-        cache-dependency-path: .social-tools/tiktok-cli/go.sum
-    - shell: bash
-      working-directory: .social-tools/tiktok-cli
-      run: go build -mod=readonly -trimpath -o ../tt ./cmd/tt
+    - uses: ./.github/actions/candidate-tt
     - shell: bash
       run: |
         python -m venv .social-tools/threads-python
