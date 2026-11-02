@@ -1,0 +1,110 @@
+name: Recover and verify X and Threads from the retained production package
+on:
+  push:
+    branches: [codex/drive-publish-recovery]
+    paths: ['.github/workflows/recover-x-threads-package.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: argus-drive-writer
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: bd2475478c98abffd2ce938506f923f8c834a9ef
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 41438412236
+          name: argus-prepared-collection
+          path: prepared
+      - name: Validate and deterministically select only the 64 production records
+        env:
+          PYTHONPATH: ops/local-storage
+        run: |
+          python - <<'PY'
+          from collections import Counter
+          import hashlib, json, tempfile, zipfile
+          from pathlib import Path
+          from storage import canonical, validate_package
+          report=json.loads(Path('prepared/report.json').read_text())
+          assert str(report['run_id'])=='41438412236'
+          with tempfile.TemporaryDirectory() as tmp, validate_package('prepared/package.zip',tmp) as (manifest,rows,_):
+              assert not manifest['sample']
+              selected=[r for r in rows if r['platform'] in ('x','threads')]
+              assert Counter(p['platform'] for p in selected)=={'x':17,'threads':47}
+              assert not any(p['media'] for p in selected)
+              expected={k for s in report['sources'] if s['platform'] in ('x','threads') for k in s['canonical_keys']}
+              assert expected=={p['canonical_key'] for p in selected}
+              body=b''.join(canonical(p)+b'\n' for p in sorted(selected,key=lambda p:p['canonical_key']))
+              part={k:manifest[k] for k in ('format','created_at','sample')}
+              part['files']=[{'path':'posts.jsonl','size':len(body),'sha256':hashlib.sha256(body).hexdigest()}]
+              part['package_id']=hashlib.sha256(canonical(part)).hexdigest()
+              with zipfile.ZipFile('target.zip','w',zipfile.ZIP_DEFLATED) as z:
+                  z.writestr('manifest.json',canonical(part))
+                  z.writestr('posts.jsonl',body)
+          PY
+      - name: Import the validated subset and verify idempotent replay
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/publish.py --package target.zip --verify-replay
+      - name: Verify all IDs by re-reading the archive and the two private platform views
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          PYTHONPATH: ops/drive:ops/collect
+        run: |
+          python - <<'PY'
+          import json,tempfile
+          from pathlib import Path
+          from drive_store import DriveStore,from_environment
+          from publish import load_snapshot
+          from storage import validate_package
+          from verify_collection import verify_posts
+          from platform_views import write_views
+          root=from_environment(); root.assert_private()
+          folders=json.loads(Path('ops/collect/platform-folders.json').read_text())
+          assert folders['root']==root.root
+          snapshot=load_snapshot(root)
+          report=json.loads(Path('prepared/report.json').read_text())
+          outcome={'production_run':report['run_id'],'platforms':{}}
+          with tempfile.TemporaryDirectory() as tmp, validate_package('target.zip',tmp) as (manifest,rows,_):
+              assert manifest['package_id'] in snapshot['packages']
+              for platform in ('x','threads'):
+                  expected={p['canonical_key']:p for p in rows if p['platform']==platform}
+                  result=verify_posts(expected,snapshot)
+                  folder=folders['platforms'][platform]
+                  info=root.service.files().get(fileId=folder['folder_id'],fields='parents,name').execute(num_retries=3)
+                  assert root.root in info['parents'] and info['name']==folder['name']
+                  view=DriveStore(root.service,folder['folder_id'])
+                  view.assert_private()
+                  prior=view.read_json('collection-report.json')
+                  selected=report
+                  if prior and prior['updated_at']>report['updated_at']:
+                      selected={**prior,'platforms':[prior['summary']]}
+                  write_views({platform:view},snapshot['items'],selected)
+                  saved=view.read_json('posts.json')['posts']
+                  indexed={p['id']:p for p in saved}
+                  assert len(indexed)==len(saved) and expected.keys()<=indexed.keys()
+                  assert all(indexed[p['id']]==p for p in snapshot['items'] if p['id'] in expected)
+                  outcome['platforms'][platform]={**result,'platform_folder_posts':len(indexed)}
+          Path('readback.json').write_text(json.dumps(outcome,indent=2))
+          print(json.dumps(outcome))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x-threads-drive-readback
+          path: readback.json
+          if-no-files-found: error
+          retention-days: 30
