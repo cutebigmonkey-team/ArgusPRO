@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import resource
-import subprocess
 import sys
 
 
@@ -17,10 +16,7 @@ def extract(root, url, expected, work, analyze):
     resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))
     if analyze:
         from tiktok_clip import extract as extract_clip
-        try:
-            return extract_clip(root / "tt", url, expected, work, VideoDTO)
-        except subprocess.TimeoutExpired:
-            return {"status": "timeout"}
+        return extract_clip(url, expected, work, VideoDTO)
     options = {"quiet": True, "noplaylist": True, "cachedir": False, "proxy": "", "socket_timeout": 12,
                "retries": 0, "extractor_retries": 0, "fragment_retries": 0, "max_filesize": cap,
                "format": "best",

@@ -37,7 +37,7 @@ jobs:
           ffmpeg -v error -f lavfi -i color=white:s=640x360:r=8 -f lavfi -i anullsrc -t 6 -vf "drawtext=text='PUBLIC VIDEO TEST':fontcolor=black:fontsize=42:x=45:y=120" -c:v libx264 -c:a aac "$work/video.mp4"
           OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 .social-tools/video-python/bin/python ops/collect/video_analysis_worker.py "$PWD/.social-tools" "$work"
           jq -e '.screen | any(.text | test("PUBLIC"; "i"))' "$work/analysis.json"
-          test -s "$work/audio.json"
+          jq -e '.speech == []' "$work/analysis.json"
       - name: Read real public records
         run: python ops/collect/candidate_probe.py ${{ matrix.mode }}
       - uses: actions/upload-artifact@v4

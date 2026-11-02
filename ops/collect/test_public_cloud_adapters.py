@@ -18,11 +18,12 @@ class SocialAdaptersTest(unittest.TestCase):
     def test_threads_identity_deduplication_and_missing_date(self):
         source, owner = target_source("ckelepel", PINS["ckelepel"]["target"])
         row = {"author": {"username": owner}, "url": source["url"] + "/post/abc",
-               "caption": "Verified", "taken_at": 1, "media": [{"url": "https://example.org/image"}]}
+               "caption": "Verified", "media": [{"url": "https://example.org/image"}]}
         rows = [row, {**row, "author": {"username": "other"}}, row, {**row, "url": "https://example.org/post/abc"}]
         items = ckelepel_rows(source, rows, 3)
         self.assertEqual([p["canonical_key"] for p in items], ["threads:abc"])
         self.assertIsNone(items[0]["published_at"])
+        self.assertEqual(ckelepel_rows(source, [{**row, "taken_at": 86400}], 1)[0]["published_at"], "1970-01-02T00:00:00+00:00")
 
     def test_telegram_metrics_keep_scope_and_existing_fields(self):
         url = "https://t.me/chernihivchm/2"

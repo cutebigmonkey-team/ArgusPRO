@@ -1,6 +1,7 @@
 """Run one pinned public reader and produce source-bound ARGUS posts or page metadata."""
 import argparse
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -36,9 +37,10 @@ def ckelepel_rows(source, rows, limit):
     for p in rows:
         author = (p.get("author") or {}).get("username")
         if author:
-            records.append({**p, "username": author, "permalink": p.get("url"), "text": p.get("caption"),
+            stamp = p.get("taken_at")
+            timestamp = datetime.fromtimestamp(stamp, timezone.utc).isoformat() if isinstance(stamp, int) and 0 < stamp < 2**35 else None
+            records.append({**p, "timestamp": timestamp, "username": author, "permalink": p.get("url"), "text": p.get("caption"),
                             "media_urls": [m["url"] for m in p.get("media", []) if m.get("url")]})
-    # This upstream substitutes the observation time when taken_at is missing.
     return threads_rows(source, records, limit, "ckelepel", PINS["ckelepel"]["commit"])
 
 
@@ -58,6 +60,30 @@ async def hosted_ckelepel(source, limit):
             items = ckelepel_rows(source, json.loads(stdout.read_text())["posts"], limit)
         return items, {"tool": "ckelepel", "upstream_commit": PINS["ckelepel"]["commit"],
                        "posts": len(items), "status": status or ("ok" if items else "no_verified_posts")}
+
+
+async def hosted_sipher(source, limit):
+    from browser_public import normalize_rows
+    commit = PINS["sipher"]["commit"]
+    attempt = {"tool": "sipher", "upstream_commit": commit, "posts": 0}
+    try:
+        target_source("sipher", source["url"])
+    except ValueError:
+        return [], {**attempt, "status": "unsupported_target"}
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        output = work / "result.json"
+        cmd = [sys.executable, str(HERE / "sipher_worker.py"), str(tool_root() / "sipher"), source["url"], str(output)]
+        code, status, _ = await process(cmd, work, output, timeout=55)
+        if status or code:
+            return [], {**attempt, "status": status or "worker_failed"}
+        result = json.loads(output.read_text())
+        rows = [{"url": r.get("permalink"), "text": r.get("text"), "images": r.get("image_urls"),
+                 "videos": r.get("video_urls")} for r in result["rows"]]
+        items = normalize_rows(source, rows, limit)
+        for item in items:
+            item.update(capture_mode="sipher", collector_commit=commit)
+        return items, {**attempt, "posts": len(items), "status": "ok" if items else result.get("status", "no_verified_posts")}
 
 
 def add_marketpulse_metrics(items, body):
@@ -116,25 +142,10 @@ def run_adapter(tool, source, owner, work, limit=5):
         details["page_metadata"] = {k: page[k] for k in ("page_name", "page_id", "bio", "final_url") if page.get(k)}
         return [], {**details, "status": "metadata_only"}
     elif tool == "sipher":
-        from adapters.facebook.scrape import scrape_profile
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            try:
-                rows = scrape_profile(browser.new_context(), url, max_scrolls=2)
-            except RuntimeError as error:
-                if "main 컨테이너" in str(error):
-                    return [], {"status": "page_unavailable"}
-                raise
-            finally:
-                browser.close()
-        records = []
-        for row in rows:
-            link = row.get("permalink") or ""
-            if re.fullmatch("/" + re.escape(owner) + r"/(?:posts|videos)/[\w-]+/?", urlsplit(link).path, re.I):
-                records.append({"url": link, "text": row.get("text"), "source_owner": owner,
-                                "media": (row.get("image_urls") or []) + (row.get("video_urls") or [])})
-        items = normalize(source, records, limit, tool, commit)
+        items, attempt = asyncio.run(hosted_sipher(source, limit))
+        if attempt["status"] == "worker_failed":
+            raise RuntimeError("sipher failed to run")
+        return items, {"status": attempt["status"]}
     elif tool == "vdite":
         from threads_scraper import scrape_threads_recursive
         rows = asyncio.run(scrape_threads_recursive(url, max_pages=2))

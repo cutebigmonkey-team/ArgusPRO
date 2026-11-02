@@ -1,0 +1,92 @@
+name: Collect with additional public cloud tools
+on:
+  push:
+    branches: [codex/additional-cloud-tools]
+    paths: ['ops/collect/additional_cloud*', '.github/workflows/additional-cloud-tools.yml']
+  workflow_call:
+    inputs:
+      tool:
+        type: string
+        default: all
+      target:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      tools: ${{ steps.select.outputs.tools }}
+    steps:
+      - id: select
+        env:
+          TOOL: ${{ inputs.tool || 'all' }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          tools='["instareelrag","parth-dl","granary","grab-site","bluesky"]'
+          if [[ "$TOOL" == all ]]; then
+            test -z "$TARGET" || { echo "Choose one tool for a custom target"; exit 1; }
+          else
+            tools=$(jq -ce --arg tool "$TOOL" 'map(select(. == $tool)) | select(length == 1)' <<<"$tools")
+          fi
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+  collect:
+    needs: select
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.select.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'backend_argusPRO' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.tool == 'grab-site' && '3.8' || matrix.tool == 'granary' && '3.13' || '3.11' }}
+          cache: pip
+          cache-dependency-path: ops/collect/additional_cloud_setup.sh
+      - run: bash ops/collect/additional_cloud_setup.sh "${{ matrix.tool }}"
+      - name: Verify speech recognition and keyword indexing on a generated sample
+        if: matrix.tool == 'instareelrag'
+        run: |
+          mkdir -p /tmp/argus-speech
+          espeak -s 135 -w /tmp/argus-speech/voice.wav 'The weather in the city is sunny today.'
+          PYTHONPATH="$PYTHONPATH:$PWD/ops/collect" python - <<'PY'
+          from additional_cloud import speech_index
+          from pathlib import Path
+          import sqlite3
+          folder = Path("/tmp/argus-speech")
+          result = speech_index(folder / "voice.wav", "", "fixture", folder)
+          assert result["transcript"].strip() and result["indexed"], result
+          db = sqlite3.connect(folder / "reels.sqlite")
+          assert db.execute("SELECT id FROM bm25_fts WHERE bm25_fts MATCH 'weather OR city OR sunny OR today'").fetchone() == ("fixture",)
+          PY
+      - name: Verify live public Bluesky author feed
+        if: matrix.tool == 'bluesky' && !inputs.target
+        run: |
+          PYTHONPATH=ops/collect python -c "from additional_cloud import bluesky; r = bluesky('@bsky.app'); print(r['status'], len(r.get('rows', []))); assert r['status'] == 'ok'"
+      - name: Collect public input and record provider outcome
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set +e
+          ulimit -f 65536
+          timeout -k 5s 135s python ops/collect/additional_cloud.py "${{ matrix.tool }}"
+          status=$?
+          if [[ $status -eq 124 ]]; then
+            mkdir -p additional-output
+            jq -n --arg tool "${{ matrix.tool }}" '{tool:$tool,status:"timeout"}' > additional-output/report.json
+            echo "**${{ matrix.tool }}** · timeout" >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit "$status"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-${{ matrix.tool }}
+          path: additional-output/
+          if-no-files-found: error
+          retention-days: 7
