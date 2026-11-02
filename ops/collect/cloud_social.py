@@ -50,7 +50,11 @@ def telegram_page(source,body,limit=100):
         str(tool_root()/'telegramchannels')],input=request,text=True,encoding='utf-8',
         capture_output=True,timeout=8,check=True)
     data = json.loads(result.stdout)
-    return telegram_enrich(source,items,data,limit)
+    items = telegram_enrich(source,items,data,limit)
+    if os.environ.get('ARGUS_PUBLIC_SOCIAL_ADAPTERS') == '1' and items:
+        from public_cloud_adapters import add_marketpulse_metrics
+        add_marketpulse_metrics(items, body)
+    return items
 
 
 def telegram_enrich(source, items, data, limit):
@@ -266,9 +270,14 @@ async def collect(source, limit):
     chain = ['threads-agent', 'threads-crawler']
     if os.environ.get('ARGUS_CANDIDATE_FEEDS') == '1':
         chain.insert(1, 'threads-scraper')
+    if os.environ.get('ARGUS_PUBLIC_SOCIAL_ADAPTERS') == '1' and re.fullmatch(r'/@[\w.]+/?', urlsplit(source['url']).path, re.ASCII):
+        chain.insert(1, 'ckelepel')
     for tool in chain:
         try:
-            if tool == 'threads-scraper':
+            if tool == 'ckelepel':
+                from public_cloud_adapters import hosted_ckelepel
+                items, attempt = await hosted_ckelepel(source, limit)
+            elif tool == 'threads-scraper':
                 from candidate_feeds import feed
                 items, attempt = await feed(source, limit)
             else:

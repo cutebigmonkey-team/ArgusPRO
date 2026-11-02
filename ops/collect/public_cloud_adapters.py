@@ -10,7 +10,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from cloud_social import require_cloud, threads_rows, tool_root
+from cloud_social import process, require_cloud, threads_rows, threads_target, tool_root
 from remaining_social import normalize
 from run import fetch, post, source_valid
 
@@ -42,9 +42,39 @@ def ckelepel_rows(source, rows, limit):
     return threads_rows(source, records, limit, "ckelepel", PINS["ckelepel"]["commit"])
 
 
-def read_ckelepel(root, owner, limit):
+async def hosted_ckelepel(source, limit):
+    owner, _ = threads_target(source)
+    root = tool_root() / "ckelepel"
     cmd = ["node", str(root / "bin/ckelepel.js"), "posts", owner, "--limit", str(limit), "--json"]
-    return json.loads(subprocess.check_output(cmd))["posts"]
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        code, status, stdout = await process(cmd, work, work / "unused", timeout=22)
+        items = []
+        if code and not status:
+            err = (work / "stderr").read_text(errors="replace")
+            failure = re.search(r"\bHTTP (401|403|404|429)\b", err)
+            status = "http_" + failure[1] if failure else "worker_failed"
+        if not status:
+            items = ckelepel_rows(source, json.loads(stdout.read_text())["posts"], limit)
+        return items, {"tool": "ckelepel", "upstream_commit": PINS["ckelepel"]["commit"],
+                       "posts": len(items), "status": status or ("ok" if items else "no_verified_posts")}
+
+
+def add_marketpulse_metrics(items, body):
+    cmd = [sys.executable, str(HERE / "marketpulse_page.py"), str(tool_root() / "marketpulse")]
+    env = {k: os.environ[k] for k in ("LANG", "PATH", "LD_LIBRARY_PATH") if k in os.environ}
+    try:
+        raw = subprocess.check_output(cmd, input=body, env=env, timeout=8)
+        rows = {r["post_url"]: r for r in json.loads(raw)}
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        return
+    for item in items:
+        row = rows.get(item["post_url"], {})
+        # The upstream supplies zero even when the public preview hides a metric.
+        signals = {k: row[k] for k in ("views", "reactions") if isinstance(row.get(k), int) and row[k] > 0}
+        if signals:
+            item.setdefault("engagement", {}).update(signals)
+            item["marketpulse_commit"] = PINS["marketpulse"]["commit"]
 
 
 def marketpulse(source, root, owner, limit):
@@ -72,13 +102,18 @@ def run_adapter(tool, source, owner, work, limit=5):
     if tool == "marketpulse":
         items = marketpulse(source, root, owner, limit)
     elif tool == "ckelepel":
-        items = ckelepel_rows(source, read_ckelepel(root, owner, limit), limit)
+        items, attempt = asyncio.run(hosted_ckelepel(source, limit))
+        if attempt["status"] == "worker_failed":
+            raise RuntimeError("ckelepel failed to run")
+        return items, {"status": attempt["status"]}
     elif tool == "facebook-page-info":
         from facebook_page_info_scraper.client import scrape_page
         page = scrape_page(url, want_about=False, timeout=15)
         if not page["ok"]:
             return [], {"status": "page_unavailable", "reason": str(page.get("error", ""))[:180]}
-        details["page_metadata"] = {k: page[k] for k in ("page_name", "page_id", "description", "final_url") if page.get(k)}
+        if not page.get("page_id") and urlsplit(page.get("canonical") or "").path.strip("/").lower() != owner.lower():
+            return [], {"status": "unverified_page"}
+        details["page_metadata"] = {k: page[k] for k in ("page_name", "page_id", "bio", "final_url") if page.get(k)}
         return [], {**details, "status": "metadata_only"}
     elif tool == "sipher":
         from adapters.facebook.scrape import scrape_profile
@@ -87,6 +122,10 @@ def run_adapter(tool, source, owner, work, limit=5):
             browser = pw.chromium.launch()
             try:
                 rows = scrape_profile(browser.new_context(), url, max_scrolls=2)
+            except RuntimeError as error:
+                if "main 컨테이너" in str(error):
+                    return [], {"status": "page_unavailable"}
+                raise
             finally:
                 browser.close()
         records = []
