@@ -171,6 +171,16 @@ def main():
               'dsns_agencies_with_archived_posts':sum(bool(r['archived_posts']) for r in agencies),
               'dsns_unique_posts':len({key for r in agencies for key in r['canonical_keys']})}
     output = Path(a.output); output.parent.mkdir(parents=True, exist_ok=True)
+    if catalog.get('platform_scope')==['facebook'] and any('full_text_with_date' in s for s in results):
+        from facebook_coverage import render
+        totals,body=render(a.run_id,results,posts)
+        folder=DriveStore(root.service,mapping['platforms']['facebook']['folder_id'])
+        name='facebook-feed-'+a.run_id+'.txt'
+        file_id=folder.put(name,body)
+        check=folder.find(name)
+        if not check or check['md5Checksum']!=hashlib.md5(body,usedforsecurity=False).hexdigest():
+            raise ValueError('facebook_report_readback_mismatch')
+        result['facebook_coverage']={**totals,'drive_file_id':file_id}
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps({k:v for k,v in result.items() if k not in ('agencies','platform_views')}))
 
