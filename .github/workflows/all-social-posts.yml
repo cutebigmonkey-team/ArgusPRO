@@ -18,7 +18,7 @@ on:
       platform:
         description: Platform for the reviewed-social collection
         type: choice
-        options: [all, facebook, instagram, x, youtube, threads, tiktok]
+        options: [all, meta, facebook, instagram, x, youtube, threads, tiktok]
         default: all
 permissions:
   contents: read

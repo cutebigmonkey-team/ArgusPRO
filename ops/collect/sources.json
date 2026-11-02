@@ -3547,6 +3547,141 @@
       ]
     },
     {
+      "id": "profile-66c76687d29db5ed59c55a4c",
+      "name": "Суспільне Черкаси",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.cherkasy",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/cherkasy/"
+        }
+      ]
+    },
+    {
+      "id": "profile-4338bac585239b168134f999",
+      "name": "Суспільне Чернігів",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.chernihiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/chernihiv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-e31c3525b5b1216d58cb6645",
+      "name": "Суспільне Дніпро",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.dnipro",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/dnipro/"
+        }
+      ]
+    },
+    {
+      "id": "profile-f4465a8f375eaa59e1457276",
+      "name": "Суспільне Івано-Франківськ",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.karpaty",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/ivano-frankivsk/"
+        }
+      ]
+    },
+    {
+      "id": "profile-0c356f87274f8409d7f7b8cb",
+      "name": "Суспільне Харків",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.kharkiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/kharkiv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-c946ff875ee7256136c2aa60",
+      "name": "Суспільне Херсон",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.kherson",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/kherson/"
+        }
+      ]
+    },
+    {
+      "id": "profile-36d129893bbb591a854f3637",
+      "name": "Суспільне Київ",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.kyiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/kyiv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-1ef76808614e20ff3996379c",
+      "name": "Суспільне Львів",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.lviv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/lviv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-fc2842a59955632bc1d3f69b",
+      "name": "Суспільне Миколаїв",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.mykolaiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/mykolaiv/"
+        }
+      ]
+    },
+    {
       "id": "profile-8c028f9794fb1a4fd2bcb956",
       "name": "Суспільне Новини",
       "url": "https://www.facebook.com/suspilne.news",
@@ -3558,6 +3693,96 @@
           "kind": "verified_public_profile",
           "owner_kind": "media",
           "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
+      "id": "profile-5034ca7f905b44463d917e8a",
+      "name": "Суспільне Одеса",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.odesa",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/odesa/"
+        }
+      ]
+    },
+    {
+      "id": "profile-8353a8477b713fac2105013e",
+      "name": "Суспільне Полтава",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.poltava",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/poltava/"
+        }
+      ]
+    },
+    {
+      "id": "profile-b46ca6eacbc77e80d462315a",
+      "name": "Суспільне Суми",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.sumy",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/sumy/"
+        }
+      ]
+    },
+    {
+      "id": "profile-fa191cce82228473e75b6645",
+      "name": "Суспільне Ужгород",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.uzhhorod",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/uzhhorod/"
+        }
+      ]
+    },
+    {
+      "id": "profile-facc472550f2fa47db44377b",
+      "name": "Суспільне Вінниця",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.vinnytsia",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/vinnytsia/"
+        }
+      ]
+    },
+    {
+      "id": "profile-bd79f3594dd8b1da98ec8363",
+      "name": "Суспільне Запоріжжя",
+      "platform": "facebook",
+      "url": "https://www.facebook.com/suspilne.zaporizhzhya",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/zaporizhzhia/"
         }
       ]
     },
@@ -4932,6 +5157,126 @@
       ]
     },
     {
+      "id": "profile-07be015f0f401ddf5ff5c537",
+      "name": "Суспільне Черкаси",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.cherkasy",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/cherkasy/"
+        }
+      ]
+    },
+    {
+      "id": "profile-cb0b5db3adc6c2f76975c74a",
+      "name": "Суспільне Чернігів",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.chernihiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/chernihiv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-6e3a0699274105a005f0bb17",
+      "name": "Суспільне Дніпро",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.dnipro",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/dnipro/"
+        }
+      ]
+    },
+    {
+      "id": "profile-5fb4c18b5f6a4e29bf52f7a8",
+      "name": "Суспільне Івано-Франківськ",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.ivano_frankivsk",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/ivano-frankivsk/"
+        }
+      ]
+    },
+    {
+      "id": "profile-d639231ee9846f75a4fb9ded",
+      "name": "Суспільне Харків",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.kharkiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/kharkiv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-e4cb36f7aa88be938b971789",
+      "name": "Суспільне Херсон",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.kherson",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/kherson/"
+        }
+      ]
+    },
+    {
+      "id": "profile-de98b9d5f7991ee1dc010dcd",
+      "name": "Суспільне Львів",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.lviv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/lviv/"
+        }
+      ]
+    },
+    {
+      "id": "profile-8e3020630f099565418db7dc",
+      "name": "Суспільне Миколаїв",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.mykolaiv",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/mykolaiv/"
+        }
+      ]
+    },
+    {
       "id": "profile-cb7d1396870ffa1d67a16c83",
       "name": "Суспільне Новини",
       "url": "https://www.instagram.com/suspilne.news",
@@ -4943,6 +5288,96 @@
           "kind": "verified_public_profile",
           "owner_kind": "media",
           "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
+      "id": "profile-26417d98972879447177f7a7",
+      "name": "Суспільне Одеса",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.odesa",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/odesa/"
+        }
+      ]
+    },
+    {
+      "id": "profile-650cd3c9f8ae624337a467bc",
+      "name": "Суспільне Полтава",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.poltava",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/poltava/"
+        }
+      ]
+    },
+    {
+      "id": "profile-7d952e3111b8fb885cdcf0e2",
+      "name": "Суспільне Суми",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.sumy",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/sumy/"
+        }
+      ]
+    },
+    {
+      "id": "profile-87b81323e559f412b1ebc4b2",
+      "name": "Суспільне Ужгород",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.uzhhorod",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/uzhhorod/"
+        }
+      ]
+    },
+    {
+      "id": "profile-9aa90a1ed0625147b055a55b",
+      "name": "Суспільне Вінниця",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.vinnytsia",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/vinnytsia/"
+        }
+      ]
+    },
+    {
+      "id": "profile-bc298254c2600d47b8aaf2ae",
+      "name": "Суспільне Запоріжжя",
+      "platform": "instagram",
+      "url": "https://www.instagram.com/suspilne.zaporizhzhya",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/zaporizhzhia/"
         }
       ]
     },

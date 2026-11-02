@@ -40,12 +40,26 @@ class PublicReaders(unittest.TestCase):
 
     def test_collection_entry_preserves_preceding_access_wall(self):
         attempts = [{'tool': 'facebook_public_feed', 'status': 'http_429', 'posts': 0}]
-        with patch.dict(os.environ, {'ARGUS_FACEBOOK_X': '1', 'ARGUS_REMAINING_COLLECTION': '0'}), \
+        with patch.dict(os.environ, {'ARGUS_FACEBOOK_X': '1', 'ARGUS_REVIEWED_FACEBOOK_CLI':'1', 'ARGUS_REMAINING_COLLECTION': '0'}), \
                 patch('facebook_feed.collect', new_callable=AsyncMock, return_value=([], 'http_429', attempts)), \
                 patch('facebook_x.read', new_callable=AsyncMock) as extra:
             _, status, _ = asyncio.run(collect_source(object(), self.fb, 5))
             self.assertEqual(status, 'http_429')
             extra.assert_not_awaited()
+
+    def test_reviewed_reader_supplements_short_page_without_duplicate(self):
+        rows = facebook_rows(self.fb, [
+            {'tier': 0, 'id': key, 'url': self.fb['url']+'/posts/'+key,
+             'message': {'text': 'Post '+key}} for key in ('12345','12346')], 3)
+        with patch.dict(os.environ, {'ARGUS_REVIEWED_FACEBOOK_CLI':'1', 'ARGUS_REMAINING_COLLECTION':'0'}), \
+                patch('facebook_feed.collect', new_callable=AsyncMock, return_value=(
+                    rows[:1], 'ok', [{'tool':'facebook_public_feed','status':'ok','posts':1}])), \
+                patch('facebook_x.read', new_callable=AsyncMock, return_value=(
+                    rows, {'tool':'facebook-cli','status':'ok','posts':2})):
+            items,status,attempts=asyncio.run(collect_source(object(), self.fb, 3))
+        self.assertEqual([r['canonical_key'] for r in items], ['facebook:12345','facebook:12346'])
+        self.assertEqual(status,'ok')
+        self.assertEqual([a['posts'] for a in attempts],[1,2])
 
     def test_enrichment_preserves_existing_post_on_failure_and_other_feed_items(self):
         item = {'post_url': self.twitter['url'], 'canonical_key': 'x:123', 'text': 'Preview',

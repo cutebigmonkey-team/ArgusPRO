@@ -94,8 +94,13 @@ jobs:
         uses: ./.github/actions/source-adapters
         with:
           media: 'false'
+      - id: facebook
+        if: inputs.reviewed_social && contains(fromJSON('["all","meta","facebook"]'), inputs.reviewed_platform)
+        continue-on-error: true
+        uses: ./.github/actions/facebook-x
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+          ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
         run: |
           if [ "$REVIEWED_SOCIAL" = "true" ]; then
             python -m pip install requests==2.34.2

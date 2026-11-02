@@ -286,12 +286,20 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from facebook_feed import collect as collect_feed, BLOCKS
         from remaining_social import adapter
         readers = (['fbgql'] if remaining_enabled else []) + (['facebook_public_feed'] if browser else [])
+        if os.getenv('ARGUS_REVIEWED_FACEBOOK_CLI') == '1':
+            from facebook_x import read, supports
+            if supports(source):
+                readers.append('facebook-cli')
         verified = {}
         for tool in preferred(readers):
             started = time.monotonic()
             try:
                 if tool == 'fbgql':
                     rows, attempt = await adapter(source, min(limit,100), tool)
+                    status = attempt['status']
+                    extra = [attempt]
+                elif tool == 'facebook-cli':
+                    rows, attempt = await read(source, min(limit,100))
                     status = attempt['status']
                     extra = [attempt]
                 else:

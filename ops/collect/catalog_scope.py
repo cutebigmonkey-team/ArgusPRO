@@ -68,7 +68,7 @@ if __name__=='__main__':
     group.add_argument('--facebook-only',action='store_true')
     group.add_argument('--incremental',action='store_true')
     group.add_argument('--reviewed-social',action='store_true')
-    p.add_argument('--platform',choices=('all','facebook','instagram','x','youtube','threads','tiktok'),default='all')
+    p.add_argument('--platform',choices=('all','meta','facebook','instagram','x','youtube','threads','tiktok'),default='all')
     a=p.parse_args()
     catalog=select(json.loads(Path('ops/collect/sources.json').read_text(encoding='utf-8')),a.requested_only,a.facebook_only)
     root=Path('registry');root.mkdir(exist_ok=True)
@@ -76,8 +76,9 @@ if __name__=='__main__':
         from import_sheet import is_verified_profile
         state=json.loads((root/'cursors.json').read_bytes())
         cooling=cooling_hosts(catalog,state,datetime.now(timezone.utc))
+        platforms={'facebook','instagram'} if a.platform=='meta' else {a.platform}
         profiles=[s for s in catalog['sources'] if is_verified_profile(s) and s.get('enabled',True)
-                  and a.platform in ('all',s['platform'])]
+                  and ('all' in platforms or s['platform'] in platforms)]
         catalog={**catalog,'sources':profiles,'collection_scope':'verified general social profiles',
                  'platform_scope':sorted({s['platform'] for s in profiles}),
                  'cooling_platforms':sorted(cooling & {s['platform'] for s in profiles})}
