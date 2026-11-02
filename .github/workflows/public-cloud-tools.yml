@@ -1,0 +1,21 @@
+name: ARGUS public cloud tools
+on:
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: Public collector
+        type: choice
+        options: [all, instareelrag, parth-dl, granary, grab-site, bluesky]
+        default: all
+      target:
+        description: 'Single tool only. IG username, IG permalink, catalog profile/page URL, or Bluesky keywords/@handle'
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  collect:
+    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/additional-cloud-tools.yml@backend_argusPRO
+    with:
+      tool: ${{ inputs.tool }}
+      target: ${{ inputs.target }}
