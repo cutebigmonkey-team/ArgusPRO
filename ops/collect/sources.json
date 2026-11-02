@@ -3171,7 +3171,7 @@
     {
       "id": "sheet-beb94bcb3eb05dbd497d46c3",
       "name": "ННІ ОРС",
-      "url": "https://www.facebook.com/share/14hhkcllh6b",
+      "url": "https://www.facebook.com/share/14hHKcLLh6b",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3185,7 +3185,7 @@
     {
       "id": "sheet-7ae3df6b3677dd7a96ee0446",
       "name": "Надвірнянське РУ ЦЗ та ПД",
-      "url": "https://www.facebook.com/share/17sedlv6zg",
+      "url": "https://www.facebook.com/share/17SedLv6zg",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3199,7 +3199,7 @@
     {
       "id": "sheet-db26be0897972c986fa66864",
       "name": "Мобільний рятувальний центр швидкого реагування \"Суми\" ДСНС України",
-      "url": "https://www.facebook.com/share/1zsipaamqi",
+      "url": "https://www.facebook.com/share/1ZSipAAmQi",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3213,7 +3213,7 @@
     {
       "id": "sheet-2a385ea79b193fb122d62f48",
       "name": "Навчально-науковий інститут цивільного захисту ЛДУБЖД",
-      "url": "https://www.facebook.com/share/g/18olmcsfsz",
+      "url": "https://www.facebook.com/share/g/18oLmCsFSZ",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3227,7 +3227,7 @@
     {
       "id": "sheet-adf9ac57334fc1124b301700",
       "name": "Білоцерківське РУ ",
-      "url": "https://www.facebook.com/share/g/1bhref8sx7",
+      "url": "https://www.facebook.com/share/g/1BhREF8Sx7",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3241,7 +3241,7 @@
     {
       "id": "sheet-1feff6790d1c3ee17a2dd313",
       "name": "Факультет психології та соціального захисту ЛДУБЖД",
-      "url": "https://www.facebook.com/share/g/1cbjcttnhu",
+      "url": "https://www.facebook.com/share/g/1CbjCttnHu",
       "platform": "facebook",
       "origin": "dsns",
       "enabled": true,
@@ -3541,20 +3541,6 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C192"
-        }
-      ]
-    },
-    {
-      "id": "sheet-43e3af688a4c96fec02bfbd8",
-      "name": "accounts/login",
-      "url": "https://www.instagram.com/accounts/login",
-      "platform": "instagram",
-      "origin": "dsns",
-      "enabled": true,
-      "references": [
-        {
-          "sheet": "Instagram ДСНС",
-          "cell": "A6"
         }
       ]
     },
@@ -3959,6 +3945,10 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C199"
+        },
+        {
+          "sheet": "Instagram ДСНС",
+          "cell": "A6"
         }
       ]
     },

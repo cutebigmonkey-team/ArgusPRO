@@ -9,6 +9,14 @@ from merge import merge
 from storage import pack
 
 class SheetTests(unittest.TestCase):
+    def test_case_sensitive_public_links_and_scoped_login_target(self):
+        for url in ('https://www.facebook.com/share/14hHKcLLh6b','https://www.instagram.com/p/AbCd',
+                    'https://www.threads.com/@user/post/AbCd'):
+            self.assertEqual(normalize(url)[1],url)
+        self.assertEqual(normalize('https://www.instagram.com/accounts/login/?next=%2Fdsns_vinnytsia'),
+                         ('instagram','https://www.instagram.com/dsns_vinnytsia'))
+        with self.assertRaises(ValueError):
+            normalize('https://www.instagram.com/accounts/login/?next=https%3A%2F%2Fforeign.example')
     def test_tracking_dedup_retains_profile_id_and_channel_case(self):
         self.assertEqual(normalize('https://www.facebook.com/profile.php?id=123&locale=uk_UA'),('facebook','https://www.facebook.com/profile.php?id=123'))
         self.assertEqual(normalize('https://t.me/s/DSNS?before=123'),('telegram','https://t.me/dsns'))

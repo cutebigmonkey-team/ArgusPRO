@@ -16,6 +16,15 @@ from zipfile import ZipFile
 SHEET_URL='https://docs.google.com/spreadsheets/d/1oxaa1kr6bH1wuCkQBjImvXozboVpXT8danhQOAZQ9GA/edit'
 NS={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 REL='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
+# These six previously published source IDs predate preservation of opaque link case.
+LEGACY_SHARE_IDS={
+    '/share/14hHKcLLh6b':'sheet-beb94bcb3eb05dbd497d46c3',
+    '/share/17SedLv6zg':'sheet-7ae3df6b3677dd7a96ee0446',
+    '/share/1ZSipAAmQi':'sheet-db26be0897972c986fa66864',
+    '/share/g/18oLmCsFSZ':'sheet-2a385ea79b193fb122d62f48',
+    '/share/g/1BhREF8Sx7':'sheet-adf9ac57334fc1124b301700',
+    '/share/g/1CbjCttnHu':'sheet-1feff6790d1c3ee17a2dd313',
+}
 
 def rows(path):
     with ZipFile(path) as z:
@@ -53,13 +62,20 @@ def normalize(url):
         if path.startswith(('/+','/joinchat/')):raise ValueError('private_invite')
         platform='telegram'
     elif host in ('facebook.com','m.facebook.com','mbasic.facebook.com'):
-        platform='facebook';host='www.facebook.com';path=path.lower()
+        platform='facebook';host='www.facebook.com'
+        if not re.search(r'/(?:share|posts|permalink|reels?|videos)/',path,re.I):path=path.lower()
         m=re.fullmatch(r'/p/.*-(\d+)',path)
         if m:path='/profile.php';q=[('id',m[1])]
     elif host in ('youtube.com','m.youtube.com','youtu.be'):platform='youtube';host='www.youtube.com' if host!='youtu.be' else host
     elif host in ('vt.tiktok.com','vm.tiktok.com'):platform='tiktok'
     elif host in ('instagram.com','x.com','tiktok.com','threads.com','vk.com','vk.ru','ok.ru','max.ru','web.max.ru','reddit.com'):
-        platform={'vk.ru':'vk','vk.com':'vk','web.max.ru':'max','max.ru':'max','ok.ru':'ok','reddit.com':'reddit'}.get(host,host.split('.')[0]);path=path.lower()
+        platform={'vk.ru':'vk','vk.com':'vk','web.max.ru':'max','max.ru':'max','ok.ru':'ok','reddit.com':'reddit'}.get(host,host.split('.')[0])
+        if platform=='instagram' and path.lower()=='/accounts/login':
+            targets=[v for k,v in q if k=='next']
+            if len(targets)!=1 or not re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',targets[0]):
+                raise ValueError('instagram_public_profile_required')
+            path=targets[0].rstrip('/')
+        if not re.search(r'/(?:p|reel|post|c)/',path,re.I):path=path.lower()
         if platform in ('instagram','tiktok','threads'):host='www.'+host
     elif host=='rutube.ru':platform='rutube'
     elif host=='mail.ru' or host.endswith('.mail.ru'):platform='mailru'
@@ -96,7 +112,13 @@ def extract(path):
                 normalized.add(identity);occurrences+=1
                 origin='dsns' if 'ДСНС' in row['sheet'] else 'general'
                 if identity not in sources:
-                    sources[identity]={'id':'sheet-'+hashlib.sha256((platform+'|'+canonical).encode()).hexdigest()[:24],
+                    source_id='sheet-'+hashlib.sha256((platform+'|'+canonical).encode()).hexdigest()[:24]
+                    if platform=='facebook':
+                        share_path=U.urlsplit(canonical).path
+                        if share_path in LEGACY_SHARE_IDS:source_id=LEGACY_SHARE_IDS[share_path]
+                        elif source_id in LEGACY_SHARE_IDS.values():
+                            source_id='sheet-'+hashlib.sha256(('case-sensitive|'+canonical).encode()).hexdigest()[:24]
+                    sources[identity]={'id':source_id,
                         'name':row['owner'] or U.unquote(U.urlsplit(canonical).path.strip('/')) or U.urlsplit(canonical).hostname,
                         'url':canonical,'platform':platform,'origin':origin,'enabled':True,'references':[]}
                 elif row['owner']:sources[identity]['name']=row['owner']
