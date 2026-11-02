@@ -1,4 +1,6 @@
 """Create short QA excerpts from verified public DSNS clips on the hosted runner."""
+import sys, json
+from vosk import Model, KaldiRecognizer
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +12,7 @@ clips = [("dsns.kharkiv","7702050405622058261"),("dsns.kharkiv","770176018895249
          ("dsns.kharkiv","7701995473007152405"),("dsns_odesa","7627411078300880148")]
 out = Path("audio-qa")
 out.mkdir()
+model=Model(sys.argv[1])
 for owner, identity in clips:
     with tempfile.TemporaryDirectory() as tmp:
         work=Path(tmp)
@@ -18,7 +21,12 @@ for owner, identity in clips:
         print("audio-info",identity,data.get("clip_status"), flush=True)
         if data.get("clip_status") != "ok":
             continue
-        subprocess.run(["ffmpeg","-loglevel","error","-ss","1","-i",str(work/"video.mp4"),"-t","12","-vn",
-                        "-ac","1","-ar","22050","-b:a","48k",str(out/(identity+".mp3"))], check=True)
-        subprocess.run(["ffmpeg","-loglevel","error","-ss","6","-i",str(work/"video.mp4"),"-frames:v","1",
-                        "-vf","scale=-2:500",str(out/(identity+".jpg"))], check=True)
+        pcm = subprocess.check_output(["ffmpeg","-loglevel","error","-i",str(work/"video.mp4"),"-vn","-ar","16000","-ac","1","-f","s16le","-"])
+        rec=KaldiRecognizer(model,16000)
+        lines=[]
+        for i in range(0,len(pcm),8000):
+            if rec.AcceptWaveform(pcm[i:i+8000]):
+                lines.append(json.loads(rec.Result())["text"])
+        lines.append(json.loads(rec.FinalResult())["text"])
+        print("caption-check",identity," ".join(lines), flush=True)
+        subprocess.run(["ffmpeg","-loglevel","error","-i",str(work/"video.mp4"),"-vf","fps=1/5,select=eq(n\\,1),scale=-2:600","-frames:v","1",str(out/(identity+".jpg"))],check=True)
