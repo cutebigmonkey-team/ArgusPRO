@@ -1,0 +1,23 @@
+name: ARGUS social parser adapters
+on:
+  workflow_dispatch:
+    inputs:
+      tool:
+        type: choice
+        description: 'Public reader (SocialCrawl uses credits only when explicitly selected)'
+        options: [all, sipher, facebook-page-info, ckelepel, threads-actor, vdite, marketpulse, superbrain, socialcrawl]
+        default: all
+      target:
+        type: string
+        description: 'Optional public URL for a single reader'
+        default: ''
+permissions:
+  contents: read
+jobs:
+  collect:
+    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/social-adapters.yml@backend_argusPRO
+    with:
+      tool: ${{ inputs.tool }}
+      target: ${{ inputs.target }}
+    secrets:
+      SOCIALCRAWL_API_KEY: ${{ secrets.SOCIALCRAWL_API_KEY }}
