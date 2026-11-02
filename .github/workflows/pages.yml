@@ -2,7 +2,7 @@ name: Build Argus frontend and publish workspace
 
 on:
   push:
-    branches: [frontend_argusPRO]
+    branches: [frontend_argusPRO, codex/typesafe-frontend, codex/analytics-accuracy]
     paths:
       - 'CNAME'
       - 'frontend/**'
@@ -46,6 +46,7 @@ jobs:
           node --test frontend/cloud/catalog.test.mjs
           node --check frontend/cloud/workspace.mjs
           node --test frontend/cloud/workspace-data.test.mjs
+          node --test frontend/cloud/analysis.test.mjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |

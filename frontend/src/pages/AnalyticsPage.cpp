@@ -80,9 +80,13 @@ struct AnalyticsSummary
 {
     long totalPosts = 0, uniqueSources = 0, totalViews = 0, totalInteractions = 0, totalComments = 0;
     long positive = 0, neutral = 0, negative = 0;
+    long undatedPosts = 0;
     std::vector<DayBucket> postsByDay;
     std::vector<PlatformCount> platformBreakdown;
     std::vector<RegionCount> regionBreakdown;
+    nlohmann::json ai = nlohmann::json::object();
+    nlohmann::json topics = nlohmann::json::array();
+    nlohmann::json topicSentiment = nlohmann::json::array();
 };
 
 AnalyticsSummary g_allSummary;   // /api/analytics/summary (every origin)
@@ -129,21 +133,18 @@ std::string urlEncode(const std::string &s)
 // "from"/"to" as ISO-8601 timestamps for /api/analytics/summary's SQL range
 // filter — a custom date range is inclusive of both whole days; a preset
 // range (1h/24h/week/...) is an open-ended "since now() - N hours" with no
-// upper bound. "Весь час" ("all") is bounded to the last 12 months rather
-// than truly unbounded: some platforms surface archival content dated
-// years before this collector existed (e.g. VK wall posts from 2010),
-// which would otherwise flatten the dynamics chart into a few pixels at
-// the end of a 16-year axis. Full history is still reachable via an
-// explicit custom date range.
+// upper bound. "Весь час" includes the complete archive. Cloud custom dates
+// are calendar days in Europe/Kyiv, interpreted by the snapshot adapter.
 std::string summaryFromParam(const std::string &dateFrom, const std::string &rangeKey)
 {
-    if (!dateFrom.empty()) return dateFrom + "T00:00:00.000Z";
+    if (!dateFrom.empty()) return deployment::cloud ? dateFrom : dateFrom + "T00:00:00.000Z";
     const TimeRange &r = rangeByKey(rangeKey);
-    const double hours = r.isAll ? 24.0 * 365.0 : static_cast<double>(r.hours);
+    if (r.isAll) return "";
+    const double hours = static_cast<double>(r.hours);
     const double ms = val::global("Date").new_().call<double>("getTime") - hours * 3600000.0;
     return val::global("Date").new_(ms).call<std::string>("toISOString");
 }
-std::string summaryToParam(const std::string &dateTo) { return dateTo.empty() ? "" : dateTo + "T23:59:59.999Z"; }
+std::string summaryToParam(const std::string &dateTo) { return dateTo.empty() ? "" : deployment::cloud ? dateTo : dateTo + "T23:59:59.999Z"; }
 
 std::string summaryUrl(const std::string &origin, const std::string &region, const std::string &from, const std::string &to)
 {
@@ -157,11 +158,19 @@ std::string summaryUrl(const std::string &origin, const std::string &region, con
 AnalyticsSummary parseSummary(const nlohmann::json &body)
 {
     AnalyticsSummary s;
+    if (body.contains("ai")) s.ai = body["ai"];
+    if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
+    if (body.contains("topicSentiment") && body["topicSentiment"].is_array()) s.topicSentiment = body["topicSentiment"];
+    else s.topicSentiment = s.topics;
     s.totalPosts = models::jsonLong(body, "totalPosts");
+    s.undatedPosts = models::jsonLong(body, "undatedPosts");
     s.uniqueSources = models::jsonLong(body, "uniqueSources");
     s.totalViews = models::jsonLong(body, "totalViews");
     s.totalInteractions = models::jsonLong(body, "totalInteractions");
     s.totalComments = models::jsonLong(body, "totalComments");
+    if (body.contains("totalViews") && body["totalViews"].is_null()) s.totalViews = -1;
+    if (body.contains("totalInteractions") && body["totalInteractions"].is_null()) s.totalInteractions = -1;
+    if (body.contains("totalComments") && body["totalComments"].is_null()) s.totalComments = -1;
     if (body.contains("sentiment"))
     {
         const auto &sent = body["sentiment"];
@@ -240,6 +249,7 @@ long lround0(double v) { return static_cast<long>(std::lround(v)); }
 
 std::string fmtInt(long v)
 {
+    if (v < 0) return "—";
     std::string s = std::to_string(v);
     std::string out;
     int cnt = 0;
@@ -391,6 +401,7 @@ void renderAllPostsTab(val container)
 
     val chartsRow = dom::createEl("div", "analytics-grid analytics-grid--main-2");
     val dynCard = cardBegin("Динаміка постів");
+    dom::setAttr(dynCard, "title", "За датою публікації, час Києва. Без дати публікації: " + std::to_string(g_allSummary.undatedPosts));
     dom::appendChild(dynCard, legendDotsRow({{"#3B82F6", "Кількість постів"}}));
     if (g_allSummary.postsByDay.empty())
     {
@@ -409,12 +420,12 @@ void renderAllPostsTab(val container)
     }
     dom::appendChild(chartsRow, dynCard);
 
-    val platCard = cardBegin("Розподіл постів за джерелами");
+    val platCard = cardBegin("Розподіл постів за платформами");
     std::vector<components::ChartSlice> platSlices;
     long platTotal = 0;
     for (const auto &p : g_allSummary.platformBreakdown)
     {
-        platSlices.push_back({platformLabel(p.platform), static_cast<double>(p.count), platformColor(p.platform)});
+        platSlices.push_back({p.platform == "rss" ? "Сайти / RSS" : platformLabel(p.platform), static_cast<double>(p.count), platformColor(p.platform)});
         platTotal += p.count;
     }
     if (platTotal <= 0)
@@ -431,7 +442,7 @@ void renderAllPostsTab(val container)
     val sentRow = dom::createEl("div", "analytics-grid analytics-grid--main-2");
     val sentDynCard = cardBegin("Тональність постів у динаміці");
     dom::appendChild(sentDynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-    if (g_allSummary.postsByDay.empty())
+    if (g_allSummary.postsByDay.empty() || g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative == 0)
     {
         dom::appendChild(sentDynCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
     }
@@ -447,10 +458,10 @@ void renderAllPostsTab(val container)
             neg.push_back(static_cast<double>(d.negative));
         }
         dom::appendChild(sentDynCard, components::areaChart(labels,
-                                                              {{"Позитивні", "#22C55E", pos, true},
-                                                               {"Нейтральні", "#CBD5E1", neu, true},
-                                                               {"Негативні", "#EF4444", neg, true}},
-                                                              true, 260));
+                                                              {{"Позитивні", "#22C55E", pos, false},
+                                                               {"Нейтральні", "#94A3B8", neu, false},
+                                                               {"Негативні", "#EF4444", neg, false}},
+                                                              false, 260));
     }
     dom::appendChild(sentRow, sentDynCard);
 
@@ -472,15 +483,26 @@ void renderAllPostsTab(val container)
 
     val topicsRow = dom::createEl("div", "analytics-grid analytics-grid--3");
     val topicsCard = cardBegin("Топ тем");
-    // No backend concept of "topics" exists yet (see /api/keywords for the
-    // closest thing — manually curated keywords, not auto-detected themes) —
-    // an honest empty state beats inventing numbers.
-    dom::appendChild(topicsCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+    std::vector<components::ChartSlice> topicSlices;
+    for (const auto &t : g_allSummary.topics)
+        topicSlices.push_back({models::jsonStr(t, "label"), static_cast<double>(models::jsonLong(t, "count")), "#3B82F6"});
+    if (topicSlices.empty())
+        dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", "TypeSafe ще не оцінив дозволені матеріали або потрібна перевірка"));
+    else dom::appendChild(topicsCard, components::barList(topicSlices));
     dom::appendChild(topicsRow, topicsCard);
 
     val topicSentCard = cardBegin("Тональність за темами");
     dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-    dom::appendChild(topicSentCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+    if (g_allSummary.topicSentiment.empty())
+        dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", "Неоцінені матеріали не зараховуються до нейтральних"));
+    for (const auto &t : g_allSummary.topicSentiment)
+    {
+        val row = dom::createEl("div", "analytics-legend");
+        dom::setText(row, models::jsonStr(t, "label") + ": + " + std::to_string(models::jsonLong(t, "positive")) +
+            " / нейтральні " + std::to_string(models::jsonLong(t, "neutral")) + " / − " + std::to_string(models::jsonLong(t, "negative")) +
+            (models::jsonLong(t,"unknown") > 0 ? " / без оцінки " + std::to_string(models::jsonLong(t,"unknown")) : ""));
+        dom::appendChild(topicSentCard, row);
+    }
     dom::appendChild(topicsRow, topicSentCard);
 
     val geoCard = cardBegin("Географія постів (топ)");
@@ -734,7 +756,7 @@ void renderDsnsTab(val container)
         val row = dom::createEl("div", "analytics-grid analytics-grid--main-2");
         val dynCard = cardBegin("Тональність постів у динаміці");
         dom::appendChild(dynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-        if (g_dsnsSummary.postsByDay.empty())
+        if (g_dsnsSummary.postsByDay.empty() || g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative == 0)
         {
             dom::appendChild(dynCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
         }
@@ -750,10 +772,10 @@ void renderDsnsTab(val container)
                 neg.push_back(static_cast<double>(d.negative));
             }
             dom::appendChild(dynCard, components::areaChart(labels,
-                                                              {{"Позитивні", "#22C55E", pos, true},
-                                                               {"Нейтральні", "#CBD5E1", neu, true},
-                                                               {"Негативні", "#EF4444", neg, true}},
-                                                              true, 260));
+                                                              {{"Позитивні", "#22C55E", pos, false},
+                                                               {"Нейтральні", "#94A3B8", neu, false},
+                                                               {"Негативні", "#EF4444", neg, false}},
+                                                              false, 260));
         }
         dom::appendChild(row, dynCard);
 
@@ -777,14 +799,24 @@ void renderDsnsTab(val container)
     {
         val row = dom::createEl("div", "analytics-grid analytics-grid--2");
         val topicsCard = cardBegin("Топ тем");
-        // No backend concept of "topics" exists yet — an honest empty state
-        // beats inventing numbers (same reasoning as "Всі пости"'s "Топ тем").
-        dom::appendChild(topicsCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+        std::vector<components::ChartSlice> slices;
+        for (const auto &t : g_dsnsSummary.topics)
+            slices.push_back({models::jsonStr(t,"label"),static_cast<double>(models::jsonLong(t,"count")),"#3B82F6"});
+        if (slices.empty()) dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", "За обраний період"));
+        else dom::appendChild(topicsCard, components::barList(slices));
         dom::appendChild(row, topicsCard);
 
         val topicSentCard = cardBegin("Тональність за темами");
         dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-        dom::appendChild(topicSentCard, components::emptyState("Даних поки немає", "Тематичний аналіз ще не реалізований"));
+        if (g_dsnsSummary.topicSentiment.empty()) dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", "За обраний період"));
+        for (const auto &t : g_dsnsSummary.topicSentiment)
+        {
+            val entry = dom::createEl("div", "analytics-legend");
+            dom::setText(entry, models::jsonStr(t,"label") + ": + " + std::to_string(models::jsonLong(t,"positive")) +
+                " / нейтральні " + std::to_string(models::jsonLong(t,"neutral")) + " / − " + std::to_string(models::jsonLong(t,"negative")) +
+                (models::jsonLong(t,"unknown") > 0 ? " / без оцінки " + std::to_string(models::jsonLong(t,"unknown")) : ""));
+            dom::appendChild(topicSentCard,entry);
+        }
         dom::appendChild(row, topicSentCard);
         dom::appendChild(container, row);
     }

@@ -1,4 +1,5 @@
-import {fileId,validateCatalog,validateSnapshot} from './catalog.mjs';
+import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
+import {validateAnalysis} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const api='https://www.googleapis.com/drive/v3/';
@@ -84,16 +85,19 @@ async function checkFolder() {
   if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
 }
 export async function readArchive() {
+  const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
   if(!catalogFile) return {items:[],packages:[],updated_at:null};
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
-  if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalog.snapshot_id) return cached.value;
-  const data=await fetchBytes('files/'+catalog.snapshot_id+'?alt=media',MAX_INDEX);
-  const hash=await checksum(data);
-  if(hash!==catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
-  const value=validateSnapshot(JSON.parse(new TextDecoder().decode(data)));
-  cached={sha:catalog.snapshot_sha256,id:catalog.snapshot_id,value};
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) return cached.value;
+  const value=await readSnapshot(catalog,(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  },checksum);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  cached={sha:catalog.snapshot_sha256,id:catalogFile.id,value};
   return value;
 }
 export async function readMonitor() {
@@ -103,6 +107,20 @@ export async function readMonitor() {
   const report=await json('files/'+file.id+'?alt=media');
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return report;
+}
+export async function readAnalysis() {
+  const pointerFile = await named('typesafe-catalog.json');
+  if (!pointerFile) return null;
+  const pointer = await json('files/'+pointerFile.id+'?alt=media');
+  if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
+    throw new Error('Пошкоджений індекс аналітики.');
+  // Never attach stale assessments to a newly collected/edited publication.
+  if (!cached || pointer.snapshot_sha256 !== cached.sha) return null;
+  const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+  if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
+  const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  if (result.snapshot_sha256 !== cached.sha) return null;
+  return result;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');

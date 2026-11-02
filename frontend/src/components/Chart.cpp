@@ -181,7 +181,12 @@ val areaChart(const std::vector<std::string> &xLabels, const std::vector<AreaSer
         }
         maxVal = std::max(maxVal, sum);
     }
-    maxVal = std::max(maxVal * 1.15, 1.0);
+    // These charts count publications: integer ticks, with readable 1/2/5 steps.
+    const double rawStep = std::max(1.0, maxVal / 4.0);
+    const double magnitude = std::pow(10.0, std::floor(std::log10(rawStep)));
+    const double normalized = rawStep / magnitude;
+    const double tick = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+    maxVal = tick * 4;
     auto yAt = [=](double v) { return plotTop + plotH - (v / maxVal * plotH); };
 
     if (n == 0 || series.empty())
@@ -229,14 +234,16 @@ val areaChart(const std::vector<std::string> &xLabels, const std::vector<AreaSer
     int lastLabeledIndex = -1;
     for (int i = 0; i < n; i += labelStride)
     {
+        if (i > 0 && i != n - 1 && n - 1 - i < labelStride) continue;
         svg += "<text x=\"" + fmtNum(xAt(i)) + "\" y=\"" + fmtNum(H - 6) +
-               "\" text-anchor=\"middle\" font-size=\"10\" fill=\"#94A3B8\">" + xLabels[i] + "</text>";
+               "\" text-anchor=\"" + (i == 0 ? std::string("start") : i == n - 1 ? std::string("end") : std::string("middle")) +
+               "\" font-size=\"10\" fill=\"#94A3B8\">" + xLabels[i] + "</text>";
         lastLabeledIndex = i;
     }
     if (lastLabeledIndex != n - 1)
     {
         svg += "<text x=\"" + fmtNum(xAt(n - 1)) + "\" y=\"" + fmtNum(H - 6) +
-               "\" text-anchor=\"middle\" font-size=\"10\" fill=\"#94A3B8\">" + xLabels[n - 1] + "</text>";
+               "\" text-anchor=\"end\" font-size=\"10\" fill=\"#94A3B8\">" + xLabels[n - 1] + "</text>";
     }
 
     // Series paths — stacked bands accumulate a running baseline; overlaid
@@ -245,6 +252,7 @@ val areaChart(const std::vector<std::string> &xLabels, const std::vector<AreaSer
     for (size_t s = 0; s < series.size(); ++s)
     {
         const AreaSeries &ser = series[s];
+        if (std::none_of(ser.values.begin(), ser.values.end(), [](double v) { return v > 0; })) continue;
         std::string linePath, areaPath;
         for (int i = 0; i < n; ++i)
         {
@@ -274,6 +282,9 @@ val areaChart(const std::vector<std::string> &xLabels, const std::vector<AreaSer
         }
         svg += "<path d=\"" + linePath + "\" fill=\"none\" stroke=\"" + ser.color +
                "\" stroke-width=\"2\" />";
+        if (n == 1 && !ser.values.empty())
+            svg += "<circle cx=\"" + fmtNum(xAt(0)) + "\" cy=\"" + fmtNum(yAt(stacked ? baseline[0] + ser.values[0] : ser.values[0])) +
+                   "\" r=\"3\" fill=\"" + ser.color + "\" />";
         if (stacked)
             for (int i = 0; i < n; ++i) baseline[i] += (i < static_cast<int>(ser.values.size()) ? ser.values[i] : 0);
     }

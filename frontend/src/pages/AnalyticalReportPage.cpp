@@ -660,6 +660,11 @@ void render()
 
 void mount(val main)
 {
+    if (deployment::cloud)
+    {
+        val::global("ArgusCloud").call<void>("mountReports", main);
+        return;
+    }
     g_main = main;
     g_tab = "new";
     g_hasReport = false;

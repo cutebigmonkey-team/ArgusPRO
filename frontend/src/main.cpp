@@ -69,7 +69,6 @@ int main()
         registerPlaceholder(routes::kTv, "Телебачення", unavailable);
         registerPlaceholder(routes::kComments, "Коментарі", unavailable);
         registerPlaceholder(routes::kKeywords, "Ключові слова", unavailable);
-        registerPlaceholder(routes::kReports, "Аналітична довідка", unavailable);
         registerPlaceholder(routes::kArgusAi, "ARGUS_AI", unavailable);
         registerPlaceholder(routes::kSettings, "Налаштування", unavailable);
     }

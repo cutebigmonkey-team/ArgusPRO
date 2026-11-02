@@ -1,30 +1,47 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
+import {assessment,enrichSummary} from './analysis.mjs';
+import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
   catch { return ''; }
 };
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+const known = value => Number.isSafeInteger(value) && value >= 0;
+function sourceIdentity(item,url,sourceUrl,name) {
+  if(item.source_id||sourceUrl||name)return string(item.source_id)||sourceUrl||name;
+  if(!url)return '';
+  const u=new URL(url), parts=u.pathname.split('/').filter(Boolean);
+  if(['t.me','telegram.me'].includes(u.hostname))return parts[0]?u.hostname+'/'+(parts[0]==='s'?parts[1]:parts[0]):'';
+  if(['rss','web','website'].includes(item.platform))return u.hostname;
+  return '';
+}
 export function toPost(item) {
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   const official = /(^|\.)dsns\.gov\.ua$/i.test(sourceUrl ? new URL(sourceUrl).hostname : url ? new URL(url).hostname : '') || /\bДСНС\b/u.test(name) || /(^|\s)ДСНС(\s|$|[.,])/u.test(name);
   let text = string(item.text);
   if (item.capture_mode === 'search_preview') text = 'Лише пошукове прев’ю. Повний текст не отримано.\n\n' + text;
-  else if (item.text_may_be_truncated) text = 'Публічна картка: текст може бути скорочений.\n\n' + text;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   return {
     id: item.id, platform: item.platform, origin: item.origin === 'dsns' || official ? 'dsns' : 'general',
-    sourceId: string(item.source_id) || sourceUrl || name || item.platform,
+    sourceId: sourceIdentity(item,url,sourceUrl,name),
     sourceName: name || item.platform, region: string(item.region),
     publishedAt: string(item.published_at) || string(item.observed_at),
+    publicationAt: string(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
     likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
+    viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
   };
 }
-export function createWorkspaceData(snapshot) {
+export function createWorkspaceData(snapshot, analysis = null) {
   const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
+  for (const p of posts) {
+    if (analysis?.assessments?.[p.id]?.official_source === true) p.origin='dsns';
+    const a = assessment(analysis,p.id);
+    p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
+  }
   const platforms = [...new Set(posts.map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
@@ -36,12 +53,14 @@ export function createWorkspaceData(snapshot) {
   }
   return function response(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    const isAnalytics=u.pathname==='/api/analytics/summary', now=Date.now();
     const match = posts.filter(p =>
       (q.get('origin') !== 'dsns' || p.origin === 'dsns') &&
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
+      (isAnalytics ? withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now) :
       (!q.get('from') || Date.parse(p.publishedAt) >= Date.parse(q.get('from'))) &&
-      (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to'))));
+      (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to')))));
     let body;
     switch (u.pathname) {
       // The main feed is all collected posts, including DSNS; its own tab filters DSNS.
@@ -52,18 +71,21 @@ export function createWorkspaceData(snapshot) {
       case '/api/analytics/summary': {
         const days = new Map(), byPlatform = new Map(), byRegion = new Map();
         for (const p of match) {
-          const date = p.publishedAt.slice(0,10);
+          const date = publicationDay(p.publicationAt);
           if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.set(date, (days.get(date) || 0) + 1);
           byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
           if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
         }
-        body = {totalPosts:match.length, uniqueSources:new Set(match.map(p => p.platform+':'+p.sourceId)).size,
-          totalViews:match.reduce((n,p)=>n+p.views,0), totalComments:match.reduce((n,p)=>n+p.commentsCount,0),
-          totalInteractions:match.reduce((n,p)=>n+p.likes+p.commentsCount,0),
+        body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
+          totalViews:match.every(p=>p.viewsKnown)?match.reduce((n,p)=>n+p.views,0):null,
+          totalComments:match.every(p=>p.commentsKnown)?match.reduce((n,p)=>n+p.commentsCount,0):null,
+          totalInteractions:match.every(p=>p.engagementKnown)?match.reduce((n,p)=>n+p.likes+p.commentsCount,0):null,
           sentiment:{positive:0,neutral:0,negative:0},
-          postsByDay:[...days].sort().map(([date,posts])=>({date,posts})),
-          platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})),
+          undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
+          postsByDay:continuousDays(days,q.get('from'),q.get('to')),
+          platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
           regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
+        enrichSummary(body,match,analysis);
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});

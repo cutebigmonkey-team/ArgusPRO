@@ -2,13 +2,42 @@ export const FORMAT = 'argus-drive-catalog-v1';
 export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(value);
 export function captureLabel(item) {
   if (item.capture_mode === 'search_preview') return 'Лише пошукове прев’ю. Повний текст не отримано.';
-  if (item.text_may_be_truncated) return 'Публічна картка: текст може бути скорочений.';
   return '';
 }
 export function validateCatalog(value) {
-  if (!value || value.format !== FORMAT || !fileId(value.snapshot_id) ||
-      !/^[a-f0-9]{64}$/.test(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');
+  const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+  const legacy = value?.format === FORMAT && fileId(value.snapshot_id);
+  const parts = value?.snapshot_parts;
+  const partitioned = value?.format === 'argus-drive-catalog-v2' && Array.isArray(parts) &&
+    parts.length > 0 && parts.length <= 16 && parts.every(p => p && fileId(p.id) && digest(p.sha256) &&
+      Number.isSafeInteger(p.size) && p.size > 0 && p.size <= 8*1024*1024) &&
+    Number.isSafeInteger(value.posts) && value.posts >= 0 && value.posts <= 50000 &&
+    Number.isSafeInteger(value.packages) && value.packages >= 0;
+  if ((!legacy && !partitioned) || !digest(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');
   return value;
+}
+
+export async function readSnapshot(catalog, read, checksum) {
+  validateCatalog(catalog);
+  let bytes;
+  if (catalog.format === FORMAT) {
+    bytes = await read(catalog.snapshot_id, 20*1024*1024);
+  } else {
+    bytes = new Uint8Array(catalog.snapshot_parts.reduce((sum,p) => sum+p.size, 0));
+    let offset = 0;
+    for (const part of catalog.snapshot_parts) {
+      const chunk = await read(part.id, part.size);
+      if (chunk.byteLength !== part.size || await checksum(chunk) !== part.sha256)
+        throw new Error('Не збігається контрольна сума частини архіву.');
+      bytes.set(chunk, offset);
+      offset += part.size;
+    }
+  }
+  if (await checksum(bytes) !== catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
+  const snapshot = validateSnapshot(JSON.parse(new TextDecoder().decode(bytes)));
+  if (catalog.format !== FORMAT && (catalog.posts !== snapshot.items.length || catalog.packages !== snapshot.packages.length))
+    throw new Error('Неповний індекс архіву.');
+  return snapshot;
 }
 export function validateSnapshot(value) {
   if (!value || !Array.isArray(value.items) || value.items.length > 50000 || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');

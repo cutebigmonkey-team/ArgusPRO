@@ -1,34 +1,45 @@
 import * as drive from './drive.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
+import {createReportsController} from './reports.mjs';
+const reports = createReportsController();
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
 if (location.hash === '#/archive') location.replace('./archive/');
-let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, busy = false;
+let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
 window.ArgusCloud = {
   authenticated:false,
+  mountReports(main) {reports.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
-    generation++; clearInterval(refreshTimer); drive.clearSession(); response = null;
+    generation++; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.authenticated = false;
+    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
     error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
     button.disabled = !drive.secure || !drive.ready;
   },
 };
-function update(snapshot) {
-  response = createWorkspaceData(snapshot); snapshotDate = snapshot.updated_at;
-  status.textContent = 'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній');
+function update(snapshot,analysis,warning='') {
+  response = createWorkspaceData(snapshot,analysis); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
+  reports.update(snapshot,analysis);
+  status.textContent = 'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
+    (warning ? ' · '+warning : analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються');
+}
+async function readData() {
+  const snapshot=await drive.readArchive();
+  try{return {snapshot,analysis:await drive.readAnalysis()};}
+  catch(e){if(e.status===401)throw e;return {snapshot,analysis:null,warning:'Аналітика тимчасово недоступна'};}
 }
 async function refresh() {
   if (busy || !ArgusCloud.authenticated) return;
   busy = true; const current = generation;
   try {
-    const snapshot = await drive.readArchive();
+    const {snapshot,analysis,warning} = await readData();
     if (current !== generation) return;
-    const changed = snapshot.updated_at !== snapshotDate;
-    update(snapshot);
+    const changed = snapshot.updated_at !== snapshotDate || analysis?.updated_at !== analysisDate;
+    update(snapshot,analysis,warning);
     if (changed) window.dispatchEvent(new PopStateEvent('popstate'));
   } catch(e) {
     if (current === generation) {
@@ -41,9 +52,10 @@ button.onclick = async () => {
   button.disabled = true; error.textContent = ''; const current = generation;
   try {
     await drive.signIn();
-    const snapshot = await drive.readArchive();
+    const {snapshot,analysis,warning} = await readData();
     if (current !== generation) return;
-    update(snapshot); ArgusCloud.authenticated = true;
+    update(snapshot,analysis,warning); ArgusCloud.authenticated = true;
+    document.body.classList.add('cloud-authenticated');
     login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
     if (!location.hash || location.hash === '#/login') history.replaceState(null, '', '#/');
     if (!booted) { await window.ArgusModule(); booted = true; }

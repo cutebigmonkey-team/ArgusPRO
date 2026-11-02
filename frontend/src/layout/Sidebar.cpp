@@ -243,6 +243,7 @@ void rebuildContents()
     };
     for (const auto &item : topLevel)
     {
+        if (deployment::cloud && item.path == routes::kArchive) continue;
         dom::appendChild(nav, navRow(item.label, item.path, item.icon, item.useEmblem,
                                       isActive(item.path, g_path), false));
     }
