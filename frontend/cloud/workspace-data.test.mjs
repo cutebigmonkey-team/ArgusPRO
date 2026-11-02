@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
-const item = (id, extra={}) => ({id, platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
+const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
 test('real archive maps to the main feed; samples are excluded; all rows are searchable', () => {
   const response = createWorkspaceData({items:[...Array.from({length:1205}, (_,i)=>item(String(i))),item('sample',{sample:true})]});
@@ -11,7 +11,7 @@ test('real archive maps to the main feed; samples are excluded; all rows are sea
   assert.equal(read(response,'/api/sources').body.sources[0].postCountTotal,1205);
 });
 test('DSNS classification uses source identity, not news text, and filters dates and platforms', () => {
-  const response = createWorkspaceData({items:[item('one',{source_name:'ГУ ДСНС України'}),item('two',{text:'ДСНС врятували людей',platform:'rss'}),item('three',{origin:'dsns',published_at:'2026-10-25T12:00:00Z'})]});
+  const response = createWorkspaceData({items:[item('one',{source_name:'Обласне управління',origin:'dsns'}),item('two',{text:'ДСНС врятували людей',platform:'rss'}),item('three',{origin:'dsns',published_at:'2026-10-25T12:00:00Z'})]});
   assert.deepEqual(read(response,'/api/posts?origin=dsns').body.posts.map(p=>p.id),['one','three']);
   assert.equal(read(response,'/api/analytics/summary?origin=dsns&from=2026-10-29').body.totalPosts,1);
   assert.equal(read(response,'/api/analytics/summary?platform=rss').body.totalPosts,1);
@@ -24,4 +24,21 @@ test('unknown functions fail explicitly and analytics do not invent sentiment', 
   const response = createWorkspaceData({items:[item('x')]});
   assert.equal(read(response,'/fixtures/ai-conversations.json').status,503);
   assert.deepEqual(read(response,'/api/analytics/summary').body.sentiment,{positive:0,neutral:0,negative:0});
+});
+
+test('the two tab requests partition confirmed sources and preserve unknowns in analytics', () => {
+  const items = [
+    item('unit-fb',{platform:'facebook',origin:'dsns',source_name:'Обухівське РУ'}),
+    item('unit-tg',{origin:'dsns'}),
+    item('unit-site',{platform:'rss',origin:'dsns'}),
+    item('news',{platform:'rss',source_name:'Новини ДСНС',text:'ДСНС ліквідувала пожежу'}),
+    item('repost',{text:'Перепублікація з каналу ДСНС'}),
+    item('unverified',{origin:null,source_name:'ДСНС'}),
+  ];
+  const response=createWorkspaceData({items},{assessments:{news:{official_source:true}}});
+  const ids = origin => read(response,'/api/posts?limit=1000&origin='+origin).body.posts.map(p=>p.id);
+  assert.deepEqual(ids('dsns'),['unit-fb','unit-tg','unit-site']);
+  assert.deepEqual(ids('general'),['news','repost']);
+  assert.equal(toPost(items.at(-1)).origin,'unknown');
+  assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
 });

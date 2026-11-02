@@ -20,12 +20,11 @@ function sourceIdentity(item,url,sourceUrl,name) {
 export function toPost(item) {
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
-  const official = /(^|\.)dsns\.gov\.ua$/i.test(sourceUrl ? new URL(sourceUrl).hostname : url ? new URL(url).hostname : '') || /\bДСНС\b/u.test(name) || /(^|\s)ДСНС(\s|$|[.,])/u.test(name);
   let text = string(item.text);
   if (item.capture_mode === 'search_preview') text = 'Лише пошукове прев’ю. Повний текст не отримано.\n\n' + text;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   return {
-    id: item.id, platform: item.platform, origin: item.origin === 'dsns' || official ? 'dsns' : 'general',
+    id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
     sourceName: name || item.platform, region: string(item.region),
     publishedAt: string(item.published_at) || string(item.observed_at),
@@ -38,7 +37,6 @@ export function toPost(item) {
 export function createWorkspaceData(snapshot, analysis = null) {
   const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
   for (const p of posts) {
-    if (analysis?.assessments?.[p.id]?.official_source === true) p.origin='dsns';
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
   }
@@ -55,7 +53,7 @@ export function createWorkspaceData(snapshot, analysis = null) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
     const isAnalytics=u.pathname==='/api/analytics/summary', now=Date.now();
     const match = posts.filter(p =>
-      (q.get('origin') !== 'dsns' || p.origin === 'dsns') &&
+      (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
       (isAnalytics ? withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now) :
@@ -63,7 +61,6 @@ export function createWorkspaceData(snapshot, analysis = null) {
       (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to')))));
     let body;
     switch (u.pathname) {
-      // The main feed is all collected posts, including DSNS; its own tab filters DSNS.
       case '/api/posts': case '/fixtures/posts.json': body = {posts: match}; break;
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;

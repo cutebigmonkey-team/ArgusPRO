@@ -45,11 +45,6 @@ struct PlatformMeta
     const char *color;   // pill/badge accent
 };
 
-// Same 9 "official DSNS resource" platforms the reference's PLATFORMS const
-// lists (all/facebook/instagram/telegram/rss/x/threads/tiktok/youtube) —
-// vk/ok/reddit/max posts tagged origin=="dsns" are OSINT monitoring of
-// non-official accounts (same reasoning AnalyticsPage's ДСНС tab already
-// documents for byPlatformOfficial), not shown here.
 const std::vector<std::pair<std::string, PlatformMeta>> kPlatforms = {
     {"all", {"Усі", "globe", "#475569"}},
     {"facebook", {"Facebook", "at-sign", "#2563EB"}},
@@ -61,13 +56,6 @@ const std::vector<std::pair<std::string, PlatformMeta>> kPlatforms = {
     {"tiktok", {"TikTok", "video", "#0F172A"}},
     {"youtube", {"YouTube", "video", "#DC2626"}},
 };
-
-bool isOfficialPlatform(const std::string &platform)
-{
-    for (const auto &p : kPlatforms)
-        if (p.first != "all" && p.first == platform) return true;
-    return false;
-}
 
 const PlatformMeta &platformMeta(const std::string &platform)
 {
@@ -153,7 +141,7 @@ std::vector<const Post *> filteredPosts()
     const std::string toDate = g_dateTo;
     for (const auto &p : g_posts)
     {
-        if (p.origin != "dsns" || !isOfficialPlatform(p.platform)) continue;
+        if (p.origin != "dsns") continue;
         if (g_platform != "all" && p.platform != g_platform) continue;
         if (g_region != "all" && p.region != g_region) continue;
         if (!fromDate.empty())
