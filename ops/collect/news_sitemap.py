@@ -16,11 +16,23 @@ def declared(crawl):
                  re.search(r'news[^/]*\.xml$',urlsplit(u).path,re.I)),None)
 
 
-def rows(body,crawl):
+def document(body):
     if b'<!DOCTYPE' in body.upper() or b'<!ENTITY' in body.upper():
         raise ValueError('invalid_news_sitemap')
     try:root=ET.fromstring(body)
     except ET.ParseError as exc:raise ValueError('invalid_news_sitemap') from exc
+    return root
+
+
+def children(body,crawl):
+    root=document(body)
+    if root.tag!='{'+NS['sm']+'}sitemapindex':return []
+    entries=[(n.findtext('sm:lastmod','',NS),n.findtext('sm:loc','',NS)) for n in root.findall('sm:sitemap',NS)]
+    return [url for stamp,url in sorted(entries,reverse=True) if crawl.allowed(url)]
+
+
+def rows(body,crawl):
+    root=document(body)
     if root.tag!='{'+NS['sm']+'}urlset':raise ValueError('invalid_news_sitemap')
     items={}; inputs=0
     for item in root.findall('sm:url',NS):

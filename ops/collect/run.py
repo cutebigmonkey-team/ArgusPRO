@@ -659,6 +659,7 @@ async def run(args):
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     if incremental: report['incremental'] = True
+    if catalog.get('permalink_backfill'): report['permalink_backfill'] = True
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')

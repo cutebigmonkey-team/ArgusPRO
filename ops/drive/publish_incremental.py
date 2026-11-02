@@ -18,7 +18,8 @@ def deliver(store, package, report):
     result = publish(store,package,measure=True,changes_only=True)
     snapshot = load_snapshot(store)
     confirm_collection(snapshot,result,report)
-    commit(store,report,snapshot=snapshot)
+    if not report.get('permalink_backfill'):
+        commit(store,report,snapshot=snapshot)
     monitor = store.read_json('monitor.json')
     if monitor:
         monitor['incremental'] = {'run_id':report['run_id'],'checked_at':report['updated_at'],

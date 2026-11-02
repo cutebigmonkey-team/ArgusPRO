@@ -2,6 +2,13 @@ name: Poll due ARGUS sources
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      source_id:
+        type: string
+        default: ''
+      post_url:
+        type: string
+        default: ''
     secrets:
       ARGUS_DRIVE_OAUTH:
         required: true
@@ -38,6 +45,9 @@ jobs:
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/collection_state.py prepare --path registry/cursors.json
       - id: plan
+        env:
+          BACKFILL_SOURCE: ${{ inputs.source_id }}
+          BACKFILL_URL: ${{ inputs.post_url }}
         run: |
           python ops/collect/catalog_scope.py --incremental
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

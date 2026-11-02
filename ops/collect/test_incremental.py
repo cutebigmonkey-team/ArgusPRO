@@ -7,6 +7,17 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_verified_permalink_recovery_preserves_the_source_date(self):
+        url='https://www.kommersant.ru/doc/9078670'
+        source={'url':'https://kommersant.ru/','platform':'rss','backfill_url':url,'id':'publisher'}
+        row={'url':url,'text':'Regression fixture','published_at':'2026-11-02T03:30:37+03:00',
+             'capture_mode':'public_article_excerpt','media':[]}
+        with patch('crawl_common.CrawlState.read',return_value=(b'<html/>',url)),patch('web_pages.article_rows',return_value=[row]):
+            posts,status,_,update=collect(source,{})
+            self.assertEqual((len(posts),status,update),(1,'ok',None))
+            self.assertEqual(posts[0]['published_at'],'2026-11-02T00:30:37+00:00')
+        with patch('crawl_common.CrawlState.read',return_value=(b'',source['url'])):
+            with self.assertRaisesRegex(ValueError,'unexpected_article_redirect'):collect(source,{})
     def test_rotation_and_platform_backoff(self):
         sources = [{'id':str(i),'url':'https://test.example/'+str(i),'platform':'rss' if i<20 else 'facebook'} for i in range(30)]
         state = {'incremental_polling':{},'polling':{}}

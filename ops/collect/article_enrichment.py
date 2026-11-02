@@ -4,8 +4,11 @@ import os
 
 
 def enrich(body,url,rows):
-    from trafilatura import extract
-    from trafilatura.deduplication import LRUCache
+    try:
+        from trafilatura import extract
+        from trafilatura.deduplication import LRUCache
+    except ImportError:
+        return rows
     from browser_public import page_error
     if page_error(url,str(body)[:10000]):return []
     row=dict(rows[0]);row['extraction_tools']=['structured_metadata']

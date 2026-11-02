@@ -2,6 +2,7 @@
 import argparse
 import collections
 import json
+import os
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from pathlib import Path
@@ -67,7 +68,21 @@ if __name__=='__main__':
         from registry import validate
         registry = validate(json.loads((root/'collectors.json').read_bytes()))
         enabled = {r['platform'] for r in registry['collectors'] if r['enabled']}
-        catalog = due_batch(catalog, json.loads((root/'cursors.json').read_bytes()), enabled,
-                            datetime.now(timezone.utc))
+        state=json.loads((root/'cursors.json').read_bytes())
+        clock=datetime.now(timezone.utc)
+        if os.getenv('BACKFILL_SOURCE') or os.getenv('BACKFILL_URL'):
+            from url_identity import same_site
+            from source_health import LIMITED, instant
+            source=next((s for s in catalog['sources'] if s['id']==os.getenv('BACKFILL_SOURCE')),None)
+            target=os.getenv('BACKFILL_URL','')
+            if not source or not source.get('enabled',True) or source['platform'] not in enabled.intersection({'rss','mailru'}) or not same_site(target,source['url']) or urlsplit(target).path in ('','/'):
+                raise ValueError('invalid_catalog_backfill')
+            for section in ('incremental_polling','polling'):
+                for row in state.get(section,{}).values():
+                    if same_site(target,row.get('url','')) and row.get('collector_status') in LIMITED and instant(row['next_check_at'])>clock:
+                        raise ValueError('source_rate_limited')
+            catalog={**catalog,'sources':[{**source,'backfill_url':target}],'permalink_backfill':True}
+        else:
+            catalog = due_batch(catalog,state,enabled,clock)
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     print(json.dumps({'sources':len(catalog['sources']),'platforms':dict(collections.Counter(s['platform'] for s in catalog['sources']))}))

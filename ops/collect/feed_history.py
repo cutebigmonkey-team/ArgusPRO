@@ -9,7 +9,26 @@ from run import error_code, feed_entries, now
 from source_health import instant
 
 
+def backfill_article(source):
+    from article_enrichment import row_post
+    from url_identity import clean_permalink
+    from web_pages import article_rows
+    crawl=CrawlState(source,100,1)
+    target=clean_permalink(source['backfill_url'])
+    if not crawl.allowed(target):raise ValueError('cross_origin_redirect')
+    body,final=crawl.read(target)
+    def resource(url):
+        from urllib.parse import urlsplit
+        u=urlsplit(clean_permalink(url))
+        return (u.hostname.removeprefix('www.'),u.path.rstrip('/'),u.query)
+    if resource(final)!=resource(target):raise ValueError('unexpected_article_redirect')
+    posts=[row_post(source,r) for r in article_rows(body,final) if resource(r['url'])==resource(target)]
+    status='ok' if posts else 'unverified_markup'
+    return posts,status,[{'tool':'public_article_backfill','status':status,'posts':len(posts)}],None
+
+
 def collect(source, previous, *, window_hours=48):
+    if source.get('backfill_url'):return backfill_article(source)
     crawl = CrawlState(source, 100, 3)
     pending = list(previous.get('pending', []))
     visited = set()

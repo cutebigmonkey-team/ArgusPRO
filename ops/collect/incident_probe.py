@@ -31,10 +31,10 @@ def probe(identity):
 if __name__=='__main__':
     rows=[probe(k) for k in INCIDENT]
     from crawl_common import CrawlState
-    from news_sitemap import declared, rows as metadata
+    from news_sitemap import declared, children, document, rows as metadata
     catalog=json.loads(Path(__file__).with_name('sources.json').read_bytes())['sources']
     source=next(s for s in catalog if s['url']=='https://kommersant.ru/')
-    crawl=CrawlState(source,100,3)
+    crawl=CrawlState(source,100,4)
     news={'source_id':source['id'],'target':'https://www.kommersant.ru/doc/9078670'}
     try:
         crawl.robots_allowed(source['url'])
@@ -42,6 +42,10 @@ if __name__=='__main__':
         news['sitemap']=url
         if url:
             body,_=crawl.read(url)
+            news['root_tag']=document(body).tag
+            nested=children(body,crawl)
+            news['children']=nested[:3]
+            if nested:body,_=crawl.read(nested[0])
             stories,total=metadata(body,crawl)
             news.update(raw=total,verified=len(stories),
                         target_matches=[{'url':p['post_url'],'published_at':p['published_at']} for p in stories
