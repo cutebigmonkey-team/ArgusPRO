@@ -1,0 +1,45 @@
+name: Verify Facebook and X main collection
+on:
+  push:
+    branches: [backend_argusPRO, codex/facebook-x-main-collection]
+    paths:
+      - '.github/actions/facebook-x/**'
+      - '.github/workflows/facebook-x.yml'
+      - 'ops/collect/facebook_x.py'
+      - 'ops/collect/x_post_details.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 requests==2.34.2
+      - uses: ./.github/actions/facebook-x
+      - run: python -m unittest discover -s ops/collect -p test_facebook_x.py -v
+      - name: Verify the normal collector entry point without archive access
+        working-directory: ops/collect
+        env:
+          ARGUS_FACEBOOK_X: '1'
+        run: |
+          python - <<'PY'
+          import asyncio, json
+          from run import collect_source
+          async def main():
+              cases = [('facebook-cli', 'facebook', 'https://www.facebook.com/DSNSKyiv'),
+                       ('x2md', 'x', 'https://x.com/yarotheslav/status/2015892349688111187')]
+              for tool, platform, url in cases:
+                  posts, status, attempts = await collect_source(None, {'platform': platform, 'url': url}, 1)
+                  print(json.dumps({'source': url, 'status': status, 'keys': [p['canonical_key'] for p in posts],
+                                    'attempts': attempts}), flush=True)
+                  if not posts or posts[0].get('capture_mode') != tool or len(attempts) != 1:
+                      raise RuntimeError('Could not confirm a public post through ' + tool)
+          asyncio.run(main())
+          PY
