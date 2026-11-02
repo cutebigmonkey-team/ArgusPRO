@@ -475,7 +475,8 @@ async def run(args):
                               'deferred':max(0,len(active)-len(chosen)),'disabled':len(candidates)-len(active)})
         async def collect_x_batch(group):
             from source_adapters import prime_x_sources
-            prepared, throttled = await prime_x_sources(group, args.posts, paced['x'])
+            async with semaphore:
+                prepared, throttled = await prime_x_sources(group, args.posts, paced['x'])
             x_reads.update(prepared)
             if prepared:
                 last_finished['x'] = time.monotonic()
