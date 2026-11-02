@@ -10,7 +10,8 @@ jobs:
     if: github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true'
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
     with:
-      requested_only: true
+      requested_only: false
+      adaptive: ${{ github.event_name == 'schedule' }}
       public_page: true
     secrets:
       TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
