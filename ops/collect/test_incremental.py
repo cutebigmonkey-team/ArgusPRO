@@ -7,6 +7,48 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_sitemap_uses_publisher_date_and_resumes_the_section_rotation(self):
+        from news_sitemap import collect as sitemap
+        from crawl_common import CrawlState
+        from datetime import timedelta
+        base='https://news.example'
+        state=CrawlState({'platform':'rss','id':'feed','url':base+'/'},100,3)
+        stamp=datetime.now(timezone.utc)
+        index='<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(
+            '<sitemap><loc>'+base+'/'+p+'.xml</loc></sitemap>' for p in ('news','a','b'))+'</sitemapindex>'
+        def read(url):
+            if url.endswith('index.xml'):return index.encode(),url
+            xml=('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:n="http://www.google.com/schemas/sitemap-news/0.9">'
+                 '<url><loc>'+url+'/article</loc><lastmod>2000-01-01</lastmod><n:news><n:title>Title</n:title>'
+                 '<n:publication_date>'+stamp.isoformat()+'</n:publication_date></n:news></url></urlset>')
+            return xml.encode(),url
+        with patch.object(state,'read',side_effect=read):
+            rows,_,_,cursor=sitemap(state,base+'/index.xml',{},stamp-timedelta(days=2))
+            more,_,_,_=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
+        self.assertEqual(len({p['canonical_key'] for p in rows+more}),3)
+        self.assertTrue(all(p['published_at']==stamp.isoformat() and p['text_may_be_truncated'] for p in rows+more))
+    def test_youtube_gap_keeps_native_head_and_retries_failed_detail(self):
+        import youtube_history as history
+        from contextlib import ExitStack
+        source={'platform':'youtube','url':'https://www.youtube.com/@tsn','id':'tsn'}
+        head=[{'canonical_key':'youtube:'+f'{i:011d}','published_at':datetime.now(timezone.utc).isoformat()} for i in range(15)]
+        older=[f'{i:011d}' for i in range(15,21)]
+        detail=lambda src,channel,v:{'canonical_key':'youtube:'+v,'published_at':head[0]['published_at']}
+        with ExitStack() as context:
+            for name,value in [('resolve','UC'+'a'*22),('fetch',(b'','')),('parse',head),
+                    ('uploads',[r['canonical_key'][8:] for r in head]+older)]:
+                context.enter_context(patch.object(history,name,return_value=value))
+            context.enter_context(patch('youtube_history.time.sleep'))
+            with patch.object(history,'watch',side_effect=TimeoutError()):
+                rows,status,_,cursor=history.collect(source,{})
+            self.assertEqual((rows,status),(head,'timeout'))
+            self.assertIn(older[0],cursor['pending'])
+            with patch.object(history,'watch',side_effect=detail):
+                rows,status,_,cursor=history.collect(source,cursor)
+                self.assertEqual(len(rows),19)
+                rows,status,_,cursor=history.collect(source,cursor)
+            self.assertEqual(len(rows),17)
+            self.assertFalse(cursor['start'])
     def test_verified_permalink_recovery_preserves_the_source_date(self):
         url='https://www.kommersant.ru/doc/9078670'
         source={'url':'https://kommersant.ru/','platform':'rss','backfill_url':url,'id':'publisher'}
@@ -38,7 +80,7 @@ class IncrementalTests(unittest.TestCase):
             entries = ''.join(f'<entry><title>Entry</title><link href="{base}/post-{page}-{i}"/></entry>' for i in range(110))
             link = f'<link rel="next" href="{base}/{page+1}"/>' if page < 4 else ''
             return f'<feed xmlns="http://www.w3.org/2005/Atom">{link}{entries}</feed>'.encode(),url
-        with patch('crawl_common.CrawlState.read', read):
+        with patch('crawl_common.CrawlState.read', read),patch('crawl_common.CrawlState.robots_allowed'):
             rows,status,_,cursor = collect(source,{})
             self.assertEqual((len(rows),status),(330,'ok'))
             self.assertEqual(cursor['pending'],[base+'/4'])

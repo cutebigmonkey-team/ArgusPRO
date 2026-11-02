@@ -28,7 +28,9 @@ def children(body,crawl):
     root=document(body)
     if root.tag!='{'+NS['sm']+'}sitemapindex':return []
     entries=[(n.findtext('sm:lastmod','',NS),n.findtext('sm:loc','',NS)) for n in root.findall('sm:sitemap',NS)]
-    return [url for stamp,url in sorted(entries,reverse=True) if crawl.allowed(url)]
+    links=[url for stamp,url in sorted(entries,reverse=True) if crawl.allowed(url)]
+    # Prefer the publisher's general news section and rotate through the rest.
+    return sorted(dict.fromkeys(links),key=lambda u:'news' not in urlsplit(u).path.rsplit('/',1)[-1].lower())
 
 
 def rows(body,crawl):
@@ -47,3 +49,32 @@ def rows(body,crawl):
         post['text_may_be_truncated']=True
         items[post['canonical_key']]=post
     return list(items.values()),inputs
+
+
+def collect(crawl, url, previous, cutoff):
+    from run import error_code, now
+    from source_health import instant
+    body,_=crawl.read(url)
+    links=children(body,crawl)
+    targets=links[:1]
+    cursor=previous.get('sitemap_next')
+    if len(links)>1:
+        targets.append(cursor if cursor in links[1:] else links[1])
+    items={};inputs=0;status='ok'
+    for target in targets or [url]:
+        try:
+            data,_=crawl.read(target) if links else (body,url)
+            posts,count=rows(data,crawl)
+            inputs+=count
+            items.update((p['canonical_key'],p) for p in posts
+                         if not p['published_at'] or instant(p['published_at'])>=cutoff)
+            if target in links[1:]:
+                cursor=links[1+(links.index(target) % (len(links)-1))]
+        except Exception as exc:
+            status=error_code(exc)
+            if not items:raise
+            break
+    if status=='ok' and not items:status='no_new_posts' if inputs else 'unverified_markup'
+    update={'url':crawl.source['url'],'sitemap_next':cursor,'updated_at':now()} if inputs else None
+    return list(items.values()),status,[{'tool':'publisher_news_sitemap','posts':len(items),'raw_rows':inputs,
+           'status':status,'index_sections':len(links),'sections_checked':len(targets) if status in ('ok','no_new_posts') else None}],update

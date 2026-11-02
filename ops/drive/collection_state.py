@@ -20,7 +20,7 @@ def commit(store,report,*,snapshot=None):
     incremental = report.get('incremental') is True
     cursors = state.setdefault('incremental_sources', {}) if incremental else state['sources']
     valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
-           (incremental and r['platform'] in ('rss','mailru'))}
+           (incremental and r['platform'] in ('rss','mailru','youtube'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
         before=value.get('before')

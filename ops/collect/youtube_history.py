@@ -1,0 +1,112 @@
+"""Keep the native Atom head and drain verified gaps in a channel's public uploads."""
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs,urlsplit
+
+from run import error_code, fetch, now, post
+from source_health import instant
+from youtube_feed import CHANNEL, parse, resolve
+
+VIDEO = re.compile(r'[A-Za-z0-9_-]{11}\Z')
+PAGE = 60
+
+
+def watch(source, channel, video):
+    if not VIDEO.fullmatch(video):raise ValueError('invalid_video_id')
+    url='https://www.youtube.com/watch?v='+video
+    body,final=fetch(url)
+    if urlsplit(final).hostname not in ('www.youtube.com','youtube.com'):
+        raise ValueError('unexpected_video_redirect')
+    match=re.search(rb'ytInitialPlayerResponse\s*=\s*',body)
+    if not match:raise ValueError('video_metadata_unavailable')
+    player=json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0]
+    details=player.get('videoDetails',{})
+    if player.get('playabilityStatus',{}).get('status')!='OK':raise ValueError('video_unavailable')
+    if details.get('videoId')!=video or details.get('channelId')!=channel:
+        raise ValueError('video_owner_mismatch')
+    meta=player.get('microformat',{}).get('playerMicroformatRenderer',{})
+    if not details.get('title'):raise ValueError('invalid_video_metadata')
+    text='\n\n'.join(filter(None,(details['title'],details.get('shortDescription'))))
+    result=post(source,'youtube:'+video,url,text,meta.get('publishDate'))
+    result.update(capture_mode='youtube_public_watch',text_may_be_truncated=False)
+    return result
+
+
+def uploads(channel, start):
+    if not re.fullmatch(CHANNEL,channel) or type(start) is not int or start<1:raise ValueError('invalid_upload_cursor')
+    playlist='UU'+channel[2:]
+    from cloud_social import worker_env
+    cmd=[sys.executable,'-m','yt_dlp','--ignore-config','--no-plugin-dirs','--no-cache-dir','--skip-download',
+         '--flat-playlist','--dump-single-json','--playlist-start',str(start),'--playlist-end',str(start+PAGE-1),
+         '--socket-timeout','10','--retries','0','--extractor-retries','0','--','https://www.youtube.com/playlist?list='+playlist]
+    result=subprocess.run(cmd,capture_output=True,timeout=35,env=worker_env())
+    if result.returncode:
+        from media_metadata import failure
+        raise ValueError(failure(result.stderr.decode(errors='replace')))
+    listing=json.loads(result.stdout)
+    if listing.get('id')!=playlist or listing.get('channel_id')!=channel:raise ValueError('playlist_owner_mismatch')
+    entries=listing.get('entries',[])
+    if len(entries)>PAGE or any(e.get('channel_id')!=channel or not VIDEO.fullmatch(e.get('id','')) for e in entries):
+        raise ValueError('playlist_entry_owner_mismatch')
+    return [e['id'] for e in entries]
+
+
+def collect(source, previous):
+    channel=resolve(source,fetch)
+    if source.get('backfill_url'):
+        u=urlsplit(source['backfill_url'])
+        ids=parse_qs(u.query).get('v',[])
+        if u.hostname not in ('www.youtube.com','youtube.com') or u.path!='/watch' or len(ids)!=1:raise ValueError('invalid_video_url')
+        item=watch(source,channel,ids[0])
+        return [item],'ok',[{'tool':'youtube_public_watch','status':'ok','posts':1}],None
+    body,_=fetch('https://www.youtube.com/feeds/videos.xml?channel_id='+channel)
+    rows=parse(source,body,channel,100)
+    head=[p['canonical_key'].split(':',1)[1] for p in rows]
+    attempts=[{'tool':'youtube_native_atom','posts':len(rows),'status':'ok' if rows else 'no_public_posts'}]
+    if previous.get('channel')!=channel:previous={}
+    state={**previous,'channel':channel,'url':source['url'],'head':head,'updated_at':now()}
+    cutoff=datetime.now(timezone.utc)-timedelta(hours=48)
+    if head and len(head)>=15 and not set(head).intersection(previous.get('head',[])) and any(
+            not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows):
+        # Overlap on every new head gap, retaining the older boundary until covered.
+        state.update(start=1,pending=[],boundary=previous.get('boundary',previous.get('head',[])),page_recent=False)
+    if not state.get('start'):
+        return rows,attempts[0]['status'],attempts,state
+    found=[]
+    unavailable=0
+    try:
+        if not state.get('pending'):
+            start=state['start']
+            ids=uploads(channel,start)
+            boundary=set(state.get('boundary',[]))
+            end=next((i for i,v in enumerate(ids) if v in boundary),len(ids))
+            state.update(pending=[v for v in ids[:end] if v not in head],page_recent=False,
+                         next_start=start+PAGE-5 if len(ids)==PAGE and end==len(ids) else None)
+            # Native entries also count toward the age of the page.
+            if set(head).intersection(ids[:end]):
+                state['page_recent']=any(not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows)
+        for video in state['pending'][:4]:
+            try:item=watch(source,channel,video)
+            except ValueError as error:
+                if str(error)!='video_unavailable':raise
+                unavailable+=1
+                state['pending']=state['pending'][1:]
+                time.sleep(.5)
+                continue
+            if not item['published_at'] or instant(item['published_at'])>=cutoff:
+                found.append(item);state['page_recent']=True
+            state['pending']=state['pending'][1:]
+            time.sleep(.5)
+        if not state['pending']:
+            state['start']=state.get('next_start') if state['page_recent'] else None
+            if not state['start']:state.pop('boundary',None)
+        status='ok'
+    except Exception as error:
+        status=error_code(error)
+    attempts.append({'tool':'youtube_uploads','status':status,'posts':len(found),
+                     'unavailable_details':unavailable,'remaining_details':len(state.get('pending',[])),'more_history':bool(state.get('start'))})
+    return rows+found,status,attempts,state

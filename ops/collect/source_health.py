@@ -80,6 +80,10 @@ def update(previous, record):
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):
         label = 'Login Required'
+    elif record.get('remaining_ranges') or any(
+            surface.get('stop') in {'time_budget','snapshot_limit','login_prompt','login_required','http_429'}
+            for attempt in record['attempts'] for surface in attempt.get('surfaces',[]) if record.get('posts')):
+        label = 'Partial Results'
     elif success:
         label = 'Healthy' if new else 'No New Posts'
     elif record.get('canonical_keys'):
@@ -103,6 +107,8 @@ def update(previous, record):
                 if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
             'last_post_id':last_id, 'last_post_published_at':latest_date,
+            'remaining_ranges':record.get('remaining_ranges',0),
+            'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
             'collection_latency':record.get('collection_latency'),
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

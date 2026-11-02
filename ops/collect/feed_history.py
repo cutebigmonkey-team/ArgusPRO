@@ -37,6 +37,15 @@ def collect(source, previous, *, window_hours=48):
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
     status = 'ok'
     head = source['url']
+    from news_sitemap import declared,collect as sitemap_posts
+    crawl.robots_allowed(head)
+    sitemap=declared(crawl)
+    if sitemap:
+        try:
+            result=sitemap_posts(crawl,sitemap,previous,cutoff)
+            if result[1]!='unverified_markup':return result
+        except Exception as exc:
+            if crawl.stopped or error_code(exc) in ('http_401','http_403','http_429'):raise
     for index in range(crawl.max_pages):
         if index and not pending:
             break

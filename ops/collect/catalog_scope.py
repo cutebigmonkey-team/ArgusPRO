@@ -81,7 +81,7 @@ if __name__=='__main__':
             from source_health import LIMITED, instant
             source=next((s for s in catalog['sources'] if s['id']==os.getenv('BACKFILL_SOURCE')),None)
             target=os.getenv('BACKFILL_URL','')
-            if not source or not source.get('enabled',True) or source['platform'] not in enabled.intersection({'rss','mailru'}) or not same_site(target,source['url']) or urlsplit(target).path in ('','/'):
+            if not source or not source.get('enabled',True) or source['platform'] not in enabled.intersection({'rss','mailru','youtube'}) or not same_site(target,source['url']) or urlsplit(target).path in ('','/'):
                 raise ValueError('invalid_catalog_backfill')
             for section in ('incremental_polling','polling'):
                 for row in state.get(section,{}).values():

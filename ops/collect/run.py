@@ -478,6 +478,7 @@ async def run(args):
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
+    if incremental:paced['youtube']=1.0
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
     x_reads = {}
     async with async_playwright() as playwright:
@@ -521,6 +522,11 @@ async def run(args):
                 cursor=cursors.get(source['id'],{})
                 items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {})
                 if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
+            elif incremental and source['platform']=='youtube':
+                from youtube_history import collect as collect_youtube
+                cursor=cursors.get(source['id'],{})
+                items,status,attempts,update=await asyncio.to_thread(collect_youtube,source,cursor if cursor.get('url')==source['url'] else {})
+                if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
             if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:
@@ -542,7 +548,7 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
-            if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
+            if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in paced:
                 paused_platforms.add(source['platform'])
             checked_at=now()
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
@@ -577,6 +583,8 @@ async def run(args):
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
+            checkpoint=state_updates.get(source['id'],{})
+            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('start')))
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
