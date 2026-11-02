@@ -5,7 +5,8 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs,urlsplit
+from urllib.parse import parse_qs,urlsplit,urlencode
+from bs4 import BeautifulSoup
 
 from run import error_code, fetch, now, post
 from source_health import instant
@@ -22,10 +23,28 @@ def watch(source, channel, video):
     if urlsplit(final).hostname not in ('www.youtube.com','youtube.com'):
         raise ValueError('unexpected_video_redirect')
     match=re.search(rb'ytInitialPlayerResponse\s*=\s*',body)
-    if not match:raise ValueError('video_metadata_unavailable')
-    player=json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0]
+    player=json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0] if match else {}
     details=player.get('videoDetails',{})
-    if player.get('playabilityStatus',{}).get('status')!='OK':raise ValueError('video_unavailable')
+    if player.get('playabilityStatus',{}).get('status')!='OK':
+        # Playback may be restricted on a runner. Accept only metadata the
+        # official, account-free oEmbed endpoint exposes for this public video.
+        embed,_=fetch('https://www.youtube.com/oembed?'+urlencode({'url':url,'format':'json'}))
+        info=json.loads(embed)
+        frame=BeautifulSoup(info.get('html',''),'html.parser').find('iframe',src=True)
+        frame_url=urlsplit(frame['src']) if frame else None
+        author=urlsplit(info.get('author_url',''))
+        if (not frame_url or frame_url.scheme!='https' or frame_url.hostname!='www.youtube.com' or
+                frame_url.path!='/embed/'+video or info.get('type')!='video' or not info.get('title') or
+                author.scheme!='https' or author.hostname!='www.youtube.com' or
+                resolve({'url':author.geturl()},fetch)!=channel):
+            raise ValueError('video_owner_mismatch')
+        soup=BeautifulSoup(body,'html.parser')
+        canonical=soup.select_one('meta[property="og:url"][content]')
+        stamp=soup.select_one('meta[itemprop="datePublished"][content]')
+        when=stamp['content'] if stamp and canonical and canonical['content']==url else None
+        result=post(source,'youtube:'+video,url,info['title'],when)
+        result.update(capture_mode='youtube_public_oembed',text_may_be_truncated=True)
+        return result
     if details.get('videoId')!=video or details.get('channelId')!=channel:
         raise ValueError('video_owner_mismatch')
     meta=player.get('microformat',{}).get('playerMicroformatRenderer',{})
