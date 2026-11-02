@@ -1105,6 +1105,21 @@
       ]
     },
     {
+      "id": "profile-2b36cea0ace73efa29214922",
+      "name": "Дзеркало тижня",
+      "url": "https://www.facebook.com/dt.ua.official",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://zn.ua/ukr/"
+        }
+      ]
+    },
+    {
       "id": "sheet-dbcfeb5807178ae3e59f3f04",
       "name": "Державний воєнізований гірничорятувальний загін ДСНС України (м.Кривий Ріг)",
       "url": "https://www.facebook.com/dvgrzua",
@@ -1243,6 +1258,21 @@
       ]
     },
     {
+      "id": "profile-1b379af247d51958e4f79fc3",
+      "name": "hromadske",
+      "url": "https://www.facebook.com/hromadskeua",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-1a97c4c5d267d5ec53679cda",
       "name": "Харківське РУ 2 ",
       "url": "https://www.facebook.com/hry2dsns",
@@ -1285,6 +1315,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C317"
+        }
+      ]
+    },
+    {
+      "id": "profile-c016410275445eeb18e2ac7f",
+      "name": "Ігор Клименко",
+      "url": "https://www.facebook.com/iklymenko.fb",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://www.lis.gov.ua/organy-gosudarstvennoj-vlasti/politsiya-informiruet/29966-kiberpolitsiya-nagadue-otrimujte-informatsiyu-z-ofitsijnikh-dzherel.html"
         }
       ]
     },
@@ -1391,6 +1436,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C319"
+        }
+      ]
+    },
+    {
+      "id": "profile-530132dc7ce01f76263aa932",
+      "name": "LIGA.net",
+      "url": "https://www.facebook.com/liga.net",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
         }
       ]
     },
@@ -1721,6 +1781,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C70"
+        }
+      ]
+    },
+    {
+      "id": "profile-bfb3840088eb925fe2f8d810",
+      "name": "24 Канал",
+      "url": "https://www.facebook.com/news24ukraine",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://24tv.ua/"
         }
       ]
     },
@@ -3119,6 +3194,21 @@
       ]
     },
     {
+      "id": "profile-47bdb615fb0c85925f3450aa",
+      "name": "Радіо Свобода",
+      "url": "https://www.facebook.com/radiosvoboda.org",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.radiosvoboda.org/contacts"
+        }
+      ]
+    },
+    {
       "id": "sheet-78bff0ccc37148ab7a71f3c5",
       "name": "Рівненський обласний центр з гідрометеорології",
       "url": "https://www.facebook.com/rivnenskuigidrometcenter",
@@ -3337,6 +3427,21 @@
       ]
     },
     {
+      "id": "profile-8c028f9794fb1a4fd2bcb956",
+      "name": "Суспільне Новини",
+      "url": "https://www.facebook.com/suspilne.news",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
       "id": "sheet-b0203605103cc0cc03b8a414",
       "name": "svatoshunskedsns",
       "url": "https://www.facebook.com/svatoshunskedsns",
@@ -3361,6 +3466,21 @@
         {
           "sheet": "Facebook ДСНС",
           "cell": "A121"
+        }
+      ]
+    },
+    {
+      "id": "profile-e5071fefeff7d846231a90ed",
+      "name": "ТСН",
+      "url": "https://www.facebook.com/tsn.ua",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://tsn.ua/"
         }
       ]
     },
@@ -3393,6 +3513,51 @@
       ]
     },
     {
+      "id": "profile-083b0d7f6807428c0f16b7d5",
+      "name": "Укрінформ",
+      "url": "https://www.facebook.com/ukrinform",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.ukrinform.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-06652dc50071cd629d1e9f15",
+      "name": "Українська правда",
+      "url": "https://www.facebook.com/ukrpravda",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/mediakit/"
+        }
+      ]
+    },
+    {
+      "id": "profile-cb088707683d7ccb5d92b668",
+      "name": "УНІАН",
+      "url": "https://www.facebook.com/unian.ua",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.unian.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-8dead6ca8b46f16b2c505c65",
       "name": "Закарпатський обласний центр з гідрометеорології",
       "url": "https://www.facebook.com/uzhgorodhydromet",
@@ -3421,6 +3586,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C220"
+        }
+      ]
+    },
+    {
+      "id": "profile-d3bbd21dadfb3f60f1916702",
+      "name": "Віталій Кличко",
+      "url": "https://www.facebook.com/vitaliy.klychko",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://kyiv.klichko.org/"
         }
       ]
     },
@@ -3471,6 +3651,36 @@
       ]
     },
     {
+      "id": "profile-57019ec8e2b2cfb5176d8a1c",
+      "name": "РБК-Україна",
+      "url": "https://www.facebook.com/www.rbc.ua",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.rbc.ua/ukr"
+        }
+      ]
+    },
+    {
+      "id": "profile-172df75442225234b46c50e5",
+      "name": "Юлія Тимошенко",
+      "url": "https://www.facebook.com/yuliatymoshenko",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://ba.org.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-491be93003071149b914e95a",
       "name": "Запорізький обласний центр з гідрометеорології",
       "url": "https://www.facebook.com/zapcgm",
@@ -3481,6 +3691,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C283"
+        }
+      ]
+    },
+    {
+      "id": "profile-0ebb05da8af4a9020fcbc2f4",
+      "name": "Володимир Зеленський",
+      "url": "https://www.facebook.com/zelenskyy.official",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://nbuviap.gov.ua/images/e_biblioteka/naukovi_resursi/bizenci%20ta%20vimuseno%20peremiseni%20osobi/2026_Dovidnyk_VPO_2_vydannia.pdf"
         }
       ]
     },
@@ -3541,6 +3766,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C192"
+        }
+      ]
+    },
+    {
+      "id": "profile-ce749e31a34a726be2fad7ef",
+      "name": "24 Канал",
+      "url": "https://www.instagram.com/24tvua",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://24tv.ua/"
         }
       ]
     },
@@ -4055,6 +4295,21 @@
       ]
     },
     {
+      "id": "profile-8765402c3fe0fc1c0c436a79",
+      "name": "hromadske",
+      "url": "https://www.instagram.com/hromadske.ua",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://hromadske.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-6b0b8f8fe28dd5455f712d16",
       "name": "Міжрегіональний центр гуманітарного розмінування та швидкого реагування ДСНС України",
       "url": "https://www.instagram.com/ichdrr_of_sesu",
@@ -4163,6 +4418,21 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C320"
+        }
+      ]
+    },
+    {
+      "id": "profile-49063e221ef9d1166fffba59",
+      "name": "LIGA.net",
+      "url": "https://www.instagram.com/liga_net",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.liga.net/ua"
         }
       ]
     },
@@ -4349,6 +4619,36 @@
       ]
     },
     {
+      "id": "profile-beadbb6a763fba41525fd263",
+      "name": "Радіо Свобода",
+      "url": "https://www.instagram.com/radio.svoboda",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.radiosvoboda.org/contacts"
+        }
+      ]
+    },
+    {
+      "id": "profile-2fac6934fd679e1b178370c4",
+      "name": "РБК-Україна",
+      "url": "https://www.instagram.com/rbc.ua",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.rbc.ua/ukr"
+        }
+      ]
+    },
+    {
       "id": "sheet-aa51235c71cffc02b5c4674e",
       "name": "shevcenk_dsns",
       "url": "https://www.instagram.com/shevcenk_dsns",
@@ -4377,6 +4677,36 @@
       ]
     },
     {
+      "id": "profile-cb7d1396870ffa1d67a16c83",
+      "name": "Суспільне Новини",
+      "url": "https://www.instagram.com/suspilne.news",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://suspilne.media/"
+        }
+      ]
+    },
+    {
+      "id": "profile-164d0e012a36bb69e38ad699",
+      "name": "ТСН",
+      "url": "https://www.instagram.com/tsnua",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://tsn.ua/"
+        }
+      ]
+    },
+    {
       "id": "sheet-aeec38405a7ac986c77bb420",
       "name": "Український гідрометеорологічний центр",
       "url": "https://www.instagram.com/ukr_hmc",
@@ -4387,6 +4717,66 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C264"
+        }
+      ]
+    },
+    {
+      "id": "profile-67041772fa20507da4fda673",
+      "name": "Українська правда",
+      "url": "https://www.instagram.com/ukr_pravda",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.pravda.com.ua/mediakit/"
+        }
+      ]
+    },
+    {
+      "id": "profile-d1e9374905ff8d3a963da7d1",
+      "name": "Укрінформ",
+      "url": "https://www.instagram.com/ukrinform",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://www.ukrinform.ua/"
+        }
+      ]
+    },
+    {
+      "id": "profile-c0a5d4d014797aaab1b55167",
+      "name": "УНІАН",
+      "url": "https://www.instagram.com/unian.agency",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://okno.unian.ua/socials"
+        }
+      ]
+    },
+    {
+      "id": "profile-9b7c796ea6cd2e8f9789adde",
+      "name": "Віталій Кличко",
+      "url": "https://www.instagram.com/vitaliyklitschko",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://kyiv.klichko.org/"
         }
       ]
     },
@@ -4415,6 +4805,36 @@
         {
           "sheet": "Instagram Russia",
           "cell": "A2"
+        }
+      ]
+    },
+    {
+      "id": "profile-e79d4713c1b1731cb0d5211b",
+      "name": "Володимир Зеленський",
+      "url": "https://www.instagram.com/zelenskyy_official",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "politician",
+          "url": "https://nbuviap.gov.ua/images/e_biblioteka/naukovi_resursi/bizenci%20ta%20vimuseno%20peremiseni%20osobi/2026_Dovidnyk_VPO_2_vydannia.pdf"
+        }
+      ]
+    },
+    {
+      "id": "profile-770e625a4f516ed7c51cb541",
+      "name": "Дзеркало тижня",
+      "url": "https://www.instagram.com/zn.ua",
+      "platform": "instagram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "owner_kind": "media",
+          "url": "https://zn.ua/ukr/"
         }
       ]
     },

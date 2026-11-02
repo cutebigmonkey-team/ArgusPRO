@@ -52,6 +52,12 @@ class SourceOrigins:
 
 def catalog_origins(store):
     catalog = store.read_json('sources.json')
+    shipped = json.loads(Path(__file__).with_name('sources.json').read_bytes())
     if catalog is None:
-        catalog = json.loads(Path(__file__).with_name('sources.json').read_bytes())
-    return SourceOrigins(catalog['sources'])
+        return SourceOrigins(shipped['sources'])
+    # The normal writer commits the first package before refreshing sources.json in Drive.
+    # Existing Drive decisions still take precedence for previously registered IDs.
+    registered = {s['id'] for s in catalog['sources']}
+    additions = [s for s in shipped['sources'] if s['id'] not in registered
+                 and any(r.get('kind') == 'verified_public_profile' for r in s.get('references', []))]
+    return SourceOrigins(catalog['sources'] + additions)

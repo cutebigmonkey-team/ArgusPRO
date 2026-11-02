@@ -45,6 +45,23 @@ class CatalogRoutingTests(unittest.TestCase):
                          ['dsns','dsns','dsns','general','general','unknown'])
         self.assertEqual(len(origins),len(self.posts))
 
+    def test_first_package_from_reviewed_social_profiles_before_catalog_refresh(self):
+        from source_origin import catalog_origins
+        from import_sheet import preserve_verified_profiles
+        catalog=json.loads((Path(__file__).resolve().parents[1]/'collect/sources.json').read_bytes())
+        profiles=[s for s in catalog['sources'] if any(r.get('kind')=='verified_public_profile'
+                                                       for r in s.get('references',[]))]
+        old={'sources':[s for s in catalog['sources'] if s not in profiles]}
+        self.store.json('sources.json',old,mutable=True)
+        lookup=catalog_origins(self.store)
+        self.assertEqual({(s['platform'],s['references'][0]['owner_kind']) for s in profiles},
+                         {(p,k) for p in ('facebook','instagram') for k in ('media','politician')})
+        for s in profiles:
+            self.assertEqual(lookup.resolve({'platform':s['platform'],'source_id':s['id'],'source_url':s['url']}),'general')
+        regenerated=preserve_verified_profiles(old,catalog)
+        self.assertEqual(regenerated['sources'],catalog['sources'])
+        self.assertEqual(preserve_verified_profiles(regenerated,catalog),regenerated)
+
     def test_multipart_legacy_reclassification_preserves_every_other_field_and_is_idempotent(self):
         with patch('publish.MAX_JSON', 100), patch('drive_store.PART_BYTES', 512):
             publish(self.store,self.package)

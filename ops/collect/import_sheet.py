@@ -130,9 +130,30 @@ def extract(path):
            'issues':issues}
     return result,audit
 
+def preserve_verified_profiles(catalog, previous):
+    """Keep independently reviewed public profiles when the workbook is reimported."""
+    sources = {(s['platform'], s['url']):s for s in catalog['sources']}
+    for profile in previous.get('sources', []):
+        evidence = [ref for ref in profile.get('references', []) if ref.get('kind') == 'verified_public_profile']
+        if not evidence:
+            continue
+        key = (profile['platform'], profile['url'])
+        if key not in sources:
+            sources[key] = profile
+            continue
+        source = sources[key]
+        if source['origin'] != profile['origin']:
+            raise ValueError('Workbook conflicts with a reviewed publisher origin: ' + profile['url'])
+        source.update(id=profile['id'], name=profile['name'])
+        source['references'].extend(ref for ref in evidence if ref not in source['references'])
+    return {**catalog,'sources':[sources[k] for k in sorted(sources)]}
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('workbook');parser.add_argument('--output',required=True);args=parser.parse_args()
     catalog,audit=extract(args.workbook)
+    if Path(args.output).is_file():
+        catalog=preserve_verified_profiles(catalog,json.loads(Path(args.output).read_bytes()))
     Path(args.output).write_text(json.dumps(catalog,ensure_ascii=False,indent=2),encoding='utf-8')
     Path(args.output).with_name('source-import-audit.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({k:v for k,v in audit.items() if k!='issues'},ensure_ascii=False));print('Issues:',len(audit['issues']))
