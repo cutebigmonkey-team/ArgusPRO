@@ -11,7 +11,7 @@ export function validateCatalog(value) {
   const partitioned = value?.format === 'argus-drive-catalog-v2' && Array.isArray(parts) &&
     parts.length > 0 && parts.length <= 16 && parts.every(p => p && fileId(p.id) && digest(p.sha256) &&
       Number.isSafeInteger(p.size) && p.size > 0 && p.size <= 8*1024*1024) &&
-    Number.isSafeInteger(value.posts) && value.posts >= 0 && value.posts <= 50000 &&
+    Number.isSafeInteger(value.posts) && value.posts >= 0 &&
     Number.isSafeInteger(value.packages) && value.packages >= 0;
   if ((!legacy && !partitioned) || !digest(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');
   return value;
@@ -40,7 +40,7 @@ export async function readSnapshot(catalog, read, checksum) {
   return snapshot;
 }
 export function validateSnapshot(value) {
-  if (!value || !Array.isArray(value.items) || value.items.length > 50000 || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
+  if (!value || !Array.isArray(value.items) || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
   const ids = new Set();
   for (const item of value.items) {
     if (!item || typeof item.id !== 'string' || ids.has(item.id) || typeof item.text !== 'string' ||
