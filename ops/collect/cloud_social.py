@@ -122,7 +122,7 @@ def threads_target(source):
     return match[1], match[2]
 
 
-def threads_rows(source, rows, limit, tool):
+def threads_rows(source, rows, limit, tool, commit=None):
     from run import post, url_ok
     owner, requested = threads_target(source)
     items = {}
@@ -148,7 +148,7 @@ def threads_rows(source, rows, limit, tool):
         # A missing/zero Go timestamp is not an actual publication date.
         if item['published_at'] and item['published_at'].startswith('0001-'):
             item['published_at'] = None
-        item.update(capture_mode=tool.replace('-', '_'), collector_commit=MANIFEST[tool]['commit'],
+        item.update(capture_mode=tool.replace('-', '_'), collector_commit=commit or MANIFEST[tool]['commit'],
                     text_may_be_truncated=True)
         if tool == 'threads-crawler':
             item['published_at_is_estimated'] = bool(item['published_at'])
@@ -263,11 +263,18 @@ async def collect(source, limit):
         except Exception as error:
             return [], [diagnostic('tg-radar', error_code(error), [])]
     attempts = []
-    for tool in ('threads-agent', 'threads-crawler'):
+    chain = ['threads-agent', 'threads-crawler']
+    if os.environ.get('ARGUS_CANDIDATE_FEEDS') == '1':
+        chain.insert(1, 'threads-scraper')
+    for tool in chain:
         try:
-            items, attempt = await threads(source, limit, tool)
+            if tool == 'threads-scraper':
+                from candidate_feeds import feed
+                items, attempt = await feed(source, limit)
+            else:
+                items, attempt = await threads(source, limit, tool)
         except Exception as error:
-            items, attempt = [], diagnostic(tool, error_code(error), [])
+            items, attempt = [], {'tool': tool, 'status': error_code(error), 'posts': 0}
         attempts.append(attempt)
         if items or attempt['status'] in STOP:
             return items, attempts
