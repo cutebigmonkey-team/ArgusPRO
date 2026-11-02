@@ -4,6 +4,15 @@ from test_publish import MemoryStore
 from platform_views import write_views,merge_catalog,monitor_stages
 
 class ViewTests(unittest.TestCase):
+    def test_recovery_keeps_the_newer_platform_health_report(self):
+        store=MemoryStore()
+        store.json('collection-report.json',{'run_id':'20'})
+        store.put('status.txt',b'Newer status',mutable=True)
+        old={'run_id':'10','sources':[],'platforms':[]}
+        write_views({'rss':store},[],old)
+        self.assertEqual(store.read_json('collection-report.json'),{'run_id':'20'})
+        self.assertEqual(store.files['status.txt'],b'Newer status')
+
     def test_older_full_plan_retains_profiles_registered_while_running(self):
         feed={'id':'feed','url':'https://example.com','platform':'rss'}
         profile={'id':'media','name':'Media','origin':'general','url':'https://x.com/media','platform':'x',
