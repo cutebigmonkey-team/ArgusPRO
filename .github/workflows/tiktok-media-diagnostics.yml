@@ -13,3 +13,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 ops/collect/diagnose_tiktok_clip.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsns-audio-qa
+          path: audio-qa/
+          retention-days: 1
+          if-no-files-found: error

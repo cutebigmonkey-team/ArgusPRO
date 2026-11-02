@@ -1,23 +1,24 @@
-import json
-import re
-from urllib.request import Request,urlopen
-from tiktok_clip import USER_AGENT
-for owner,identity in [
-    ("dsns.kharkiv","7702050405622058261"),
-    ("dsns.kharkiv","7701995473007152405"),
-    ("dsns.kharkiv","7701760188952497415"),
-    ("dsns_odesa","7627411078300880148"),
-    ("dsns_odesa","7696477797887446279")]:
-    url=f"https://www.tiktok.com/@{owner}/video/{identity}"
-    req=Request(url,headers={"User-Agent":USER_AGENT,"Referer":"https://www.tiktok.com/"})
-    try:
-        with urlopen(req, timeout=12) as res: html=res.read(5*1024*1024).decode()
-        match=re.search(r'<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.+?)</script>',html,re.S)
-        item=json.loads(match[1])["__DEFAULT_SCOPE__"]["webapp.video-detail"]["itemInfo"]["itemStruct"]
-        assert item["id"]==identity and item["author"]["uniqueId"]==owner
-        v=item["video"]
-        print("audio-info",owner,identity,item["desc"][:160],v.get("duration"),item.get("music",{}).get("title","")[:100])
-        for c in v.get("subtitleInfos") or []:
-            print("subtitle-list", identity,c.get("LanguageCodeName"),c.get("Format"))
-    except (ValueError, TypeError, KeyError,OSError) as exc:
-        print("audio-info", identity, type(exc).__name__)
+"""Create short QA excerpts from verified public DSNS clips on the hosted runner."""
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+from tiktok_clip import extract
+from urllib.parse import urlsplit
+
+clips = [("dsns.kharkiv","7702050405622058261"),("dsns.kharkiv","7701760188952497415"),
+         ("dsns.kharkiv","7701995473007152405"),("dsns_odesa","7627411078300880148")]
+out = Path("audio-qa")
+out.mkdir()
+for owner, identity in clips:
+    with tempfile.TemporaryDirectory() as tmp:
+        work=Path(tmp)
+        url=f"https://www.tiktok.com/@{owner}/video/{identity}"
+        data=extract(url, identity, work, SimpleNamespace)
+        print("audio-info",identity,data.get("clip_status"), flush=True)
+        if data.get("clip_status") != "ok":
+            continue
+        subprocess.run(["ffmpeg","-loglevel","error","-ss","1","-i",str(work/"video.mp4"),"-t","12","-vn",
+                        "-ac","1","-ar","22050","-b:a","48k",str(out/(identity+".mp3"))], check=True)
+        subprocess.run(["ffmpeg","-loglevel","error","-ss","6","-i",str(work/"video.mp4"),"-frames:v","1",
+                        "-vf","scale=-2:500",str(out/(identity+".jpg"))], check=True)
