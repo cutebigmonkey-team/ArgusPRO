@@ -81,6 +81,8 @@ def telegram_enrich(source, items, data, limit):
         item = indexed.get(key) or post(source,key,url,text,stamp,media)
         if not text and not media and not item['text']:
             continue
+        if not item.get('published_at') and stamp:
+            item['published_at'] = stamp
         if len(text)>len(item['text']):
             item['text']=text[:100000]
         item['media_urls']=list(dict.fromkeys(item['media_urls']+[m for m in media if url_ok(m)]))[:12]

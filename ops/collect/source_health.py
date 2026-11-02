@@ -10,6 +10,18 @@ BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robo
 EMPTY = {'no_public_posts', 'no_new_posts'}
 
 
+def platform_status(configured, statuses, posts):
+    if not configured:
+        return 'no_sources'
+    statuses = set(statuses)
+    attempted = statuses - SKIPPED
+    if not attempted:
+        return 'disabled' if statuses <= {'disabled_by_registry'} else 'partial'
+    if attempted - EMPTY - {'ok'}:
+        return 'partial' if posts or attempted.intersection(EMPTY | {'ok'}) else 'failed'
+    return 'collected' if posts else 'no_posts'
+
+
 def instant(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 

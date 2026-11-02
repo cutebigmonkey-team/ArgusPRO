@@ -54,6 +54,15 @@ class FullCollectionTests(unittest.TestCase):
         self.assertEqual(result[1],'unverified_markup')
         self.assertIsNone(result[3])
 
+    def test_failed_telegram_parser_keeps_native_cards_and_retries_same_page(self):
+        def fail(*args):
+            raise ValueError('invalid_output')
+        with patch('cloud_social.require_cloud'):
+            rows,status,attempts,cursor=collect(SOURCE,fetcher=lambda url:(page([41,42],41),url),parser=fail)
+        self.assertEqual([r['canonical_key'] for r in rows],['telegram:example/41','telegram:example/42'])
+        self.assertEqual(status,'invalid_output')
+        self.assertIsNone(cursor)
+
     def test_more_than_five_posts_and_backward_progress(self):
         result,calls=self.run_history({None:page(range(21,41),21),21:page(range(11,21),11),11:page(range(1,11))})
         posts,status,attempts,state=result

@@ -10,7 +10,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package,pack
 from run import PLATFORMS,now
 from record_quality import merge_observations
-from source_health import SKIPPED
+from source_health import SKIPPED, platform_status
 
 def merge(directory,catalog_path,output,shards,registry_path=None):
     root=Path(directory);catalog=json.loads(Path(catalog_path).read_text(encoding='utf-8'))
@@ -69,7 +69,7 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
         summaries.append({'platform':platform,'configured':len(configured),'enabled':len(entries),'selected':len(attempted),
             'disabled':len(configured)-len(entries),'deferred':sum(r['status'] in SKIPPED-{'disabled_by_registry'} for r in entries),'posts':count,
             'results':dict(collections.Counter(r['status'] for r in entries)),
-            'status':'no_sources' if not configured else 'collected' if count else 'no_posts'})
+            'status':platform_status(configured,(r['status'] for r in entries),count)})
     report={'format':'argus-collection-report-v1','run_id':reports[0]['run_id'],'updated_at':now(),
             'wall_seconds':sum(r['wall_seconds'] for r in reports),'media_mode':'links_only',
             'catalog_provenance':catalog['provenance'],'catalog_sha256':digest,'platforms':summaries,'sources':results,

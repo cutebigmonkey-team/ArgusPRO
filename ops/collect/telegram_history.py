@@ -24,7 +24,7 @@ def next_before(source,body,before=None):
 
 def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time.sleep):
     from cloud_social import require_cloud,telegram_page
-    from run import fetch,error_code,now
+    from run import fetch,error_code,now,telegram_html
     require_cloud()
     if not 1<=max_pages<=5: raise ValueError('invalid_page_budget')
     channel=urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
@@ -45,13 +45,24 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             body,final=fetcher(url)
             if urlsplit(final).hostname!='t.me' or urlsplit(final).path.rstrip('/')!='/s/'+channel:
                 raise ValueError('unexpected_telegram_redirect')
-            rows=parser(source,body,100)
+            parser_error = None
+            try:
+                rows=parser(source,body,100)
+            except Exception as error:
+                parser_error = error_code(error)
+                rows = telegram_html(source,100,body)
+                if not rows:
+                    raise
             if cursor is not None: rows=[p for p in rows if int(p['canonical_key'].rsplit('/',1)[1])<cursor]
             for post in rows: result[post['canonical_key']]=post
             next_cursor,status=next_before(source,body,cursor)
             if not rows and status != 'no_verified_page':
                 status = 'unverified_markup'
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
+            if parser_error:
+                # Keep recoverable cards but retry this page before advancing the cursor.
+                pages[-1].update(status=parser_error, fallback='telegram_html')
+                break
             if status in ('no_verified_page','unverified_markup'): break
             if index==0:
                 ids=[int(p['canonical_key'].rsplit('/',1)[1]) for p in rows]

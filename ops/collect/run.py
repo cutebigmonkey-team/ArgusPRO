@@ -26,7 +26,7 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
-from source_health import instant, reader_history
+from source_health import instant, reader_history, platform_status
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -610,7 +610,7 @@ async def run(args):
         records=[r for r in results if r['platform']==summary['platform']]
         summary['posts']=sum(r['posts'] for r in records)
         summary['results']=dict(collections.Counter(r['status'] for r in records))
-        summary['status']='no_sources' if not summary['configured'] else ('collected' if summary['posts'] else 'no_posts')
+        summary['status']=platform_status(summary['configured'],summary['results'],summary['posts'])
     report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),

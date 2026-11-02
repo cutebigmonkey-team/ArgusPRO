@@ -70,6 +70,13 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual([r['canonical_key'] for r in rows],['facebook:1','facebook:2'])
         self.assertTrue(all(r['origin']=='dsns' for r in rows))
 
+    def test_monitor_separates_parse_failures_quiet_and_deferred_sources(self):
+        from source_health import platform_status
+        self.assertEqual(platform_status(1,['unverified_markup'],0),'failed')
+        self.assertEqual(platform_status(1,['no_public_posts'],0),'no_posts')
+        self.assertEqual(platform_status(1,['not_due'],0),'partial')
+        self.assertEqual(platform_status(2,['ok','http_429'],3),'partial')
+
     def test_replays_and_stale_results_do_not_reset_health(self):
         record={'url':'https://t.me/example','checked_at':'2026-11-01T00:00:00Z','new_keys':[],'status':'ok',
                 'seconds':4,'attempts':[{'tool':'a','status':'timeout'},{'tool':'b','status':'ok'}]}
