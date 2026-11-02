@@ -163,7 +163,7 @@ jobs:
         run: |
           options=()
           if [ "$ADAPTIVE" = "true" ]; then options+=(--adaptive); fi
-          if [ "$PUBLIC_PAGE" = "true" ]; then options+=(--public-page --telegram-history --cursors registry/cursors.json); fi
+          if [ "$PUBLIC_PAGE" = "true" ]; then options+=(--public-page --telegram-history --cursors registry/cursors.json --window-hours 48); fi
           python ops/collect/run.py --sources registry/sources.json --sources-per-platform 0 --posts 5 --shard-index ${{ matrix.shard }} --shard-count 12 --media-fallback --registry registry/collectors.json "${options[@]}"
       - uses: actions/upload-artifact@v4
         with:

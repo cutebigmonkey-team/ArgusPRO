@@ -250,6 +250,14 @@ async def collect(browser, source, limit, media_fallback, legacy, token, primary
             primary_result = await read(first, source, min(limit, 100))
         items, attempt = primary_result
         attempts.append(attempt)
+        from candidate_audit import windowed
+        raw_count=len(items)
+        items=windowed(items)
+        if raw_count!=len(items):
+            attempt['raw_rows']=max(raw_count,attempt.get('raw_rows',0))
+            attempt['outside_window']=raw_count-len(items)
+            attempt['posts']=len(items)
+            if not items and attempt['status']=='ok':attempt['status']='stale_feed_only'
         if items or attempt['status'] in WALL:
             return items, attempt['status'], attempts
     items, status, earlier = await legacy(browser, source, limit, media_fallback)

@@ -80,7 +80,7 @@ def update(previous, record):
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):
         label = 'Login Required'
-    elif record.get('remaining_ranges') or any(
+    elif status=='stale_feed_only' or record.get('remaining_ranges') or any(
             surface.get('stop') in {'time_budget','snapshot_limit','login_prompt','login_required','http_429'}
             for attempt in record['attempts'] for surface in attempt.get('surfaces',[]) if record.get('posts')):
         label = 'Partial Results'

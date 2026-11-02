@@ -100,7 +100,7 @@ jobs:
           else
             options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
           fi
-          python ops/collect/run.py "${options[@]}" --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json
+          python ops/collect/run.py "${options[@]}" --window-hours 48 --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json
       - uses: actions/upload-artifact@v4
         with:
           name: incremental-batch

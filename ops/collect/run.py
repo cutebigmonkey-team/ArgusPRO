@@ -369,7 +369,9 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from public_embeds import collect as embed
         try:
             items=await asyncio.wait_for(asyncio.to_thread(embed,source,limit),timeout=18)
-            status='ok' if items else 'no_public_posts'
+            count=len(items)
+            items=candidate_audit.windowed(items)
+            status='ok' if items else 'stale_feed_only' if count else 'no_public_posts'
         except Exception as error:status=error_code(error)
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
         if items or status in ('http_401','http_403','http_429','login_required','challenge_required'):return items,status,attempts
@@ -469,10 +471,17 @@ async def run(args):
     adaptive=getattr(args,'adaptive',False)
     incremental=getattr(args,'incremental',False)
     batch_time=dt.datetime.now(dt.timezone.utc)
+    hours=getattr(args,'window_hours',0)
+    since=batch_time-dt.timedelta(hours=hours) if hours and not catalog.get('permalink_backfill') else None
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
         cursors=state.get('incremental_sources' if incremental else 'sources',{})
+        if incremental:
+            # A verified daily Telegram head is a safe starting point. The
+            # fast lane only needs to catch up from it, not re-read deep history.
+            cursors={**{k:{**v,'before':None,'exhausted':True,'updated_at':None} for k,v in state.get('sources',{}).items()
+                        if v.get('head_id')},**cursors}
         polling=state.get('incremental_polling' if incremental else 'polling',{})
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
@@ -495,6 +504,7 @@ async def run(args):
 
         async def collect_one(source):
             normalization=candidate_audit.start()
+            candidate_audit.publication_window.set(since)
             primary_result=x_reads.get(source['id'])
             begin=time.monotonic()-(primary_result[1]['primary_seconds'] if primary_result else 0)
             can_request=source['platform'] not in paused_platforms
@@ -551,6 +561,15 @@ async def run(args):
             if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in paced:
                 paused_platforms.add(source['platform'])
             checked_at=now()
+            if since:
+                raw_count=len(items)
+                items=candidate_audit.windowed(items)
+                if raw_count!=len(items) and not incremental:
+                    # The historical cursor belongs to unfiltered backfills.
+                    state_updates.pop(source['id'],None)
+                if not items and status in ('ok','no_public_posts','no_new_posts') and any(
+                        normalization.get(k) for k in ('before_publication_window','future_publication')):
+                    status='no_new_posts' if source['platform'] in ('telegram','rss','youtube','mailru','reddit') else 'stale_feed_only'
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
             for item in items:
                 engine=item.get('capture_mode') or (producing[0]['tool'] if producing else 'unknown')
@@ -667,6 +686,7 @@ async def run(args):
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     if incremental: report['incremental'] = True
+    if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}
     if catalog.get('permalink_backfill'): report['permalink_backfill'] = True
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
@@ -688,6 +708,7 @@ if __name__=='__main__':
     parser.add_argument('--cursors')
     parser.add_argument('--adaptive',action='store_true')
     parser.add_argument('--incremental',action='store_true')
+    parser.add_argument('--window-hours',type=int,choices=range(0,169),metavar='0..168',default=0)
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))

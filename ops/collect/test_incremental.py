@@ -7,6 +7,24 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_only_stale_primary_rows_trigger_secondary_without_promoting_unknown_dates(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from candidate_audit import publication_window,windowed
+        import source_adapters
+        since=datetime.now(timezone.utc)
+        old={'published_at':'2001-11-02T12:00:00+00:00'}
+        missing={'published_at':None}
+        token=publication_window.set(since)
+        try:
+            self.assertEqual(windowed([old,missing]),[missing])
+            legacy=AsyncMock(return_value=([missing],'ok',[]))
+            with patch.object(source_adapters,'primary',return_value='pravaha'):
+                items,_,attempts=asyncio.run(source_adapters.collect(None,{'platform':'x','url':'https://x.com/example'},
+                          100,False,legacy,None,([old],{'tool':'pravaha','status':'ok','posts':1})))
+            self.assertEqual(items,[missing]);self.assertEqual(attempts[0]['outside_window'],1)
+            legacy.assert_awaited_once()
+        finally:publication_window.reset(token)
     def test_sitemap_uses_publisher_date_and_resumes_the_section_rotation(self):
         from news_sitemap import collect as sitemap
         from crawl_common import CrawlState
