@@ -130,13 +130,13 @@ tunnels are reported as `temporary_tunnel`.
 
 Two optional Apify fallbacks require the Actions secret `ARGUS_APIFY_TOKEN`.
 Set the repository variable `ARGUS_LOGIOVER_ENABLED=true` to allow the
-`logiover/threads-scraper` actor or `ARGUS_SINGLE_REELS_ENABLED=true` for
-`scraperforge/instagram-single-reels-scraper`. Each permits a billable call
+`logiover/threads-scraper` actor or `ARGUS_SOCIALDATAAPI_REELS_ENABLED=true` for
+`socialdataapi/instagram-single-reels-scraper`. Each permits a billable call
 after free reads return no posts. The Threads cap is five posts per source.
 The Reels actor receives one specific URL. Access restrictions stop the chain.
 The manifest `ops/collect/source-adapters.json` pins executable dependencies
 and the reviewed documents for the hosted actors and social-fetch.
 
 On 2026-11-02 Apify returned 404 for the RiseHaza README's actor, both by
-slug and by its original ID `LvIta9V0cdWV8f9E5`. Keep the single-Reels
-switch disabled until the publisher restores it.
+slug and by its original ID `LvIta9V0cdWV8f9E5`. The separately enabled replacement uses socialdataapi actor ID
+`ZOChpvBhFGxNLydzz` and its flat result schema.

@@ -32,14 +32,20 @@ jobs:
           from source_adapters import read, cobalt_urls
           async def probe():
               cases = [('pravaha', 'x', 'https://x.com/jack/status/20'),
-                       ('threads-cli', 'threads', 'https://www.threads.com/@zuck'),
+                       ('pravaha', 'x', 'https://x.com/sesu_ua'),
+                       ('threads-cli', 'threads', 'https://www.threads.com/@dsns_kyiv'),
                        ('social-fetch', 'instagram', 'https://www.instagram.com/reel/DOEMHa6iPoz/')]
               for tool, platform, url in cases:
                   rows, attempt = await read(tool, {'platform': platform, 'url': url}, 2)
                   print(json.dumps(attempt), flush=True)
                   if attempt['status'] in ('worker_failed', 'invalid_output', 'tool_unavailable', 'collection_failed'):
                       raise SystemExit('Adapter did not complete: ' + tool)
-              urls, status = await asyncio.to_thread(cobalt_urls, 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
-              print('scrapedog-cobalt', status, len(urls))
+              for link in ('https://twitter.com/X/status/1697304622749086011', 'https://www.instagram.com/p/CwIgW8Yu5-I/'):
+                  urls, status = await asyncio.to_thread(cobalt_urls, link)
+                  print('scrapedog-cobalt', status, len(urls))
+                  if status.startswith('error.api.header') or status in ('error.api.invalid_body', 'error.api.link.missing'):
+                      raise RuntimeError('Cobalt rejected the request format')
+                  if urls:
+                      break
           asyncio.run(probe())
           PY

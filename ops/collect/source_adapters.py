@@ -21,11 +21,11 @@ from social_links import identity
 PINS = json.loads(Path(__file__).with_name('source-adapters.json').read_text())
 WALL = STOP | {'unexpected_destination', 'invalid_source', 'deferred_rate_limit', 'disabled_by_registry'}
 X = re.compile(r'/([A-Za-z0-9_]{1,15})(?:/status/(\d{1,22}))?/?')
-ACTORS = {'single-reels': 'scraperforge~instagram-single-reels-scraper',
+ACTORS = {'socialdataapi-reels': 'ZOChpvBhFGxNLydzz',
           'logiover-threads': 'logiover~threads-scraper'}
 
 
-def http_json(url, *, body=None, token=None, params=None):
+def http_json(url, *, body=None, token=None, params=None, accepted=(200, 201)):
     # Only fixed runner endpoints and the two fixed Apify actor paths call this.
     headers = {'Accept': 'application/json'}
     if token:
@@ -35,7 +35,7 @@ def http_json(url, *, body=None, token=None, params=None):
         with session.request('POST' if body is not None else 'GET', url, headers=headers, json=body,
                              params=params, allow_redirects=False, stream=True,
                              timeout=(4, 65 if token else 18)) as response:
-            if response.status_code not in (200, 201):
+            if response.status_code not in accepted:
                 raise ValueError('http_' + str(response.status_code))
             data = bytearray()
             for block in response.iter_content(65536):
@@ -122,27 +122,23 @@ def single_reel_rows(source, data):
     target = identity(source['url'])
     for row in data:
         found = identity(row.get('url'))
-        if not row.get('success') or not found or found['canonical_key'] != target['canonical_key']:
+        if (row.get('success') is not True or not found or found['canonical_key'] != target['canonical_key']
+                or 'instagram:' + str(row.get('shortcode')) != target['canonical_key']):
             continue
-        for raw in (row.get('media_info') or {}).get('items', []):
-            if 'instagram:' + str(raw.get('code')) != target['canonical_key']:
-                continue
-            media = raw.get('video_versions') or (raw.get('image_versions2') or {}).get('candidates', [])
-            item = post(source, found['canonical_key'], target['url'], (raw.get('caption') or {}).get('text') or '',
-                        timestamp(raw.get('taken_at')), [m.get('url') for m in media])
-            if not item['text'] and not item['media_urls']:
-                continue
-            comments = {}
-            for edge in (row.get('comments') or {}).get('edges', []):
-                node = edge.get('node') or {}
-                cid, text = str(node.get('pk') or ''), node.get('text')
-                if cid.isdigit() and isinstance(text, str) and text.strip():
-                    comments[cid] = {'id': cid, 'text': text[:1000], 'author': str((node.get('user') or {}).get('username') or '')[:64]}
-                if len(comments) >= 20:
-                    break
-            if comments:
-                item['instagram_comments'] = list(comments.values())
-            return [item]
+        item = post(source, found['canonical_key'], target['url'], row.get('captionText') or '',
+                    timestamp(row.get('takenAtIso') or row.get('takenAt')), [row.get('videoUrlBest'), row.get('thumbnailUrl')])
+        if not item['text'] and not item['media_urls']:
+            continue
+        comments = {}
+        for node in (row.get('commentsExtracted') or [])[:20]:
+            if isinstance(node, dict) and isinstance(node.get('text'), str) and node['text'].strip():
+                cid = str(node.get('id') or node.get('pk') or '')
+                if cid.isdigit():
+                    comments[cid] = {'id': cid, 'text': node['text'][:1000], 'author': str(node.get('username') or '')[:64]}
+        if comments:
+            item['instagram_comments'] = list(comments.values())
+        item['engagement'] = {k:row[k] for k in ('likeCount','commentCount','playCount') if type(row.get(k)) is int}
+        return [item]
     return []
 
 
@@ -158,7 +154,7 @@ def apify(tool, source, limit, token):
                      body=body, token=token, params={'timeout': 60, 'limit': limit})
     if not isinstance(data, list):
         raise ValueError('invalid_output')
-    if tool == 'single-reels':
+    if tool == 'socialdataapi-reels':
         return single_reel_rows(source, data)
     rows = []
     for raw in data:
@@ -174,6 +170,7 @@ def apify(tool, source, limit, token):
 
 async def read(tool, source, limit, token=None):
     require_cloud()
+    provenance = {'actor_id': ACTORS[tool]} if tool in ACTORS else {'upstream_commit': PINS[tool]['commit']}
     try:
         if tool == 'threads-cli':
             items = await threads_cli(source, limit)
@@ -186,7 +183,11 @@ async def read(tool, source, limit, token=None):
         else:
             raise ValueError('not_configured')
         for item in items:
-            item.update(capture_mode=tool, collector_commit=PINS[tool]['commit'])
+            item['capture_mode'] = tool
+            if tool in ACTORS:
+                item['actor_id'] = ACTORS[tool]
+            else:
+                item['collector_commit'] = PINS[tool]['commit']
         status = 'ok' if items else 'no_public_posts'
     except StopCollection as error:
         items, status = [], error.status
@@ -196,7 +197,7 @@ async def read(tool, source, limit, token=None):
         items, status = [], 'tool_unavailable'
     except Exception as error:
         items, status = [], error_code(error)
-    return items, {'tool': tool, 'upstream_commit': PINS[tool]['commit'], 'posts': len(items), 'status': status}
+    return items, {'tool': tool, **provenance, 'posts': len(items), 'status': status}
 
 
 def primary(source):
@@ -229,13 +230,46 @@ async def collect(browser, source, limit, media_fallback, legacy, token):
     actor = None
     if first == 'threads-cli' and os.getenv('ARGUS_LOGIOVER_ENABLED') == 'true':
         actor = 'logiover-threads'
-    if platform == 'instagram' and (found := identity(url)) and '/reel/' in found['url'] and os.getenv('ARGUS_SINGLE_REELS_ENABLED') == 'true':
-        actor = 'single-reels'
+    if platform == 'instagram' and (found := identity(url)) and '/reel/' in found['url'] and os.getenv('ARGUS_SOCIALDATAAPI_REELS_ENABLED') == 'true':
+        actor = 'socialdataapi-reels'
     if actor:
         items, attempt = await read(actor, source, min(limit, 5), token)
         attempts.append(attempt)
         return items, attempt['status'], attempts
     return items, attempts[-1]['status'] if attempts else status, attempts
+
+
+async def enrich_detail(source, items, attempts, token):
+    """Try one identified permalink discovered on a catalog profile."""
+    platform = source['platform']
+    if platform not in ('instagram', 'threads', 'tiktok') or detail_key(platform, source['url']):
+        return
+    for item in items:
+        url = item.get('post_url')
+        target = detail_key(platform, url)
+        if not target:
+            continue
+        key = target if platform == 'instagram' else platform + ':' + target[1]
+        if item.get('canonical_key') != key or (item.get('text') and item.get('media_urls')):
+            continue
+        detail = {**source, 'url': url}
+        rows, attempt = await read('social-fetch', detail, 1)
+        attempts.append(attempt)
+        if (not rows and attempt['status'] not in WALL and platform == 'instagram'
+                and '/reel/' in identity(url)['url'] and os.getenv('ARGUS_SOCIALDATAAPI_REELS_ENABLED') == 'true'):
+            rows, attempt = await read('socialdataapi-reels', detail, 1, token)
+            attempts.append(attempt)
+        if rows and rows[0]['canonical_key'] == key:
+            row = rows[0]
+            if not item.get('text') and row['text']:
+                item['text'] = row['text']
+                item['text_may_be_truncated'] = row.get('text_may_be_truncated', False)
+            item['media_urls'] = list(dict.fromkeys(item.get('media_urls', []) + row['media_urls']))[:12]
+            item['published_at'] = item.get('published_at') or row['published_at']
+            if row.get('instagram_comments'):
+                item['instagram_comments'] = row['instagram_comments']
+        break
+
 
 def cobalt_key(item):
     from candidate_media import video_id
@@ -259,7 +293,7 @@ def cobalt_key(item):
 
 def cobalt_urls(url):
     from run import safe_url
-    data = http_json('http://127.0.0.1:9000/', body={'url': url, 'videoQuality': '720'})
+    data = http_json('http://127.0.0.1:9000/', body={'url': url, 'videoQuality': '720'}, accepted=(200, 400))
     status = data.get('status')
     if status == 'redirect':
         urls = [data.get('url')]
@@ -268,8 +302,11 @@ def cobalt_urls(url):
     elif status == 'tunnel':
         # The runner and its tunnels expire when the job ends.
         return [], 'temporary_tunnel'
+    elif status == 'error':
+        code = (data.get('error') or {}).get('code', '')
+        return [], code if isinstance(code, str) and re.fullmatch(r'error\.[a-z0-9_.]{1,80}', code) else 'media_unavailable'
     else:
-        return [], 'media_unavailable'
+        raise ValueError('invalid_output')
     result = []
     for value in urls:
         if not url_ok(value) or urlsplit(value).scheme != 'https':

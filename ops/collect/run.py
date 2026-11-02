@@ -413,9 +413,12 @@ async def run(args):
                 if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
                     from facebook_x import enrich_one
                     await enrich_one(source, items, attempts)
-                if items and status == 'ok' and args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in ('http_401','http_403','http_429','login_required','challenge_required') for a in attempts):
-                    from source_adapters import enrich_media
-                    await enrich_media(items, attempts)
+                if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
+                    from source_adapters import WALL, enrich_detail, enrich_media
+                    if not any(a['status'] in WALL for a in attempts):
+                        await enrich_detail(source, items, attempts, actor_token)
+                    if args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in WALL for a in attempts):
+                        await enrich_media(items, attempts)
                 if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                     paused_platforms.add(source['platform'])
                 for item in items: all_posts[item['canonical_key']]=item

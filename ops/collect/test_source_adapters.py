@@ -32,13 +32,15 @@ class SourceAdapterTests(unittest.TestCase):
                     self.assertTrue(rows[0]['text_may_be_truncated'])
 
     def test_reels_requires_matching_nested_id_and_keeps_comments_separate(self):
-        raw = {'code':'ABC123', 'caption':{'text':'My reel'}, 'video_versions':[{'url':'https://cdn.example/video'}]}
-        data = [{'success':True, 'url':self.reel['url'], 'media_info':{'items':[raw]},
-                 'comments':{'edges':[{'node':{'pk':'123','text':'A comment'}}]}}]
+        raw = {'success':True, 'url':self.reel['url'], 'shortcode':'ABC123', 'captionText':'My reel',
+               'videoUrlBest':'https://cdn.example/video', 'takenAt':1756742460,
+               'commentsExtracted':[{'id':'123','text':'A comment'}]}
+        data = [raw]
         item, = adapters.single_reel_rows(self.reel, data)
         self.assertEqual(item['text'], 'My reel')
         self.assertEqual(item['instagram_comments'][0]['text'], 'A comment')
-        raw['code'] = 'ABC124'
+        self.assertIsNotNone(item['published_at'])
+        raw['shortcode'] = 'ABC124'
         self.assertEqual(adapters.single_reel_rows(self.reel, data), [])
 
     def test_actor_routes_are_bounded(self):
@@ -49,7 +51,7 @@ class SourceAdapterTests(unittest.TestCase):
             self.assertEqual(call.call_args.kwargs['body']['maxResults'], 5)
             self.assertFalse(call.call_args.kwargs['body']['includeReplies'])
         with patch.object(adapters,'require_cloud'), patch.object(adapters,'http_json') as http:
-            _, attempt = asyncio.run(adapters.read('single-reels', self.reel, 1))
+            _, attempt = asyncio.run(adapters.read('socialdataapi-reels', self.reel, 1))
             self.assertEqual(attempt['status'], 'not_configured')
             http.assert_not_called()
 
@@ -75,3 +77,17 @@ class SourceAdapterTests(unittest.TestCase):
         with patch.object(adapters,'http_json',return_value={'status':'picker','picker':[{'url':'https://cdn.example/a'}]}), patch('run.safe_url'):
             asyncio.run(adapters.enrich_media([item],attempts))
             self.assertEqual(item['media_urls'],['https://cdn.example/a'])
+
+    def test_profile_reel_recovery_respects_separate_switch(self):
+        profile = {'platform':'instagram', 'url':'https://www.instagram.com/example/'}
+        for flag in ('false', 'true'):
+            item = {'canonical_key':'instagram:ABC123','post_url':self.reel['url'],'text':'Original','media_urls':[]}
+            rows = [{'canonical_key':item['canonical_key'],'text':'Caption','published_at':None,'media_urls':['https://cdn.example/v']}]
+            attempts = []
+            with patch.dict(os.environ, {'ARGUS_SOCIALDATAAPI_REELS_ENABLED':flag}), patch.object(adapters, 'read', new_callable=AsyncMock) as read:
+                read.side_effect = [([], {'status':'no_public_posts'}), (rows, {'status':'ok'})]
+                asyncio.run(adapters.enrich_detail(profile, [item], attempts, 'test'))
+                self.assertEqual(item['text'], 'Original')
+                self.assertEqual(bool(item['media_urls']), flag == 'true')
+                if flag == 'true':
+                    self.assertEqual(read.await_args.args[0], 'socialdataapi-reels')
