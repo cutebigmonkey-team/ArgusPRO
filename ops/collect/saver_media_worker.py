@@ -1,7 +1,6 @@
 """Extract one public video's media metadata and optionally stage a bounded TikTok clip."""
 import json
 from pathlib import Path
-import re
 import resource
 import sys
 from urllib.parse import urlsplit
@@ -31,7 +30,7 @@ def extract(root, url, expected, work, analyze):
                 return {"status": "unverified_video"}
             if analyze:
                 handle = urlsplit(url).path.split("/")[1].lower()
-                if str(info.get("uploader_id") or "").lower().lstrip("@") != handle.lstrip("@"):
+                if str(info.get("uploader") or "").lower().lstrip("@") != handle.lstrip("@"):
                     return {"status": "unverified_video"}
             dto = VideoDTO.from_yt_dlp(info)
             fields = {"title": dto.title, "duration": dto.duration, "width": dto.width, "height": dto.height,

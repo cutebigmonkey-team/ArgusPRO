@@ -170,12 +170,25 @@ jobs:
         if: ${{ !inputs.facebook_only }}
         run: python ops/collect/candidate_media.py plan --input cloud-input --registry registry/collectors.json
       - uses: ./.github/actions/candidate-media
+        id: media-tools
+        continue-on-error: true
         if: steps.media.outputs.enabled == 'true'
         with:
           analyze: ${{ steps.media.outputs.analyze }}
       - name: Enrich verified posts and repack
-        if: steps.media.outputs.enabled == 'true'
-        run: python ops/collect/candidate_media.py apply --input cloud-input --registry registry/collectors.json
+        id: enrichment
+        continue-on-error: true
+        if: steps.media-tools.outcome == 'success'
+        run: |
+          cp -r cloud-input enriched
+          python ops/collect/candidate_media.py apply --input enriched --registry registry/collectors.json
+          cp enriched/{package.zip,posts.jsonl,report.json} cloud-input/
+      - name: Record optional media failure and keep verified feed records
+        if: steps.media-tools.outcome == 'failure' || steps.enrichment.outcome == 'failure'
+        run: |
+          jq '.media_enrichment_error = "setup_or_enrichment_failed"' cloud-input/report.json > report.tmp
+          mv report.tmp cloud-input/report.json
+          echo "::warning::Optional media enrichment failed. See the prepare-package job."
       - uses: actions/upload-artifact@v4
         with:
           name: argus-prepared-collection

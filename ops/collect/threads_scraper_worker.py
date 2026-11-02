@@ -8,7 +8,7 @@ def read(root, owner, code):
     sys.path.insert(0, root)
     import config
     from threads import posts, refs, users
-    from threads.fetch import ThreadsBlocked, ThreadsNotFound, ThreadsUpstreamError
+    from threads.fetch import ThreadsBadRequest, ThreadsBlocked, ThreadsNotFound, ThreadsUpstreamError
     config.MAX_RETRIES = 1
     try:
         if code:
@@ -17,7 +17,9 @@ def read(root, owner, code):
             page = users.get_threads({"username": owner})
             records = [p for thread in page["threads"] for p in thread["posts"]]
     except ThreadsBlocked as exc:
-        return [], next(("http_" + s for s in ("403", "429") if "HTTP " + s in str(exc)), "challenge_required")
+        return [], next(("http_" + s for s in ("401", "403", "429") if "HTTP " + s in str(exc)), "challenge_required")
+    except ThreadsBadRequest:
+        return [], "request_rejected"
     except ThreadsNotFound:
         return [], "unavailable"
     except ThreadsUpstreamError:

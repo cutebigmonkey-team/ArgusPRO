@@ -82,10 +82,13 @@ async def enrich(item):
                 outcome["tiktok-video-analyzer"] = analysis["status"]
                 if analysis["status"] == "ok":
                     item["video_analysis"] = {**analysis, "upstream_commit": PINS["tiktok-video-analyzer"]["commit"]}
+                    sections = []
                     for label, rows in [("Мовлення", analysis["speech"]), ("Текст на екрані", analysis["screen"])]:
                         content = " ".join(dict.fromkeys(r["text"] for r in rows))
                         if content:
-                            item["text"] = (item["text"] + "\n\n" + label + ": " + content).strip()[:100000]
+                            sections.append(label + ": " + content)
+                    item["video_analysis_text"] = "\n\n".join(sections)[:20000]
+                    item["text"] = (item["text"][:79998] + "\n\n" + item["video_analysis_text"]).strip()
         return outcome
 
 
