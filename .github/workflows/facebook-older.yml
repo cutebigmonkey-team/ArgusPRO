@@ -98,7 +98,7 @@ jobs:
     timeout-minutes: 15
     concurrency:
       group: argus-drive-writer
-      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
         with:

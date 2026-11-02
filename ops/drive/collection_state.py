@@ -17,25 +17,29 @@ def commit(store,report):
     for source in report['sources']:
         for key in source.get('canonical_keys',[]):
             if key not in archived: raise ValueError('cursor_before_archive')
-    valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram'}
+    incremental = report.get('incremental') is True
+    cursors = state.setdefault('incremental_sources', {}) if incremental else state['sources']
+    valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
+           (incremental and r['platform'] in ('rss','mailru'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
         before=value.get('before')
         if before is not None and (type(before) is not int or before<1): raise ValueError('invalid_cursor')
-        old=state['sources'].get(key)
+        old=cursors.get(key)
         if old and old['updated_at']>value['updated_at']: continue
-        state['sources'][key]=value
+        cursors[key]=value
     for row in report['sources']:
         if 'checked_at' not in row or 'new_keys' not in row:
             continue
-        health = state.setdefault('polling', {})
+        health = state.setdefault('incremental_polling' if incremental else 'polling', {})
         key = row['source_id']
         updated = update(health.get(key, {}), row)
         if updated:
             health[key] = updated
-            for field in ('last_checked_at','last_success_at','last_new_post_at','next_check_at','collector_status','consecutive_errors'):
+            for field in ('last_checked_at','last_success_at','last_new_post_at','next_check_at','collector_status','consecutive_errors',
+                          'source_status','collector_name','last_post_id','discovered_posts','archived_posts'):
                 row[field]=updated.get(field)
-            cursor = state['sources'].get(key, {})
+            cursor = cursors.get(key, {})
             if cursor.get('url') == row['url']:
                 updated['pagination_cursor'] = cursor.get('before')
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)

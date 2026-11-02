@@ -21,6 +21,9 @@ def merge_observations(previous, incoming):
         return datetime.fromisoformat(row['observed_at'].replace('Z', '+00:00'))
     older, newer = sorted((previous, incoming), key=observed)
     result = dict(newer)
+    result['discovered_at'] = min((row.get('discovered_at') or row['observed_at']
+                                   for row in (older, newer)), key=datetime.fromisoformat)
+    result['collected_at'] = newer.get('collected_at') or newer['observed_at']
     # A confirmed edit can shorten a post. An excerpt cannot replace its full body.
     teaser=newer.get('text','').rstrip('…. ').strip()
     shorter_preview=(newer.get('text_may_be_truncated') is True and bool(teaser) and

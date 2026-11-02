@@ -1,0 +1,110 @@
+name: Poll due ARGUS sources
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      ARGUS_DRIVE_OAUTH:
+        required: true
+      ARGUS_JSONBIN_KEY:
+        required: true
+permissions:
+  contents: read
+# Coalesce ticks before collection starts. Completed batches use the writer queue.
+concurrency:
+  group: argus-incremental-poll
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      size: ${{ steps.plan.outputs.size }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: backend_argusPRO
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/collection_state.py prepare --path registry/cursors.json
+      - id: plan
+        run: |
+          python ops/collect/catalog_scope.py --incremental
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "size=$(jq '.sources|length' registry/sources.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.size != '0'
+        with:
+          name: incremental-plan
+          path: registry/
+          retention-days: 2
+  collect:
+    needs: plan
+    if: needs.plan.outputs.size != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 playwright==1.55.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-plan
+          path: registry
+      - run: python ops/collect/run.py --incremental --public-page --telegram-history --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json --cursors registry/cursors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: incremental-batch
+          path: |
+            collection/output/report.json
+            collection/output/package.zip
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: [plan, collect]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: argus-drive-writer
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-batch
+          path: batch
+      - name: Verify durable identities before committing source checkpoints
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          python ops/drive/publish.py --package batch/package.zip --changes-only --collection-report batch/report.json
+          python ops/drive/collection_state.py commit --path batch/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: incremental-result
+          path: batch/report.json
+          retention-days: 7

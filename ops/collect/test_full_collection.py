@@ -80,6 +80,15 @@ class FullCollectionTests(unittest.TestCase):
         self.assertTrue(state['exhausted']);self.assertIsNone(state['before'])
         self.assertFalse(attempts[0]['full_platform_history_guaranteed'])
 
+    def test_old_pinned_card_does_not_hide_the_missed_interval(self):
+        previous={'head_id':40,'before':None,'exhausted':True}
+        result,calls=self.run_history({None:page([1,*range(61,81)],61),
+            61:page(range(41,61),41),41:page(range(31,41),31)},previous)
+        self.assertEqual(calls,[None,61,41])
+        self.assertEqual(result[3]['gaps'],[])
+        self.assertTrue({'telegram:example/'+str(i) for i in range(41,81)} <=
+                        {row['canonical_key'] for row in result[0]})
+
     def test_resumed_history_does_not_restart_at_head(self):
         previous={'before':11,'exhausted':False}
         result,calls=self.run_history({None:page(range(41,61),41),11:page(range(1,11))},previous)

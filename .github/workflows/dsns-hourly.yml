@@ -19,7 +19,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ inputs.tinyfish_check && 'argus-tinyfetch-check' || 'argus-drive-writer' }}
-  cancel-in-progress: false
+  queue: max
 jobs:
   tinyfish-check:
     if: github.event_name == 'workflow_dispatch' && inputs.tinyfish_check

@@ -15,7 +15,7 @@ permissions:
   contents: read
 concurrency:
   group: argus-drive-writer
-  cancel-in-progress: false
+  queue: max
 jobs:
   verify:
     if: github.event_name != 'schedule'

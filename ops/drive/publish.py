@@ -48,7 +48,7 @@ def commit_snapshot(store, snapshot, raw):
         catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,raw))
     store.json('catalog.json',catalog,mutable=True)
 
-def publish(store, archive, allow_sample=False, *, measure=False):
+def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False):
     store.assert_private()
     previous = load_snapshot(store)
     with tempfile.TemporaryDirectory() as temp:
@@ -59,6 +59,10 @@ def publish(store, archive, allow_sample=False, *, measure=False):
             if package_id in previous['packages']:
                 return {'status':'already_imported','posts':len(previous['items']),
                         'new_keys':previous.get('collection_deltas', {}).get(package_id)}
+            if changes_only:
+                from publish_hourly import changes
+                if not changes(posts, previous)[0]:
+                    return {'status':'unchanged','posts':len(previous['items']),'new_keys':[]}
             media = {}
             for entry in manifest['files']:
                 if entry['path'].startswith('media/'):
@@ -84,6 +88,8 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                 items[archive_id] = {
                     'id':archive_id,'platform':post['platform'],'url':post['post_url'],
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
+                    'discovered_at':timestamp(post.get('discovered_at') or post['observed_at']),
+                    'collected_at':timestamp(post.get('collected_at') or post['observed_at']),
                     'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool') or post.get('capture_mode',''), 'files':files,
                     'source_id':post.get('source_id',''),'source_url':post.get('source_url',''),
                     'source_name':str(post.get('source_name',''))[:1000],
@@ -129,6 +135,15 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     merged['origin'] = old.get('origin', 'unknown')
                 linked = set((old or {}).get('identity_aliases',[])).union(keys)-{archive_id}
                 if linked: merged['identity_aliases'] = sorted(linked)
+                merged['undated'] = merged.get('published_at') is None
+                merged['first_archived_at'] = (old.get('first_archived_at') if old else merged['imported_at'])
+                # Existing snapshots only guarantee the earliest *retained* observation.
+                if old and (not old.get('discovered_at') or old.get('discovery_is_upper_bound')):
+                    merged['discovery_is_upper_bound'] = True
+                changed = not old or any(old.get(f) != merged.get(f) for f in
+                    ('text','published_at','url','files','media_urls','origin','public_comments',
+                     'instagram_comments','outbound_social_links','text_may_be_truncated','video_analysis_text'))
+                merged['updated_at'] = now() if changed else old.get('updated_at') or old.get('imported_at') or old['observed_at']
                 items[archive_id] = merged
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
@@ -173,15 +188,16 @@ def main():
     parser.add_argument('--package')
     parser.add_argument('--allow-sample',action='store_true')
     parser.add_argument('--verify-replay',action='store_true')
+    parser.add_argument('--changes-only',action='store_true')
     parser.add_argument('--collection-report')
     parser.add_argument('--monitor')
     parser.add_argument('--state',choices=('passed','failed'),default='passed')
     args=parser.parse_args()
     store=from_environment()
     if args.package:
-        result=publish(store,args.package,args.allow_sample,measure=bool(args.collection_report))
+        result=publish(store,args.package,args.allow_sample,measure=bool(args.collection_report),changes_only=args.changes_only)
         print('Drive archive:',result['status'],'; posts:',result['posts'])
-        if args.verify_replay:
+        if args.verify_replay and result['status'] != 'unchanged':
             catalog=store.read_json('catalog.json')
             replay=publish(store,args.package,args.allow_sample)
             if replay['status']!='already_imported' or replay['posts']!=result['posts'] or store.read_json('catalog.json')!=catalog:
@@ -194,9 +210,23 @@ def main():
                 raise ValueError('archive_delta_unavailable')
             inserted = set(result['new_keys'])
             report['new_to_archive'] = len(inserted)
-            aliases = archive_identities(load_snapshot(store)['items'])
+            snapshot = load_snapshot(store)
+            aliases = archive_identities(snapshot['items'])
+            index = {p['id']:p for p in snapshot['items']}
+            verified_at = dt.datetime.now(dt.timezone.utc)
             for row in report['sources']:
                 row['new_keys'] = [k for k in row['canonical_keys'] if aliases.get(k,k) in inserted]
+                delays = []
+                archive_delays = []
+                for key in {aliases[k] for k in row['new_keys']}:
+                    item = index[key]
+                    discovered = dt.datetime.fromisoformat(item.get('discovered_at') or item['observed_at'])
+                    archive_delays.append((verified_at - discovered).total_seconds())
+                    if item.get('published_at'):
+                        lag = (discovered - dt.datetime.fromisoformat(item['published_at'])).total_seconds()
+                        if lag >= 0: delays.append(lag)
+                row['collection_latency'] = {'unit':'seconds','source_to_discovery':delays,
+                    'discovery_to_archive_readback':archive_delays}
             path.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
     if args.monitor: monitor(store,args.monitor,args.state)
 

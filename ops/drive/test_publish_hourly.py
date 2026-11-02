@@ -5,6 +5,24 @@ from publish_hourly import publish_delta
 
 
 class HourlyPublicationTests(unittest.TestCase):
+    def test_delayed_package_preserves_first_discovery_and_latest_body(self):
+        store = MemoryStore()
+        publish_delta(store,[self.post(text='Newer',observed_at='2026-10-31T11:00:00Z')])
+        from publish import publish, load_snapshot
+        import tempfile, json
+        from pathlib import Path
+        from storage import pack
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'media').mkdir()
+            (root/'posts').write_text(json.dumps(self.post(text='Older')))
+            pack(root/'posts',root/'media',root/'pkg')
+            publish(store,root/'pkg')
+        row, = load_snapshot(store)['items']
+        self.assertEqual(row['discovered_at'],'2026-10-30T10:00:00+00:00')
+        self.assertEqual(row['collected_at'],'2026-10-31T11:00:00+00:00')
+        self.assertEqual(row['text'],'Newer')
+
     def post(self, **extra):
         return {'canonical_key':'telegram:example/1', 'platform':'telegram', 'post_url':'https://t.me/example/1',
                 'text':'Real post', 'published_at':'2026-10-30T09:00:00Z', 'observed_at':'2026-10-30T10:00:00Z',

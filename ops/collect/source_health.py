@@ -46,9 +46,13 @@ def update(previous, record):
     success = status == 'ok' or status in EMPTY
     failures = 0 if success else previous.get('consecutive_errors', 0) + 1
     quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
-    interval = min(168, 6 * 2**min(failures, 5)) if failures else min(72, 6 * 2**min(quiet, 4))
+    platform = record.get('platform')
+    base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
+    interval = min(base * 2**min(quiet,3), base * 5)
+    if failures:
+        interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in LIMITED | BLOCKED:
-        interval = max(interval, 24)
+        interval = max(interval, 24*60 if status in BLOCKED else 60)
     engines = dict(previous.get('engines', {}))
     for attempt in record['attempts']:
         tool = attempt.get('tool')
@@ -72,9 +76,26 @@ def update(previous, record):
                          'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
                          'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
+    if status in LIMITED:
+        label = 'Rate Limited'
+    elif status in ('login_required','http_401'):
+        label = 'Login Required'
+    elif success:
+        label = 'Healthy' if new else 'No New Posts'
+    elif record.get('canonical_keys'):
+        label = 'Partial Results'
+    elif status in BLOCKED or status.startswith(('http_', 'robots_', 'tls_')) or status in ('timeout','dns_error','challenge_required'):
+        label = 'Source Unavailable'
+    else:
+        label = 'Parsing Error'
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),
             'last_new_post_at':when if new else previous.get('last_new_post_at'),
-            'next_check_at':(checked+timedelta(hours=interval)).isoformat(), 'quiet_checks':quiet,
+            'next_check_at':(checked+timedelta(minutes=interval)).isoformat(), 'quiet_checks':quiet,
+            'source_status':label, 'collector_name':next((a['tool'] for a in record['attempts']
+                if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
+            'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
+            'last_post_id':record.get('latest_post_id') or previous.get('last_post_id'),
+            'collection_latency':record.get('collection_latency'),
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

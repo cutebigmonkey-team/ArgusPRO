@@ -92,8 +92,10 @@ def date(value):
 
 def post(source, key, url, text, published=None, media=()):
     if not url_ok(url): raise ValueError('invalid_post_url')
+    observed = now()
     return {'canonical_key':key,'platform':source['platform'],'post_url':url,'text':text[:100000],
-            'published_at':date(published),'observed_at':now(),'media':[],
+            'published_at':date(published),'observed_at':observed,'collected_at':observed,
+            'discovered_at':observed,'media':[],
             'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
             'origin':source.get('origin') if source.get('origin') in ('general','dsns') else 'unknown',
             'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
@@ -465,12 +467,13 @@ async def run(args):
         disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
     cursors={}; state_updates={}; polling={}
     adaptive=getattr(args,'adaptive',False)
+    incremental=getattr(args,'incremental',False)
     batch_time=dt.datetime.now(dt.timezone.utc)
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
-        cursors=state['sources']
-        polling=state.get('polling',{})
+        cursors=state.get('incremental_sources' if incremental else 'sources',{})
+        polling=state.get('incremental_polling' if incremental else 'polling',{})
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
@@ -478,7 +481,8 @@ async def run(args):
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set()
     x_reads = {}
     async with async_playwright() as playwright:
-        browser=await playwright.chromium.launch(headless=True)
+        import shutil
+        browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental else None)
         def health(source):
             previous=polling.get(source['id'],{})
             return previous if previous.get('url')==source['url'] else {}
@@ -506,11 +510,17 @@ async def run(args):
                 try:
                     if not source_valid(source): raise ValueError('invalid_source')
                     cursor=cursors.get(source['id'],{})
-                    items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None)
+                    native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental else None
+                    items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,parser=native)
                     if update: state_updates[source['id']]=update
                 except Exception as error:
                     status=error_code(error)
                     items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
+            elif incremental and source['platform'] in ('rss','mailru'):
+                from feed_history import collect as collect_feed
+                cursor=cursors.get(source['id'],{})
+                items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {})
+                if update: state_updates[source['id']]=update
             else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
             if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:
@@ -532,7 +542,7 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
-            if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
+            if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                 paused_platforms.add(source['platform'])
             checked_at=now()
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
@@ -554,6 +564,9 @@ async def run(args):
             record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                     'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
             record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
+            dated = [p for p in items if p.get('published_at')]
+            if dated:
+                record['latest_post_id'] = max(dated, key=lambda p: instant(p['published_at']))['canonical_key']
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
             record['parser_inputs']=normalization.pop('raw_input',0)
@@ -579,7 +592,7 @@ async def run(args):
             async def bounded():
                 try:
                     async with semaphore:
-                        if adaptive and time.monotonic()-start>18*60:
+                        if (incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60):
                             return skipped(source,'deferred_budget')
                         await asyncio.wait_for(collect_one(source),timeout=165)
                 except Exception as exc:
@@ -645,6 +658,7 @@ async def run(args):
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
+    if incremental: report['incremental'] = True
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
@@ -664,6 +678,7 @@ if __name__=='__main__':
     parser.add_argument('--telegram-history',action='store_true')
     parser.add_argument('--cursors')
     parser.add_argument('--adaptive',action='store_true')
+    parser.add_argument('--incremental',action='store_true')
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
     asyncio.run(run(args))

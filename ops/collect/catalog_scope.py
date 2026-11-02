@@ -2,9 +2,35 @@
 import argparse
 import collections
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok','x'}
+
+
+def due_batch(catalog, state, enabled, now, budget=24):
+    """Reserve half the slots for overdue public feeds and half for the whole catalog."""
+    from source_health import instant
+    due = []
+    for source in catalog['sources']:
+        if not source.get('enabled', True) or source['platform'] not in enabled:
+            continue
+        key = source['id']
+        last = state.get('incremental_polling', {}).get(key, {})
+        if last.get('url') != source['url']:
+            last = {}
+        full = state.get('polling', {}).get(key, {})
+        if full.get('url') == source['url'] and full.get('collector_status') in (
+                'login_required','http_429','http_401','http_403','robots_denied','robots_challenge_required'):
+            if full.get('next_check_at') and instant(full['next_check_at']) > now:
+                continue
+        when = last.get('next_check_at')
+        if not when or instant(when) <= now:
+            due.append((instant(when).timestamp() if when else 0, key, source))
+    due.sort(key=lambda row: row[:2])
+    fast = [s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:budget//2]
+    selected = {s['id'] for s in fast}
+    return {**catalog, 'sources':(fast+[s for _,k,s in due if k not in selected])[:budget]}
 
 
 def select(catalog,requested_only=False,facebook_only=False):
@@ -22,8 +48,15 @@ if __name__=='__main__':
     p=argparse.ArgumentParser();group=p.add_mutually_exclusive_group()
     group.add_argument('--requested-only',action='store_true')
     group.add_argument('--facebook-only',action='store_true')
+    group.add_argument('--incremental',action='store_true')
     a=p.parse_args()
     catalog=select(json.loads(Path('ops/collect/sources.json').read_text(encoding='utf-8')),a.requested_only,a.facebook_only)
     root=Path('registry');root.mkdir(exist_ok=True)
+    if a.incremental:
+        from registry import validate
+        registry = validate(json.loads((root/'collectors.json').read_bytes()))
+        enabled = {r['platform'] for r in registry['collectors'] if r['enabled']}
+        catalog = due_batch(catalog, json.loads((root/'cursors.json').read_bytes()), enabled,
+                            datetime.now(timezone.utc))
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     print(json.dumps({'sources':len(catalog['sources']),'platforms':dict(collections.Counter(s['platform'] for s in catalog['sources']))}))

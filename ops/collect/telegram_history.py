@@ -12,12 +12,13 @@ def next_before(source,body,before=None):
         match=re.fullmatch(re.escape(channel)+r'/(\d+)',node.get('data-post',''),re.I)
         if match and (before is None or int(match[1])<before): ids.append(int(match[1]))
     if not ids: return None,'no_verified_page'
-    oldest=min(ids)
     for anchor in soup.select('a.tme_messages_more[href],a[data-before]'):
         url=urlsplit(urljoin('https://t.me/s/'+channel,anchor.get('href','')))
         raw=parse_qs(url.query).get('before',[anchor.get('data-before','')])[0]
         if url.hostname!='t.me' or url.path.rstrip('/')!='/s/'+channel: continue
-        if raw.isdigit() and 0<int(raw)<=oldest and (before is None or int(raw)<before):
+        # A pinned card can predate every post on this page. The official
+        # backwards link, not the smallest card ID, defines the next page.
+        if raw.isdigit() and 0<int(raw)<=max(ids) and (before is None or int(raw)<before):
             return int(raw),'more_public_history'
     return None,'public_history_exhausted'
 
@@ -74,7 +75,7 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             if index==0:
                 ids=[int(p['canonical_key'].rsplit('/',1)[1]) for p in rows]
                 if not ids: break
-                if head and next_cursor and min(ids)>head and next_cursor>head:
+                if head and next_cursor and next_cursor>head and max(ids)>head:
                     gaps.append([next_cursor,head])
                     if len(gaps)>16:
                         # Revisit overlaps rather than lose unseen IDs when history falls behind.

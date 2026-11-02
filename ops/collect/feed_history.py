@@ -1,0 +1,69 @@
+"""Refresh the head and resume same-site RSS/Atom continuations after archive acknowledgement."""
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urljoin
+
+import feedparser
+
+from crawl_common import CrawlState
+from run import error_code, feed_entries, now
+from source_health import instant
+
+
+def collect(source, previous, *, window_hours=48):
+    crawl = CrawlState(source, 100, 3)
+    pending = list(previous.get('pending', []))
+    visited = set()
+    items = {}
+    pages = []
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    status = 'ok'
+    head = source['url']
+    for index in range(crawl.max_pages):
+        if index and not pending:
+            break
+        url = pending[0] if index else head
+        if url in visited or not crawl.allowed(url):
+            status = 'invalid_feed_continuation'
+            break
+        try:
+            body, final = crawl.read(url)
+            parsed = feedparser.parse(body)
+            if not parsed.version:
+                # Use the existing same-site HTML article and alternate-feed discovery.
+                links = crawl.consume(body, final)
+                links += crawl.pending
+                rows = list(crawl.items.values())
+                more = links if index == 0 else []
+            else:
+                rows = feed_entries(source, parsed.entries, len(parsed.entries), base_url=final)
+                rows = [p for p in rows if crawl.allowed(p['post_url'])]
+                if not rows and (parsed.bozo or parsed.entries):
+                    status = 'unverified_markup'
+                    break
+                more = [urljoin(final, link['href']) for link in parsed.feed.get('links', [])
+                        if link.get('rel') == 'next' and link.get('href')][:1]
+            fresh = [p for p in rows if not p.get('published_at') or instant(p['published_at']) >= cutoff]
+            items.update((p['canonical_key'], p) for p in fresh)
+            pages.append({'rows':len(rows), 'in_window':len(fresh)})
+            visited.add(url)
+            if index: pending.pop(0)
+            if not parsed.version or not rows or fresh:
+                for link in more:
+                    if crawl.allowed(link) and link not in visited and link not in pending:
+                        pending.append(link)
+            if len(pending) > 64:
+                # Keep the last committed frontier and retry. Never truncate unseen work.
+                return list(items.values()), 'feed_continuation_overflow', [
+                    {'tool':'public_feed_history','status':'feed_continuation_overflow','posts':len(items)}], None
+            if not parsed.version and not rows and not more:
+                status = 'unverified_markup'
+                break
+        except Exception as error:
+            status = error_code(error)
+            break
+    if status == 'ok' and not items:
+        status = 'no_new_posts'
+    checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
+    attempt = {'tool':'public_feed_history','status':status,'posts':len(items),'pages':pages,
+               'raw_rows':crawl.exclusions['raw_input'],'remaining_pages':len(pending)}
+    return list(items.values()), status, [attempt], checkpoint

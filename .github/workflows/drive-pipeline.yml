@@ -19,7 +19,7 @@ permissions:
   contents: read
 concurrency:
   group: argus-drive-writer
-  cancel-in-progress: false
+  queue: max
 jobs:
   collect:
     if: github.ref == 'refs/heads/backend_argusPRO'
