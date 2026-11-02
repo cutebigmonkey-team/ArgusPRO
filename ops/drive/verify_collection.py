@@ -36,9 +36,11 @@ def unique_items(items):
 
 
 def verify_posts(expected, snapshot):
+    from url_identity import archive_identities
     archived = unique_items(snapshot['items']); exact = 0; newer = 0; retained = 0
+    aliases = archive_identities(snapshot['items'])
     for key, post in expected.items():
-        item = archived.get(key)
+        item = archived.get(aliases.get(key,key))
         if not item or item.get('sample'): raise ValueError('collected_post_missing_from_archive')
         if item['platform'] != post['platform']: raise ValueError('archive_platform_mismatch')
         old, current = timestamp(post['observed_at']), timestamp(item['observed_at'])
@@ -46,6 +48,10 @@ def verify_posts(expected, snapshot):
         if current == old:
             expected_date=post.get('published_at')
             expected_text=post.get('text')
+            if item.get('retained_date_observed_at') and expected_date is None:
+                expected_date=item.get('published_at')
+            if item.get('retained_text_observed_at') and (not expected_text or post.get('text_may_be_truncated') is True):
+                expected_text=item['text']
             if post['platform']=='facebook':
                 if expected_date is None and item.get('facebook_date_source')=='archived_publication_date':
                     expected_date=item['published_at']

@@ -40,6 +40,25 @@ def merge(directory,catalog_path,output,shards,registry_path=None):
             if key in state_updates or key not in {s['source_id'] for s in report['sources']}:raise ValueError('Invalid cursor shard')
             state_updates[key]=value
     if seen!=expected:raise ValueError('Missing enabled sources')
+    # The same Facebook story may be returned with a numeric ID and an opaque
+    # permalink. Join only when a reader supplied the matching native story ID.
+    from url_identity import identity_keys
+    aliases={}; grouped={}
+    for key,item in sorted(posts.items()):
+        keys=identity_keys(item)
+        canonical=next((aliases[k] for k in keys if k in aliases),key)
+        for k in keys:aliases[k]=canonical
+        row=merge_observations(grouped.get(canonical),{**item,'canonical_key':canonical})
+        linked=set(row.get('identity_aliases',[])).union(keys)-{canonical}
+        if linked:row['identity_aliases']=sorted(linked)
+        grouped[canonical]=row
+    posts=grouped
+    for result in results:
+        if 'canonical_keys' in result:
+            result['canonical_keys']=sorted({aliases.get(k,k) for k in result['canonical_keys']})
+        for attempt in result.get('attempts',[]):
+            if 'keys' in attempt:
+                attempt['keys']=sorted({aliases.get(k,k) for k in attempt['keys']})
     summaries=[]
     for platform in PLATFORMS:
         if catalog.get('platform_scope') and platform not in catalog['platform_scope']:continue

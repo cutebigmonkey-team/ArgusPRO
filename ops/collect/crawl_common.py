@@ -126,6 +126,11 @@ class CrawlState:
         if self.stopped:return []
         soup=BeautifulSoup(body,'html.parser')
         urls=[p['post_url'] for p in posts] if is_feed else []
+        if is_feed and len(self.items)<self.limit:
+            import feedparser
+            more=[urljoin(url,link['href']) for link in feedparser.parse(body).feed.get('links',[])
+                  if link.get('rel')=='next' and link.get('href')]
+            urls=more[:1]+urls
         if not self.items:
             urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')[:4]
                    if n.get('type') in ('application/rss+xml','application/atom+xml')]

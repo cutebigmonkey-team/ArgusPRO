@@ -15,7 +15,7 @@ from social_links import identity
 
 
 ENDPOINT = 'https://api.fetch.tinyfish.ai'
-RETRYABLE = {'no_public_posts', 'no_verified_page', 'no_verified_posts', 'timeout',
+RETRYABLE = {'no_public_posts', 'no_verified_page', 'no_verified_posts', 'unverified_markup', 'timeout',
              'network_error', 'connection_reset', 'http_500', 'http_502', 'http_503', 'http_504'}
 STOP = {'http_401', 'http_403', 'http_429', 'login_required', 'challenge_required',
         'rate_limited', 'unexpected_destination', 'private_destination'}
@@ -153,7 +153,7 @@ class TinyFetch:
                                  and re.fullmatch(r'id=\d+', parsed.query)):
             return items, status, attempts
         async with self.lock:
-            if not self.remaining:
+            if self.remaining <= 0:
                 return items, status, attempts
             try:
                 items = await self.collect(source, limit)

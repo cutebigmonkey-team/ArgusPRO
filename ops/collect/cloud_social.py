@@ -1,5 +1,6 @@
 """Account-free upstream collectors, executed only on hosted runners."""
 import asyncio
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -165,12 +166,27 @@ def threads_rows(source, rows, limit, tool, commit=None):
     return list(items.values())
 
 
+_platform_tokens = ContextVar('platform_tokens', default={})
+
+
+def isolate_platform_tokens():
+    _platform_tokens.set({name:os.environ.pop(name,'') for name in ('ARGUS_MAX_BOT_TOKEN','ARGUS_VK_TOKEN')})
+
+
+def platform_token(name):
+    return _platform_tokens.get().get(name, os.environ.get(name,''))
+
+
+def worker_env():
+    return {k:v for k,v in os.environ.items() if k in
+            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
+
+
 async def process(command, root, output, timeout=50, extra_env=None):
     """Kill the entire process tree on deadline, cancellation, or output overflow."""
     require_cloud()
     # No inherited account/session/provider variables or archive credentials.
-    env = {k: v for k, v in os.environ.items() if k in
-           ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
+    env = worker_env()
     if extra_env:
         if set(extra_env) not in ({'ARGUS_VK_TOKEN'},{'ARGUS_MAX_BOT_TOKEN'}):
             raise ValueError('invalid_worker_environment')

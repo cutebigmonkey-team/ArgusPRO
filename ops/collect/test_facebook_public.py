@@ -46,7 +46,7 @@ class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
         from playwright.async_api import async_playwright
         script = Path(__file__).with_name('facebook_cards.js').read_text(encoding='utf-8')
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch()
+            browser = await playwright.chromium.launch(executable_path=os.getenv('ARGUS_DOM_TEST_CHROME'))
             try:
                 page = await browser.new_page()
                 await page.set_content('''<base href="https://www.facebook.com/"><form>Log in</form>

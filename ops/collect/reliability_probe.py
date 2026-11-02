@@ -3,7 +3,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -33,7 +32,7 @@ async def probe(checkout, output):
             async with gate:
                 try:
                     rows, status, attempts = await asyncio.wait_for(collect_source(browser,source,5),100)
-                except TimeoutError as exc:
+                except (TimeoutError, ValueError, OSError) as exc:
                     rows,status,attempts=[],error_code(exc),[]
             keys = set()
             for row in rows:

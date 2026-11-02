@@ -47,16 +47,18 @@ def update(previous, record):
         ok = attempt['status'] == 'ok' or attempt['status'] in EMPTY
         prior = engines.get(tool, {})
         # Wall time estimates runtime cost. Publication lag is available only for dated posts.
-        seconds = attempt.get('seconds', record['seconds'] / max(1, len(record['attempts'])))
+        seconds = attempt.get('seconds', attempt.get('wall_seconds',record['seconds'] / max(1, len(record['attempts']))))
         lag = attempt.get('publication_lag_hours')
         score = (int(ok) + min(4, fresh) + attempt.get('full', 0)/max(1,len(verified))
                  + attempt.get('dated', 0)/max(1,len(verified)) - 2*int(not ok)
                  - 2*int(attempt['status'] in LIMITED) - min(seconds/60, 2))
         if fresh and lag is not None:
             score += 1 / (1 + lag/24)
+        score -= min(1,attempt.get('max_process_rss_kib',0)/(512*1024))
         engines[tool] = {'runs':prior.get('runs',0)+1, 'successes':prior.get('successes',0)+int(ok),
                          'errors':prior.get('errors',0)+int(not ok), 'new_posts':prior.get('new_posts',0)+fresh,
-                         'last_seconds':round(seconds,2), 'last_publication_lag_hours':lag,
+                         'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
+                         'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),

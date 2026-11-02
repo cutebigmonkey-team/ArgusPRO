@@ -14,16 +14,21 @@ def merge_observations(previous, incoming):
     older, newer = sorted((previous, incoming), key=observed)
     result = dict(newer)
     # A confirmed edit can shorten a post. An excerpt cannot replace its full body.
-    if older.get('text') and (not newer.get('text') or
+    teaser=newer.get('text','').rstrip('…. ').strip()
+    shorter_preview=(newer.get('text_may_be_truncated') is True and bool(teaser) and
+                     older.get('text','').startswith(teaser) and len(older['text'])>len(newer['text']))
+    if older.get('text') and (not newer.get('text') or shorter_preview or
             (full_text(older) and newer.get('text_may_be_truncated') is True)):
+        result['retained_text_observed_at']=older['observed_at']
         for field in ('text', 'text_may_be_truncated', 'facebook_text_source'):
             if field in older:
                 result[field] = older[field]
     if not newer.get('published_at') and older.get('published_at') and not older.get('published_at_is_estimated'):
         result['published_at'] = older['published_at']
+        result['retained_date_observed_at']=older['observed_at']
         if older.get('facebook_date_source'):
             result['facebook_date_source'] = older['facebook_date_source']
-    for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('media', 100)):
+    for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('media', 100), ('identity_aliases',100)):
         if field in newer or field in older:
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
     for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments'):
@@ -31,4 +36,7 @@ def merge_observations(previous, incoming):
             result[field] = older[field]
     if older.get('files'):
         result['files'] = list({f['sha256']: f for f in older['files'] + newer.get('files', [])}.values())
+    if older.get('public_comments') or newer.get('public_comments'):
+        result['public_comments']=list({c['id']:c for c in
+            older.get('public_comments',[])+newer.get('public_comments',[])}.values())[:20]
     return result

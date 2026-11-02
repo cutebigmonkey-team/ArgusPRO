@@ -52,7 +52,7 @@ def facebook_rows(source, rows, limit):
                     row.get('created_at'), media)
         if item['text'].strip() or item['media_urls']:
             item['text_may_be_truncated'] = (not item['text'] or
-                item['text'].rstrip().endswith(('…', '...')) or bool((row.get('message') or {}).get('is_truncated')))
+                item['text'].rstrip().endswith(('…', '...')) or (row.get('message') or {}).get('is_truncated') is not False)
             if item['published_at']:
                 item['facebook_date_source'] = 'facebook_cli_created_at'
             if story_id.isdigit():
@@ -139,7 +139,7 @@ async def enrich_one(source, items, attempts):
             same = row['canonical_key'] == key or (source['platform'] == 'facebook'
                    and key == 'facebook:' + str(row.get('facebook_story_id') or ''))
             if same:
-                if len(row['text']) > len(item['text']):
+                if len(row['text']) > len(item['text']) and (item.get('text_may_be_truncated') is not False or row.get('text_may_be_truncated') is False):
                     item['text'] = row['text']
                     item['text_may_be_truncated'] = row.get('text_may_be_truncated', True)
                 item['media_urls'] = list(dict.fromkeys(item.get('media_urls', []) + row['media_urls']))[:12]

@@ -32,8 +32,8 @@
     const author = within('h2 a[href],h3 a[href],strong a[href]').find(a => a !== permalink);
     let metadata = {};
     try { metadata = JSON.parse(card.getAttribute('data-ft') || '{}'); } catch {}
-    const time = permalink.querySelector('time[datetime],[data-utime]') ||
-      within('header time[datetime],header [data-utime],abbr[data-utime],time[datetime]')[0];
+    const stamps = within('header time[datetime],header [data-utime],abbr[data-utime],time[datetime]');
+    const time = permalink.querySelector('time[datetime],[data-utime]') || (stamps.length === 1 ? stamps[0] : null);
     const stamp = time?.dateTime || time?.getAttribute('data-utime') || permalink.getAttribute('data-utime') || '';
     rows.push({url: permalink.href, ownerUrl: author?.href || '',
       ownerId: String(metadata.content_owner_id_new || metadata.page_id || ''),

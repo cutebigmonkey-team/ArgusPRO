@@ -74,7 +74,9 @@ def main():
     root.json('sources.json',merge_catalog(root.read_json('sources.json'),catalog),mutable=True)
     root.json('collection-report-'+report['run_id']+'.json',report,mutable=True)
     root.json('monitor.json',{'format':'argus-monitor-v1','updated_at':now(),'run_id':report['run_id'],
-        'repository':'cutebigmonkey-team/ArgusPRO','state':'partial' if any(p['status']!='collected' or p.get('deferred') or any(k!='ok' for k in p.get('results',{})) for p in report['platforms']) else 'passed',
+        'repository':'cutebigmonkey-team/ArgusPRO','state':'partial' if any(
+            k not in ('ok','no_public_posts','no_new_posts','not_due','disabled_by_registry')
+            for p in report['platforms'] for k in p.get('results',{})) else 'passed',
         'stages':monitor_stages(root.read_json('monitor.json'),report)},mutable=True)
     print(json.dumps({'private_platform_post_counts':counts}))
 

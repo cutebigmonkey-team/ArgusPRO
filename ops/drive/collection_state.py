@@ -8,11 +8,12 @@ from publish import load_snapshot
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from cloud_social import require_cloud
 from source_health import update
+from url_identity import archive_identities
 
 
 def commit(store,report):
     state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
-    archived={p['id'] for p in load_snapshot(store)['items']}
+    archived=archive_identities(load_snapshot(store)['items'])
     for source in report['sources']:
         for key in source.get('canonical_keys',[]):
             if key not in archived: raise ValueError('cursor_before_archive')
@@ -32,6 +33,8 @@ def commit(store,report):
         updated = update(health.get(key, {}), row)
         if updated:
             health[key] = updated
+            for field in ('last_checked_at','last_success_at','last_new_post_at','next_check_at','collector_status','consecutive_errors'):
+                row[field]=updated.get(field)
             cursor = state['sources'].get(key, {})
             if cursor.get('url') == row['url']:
                 updated['pagination_cursor'] = cursor.get('before')
@@ -48,7 +51,10 @@ def main():
         state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
         path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(state),encoding='utf-8')
         print(json.dumps({'prepared_cursors':len(state['sources'])}))
-    else: print(json.dumps(commit(store,json.loads(path.read_text(encoding='utf-8')))))
+    else:
+        report=json.loads(path.read_text(encoding='utf-8'))
+        print(json.dumps(commit(store,report)))
+        path.write_text(json.dumps(report,ensure_ascii=False),encoding='utf-8')
 
 
 if __name__=='__main__': main()

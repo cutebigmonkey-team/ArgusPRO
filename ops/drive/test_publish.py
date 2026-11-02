@@ -87,6 +87,26 @@ class PublicationTests(unittest.TestCase):
         catalog=self.store.read_json('catalog.json')
         self.store.files[catalog['snapshot_name']]=b'{"items":[]}'
         with self.assertRaises(ValueError): load_snapshot(self.store)
+
+    def test_legacy_facebook_aliases_share_one_archive_delta(self):
+        media=self.root/'empty';media.mkdir()
+        posts=self.root/'observations.jsonl'
+        item={'platform':'facebook','canonical_key':'facebook:pfbidABC','facebook_story_id':'55',
+              'post_url':'https://www.facebook.com/example/posts/pfbidABC','text':'Original body','published_at':'2026-01-01T00:00:00Z',
+              'text_may_be_truncated':False,'observed_at':'2026-01-02T00:00:00Z','media':[]}
+        for i in range(2):
+            if i:
+                item.update(canonical_key='facebook:55',post_url='https://www.facebook.com/example/posts/55',
+                            published_at=None,text='Original…',text_may_be_truncated=True,observed_at='2026-01-03T00:00:00Z')
+            posts.write_text(json.dumps(item)+'\n',encoding='utf-8')
+            archive=self.root/f'alias-{i}.zip';pack(posts,media,archive)
+            new=publish(self.store,archive,measure=True)['new_keys']
+            self.assertEqual(new,[] if i else ['facebook:pfbidABC'])
+            self.assertEqual(publish(self.store,archive,measure=True)['new_keys'],new)
+        saved,=load_snapshot(self.store)['items']
+        self.assertEqual((saved['id'],saved['text']),('facebook:pfbidABC','Original body'))
+        self.assertTrue(saved['published_at'])
+        self.assertIn('facebook:55',saved['identity_aliases'])
     def test_monitor_whitelists_metrics_and_omits_sensitive_details(self):
         p=self.root/'yt-dlp/result.json';p.parent.mkdir();p.write_text(json.dumps({'status':'passed','error':'secret',
             'validation':{'source_url':'private'},'capture':{'wall_seconds':1.2,'max_process_rss_kib':100,'token':'secret'}}))

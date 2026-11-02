@@ -1,12 +1,11 @@
 """Official MAX SDK is available only for explicitly mapped bot-admin channels."""
 import datetime as dt
 import json
-import os
 from pathlib import Path
 import re
 import tempfile
 from urllib.parse import urlsplit
-from cloud_social import require_cloud,process,tool_root,MANIFEST
+from cloud_social import require_cloud,process,tool_root,MANIFEST,platform_token
 
 
 def normalize(source,rows,chat_id):
@@ -33,7 +32,7 @@ async def collect(source,limit):
     require_cloud()
     configs=json.loads(Path(__file__).with_name('max-channels.json').read_text())['channels']
     config=next((c for c in configs if c.get('url','').rstrip('/')==source['url'].rstrip('/')),None)
-    status='requires_max_channel_mapping' if not config else 'requires_max_bot_token' if not os.environ.get('ARGUS_MAX_BOT_TOKEN') else None
+    status='requires_max_channel_mapping' if not config else 'requires_max_bot_token' if not platform_token('ARGUS_MAX_BOT_TOKEN') else None
     items=[]
     if status is None:
         chat_id=config.get('chat_id')
@@ -42,7 +41,7 @@ async def collect(source,limit):
             root=Path(directory); request=root/'request.json'; output=root/'result.json'
             request.write_text(json.dumps({'chat_id':chat_id,'limit':min(limit,100)}))
             code,status,_=await process([str(tool_root()/'max-read'),str(request),str(output)],root,output,timeout=20,
-                extra_env={'ARGUS_MAX_BOT_TOKEN':os.environ['ARGUS_MAX_BOT_TOKEN']})
+                extra_env={'ARGUS_MAX_BOT_TOKEN':platform_token('ARGUS_MAX_BOT_TOKEN')})
             if not status and not code:
                 data=json.loads(output.read_text()); items=normalize(source,data.get('rows') or [],chat_id); status=data['status']
                 if status=='ok':status='ok' if items else 'no_verified_posts'

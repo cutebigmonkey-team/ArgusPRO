@@ -162,9 +162,9 @@ def fbgql(source, http, limit=5, diagnostics=None):
                     raise
                 diagnostics['pagination_stop'] = error.status
                 raise RequestRejected(error.status) from None
+    original_transport = runner.SyncTransport
     runner.SyncTransport = Transport
-    # Read the available feed page. Do not let
-    # duplicate cursors discard a useful partial page by exhausting the budget.
+    # Keep the first page and stop when a continuation yields no new IDs.
     original_cap = runner._under_post_cap
     runner._under_post_cap = more
     job = ScrapeJob(page=source['url'], max_posts=limit, posts_only=True, anonymous=True,
@@ -185,6 +185,7 @@ def fbgql(source, http, limit=5, diagnostics=None):
         raise
     finally:
         runner._under_post_cap = original_cap
+        runner.SyncTransport = original_transport
     diagnostics['raw_posts'] = len(plan.posts)
     expected = owner(source['url'])
     rows = []

@@ -73,7 +73,17 @@ class FullCollectionTests(unittest.TestCase):
 
     def test_exhausted_history_still_refreshes_new_posts(self):
         result,calls=self.run_history({None:page(range(41,61),41)},{'before':None,'exhausted':True})
-        self.assertEqual(calls,[None]);self.assertEqual(len(result[0]),20);self.assertIsNone(result[3])
+        self.assertEqual(calls,[None]);self.assertEqual(len(result[0]),20);self.assertEqual(result[3]['head_id'],60)
+
+    def test_missed_heads_resume_gap_separately_from_archived_history(self):
+        previous={'before':11,'exhausted':False,'head_id':40}
+        result,calls=self.run_history({None:page(range(81,101),81),81:page(range(61,81),61),11:page(range(1,11))},previous)
+        self.assertEqual(calls,[None,81,11])
+        self.assertEqual(result[3]['gaps'],[[61,40]])
+        self.assertTrue(result[3]['exhausted'])
+        resumed,calls=self.run_history({None:page(range(81,101),81),61:page(range(41,61),41),41:page(range(21,41),21)},result[3])
+        self.assertEqual(calls,[None,61,41])
+        self.assertEqual(resumed[3]['gaps'],[])
 
     def test_expanded_limit_reaches_actual_adapter(self):
         import embed_social,run

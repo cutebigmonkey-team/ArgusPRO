@@ -32,8 +32,14 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
     previous=previous or {}; fetcher=fetcher or fetch; parser=parser or telegram_page
     result={}; pages=[]; before=previous.get('before'); update=None; exhausted=bool(previous.get('exhausted'))
     if before is not None and (type(before) is not int or before<1): raise ValueError('invalid_history_cursor')
+    head=previous.get('head_id')
+    gaps=[list(pair) for pair in previous.get('gaps',[])]
+    if ((head is not None and (type(head) is not int or head<1)) or len(gaps)>16 or
+            any(len(pair)!=2 or any(type(n) is not int for n in pair) or not 0<pair[1]<pair[0] for pair in gaps)):
+        raise ValueError('invalid_history_cursor')
     for index in range(max_pages):
-        cursor=None if index==0 else before
+        fill_gap=index>0 and bool(gaps) and (index==1 or exhausted)
+        cursor=None if index==0 else gaps[0][0] if fill_gap else before
         url='https://t.me/s/'+channel+('?'+'before='+str(cursor) if cursor else '')
         try:
             body,final=fetcher(url)
@@ -45,22 +51,31 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             next_cursor,status=next_before(source,body,cursor)
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
             if status=='no_verified_page': break
-            if index==0 and previous:
-                if exhausted: break
-                # Keep the committed historical cursor; the head is refreshed
-                # independently so new posts do not move history forward again.
-                if before is not None: pause(1); continue
-            if status=='no_verified_page': break
-            before=next_cursor; exhausted=status=='public_history_exhausted'
+            if index==0:
+                ids=[int(p['canonical_key'].rsplit('/',1)[1]) for p in rows]
+                if not ids: break
+                if head and next_cursor and min(ids)>head and next_cursor>head:
+                    gaps.append([next_cursor,head])
+                    if len(gaps)>16:
+                        # Revisit overlaps rather than lose unseen IDs when history falls behind.
+                        gaps[-2:]=[[gaps[-1][0],gaps[-2][1]]]
+                head=max([head or 0,*ids])
+            if fill_gap:
+                if not next_cursor or next_cursor<=gaps[0][1]:
+                    gaps.pop(0)
+                else:
+                    gaps[0][0]=next_cursor
+            elif index>0 or not previous:
+                before=next_cursor; exhausted=status=='public_history_exhausted'
             update={'url':source['url'],'before':before,'exhausted':exhausted,'updated_at':now(),
+                    'head_id':head,'gaps':[pair.copy() for pair in gaps],
                     'scope':'anonymous_public_history','tool':'tg-radar+TelegramChannels'}
-            if exhausted: break
+            if exhausted and not gaps: break
             pause(1)
         except Exception as error:
             status=error_code(error); pages.append({'before':cursor,'status':status,'posts':0}); break
     status=pages[-1]['status'] if pages else 'no_public_posts'
-    failures={'http_401','http_403','http_429','login_required','challenge_required','timeout','collection_failed'}
-    overall=status if status in failures or status.startswith('http_') else 'ok' if result else status
+    overall='ok' if result and status in ('more_public_history','public_history_exhausted') else status
     return list(result.values()),overall,[{'tool':'telegram_public_history','status':overall,'posts':len(result),
         'pages':pages,'history_state':'public_history_exhausted' if exhausted else 'pending',
         'full_platform_history_guaranteed':False}],update

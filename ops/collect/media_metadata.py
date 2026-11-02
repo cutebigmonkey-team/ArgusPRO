@@ -105,9 +105,10 @@ async def extract(source,limit=5,timeout=45,flat=True):
     with tempfile.TemporaryDirectory(prefix='argus-media-') as temp:
         root=Path(temp);out=root/'out.json';err=root/'err.txt';timing=root/'time.txt'
         with out.open('wb') as stdout,err.open('wb') as stderr:
+            from cloud_social import worker_env
             process=await asyncio.create_subprocess_exec('/usr/bin/time','-o',str(timing),'-f',
                 'user_seconds=%U\nsystem_seconds=%S\nmax_process_rss_kib=%M',*command,
-                stdout=stdout,stderr=stderr,stdin=asyncio.subprocess.DEVNULL,start_new_session=True)
+                stdout=stdout,stderr=stderr,stdin=asyncio.subprocess.DEVNULL,start_new_session=True,env=worker_env())
             try:
                 while process.returncode is None:
                     if time.monotonic()-start>timeout:status='timeout';break

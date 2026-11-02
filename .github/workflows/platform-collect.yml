@@ -155,6 +155,7 @@ jobs:
           ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
           PUBLIC_PAGE: ${{ inputs.public_page }}
           ADAPTIVE: ${{ inputs.adaptive }}
+          ARGUS_TINYFISH_FREE_URLS_PER_RUN: ${{ vars.ARGUS_TINYFISH_FREE_URLS_PER_RUN || '0' }}
           ARGUS_FACEBOOK_BROWSER_ONLY: ${{ inputs.facebook_only }}
           TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
           LITELLM_LOCAL_MODEL_COST_MAP: 'True'

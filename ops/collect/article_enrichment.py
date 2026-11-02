@@ -39,8 +39,10 @@ def row_post(source,row):
     import hashlib
     import datetime as dt
     from run import post,plain
-    item=post(source,source['platform']+':'+hashlib.sha256(row['url'].encode()).hexdigest(),
-              row['url'],plain(row['text']),row['published_at'],row.get('media',[]))
+    from url_identity import clean_permalink
+    url=clean_permalink(row['url'])
+    item=post(source,source['platform']+':'+hashlib.sha256(url.encode()).hexdigest(),
+              url,plain(row['text']),row['published_at'],row.get('media',[]))
     item['capture_mode']=row['capture_mode']
     if row.get('published_at') and not item['published_at']:
         try:

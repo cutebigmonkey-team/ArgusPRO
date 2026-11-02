@@ -15,6 +15,7 @@ from drive_store import from_environment, encoded, MAX_JSON
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
 from record_quality import merge_observations
+from url_identity import archive_identities, identity_keys
 
 FORMAT = 'argus-drive-catalog-v1'
 
@@ -47,15 +48,20 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                     file_id = store.put('media-'+sha,(extracted/entry['path']).read_bytes())
                     media[sha] = {'sha256':sha,'drive_id':file_id,'size':entry['size']}
             items = {item['id']:item for item in previous['items']}
+            aliases = archive_identities(previous['items'])
             new_keys = []
             for post in posts:
-                old = items.get(post['canonical_key'])
+                keys = identity_keys(post)
+                archive_id = next((aliases[k] for k in keys if k in aliases), keys[0])
+                old = items.get(archive_id)
+                for k in keys:
+                    aliases.setdefault(k,archive_id)
                 if not old:
-                    new_keys.append(post['canonical_key'])
+                    new_keys.append(archive_id)
                 names = {entry.get('sha256'):str(entry.get('name','')) for entry in post.get('evidence_files',[]) if isinstance(entry,dict)}
                 files = [{**media[sha],'name':Path(names.get(sha) or sha).name} for sha in post['media']]
-                items[post['canonical_key']] = {
-                    'id':post['canonical_key'],'platform':post['platform'],'url':post['post_url'],
+                items[archive_id] = {
+                    'id':archive_id,'platform':post['platform'],'url':post['post_url'],
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
                     'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool') or post.get('capture_mode',''), 'files':files,
                     'source_id':post.get('source_id',''),'source_url':post.get('source_url',''),
@@ -66,16 +72,20 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                 if post['platform'] == 'instagram':
                     comments = post.get('instagram_comments') or (old or {}).get('instagram_comments')
                     if isinstance(comments, list) and comments:
-                        items[post['canonical_key']]['instagram_comments'] = comments[:20]
+                        items[archive_id]['instagram_comments'] = comments[:20]
                 if post['platform'] == 'tiktok':
-                    saved = items[post['canonical_key']]
+                    saved = items[archive_id]
                     analysis_text = post.get('video_analysis_text') or (old or {}).get('video_analysis_text')
                     if isinstance(analysis_text, str) and analysis_text.strip():
                         saved['video_analysis_text'] = analysis_text[:20000]
                         if not saved['text'].endswith(saved['video_analysis_text']):
                             saved['text'] = (saved['text'][:79998] + '\n\n' + saved['video_analysis_text']).strip()
                 if post['platform']=='facebook':
-                    saved=items[post['canonical_key']]
+                    saved=items[archive_id]
+                    if post.get('public_comments'):
+                        saved['public_comments']=[{'id':c['id'][:200],'text':c['text'][:4000]}
+                            for c in post['public_comments'][:20] if isinstance(c,dict) and
+                            isinstance(c.get('id'),str) and isinstance(c.get('text'),str)]
                     for field in ('facebook_text_source','facebook_date_source','facebook_story_id'):
                         if post.get(field):
                             saved[field]=post[field]
@@ -86,7 +96,10 @@ def publish(store, archive, allow_sample=False, *, measure=False):
                         teaser=re.sub(r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$','',saved['text'],flags=re.I).strip()
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
-                items[post['canonical_key']] = merge_observations(old, items[post['canonical_key']])
+                merged = merge_observations(old, items[archive_id])
+                linked = set((old or {}).get('identity_aliases',[])).union(keys)-{archive_id}
+                if linked: merged['identity_aliases'] = sorted(linked)
+                items[archive_id] = merged
             snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
             # Couple insertion deltas to the same atomic catalog pointer as the posts.
@@ -157,8 +170,9 @@ def main():
                 raise ValueError('archive_delta_unavailable')
             inserted = set(result['new_keys'])
             report['new_to_archive'] = len(inserted)
+            aliases = archive_identities(load_snapshot(store)['items'])
             for row in report['sources']:
-                row['new_keys'] = sorted(inserted.intersection(row['canonical_keys']))
+                row['new_keys'] = [k for k in row['canonical_keys'] if aliases.get(k,k) in inserted]
             path.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
     if args.monitor: monitor(store,args.monitor,args.state)
 

@@ -1,7 +1,6 @@
 """Bounded subprocess adapters; isolated event loops and a hard lifetime limit."""
 import asyncio
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -30,7 +29,8 @@ async def collect(source,limit,settings):
     with tempfile.TemporaryDirectory(prefix='argus-crawler-') as temp:
         root=Path(temp);request=root/'request.json';output=root/'result.json'
         request.write_text(json.dumps({'source':source,'limit':min(limit,5),'max_pages':settings['max_pages']}),encoding='utf-8')
-        env={**os.environ,'CRAWLEE_STORAGE_DIR':str(root/'storage'),'CRAWLEE_PURGE_ON_START':'true',
+        from cloud_social import worker_env
+        env={**worker_env(),'CRAWLEE_STORAGE_DIR':str(root/'storage'),'CRAWLEE_PURGE_ON_START':'true',
              'CRAWL4_AI_BASE_DIRECTORY':str(root),'ARGUS_ENHANCED_COLLECTION':'1','LITELLM_LOCAL_MODEL_COST_MAP':'True'}
         with (root/'worker.log').open('wb') as log:
             process=await asyncio.create_subprocess_exec(sys.executable,str(Path(__file__).with_name('crawl_worker.py')),

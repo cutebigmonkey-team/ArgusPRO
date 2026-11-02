@@ -9,7 +9,7 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from cloud_social import STOP, process, require_cloud, tool_root
+from cloud_social import STOP, process, require_cloud, tool_root, platform_token
 
 MANIFEST = json.loads(Path(__file__).with_name('remaining-upstreams.json').read_text())
 CHAINS = {'facebook': ('fbgql', 'skraper', 'socialfetch', 'granary'),
@@ -68,6 +68,8 @@ def normalize(source, rows, limit, tool, commit=None):
         item = post(source, key, social_url(url), text, stamp, media)
         item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
         if tool == 'fbgql' and str(row.get('facebook_story_id','')).isdigit():
+            if identity[1].isdigit() and identity[1]!=str(row['facebook_story_id']):
+                continue
             item['facebook_story_id'] = str(row['facebook_story_id'])
             if item['published_at']:
                 item['facebook_date_source'] = 'story_creation_time'
@@ -90,7 +92,7 @@ async def adapter(source, limit, tool):
         return [], diagnostic(tool, 'invalid_source', [])
     if not 1 <= limit <= 100:
         raise ValueError('invalid_limit')
-    if tool == 'vkrss' and not os.environ.get('ARGUS_VK_TOKEN'):
+    if tool == 'vkrss' and not platform_token('ARGUS_VK_TOKEN'):
         return [], diagnostic(tool, 'requires_vk_token', [])
     with tempfile.TemporaryDirectory(prefix='argus-remaining-') as directory:
         work = Path(directory)
@@ -101,7 +103,7 @@ async def adapter(source, limit, tool):
                    str(request), str(output)]
         # The token is explicitly scoped to the one reserve worker; archive and
         # registry credentials never enter collector subprocesses.
-        extra = {'ARGUS_VK_TOKEN':os.environ['ARGUS_VK_TOKEN']} if tool == 'vkrss' else None
+        extra = {'ARGUS_VK_TOKEN':platform_token('ARGUS_VK_TOKEN')} if tool == 'vkrss' else None
         code, status, _ = await process(command, work, output, timeout=55, extra_env=extra)
         if status or code or not output.exists():
             return [], diagnostic(tool, status or 'worker_failed', [])

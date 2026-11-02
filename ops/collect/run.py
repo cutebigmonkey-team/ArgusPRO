@@ -5,7 +5,7 @@ produce reports, never synthetic posts. Media URLs are retained, not downloaded.
 """
 import argparse
 import asyncio
-import calendar
+from email.utils import parsedate_to_datetime
 import collections
 import datetime as dt
 import hashlib
@@ -26,7 +26,7 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
-from source_health import instant, reader_history, SKIPPED
+from source_health import instant, reader_history
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -135,24 +135,42 @@ def feed_posts(source, body, limit):
         url=entry.get('link','')
         if not url_ok(url): continue
         platform=source['platform']
+        if platform in ('rss','mailru'):
+            from url_identity import clean_permalink
+            url=clean_permalink(url)
         identity=entry.get('yt_videoid') if platform=='youtube' else None
+        if platform=='reddit':
+            path=urllib.parse.urlsplit(url)
+            owner=re.match(r'/r/([\w]+)/?',urllib.parse.urlsplit(source['url']).path,re.I)
+            target=re.fullmatch(r'/r/([\w]+)/comments/([a-z0-9]+)(?:/[^/]*)?/?',path.path,re.I)
+            if not owner or not target or path.hostname not in HOSTS['reddit'] or owner[1].lower()!=target[1].lower():continue
+            identity=target[2].lower()
+            url='https://www.reddit.com/r/'+target[1]+'/comments/'+identity+'/'
         key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
         if key in seen: continue
-        stamp=entry.get('published_parsed')
-        published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
+        published=feed_date(entry)
         content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
         text='\n\n'.join(dict.fromkeys(s for s in (plain(entry.get('title','')),plain(content)) if s))
         media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]
+        media.extend(e.get('url','') for e in entry.get('media_thumbnail',[]))
         item=post(source,key,url,text,published,media)
         if not text and not item['media_urls']: continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
         from social_links import extract
         item['outbound_social_links']=extract(content,url)
         items.append(item)
         seen.add(key)
         if len(items)>=limit: break
     return items
+
+def feed_date(entry):
+    raw=entry.get('published')
+    if not raw:return None
+    iso=date(raw)
+    if iso:return iso
+    try:return date(parsedate_to_datetime(raw).isoformat())
+    except (ValueError,TypeError,OverflowError):return None
 
 def feeds(source, limit):
     url=source['url']; platform=source['platform']
@@ -400,8 +418,17 @@ async def run(args):
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Collection requires a GitHub-hosted runner')
     from tinyfish_fetch import TinyFetch
+    from cloud_social import isolate_platform_tokens
+    isolate_platform_tokens()
     actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None)
     tinyfish = TinyFetch()
+    if 'ARGUS_TINYFISH_FREE_URLS_PER_RUN' in os.environ:
+        allowance=os.environ['ARGUS_TINYFISH_FREE_URLS_PER_RUN']
+        total=min(12,int(allowance)) if re.fullmatch(r'[0-9]{1,2}',allowance) else 0
+        # A profile lookup plus its verified details can need up to four URLs.
+        offset=int(os.environ.get('GITHUB_RUN_NUMBER','0'))%args.shard_count
+        position=(args.shard_index-offset)%args.shard_count
+        tinyfish.remaining=min(4,max(0,total-4*position)) if args.shard_count>1 else total
     start=time.monotonic();root=Path(args.output);root.mkdir(parents=True,exist_ok=True)
     catalog=json.loads(Path(args.sources).read_text(encoding='utf-8'))
     sources=catalog['sources']; results=[]; all_posts={}
@@ -439,8 +466,7 @@ async def run(args):
 
         async def collect_one(source):
             begin=time.monotonic()
-            if source['platform'] in disabled:items,status,attempts=[],'disabled_by_registry',[]
-            elif source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
+            if source['platform'] in paused_platforms:items,status,attempts=[],'deferred_rate_limit',[]
             elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
                 from telegram_history import collect as collect_history
                 try:
@@ -452,15 +478,20 @@ async def run(args):
             else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token)
             if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
-            if items and status == 'ok' and os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook', 'x'):
-                from facebook_x import enrich_one
-                await enrich_one(source, items, attempts)
-            if items and status == 'ok' and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
-                from source_adapters import WALL, enrich_detail, enrich_media
-                if not any(a['status'] in WALL for a in attempts):
-                    await enrich_detail(source, items, attempts, actor_token)
-                if args.media_fallback and os.getenv('ARGUS_COBALT_READY') == '1' and not any(a['status'] in WALL for a in attempts):
-                    await enrich_media(items, attempts)
+            if items and status=='ok':
+                try:
+                    async with asyncio.timeout(max(.01,155-(time.monotonic()-begin))):
+                        if os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook','x'):
+                            from facebook_x import enrich_one
+                            await enrich_one(source,items,attempts)
+                        if os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
+                            from source_adapters import WALL, enrich_detail, enrich_media
+                            if not any(a['status'] in WALL for a in attempts):
+                                await enrich_detail(source,items,attempts,actor_token)
+                            if args.media_fallback and os.getenv('ARGUS_COBALT_READY')=='1' and not any(a['status'] in WALL for a in attempts):
+                                await enrich_media(items,attempts)
+                except Exception as error:
+                    attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
             if (status=='http_429' or any(a.get('status')=='http_429' for a in attempts)) and any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION')) and source['platform'] in ('telegram','threads','instagram','facebook','vk','ok','tiktok','x'):
                 paused_platforms.add(source['platform'])
             checked_at=now()
@@ -505,8 +536,6 @@ async def run(args):
                 return skipped(source,'not_due')
             reader_history.set(previous.get('engines',{}))
             async def bounded():
-                if adaptive and time.monotonic()-start>18*60:
-                    return skipped(source,'deferred_budget')
                 try:
                     async with semaphore:
                         if adaptive and time.monotonic()-start>18*60:

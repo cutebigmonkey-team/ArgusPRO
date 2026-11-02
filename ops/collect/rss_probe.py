@@ -1,6 +1,4 @@
 """Compare a clean RSSHub container and public gateways; no archive writes."""
-import calendar
-import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -10,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import feedparser
-from run import safe_url, HOSTS, IDENTITIES, error_code
+from run import safe_url, HOSTS, IDENTITIES, error_code, feed_date
 
 HUBS=('http://127.0.0.1:1200','https://rsshub.app','https://rsshub.pseudoyu.com')
 BRIDGES=('https://rss-bridge.org/bridge01/','https://rss-bridge.sans-nuage.fr/','https://rssbridge.flossboxin.org.in/')
@@ -41,8 +39,7 @@ def candidates(body,source):
             identity=re.search(IDENTITIES[platform],parts.path)
             if not identity:continue
             if platform=='x' and parts.path.split('/')[1].lower()!=urllib.parse.urlsplit(source['url']).path.strip('/').lower():continue
-            stamp=entry.get('published_parsed')
-            published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
+            published=feed_date(entry)
             items[identity[1]]={'url':url,'published_at':published}
         except (ValueError,TypeError,IndexError,OverflowError):continue
     return {'feed_entries':len(parsed.entries),'candidate_posts':len(items),'examples':list(items.values())[:3],

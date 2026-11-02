@@ -7,6 +7,7 @@ import tempfile
 from drive_store import DriveStore, from_environment
 from publish import publish, load_snapshot
 from record_quality import merge_observations
+from url_identity import archive_identities, identity_keys
 from platform_views import render_posts
 from verify_collection import unique_items
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'local-storage'))
@@ -15,13 +16,23 @@ from storage import pack, timestamp
 
 def changes(posts, snapshot):
     archived = unique_items(snapshot['items']); changed = []; new = 0
+    aliases = archive_identities(snapshot['items'])
+    observations = {}
+    for post in posts:
+        keys = identity_keys(post)
+        key = next((aliases[k] for k in keys if k in aliases), keys[0])
+        for k in keys: aliases.setdefault(k,key)
+        row = {**post,'canonical_key':key}
+        others = set(keys)-{key}
+        if others: row['identity_aliases']=sorted(others)
+        observations[key]=merge_observations(observations.get(key),row)
     fields = (('platform','platform'), ('post_url','url'), ('text','text'), ('published_at','published_at'),
               ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'),
               ('outbound_social_links','outbound_social_links'))
     def value(row, field):
         result = row.get(field, [] if field in ('media_urls','outbound_social_links') else None)
         return timestamp(result) if field=='published_at' and result else result
-    for post in posts:
+    for post in observations.values():
         old = archived.get(post['canonical_key'])
         if old is None: new += 1
         effective = merge_observations(old, {**post, 'url':post['post_url']})
@@ -44,7 +55,8 @@ def publish_delta(store, posts):
     after = load_snapshot(store); indexed = unique_items(after['items'])
     if len(after['items']) != len(before['items']) + new: raise ValueError('unexpected_archive_growth')
     if changes(posts, after)[0]: raise ValueError('hourly_content_readback_mismatch')
-    if any(p['canonical_key'] not in indexed for p in posts): raise ValueError('hourly_post_missing')
+    aliases=archive_identities(after['items'])
+    if any(not any(k in aliases for k in identity_keys(p)) for p in posts): raise ValueError('hourly_post_missing')
     return after, {'new_posts':new, 'updated_posts':len(changed)-new, 'unchanged_posts':len(posts)-len(changed),
                    'archive_posts':len(indexed), 'duplicate_canonical_keys':0,
                    'replay':'unchanged' if changed else 'no_archive_write_needed'}, {p['platform'] for p in changed}

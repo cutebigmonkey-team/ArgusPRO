@@ -17,7 +17,7 @@ class CheckpointTests(unittest.TestCase):
 
     def test_committed_cursor_replays_without_duplicates(self):
         store=MemoryStore()
-        with patch('collection_state.load_snapshot',return_value={'items':[{'id':'telegram:example/1'}]}):
+        with patch('collection_state.load_snapshot',return_value={'items':[{'id':'telegram:example/1','platform':'telegram'}]}):
             result=commit(store,self.report());before=dict(store.files);commit(store,self.report())
         self.assertEqual(result['telegram_sources_with_cursor'],1);self.assertEqual(before,store.files)
 

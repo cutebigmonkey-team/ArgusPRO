@@ -1,6 +1,4 @@
 """Bounded Instagram RSS-Bridge client. The public operator controls its cache."""
-import calendar
-import datetime as dt
 import re
 import threading
 import time
@@ -25,7 +23,7 @@ def profile(source):
 
 
 def parse(body,source,limit):
-    from run import HOSTS, plain, post
+    from run import HOSTS, plain, post, feed_date
     name=profile(source);feed=feedparser.parse(body);items={}
     # Post URLs contain no owner. Verify the feed's original profile URL first.
     try:
@@ -43,8 +41,7 @@ def parse(body,source,limit):
             # Reject recommendations/reposts attributed to a different owner.
             authors=entry.get('authors',[])
             if authors and any(str(a.get('name','')).lstrip('@').lower()!=name.lower() for a in authors):continue
-            stamp=entry.get('published_parsed')
-            published=dt.datetime.fromtimestamp(calendar.timegm(stamp),dt.timezone.utc).isoformat() if stamp else None
+            published=feed_date(entry)
             content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
             text=plain(content) or plain(entry.get('title',''))
             media=[e.get('href','') for e in entry.get('enclosures',[])]+[e.get('url','') for e in entry.get('media_content',[])]

@@ -115,7 +115,7 @@ async def collect(browser,source,limit):
                     await page.evaluate('window.scrollBy(0,window.innerHeight)')
                     await page.wait_for_timeout(900)
                 if items:return list(items.values())[:limit]
-                last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'no_public_posts'
+                last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'unverified_markup'
             except Exception as error:
                 last=error_code(error)
                 if last in ('http_429','challenge_required'):

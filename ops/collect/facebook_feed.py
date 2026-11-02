@@ -8,7 +8,7 @@ from urllib.parse import urlencode, urlsplit
 
 from browser_public import context_for, facebook_owned, normalize_rows, page_error
 from public_embeds import timestamp
-from run import HOSTS, error_code, post, social_url
+from run import HOSTS, error_code, post
 from social_links import identity
 
 MAX_RESPONSE = 8 * 1024 * 1024
@@ -62,7 +62,8 @@ def extract(payload, detail=False):
                 if key in ('timeline_list_feed_units', 'group_feed') and isinstance(child, dict):
                     stories.extend(edge['node'] for edge in child.get('edges') or []
                                    if isinstance(edge, dict) and isinstance(edge.get('node'), dict))
-                    more = (child.get('page_info') or {}).get('has_next_page')
+                    info = child.get('page_info')
+                    more = info.get('has_next_page') if isinstance(info,dict) else None
                     if isinstance(more, bool):
                         flags.append(more)
                 elif detail and key == 'node_v2' and isinstance(child, dict):
@@ -75,22 +76,29 @@ def extract(payload, detail=False):
 
 def story_post(source, story, required_key=None):
     from run import date
-    sections = story.get('comet_sections') or {}
-    content = (sections.get('content') or {}).get('story') or {}
-    timed = (sections.get('timestamp') or {}).get('story') or {}
+    def branch(node,*fields):
+        for field in fields:
+            node=node.get(field) if isinstance(node,dict) else None
+        return node if isinstance(node,dict) else {}
+    if not isinstance(story,dict):return None
+    content = branch(story,'comet_sections','content','story')
+    timed = branch(story,'comet_sections','timestamp','story')
     post_id = str(story.get('post_id') or '')
     post_id = post_id or str(content.get('post_id') or '')
     if not post_id.isdigit() or str(content.get('post_id') or post_id) != post_id:
         return None
-    message_story = ((content.get('comet_sections') or {}).get('message') or {}).get('story') or {}
+    message_story = branch(content,'comet_sections','message','story')
     if str(message_story.get('post_id') or post_id) != post_id:
         return None
     actors = content.get('actors') or story.get('actors') or timed.get('actors') or []
-    author = actors[0] if actors and isinstance(actors[0], dict) else {}
+    author = actors[0] if isinstance(actors,list) and actors and isinstance(actors[0], dict) else {}
     owner = {'ownerId': str(author.get('id', '')), 'ownerUrl': author.get('url') or ''}
     for url in (content.get('wwwURL'), timed.get('url'), message_story.get('url'), story.get('url')):
         found = identity(url)
         if not found or found['platform'] != 'facebook':
+            continue
+        link_id=found['canonical_key'].partition(':')[2]
+        if link_id.isdigit() and link_id!=post_id:
             continue
         if required_key and found['canonical_key'] != required_key:
             continue
@@ -111,13 +119,26 @@ def story_post(source, story, required_key=None):
             break
     # A textless story may still supply a date for the matching rendered media card.
     full = isinstance(text, str) and bool(text.strip()) and len(text) <= 100000 and not re.search(
-        r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)$',text,re.I) and not any(
+        r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$',text,re.I) and not any(
         obj.get('is_truncated') is True for obj in (story, content, message_story, message) if isinstance(obj, dict))
     row = post(source, found['canonical_key'], found['url'], text if isinstance(text, str) else '', published)
     row.update(capture_mode='facebook_public_story', text_may_be_truncated=not full,
                facebook_text_source='story_message' if full else 'unverified', facebook_story_id=post_id)
     if published:
         row['facebook_date_source'] = 'story_creation_time'
+    comments = []
+    feedback = story.get('feedback') if isinstance(story.get('feedback'),dict) else {}
+    connection = feedback.get('display_comments') or feedback.get('comments') or {}
+    edges = connection.get('edges') if isinstance(connection,dict) else None
+    for edge in edges[:20] if isinstance(edges,list) else []:
+        node = edge.get('node') if isinstance(edge,dict) else None
+        if not isinstance(node,dict) or not node.get('id') or not isinstance(node.get('body'),dict):
+            continue
+        body=node['body'].get('text')
+        if isinstance(body,str) and body.strip():
+            comments.append({'id':str(node['id'])[:200], 'text':body[:4000]})
+    if comments:
+        row['public_comments']=comments
     return row
 
 
@@ -138,6 +159,8 @@ def combine(items, incoming):
         if row.get('facebook_story_id'):
             old['facebook_story_id'] = row['facebook_story_id']
         old['media_urls'] = list(dict.fromkeys(old['media_urls'] + row['media_urls']))[:12]
+        if row.get('public_comments'):
+            old['public_comments'] = list({c['id']:c for c in old.get('public_comments',[])+row['public_comments']}.values())[:20]
 
 
 async def collect(browser, source, limit):
@@ -165,7 +188,7 @@ async def collect(browser, source, limit):
                 rows = [r for node in stories if (r:=story_post(scope, node, required_key))]
                 seen_here.update(r['canonical_key'] for r in rows)
                 combine(items, rows)
-                if rows and not required_key:
+                if not required_key:
                     page_flags.extend(flags)
         page_flags = []
         try:
@@ -272,7 +295,8 @@ async def collect(browser, source, limit):
     status='http_429' if 'http_429' in outcomes else 'ok' if posts else next((v for v in outcomes if v in BLOCKS),None)
     if not status:
         status='ok' if posts else 'login_required' if 'login_prompt' in outcomes else next(
-            (v for v in outcomes if v in ('timeout','time_budget','collection_failed','unexpected_destination')),'no_public_posts')
+            (v for v in outcomes if v in ('timeout','time_budget','collection_failed','unexpected_destination')),
+            'no_public_posts' if 'server_end' in outcomes else 'unverified_markup')
     diagnostics.update(tool='facebook_public_feed', status=status,posts=len(posts),surfaces=stops,
                        distinct_story_ids=len({r['facebook_story_id'] for r in posts if r.get('facebook_story_id')}),
                        full_text_with_date=sum(bool(r['text'] and not r['text_may_be_truncated'] and r['published_at']) for r in posts),
