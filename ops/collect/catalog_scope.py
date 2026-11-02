@@ -67,9 +67,9 @@ if __name__=='__main__':
     root=Path('registry');root.mkdir(exist_ok=True)
     if a.reviewed_social:
         from import_sheet import is_verified_profile
-        reviewed=[s for s in catalog['sources'] if is_verified_profile(s) and s.get('enabled',True)]
-        catalog={**catalog,'sources':reviewed,'collection_scope':'verified general social profiles',
-                 'platform_scope':sorted({s['platform'] for s in reviewed})}
+        profiles=[s for s in catalog['sources'] if is_verified_profile(s) and s.get('enabled',True)]
+        catalog={**catalog,'sources':profiles,'collection_scope':'verified general social profiles',
+                 'platform_scope':sorted({s['platform'] for s in profiles})}
     if a.incremental:
         from registry import validate
         registry = validate(json.loads((root/'collectors.json').read_bytes()))
