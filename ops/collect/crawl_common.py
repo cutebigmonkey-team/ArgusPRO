@@ -48,7 +48,8 @@ class CrawlState:
         safe_url(url)
         time.sleep(max(0,1-(time.monotonic()-self.last_request)))
         self.last_request=time.monotonic()
-        request=urllib.request.Request(url,headers={'User-Agent':USER_AGENT,'Accept':'text/html,application/rss+xml,application/atom+xml'})
+        request=urllib.request.Request(url,headers={'User-Agent':USER_AGENT,
+            'Accept':'text/html,application/rss+xml,application/atom+xml,application/xml,text/xml,text/plain,*/*;q=0.5'})
         event={'url':url,'stage':'robots' if urlsplit(url).path=='/robots.txt' else 'page'}
         try:
             with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:

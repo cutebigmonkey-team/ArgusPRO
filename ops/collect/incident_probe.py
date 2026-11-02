@@ -46,10 +46,13 @@ if __name__=='__main__':
             news.update(raw=total,verified=len(stories),
                         target_matches=[{'url':p['post_url'],'published_at':p['published_at']} for p in stories
                                         if p['post_url']==news['target']])
+    except Exception as exc:news['sitemap_status']=error_code(exc)
+    try:
+        if crawl.stopped: raise ValueError('source_access_restricted')
         body,_=crawl.read(news['target'])
         from web_pages import structured_rows
         news['article_dates']=[r['published_at'] for r in structured_rows(body,news['target']) if r['url']==news['target']]
-    except Exception as exc:news['status']=error_code(exc)
+    except Exception as exc:news['article_status']=error_code(exc)
     news['requests']=crawl.events
     Path('incident-public.json').write_text(json.dumps({'telegram':rows,'catalog_article':news},indent=2),encoding='utf-8')
     print(json.dumps(rows))
