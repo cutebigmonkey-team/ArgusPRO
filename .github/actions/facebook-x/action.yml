@@ -1,0 +1,14 @@
+name: Prepare public Facebook and X readers
+description: Compile the anonymous Facebook reader and install the pinned x2md source
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python ops/collect/setup_candidates.py facebook-x
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: .social-tools/facebook-cli/go.mod
+        cache-dependency-path: .social-tools/facebook-cli/go.sum
+    - shell: bash
+      working-directory: .social-tools/facebook-cli
+      run: go build -mod=readonly -trimpath -o ../fb ./cmd/fb
