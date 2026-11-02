@@ -7,6 +7,17 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_authorized_metadata_event_must_match_independently_verified_channel(self):
+        import youtube_history as history
+        channel='UCXoJ8kY9zpLBEz-8saaT3ew';video='QVI2ubEKAOA';url='https://www.youtube.com/watch?v='+video
+        event={'format':'youtube-watch-microformat-v1','video_id':video,'url':url,'channel_id':channel,
+               'response_sha256':'0'*64,'publishDate':'2020-11-02T00:42:35-08:00','observed_at':'2020-11-02T10:00:00Z'}
+        source={'platform':'youtube','url':'https://www.youtube.com/channel/'+channel,'backfill_url':url,'watch_observation':event}
+        with patch.object(history,'watch',side_effect=lambda *args:{'published_at':None,'post_url':url}):
+            rows,_,_,_=history.collect(source,{})
+            self.assertEqual(rows[0]['published_at'],'2020-11-02T08:42:35+00:00')
+            with self.assertRaisesRegex(ValueError,'invalid_public_observation'):
+                history.collect({**source,'watch_observation':{**event,'channel_id':'UC'+'x'*22}},{})
     def test_public_video_metadata_is_independent_of_playback(self):
         import youtube_history as history
         import json

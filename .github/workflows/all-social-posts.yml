@@ -15,6 +15,9 @@ on:
       post_url:
         description: Public permalink on that publisher's site
         type: string
+      public_observation:
+        description: Optional public YouTube watch metadata captured by the dispatching collector
+        type: string
       platform:
         description: Platform for the reviewed-social collection
         type: choice
@@ -29,6 +32,7 @@ jobs:
     with:
       source_id: ${{ inputs.operation == 'article-backfill' && inputs.source_id || '' }}
       post_url: ${{ inputs.operation == 'article-backfill' && inputs.post_url || '' }}
+      public_observation: ${{ inputs.operation == 'article-backfill' && inputs.public_observation || '' }}
       reviewed_social: ${{ inputs.operation == 'reviewed-social' }}
       reviewed_platform: ${{ inputs.platform || 'all' }}
     secrets:

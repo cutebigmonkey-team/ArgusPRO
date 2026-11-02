@@ -109,6 +109,8 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                 for field in ('source_match','capture_mode','publisher_embed_url'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
+                if post['platform']=='youtube' and isinstance(post.get('public_date_evidence'),dict):
+                    items[archive_id]['public_date_evidence']=post['public_date_evidence']
                 if post['platform'] == 'instagram':
                     comments = post.get('instagram_comments') or (old or {}).get('instagram_comments')
                     if isinstance(comments, list) and comments:
@@ -136,6 +138,8 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
                 merged = merge_observations(old, items[archive_id])
+                if old and old.get('public_date_evidence') and old.get('published_at')==merged.get('published_at'):
+                    merged.setdefault('public_date_evidence',old['public_date_evidence'])
                 merged['origin'] = origins.resolve(merged)
                 merged['quality_flags'] = (['publication_date_unknown'] if not merged.get('published_at') else []) + (
                     ['media_only'] if not merged.get('text') and (merged.get('media_urls') or merged.get('files')) else [])

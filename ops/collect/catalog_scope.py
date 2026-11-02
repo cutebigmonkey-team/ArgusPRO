@@ -99,7 +99,12 @@ if __name__=='__main__':
                 for row in state.get(section,{}).values():
                     if same_site(target,row.get('url','')) and row.get('collector_status') in LIMITED and instant(row['next_check_at'])>clock:
                         raise ValueError('source_rate_limited')
-            catalog={**catalog,'sources':[{**source,'backfill_url':target}],'permalink_backfill':True}
+            backfill={**source,'backfill_url':target}
+            event=os.getenv('PUBLIC_OBSERVATION','')
+            if event:
+                if source['platform']!='youtube' or len(event)>4096:raise ValueError('invalid_public_observation')
+                backfill['watch_observation']=json.loads(event)
+            catalog={**catalog,'sources':[backfill],'permalink_backfill':True}
         else:
             catalog = due_batch(catalog,state,enabled,clock)
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')

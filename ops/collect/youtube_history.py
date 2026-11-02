@@ -1,5 +1,6 @@
 """Keep the native Atom head and drain verified gaps in a channel's public uploads."""
 import json
+import hashlib
 import re
 import subprocess
 import sys
@@ -8,12 +9,32 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs,urlsplit,urlencode
 from bs4 import BeautifulSoup
 
-from run import error_code, fetch, now, post
+from run import date, error_code, fetch, now, post
 from source_health import instant
 from youtube_feed import CHANNEL, parse, resolve
 
 VIDEO = re.compile(r'[A-Za-z0-9_-]{11}\Z')
 PAGE = 60
+
+
+def player_metadata(body):
+    match=re.search(rb'ytInitialPlayerResponse\s*=\s*',body)
+    return json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0] if match else {}
+
+
+def capture_observation(source,url,reader=fetch):
+    ids=parse_qs(urlsplit(url).query).get('v',[])
+    if len(ids)!=1 or not VIDEO.fullmatch(ids[0]) or url!='https://www.youtube.com/watch?v='+ids[0]:
+        raise ValueError('invalid_video_url')
+    channel=resolve(source,reader)
+    body,final=reader(url)
+    if final!=url:raise ValueError('unexpected_video_redirect')
+    player=player_metadata(body)
+    details=player.get('videoDetails',{});meta=player.get('microformat',{}).get('playerMicroformatRenderer',{})
+    if details.get('channelId')!=channel or details.get('videoId')!=ids[0] or not date(meta.get('publishDate')):
+        raise ValueError('public_date_not_verified')
+    return {'format':'youtube-watch-microformat-v1','url':url,'video_id':ids[0],'channel_id':channel,
+            'publishDate':meta['publishDate'],'observed_at':now(),'response_sha256':hashlib.sha256(body).hexdigest()}
 
 
 def watch(source, channel, video):
@@ -22,8 +43,7 @@ def watch(source, channel, video):
     body,final=fetch(url)
     if urlsplit(final).hostname not in ('www.youtube.com','youtube.com'):
         raise ValueError('unexpected_video_redirect')
-    match=re.search(rb'ytInitialPlayerResponse\s*=\s*',body)
-    player=json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0] if match else {}
+    player=player_metadata(body)
     details=player.get('videoDetails',{})
     if player.get('playabilityStatus',{}).get('status')!='OK':
         # Playback may be restricted on a runner. Accept only metadata the
@@ -85,6 +105,19 @@ def collect(source, previous):
         ids=parse_qs(u.query).get('v',[])
         if u.hostname not in ('www.youtube.com','youtube.com') or u.path!='/watch' or len(ids)!=1:raise ValueError('invalid_video_url')
         item=watch(source,channel,ids[0])
+        event=source.get('watch_observation')
+        if event and not item.get('published_at'):
+            # Only repository-authorized dispatches may carry an observation.
+            # The hosted reader independently verifies this public card's owner.
+            if (not isinstance(event,dict) or event.get('format')!='youtube-watch-microformat-v1'
+                    or event.get('url')!=item['post_url'] or event.get('video_id')!=ids[0]
+                    or event.get('channel_id')!=channel or not re.fullmatch('[0-9a-f]{64}',event.get('response_sha256',''))):
+                raise ValueError('invalid_public_observation')
+            published=date(event.get('publishDate'));observed=date(event.get('observed_at'))
+            if not published or not observed or not instant(published)<=instant(observed)<=datetime.now(timezone.utc):
+                raise ValueError('invalid_public_observation_time')
+            item['published_at']=published
+            item['public_date_evidence']={k:event[k] for k in ('format','url','video_id','channel_id','publishDate','observed_at','response_sha256')}
         return [item],'ok',[{'tool':'youtube_public_watch','status':'ok','posts':1}],None
     body,_=fetch('https://www.youtube.com/feeds/videos.xml?channel_id='+channel)
     rows=parse(source,body,channel,100)

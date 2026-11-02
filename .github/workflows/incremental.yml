@@ -9,6 +9,9 @@ on:
       post_url:
         type: string
         default: ''
+      public_observation:
+        type: string
+        default: ''
       reviewed_social:
         type: boolean
         default: false
@@ -54,6 +57,7 @@ jobs:
         env:
           BACKFILL_SOURCE: ${{ inputs.source_id }}
           BACKFILL_URL: ${{ inputs.post_url }}
+          PUBLIC_OBSERVATION: ${{ inputs.public_observation }}
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           REVIEWED_PLATFORM: ${{ inputs.reviewed_platform }}
         run: |
