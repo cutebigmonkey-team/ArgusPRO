@@ -33,6 +33,14 @@ class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(extract({'path':['node','timeline_list_feed_units','edges',2],
                                       'data':{'node':story}})[0]),1)
 
+    def test_posts_tab_exposes_multiple_owned_links_without_rendered_cards(self):
+        from facebook_feed import owned_story_links
+        source={'platform':'facebook','url':'https://www.facebook.com/example'}
+        links=[source['url']+'/posts/123',source['url']+'/posts/new-update/456',
+               source['url']+'/posts/123',source['url']+'/posts/333?comment_id=42',
+               'https://www.facebook.com/foreign/posts/789']
+        self.assertEqual(set(owned_story_links(source,links)),{'facebook:123','facebook:456'})
+
     async def test_public_browser_precedes_static_login_result(self):
         source = {'platform':'facebook','url':'https://www.facebook.com/example'}
         with patch.dict(os.environ, {'ARGUS_EMBED_COLLECTION':'1'}), patch('facebook_feed.collect',new_callable=AsyncMock) as read:

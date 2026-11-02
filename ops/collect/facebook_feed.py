@@ -163,9 +163,20 @@ def combine(items, incoming):
             old['public_comments'] = list({c['id']:c for c in old.get('public_comments',[])+row['public_comments']}.values())[:20]
 
 
+def owned_story_links(source, links):
+    from facebook_older import candidate
+    found = {}
+    for link in links:
+        story = candidate(link)
+        if story and facebook_owned(source, {}, story['url']):
+            found.setdefault(story['canonical_key'], story['url'])
+    return found
+
+
 async def collect(browser, source, limit):
     context = await context_for(browser)
     items, stops = {}, []
+    discovered = {}
     started = time.monotonic()
     deadline = started + 80
     diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0}
@@ -185,7 +196,10 @@ async def collect(browser, source, limit):
         async def consume(raw):
             for payload in objects(raw):
                 stories, flags = extract(payload, detail=bool(required_key))
-                rows = [r for node in stories if (r:=story_post(scope, node, required_key))]
+                # A new link has to prove ownership on the detail page too.
+                bound = required_key if required_key in items else None
+                rows = [r for node in stories if (r:=story_post(scope, node, bound))
+                        and (not required_key or r['canonical_key'] == required_key)]
                 seen_here.update(r['canonical_key'] for r in rows)
                 combine(items, rows)
                 if not required_key:
@@ -235,6 +249,9 @@ async def collect(browser, source, limit):
                 combine(items, rows)
                 if required_key:
                     return 'permalink_read'
+                if label == 'posts_tab' and len(discovered) < 16:
+                    links = await page.locator('a[href]').evaluate_all('(a)=>a.slice(0,1600).map(n=>n.href)')
+                    discovered.update(owned_story_links(scope, links))
                 if page_flags and page_flags[-1] is False:
                     return 'server_end'
                 if len(items) >= limit:
@@ -286,6 +303,7 @@ async def collect(browser, source, limit):
                                 break
                             _, _, parents = await page_data(page, photo, detail=True)
                             combine(items, [r for n in parents if (r := story_post(scope, n))])
+                            discovered.update(owned_story_links(scope, [n.get('url') or n.get('wwwURL') for n in parents]))
                         outcome = 'verified_media_parents' if photos else 'no_media_links'
                 except Exception as error:
                     outcome = error_code(error)
@@ -296,14 +314,18 @@ async def collect(browser, source, limit):
             stops.append({'surface':label,'stop':outcome})
             if outcome in BLOCKS or outcome in ('unexpected_destination','time_budget','timeout'):
                 break
-            for key,row in list(items.items()):
+            targets = {k:r['post_url'] for k,r in items.items()
+                       if not (r['text'] and not r['text_may_be_truncated'] and r['published_at'])}
+            if len(items) < limit:
+                targets.update({k:v for k,v in discovered.items() if k not in items})
+            for key,permalink in targets.items():
                 if time.monotonic()>=deadline or len(inspected)>=3:
                     break
-                if key in inspected or (row['text'] and not row['text_may_be_truncated'] and row['published_at']):
+                if key in inspected:
                     continue
                 inspected.add(key)
                 diagnostics['permalinks_read']+=1
-                outcome=await bounded(row['post_url'],'permalink',key)
+                outcome=await bounded(permalink,'permalink',key)
                 if outcome in BLOCKS:
                     stops.append({'surface':'permalink','stop':outcome})
                     break
