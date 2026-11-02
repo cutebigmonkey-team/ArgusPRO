@@ -8,7 +8,7 @@ on:
       mode:
         description: Verify code only, or test GitHub Actions publication to private Drive
         type: choice
-        options: [verify, sample, tools, dns, catalog, collectors, media, public-probe, rss-probe, archive-check]
+        options: [verify, sample, tools, dns, catalog, collectors, facebook-collectors, media, public-probe, rss-probe, archive-check]
         default: verify
       collection_run_id:
         description: Completed full collection run to verify against the private archive
@@ -181,9 +181,11 @@ jobs:
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
   platform-collection:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'collectors'
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'collectors' || inputs.mode == 'facebook-collectors')
     needs: verify
     uses: ./.github/workflows/platform-collect.yml
+    with:
+      facebook_only: ${{ inputs.mode == 'facebook-collectors' }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}

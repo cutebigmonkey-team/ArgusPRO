@@ -11,10 +11,14 @@ def facebook_owned(source,row,url):
     if re.search(r'[?&](?:reply_)?comment_id=',url):return False
     target=urlsplit(source['url']);candidate=urlsplit(url)
     profile=target.path.strip('/').lower();path=candidate.path.strip('/').lower()
-    owner=urlsplit(row.get('ownerUrl') or '').path.strip('/').lower()
+    author=urlsplit(row.get('ownerUrl') or '')
+    from run import HOSTS
+    owner=author.path.strip('/').lower() if author.hostname in HOSTS['facebook'] else ''
     if profile=='profile.php':
         identity=parse_qs(target.query).get('id',[''])[0]
-        return bool(identity) and (str(row.get('ownerId',''))==identity or parse_qs(candidate.query).get('id')==[identity] or path.startswith(identity+'/posts/') or path.startswith(identity+'/videos/'))
+        return bool(identity) and (str(row.get('ownerId',''))==identity or owner==identity or
+            (owner=='profile.php' and parse_qs(author.query).get('id')==[identity]) or
+            parse_qs(candidate.query).get('id')==[identity] or path.startswith(identity+'/posts/') or path.startswith(identity+'/videos/'))
     if '/posts/' in profile:profile=profile.split('/posts/')[0]
     if profile.startswith('groups/'):
         group='/'.join(profile.split('/')[:2]);return path.startswith(group+'/posts/')
@@ -31,7 +35,11 @@ def normalize_rows(source,rows,limit):
         if not isinstance(url,str) or urlsplit(url).hostname not in HOSTS[platform]:continue
         match=re.search(IDENTITIES[platform],url)
         if not match:continue
-        if platform=='facebook' and not facebook_owned(source,row,url):continue
+        if platform=='facebook':
+            from social_links import identity
+            if not identity(url) or not facebook_owned(source,row,url):continue
+            requested=identity(source['url'])
+            if requested and requested['canonical_key']!='facebook:'+match[1]:continue
         if platform=='x' and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():continue
         text=str(row.get('text') or '')
         media=(row.get('images') or [])+(row.get('videos') or [])
@@ -69,9 +77,13 @@ async def collect(browser,source,limit):
     platform=source['platform']
     if platform in ('max','whatsapp'):raise ValueError('verified_post_identity_unavailable')
     adapter={'facebook':'Facebook','tiktok':'TikTok','instagram':'Instagram','vk':'Vk','ok':'Ok','threads':'Threads','x':'X'}[platform]
-    cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
-    expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
-    if not expression:raise ValueError('adapter_expression_missing')
+    if platform=='facebook':
+        script=Path(__file__).with_name('facebook_cards.js').read_text(encoding='utf-8')
+    else:
+        cpp=(Path(__file__).resolve().parents[2]/'backend/src/platforms'/f'{adapter}Adapter.cpp').read_text()
+        expression=re.search(r'extractionExpression\s*=\s*R"JS\((.*?)\)JS"',cpp,re.S)
+        if not expression:raise ValueError('adapter_expression_missing')
+        script=expression[1]
     targets=[source['url']]
     parsed=urlsplit(source['url'])
     if platform=='vk':targets=[urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')),source['url']]
@@ -88,10 +100,20 @@ async def collect(browser,source,limit):
                 body=await page.locator('body').inner_text(timeout=2500)
                 failure=page_error(page.url,body)
                 if failure:raise ValueError(failure)
+                scope=source
+                if platform=='facebook':
+                    from run import source_valid
+                    if not source_valid({**source,'url':page.url}):raise ValueError('unexpected_destination')
+                    if target==source['url'] and parsed.path.startswith('/share/') and not urlsplit(page.url).path.startswith('/share/'):
+                        scope={**source,'url':page.url}
                 # Collect before each scroll: virtualized feeds remove earlier cards.
                 for step in range(4):
-                    rows=await page.evaluate(expression[1])
-                    for item in normalize_rows(source,rows,limit):items[item['canonical_key']]=item
+                    rows=await page.evaluate(script)
+                    for item in normalize_rows(scope,rows,limit):
+                        if platform=='facebook':
+                            item['source_url']=source['url']
+                            item['capture_mode']='facebook_page_plugin' if target!=source['url'] else 'facebook_public_timeline'
+                        items[item['canonical_key']]=item
                     if len(items)>=limit:break
                     await page.evaluate('window.scrollBy(0,window.innerHeight)')
                     await page.wait_for_timeout(900)
@@ -99,7 +121,8 @@ async def collect(browser,source,limit):
                 last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'no_public_posts'
             except Exception as error:
                 last=error_code(error)
-                if last in ('http_429','challenge_required'):raise ValueError(last) from None
+                if last in ('http_429','challenge_required') or (platform=='facebook' and last in ('http_401','http_403','login_required','unexpected_destination')):
+                    raise ValueError(last) from None
         if last!='no_public_posts':raise ValueError(last)
         return []
     finally:await context.close()

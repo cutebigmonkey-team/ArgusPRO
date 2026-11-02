@@ -222,6 +222,15 @@ async def collect_source(browser,source,limit,media_fallback=False):
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if platform=='facebook' and browser:
+        try:
+            items=await asyncio.wait_for(social(browser,source,limit),timeout=40)
+            status='ok' if items else 'no_public_posts'
+        except Exception as error:
+            status=error_code(error)
+        attempts.append({'tool':'facebook_public_browser','status':status,'posts':len(items)})
+        if items or status in ('http_401','http_403','http_429','login_required','challenge_required','unexpected_destination') or os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true':
+            return items,status,attempts
     if platform=='max':
         from max_sdk import collect as max_collect
         return await max_collect(source,limit)
@@ -275,6 +284,9 @@ async def collect_source(browser,source,limit,media_fallback=False):
         elif direct:
             fn=telegram if source['platform']=='telegram' else rutube if source['platform']=='rutube' else feeds
             items=await asyncio.wait_for(asyncio.to_thread(fn,source,limit),timeout=50)
+        elif platform=='facebook' and browser:
+            # The public browser has already run before the HTTP adapters.
+            return items,attempts[-1]['status'],attempts
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
         if not enhanced_web:status='ok' if items else 'no_public_posts'
     except Exception as error:status=error_code(error)

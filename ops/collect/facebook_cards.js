@@ -1,0 +1,31 @@
+// Read only post content inside the rendered public story that owns the permalink.
+(() => {
+  const storyCards = 'article,[role="article"],.userContentWrapper';
+  const cards = document.querySelector(storyCards) ? storyCards : '[data-ft*="top_level_post_id"]';
+  const rows = [];
+  for (const card of document.querySelectorAll(cards)) {
+    if (card.parentElement?.closest(cards)) continue;
+    const within = selector => [...card.querySelectorAll(selector)].filter(node =>
+      !node.closest('[role="comment"]') && node.closest(cards) === card);
+    const links = within('a[href]');
+    const permalink = links.find(link =>
+      /\/(posts|permalink|videos|reels?)\/|[?&]story_fbid=/.test(link.href) &&
+      !/[?&](?:reply_)?comment_id=/.test(link.href));
+    if (!permalink) continue;
+    const messages = within('[data-ad-preview="message"],[data-ad-comet-preview="message"],.userContent,.text_exposed_root');
+    const blocks = messages.length ? messages : within('p').filter(node => !node.closest('a,header,footer'));
+    const text = [...new Set(blocks.map(node => node.innerText?.trim()).filter(Boolean))].join('\n');
+    const videos = within('video').map(el => el.currentSrc || el.poster).filter(Boolean);
+    const images = within('a[href*="/photo"] img[src],a[href*="fbid="] img[src]').map(el => el.src);
+    if (!text && !videos.length && !images.length) continue;
+    const author = within('h2 a[href],h3 a[href],strong a[href]').find(a => a !== permalink);
+    let metadata = {};
+    try { metadata = JSON.parse(card.getAttribute('data-ft') || '{}'); } catch {}
+    const time = within('time,abbr[data-utime]')[0];
+    const stamp = time?.dateTime || time?.getAttribute('data-utime') || '';
+    rows.push({url: permalink.href, ownerUrl: author?.href || '',
+      ownerId: String(metadata.content_owner_id_new || metadata.page_id || ''),
+      text, images, videos, publishedAt: /^\d{9,10}$/.test(stamp) ? new Date(Number(stamp)*1000).toISOString() : stamp});
+  }
+  return rows;
+})()
