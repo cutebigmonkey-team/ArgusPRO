@@ -11,6 +11,17 @@ USER_AGENT='ArgusPRO/1.0 public-feed-reader'
 STOP={'http_401','http_403','http_429','challenge_required','login_required','robots_denied'}
 
 
+def robots_error(url,text):
+    from browser_public import page_error
+    # A valid Disallow path often contains "captcha". Classify the response
+    # surface, then pass the original, unmodified directives to RobotFileParser.
+    html=bool(re.search(r'<(?:!doctype\s+html|html|body|script)\b',text,re.I))
+    prose='\n'.join(line for line in text.splitlines()
+                    if not re.match(r'^\s*(?:#|[a-zA-Z][\w-]*\s*:)',line))
+    if page_error(url,text if html else prose):return 'robots_challenge_required'
+    return 'robots_invalid_content' if html else None
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 
@@ -68,8 +79,8 @@ class CrawlState:
                         if not self.allowed(target):raise ValueError('robots_cross_origin')
                 else:raise ValueError('robots_redirect_limit')
                 text=body.decode('utf-8-sig','replace')
-                if page_error(target,text):raise ValueError('robots_challenge_required')
-                if re.search(r'<(?:!doctype\s+html|html|body)\b',text,re.I):raise ValueError('robots_invalid_content')
+                failure=robots_error(target,text)
+                if failure:raise ValueError(failure)
                 parser.parse(text.splitlines())
             except urllib.error.HTTPError as error:
                 if error.code==404:parser.parse([])

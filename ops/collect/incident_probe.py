@@ -4,7 +4,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from run import date, error_code, fetch
 
-INCIDENT = ('air_alert_ua/338381','dsns_telegram/79375')
+INCIDENT = ('air_alert_ua/338381','dsns_telegram/79375','mchs_official/35047')
 
 
 def probe(identity):
@@ -30,7 +30,28 @@ def probe(identity):
 
 if __name__=='__main__':
     rows=[probe(k) for k in INCIDENT]
-    Path('incident-public.json').write_text(json.dumps(rows,indent=2),encoding='utf-8')
+    from crawl_common import CrawlState
+    from news_sitemap import declared, rows as metadata
+    catalog=json.loads(Path(__file__).with_name('sources.json').read_bytes())['sources']
+    source=next(s for s in catalog if s['url']=='https://kommersant.ru/')
+    crawl=CrawlState(source,100,3)
+    news={'source_id':source['id'],'target':'https://www.kommersant.ru/doc/9078670'}
+    try:
+        crawl.robots_allowed(source['url'])
+        url=declared(crawl)
+        news['sitemap']=url
+        if url:
+            body,_=crawl.read(url)
+            stories,total=metadata(body,crawl)
+            news.update(raw=total,verified=len(stories),
+                        target_matches=[{'url':p['post_url'],'published_at':p['published_at']} for p in stories
+                                        if p['post_url']==news['target']])
+        body,_=crawl.read(news['target'])
+        from web_pages import structured_rows
+        news['article_dates']=[r['published_at'] for r in structured_rows(body,news['target']) if r['url']==news['target']]
+    except Exception as exc:news['status']=error_code(exc)
+    news['requests']=crawl.events
+    Path('incident-public.json').write_text(json.dumps({'telegram':rows,'catalog_article':news},indent=2),encoding='utf-8')
     print(json.dumps(rows))
     if not all(r['published_at'] for r in rows):
         raise SystemExit('A public incident timestamp could not be confirmed')

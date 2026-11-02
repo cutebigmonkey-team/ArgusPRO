@@ -73,5 +73,13 @@ class WebsiteRepairTests(unittest.TestCase):
         with patch.object(state,'raw',return_value=(b'<html><body>Maintenance</body></html>',SOURCE['url']+'robots.txt')):
             with self.assertRaisesRegex(ValueError,'robots_invalid_content'):state.read(SOURCE['url'])
 
+    def test_disallow_captcha_path_does_not_reject_the_entire_publisher(self):
+        state=CrawlState(SOURCE,5,4)
+        rules=b'User-agent: *\nDisallow: /captchaKey\nDisallow: /doc-rss\n'
+        with patch.object(state,'raw',return_value=(rules,SOURCE['url']+'robots.txt')):
+            state.robots_allowed(SOURCE['url']+'doc/9078670')
+            with self.assertRaisesRegex(ValueError,'robots_denied'):
+                state.robots_allowed(SOURCE['url']+'doc-rss')
+
 
 if __name__=='__main__':unittest.main()
