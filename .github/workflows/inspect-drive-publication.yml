@@ -1,0 +1,66 @@
+name: Diagnose the retained production package without Drive writes
+on:
+  push:
+    branches: [codex/drive-publish-recovery]
+    paths: ['.github/workflows/inspect-drive-publication.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 375d1d5050aea3e8bbe8895cb814de9bd9ed8216
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 41438412236
+          name: argus-prepared-collection
+          path: prepared
+      - name: Validate the original package and simulate the original writer
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          PYTHONPATH: ops/drive
+        run: |
+          python - <<'PY'
+          import hashlib, json, sys, traceback
+          from pathlib import Path
+          from drive_store import DriveStore, from_environment, encoded
+          from publish import load_snapshot, publish
+          class InspectStore(DriveStore):
+              def put(self, name, data, mutable=False):
+                  existing = self.find(name)
+                  if existing and not mutable and hashlib.md5(data, usedforsecurity=False).hexdigest() != existing['md5Checksum']:
+                      raise ValueError('existing_immutable_object_differs')
+                  print('simulated_write', name.split('-')[0], len(data))
+                  return existing['id'] if existing else 'simulated_file_id'
+          root=from_environment()
+          store=InspectStore(root.service, root.root)
+          snapshot=load_snapshot(store)
+          print('before', len(snapshot['items']), len(encoded(snapshot)))
+          try:
+              print('result', publish(store, Path('prepared/package.zip')))
+          except ValueError as error:
+              last=traceback.extract_tb(error.__traceback__)[-1]
+              print('failure_site', Path(last.filename).name, last.lineno)
+              allowed={'Archive index limit reached; sharding required','Archive index exceeds 20 MiB; shard before expanding',
+                       'existing_immutable_object_differs','Invalid object name','Stored snapshot integrity check failed',
+                       'Duplicate archive objects require owner review','Archive JSON is too large'}
+              print('reason', str(error) if str(error) in allowed else type(error).__name__)
+              # Only sizes/types from the bounded writer, never source or credential data.
+              tb=error.__traceback__
+              while tb:
+                  if tb.tb_frame.f_code.co_name=='publish':
+                      vals=tb.tb_frame.f_locals
+                      print('sizes', len(vals.get('items', {})),len(vals.get('raw', b'')))
+                  tb=tb.tb_next
+          PY
