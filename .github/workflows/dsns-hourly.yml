@@ -4,6 +4,10 @@ on:
     - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
+      tinyfish_check:
+        description: Verify the free fallback against one public Telegram channel without publishing
+        type: boolean
+        default: false
       publish:
         description: Publish new and changed posts to the existing private archive
         type: boolean
@@ -14,11 +18,40 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: argus-drive-writer
+  group: ${{ inputs.tinyfish_check && 'argus-tinyfetch-check' || 'argus-drive-writer' }}
   cancel-in-progress: false
 jobs:
+  tinyfish-check:
+    if: github.event_name == 'workflow_dispatch' && inputs.tinyfish_check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref_name == 'main' && 'backend_argusPRO' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12
+      - name: Verify one real post through the same fallback used by collection
+        working-directory: ops/collect
+        env:
+          TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
+        run: |
+          python - <<'PY'
+          import asyncio, json
+          from pathlib import Path
+          from tinyfish_fetch import TinyFetch
+          sources = json.loads(Path('sources.json').read_text())['sources']
+          source = next(s for s in sources if s['url'] == 'https://t.me/chernihivchm')
+          rows, _, attempts = asyncio.run(TinyFetch().recover(source, 1, [], 'no_public_posts', []))
+          if not rows:
+              raise SystemExit('TinyFetch verification failed: ' + str(attempts))
+          print('Verified', rows[0]['canonical_key'], rows[0]['post_url'])
+          PY
   hourly:
-    if: github.event_name != 'schedule' || vars.ARGUS_DSNS_HOURLY_ENABLED == 'true'
+    if: "!inputs.tinyfish_check && (github.event_name != 'schedule' || vars.ARGUS_DSNS_HOURLY_ENABLED == 'true')"
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -45,6 +78,8 @@ jobs:
           ARGUS_JSONBIN_KEY_TYPE: access
         run: python ops/collect/registry.py --output registry/collectors.json
       - name: Collect the 17 verified official DSNS channels
+        env:
+          TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
         run: python ops/collect/dsns_hourly.py
       - name: Publish changes and verify archive without duplicates
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish)

@@ -13,6 +13,7 @@ jobs:
       requested_only: true
       public_page: true
     secrets:
+      TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
       ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}

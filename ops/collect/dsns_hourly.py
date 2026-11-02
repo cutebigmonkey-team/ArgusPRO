@@ -22,6 +22,8 @@ def selected_sources(catalog, config):
 async def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise RuntimeError('Hourly collection requires GitHub-hosted Actions')
+    from tinyfish_fetch import TinyFetch
+    tinyfish = TinyFetch()
     root = Path('collection/dsns-hourly'); root.mkdir(parents=True, exist_ok=True)
     base = Path(__file__).parent
     catalog = json.loads((base/'sources.json').read_text(encoding='utf-8'))
@@ -49,9 +51,10 @@ async def main():
                             items = await asyncio.wait_for(asyncio.to_thread(fn, source, limit), 30)
                         status = 'ok' if items else 'no_public_posts'
                 except Exception as error: status = error_code(error)
+                items,status,attempts = await tinyfish.recover(source,limit,items,status,[])
                 for item in items: posts[item['canonical_key']] = item
                 results.append({'source_id':source['id'], 'name':source['name'], 'url':source['url'],
-                    'platform':source['platform'], 'status':status, 'posts':len(items),
+                    'platform':source['platform'], 'status':status, 'posts':len(items), 'attempts':attempts,
                     'latest_published_at':max((p['published_at'] for p in items if p.get('published_at')), default=None),
                     'canonical_keys':sorted({p['canonical_key'] for p in items}),
                     'seconds':round(time.monotonic()-begin, 2)})
