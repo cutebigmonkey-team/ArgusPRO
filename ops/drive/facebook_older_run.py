@@ -66,7 +66,9 @@ def prepare(store,phase,pilot):
     sources=[s for s in catalog if s['platform']=='facebook' and s.get('enabled',True)]
     report=store.read_json('collection-report-'+BASELINE+'.json')
     by_id={s['source_id']:s for s in report['sources']}
-    if len(sources)!=225 or {s['id'] for s in sources}!=set(by_id):
+    # Replay the original verified scope even after more Facebook publishers are added.
+    sources=[s for s in sources if s['id'] in by_id]
+    if len(by_id)!=225 or {s['id'] for s in sources}!=set(by_id):
         raise ValueError('catalog_does_not_match_verified_baseline')
     if phase=='resume':
         plan=continuation_plan(store,pilot,sources)
