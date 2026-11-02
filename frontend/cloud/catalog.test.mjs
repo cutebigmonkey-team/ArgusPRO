@@ -44,3 +44,11 @@ test('v1 and partitioned snapshots have identical posts and reject corrupted par
  await assert.rejects(readSnapshot({...catalog,snapshot_parts:Array(17).fill(parts[0])},read,sha));
  await assert.rejects(readSnapshot(catalog,async id=>Buffer.alloc((await read(id)).length),sha));
 });
+
+test('archive row count is independent of the verified byte budget',()=>{
+ const rows=Array.from({length:50001},(_,i)=>({...items[0],id:String(i)}));
+ assert.equal(validateSnapshot({items:rows,packages:[]}).items.length,50001);
+ const part={id:'archive_part_0',sha256:'a'.repeat(64),size:100};
+ assert.equal(validateCatalog({format:'argus-drive-catalog-v2',snapshot_sha256:part.sha256,
+   snapshot_parts:[part],posts:rows.length,packages:0}).posts,50001);
+});

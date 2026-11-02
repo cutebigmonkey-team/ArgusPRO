@@ -31,6 +31,7 @@ struct Post
     std::string sourceName;
     std::string region;
     std::string publishedAt;
+    std::string publicationDay;
     std::string text;
     std::string title;
     std::string imageUrl;  // empty = none
@@ -51,6 +52,7 @@ inline Post parsePost(const nlohmann::json &j)
     p.sourceName = jsonStr(j, "sourceName");
     p.region = jsonStr(j, "region");
     p.publishedAt = jsonStr(j, "publishedAt");
+    p.publicationDay = jsonStr(j, "publicationDay", p.publishedAt.substr(0, 10));
     p.text = jsonStr(j, "text");
     p.title = jsonStr(j, "title");
     p.imageUrl = jsonStr(j, "imageUrl");

@@ -27,15 +27,22 @@ export function toPost(item) {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
     sourceName: name || item.platform, region: string(item.region),
-    publishedAt: string(item.published_at) || string(item.observed_at),
+    publishedAt: string(item.published_at),
+    discoveredAt: string(item.discovered_at) || string(item.observed_at),
     publicationAt: string(item.published_at),
+    publicationDay: publicationDay(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
     likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
     viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
   };
 }
 export function createWorkspaceData(snapshot, analysis = null) {
-  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
+  const orderTime = value => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
@@ -56,12 +63,12 @@ export function createWorkspaceData(snapshot, analysis = null) {
       (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
-      (isAnalytics ? withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now) :
-      (!q.get('from') || Date.parse(p.publishedAt) >= Date.parse(q.get('from'))) &&
-      (!q.get('to') || Date.parse(p.publishedAt) <= Date.parse(q.get('to')))));
+      ((!isAnalytics && !q.has('from') && !q.has('to')) ||
+       withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
     let body;
     switch (u.pathname) {
-      case '/api/posts': case '/fixtures/posts.json': body = {posts: match}; break;
+      case '/api/posts': case '/fixtures/posts.json':
+        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;

@@ -11,7 +11,7 @@ export function validateCatalog(value) {
   const partitioned = value?.format === 'argus-drive-catalog-v2' && Array.isArray(parts) &&
     parts.length > 0 && parts.length <= 16 && parts.every(p => p && fileId(p.id) && digest(p.sha256) &&
       Number.isSafeInteger(p.size) && p.size > 0 && p.size <= 8*1024*1024) &&
-    Number.isSafeInteger(value.posts) && value.posts >= 0 && value.posts <= 50000 &&
+    Number.isSafeInteger(value.posts) && value.posts >= 0 &&
     Number.isSafeInteger(value.packages) && value.packages >= 0;
   if ((!legacy && !partitioned) || !digest(value.snapshot_sha256)) throw new Error('Невірний формат каталогу.');
   return value;
@@ -25,12 +25,18 @@ export async function readSnapshot(catalog, read, checksum) {
   } else {
     bytes = new Uint8Array(catalog.snapshot_parts.reduce((sum,p) => sum+p.size, 0));
     let offset = 0;
-    for (const part of catalog.snapshot_parts) {
-      const chunk = await read(part.id, part.size);
-      if (chunk.byteLength !== part.size || await checksum(chunk) !== part.sha256)
-        throw new Error('Не збігається контрольна сума частини архіву.');
-      bytes.set(chunk, offset);
-      offset += part.size;
+    for (let i = 0; i < catalog.snapshot_parts.length; i += 2) {
+      const pair = catalog.snapshot_parts.slice(i,i+2);
+      const chunks = await Promise.all(pair.map(async part => {
+        const chunk = await read(part.id,part.size);
+        if (chunk.byteLength !== part.size || await checksum(chunk) !== part.sha256)
+          throw new Error('Не збігається контрольна сума частини архіву.');
+        return chunk;
+      }));
+      for (const chunk of chunks) {
+        bytes.set(chunk,offset);
+        offset += chunk.byteLength;
+      }
     }
   }
   if (await checksum(bytes) !== catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
@@ -40,7 +46,7 @@ export async function readSnapshot(catalog, read, checksum) {
   return snapshot;
 }
 export function validateSnapshot(value) {
-  if (!value || !Array.isArray(value.items) || value.items.length > 50000 || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
+  if (!value || !Array.isArray(value.items) || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
   const ids = new Set();
   for (const item of value.items) {
     if (!item || typeof item.id !== 'string' || ids.has(item.id) || typeof item.text !== 'string' ||
@@ -62,7 +68,7 @@ export function summarize(items) {
   const files = new Map();
   for (const item of items) {
     platforms[item.platform] = (platforms[item.platform] || 0) + 1;
-    const date = String(item.published_at || item.observed_at || '').slice(0,10);
+    const date = String(item.published_at || '').slice(0,10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days[date] = (days[date] || 0) + 1;
     for (const f of item.files) files.set(f.sha256,f.size);
   }

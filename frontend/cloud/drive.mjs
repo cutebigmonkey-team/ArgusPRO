@@ -75,7 +75,7 @@ const json=async path=>JSON.parse(new TextDecoder().decode(await fetchBytes(path
 async function named(name) {
   // Folder and fixed object names only. Do not enumerate the user's other files.
   const params=new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${name}'`,
-    pageSize:'2',fields:'files(id,size),nextPageToken'});
+    pageSize:'2',fields:'files(id,size,version),nextPageToken'});
   const result=await json('files?'+params);
   if (result.files?.length>1 || result.nextPageToken) throw new Error('У сховищі дубльований індекс. Зверніться до власника.');
   return result.files?.[0] || null;
@@ -89,6 +89,8 @@ export async function readArchive() {
   await checkFolder();
   const catalogFile=await named('catalog.json');
   if(!catalogFile) return {items:[],packages:[],updated_at:null};
+  if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
+    return cached.value;
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
   if(current!==generation) throw new Error('Сеанс завершено.');
   if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) return cached.value;
@@ -97,7 +99,7 @@ export async function readArchive() {
     return fetchBytes('files/'+id+'?alt=media',limit);
   },checksum);
   if(current!==generation) throw new Error('Сеанс завершено.');
-  cached={sha:catalog.snapshot_sha256,id:catalogFile.id,value};
+  cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
 export async function readMonitor() {
