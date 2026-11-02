@@ -63,6 +63,9 @@ def prepare(store,phase,pilot):
             cross[s['id']]=sorted(u for u in linked if facebook_owned(s,{},u))
         plan={'baseline':BASELINE,'known':sorted(fb),'known_native':sorted({p['facebook_story_id'] for p in fb.values() if p.get('facebook_story_id')}),
               'qualified_before':sorted(k for k,p in fb.items() if qualified(p)), 'seeds':seeds,'crosslinks':cross,'anchors':anchors}
+    citations=json.loads(Path('public-citations.json').read_text())
+    plan['citations']={s['id']:[u for u in citations if facebook_owned(s,{},u)] for s in sources}
+    plan['citation_pages']=citations
     plan.update(phase=phase,sources=[s for s in sources if phase=='all' or s['id'] in plan['anchors']])
     Path('input').mkdir(exist_ok=True)
     Path('input/plan.json').write_text(json.dumps(plan,ensure_ascii=False),encoding='utf-8')

@@ -123,8 +123,8 @@ async def collect_source(browser,source,plan,search_state):
     accepted={}
     known=plan['known']
     def accept(row,via):
-        if row and strictly_older(row,anchor) and (row['text'].strip() or row['media_urls']):
-            row.update(facebook_older_method=via,facebook_before_key=anchor['key'],facebook_before_date=anchor['date'])
+        if row and row.get('published_at') and (not anchor or strictly_older(row,anchor)) and (row['text'].strip() or row['media_urls']):
+            row.update(facebook_older_method=via)
             combine(accepted,[row])
 
     ctx=await context_for(browser)
@@ -141,8 +141,9 @@ async def collect_source(browser,source,plan,search_state):
                 record['stages']['head']='ok' if anchor else 'no_verified_dated_head'
             except Exception as e:
                 record['stages']['head']=error_code(e)
-            if not anchor:
+            if record['stages']['head'] in ('http_429','challenge_required'):
                 return record,[]
+        for url in plan.get('citations',{}).get(source['id'],[]):offer(url,'publisher_citation')
         for tab in ('posts','photos'):
             target=source_tab(source['url'],tab)
             if not target:
@@ -193,7 +194,7 @@ async def collect_source(browser,source,plan,search_state):
                         if row:
                             accept(row,entry['via'])
                         f=candidate(parent.get('url') or parent.get('wwwURL'))
-                        if f and facebook_owned(source,{},f['url']) and f['canonical_key']!=anchor['key'] and f['canonical_key'] not in pool:
+                        if f and facebook_owned(source,{},f['url']) and (not anchor or f['canonical_key']!=anchor['key']) and f['canonical_key'] not in pool:
                             offer(f['url'],entry['via'])
                             queue.append((f['canonical_key'],pool[f['canonical_key']]))
                     # Rebind owner from the live post. A known URL alone does not establish authorship.
@@ -221,7 +222,13 @@ async def collect_source(browser,source,plan,search_state):
         old=distinct.get(native)
         if old is None or (old.get('text_may_be_truncated') and not row.get('text_may_be_truncated')):
             distinct[native]=row
+    if not anchor and distinct:
+        newest=max(distinct.values(),key=lambda r:datetime.fromisoformat(r['published_at']))
+        anchor=record['anchor']={'key':newest['canonical_key'],'date':newest['published_at'],
+                                 'story_id':newest.get('facebook_story_id'),'basis':'newest_verified_candidate'}
+        distinct={k:v for k,v in distinct.items() if strictly_older(v,anchor)}
     for row in distinct.values():
+        row.update(facebook_before_key=anchor['key'],facebook_before_date=anchor['date'])
         row['facebook_known_before']=row['canonical_key'] in known or row.get('facebook_story_id') in plan['known_native']
     record['accepted']=[r['canonical_key'] for r in distinct.values()]
     return record,list(distinct.values())
