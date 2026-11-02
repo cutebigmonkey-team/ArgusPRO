@@ -3,6 +3,7 @@ import argparse
 import collections
 import json
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from pathlib import Path
 
 REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok','x'}
@@ -10,10 +11,20 @@ REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok',
 
 def due_batch(catalog, state, enabled, now, budget=24):
     """Reserve half the slots for overdue public feeds and half for the whole catalog."""
-    from source_health import instant
+    from source_health import LIMITED, instant
+    cooling = set()
+    for source in catalog['sources']:
+        for section in ('incremental_polling','polling'):
+            entry = state.get(section,{}).get(source['id'],{})
+            if (entry.get('url') == source['url'] and entry.get('collector_status') in LIMITED
+                    and entry.get('next_check_at') and instant(entry['next_check_at']) > now):
+                cooling.add(urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform'])
     due = []
     for source in catalog['sources']:
         if not source.get('enabled', True) or source['platform'] not in enabled:
+            continue
+        host = urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
+        if host in cooling:
             continue
         key = source['id']
         last = state.get('incremental_polling', {}).get(key, {})

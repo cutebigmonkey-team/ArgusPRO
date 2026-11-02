@@ -146,6 +146,18 @@ class Service:
         if 'q' in kwargs: self.query=kwargs['q'];return Request({'files':[]})
         return Request({'permissions':[{'type':self.permission,'role':'reader'}]})
 class DriveBoundaryTests(unittest.TestCase):
+    def test_shifted_snapshot_reuses_verified_immutable_parts(self):
+        from drive_store import reuse_snapshot_parts, write_parts
+        store = MemoryStore()
+        with patch('drive_store.PART_BYTES', 8):
+            old = b'111111112222222233333333'
+            parts = write_parts(store,old)
+            updated = b'0000' + old + b'4444'
+            with patch.object(store,'put',wraps=store.put) as put:
+                result = reuse_snapshot_parts(store,updated,old,parts)
+            self.assertEqual(result[1:-1],parts)
+            self.assertEqual(put.call_count,2)
+            self.assertEqual(b''.join(store.files['part-'+p['sha256']+'.bin'] for p in result),updated)
     def test_large_platform_view_and_legacy_view_use_the_same_reader(self):
         memory=MemoryStore()
         store=DriveStore(Service(),'test_root_123')

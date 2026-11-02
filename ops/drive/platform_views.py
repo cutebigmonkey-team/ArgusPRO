@@ -21,7 +21,7 @@ def write_views(stores, items, report):
         if report.get('platform_scope') and platform not in report['platform_scope']:continue
         store.assert_private()
         posts=sorted((p for p in items if p['platform']==platform and not p.get('sample')),
-                     key=lambda p:(p.get('published_at') or p['observed_at'],p['id']),reverse=True)
+                     key=lambda p:(p.get('published_at') or '',p['id']),reverse=True)
         summary=next((p for p in report['platforms'] if p['platform']==platform),{'platform':platform,'status':'not_run'})
         records=[s for s in report['sources'] if s['platform']==platform]
         store.json('posts.json',{'posts':posts},mutable=True)

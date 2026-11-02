@@ -512,7 +512,7 @@ async def run(args):
                     cursor=cursors.get(source['id'],{})
                     native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental else None
                     items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,parser=native)
-                    if update: state_updates[source['id']]=update
+                    if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
                 except Exception as error:
                     status=error_code(error)
                     items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
@@ -520,7 +520,7 @@ async def run(args):
                 from feed_history import collect as collect_feed
                 cursor=cursors.get(source['id'],{})
                 items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {})
-                if update: state_updates[source['id']]=update
+                if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
             if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:

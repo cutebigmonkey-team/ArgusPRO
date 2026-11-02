@@ -88,6 +88,13 @@ def update(previous, record):
         label = 'Source Unavailable'
     else:
         label = 'Parsing Error'
+    latest_date = record.get('latest_published_at')
+    last_id = previous.get('last_post_id')
+    if latest_date and (not previous.get('last_post_published_at') or
+                        instant(latest_date) >= instant(previous['last_post_published_at'])):
+        last_id = record.get('latest_post_id') or last_id
+    else:
+        latest_date = previous.get('last_post_published_at')
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),
             'last_new_post_at':when if new else previous.get('last_new_post_at'),
@@ -95,7 +102,7 @@ def update(previous, record):
             'source_status':label, 'collector_name':next((a['tool'] for a in record['attempts']
                 if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
-            'last_post_id':record.get('latest_post_id') or previous.get('last_post_id'),
+            'last_post_id':last_id, 'last_post_published_at':latest_date,
             'collection_latency':record.get('collection_latency'),
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

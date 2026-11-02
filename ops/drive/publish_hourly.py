@@ -28,7 +28,9 @@ def changes(posts, snapshot):
         observations[key]=merge_observations(observations.get(key),row)
     fields = (('platform','platform'), ('post_url','url'), ('text','text'), ('published_at','published_at'),
               ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'),
-              ('outbound_social_links','outbound_social_links'))
+              ('outbound_social_links','outbound_social_links'),('identity_aliases','identity_aliases'),
+              ('instagram_comments','instagram_comments'),('public_comments','public_comments'),
+              ('video_analysis_text','video_analysis_text'))
     def value(row, field):
         result = row.get(field, [] if field in ('media_urls','outbound_social_links') else None)
         return timestamp(result) if field=='published_at' and result else result
@@ -77,7 +79,7 @@ def main():
         folder = mapping['platforms'][platform]
         store = DriveStore(root.service, folder['folder_id']); store.assert_private()
         items = sorted((p for p in snapshot['items'] if p['platform']==platform and not p.get('sample')),
-                       key=lambda p:(p.get('published_at') or p['observed_at'], p['id']), reverse=True)
+                       key=lambda p:(p.get('published_at') or '', p['id']), reverse=True)
         view = store.read_json('posts.json')
         # Also repairs a stale view after a previously interrupted publication.
         if view != {'posts':items}:

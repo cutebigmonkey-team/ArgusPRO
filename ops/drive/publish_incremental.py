@@ -1,0 +1,69 @@
+"""Recover a staged microbatch under the existing Drive writer lock before admitting another."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from collection_state import commit
+from drive_store import from_environment, encoded
+from publish import publish, load_snapshot, confirm_collection
+from storage import validate_package
+
+PENDING = 'incremental-pending.json'
+
+
+def deliver(store, package, report):
+    result = publish(store,package,measure=True,changes_only=True)
+    snapshot = load_snapshot(store)
+    confirm_collection(snapshot,result,report)
+    commit(store,report,snapshot=snapshot)
+    monitor = store.read_json('monitor.json')
+    if monitor:
+        monitor['incremental'] = {'run_id':report['run_id'],'checked_at':report['updated_at'],
+            'selected':len(report['sources']), 'new_to_archive':report['new_to_archive'],
+            'archive_verified':sum(row.get('archived_posts',0) for row in report['sources'])}
+        store.json('monitor.json',monitor,mutable=True)
+
+
+def drain(store, package, report):
+    blob = package.read_bytes()
+    digest = hashlib.sha256(blob).hexdigest()
+    # Reject malformed packages before they can occupy the single recovery slot.
+    with tempfile.TemporaryDirectory() as temp, validate_package(package,temp) as (manifest, posts, _):
+        if manifest['sample'] or {p['canonical_key'] for p in posts} != {k for r in report['sources'] for k in r['canonical_keys']}:
+            raise ValueError('incremental_batch_manifest_mismatch')
+    staged = store.read_json(PENDING) or {}
+    if staged.get('state')=='pending':
+        if staged['sha256'] != digest:
+            prior = base64.b64decode(staged['package'],validate=True)
+            if hashlib.sha256(prior).hexdigest() != staged['sha256']:
+                raise ValueError('staged_batch_checksum_mismatch')
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp)/'package.zip'
+                path.write_bytes(prior)
+                deliver(store,path,staged['report'])
+    if staged.get('sha256') != digest or staged.get('state') != 'pending':
+        store.json(PENDING,{'state':'pending','sha256':digest,'package':base64.b64encode(blob).decode(),
+                            'report':report},mutable=True)
+    deliver(store,package,report)
+    store.json(PENDING,{'state':'acknowledged','sha256':digest,'run_id':report['run_id']},mutable=True)
+
+
+if __name__=='__main__':
+    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        raise SystemExit('Hosted writer required')
+    directory = Path('batch')
+    report_path = directory/'report.json'
+    report = json.loads(report_path.read_bytes())
+    try:
+        store = from_environment()
+        store.assert_private()
+        drain(store,directory/'package.zip',report)
+    except Exception as exc:
+        report['archive_status'] = 'Archive Error'
+        report_path.write_bytes(encoded(report))
+        raise SystemExit('Incremental publication failed: '+type(exc).__name__)
+    report['archive_status'] = 'verified'
+    report_path.write_bytes(encoded(report))

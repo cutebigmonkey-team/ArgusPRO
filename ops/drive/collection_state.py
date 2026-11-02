@@ -11,9 +11,9 @@ from source_health import update
 from url_identity import archive_identities
 
 
-def commit(store,report):
+def commit(store,report,*,snapshot=None):
     state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
-    archived=archive_identities(load_snapshot(store)['items'])
+    archived=archive_identities((snapshot if snapshot is not None else load_snapshot(store))['items'])
     for source in report['sources']:
         for key in source.get('canonical_keys',[]):
             if key not in archived: raise ValueError('cursor_before_archive')
@@ -27,6 +27,10 @@ def commit(store,report):
         if before is not None and (type(before) is not int or before<1): raise ValueError('invalid_cursor')
         old=cursors.get(key)
         if old and old['updated_at']>value['updated_at']: continue
+        if 'based_on' in value and old != value and value['based_on'] != (old or {}).get('updated_at'):
+            # A recovered batch advanced this source after planning. Its head
+            # and gap list are the basis of the next tick; posts are already safe.
+            continue
         cursors[key]=value
     for row in report['sources']:
         if 'checked_at' not in row or 'new_keys' not in row:

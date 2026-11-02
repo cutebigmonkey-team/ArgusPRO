@@ -11,7 +11,7 @@ import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package, timestamp
-from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_parts
+from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_parts, reuse_snapshot_parts
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from social_links import validated_urls
 from source_origin import catalog_origins
@@ -23,8 +23,9 @@ PARTITIONED_FORMAT = 'argus-drive-catalog-v2'
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
 
-def load_snapshot(store):
-    catalog = store.read_json('catalog.json')
+def load_snapshot(store, catalog=None):
+    if catalog is None:
+        catalog = store.read_json('catalog.json')
     if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
     if catalog.get('format') == PARTITIONED_FORMAT:
         snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'])
@@ -37,20 +38,27 @@ def load_snapshot(store):
         raise ValueError('Stored snapshot integrity check failed')
     return snapshot
 
-def commit_snapshot(store, snapshot, raw):
+def commit_snapshot(store, snapshot, raw, *, base=None, previous=None):
     sha = hashlib.sha256(raw).hexdigest()
     catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
                'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
     if len(raw)>MAX_JSON:
-        catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_parts(store,raw))
+        if base and base.get('format') == PARTITIONED_FORMAT and previous is not None:
+            parts = reuse_snapshot_parts(store, raw, encoded(previous), base['snapshot_parts'])
+        else:
+            parts = write_parts(store,raw)
+        catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=parts)
     else:
         name = 'snapshot-'+sha+'.json'
         catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,raw))
+    if base is not None and store.read_json('catalog.json') != base:
+        raise ValueError('Archive changed during import; retry collected package')
     store.json('catalog.json',catalog,mutable=True)
 
 def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False):
     store.assert_private()
-    previous = load_snapshot(store)
+    base = store.read_json('catalog.json')
+    previous = load_snapshot(store, base)
     with tempfile.TemporaryDirectory() as temp:
         with validate_package(archive,temp) as (manifest, posts, extracted):
             if manifest['sample'] and not allow_sample:
@@ -59,9 +67,11 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             if package_id in previous['packages']:
                 return {'status':'already_imported','posts':len(previous['items']),
                         'new_keys':previous.get('collection_deltas', {}).get(package_id)}
+            observations = posts
             if changes_only:
                 from publish_hourly import changes
-                if not changes(posts, previous)[0]:
+                observations, _ = changes(posts, previous)
+                if not observations:
                     return {'status':'unchanged','posts':len(previous['items']),'new_keys':[]}
             media = {}
             for entry in manifest['files']:
@@ -75,7 +85,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             aliases = archive_identities(previous['items'])
             origins = catalog_origins(store)
             new_keys = []
-            for post in posts:
+            for post in observations:
                 keys = identity_keys(post)
                 archive_id = next((aliases[k] for k in keys if k in aliases), keys[0])
                 old = items.get(archive_id)
@@ -145,7 +155,9 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                      'instagram_comments','outbound_social_links','text_may_be_truncated','video_analysis_text'))
                 merged['updated_at'] = now() if changed else old.get('updated_at') or old.get('imported_at') or old['observed_at']
                 items[archive_id] = merged
-            snapshot = {'items':sorted(items.values(),key=lambda p:(p['observed_at'],p['id']),reverse=True),
+            # The archive view is ordered by first retained discovery. Refetching
+            # old material must not reorder unchanged records and their chunks.
+            snapshot = {'items':sorted(items.values(),key=lambda p:(p.get('discovered_at') or p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
             # Couple insertion deltas to the same atomic catalog pointer as the posts.
             deltas = previous.get('collection_deltas', {}).copy()
@@ -157,7 +169,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             raw = encoded(snapshot)
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
-            commit_snapshot(store, snapshot, raw)
+            commit_snapshot(store, snapshot, raw, base=base, previous=previous)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):
@@ -180,6 +192,29 @@ def monitor(store, results, state):
     return store.json('monitor.json',{'format':'argus-monitor-v1','updated_at':now(),
         'state':state,'stages':stages,'run_id':os.environ.get('GITHUB_RUN_ID',''),
         'repository':'cutebigmonkey-team/ArgusPRO'},mutable=True)
+
+def confirm_collection(snapshot, result, report):
+    if result['new_keys'] is None:
+        raise ValueError('archive_delta_unavailable')
+    inserted = set(result['new_keys'])
+    report['new_to_archive'] = len(inserted)
+    aliases = archive_identities(snapshot['items'])
+    index = {p['id']:p for p in snapshot['items']}
+    verified_at = dt.datetime.now(dt.timezone.utc)
+    for row in report['sources']:
+        row['new_keys'] = [k for k in row['canonical_keys'] if aliases[k] in inserted]
+        delays = []
+        archive_delays = []
+        for key in {aliases[k] for k in row['new_keys']}:
+            item = index[key]
+            discovered = dt.datetime.fromisoformat(item.get('discovered_at') or item['observed_at'])
+            archive_delays.append((verified_at - discovered).total_seconds())
+            if item.get('published_at'):
+                lag = (discovered - dt.datetime.fromisoformat(item['published_at'])).total_seconds()
+                if lag >= 0: delays.append(lag)
+        row['collection_latency'] = {'unit':'seconds','source_to_discovery':delays,
+            'discovery_to_archive_readback':archive_delays}
+
 
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
@@ -206,27 +241,7 @@ def main():
         if args.collection_report:
             path = Path(args.collection_report)
             report = json.loads(path.read_text(encoding='utf-8'))
-            if result['new_keys'] is None:
-                raise ValueError('archive_delta_unavailable')
-            inserted = set(result['new_keys'])
-            report['new_to_archive'] = len(inserted)
-            snapshot = load_snapshot(store)
-            aliases = archive_identities(snapshot['items'])
-            index = {p['id']:p for p in snapshot['items']}
-            verified_at = dt.datetime.now(dt.timezone.utc)
-            for row in report['sources']:
-                row['new_keys'] = [k for k in row['canonical_keys'] if aliases.get(k,k) in inserted]
-                delays = []
-                archive_delays = []
-                for key in {aliases[k] for k in row['new_keys']}:
-                    item = index[key]
-                    discovered = dt.datetime.fromisoformat(item.get('discovered_at') or item['observed_at'])
-                    archive_delays.append((verified_at - discovered).total_seconds())
-                    if item.get('published_at'):
-                        lag = (discovered - dt.datetime.fromisoformat(item['published_at'])).total_seconds()
-                        if lag >= 0: delays.append(lag)
-                row['collection_latency'] = {'unit':'seconds','source_to_discovery':delays,
-                    'discovery_to_archive_readback':archive_delays}
+            confirm_collection(load_snapshot(store), result, report)
             path.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
     if args.monitor: monitor(store,args.monitor,args.state)
 

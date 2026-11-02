@@ -13,7 +13,7 @@ MAX_PARTS = 16
 PARTS_FORMAT = 'argus-drive-parts-v1'
 
 def can_partition(name):
-    return name=='posts.json' or bool(re.fullmatch(r'package-[0-9a-f]{64}\.json',name))
+    return name in ('posts.json','incremental-pending.json') or bool(re.fullmatch(r'package-[0-9a-f]{64}\.json',name))
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -33,6 +33,36 @@ def write_parts(store, raw):
         sha = hashlib.sha256(chunk).hexdigest()
         file_id = store.put('part-'+sha+'.bin', chunk)
         parts.append({'id':file_id, 'sha256':sha, 'size':len(chunk)})
+    return parts
+
+
+def reuse_snapshot_parts(store, raw, previous_raw, descriptors):
+    """Keep immutable byte ranges even when the JSON header or earlier rows grow."""
+    # read_parts verified the referenced bytes before collection merged any posts.
+    spans = []
+    source_offset = 0
+    offset = 0
+    for part in descriptors:
+        end = source_offset + part['size']
+        chunk = previous_raw[source_offset:end]
+        source_offset = end
+        if hashlib.sha256(chunk).hexdigest() != part['sha256']:
+            return write_parts(store, raw)
+        pos = raw.find(chunk, offset)
+        if pos < 0:
+            continue
+        if pos > offset:
+            spans.append((offset, pos, None))
+        offset = pos + len(chunk)
+        spans.append((pos, offset, part))
+    if offset < len(raw):
+        spans.append((offset, len(raw), None))
+    count = sum(1 if part else (b-a+PART_BYTES-1)//PART_BYTES for a,b,part in spans)
+    if count > MAX_PARTS:
+        return write_parts(store, raw)
+    parts = []
+    for a,b,part in spans:
+        parts.extend([part] if part else write_parts(store,raw[a:b]))
     return parts
 
 

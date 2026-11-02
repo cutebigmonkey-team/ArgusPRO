@@ -13,6 +13,7 @@ class IncrementalTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         for source in sources[:18]:
             state['incremental_polling'][source['id']] = {'url':source['url'],'next_check_at':'2099-01-01T00:00:00Z'}
+        sources[19]['url']='https://limited.example/feed'
         state['polling']['19'] = {'url':sources[19]['url'],'collector_status':'http_429','next_check_at':'2099-01-01T00:00:00Z'}
         batch = due_batch({'sources':sources},state,{'rss','facebook'},now,4)['sources']
         self.assertEqual(batch[0]['id'],'18')
