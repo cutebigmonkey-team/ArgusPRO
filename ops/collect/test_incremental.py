@@ -7,6 +7,22 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_stale_instagram_cache_continues_to_public_profile(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from candidate_audit import publication_window
+        from run import collect_existing
+        source={'platform':'instagram','url':'https://www.instagram.com/example/'}
+        old={'published_at':'2020-01-01T00:00:00Z'}
+        recent={'published_at':datetime.now(timezone.utc).isoformat()}
+        token=publication_window.set(datetime(2026,1,1,tzinfo=timezone.utc))
+        try:
+            with patch('rss_gateway.collect',return_value=[old]),patch('run.social',new=AsyncMock(return_value=[recent])):
+                rows,status,attempts=asyncio.run(collect_existing(object(),source,100))
+            self.assertEqual((rows,status),([recent],'ok'))
+            self.assertEqual(attempts[0]['status'],'stale_feed_only')
+        finally:publication_window.reset(token)
+
     def test_authorized_metadata_event_must_match_independently_verified_channel(self):
         import youtube_history as history
         channel='UCXoJ8kY9zpLBEz-8saaT3ew';video='QVI2ubEKAOA';url='https://www.youtube.com/watch?v='+video

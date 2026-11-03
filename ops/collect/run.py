@@ -354,7 +354,9 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from rss_gateway import collect as gateway
         try:
             items=await asyncio.wait_for(asyncio.to_thread(gateway,source,limit),timeout=35)
-            gateway_status='ok' if items else 'no_public_posts'
+            raw=len(items)
+            items=candidate_audit.windowed(items)
+            gateway_status='ok' if items else 'stale_feed_only' if raw else 'no_public_posts'
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts

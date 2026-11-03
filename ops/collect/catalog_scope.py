@@ -10,6 +10,11 @@ from pathlib import Path
 REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok','x'}
 
 
+def publisher_copy_available(source,cooling):
+    return source['platform']=='tiktok' and 'tiktok' in cooling and any(
+        ref.get('kind')=='publisher_embed' for ref in source.get('references',[]))
+
+
 def cooling_hosts(catalog, state, now):
     from source_health import LIMITED, instant
     cooling = set()
@@ -38,14 +43,15 @@ def due_batch(catalog, state, enabled, now, budget=36):
         if not source.get('enabled', True) or source['platform'] not in enabled:
             continue
         host = urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
-        if host in cooling:
+        publisher_only=publisher_copy_available(source,cooling)
+        if host in cooling and not publisher_only:
             continue
         key = source['id']
         last = state.get('incremental_polling', {}).get(key, {})
         if last.get('url') != source['url']:
             last = {}
         other=[state.get(k,{}).get(key,{}) for k in ('polling','history_polling')]
-        if any(r.get('url')==source['url'] and r.get('collector_status') in BLOCKED|LIMITED|{'robots_challenge_required'}
+        if not publisher_only and any(r.get('url')==source['url'] and r.get('collector_status') in BLOCKED|LIMITED|{'robots_challenge_required'}
                and r.get('next_check_at') and instant(r['next_check_at'])>now for r in other):continue
         when = last.get('next_check_at')
         if not when or instant(when) <= now:
@@ -84,7 +90,7 @@ def due_batch(catalog, state, enabled, now, budget=36):
         slots[platform]+=1
         if not groups[platform]:
             del groups[platform]
-    return {**catalog,'sources':ordered,'live_planned_at':now.isoformat(),'live_order':[s['id'] for s in ordered],
+    return {**catalog,'sources':ordered,'cooling_platforms':sorted(cooling),'live_planned_at':now.isoformat(),'live_order':[s['id'] for s in ordered],
             'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
 
 
@@ -104,8 +110,7 @@ def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
         platform=source['platform']
         if platform not in enabled or not source.get('enabled',True):continue
         host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
-        publisher_only=(platform=='tiktok' and host in cooling and any(
-            r.get('kind')=='publisher_embed' for r in source.get('references',[])))
+        publisher_only=publisher_copy_available(source,cooling)
         if host in cooling and not publisher_only:
             exclusions[platform+':host_cooldown']+=1
             continue

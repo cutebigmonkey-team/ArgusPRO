@@ -74,3 +74,6 @@ class NewsOrder(unittest.TestCase):
         batch=history_batch({'sources':sources},state,{'tiktok'},now)
         self.assertEqual(batch['sources'],sources[:1])
         self.assertIn('tiktok',batch['cooling_platforms'])
+        live=due_batch({'sources':sources},state,{'tiktok'},now)
+        self.assertEqual(live['sources'],sources[:1])
+        self.assertIn('tiktok',live['cooling_platforms'])
