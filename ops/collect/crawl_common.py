@@ -84,7 +84,7 @@ class CrawlState:
                 if failure:raise ValueError(failure)
                 parser.parse(text.splitlines())
             except urllib.error.HTTPError as error:
-                if error.code==429:
+                if error.code in (429,503) and (error.code==429 or error.headers.get('Retry-After')):
                     raise
                 if error.code==404:parser.parse([])
                 else:

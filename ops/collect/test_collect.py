@@ -25,6 +25,28 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(len(posts),1);self.assertEqual(posts[0]['canonical_key'],'telegram:example/42')
         self.assertEqual(posts[0]['text'],'Real & text')
 
+    def test_telegram_poll_is_authored_content_but_app_notice_is_not(self):
+        source = {'platform':'telegram','url':'https://t.me/example'}
+        body = '''<div class="tgme_widget_message" data-post="example/41">
+          <div class="tgme_widget_message_poll_question">Question?</div>
+          <div class="tgme_widget_message_poll_option_text">Choice</div></div>
+          <div class="tgme_widget_message" data-post="example/42">VIEW IN TELEGRAM</div>'''
+        rows = collector.telegram_html(source, 100, body)
+        self.assertEqual([(p['canonical_key'],p['text']) for p in rows], [('telegram:example/41','Question?\nChoice')])
+
+    def test_wall_posts_keep_separate_ids_media_owner_and_epoch(self):
+        from browser_public import normalize_rows
+        source = {'platform':'vk','url':'https://vk.com/club7'}
+        rows = [dict(url=f'/wall{owner}_{post}',text='Same topic',publishedAt='1793700000000')
+                for owner,post in [(-7,1),(-7,2),(-8,3)]]
+        posts = normalize_rows(source, rows, 1)
+        self.assertEqual([p['canonical_key'] for p in posts], ['vk:-7_1','vk:-7_2'])
+        self.assertTrue(all(p['published_at'].startswith('2026-') for p in posts))
+        source = {'platform':'ok','url':'https://ok.ru/group/7'}
+        card = dict(url='/alias/topic/42',groupId='7',images=['https://cdn.example/photo.jpg'])
+        self.assertEqual(normalize_rows(source,[card],1)[0]['canonical_key'],'ok:42')
+        self.assertEqual(normalize_rows(source,[{**card,'privateCard':True},{**card,'groupId':'8'}],1),[])
+
     def test_feed_html_is_not_a_post_and_dates_are_not_invented(self):
         source={'platform':'rss','url':'https://example.com/feed'}
         self.assertEqual(collector.feed_posts(source,b'<html>Log in</html>',10),[])

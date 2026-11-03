@@ -51,6 +51,15 @@ class SourceAdapterTests(unittest.TestCase):
         with patch.object(adapters, 'http_json', return_value={'ok': True, 'tweet':tweet, 'thread':[tweet]}):
             self.assertEqual(adapters.pravaha({**source, 'url':source['url']+'/status/124'}, 1), [])
 
+    def test_one_x_reader_exception_preserves_the_batch(self):
+        sources = [{'platform':'x','id':s,'url':'https://x.com/'+s} for s in ('one','two')]
+        responses = [TimeoutError(), ([{'canonical_key':'x:10'}], {'tool':'pravaha','status':'ok','posts':1})]
+        with patch.object(adapters, 'read', new_callable=AsyncMock, side_effect=responses):
+            prepared, stopped = asyncio.run(adapters.prime_x_sources(sources,30,0))
+        self.assertFalse(stopped)
+        self.assertEqual(prepared['one'][1]['status'],'timeout')
+        self.assertEqual(prepared['two'][0][0]['canonical_key'],'x:10')
+
     def test_x_first_pass_reads_later_profile_after_empty_and_stops_at_429(self):
         sources = [{'platform':'x', 'id':k, 'url':'https://x.com/'+k} for k in ('one','two','three','four')]
         found = {'canonical_key':'x:10'}

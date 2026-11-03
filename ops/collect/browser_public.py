@@ -33,24 +33,51 @@ def continuation(base, candidate):
     if (link.scheme!='https' or link.netloc!=owner.netloc or link.username or link.password or
             link.path.rstrip('/')!=owner.path.rstrip('/') or len(absolute)>2048 or link.fragment):return None
     fixed=parse_qs(owner.query); query=parse_qs(link.query)
-    paging={'page','cursor','after','before','offset','max_id','start_from','page_token','nextPageToken'}
+    paging={'page','cursor','after','before','offset','max_id','start_from','page_token','nextPageToken','st.page','st.offset'}
     if not (paging & query.keys()) or {k:v for k,v in query.items() if k not in paging}!={k:v for k,v in fixed.items() if k not in paging}:return None
     return absolute
+
+
+def wall_owner(source, row, permalink):
+    from run import HOSTS
+    platform = source['platform']
+    owner = urlsplit(source['url']).path.strip('/').lower()
+    author = urlsplit(row.get('ownerUrl') or '')
+    author_path = author.path.strip('/').lower() if author.hostname in HOSTS[platform] else ''
+    if platform == 'vk':
+        club = re.fullmatch(r'(?:public|club)(\d+)', owner)
+        wall = re.fullmatch(r'/wall(-?\d+)_\d+', urlsplit(permalink).path)
+        return bool(wall and (wall[1] == '-' + club[1] if club else author_path == owner))
+    if row.get('privateCard'):
+        return False
+    path = urlsplit(permalink).path.strip('/').lower()
+    group = row.get('groupId')
+    if group:
+        return owner == 'group/' + group
+    return path.rsplit('/', 2)[0] == owner and (not author_path or author_path == owner)
 
 
 def normalize_rows(source,rows,limit):
     from run import HOSTS, IDENTITIES, post, social_url
     from public_embeds import timestamp
+    from candidate_audit import count, reject
     platform=source['platform'];items={}
     for row in rows:
-        if not isinstance(row,dict):continue
+        count('raw_input')
+        if not isinstance(row,dict):
+            reject('invalid_row');continue
         url=row.get('url','')
-        if not isinstance(url,str) or not url.strip():continue
+        if not isinstance(url,str) or not url.strip():
+            reject('missing_permalink');continue
         from urllib.parse import urljoin
         url=urljoin(source['url'],url)
-        if urlsplit(url).hostname not in HOSTS[platform]:continue
+        if urlsplit(url).hostname not in HOSTS[platform]:
+            reject('foreign_permalink', url);continue
         match=re.search(IDENTITIES[platform],url)
-        if not match:continue
+        if not match:
+            reject('invalid_post_identity', url);continue
+        if platform in ('vk','ok') and not wall_owner(source,row,url):
+            reject('wall_owner_mismatch_or_private', url);continue
         if platform=='facebook':
             from social_links import identity
             if not identity(url) or not facebook_owned(source,row,url):continue
@@ -59,7 +86,8 @@ def normalize_rows(source,rows,limit):
         if platform in ('x','threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():continue
         text=str(row.get('text') or '')
         media=(row.get('images') or [])+(row.get('videos') or [])
-        if not text.strip() and not media:continue
+        if not text.strip() and not media:
+            reject('no_public_text_or_media', url);continue
         item=post(source,platform+':'+match[1],social_url(url),text,timestamp(row.get('publishedAt')),media)
         item.update(capture_mode='visible_public_card',text_may_be_truncated=True)
         if platform=='facebook' and row.get('expanded') and len(text)<=100000:
@@ -67,7 +95,7 @@ def normalize_rows(source,rows,limit):
         if platform=='facebook' and item.get('published_at'):
             item['facebook_date_source']='card_timestamp'
         items[item['canonical_key']]=item
-        if len(items)>=limit:break
+        if len(items)>=limit and platform not in ('vk','ok'):break
     return list(items.values())
 
 
@@ -93,7 +121,7 @@ def page_error(url,body):
 
 
 async def collect(browser,source,limit):
-    from run import error_code
+    from run import HOSTS, error_code
     import candidate_audit,depth
     platform=source['platform']
     if platform=='facebook':
@@ -120,12 +148,18 @@ async def collect(browser,source,limit):
             try:
                 response=await page.goto(target,wait_until='domcontentloaded',timeout=15000)
                 if response and response.status>=400:raise ValueError('http_'+str(response.status))
+                if page_error(page.url,'') == 'login_required':raise ValueError('login_required')
+                if platform in ('vk','ok') and urlsplit(page.url).hostname not in HOSTS[platform]:
+                    raise ValueError('unexpected_destination')
                 await page.wait_for_timeout(1200)
                 body=await page.locator('body').inner_text(timeout=2500)
                 failure=page_error(page.url,body)
                 if failure:raise ValueError(failure)
                 # Collect before each scroll: virtualized feeds remove earlier cards.
                 max_pages,_,seconds=depth.policy('browser')
+                is_wall = platform in ('vk','ok')
+                if is_wall and progress and progress.get('resume'):
+                    max_pages = min(max_pages * 2, depth.CONFIG[depth.mode.get()]['target_max_pages_per_source'])
                 deadline=time.monotonic()+seconds
                 idle=0
                 visited={target}
@@ -135,10 +169,19 @@ async def collect(browser,source,limit):
                     before=len(items)
                     rows=await page.evaluate(script)
                     candidate_audit.count('browser_observations')
-                    for item in normalize_rows(source,rows,limit):
+                    observed = normalize_rows(source,rows,limit)
+                    for item in observed:
                         items[item['canonical_key']]=item
+                    if is_wall and progress is not None:
+                        progress.setdefault('wall_pages', []).append({
+                            'url':page.url,'cards':len(rows),'permalinks':list(dict.fromkeys(
+                                row['url'] for row in rows if row.get('url'))),
+                            'accepted_keys':[item['canonical_key'] for item in observed]})
                     idle=idle+1 if len(items)==before else 0
-                    links=await page.locator('a[rel~=next][href],link[rel~=next][href]').evaluate_all('(els)=>els.map(e=>e.href)')
+                    selector = 'a[rel~=next][href],link[rel~=next][href]'
+                    if is_wall:
+                        selector += ',a.pg_more[href],a.show_more[href],a[data-l="t,loadMore"][href],a[href*="offset="],a[href*="st.page="]'
+                    links=await page.locator(selector).evaluate_all('(els)=>els.map(e=>e.href)')
                     next_url=next((u for link in links if (u:=continuation(target,link)) and u not in visited),None)
                     # Always inspect the current head before resuming a durable backwards link.
                     if progress is not None and step==0:
@@ -146,8 +189,8 @@ async def collect(browser,source,limit):
                         if resume and resume not in visited:next_url=resume
                     if progress is not None and (rows or next_url) and urlsplit(target).path.rstrip('/')==parsed.path.rstrip('/'):
                         # A cut-off page must be revisited; never checkpoint past unseen cards.
-                        progress.update(next_url=continuation(target,page.url) if len(items)>=limit else next_url)
-                    if len(items)>=limit or time.monotonic()>=deadline:break
+                        progress.update(next_url=continuation(target,page.url) if not is_wall and len(items)>=limit else next_url)
+                    if (len(items)>=limit and not is_wall) or time.monotonic()>=deadline:break
                     if next_url:
                         visited.add(next_url)
                         response=await page.goto(next_url,wait_until='domcontentloaded',timeout=9000)
@@ -158,14 +201,17 @@ async def collect(browser,source,limit):
                     if idle>=depth.CONFIG['platforms']['browser']['idle_observations']:break
                     await page.evaluate('window.scrollBy(0,Math.max(window.innerHeight,document.documentElement.clientHeight))')
                     await page.wait_for_timeout(900+400*idle)
-                if items:return list(items.values())[:limit]
+                if items:return list(items.values()) if is_wall else list(items.values())[:limit]
                 last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'unverified_markup'
             except Exception as error:
                 last=error_code(error)
+                if items and last not in ('http_401','http_403','http_429','challenge_required','login_required'):
+                    candidate_audit.count('browser_stop_'+last)
+                    return list(items.values())
                 if last in ('http_401','http_403','http_429','challenge_required','login_required'):
                     if items:
                         candidate_audit.count('browser_stop_'+last)
-                        return list(items.values())[:limit]
+                        return list(items.values()) if platform in ('vk','ok') else list(items.values())[:limit]
                     raise ValueError(last) from None
         if last!='no_public_posts':raise ValueError(last)
         return []

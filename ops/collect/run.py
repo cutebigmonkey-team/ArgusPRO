@@ -125,9 +125,15 @@ def telegram_html(source,limit,body):
             media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
         media += [element.get('src') for element in node.select('video[src],audio[src],video source[src],audio source[src],img.tgme_widget_message_sticker[src]')]
         media += [element['href'] for element in node.select('a.tgme_widget_message_document[href]') if url_ok(element['href']) and urllib.parse.urlsplit(element['href']).hostname!='t.me']
-        if text is None and not media: continue
+        body_text = text.get_text('\n', strip=True) if text else ''
+        question = node.select_one('.tgme_widget_message_poll_question')
+        if question:
+            poll = [question.get_text(' ',strip=True)]
+            poll.extend(option.get_text(' ',strip=True) for option in node.select('.tgme_widget_message_poll_option_text'))
+            body_text = '\n'.join(filter(None, [body_text, *poll]))
+        if not body_text and not media: continue
         item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
-                  text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media)
+                  body_text,stamp.get('datetime') if stamp else None,media)
         from social_links import extract
         item['outbound_social_links']=extract(str(text)) if text else []
         items.append(item)
@@ -174,7 +180,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
             candidate_audit.count('no_public_content')
             continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
         from social_links import extract
         item['outbound_social_links']=extract(content,url)
         items.append(item)
@@ -251,7 +257,7 @@ def source_valid(source):
 
 def error_code(error):
     if isinstance(error,urllib.error.HTTPError):
-        if error.code==429 and error.headers:
+        if error.code in (429,503) and error.headers:
             from source_health import note_retry_after
             note_retry_after(error.headers.get('Retry-After'),dt.datetime.now(dt.timezone.utc))
         return 'http_'+str(error.code)
@@ -281,6 +287,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
 
 
 async def collect_existing(browser,source,limit,media_fallback=False):
+    import depth
     items=[];status='ok';attempts=[]
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
@@ -420,7 +427,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         elif platform=='facebook' and browser:
             # The public browser has already run before the HTTP adapters.
             return items,attempts[-1]['status'],attempts
-        else:items=await asyncio.wait_for(social(browser,source,limit),timeout=35)
+        else:items=await asyncio.wait_for(social(browser,source,limit),timeout=depth.policy('browser')[2]+22)
         if not enhanced_web:status='ok' if items else 'no_public_posts'
     except Exception as error:status=error_code(error)
     if not enhanced_web or not attempts:
@@ -506,6 +513,13 @@ async def run(args):
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     if incremental:paced['youtube']=1.0
+    def request_group(source):
+        if source['platform'] in ('rss','mailru'):
+            return urllib.parse.urlsplit(source['url']).hostname
+        return source['platform']
+    for source in sources:
+        if source['platform'] in ('rss','mailru') and request_group(source):
+            paced[request_group(source)]=1.0
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set(catalog.get('cooling_platforms',[]))
     x_reads = {}
     head_cache={}
@@ -526,17 +540,21 @@ async def run(args):
         async def collect_one(source):
             started_sources.append(source['id'])
             from source_health import retry_hints
-            hints=[]
-            retry_hints.set(hints)
+            hints=retry_hints.get()
             page_budget,post_budget,seconds=depth.policy(source['platform'])
+            if incremental and health(source).get('remaining_ranges', 0):
+                page_budget = min(2 * page_budget, depth.CONFIG['live']['target_max_pages_per_source'])
             cursor=cursors.get(source['id'],{})
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None}
             depth.browser_progress.set(progress if incremental or backfill else None)
             normalization=candidate_audit.start()
+            rejected=[]
+            candidate_audit.rejections.set(rejected)
             candidate_audit.publication_window.set(since)
             primary_result=x_reads.get(source['id'])
             begin=time.monotonic()-(primary_result[1]['primary_seconds'] if primary_result else 0)
-            can_request=source['platform'] not in paused_platforms
+            group=request_group(source)
+            can_request=group not in paused_platforms
             if not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
                 if source['id'] in head_errors:
@@ -581,7 +599,8 @@ async def run(args):
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
                 items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
-                for wall in ('http_401','http_403','http_429','challenge_required','login_required'):
+                for wall in ('http_401','http_403','http_429','challenge_required','login_required','timeout',
+                             'unexpected_destination','http_503','http_502','http_504','collection_failed'):
                     if normalization.get('browser_stop_'+wall):
                         status=wall
                         break
@@ -605,8 +624,8 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
-            if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in paced:
-                paused_platforms.add(source['platform'])
+            if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and group in paced:
+                paused_platforms.add(group)
             if (not items and source['platform']=='tiktok' and
                     any(r.get('kind')=='publisher_embed' for r in source.get('references',[]))):
                 from public_embeds import publisher_tiktok
@@ -619,6 +638,8 @@ async def run(args):
                         status='publisher_only'
                 except Exception as error:
                     attempts.append({'tool':'publisher_tiktok_embed','status':error_code(error),'posts':0})
+            if hints and status=='http_503':
+                paused_platforms.add(group)
             checked_at=now()
             if 'next_url' in progress and source['id'] not in state_updates and (items or progress['next_url']):
                 state_updates[source['id']]={'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
@@ -657,6 +678,18 @@ async def run(args):
                 record['latest_post_id'] = latest['canonical_key']
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
+            record['rejections']=rejected
+            record['pre_window_rows']=raw_count if since else len(items)
+            if 'wall_pages' in progress: record['wall_pages'] = progress['wall_pages']
+            # Feed history runs in a worker with its own crawl counters.
+            for attempt in attempts:
+                if attempt.get('tool') == 'telegram_public_history':
+                    normalization['raw_input'] += attempt.get('raw_rows', 0)
+                    for page in attempt.get('pages', []):
+                        normalization.update(c['reason'] for c in page.get('candidates', []) if c['reason'])
+                if attempt.get('tool') in ('public_feed_history','publisher_news_sitemap'):
+                    normalization['raw_input'] += attempt.get('raw_rows',0)
+                    normalization.update(attempt.get('rejected_rows',{}))
             record['parser_inputs']=normalization.pop('raw_input',0)
             record['browser_observations']=normalization.pop('browser_observations',0)
             record['parser_exclusions']=dict(normalization)
@@ -667,8 +700,8 @@ async def run(args):
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
-            checkpoint=state_updates.get(source['id'],{})
-            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
+            checkpoint=state_updates.get(source['id'],cursor if cursor.get('url')==source['url'] else {})
+            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('next_url'))) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
@@ -678,10 +711,13 @@ async def run(args):
             results.append(record)
             print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):
-            platform=source['platform']
+            platform=request_group(source)
             previous=health(source)
             reader_history.set(previous.get('engines',{}))
             async def bounded():
+                from source_health import retry_hints
+                hints=[]
+                retry_hints.set(hints)
                 try:
                     async with semaphore:
                         if (incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60):
@@ -689,8 +725,12 @@ async def run(args):
                         await asyncio.wait_for(collect_one(source),timeout=165)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
-                    skipped(source,error_code(exc))
+                    status=error_code(exc)
+                    if status=='http_429' or (status=='http_503' and hints):
+                        paused_platforms.add(platform)
+                    skipped(source,status)
                     results[-1].update(checked_at=now())
+                    if hints:results[-1]['retry_after']=max(hints,key=instant)
             if platform not in locks:return await bounded()
             async with locks[platform]:
                 delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
@@ -728,7 +768,7 @@ async def run(args):
             signals=catalog.setdefault('news_signals',{})
             # Sample a small number of public heads only when no recent archive
             # signal exists. Reuse the page even if it contained no fresh news.
-            if not signals:
+            if not signals and catalog.get('live_lane') != 'feeds':
                 probes=[s for s in ready if s['platform']=='telegram' and source_valid(s)][:3]
                 for i,source in enumerate(probes):
                     if i:await asyncio.sleep(paced['telegram'])

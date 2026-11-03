@@ -12,7 +12,26 @@ std::unique_ptr<PlatformAdapter> makeOkAdapter()
     spec.networkUrlNeedles = {"cmd=PopLayerStatuses", "st.cmd"};
     spec.scrollSteps = 20;
     spec.scrollPauseMs = 1500;
-    spec.extractionExpression = R"JS((()=>Array.from(document.querySelectorAll(".feed-w,.lst_i,.group-feed_w,.entity-list_i,article")).map((el)=>{const a=el.querySelector("a[href*='/topic/'],a[href*='/statuses/']");const t=el.querySelector('time,[data-time],[data-date]');const raw=t?.getAttribute('datetime')||t?.getAttribute('data-time')||t?.getAttribute('data-date')||'';return {url:a?.href||'',text:(el.innerText||'').trim(),publishedAt:/^\d+$/.test(raw)?new Date(Number(raw)*1000).toISOString():raw,images:Array.from(el.querySelectorAll('img[src]')).map(x=>x.src).slice(0,8),videos:[]}}).filter(x=>x.url))())JS";
+    spec.extractionExpression = R"JS((()=>{
+  const rows = [];
+  for (const card of document.querySelectorAll('[data-feed-id],.feed-w,.group-feed_w,article')) {
+    let ctx = {};
+    try { ctx = JSON.parse(card.dataset.seenParams || '{}').data || {}; } catch {}
+    const topic = String(ctx.mediaTopicId || '');
+    const links = Array.from(card.querySelectorAll('a[href*="/topic/"],a[href*="/statuses/"]'));
+    const link = topic ? links.find(a=>a.pathname.split('/').filter(Boolean).pop()===topic) : links[0];
+    const stamp = card.querySelector('time[datetime],[data-ts],[data-time],[data-date],.feed_date');
+    const text = card.querySelector('.media-text_cnt,.media-text,.topic-text_content,.media-text-i,.feed-text');
+    const author = card.querySelector('.feed-header a[href],.feed_author a[href],.feed_ava a[href]');
+    const images = card.querySelectorAll('.media-block img[src],.photo-collage img[src],.media-photos img[src],a[href*="/topic/"] img[src]');
+    rows.push({url:link?.href || '',ownerUrl:author?.href || '', pageUrl:location.href,
+      groupId:ctx.feedLocation==='GROUP' && ctx.feedId===card.dataset.feedId && topic && ctx.isFriendsOnly===false ? String(ctx.ownerContentId||'') : '',
+      privateCard:ctx.isFriendsOnly===true, text:(text?.innerText||'').trim(),
+      publishedAt:stamp?.getAttribute('datetime')||stamp?.dataset.ts||stamp?.dataset.time||stamp?.dataset.date||'',
+      images:Array.from(images,n=>n.src), videos:Array.from(card.querySelectorAll('video[src],video[poster]'),n=>n.currentSrc||n.src||n.poster)});
+  }
+  return rows;
+})())JS";
     spec.canonicalizer = [hosts = spec.allowedHosts](const std::string &url) {
         if (!allowedHttpUrl(url, hosts)) return std::pair<std::string, std::string>{};
         const std::string id = regexCapture(url, R"(/(?:topic|statuses)/(\d+))");

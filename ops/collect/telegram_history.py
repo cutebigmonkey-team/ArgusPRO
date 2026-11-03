@@ -80,7 +80,29 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
                 status = 'unverified_markup'
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
             cards=BeautifulSoup(body,'html.parser').select('.tgme_widget_message[data-post]')
-            pages[-1]['raw_rows']=len(cards)
+            page = pages[-1]
+            page['raw_rows'] = len(cards)
+            page['candidates'] = []
+            accepted = {row['canonical_key'] for row in rows}
+            seen = set()
+            for card in cards:
+                identity = card.get('data-post', '')
+                key = 'telegram:' + identity.lower()
+                stamp = card.select_one('time[datetime]')
+                reason = None
+                if not re.fullmatch(re.escape(channel) + r'/\d+', identity, re.I):
+                    reason = 'foreign_or_invalid_identity'
+                elif key in seen:
+                    reason = 'duplicate_card'
+                elif cursor and int(identity.rsplit('/', 1)[1]) >= cursor:
+                    reason = 'outside_cursor'
+                elif key not in accepted:
+                    reason = ('preview_unavailable' if card.select_one('.tgme_widget_message_error,.message_media_not_supported')
+                              or 'view in telegram' in card.get_text(' ', strip=True).lower()
+                              else 'no_public_text_or_media')
+                seen.add(key)
+                page['candidates'].append({'key':key, 'published_at':stamp.get('datetime') if stamp else None,
+                                           'reason':reason})
             if parser_error:
                 # Keep recoverable cards but retry this page before advancing the cursor.
                 pages[-1].update(status=parser_error, fallback='telegram_html')

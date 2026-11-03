@@ -21,7 +21,8 @@ def cooling_hosts(catalog, state, now):
     for source in catalog['sources']:
         for section in ('incremental_polling','polling','history_polling'):
             entry = state.get(section,{}).get(source['id'],{})
-            if entry.get('url') != source['url'] or entry.get('collector_status') not in LIMITED:continue
+            if entry.get('url') != source['url']:continue
+            if entry.get('collector_status') not in LIMITED and not entry.get('host_cooldown_until'):continue
             # Legacy next_check_at backs off this individual source for up to
             # seven days. Host-wide throttling has its own timer.
             until=entry.get('host_cooldown_until')
@@ -68,6 +69,18 @@ def due_batch(catalog, state, enabled, now, budget=36):
     if not first:
         first=[s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:1]
     selected={s['id'] for s in first}
+    # Reserve a bounded share for due sources with an independently dated recent head.
+    # 'first_news' alone vanishes as soon as an ordinary poll acknowledges that head.
+    hot_slots = min(budget // 4, max(0, budget // 2 - len(first)))
+    for _, sid, source in due:
+        if hot_slots == 0:
+            break
+        last = state.get('incremental_polling', {}).get(sid, {})
+        stamp = last.get('last_post_published_at') if last.get('url') == source['url'] else None
+        if sid not in selected and stamp and timedelta(0) <= now - instant(stamp) <= timedelta(minutes=30):
+            first.append(source)
+            selected.add(sid)
+            hot_slots -= 1
     groups=collections.defaultdict(collections.deque)
     for _,sid,source in due:
         if sid not in selected:

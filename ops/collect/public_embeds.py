@@ -12,6 +12,8 @@ def timestamp(value):
     if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
         try:
             value=float(value)
+            if 1000000000000 <= value < 4102444800000:
+                value /= 1000
             return dt.datetime.fromtimestamp(value,dt.timezone.utc).isoformat() if 0<value<4102444800 else None
         except (ValueError, OverflowError, OSError):return None
     if isinstance(value,str):

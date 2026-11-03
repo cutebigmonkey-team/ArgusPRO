@@ -67,22 +67,29 @@ def update(previous, record):
         interval = min(interval, 1)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
+    if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
+        interval = min(interval, 60)
     if status in LIMITED | BLOCKED:
         interval = max(interval, 24*60 if status in BLOCKED else 60)
+    if status == 'stale_feed_only':
+        # Reachable public feed; retry for a fresh head without escalating to a week.
+        interval = min(interval, 60)
     if failures:
         import hashlib
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
     next_check=checked+timedelta(minutes=interval)
-    if record.get('retry_after'):
-        next_check = max(next_check, instant(record['retry_after']))
     host_until=None
+    if record.get('retry_after'):
+        next_check=max(next_check,instant(record['retry_after']))
     if status in LIMITED:
         host_until=checked+timedelta(hours=1)
         if record.get('retry_after'):
             host_until=max(host_until,instant(record['retry_after']))
             next_check=max(next_check,host_until)
+    elif status=='http_503' and record.get('retry_after'):
+        host_until=instant(record['retry_after'])
     engines = dict(previous.get('engines', {}))
     for attempt in record['attempts']:
         tool = attempt.get('tool')
@@ -140,5 +147,14 @@ def update(previous, record):
             'remaining_ranges':record.get('remaining_ranges',0),
             'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
             'collection_latency':record.get('collection_latency'),
+            'last_content_verified_at':when if record.get('delivery',{}).get('saved_ids') else previous.get('last_content_verified_at'),
+            'delivery':record.get('delivery'),
+            'pipeline':{'collector_rows':record.get('collector_rows'),
+                        'parser_inputs':record.get('parser_inputs'),
+                        'parser_exclusions':record.get('parser_exclusions'),
+                        'unique_keys':len(set(record.get('canonical_keys',[]))),
+                        'new_keys':len(new),
+                        'archive_verified_keys':len(set(record.get('canonical_keys',[])))},
+
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

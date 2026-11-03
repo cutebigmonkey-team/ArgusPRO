@@ -3,6 +3,7 @@ from collections import Counter
 from contextvars import ContextVar
 
 current = ContextVar('candidate_counts', default=None)
+rejections = ContextVar('candidate_rejections', default=None)
 publication_window = ContextVar('publication_window', default=None)
 
 
@@ -17,10 +18,17 @@ def windowed(rows):
         if stamp:
             instant=datetime.fromisoformat(stamp.replace('Z','+00:00'))
             if instant < since or instant > until:
-                count('before_publication_window' if instant < since else 'future_publication')
+                reject('before_publication_window' if instant < since else 'future_publication',row.get('canonical_key'))
                 continue
         kept.append(row)
     return kept
+
+
+def reject(reason, identity=None):
+    count(reason)
+    log = rejections.get()
+    if log is not None:
+        log.append({'reason':reason,'candidate':identity})
 
 
 def start():

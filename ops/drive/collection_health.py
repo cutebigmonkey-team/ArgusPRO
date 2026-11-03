@@ -26,11 +26,14 @@ def summarize(catalog,state,items,when):
         status=last.get('collector_status')
         if not source.get('enabled',True) or status=='disabled_by_registry':label='DISABLED'
         elif status in ('unsupported','verified_post_identity_unavailable'):label='UNSUPPORTED'
+        elif not last:label='NEVER_CHECKED'
+        elif last.get('source_status')=='Partial Results':label='PARTIAL'
         elif status and status not in EMPTY|{'ok'}:label='ERROR'
         elif not last.get('next_check_at') or instant(last['next_check_at'])<when:label='DELAYED'
         else:label='ACTIVE'
         rows[sid]={'name':source.get('name'),'platform':source.get('platform'),'status':label,'last_result':status,
                    'last_attempt':last.get('last_checked_at'),'next_check_at':last.get('next_check_at'),
-                   'last_success':max((r['last_success_at'] for r in checks if r.get('last_success_at')),default=None),
+                   'last_success':max((r['last_success_at'] for r in checks if r.get('last_success_at')),key=instant,default=None),
+                   'last_pipeline':last.get('pipeline'), 'remaining_ranges':last.get('remaining_ranges'),
                    'latest_publication':recent[sid].isoformat() if sid in recent else None,'new_1h':hours[sid],'new_24h':days[sid]}
     return {'as_of':when.isoformat(),'registered':len(rows),'counts':dict(Counter(r['status'] for r in rows.values())),'sources':rows}

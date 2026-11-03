@@ -209,13 +209,27 @@ def confirm_collection(snapshot, result, report):
     verified_at = dt.datetime.now(dt.timezone.utc)
     for row in report['sources']:
         row['new_keys'] = [k for k in row['canonical_keys'] if aliases[k] in inserted]
+        saved_ids = {aliases[k] for k in row['canonical_keys']}
+        telegram_pages = [page for attempt in row.get('attempts', []) for page in attempt.get('pages', [])
+                          if isinstance(page, dict) and 'raw_rows' in page]
+        row['delivery'] = {
+            # Some adapters expose normalized objects only; never fabricate their input counts.
+            'discovered_cards':sum(page['raw_rows'] for page in telegram_pages) if telegram_pages else None,
+            'fetched_cards':row.get('parser_inputs') or None,
+            'parsed_rows':row.get('pre_window_rows'),
+            'normalized_keys':len(set(row['canonical_keys'])),
+            'deduplicated_ids':len(saved_ids), 'saved_ids':len(saved_ids),
+            'previously_saved_ids':len(saved_ids - inserted),
+            'inserted_ids':len(saved_ids & inserted),
+            'visible_ids':None,  # Only a consumer of the frontend API can attest visibility.
+        }
         delays = []
         archive_delays = []
         for key in {aliases[k] for k in row['new_keys']}:
             item = index[key]
             discovered = dt.datetime.fromisoformat(item.get('discovered_at') or item['observed_at'])
             archive_delays.append((verified_at - discovered).total_seconds())
-            if item.get('published_at'):
+            if item.get('published_at') and not item.get('published_at_is_estimated'):
                 lag = (discovered - dt.datetime.fromisoformat(item['published_at'])).total_seconds()
                 if lag >= 0: delays.append(lag)
         row['collection_latency'] = {'unit':'seconds','source_to_discovery':delays,

@@ -45,7 +45,11 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if sitemap:
         try:
             result=sitemap_posts(crawl,sitemap,previous,cutoff,deadline=deadline)
-            if result[1]!='unverified_markup':return result
+            # A valid but old sitemap need not describe the current public feed.
+            # Try the configured page/declared alternate only while its robots policy allows it.
+            if result[0] or result[1] not in ('no_new_posts','unverified_markup') or crawl.pages >= crawl.max_pages:
+                return result
+            previous = {**previous, **(result[3] or {})}
         except Exception as exc:
             if crawl.stopped or error_code(exc) in ('http_401','http_403','http_429'):raise
     for index in range(crawl.max_pages):
@@ -103,6 +107,8 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if status == 'ok' and not items:
         status = 'no_new_posts'
     checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
+    if checkpoint and previous.get('sitemap_next'):
+        checkpoint['sitemap_next'] = previous['sitemap_next']
     attempt = {'tool':'public_feed_history','status':status,'posts':len(items),'pages':pages,
                'raw_rows':crawl.exclusions['raw_input'],
                'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},
