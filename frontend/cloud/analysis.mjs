@@ -10,6 +10,19 @@ export function assessment(analysis,id) {
   const row = analysis?.assessments?.[id];
   return row?.status === 'completed' && row.version === 'argus-dsns-v1' ? row.assessments : null;
 }
+export async function analysisForArchive(result,snapshot,checksum) {
+  if(result.snapshot_sha256===snapshot.snapshot_sha256) return result;
+  // The worker hashes each complete item as compact, sorted UTF-8 JSON.
+  // The verified archive arrives in that key order. An edited item or a
+  // representation that cannot reproduce the digest gets no assessment.
+  const assessments=Object.create(null), encoder=new TextEncoder();
+  for(const item of snapshot.items) {
+    const row=result.assessments[item.id];
+    if(row?.status==='completed' && await checksum(encoder.encode(JSON.stringify(item)))===row.content_sha256)
+      assessments[item.id]=row;
+  }
+  return Object.keys(assessments).length ? {...result,snapshot_sha256:snapshot.snapshot_sha256,reports:[],assessments} : null;
+}
 export function enrichSummary(body, posts, analysis) {
   const topics = new Map();
   const counters = {assessed:0,unassessed:0,needsReview:0,relevant:0,critical:0,complaints:0,resonance:0,highRisk:0};

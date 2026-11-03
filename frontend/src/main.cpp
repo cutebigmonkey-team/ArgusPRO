@@ -68,7 +68,9 @@ int main()
             "Стрічка, ДСНС, джерела, аналітика та архів працюють із зібраними матеріалами.";
         registerPlaceholder(routes::kTv, "Телебачення", unavailable);
         registerPlaceholder(routes::kComments, "Коментарі", unavailable);
-        registerPlaceholder(routes::kKeywords, "Ключові слова", unavailable);
+        router.addRoute(routes::kKeywords, [](val main) {
+            val::global("ArgusCloud")["keywords"].call<void>("mount", main);
+        });
         registerPlaceholder(routes::kArgusAi, "ARGUS_AI", unavailable);
         registerPlaceholder(routes::kSettings, "Налаштування", unavailable);
     }

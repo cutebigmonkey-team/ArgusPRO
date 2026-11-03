@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData} from './workspace-data.mjs';
-import {validateAnalysis} from './analysis.mjs';
+import {validateAnalysis,analysisForArchive} from './analysis.mjs';
+import {archiveReport} from './archive-report.mjs';
+import {createHash} from 'node:crypto';
 const p={id:'one',platform:'rss',source_name:'ДСНС',text:'synthetic',published_at:'2026-10-30T10:00:00Z',files:[]};
 const a={format:'argus-typesafe-v1',snapshot_sha256:'a'.repeat(64),reports:[],assessments:{one:{status:'completed',version:'argus-dsns-v1',needs_review:false,
   assessments:{topic:{value:'fire'},sentiment:{value:'negative'},critical:{value:true},complaint:{value:true},relevance:{value:true},resonance:{value:null},risk:{value:'high'}}}}};
@@ -22,6 +24,34 @@ test('missing, blocked and uncertain results are never neutral or assessed',()=>
   }
 });
 test('invalid analysis format fails closed',()=>{assert.throws(()=>validateAnalysis({}));assert.equal(validateAnalysis(a),a);});
+
+test('after the archive changes only byte-matching completed assessments are reused',async()=>{
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const records=['one','two','new'].map(id=>({...p,id}));
+  const analysis={...a,assessments:Object.fromEntries(records.slice(0,2).map(item=>[item.id,
+    {...a.assessments.one,content_sha256:hash(JSON.stringify(item))}]))};
+  records[1].text+=' edited';
+  const snapshot={items:records,snapshot_sha256:'b'.repeat(64)};
+  const verified=await analysisForArchive(analysis,snapshot,hash);
+  assert.deepEqual(Object.keys(verified.assessments),['one']);
+  assert.deepEqual(verified.reports,[]);
+  const report=archiveReport(snapshot,verified,{period:'all',platform:'all',region:'all',dsns:false},new Date('2026-11-03T12:00:00Z'));
+  assert.equal(report.statistics.posts,3);
+  assert.equal(report.statistics.assessed,1);
+  assert.deepEqual(report.evidence.negative,['one']);
+});
+
+test('on-demand report filters by Kyiv day, platform, region and source without TypeSafe',()=>{
+  const current={...p,published_at:'2026-10-24T21:00:00Z',origin:'dsns',region:'Київ'};
+  const items=[current,...[{sample:true},{origin:'general'},{region:'Львів'},{platform:'telegram'},
+    {published_at:'2026-10-24T20:59:59Z'},{published_at:'2026-10-25T23:00:00Z'},{published_at:''}].map((change,i)=>({...current,id:String(i),...change}))];
+  const r=archiveReport({items},null,{period:'today',platform:'rss',region:'Київ',dsns:true},new Date('2026-10-25T18:00:00Z'));
+  assert.deepEqual(r.recent,['one']);
+  assert.equal(r.statistics.posts,1);
+  assert.equal(r.statistics.assessed,0);
+  assert.equal(r.statistics.negative_percent,null);
+  assert.equal(r.statistics.engagement,null);
+});
 
 test('daily totals, platform totals and topic sentiment reconcile including uncertain topics',()=>{
   const items=[

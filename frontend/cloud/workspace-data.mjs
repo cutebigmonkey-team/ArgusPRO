@@ -1,6 +1,7 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
+import {captureLabel} from './catalog.mjs';
 import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
@@ -21,7 +22,8 @@ export function toPost(item) {
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   let text = string(item.text);
-  if (item.capture_mode === 'search_preview') text = 'Лише пошукове прев’ю. Повний текст не отримано.\n\n' + text;
+  const capture=captureLabel(item);
+  if (capture) text = text ? capture+'\n\n'+text : capture;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   return {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
@@ -73,8 +75,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = []) 
        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
     let body;
     switch (u.pathname) {
-      case '/api/posts': case '/fixtures/posts.json':
-        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
+      case '/api/posts': case '/fixtures/posts.json': {
+        const keyword = (q.get('keyword') || '').normalize('NFC').toLowerCase();
+        const hits = keyword ? match.filter(p => [p.title,p.text].some(text =>
+          text.normalize('NFC').toLowerCase().includes(keyword))) : match;
+        body = {posts: q.get('sort') === 'discovered_at' ? hits.sort(newest('discoveredAt')) : hits}; break;
+      }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;

@@ -1,5 +1,6 @@
 """Package main Argus, /archive/ and /monitor/. No private data or fixtures."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -24,12 +25,24 @@ def copy(src,relative):
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
-for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','catalog.mjs','analysis.mjs','reports.mjs','analytics-date.mjs'): copy(source/name,name)
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
+# A browser can keep yesterday's loader while Pages serves today's WASM.
+# Give the loader, its relative app.wasm and the ES module graph one release URL.
+assets=sorted(name for name in expected if '/' not in name and name.endswith(('.js','.wasm','.mjs','.css')))
+digest=hashlib.sha256()
+for name in assets:
+    digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
+bundle='assets/'+digest.hexdigest()[:24]+'/'
+html=(out/'index.html').read_text(encoding='utf-8')
+for name in assets:
+    copy(out/name,bundle+name)
+    html=html.replace('"./'+name+'"','"./'+bundle+name+'"')
+(out/'index.html').write_text(html,encoding='utf-8')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs'):
         copy(source/name,relative+'/'+name)
     (target/'config.js').write_text(config,encoding='utf-8')
     expected.add(relative+'/config.js')

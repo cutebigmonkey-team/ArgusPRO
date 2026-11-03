@@ -822,6 +822,8 @@ html.dark .report-template-pill--active { background: rgb(30 58 138 / 0.3); }
 .report-template-pill__subtitle { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
 .report-preview-canvas { background: #c8c8c8; padding: 16px; overflow-x: auto; }
 .report-preview-frame { display: block; background: #c8c8c8; }
+.report-preview-frame[hidden] { display: none; }
+.report-summary-box:empty { display: none; }
 .report-param-panel { display: flex; flex-direction: column; gap: 16px; }
 .report-param-panel__title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
 .report-field-group { display: flex; flex-direction: column; gap: 10px; }
