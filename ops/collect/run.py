@@ -728,7 +728,7 @@ async def run(args):
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
             checkpoint=state_updates.get(source['id'],cursor if cursor.get('url')==source['url'] else {})
-            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('next_url'))) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
+            record['remaining_ranges']=len(checkpoint.get('listing',{}).get('pending',[])) + len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('next_url'))) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
             if use_x_api:
                 record['coverage'] = 'x_api_v2'
                 record['remaining_ranges'] = int(bool((checkpoint or cursor).get('x_api',{}).get('next_token')))

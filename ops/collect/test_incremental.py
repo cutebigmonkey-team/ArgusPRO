@@ -111,6 +111,27 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(seen,[urls[0],urls[4],urls[1]])
         self.assertEqual(cursor['sitemap_next'],urls[2])
 
+    def test_public_listing_retains_unread_articles_alongside_sitemap(self):
+        base='https://news.example'
+        source={'platform':'rss','id':'source','url':base+'/',
+                'references':[{'kind':'publisher_news_listing','url':base+'/lenta'}]}
+        listing=''.join(f'<article><a href="/news/{i}">Publisher headline {i}</a></article>' for i in range(5))
+        stamp=datetime.now(timezone.utc).isoformat()
+        def read(crawl,url):
+            if url.endswith('/lenta'):return listing.encode(),url
+            return (f'<meta property="og:type" content="article"><meta property="og:title" content="Title">'
+                    f'<meta property="article:published_time" content="{stamp}">').encode(),url
+        with patch('crawl_common.CrawlState.read',read),patch('crawl_common.CrawlState.robots_allowed'), \
+                patch('news_sitemap.declared',return_value=base+'/news.xml'), \
+                patch('news_sitemap.collect',return_value=([],'no_new_posts',[],None)):
+            first,_,_,cursor=collect(source,{},max_pages=6)
+            self.assertEqual(len(cursor['listing']['pending']),3)
+            second,_,_,cursor=collect(source,cursor,max_pages=7)
+            self.assertEqual(len({p['canonical_key'] for p in first+second}),5)
+            self.assertEqual(cursor['listing']['pending'],[])
+            last,_,_,_=collect(source,cursor,max_pages=7)
+            self.assertEqual(last,[])
+
     def test_youtube_public_playlist_partial_owner_metadata_keeps_page_slots(self):
         import youtube_history as history
         from types import SimpleNamespace

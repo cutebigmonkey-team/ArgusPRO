@@ -71,7 +71,7 @@ def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
     changed=[url for url in index if url in known and index[url] and index[url]!=known[url].get('modified')]
     productive=sorted((url for url in known if known[url].get('latest')),key=lambda u:known[u]['latest'],reverse=True)
     priority=[u for u in dict.fromkeys(changed+productive) if u not in rotation[:1]][:min(3,(crawl.max_pages-1)//3)]
-    targets=list(dict.fromkeys(rotation[:1]+priority+rotation[1:]))[:max(0,crawl.max_pages-1)]
+    targets=list(dict.fromkeys(rotation[:1]+priority+rotation[1:]))[:max(0,crawl.max_pages-max(1,crawl.pages))]
     processed=set()
     items={};inputs=0;status='ok'; samples=[]
     for target in (targets if links else [url]):

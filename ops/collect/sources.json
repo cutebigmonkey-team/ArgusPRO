@@ -6025,6 +6025,10 @@
       "enabled": true,
       "references": [
         {
+          "kind": "publisher_news_listing",
+          "url": "https://www.kommersant.ru/lenta"
+        },
+        {
           "sheet": "Sites Russia",
           "cell": "A6"
         },
