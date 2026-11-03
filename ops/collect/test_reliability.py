@@ -85,6 +85,14 @@ class ReliabilityTests(unittest.TestCase):
         later = {**record, 'retry_after':'2026-11-03T12:00:00Z'}
         self.assertEqual(instant(update(prior, later)['next_check_at']), instant(later['retry_after']))
 
+    def test_verified_undated_wall_keeps_the_normal_platform_interval(self):
+        record=dict(platform='ok',url='https://ok.ru/group/7',checked_at='2026-11-03T12:00:00Z',
+                    new_keys=[],status='no_new_posts',attempts=[],seconds=1,delivery={'saved_ids':10})
+        prior={'url':record['url'],'quiet_checks':4}
+        self.assertEqual(instant(update(prior,record)['next_check_at']),instant('2026-11-03T12:10:00Z'))
+        wall=update(prior,{**record,'status':'login_required'})
+        self.assertGreaterEqual(instant(wall['next_check_at']),instant('2026-11-04T12:00:00Z'))
+
     def test_replays_and_stale_results_do_not_reset_health(self):
         record={'url':'https://t.me/example','checked_at':'2026-11-01T00:00:00Z','new_keys':[],'status':'ok',
                 'seconds':4,'attempts':[{'tool':'a','status':'timeout'},{'tool':'b','status':'ok'}]}

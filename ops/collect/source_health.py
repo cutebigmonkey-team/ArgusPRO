@@ -65,6 +65,10 @@ def update(previous, record):
     if success and any(stamp and timedelta(0) <= checked - instant(stamp) <= timedelta(minutes=30)
                        for stamp in (record.get('latest_published_at'), previous.get('last_post_published_at'))):
         interval = min(interval, 1)
+    # Logged-out walls can expose stable post IDs without a publication date.
+    # Keep the existing platform base interval for a verified populated wall.
+    if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
+        interval = min(interval, base)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
