@@ -86,6 +86,32 @@ class ContractTests(unittest.TestCase):
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def worker(self,store,client,**config):
         return Worker(store,client,{'requests_per_second':100,'tokens_per_second':1000000,**config},clock=lambda:NOW)
+    async def test_anonymous_archive_consent_is_separate_and_only_sends_publication_text(self):
+        item={**POST,'url':'https://publisher.org/news/1','source_url':'https://publisher.org/rss',
+              'source_id':'publisher','tool':'native_feed','capture_mode':'native_feed','text_may_be_truncated':False,
+              'public_comments':[{'text':'not the publication'}],'files':[{'name':'private attachment'}]}
+        self.assertIsNone(approved_text(item,{},NOW,True))
+        client=Client();store=Store()
+        await self.worker(store,client,public_archive_consent=True).run({**SNAPSHOT,'items':[item]}, {})
+        self.assertEqual([c['state'] for c in client.calls],[item['text']])
+        self.assertNotIn('private attachment',json.dumps(client.calls))
+        self.assertNotIn('not the publication',json.dumps(client.calls))
+        for change in ({'text_may_be_truncated':True},{'text_may_be_truncated':None},{'sample':True},
+                       {'visibility':'private'},{'internal':True},{'confidential':True},{'source_match':'search_query_only'},
+                       {'capture_mode':'search_preview'},{'tool':'public_news_sitemap','capture_mode':'public_news_sitemap'},
+                       {'source_url':'https://another.org/rss'},{'source_id':''},{'url':'https://u:p@publisher.org/secret'},
+                       {'source_url':'https://publisher.org/rss?token=private'},{'retained_text_observed_at':'yesterday'},
+                       {'video_analysis_text':'derived'},{'text':'ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ'}):
+            with self.subTest(change=change):self.assertIsNone(approved_text({**item,**change},{},NOW,public_archive_consent=True))
+        self.assertEqual((await self.worker(store,client).run({**SNAPSHOT,'items':[item]},{}))['completed'],0)
+    def test_anonymous_telegram_reader_binds_public_post_and_channel(self):
+        item={**POST,'platform':'telegram','tool':'telegram_public_history','id':'telegram:public_channel/42',
+              'source_id':'publisher','source_url':'https://t.me/public_channel','url':'https://t.me/public_channel/42'}
+        self.assertEqual(approved_text(item,{},NOW,public_archive_consent=True),item['text'])
+        for change in ({'url':'https://t.me/c/42'},{'url':'https://t.me/public_channel/41'},
+                       {'source_url':'https://t.me/s/another_channel'},{'url':item['url']+'?comment=1'},
+                       {'tool':'unknown'},{'text_may_be_truncated':True}):
+            self.assertIsNone(approved_text({**item,**change},{},NOW,public_archive_consent=True))
     async def test_weekly_queue_prefers_recent_eligible_text_even_if_its_duplicate_is_old(self):
         store=Store();client=Client()
         old='2020-01-01T00:00:00Z'

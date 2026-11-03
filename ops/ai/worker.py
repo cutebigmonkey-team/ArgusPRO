@@ -21,7 +21,7 @@ from drive_store import from_environment, encoded
 from publish import load_snapshot
 from typesafe import ApiError, Client, MODEL, VERSION, request_body, validate
 from reporting import build_reports, timestamp
-from privacy import official_channels, verified_public, RESTRICTED
+from privacy import official_channels, verified_public, verified_public_archive_text, RESTRICTED
 
 LEDGER = 'typesafe-ledger-v1.json'
 POINTER = 'typesafe-catalog.json'
@@ -35,10 +35,12 @@ def content_hash(item):
     return sha(item)
 
 
-def approved_text(item, policy, now, public_dsns_consent=False, channels=frozenset()):
+def approved_text(item, policy, now, public_dsns_consent=False, channels=frozenset(), public_archive_consent=False):
     if RESTRICTED.search(str(item.get('text', ''))) or item.get('confidential') or item.get('internal'):
         return None
     if public_dsns_consent is True and verified_public(item, channels):
+        return item['text']
+    if public_archive_consent is True and verified_public_archive_text(item):
         return item['text']
     approval = policy.get('publications', {}).get(item['id'], {})
     if item.get('sample') or item.get('capture_mode') == 'search_preview' or item.get('text_may_be_truncated'):
@@ -67,6 +69,7 @@ class Worker:
         self.config = config or {}
         self.model = self.config.get('model', MODEL)
         self.public_dsns_consent = self.config.get('public_dsns_consent') is True
+        self.public_archive_consent = self.config.get('public_archive_consent') is True
         self.channels = official_channels() if self.public_dsns_consent else frozenset()
         if self.model not in ('jev-1.14.0', 'jev-1.13.0'): raise ValueError('Pin a documented versioned model')
         self.batch_size = min(4, max(1, int(self.config.get('concurrency', 2))))
@@ -110,7 +113,7 @@ class Worker:
         bindings, statuses, pending = {}, {}, {}
         recent = {}
         for item in snapshot['items']:
-            text = approved_text(item, policy, now, self.public_dsns_consent, self.channels)
+            text = approved_text(item, policy, now, self.public_dsns_consent, self.channels, self.public_archive_consent)
             if text is None:
                 statuses[item['id']] = 'blocked_privacy'
                 continue
@@ -183,6 +186,7 @@ class Worker:
         updated = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
         product = {'format': 'argus-typesafe-v1', 'snapshot_sha256': sha(snapshot), 'updated_at': updated,
             'public_dsns_consent': self.public_dsns_consent,
+            'public_archive_consent': self.public_archive_consent,
             'assessments': assessments, 'budget': budget,
             'estimated_reserved_usd': round(budget['reserved_tokens'] * .042 / 1000000, 8),
             'reports': build_reports(snapshot, assessments, updated, policy.get('report_requests', []))}
