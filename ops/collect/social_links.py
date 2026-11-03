@@ -39,7 +39,7 @@ def identity(value):
     except (ValueError,TypeError): return None
 
 
-def extract(value,base=''):
+def public_urls(value,base=''):
     from bs4 import BeautifulSoup
     if not isinstance(value,str): return []
     text=value[:1000000]; urls=[]
@@ -49,11 +49,31 @@ def extract(value,base=''):
         urls=[urljoin(base,a.get('href','')) for a in soup.select('a[href]')[:2000]]
         text=soup.get_text(' ',strip=True)
     urls+=re.findall(r'https?://[^\s<>"\u200b]+',text)
+    return [html.unescape(url).rstrip('.,;:!?)]}') for url in urls]
+
+
+def post_links(urls):
     result={}
     for url in urls:
-        item=identity(html.unescape(url).rstrip('.,;:!?)]}'))
+        item=identity(url)
         if item: result[item['canonical_key']]=item['url']
     return list(result.values())[:100]
+
+
+def extract(value,base=''):
+    return post_links(public_urls(value,base))
+
+
+def profile_links(urls):
+    from source_discovery import profile
+    if not isinstance(urls,list):
+        return []
+    return list(dict.fromkeys(target[1] for url in urls if (target:=profile(url))))[:100]
+
+
+def outbound(value,base=''):
+    urls=public_urls(value,base)
+    return {'outbound_social_links':post_links(urls),'outbound_profile_links':profile_links(urls)}
 
 
 def validated_urls(values):

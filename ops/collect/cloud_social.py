@@ -43,7 +43,7 @@ def telegram(source, limit):
 def telegram_page(source,body,limit=100):
     from tg_radar.parser import parse_tme_page
     channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
-    items = telegram_rows(source, 100, body, parse_tme_page)
+    items = telegram_rows(source, limit, body, parse_tme_page)
     # FreshRSS's standalone parser adds polls, attachment captions and albums.
     # Both parsers consume one response; there is no second Telegram request.
     request = json.dumps({'html':body.decode('utf-8',errors='replace'),'channel':channel})
@@ -99,7 +99,7 @@ def telegram_rows(source, limit, body, parser):
     channel = urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     # Retain Argus's media-only posts and original paragraph breaks. Radar adds
     # views, forward and mention metadata from the very same HTTP response.
-    native = {p['canonical_key']: p for p in telegram_html(source, 100, body)}
+    native = {p['canonical_key']: p for p in telegram_html(source, limit, body)}
     parsed = parser(body.decode('utf-8', errors='replace'), channel)
     for row in parsed.messages:
         if row.channel_username.lower() != channel.lower() or row.tg_msg_id <= 0:

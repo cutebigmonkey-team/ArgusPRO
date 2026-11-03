@@ -1,0 +1,314 @@
+{
+  "finished_at": "2026-11-03T11:55:55.180581+00:00",
+  "configured": 643,
+  "cursor": "https://ck.dsns.gov.ua/",
+  "attempts": [
+    {
+      "url": "https://www.kmu.gov.ua/catalog",
+      "status": "challenge_required"
+    },
+    {
+      "url": "https://imi.org.ua/monitorings/bilyj-spysok-imi-za-pershe-pivrichchya-2026-roku-uvijshly-18-media",
+      "status": "robots_invalid_content"
+    },
+    {
+      "url": "https://24tv.ua/",
+      "status": "ok",
+      "candidates": 9
+    },
+    {
+      "url": "https://avia.dsns.gov.ua/",
+      "status": "private_destination"
+    },
+    {
+      "url": "https://babel.ua/",
+      "status": "ok",
+      "candidates": 1
+    },
+    {
+      "url": "https://ck.dsns.gov.ua/",
+      "status": "private_destination"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "discovery-50a4d32e15327e95b37252d6",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "confirmed",
+      "category": "media",
+      "confidence": "high",
+      "category_basis": "publisher_schema",
+      "raw_entries": 50,
+      "readable_publications": 50,
+      "sample_permalink": "https://24tv.ua/ivan-gavrilyuk-ocholiv-ukroboronprom-3-listopada-shho-vidomo_n3172940"
+    },
+    {
+      "id": "discovery-1183193ec3ff172f37c92ded",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "confirmed",
+      "category": "media",
+      "confidence": "high",
+      "category_basis": "publisher_schema",
+      "raw_entries": 60,
+      "readable_publications": 50,
+      "sample_permalink": "https://24tv.ua/ivan-gavrilyuk-ocholiv-ukroboronprom-3-listopada-shho-vidomo_n3172940"
+    },
+    {
+      "id": "discovery-ad26d443adc06368403f4818",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&lang=ru",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "confirmed",
+      "category": "media",
+      "confidence": "high",
+      "category_basis": "publisher_schema",
+      "raw_entries": 60,
+      "readable_publications": 49,
+      "sample_permalink": "https://24tv.ua/ru/ivan-gavriljuk-vozglavil-ukroboronprom-3-nojabrja-chto-izvestno-o-novom-generalnom-direktore_n3172963"
+    },
+    {
+      "id": "discovery-269854c4787a934cb40fa067",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1117",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "confirmed",
+      "category": "media",
+      "confidence": "high",
+      "category_basis": "publisher_schema",
+      "raw_entries": 60,
+      "readable_publications": 50,
+      "sample_permalink": "https://24tv.ua/ivan-gavrilyuk-ocholiv-ukroboronprom-3-listopada-shho-vidomo_n3172940"
+    },
+    {
+      "id": "discovery-8b1f5932fe2fc552cd5ceb04",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1117&lang=ru",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "review",
+      "category": "media",
+      "confidence": "unconfirmed",
+      "category_basis": "publisher_schema"
+    },
+    {
+      "id": "discovery-917dec07f8619a95449250c1",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1792",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "review",
+      "category": "media",
+      "confidence": "unconfirmed",
+      "category_basis": "publisher_schema"
+    },
+    {
+      "id": "discovery-3d976c6245b4846f581909fe",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1792&lang=ru",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "review",
+      "category": "media",
+      "confidence": "unconfirmed",
+      "category_basis": "publisher_schema"
+    },
+    {
+      "id": "discovery-fb13cb8274f8f28c7bdf7574",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=4638",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "review",
+      "category": "media",
+      "confidence": "unconfirmed",
+      "category_basis": "publisher_schema"
+    },
+    {
+      "id": "discovery-aea7604e43e222525ae3a8ed",
+      "platform": "rss",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=4638&lang=ru",
+      "discovered_at": "2026-11-03T11:54:16.844969+00:00",
+      "checked_at": "2026-11-03T11:54:16.844969+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://24tv.ua/",
+      "status": "review",
+      "category": "media",
+      "confidence": "unconfirmed",
+      "category_basis": "publisher_schema"
+    },
+    {
+      "id": "discovery-0a71a6ccd807afbb87adb5c6",
+      "platform": "telegram",
+      "url": "https://t.me/babel",
+      "discovered_at": "2026-11-03T11:54:22.304058+00:00",
+      "checked_at": "2026-11-03T11:54:22.304058+00:00",
+      "method": "publisher_link",
+      "evidence_url": "https://babel.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed"
+    }
+  ],
+  "counts": {
+    "confirmed": 4,
+    "review": 6
+  },
+  "samples": [
+    {
+      "url": "https://24tv.ua/rss/all.xml",
+      "status": "ok",
+      "denominator": 50,
+      "matched": 50,
+      "missing": [],
+      "extra": 0
+    },
+    {
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true",
+      "status": "ok",
+      "denominator": 50,
+      "matched": 50,
+      "missing": [],
+      "extra": 0
+    },
+    {
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&lang=ru",
+      "status": "ok",
+      "denominator": 49,
+      "matched": 49,
+      "missing": [],
+      "extra": 0
+    }
+  ],
+  "feed_collection": [
+    {
+      "platform": "rss",
+      "source_id": "discovery-50a4d32e15327e95b37252d6",
+      "url": "https://24tv.ua/rss/all.xml",
+      "status": "ok",
+      "posts": 50,
+      "reader": "public_feed_history"
+    },
+    {
+      "platform": "rss",
+      "source_id": "discovery-1183193ec3ff172f37c92ded",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true",
+      "status": "ok",
+      "posts": 50,
+      "reader": "public_feed_history"
+    },
+    {
+      "platform": "rss",
+      "source_id": "discovery-ad26d443adc06368403f4818",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&lang=ru",
+      "status": "ok",
+      "posts": 49,
+      "reader": "public_feed_history"
+    },
+    {
+      "platform": "rss",
+      "source_id": "discovery-269854c4787a934cb40fa067",
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1117",
+      "status": "ok",
+      "posts": 50,
+      "reader": "public_feed_history"
+    }
+  ],
+  "platform_checks": [
+    {
+      "platform": "facebook",
+      "source_id": "sheet-7292c3e0ca9e1aaf8d53b92d",
+      "url": "https://www.facebook.com/101obuhiv",
+      "status": "timeout"
+    },
+    {
+      "platform": "instagram",
+      "source_id": "profile-ce749e31a34a726be2fad7ef",
+      "url": "https://www.instagram.com/24tvua",
+      "status": "robots_denied"
+    },
+    {
+      "platform": "mailru",
+      "source_id": "sheet-d0dc59e920c0cddb256f82a4",
+      "url": "https://finance.mail.ru/",
+      "status": "timeout"
+    },
+    {
+      "platform": "ok",
+      "source_id": "sheet-f5d3f71f66f3f54ee4f2d294",
+      "url": "https://ok.ru/group/54420884160512",
+      "status": "timeout"
+    },
+    {
+      "platform": "rss",
+      "source_id": "sheet-f3ba59ea3f27767791b75692",
+      "url": "https://aif.ru/",
+      "status": "timeout"
+    },
+    {
+      "platform": "rutube",
+      "source_id": "sheet-4ca1e6e40d86b2a0e633ff5c",
+      "url": "https://rutube.ru/live/video/88f6485ee28d56daf13302ac6fe3d931",
+      "status": "timeout"
+    },
+    {
+      "platform": "telegram",
+      "source_id": "sheet-0906673d6d5beb5df8983661",
+      "url": "https://t.me/chernihivchm",
+      "status": "timeout"
+    },
+    {
+      "platform": "threads",
+      "source_id": "sheet-3e2e7aca13eb93986c5d6b6c",
+      "url": "https://www.threads.com/@dsns_kyiv",
+      "status": "robots_denied"
+    },
+    {
+      "platform": "tiktok",
+      "source_id": "sheet-7d2d5d0da5ecbd026ef784b0",
+      "url": "https://vt.tiktok.com/ZSCdLGtvB",
+      "status": "cross_origin_redirect"
+    },
+    {
+      "platform": "vk",
+      "source_id": "sheet-498a2319fa150325934ffe57",
+      "url": "https://vk.com/club30854744",
+      "status": "timeout"
+    },
+    {
+      "platform": "x",
+      "source_id": "profile-f0d6e92b533ede81e51b109f",
+      "url": "https://x.com/24tvua",
+      "status": "robots_denied"
+    },
+    {
+      "platform": "youtube",
+      "source_id": "sheet-c35e379c897e3dc43cf9d719",
+      "url": "https://www.youtube.com/channel/UC1sDjqaKNdh8crPZQIc2OOg",
+      "status": "robots_denied"
+    }
+  ]
+}

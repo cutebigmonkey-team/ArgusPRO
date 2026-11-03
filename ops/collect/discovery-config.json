@@ -7,7 +7,10 @@
     {"platform":"instagram","q":"site:instagram.com/p/ \"ДСНС\""},
     {"platform":"instagram","q":"site:instagram.com/p/ \"dsns_ukraine\""},
     {"platform":"facebook","q":"site:facebook.com \"ДСНС\""},
-    {"platform":"facebook","q":"site:facebook.com/dsns.gov.ua/posts/"}
+    {"platform":"facebook","q":"site:facebook.com/dsns.gov.ua/posts/"},
+    {"platform":"telegram","q":"site:t.me українська регіональна редакція журналістські розслідування"},
+    {"platform":"youtube","q":"site:youtube.com офіційний канал речник міська рада"},
+    {"platform":"x","q":"site:x.com public broadcaster newsroom investigative reporting"}
   ],
   "watch_urls":["https://www.instagram.com/dsns_ukraine","https://www.facebook.com/dsns.gov.ua","https://www.facebook.com/lvivdsns","https://dsns.gov.ua/"]
 }

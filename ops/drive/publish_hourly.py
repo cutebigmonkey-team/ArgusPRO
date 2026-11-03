@@ -29,10 +29,11 @@ def changes(posts, snapshot):
     fields = (('platform','platform'), ('post_url','url'), ('text','text'), ('published_at','published_at'),
               ('media_urls','media_urls'), ('text_may_be_truncated','text_may_be_truncated'),
               ('outbound_social_links','outbound_social_links'),('identity_aliases','identity_aliases'),
+              ('outbound_profile_links','outbound_profile_links'),
               ('instagram_comments','instagram_comments'),('public_comments','public_comments'),
               ('video_analysis_text','video_analysis_text'))
     def value(row, field):
-        result = row.get(field, [] if field in ('media_urls','outbound_social_links') else None)
+        result = row.get(field, [] if field in ('media_urls','outbound_social_links','outbound_profile_links') else None)
         return timestamp(result) if field=='published_at' and result else result
     for post in observations.values():
         old = archived.get(post['canonical_key'])

@@ -28,6 +28,7 @@ import feedparser
 from record_quality import merge_observations
 from source_health import instant, reader_history, platform_status
 import candidate_audit
+from url_identity import url_ok
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -50,12 +51,6 @@ IDENTITIES = {
 }
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
-
-def url_ok(url):
-    try:
-        u = urllib.parse.urlsplit(url)
-        return u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and u.port in (None,80,443)
-    except (ValueError,TypeError): return False
 
 @lru_cache(maxsize=4096)
 def public_host(host):
@@ -119,17 +114,22 @@ def telegram_html(source,limit,body):
     for node in soup.select('.tgme_widget_message[data-post]'):
         identity=node.get('data-post','')
         if not re.fullmatch(re.escape(channel)+r'/\d+',identity,re.I): continue
-        text=node.select_one('.tgme_widget_message_text'); stamp=node.select_one('time[datetime]')
+        text=node.select_one('.tgme_widget_message_text')
+        stamp=node.select_one('.tgme_widget_message_date time[datetime]') or node.select_one('time[datetime]')
+        parts=[text.get_text('\n',strip=True)] if text else []
+        for detail in node.select('.tgme_widget_message_document_title,.tgme_widget_message_poll_question,.tgme_widget_message_poll_option_text'):
+            value=detail.get_text(' ',strip=True)
+            if value and value not in parts:parts.append(value)
         media=[]
         for element in node.select('[style]'):
             media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
         media += [element.get('src') for element in node.select('video[src],audio[src],video source[src],audio source[src],img.tgme_widget_message_sticker[src]')]
         media += [element['href'] for element in node.select('a.tgme_widget_message_document[href]') if url_ok(element['href']) and urllib.parse.urlsplit(element['href']).hostname!='t.me']
-        if text is None and not media: continue
+        if not any(parts) and not media: continue
         item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
-                  text.get_text('\n',strip=True) if text else '',stamp.get('datetime') if stamp else None,media)
-        from social_links import extract
-        item['outbound_social_links']=extract(str(text)) if text else []
+                  '\n'.join(parts),stamp.get('datetime') if stamp else None,media)
+        from social_links import outbound
+        item.update(outbound(str(text) if text else ''))
         items.append(item)
     return items[-limit:]
 
@@ -175,8 +175,8 @@ def feed_entries(source, entries, limit, *, base_url=None):
             continue
         item['capture_mode']='native_feed'
         item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
-        from social_links import extract
-        item['outbound_social_links']=extract(content,url)
+        from social_links import outbound
+        item.update(outbound(content,url))
         items.append(item)
         seen.add(key)
         if len(items)>=limit: break
@@ -251,7 +251,7 @@ def source_valid(source):
 
 def error_code(error):
     if isinstance(error,urllib.error.HTTPError):
-        if error.code==429 and error.headers:
+        if error.code in (429,503) and error.headers:
             from source_health import note_retry_after
             note_retry_after(error.headers.get('Retry-After'),dt.datetime.now(dt.timezone.utc))
         return 'http_'+str(error.code)
@@ -506,6 +506,13 @@ async def run(args):
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     if incremental:paced['youtube']=1.0
+    def request_group(source):
+        if source['platform'] in ('rss','mailru'):
+            return urllib.parse.urlsplit(source['url']).hostname
+        return source['platform']
+    for source in sources:
+        if source['platform'] in ('rss','mailru') and request_group(source):
+            paced[request_group(source)]=1.0
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set(catalog.get('cooling_platforms',[]))
     x_reads = {}
     head_cache={}
@@ -526,8 +533,7 @@ async def run(args):
         async def collect_one(source):
             started_sources.append(source['id'])
             from source_health import retry_hints
-            hints=[]
-            retry_hints.set(hints)
+            hints=retry_hints.get()
             page_budget,post_budget,seconds=depth.policy(source['platform'])
             cursor=cursors.get(source['id'],{})
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None}
@@ -536,7 +542,8 @@ async def run(args):
             candidate_audit.publication_window.set(since)
             primary_result=x_reads.get(source['id'])
             begin=time.monotonic()-(primary_result[1]['primary_seconds'] if primary_result else 0)
-            can_request=source['platform'] not in paused_platforms
+            group=request_group(source)
+            can_request=group not in paused_platforms
             if not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
                 if source['id'] in head_errors:
@@ -605,8 +612,8 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
-            if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and source['platform'] in paced:
-                paused_platforms.add(source['platform'])
+            if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and group in paced:
+                paused_platforms.add(group)
             if (not items and source['platform']=='tiktok' and
                     any(r.get('kind')=='publisher_embed' for r in source.get('references',[]))):
                 from public_embeds import publisher_tiktok
@@ -619,6 +626,8 @@ async def run(args):
                         status='publisher_only'
                 except Exception as error:
                     attempts.append({'tool':'publisher_tiktok_embed','status':error_code(error),'posts':0})
+            if hints and status=='http_503':
+                paused_platforms.add(group)
             checked_at=now()
             if 'next_url' in progress and source['id'] not in state_updates and (items or progress['next_url']):
                 state_updates[source['id']]={'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
@@ -657,6 +666,10 @@ async def run(args):
                 record['latest_post_id'] = latest['canonical_key']
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
+            for attempt in attempts:
+                if attempt.get('tool') in ('public_feed_history','publisher_news_sitemap','telegram_public_history'):
+                    normalization['raw_input'] += attempt.get('raw_rows',0)
+                    normalization.update(attempt.get('rejected_rows',{}))
             record['parser_inputs']=normalization.pop('raw_input',0)
             record['browser_observations']=normalization.pop('browser_observations',0)
             record['parser_exclusions']=dict(normalization)
@@ -678,10 +691,13 @@ async def run(args):
             results.append(record)
             print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
         async def one(source):
-            platform=source['platform']
+            platform=request_group(source)
             previous=health(source)
             reader_history.set(previous.get('engines',{}))
             async def bounded():
+                from source_health import retry_hints
+                hints=[]
+                retry_hints.set(hints)
                 try:
                     async with semaphore:
                         if (incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60):
@@ -689,8 +705,12 @@ async def run(args):
                         await asyncio.wait_for(collect_one(source),timeout=165)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
-                    skipped(source,error_code(exc))
+                    status=error_code(exc)
+                    if status=='http_429' or (status=='http_503' and hints):
+                        paused_platforms.add(platform)
+                    skipped(source,status)
                     results[-1].update(checked_at=now())
+                    if hints:results[-1]['retry_after']=max(hints,key=instant)
             if platform not in locks:return await bounded()
             async with locks[platform]:
                 delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))

@@ -55,9 +55,9 @@ jobs:
       - name: Test actual change parser, discovery boundaries and replay
         run: |
           if [ -x .discovery-tools/python/bin/python ]; then
-            .discovery-tools/python/bin/python -m unittest discover -s ops/collect -p 'test_discovery.py' -v
+            .discovery-tools/python/bin/python -m unittest discover -s ops/collect -p 'test_*discovery.py' -v
           else
-            python -m unittest discover -s ops/collect -p 'test_discovery.py' -v
+            python -m unittest discover -s ops/collect -p 'test_*discovery.py' -v
           fi
           python -m unittest discover -s ops/drive -p 'test_discovery.py' -v
       - name: Read previously verified discoveries

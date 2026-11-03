@@ -48,14 +48,16 @@ def merge_catalog(previous,current):
         # A full run can finish after a newer incremental writer registered
         # reviewed profiles. Preserve those independently maintained sources.
         from import_sheet import preserve_verified_profiles
-        return preserve_verified_profiles(current,previous) if previous else current
+        from source_discovery import add_registered
+        return add_registered(preserve_verified_profiles(current,previous),previous) if previous else current
     # A focused collection updates its own source list, never removes platforms
     # whose collectors did not participate in this run.
     merged={**(previous or current)}
     merged['sources']=[s for s in (previous or {}).get('sources',[]) if s['platform'] not in scope]+current['sources']
     merged.pop('platform_scope',None)
     merged['collection_scope']='all supplied platform sources'
-    return merged
+    from source_discovery import add_registered
+    return add_registered(merged,previous)
 
 def monitor_stages(previous,report):
     stages=[{'tool':p['platform'],'status':p['status'],'observed_at':report['updated_at'],

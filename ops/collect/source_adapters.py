@@ -235,7 +235,11 @@ async def prime_x_sources(sources, limit, pause):
         if prepared:
             await asyncio.sleep(pause)
         started = time.monotonic()
-        items, attempt = await read('pravaha', source, min(limit, 100))
+        try:
+            items, attempt = await read('pravaha', source, min(limit, 100))
+        except Exception as error:
+            from run import error_code
+            items, attempt = [], {'tool':'pravaha','status':error_code(error),'posts':0}
         prepared[source['id']] = (items, {**attempt, 'primary_seconds': round(time.monotonic() - started, 2)})
         if attempt['status'] == 'http_429':
             return prepared, True

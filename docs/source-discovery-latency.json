@@ -1,0 +1,36 @@
+{
+  "url": "https://24tv.ua/rss/all.xml",
+  "checks": [
+    {
+      "at": "2026-11-03T11:56:52.681519+00:00",
+      "status": "ok",
+      "head": 50,
+      "new_after_baseline": null
+    },
+    {
+      "at": "2026-11-03T11:57:53.004118+00:00",
+      "status": "ok",
+      "head": 50,
+      "new_after_baseline": 0
+    },
+    {
+      "at": "2026-11-03T11:58:53.222864+00:00",
+      "status": "ok",
+      "head": 50,
+      "new_after_baseline": 0
+    },
+    {
+      "at": "2026-11-03T11:59:53.490680+00:00",
+      "status": "ok",
+      "head": 50,
+      "new_after_baseline": 0
+    }
+  ],
+  "observations": [],
+  "n": 0,
+  "seconds": {
+    "p50": null,
+    "p90": null,
+    "p99": null
+  }
+}

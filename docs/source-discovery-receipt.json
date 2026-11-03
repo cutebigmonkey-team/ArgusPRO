@@ -1,0 +1,38 @@
+{
+  "verified_at": "2026-11-03T11:59:23.652809+00:00",
+  "storage": "isolated_memory_store",
+  "catalog_total": 647,
+  "scheduled_new_feeds": 4,
+  "sources": [
+    {
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true",
+      "status": "ok",
+      "read": 50,
+      "keys_in_archive": 50
+    },
+    {
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&tagId=1117",
+      "status": "ok",
+      "read": 50,
+      "keys_in_archive": 50
+    },
+    {
+      "url": "https://24tv.ua/rss/all.xml",
+      "status": "ok",
+      "read": 50,
+      "keys_in_archive": 50
+    },
+    {
+      "url": "https://24tv.ua/rss/all.xml?googleFlg=true&lang=ru",
+      "status": "ok",
+      "read": 49,
+      "keys_in_archive": 49
+    }
+  ],
+  "unique_archived": 86,
+  "origins": [
+    "general"
+  ],
+  "saved_cursors": 4,
+  "replay_unchanged": true
+}

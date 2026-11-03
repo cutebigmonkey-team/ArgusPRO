@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit,parse_qs
 
 
-def plan(catalog,previous=None,disabled=(),budget=16,*,configured=(),languages=('uk-UA',)):
+def plan(catalog,previous=None,disabled=(),budget=16,*,configured=(),languages=('uk-UA',),publisher_queries=False):
     from run import source_valid
     groups={'instagram':[],'facebook':[]}; invalid=[]
     for source in sorted(catalog,key=lambda s:s['id']):
@@ -33,17 +33,31 @@ def plan(catalog,previous=None,disabled=(),budget=16,*,configured=(),languages=(
     terms={p:sorted({w for q in configured if q['platform']==p for w in re.findall(r'"([^"]+)"',q['q'])}) for p in groups}
     owners=[q for pair in itertools.zip_longest(groups['instagram'],groups['facebook']) for q in pair if q]
     combos=[{**q,'q':q['q']+' "'+term+'"'} for q in owners for term in terms[q['platform']] if term not in q['q']]
-    queries=[{**q,'language':lang} for segment in itertools.zip_longest(configured,owners,combos)
+    profiles=[]
+    if publisher_queries:
+        # Search by catalogued public publisher name. Results still require separate identity evidence.
+        domains={'telegram':'t.me','youtube':'youtube.com','instagram':'instagram.com','facebook':'facebook.com',
+                 'tiktok':'tiktok.com','threads':'threads.com','x':'x.com','rutube':'rutube.ru','ok':'ok.ru','vk':'vk.com'}
+        names=sorted({s['name'].strip() for s in catalog if s.get('enabled',True) and s.get('name','').strip()})
+        profiles=[{'platform':p,'q':f'site:{domain} "{name[:120]}"'} for name in names
+                  for p,domain in domains.items() if p not in disabled]
+    queries=[{**q,'language':lang} for segment in itertools.zip_longest(configured,owners,combos,profiles)
              for q in segment if q for lang in languages]
     digest=hashlib.sha256(json.dumps(queries,sort_keys=True).encode()).hexdigest()
-    previous=previous or {}; start=previous.get('offset',0) if previous.get('catalog_sha256')==digest else 0
+    previous=previous or {}; start=previous.get('offset',0)
+    if previous.get('catalog_sha256')!=digest and previous.get('resume_query') in queries:
+        start=queries.index(previous['resume_query'])
     if type(start) is not int or not 0<=start<max(1,len(queries)):start=0
     selected=queries[start:start+budget]
     return selected,{'catalog_sha256':digest,'offset':start,'total':len(queries),'invalid_source_ids':invalid,
+                     'batch_queries':selected,'following_query':queries[(start+len(selected))%len(queries)] if queries else None,
                      'continuations':previous.get('continuations',{}) if previous.get('catalog_sha256')==digest else {}}
 
 
 def advance(cursor,processed):
     cursor=dict(cursor); total=cursor['total']
+    batch=cursor.pop('batch_queries',[])
+    following=cursor.pop('following_query',None)
+    cursor['resume_query']=batch[processed] if processed<len(batch) else following
     cursor['offset']=(cursor['offset']+processed)%total if total else 0
     return cursor

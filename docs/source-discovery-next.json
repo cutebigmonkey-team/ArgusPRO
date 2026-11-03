@@ -1,0 +1,129 @@
+{
+  "finished_at": "2026-11-03T12:00:48.270661+00:00",
+  "configured": 643,
+  "cursor": "https://lb.ua/",
+  "attempts": [
+    {
+      "url": "https://nuczu.edu.ua/",
+      "status": "timeout"
+    },
+    {
+      "url": "https://hromadske.ua/",
+      "status": "ok",
+      "candidates": 2
+    },
+    {
+      "url": "https://cn.dsns.gov.ua/",
+      "status": "private_destination"
+    },
+    {
+      "url": "https://vpu.ldubgd.edu.ua/",
+      "status": "ok",
+      "candidates": 0
+    },
+    {
+      "url": "https://interfax.com.ua/",
+      "status": "ok",
+      "candidates": 1
+    },
+    {
+      "url": "https://cv.dsns.gov.ua/",
+      "status": "private_destination"
+    },
+    {
+      "url": "https://aif.ru/",
+      "status": "timeout"
+    },
+    {
+      "url": "https://lb.ua/",
+      "status": "ok",
+      "candidates": 3
+    }
+  ],
+  "candidates": [
+    {
+      "id": "discovery-7ba0583775b3dc7bd158c5fb",
+      "platform": "rss",
+      "url": "https://lb.ua/export/rss.xml",
+      "discovered_at": "2026-11-03T12:00:46.004632+00:00",
+      "checked_at": "2026-11-03T12:00:46.004632+00:00",
+      "method": "publisher_feed",
+      "evidence_url": "https://lb.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed",
+      "category_basis": "unclassified",
+      "reason": "http_404"
+    },
+    {
+      "id": "discovery-492d8400d0fc42eab044f8e5",
+      "platform": "telegram",
+      "url": "https://t.me/hromadske_ua",
+      "discovered_at": "2026-11-03T12:00:11.474464+00:00",
+      "checked_at": "2026-11-03T12:00:11.474464+00:00",
+      "method": "publisher_channel_link",
+      "evidence_url": "https://hromadske.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed",
+      "publisher_category": "media",
+      "category_basis": "publisher_schema",
+      "reason": "timeout"
+    },
+    {
+      "id": "discovery-93331ade479089cb16aff3a7",
+      "platform": "telegram",
+      "url": "https://t.me/interfax_uk",
+      "discovered_at": "2026-11-03T12:00:24.619233+00:00",
+      "checked_at": "2026-11-03T12:00:24.619233+00:00",
+      "method": "publisher_channel_link",
+      "evidence_url": "https://interfax.com.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed",
+      "publisher_category": "public_information",
+      "category_basis": "unclassified"
+    },
+    {
+      "id": "discovery-452371b13f574273ff3fec57",
+      "platform": "telegram",
+      "url": "https://t.me/lbua_official",
+      "discovered_at": "2026-11-03T12:00:46.004632+00:00",
+      "checked_at": "2026-11-03T12:00:46.004632+00:00",
+      "method": "publisher_link",
+      "evidence_url": "https://lb.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed"
+    },
+    {
+      "id": "discovery-b485f3c66bad8055e8499329",
+      "platform": "youtube",
+      "url": "https://www.youtube.com/@lblive1902",
+      "discovered_at": "2026-11-03T12:00:46.004632+00:00",
+      "checked_at": "2026-11-03T12:00:46.004632+00:00",
+      "method": "publisher_link",
+      "evidence_url": "https://lb.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed"
+    },
+    {
+      "id": "discovery-a81cedd91c26153590eb7088",
+      "platform": "youtube",
+      "url": "https://www.youtube.com/user/HromadskeTV",
+      "discovered_at": "2026-11-03T12:00:11.474464+00:00",
+      "checked_at": "2026-11-03T12:00:11.474464+00:00",
+      "method": "publisher_link",
+      "evidence_url": "https://hromadske.ua/",
+      "status": "review",
+      "category": "public_information",
+      "confidence": "unconfirmed"
+    }
+  ],
+  "counts": {
+    "review": 6
+  },
+  "samples": [],
+  "feed_collection": []
+}

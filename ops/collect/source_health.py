@@ -67,6 +67,8 @@ def update(previous, record):
         interval = min(interval, 1)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
+        if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
+            interval = min(interval, 60)
     if status in LIMITED | BLOCKED:
         interval = max(interval, 24*60 if status in BLOCKED else 60)
     if failures:
@@ -83,6 +85,8 @@ def update(previous, record):
         if record.get('retry_after'):
             host_until=max(host_until,instant(record['retry_after']))
             next_check=max(next_check,host_until)
+    elif status=='http_503' and record.get('retry_after'):
+        host_until=instant(record['retry_after'])
     engines = dict(previous.get('engines', {}))
     for attempt in record['attempts']:
         tool = attempt.get('tool')
@@ -131,6 +135,8 @@ def update(previous, record):
         latest_date = previous.get('last_post_published_at')
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),
+            'successful_checks':previous.get('successful_checks',0)+int(success),
+            'failed_checks':previous.get('failed_checks',0)+int(not success),
             'last_new_post_at':when if new else previous.get('last_new_post_at'),
             'next_check_at':next_check.isoformat(), 'host_cooldown_until':host_until.isoformat() if host_until else None,'quiet_checks':quiet,
             'source_status':label, 'collector_name':next((a['tool'] for a in record['attempts']
@@ -140,5 +146,12 @@ def update(previous, record):
             'remaining_ranges':record.get('remaining_ranges',0),
             'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
             'collection_latency':record.get('collection_latency'),
+            'pipeline':{'collector_rows':record.get('collector_rows'),
+                        'parser_inputs':record.get('parser_inputs'),
+                        'parser_exclusions':record.get('parser_exclusions'),
+                        'reported_pages':sum(len(a['pages']) for a in record['attempts'] if isinstance(a.get('pages'),list)),
+                        'unique_keys':len(set(record.get('canonical_keys',[]))),
+                        'new_keys':len(new),
+                        'archive_verified_keys':len(set(record.get('canonical_keys',[])))},
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}
