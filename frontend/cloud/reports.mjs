@@ -242,8 +242,7 @@ export function createReportsController(loadInputs) {
             fillReport(await loadTemplate(template.value),template.value,r,inputs.snapshot);
           if(current!==session||seq!==request||!title.isConnected)return;
           active={report:r,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};activeKey=key;show(doc,seq,!saved);
-          notice.textContent=`${r.statistics.posts} публікацій; оцінено ${r.statistics.assessed}. Частки тональності — лише серед ${r.statistics.sentiment_classified} класифікованих. Розрахунок: ${date(r.generated_at)}. ${r.note} Чернетка зберігається лише в поточному сеансі. «—*» — поле для перевірки.`;
-          if(inputs.warning)notice.textContent+=' '+inputs.warning;
+          notice.textContent=inputs.warning || '';
         }catch(e){if(seq===request && current===session){active=null;frame.removeAttribute('srcdoc');notice.textContent=e.message;}}
       };
       button(card,'Згенерувати довідку',generate);

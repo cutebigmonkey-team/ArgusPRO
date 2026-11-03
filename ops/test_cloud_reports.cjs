@@ -63,6 +63,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await page.evaluate(()=>window.reportReads),0);
     await page.getByRole('button',{name:'Згенерувати довідку'}).click();
     await frame.getByText(/SYNTHETIC/).first().waitFor();
+    assert(await page.locator('.report-summary-box').isHidden());
     assert.equal(await frame.locator('.card-val').first().textContent(),'Внесено редактором');
     assert.equal(await frame.locator('.doc-title').first().textContent(),'Робочий заголовок');
     assert.equal(await frame.locator('table th').first().textContent(),'Редагована колонка');
