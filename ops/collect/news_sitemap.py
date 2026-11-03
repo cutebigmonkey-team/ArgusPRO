@@ -24,13 +24,11 @@ def document(body):
     return root
 
 
-def children(body,crawl):
+def section_index(body,crawl):
     root=document(body)
-    if root.tag!='{'+NS['sm']+'}sitemapindex':return []
+    if root.tag!='{'+NS['sm']+'}sitemapindex':return {}
     entries=[(n.findtext('sm:lastmod','',NS),n.findtext('sm:loc','',NS)) for n in root.findall('sm:sitemap',NS)]
-    links=[url for stamp,url in sorted(entries,reverse=True) if crawl.allowed(url)]
-    # Prefer the publisher's general news section and rotate through the rest.
-    return sorted(dict.fromkeys(links),key=lambda u:'news' not in urlsplit(u).path.rsplit('/',1)[-1].lower())
+    return {url:stamp for stamp,url in sorted(entries,reverse=True) if crawl.allowed(url)}
 
 
 def rows(body,crawl,candidates=None):
@@ -62,10 +60,19 @@ def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
     from run import error_code, now
     from source_health import instant
     body,_=crawl.read(url)
-    links=children(body,crawl)
+    index=section_index(body,crawl)
+    links=sorted(index)
     cursor=previous.get('sitemap_next')
     start=links.index(cursor) if cursor in links else 0
-    targets=(links[start:]+links[:start])[:max(0,crawl.max_pages-1)]
+    rotation=links[start:]+links[:start]
+    known={url:v for url,v in previous.get('sitemap_sections',{}).items() if url in index}
+    # The first request advances the full sweep. Spare slots revisit sections
+    # with a changed publisher timestamp or the most recently verified news.
+    changed=[url for url in index if url in known and index[url] and index[url]!=known[url].get('modified')]
+    productive=sorted((url for url in known if known[url].get('latest')),key=lambda u:known[u]['latest'],reverse=True)
+    priority=[u for u in dict.fromkeys(changed+productive) if u not in rotation[:1]][:min(3,(crawl.max_pages-1)//3)]
+    targets=list(dict.fromkeys(rotation[:1]+priority+rotation[1:]))[:max(0,crawl.max_pages-1)]
+    processed=set()
     items={};inputs=0;status='ok'; samples=[]
     for target in (targets if links else [url]):
         try:
@@ -83,12 +90,17 @@ def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
                 else:
                     items[p['canonical_key']]=p
             if links:
-                cursor=links[(links.index(target)+1) % len(links)]
+                processed.add(target)
+                latest = max((p['published_at'] for p in posts if p.get('published_at')),key=instant,default=None)
+                known[target]={'modified':index[target],'latest':latest}
+                cursor=next((u for u in rotation if u not in processed),rotation[0])
         except Exception as exc:
             status=error_code(exc)
             if not items:raise
             break
     if status=='ok' and not items:status='no_new_posts' if inputs else 'unverified_markup'
     update={'url':crawl.source['url'],'sitemap_next':cursor,'updated_at':now()} if inputs or (links and cursor) else None
+    if update and len(index)<=2048:
+        update['sitemap_sections']=known
     return list(items.values()),status,[{'tool':'publisher_news_sitemap','posts':len(items),'raw_rows':inputs,
            'status':status,'publisher_sample':samples,'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},'index_sections':len(links),'sections_checked':crawl.pages-1 if links else 1}],update

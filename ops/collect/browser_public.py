@@ -205,7 +205,7 @@ async def collect(browser,source,limit):
         if not x_target(source):raise ValueError('x_search_query_required')
         query={'q':x_target(source)[1], 'f':'live'}
         targets=[parsed._replace(query=urlencode(query)).geturl()]
-    if platform=='vk':targets=[urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')),source['url']]
+    if platform=='vk':targets.append(urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')))
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]+/?',parsed.path):targets.append('https://www.instagram.com/'+parsed.path.strip('/')+'/embed/')
     context=await context_for(browser);items={};last='no_public_posts'
     progress=depth.browser_progress.get()

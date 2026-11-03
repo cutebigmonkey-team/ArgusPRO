@@ -544,6 +544,10 @@ async def run(args):
             if incremental and health(source).get('remaining_ranges', 0):
                 page_budget = min(2 * page_budget, depth.CONFIG['live']['target_max_pages_per_source'])
             cursor=cursors.get(source['id'],{})
+            latest=health(source).get('last_post_published_at')
+            if (incremental and cursor.get('url')==source['url'] and cursor.get('sitemap_next') and latest
+                    and dt.timedelta(0)<=batch_time-instant(latest)<=dt.timedelta(minutes=30)):
+                page_budget=min(depth.CONFIG['live']['target_max_pages_per_source'],max(page_budget,3*depth.CONFIG['platforms']['rss']['live_pages']))
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
                       'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
                       'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}

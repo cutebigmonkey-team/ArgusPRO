@@ -86,6 +86,31 @@ class IncrementalTests(unittest.TestCase):
             last,_,_,_=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
         self.assertEqual(len({p['canonical_key'] for p in rows+more+last}),3)
         self.assertTrue(all(p['published_at']==stamp.isoformat() and p['text_may_be_truncated'] for p in rows+more))
+    def test_changed_sitemap_is_read_without_skipping_the_full_sweep(self):
+        from news_sitemap import collect as sitemap
+        from crawl_common import CrawlState
+        from datetime import timedelta
+        base='https://news.example'
+        stamp=datetime.now(timezone.utc)
+        urls=[base+'/'+n+'.xml' for n in 'abcde']
+        state=CrawlState({'platform':'rss','id':'feed','url':base+'/'},100,4)
+        index='<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(
+            '<sitemap><loc>'+u+'</loc><lastmod>2026-01-02</lastmod></sitemap>' for u in urls)+'</sitemapindex>'
+        seen=[]
+        def read_page(url):
+            if url.endswith('/index.xml'):return index.encode(),url
+            seen.append(url)
+            return ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+                    'xmlns:n="http://www.google.com/schemas/sitemap-news/0.9"><url><loc>'+url+'/doc</loc>'
+                    '<n:news><n:title>Article</n:title><n:publication_date>'+stamp.isoformat()+
+                    '</n:publication_date></n:news></url></urlset>').encode(),url
+        previous={'sitemap_next':urls[0],'sitemap_sections':{urls[4]:{'modified':'2026-01-01'}}}
+        with patch.object(state,'read',side_effect=read_page):
+            rows,status,_,cursor=sitemap(state,base+'/index.xml',previous,stamp-timedelta(days=1))
+        self.assertEqual((status,len(rows)),('ok',3))
+        self.assertEqual(seen,[urls[0],urls[4],urls[1]])
+        self.assertEqual(cursor['sitemap_next'],urls[2])
+
     def test_youtube_public_playlist_partial_owner_metadata_keeps_page_slots(self):
         import youtube_history as history
         from types import SimpleNamespace
