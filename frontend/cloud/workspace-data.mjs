@@ -75,8 +75,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = []) 
        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
     let body;
     switch (u.pathname) {
-      case '/api/posts': case '/fixtures/posts.json':
-        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
+      case '/api/posts': case '/fixtures/posts.json': {
+        const keyword = (q.get('keyword') || '').normalize('NFC').toLowerCase();
+        const hits = keyword ? match.filter(p => [p.title,p.text].some(text =>
+          text.normalize('NFC').toLowerCase().includes(keyword))) : match;
+        body = {posts: q.get('sort') === 'discovered_at' ? hits.sort(newest('discoveredAt')) : hits}; break;
+      }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;

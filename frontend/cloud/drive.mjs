@@ -1,6 +1,6 @@
 import {createJournal} from './journal.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
-import {validateAnalysis} from './analysis.mjs';
+import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
@@ -48,13 +48,13 @@ export function signIn() {
     oauth.requestAccessToken({prompt:'select_account'});
   });
 }
-async function fetchBytes(path,limit,auth=token,metadata=null) {
+async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'POST':'GET') {
   if (!token || Date.now()>=expires) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   const controller=new AbortController(), current=generation;
   controllers.add(controller);
   const timeout=setTimeout(()=>controller.abort(),90000);
   try {
-    const response=await fetch(api+path,{method:metadata?'POST':'GET',body:metadata?JSON.stringify(metadata):undefined,
+    const response=await fetch(api+path,{method,body:metadata?JSON.stringify(metadata):undefined,
       headers:{Authorization:'Bearer '+auth,...(metadata?{'Content-Type':'application/json'}:{})},cache:'no-store',
       credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
     if (!response.ok) {
@@ -94,7 +94,7 @@ async function readBaseArchive() {
   const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
-  if(!catalogFile) return {items:[],packages:[],updated_at:null};
+  if(!catalogFile) {cached=null;return {items:[],packages:[],updated_at:null};}
   if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
     return cached.value;
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
@@ -105,6 +105,7 @@ async function readBaseArchive() {
     return fetchBytes('files/'+id+'?alt=media',limit);
   },checksum);
   if(current!==generation) throw new Error('Сеанс завершено.');
+  value.snapshot_sha256=catalog.snapshot_sha256;
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
@@ -184,7 +185,7 @@ export async function readSources() {
   if(current!==generation) throw new Error('Сеанс завершено.');
   return uniqueSources([...registered,...pending.sort((a,b)=>a.createdTime.localeCompare(b.createdTime)||a.id.localeCompare(b.id))]);
 }
-function authorizeSourceWrite() {
+function authorizeWrite() {
   if(writeToken && Date.now()<writeExpires) return Promise.resolve(writeToken);
   const current=generation;
   return new Promise((resolve,reject)=>{
@@ -192,7 +193,7 @@ function authorizeSourceWrite() {
       callback:async result=>{
         try {
           if(current!==generation || !result.access_token || !google.accounts.oauth2.hasGrantedAllScopes(result,scope,writeScope))
-            throw new Error('Для додавання потрібен дозвіл Google на запис файлів ARGUS.');
+            throw new Error('Для збереження змін потрібен дозвіл Google на запис файлів ARGUS.');
           const path='about?fields=user(permissionId)';
           const [reader,writer]=await Promise.all([json(path),fetchBytes(path,4096,result.access_token).then(b=>JSON.parse(new TextDecoder().decode(b)))]);
           if(!reader.user?.permissionId || reader.user.permissionId!==writer.user?.permissionId || current!==generation) throw new Error('Виберіть той Google-акаунт, з яким увійшли до ARGUS.');
@@ -207,13 +208,45 @@ export async function submitSource(name,url,region,origin,rows) {
   name=name.trim();
   if(!name || name.length>200 || region.length>120) throw new Error('Вкажіть назву до 200 символів і регіон до 120 символів.');
   if(uniqueSources([...rows,address]).length===uniqueSources(rows).length) throw new Error('Ця адреса вже є у ваших джерелах.');
-  const auth=await authorizeSourceWrite();
+  const auth=await authorizeWrite();
   const data={name,url:address.url,region,origin};
   const bytes=await fetchBytes('files?fields=id,description,parents',8192,auth,
     {name:submissionName,mimeType:'application/json',parents:[config.folderId],description:JSON.stringify(data)});
   const f=JSON.parse(new TextDecoder().decode(bytes));
   if(!fileId(f.id) || !f.parents?.includes(config.folderId) || f.description!==JSON.stringify(data)) throw new Error('Не вдалося підтвердити запис. Оновіть список джерел.');
   return {...data,platform:address.platform,id:'web-'+f.id,enabled:true};
+}
+const keywordFile = 'argus-keyword-v1.json';
+export async function readKeywords() {
+  const params = new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${keywordFile}' and mimeType='application/json'`,
+    fields:'nextPageToken,files(id,description)', pageSize:'1000'});
+  const rows = [];
+  do {
+    const page = await json('files?'+params);
+    for (const {id,description} of page.files) {
+      if (fileId(id) && typeof description === 'string' && description.trim() && description.length <= 120)
+        rows.push({id,word:description});
+    }
+    if (!page.nextPageToken) break;
+    params.set('pageToken',page.nextPageToken);
+  } while (true);
+  return rows;
+}
+// A separate Drive file per word lets unrelated edits proceed independently.
+export async function writeKeyword(id, word) {
+  if (id && !fileId(id)) throw new Error('Невідоме ключове слово.');
+  if ((!id || word !== null) && (!word?.trim() || word.length > 120))
+    throw new Error('Введіть слово або фразу до 120 символів.');
+  const auth = await authorizeWrite();
+  const metadata = word === null ? {trashed:true} : {description:word};
+  if (!id) Object.assign(metadata,{name:keywordFile,mimeType:'application/json',parents:[config.folderId]});
+  const path = (id ? 'files/'+id : 'files')+'?fields=id,description,trashed';
+  const bytes = await fetchBytes(path,8192,auth,metadata,id?'PATCH':'POST');
+  const saved = JSON.parse(new TextDecoder().decode(bytes));
+  if (!fileId(saved.id) || (id && saved.id !== id) ||
+      (word === null ? !saved.trashed : saved.description !== word || saved.trashed))
+    throw new Error('Не вдалося підтвердити зміну. Оновіть список слів.');
+  return {id:saved.id,word};
 }
 export async function readMonitor() {
   await checkFolder();
@@ -224,19 +257,23 @@ export async function readMonitor() {
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return {...report,live};
 }
-export async function readAnalysis() {
+export async function readAnalysis(snapshot=cached?.value) {
+  const archive=cached;
+  if(!archive || archive.value!==snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
   if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
     throw new Error('Пошкоджений індекс аналітики.');
-  // Never attach stale assessments to a newly collected/edited publication.
-  if (!cached || pointer.snapshot_sha256 !== cached.sha) return null;
+  if(archive.analysisDigest===pointer.sha256) return archive.analysis;
   const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
   if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
   const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
-  if (result.snapshot_sha256 !== cached.sha) return null;
-  return result;
+  if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
+  const analysis=await analysisForArchive(result,snapshot,checksum);
+  archive.analysisDigest=pointer.sha256;
+  archive.analysis=analysis;
+  return analysis;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
