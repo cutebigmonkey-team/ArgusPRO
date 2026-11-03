@@ -65,4 +65,3 @@ class XDeliveryTests(unittest.TestCase):
             self.assertEqual(diag['checked_24h'],1)
             self.assertEqual(diag['latest_poll_totals']['saved_new'],1)
             self.assertEqual(diag['detection_seconds_24h']['samples'],3)
-

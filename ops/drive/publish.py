@@ -212,7 +212,7 @@ def confirm_collection(snapshot, result, report):
     for row in report['sources']:
         row['new_keys'] = [k for k in row['canonical_keys'] if aliases[k] in inserted]
         saved_ids = {aliases[k] for k in row['canonical_keys']}
-        telegram_pages = [page for attempt in row.get('attempts', []) for page in attempt.get('pages', [])
+        telegram_pages = [page for attempt in row.get('attempts', []) if isinstance(attempt.get('pages'), list) for page in attempt['pages']
                           if isinstance(page, dict) and 'raw_rows' in page]
         row['delivery'] = {
             # Some adapters expose normalized objects only; never fabricate their input counts.
