@@ -2,8 +2,11 @@ import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
+const writeScope='https://www.googleapis.com/auth/drive.file';
+const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
 let token='', expires=0, generation=0, oauth, cached=null;
+let registryCache=null, writeToken='', writeExpires=0;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
@@ -21,7 +24,7 @@ export function prepareSignIn() {
   });
 }
 export function clearSession() {
-  token=''; expires=0; generation++; cached=null;
+  token=''; expires=0; generation++; cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
 }
@@ -43,13 +46,14 @@ export function signIn() {
     oauth.requestAccessToken({prompt:'select_account'});
   });
 }
-async function fetchBytes(path,limit) {
+async function fetchBytes(path,limit,auth=token,metadata=null) {
   if (!token || Date.now()>=expires) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   const controller=new AbortController(), current=generation;
   controllers.add(controller);
   const timeout=setTimeout(()=>controller.abort(),90000);
   try {
-    const response=await fetch(api+path,{headers:{Authorization:'Bearer '+token},cache:'no-store',
+    const response=await fetch(api+path,{method:metadata?'POST':'GET',body:metadata?JSON.stringify(metadata):undefined,
+      headers:{Authorization:'Bearer '+auth,...(metadata?{'Content-Type':'application/json'}:{})},cache:'no-store',
       credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
     if (!response.ok) {
       if (response.status===401) clearSession();
@@ -101,6 +105,103 @@ export async function readArchive() {
   if(current!==generation) throw new Error('Сеанс завершено.');
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
+}
+export function sourceAddress(value) {
+  let u;
+  try {u=new URL(value);} catch {throw new Error('Вкажіть повну публічну адресу джерела.');}
+  if(!['https:','http:'].includes(u.protocol) || u.username || u.password || u.port ||
+      value.length>2048 || /\s/.test(value) || !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(u.hostname) ||
+      /\.(?:local|localhost|internal|test|invalid)$/.test(u.hostname)) throw new Error('Потрібна публічна адреса сайту або каналу.');
+  const h=u.hostname.replace(/^www\./,''), p=u.pathname;
+  if([...u.searchParams.keys()].some(k=>/token|secret|password|auth|session|email|api.?key/i.test(k))) throw new Error('Введіть публічне посилання без ключів або даних входу.');
+  const hosts={'t.me':'telegram','telegram.me':'telegram','web.telegram.org':'telegram','facebook.com':'facebook',
+    'm.facebook.com':'facebook','mbasic.facebook.com':'facebook','youtube.com':'youtube','m.youtube.com':'youtube',
+    'youtu.be':'youtube','instagram.com':'instagram','x.com':'x','twitter.com':'x','threads.net':'threads',
+    'threads.com':'threads','vk.com':'vk','vk.ru':'vk','ok.ru':'ok','tiktok.com':'tiktok','vm.tiktok.com':'tiktok',
+    'vt.tiktok.com':'tiktok','reddit.com':'reddit','rutube.ru':'rutube'};
+  if(/(^|\.)(?:whatsapp\.(?:net|com)|max\.ru)$/.test(h)) throw new Error('Для цієї платформи збір через форму поки недоступний.');
+  const platform=hosts[h] || (/(^|\.)mail\.ru$/.test(h)?'mailru':'rss');
+  if(platform==='telegram') {
+    const handle=h==='web.telegram.org'?u.hash.match(/^#@(\w{3,64})$/):p.match(/^\/(?:s\/)?(\w{3,64})\/?$/);
+    if(!handle) throw new Error('Вкажіть публічний канал у форматі https://t.me/назва_каналу.');
+    u=new URL('https://t.me/'+handle[1].toLowerCase());
+  }
+  if(platform==='youtube' && p==='/feeds/videos.xml' && !/^UC[\w-]{22}$/.test(u.searchParams.get('channel_id')||'')) throw new Error('Вкажіть посилання на канал YouTube.');
+  u.hash='';
+  for(const k of [...u.searchParams.keys()]) if(/^(utm_|fbclid$|gclid$|yclid$)/i.test(k)) u.searchParams.delete(k);
+  const host=u.hostname.replace(/^www\./,'').replace(/^m\.facebook\.com$/,'facebook.com').replace(/^twitter\.com$/,'x.com').replace(/^threads\.net$/,'threads.com');
+  const key=host+u.pathname.replace(/\/$/,'')+u.search;
+  return {platform,url:u.href,key};
+}
+function uniqueSources(rows) {
+  const seen=new Set();
+  return rows.filter(row=>{
+    let key;
+    try {key=sourceAddress(row.url).key;} catch {key=row.url;}
+    if(seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+}
+export async function readSources() {
+  const current=generation;
+  const file=await named('sources.json');
+  let registered=[];
+  if(file) {
+    if(registryCache?.id===file.id && registryCache.version===file.version) registered=registryCache.rows;
+    else {
+      registered=(await json('files/'+file.id+'?alt=media')).sources;
+      if(!Array.isArray(registered)) throw new Error('Не вдалося прочитати реєстр джерел.');
+      if(current===generation) registryCache={id:file.id,version:file.version,rows:registered};
+    }
+  }
+  const pending=[];
+  const params=new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${submissionName}' and mimeType='application/json'`,
+    orderBy:'createdTime',pageSize:'1000',fields:'nextPageToken,files(id,description,createdTime)'});
+  do {
+    const page=await json('files?'+params);
+    for(const f of page.files||[]) {
+      try {
+        const r=JSON.parse(f.description), address=sourceAddress(r.url);
+        if(typeof r.name==='string' && r.name.trim() && r.name.length<=200 && typeof r.region==='string' && r.region.length<=120 && ['dsns','general'].includes(r.origin))
+          pending.push({...address,name:r.name,region:r.region,origin:r.origin,id:'web-'+f.id,enabled:true,createdTime:f.createdTime});
+      } catch { /* Ignore malformed submissions. */ }
+    }
+    if(!page.nextPageToken) break;
+    params.set('pageToken',page.nextPageToken);
+  } while(true);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  return uniqueSources([...registered,...pending.sort((a,b)=>a.createdTime.localeCompare(b.createdTime)||a.id.localeCompare(b.id))]);
+}
+function authorizeSourceWrite() {
+  if(writeToken && Date.now()<writeExpires) return Promise.resolve(writeToken);
+  const current=generation;
+  return new Promise((resolve,reject)=>{
+    google.accounts.oauth2.initTokenClient({client_id:config.clientId,scope:scope+' '+writeScope,include_granted_scopes:false,
+      callback:async result=>{
+        try {
+          if(current!==generation || !result.access_token || !google.accounts.oauth2.hasGrantedAllScopes(result,scope,writeScope))
+            throw new Error('Для додавання потрібен дозвіл Google на запис файлів ARGUS.');
+          const path='about?fields=user(permissionId)';
+          const [reader,writer]=await Promise.all([json(path),fetchBytes(path,4096,result.access_token).then(b=>JSON.parse(new TextDecoder().decode(b)))]);
+          if(!reader.user?.permissionId || reader.user.permissionId!==writer.user?.permissionId || current!==generation) throw new Error('Виберіть той Google-акаунт, з яким увійшли до ARGUS.');
+          writeToken=result.access_token; writeExpires=Date.now()+(Number(result.expires_in||3600)-30)*1000;
+          resolve(writeToken);
+        } catch(e) {reject(e);}
+      },error_callback:()=>reject(new Error('Вікно дозволу Google закрито або заблоковано.'))}).requestAccessToken({prompt:''});
+  });
+}
+export async function submitSource(name,url,region,origin,rows) {
+  const address=sourceAddress(url.trim());
+  name=name.trim();
+  if(!name || name.length>200 || region.length>120) throw new Error('Вкажіть назву до 200 символів і регіон до 120 символів.');
+  if(uniqueSources([...rows,address]).length===uniqueSources(rows).length) throw new Error('Ця адреса вже є у ваших джерелах.');
+  const auth=await authorizeSourceWrite();
+  const data={name,url:address.url,region,origin};
+  const bytes=await fetchBytes('files?fields=id,description,parents',8192,auth,
+    {name:submissionName,mimeType:'application/json',parents:[config.folderId],description:JSON.stringify(data)});
+  const f=JSON.parse(new TextDecoder().decode(bytes));
+  if(!fileId(f.id) || !f.parents?.includes(config.folderId) || f.description!==JSON.stringify(data)) throw new Error('Не вдалося підтвердити запис. Оновіть список джерел.');
+  return {...data,platform:address.platform,id:'web-'+f.id,enabled:true};
 }
 export async function readMonitor() {
   await checkFolder();

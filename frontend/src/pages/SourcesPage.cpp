@@ -146,7 +146,11 @@ void deleteSource(const std::string &id)
 void openAddModal(val)
 {
     components::ModalHandle modal =
+#ifdef ARGUS_CLOUD_APP
+        components::openModal("Додати джерело", "Публічна адреса буде збережена в реєстрі для автоматичного збору.", "modal-card--md");
+#else
         components::openModal("Додати джерело", "Демонстраційний режим — зміни не зберігаються на сервері", "modal-card--md");
+#endif
 
     auto originValue = std::make_shared<std::string>("all");
     val originRow = dom::createEl("div", "origin-chip-group");
@@ -204,7 +208,13 @@ void openAddModal(val)
         dom::setText(opt, p.label);
         dom::appendChild(platformSelect, opt);
     }
+#ifdef ARGUS_CLOUD_APP
+    val autoPlatform = dom::createEl("span", "form-field__label");
+    dom::setText(autoPlatform, "Визначається за адресою");
+    field("Платформа", autoPlatform);
+#else
     field("Платформа", platformSelect);
+#endif
 
     val regionSelect = dom::createEl("select", "form-select");
     val noRegionOpt = dom::createEl("option");
@@ -240,6 +250,10 @@ void openAddModal(val)
             dom::setStyle(errorBox, "display", "block");
             return;
         }
+#ifdef ARGUS_CLOUD_APP
+        val::global("ArgusCloud").call<void>("addSource", name, url, dom::val2str(regionSelect["value"]),
+            std::string(*originValue == "dsns" ? "dsns" : "general"), submitBtn, errorBox, overlay);
+#else
         Source s;
         s.id = "src-new-" + std::to_string(++g_idCounter);
         s.name = name;
@@ -255,6 +269,7 @@ void openAddModal(val)
         components::closeModal(overlay);
         toast::show("Джерело додано (демонстраційний режим)", toast::Kind::Success);
         render();
+#endif
     });
     dom::appendChild(modal.footer, cancelBtn);
     dom::appendChild(modal.footer, submitBtn);
@@ -269,12 +284,14 @@ void openDetailModal(std::string sourceId)
 
     components::ModalHandle modal = components::openModal(src->name, src->url, "modal-card--md");
 
+#ifndef ARGUS_CLOUD_APP
     if (src->isStatic)
     {
         val warn = dom::createEl("div", "inline-banner inline-banner--warning");
         dom::setText(warn, "Джерело зі статичного резерву — Postgres недоступний, редагування вимкнено.");
         dom::appendChild(modal.body, warn);
     }
+#endif
 
     auto field = [&](const std::string &label, val control) {
         val wrap = dom::createEl("label", "form-field");
@@ -755,7 +772,11 @@ void mount(val main)
                     s.postCount24h = models::jsonLong(item, "postCount24h");
                     s.postCountTotal = models::jsonLong(item, "postCountTotal");
                     s.lastPostAt = models::jsonStr(item, "lastPostAt");
+#ifdef ARGUS_CLOUD_APP
+                    s.isStatic = true;
+#else
                     s.isStatic = models::jsonStr(item, "source") == "static";
+#endif
                     g_sources.push_back(s);
                 }
                 render();

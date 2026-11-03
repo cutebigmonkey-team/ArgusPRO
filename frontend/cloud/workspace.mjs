@@ -7,13 +7,31 @@ const button = document.getElementById('signin'), error = document.getElementByI
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
 if (location.hash === '#/archive') location.replace('./archive/');
 let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
+let sources=[], sourceRevision=0, currentAnalysis=null;
 window.ArgusCloud = {
   authenticated:false,
+  async addSource(name,url,region,origin,submit,message,overlay) {
+    if(!this.authenticated || submit.disabled) return;
+    const current=generation;
+    submit.disabled=true; message.style.display='block'; message.textContent='Збереження у Google Drive…';
+    try {
+      const row=await drive.submitSource(name,url,region,origin,sources);
+      if(current!==generation) return;
+      sourceRevision++; sources=[row,...sources];
+      update(activeSnapshot,currentAnalysis,analysisWarning);
+      overlay.remove();
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      status.textContent='Джерело «'+row.name+'» збережено. Воно в черзі на автоматичний збір.';
+    } catch(e) {
+      message.textContent=e.status===403 || e.status===404 ? 'Запис недоступний. Використайте Google-акаунт із правом редактора папки ARGUS.' : e.message;
+    } finally {submit.disabled=false;}
+  },
   mountReports(main) {reports.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
     generation++; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
-    activeSnapshot=undefined; analysisWarning='';
+    activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
+    document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
     document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
@@ -23,7 +41,8 @@ window.ArgusCloud = {
   },
 };
 function update(snapshot,analysis,warning='') {
-  response = createWorkspaceData(snapshot,analysis); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
+  currentAnalysis=analysis;
+  response = createWorkspaceData(snapshot,analysis,sources); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
   status.textContent = 'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (warning ? ' · '+warning : analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються');
@@ -44,9 +63,12 @@ async function refresh() {
   if (busy || !ArgusCloud.authenticated) return;
   busy = true; const current = generation;
   try {
-    const snapshot = await drive.readArchive();
+    const revision=sourceRevision;
+    const [snapshot,rows] = await Promise.all([drive.readArchive(),drive.readSources()]);
     if (current !== generation) return;
-    if(snapshot!==activeSnapshot) {
+    const changed=revision===sourceRevision && JSON.stringify(rows)!==JSON.stringify(sources);
+    if(changed) sources=rows;
+    if(snapshot!==activeSnapshot || changed) {
       activeSnapshot=snapshot; analysisWarning='';
       update(snapshot,null);
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -63,9 +85,9 @@ button.onclick = async () => {
   button.disabled = true; error.textContent = ''; const current = generation;
   try {
     await drive.signIn();
-    const snapshot = await drive.readArchive();
+    const [snapshot,rows] = await Promise.all([drive.readArchive(),drive.readSources()]);
     if (current !== generation) return;
-    activeSnapshot=snapshot; analysisWarning='';
+    sources=rows; activeSnapshot=snapshot; analysisWarning='';
     update(snapshot,null); ArgusCloud.authenticated = true;
     document.body.classList.add('cloud-authenticated');
     login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
