@@ -142,13 +142,20 @@ def is_operator_source(source):
     return any(ref.get('kind') == 'operator_supplied_source' for ref in source.get('references', []))
 
 
+def is_catalog_addition(source):
+    if is_verified_profile(source) or is_operator_source(source):
+        return True
+    return (source.get('platform') == 'instagram' and source.get('origin') == 'general'
+            and any(ref.get('kind') == 'wikidata_instagram' for ref in source.get('references', [])))
+
+
 def preserve_verified_profiles(catalog, previous):
-    """Keep reviewed profiles and operator-supplied addresses on workbook reimport."""
+    """Keep registered sources and their provenance on workbook reimport."""
     sources = {(s['platform'], s['url']):s for s in catalog['sources']}
     for profile in previous.get('sources', []):
-        if not (is_verified_profile(profile) or is_operator_source(profile)):
+        if not is_catalog_addition(profile):
             continue
-        evidence = [ref for ref in profile['references'] if ref.get('kind') in ('verified_public_profile','publisher_embed','operator_supplied_source')]
+        evidence = [ref for ref in profile['references'] if ref.get('kind') in ('verified_public_profile','publisher_embed','operator_supplied_source','wikidata_instagram')]
         key = (profile['platform'], profile['url'])
         if key not in sources and is_operator_source(profile):
             workbook_key = normalize(profile['url'])

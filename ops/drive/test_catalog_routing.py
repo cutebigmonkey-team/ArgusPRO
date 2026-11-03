@@ -83,6 +83,21 @@ class CatalogRoutingTests(unittest.TestCase):
         self.assertEqual(self.store.read_json('sources.json'),saved)
         self.assertEqual(preserve_verified_profiles(original,shipped)['sources'],shipped['sources'])
 
+    def test_directory_profiles_register_without_claiming_individual_verification(self):
+        from import_sheet import is_verified_profile, preserve_verified_profiles
+        from source_origin import catalog_origins
+        shipped=json.loads((Path(__file__).resolve().parents[1]/'collect/sources.json').read_bytes())
+        profiles=[s for s in shipped['sources'] if any(r.get('kind')=='wikidata_instagram'
+                                                       for r in s['references'])]
+        self.assertTrue(profiles)
+        self.assertFalse(any(is_verified_profile(s) for s in profiles))
+        original={'sources':[s for s in shipped['sources'] if s not in profiles]}
+        self.store.json('sources.json',original,mutable=True)
+        catalog_origins(self.store,register=True)
+        catalog_origins(self.store,register=True)
+        self.assertEqual(self.store.read_json('sources.json')['sources'],original['sources']+profiles)
+        self.assertEqual(preserve_verified_profiles(original,shipped)['sources'],shipped['sources'])
+
     def test_multipart_legacy_reclassification_preserves_every_other_field_and_is_idempotent(self):
         with patch('publish.MAX_JSON', 100), patch('drive_store.PART_BYTES', 512):
             publish(self.store,self.package)

@@ -4,7 +4,7 @@ import re
 from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
-from import_sheet import normalize, is_verified_profile, is_operator_source
+from import_sheet import normalize, is_catalog_addition
 
 
 def catalog_url(url):
@@ -58,8 +58,7 @@ def catalog_origins(store, *, register=False):
     # The normal writer commits the first package before refreshing sources.json in Drive.
     # Existing Drive decisions still take precedence for previously registered IDs.
     registered = {s['id'] for s in catalog['sources']}
-    additions = [s for s in shipped['sources'] if s['id'] not in registered and
-                 (is_verified_profile(s) or is_operator_source(s))]
+    additions = [s for s in shipped['sources'] if s['id'] not in registered and is_catalog_addition(s)]
     if register and additions:
         registered_urls={catalog_url(s.get('url')) for s in catalog['sources']}
         if any(catalog_url(s['url']) in registered_urls for s in additions):
