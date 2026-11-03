@@ -2,7 +2,16 @@ import * as drive from './drive.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
-const reports = createReportsController();
+const reports = createReportsController(async()=>{
+  try {
+    const snapshot=await drive.readArchive();
+    try {return {snapshot,analysis:await drive.readAnalysis(snapshot)};}
+    catch(e) {
+      if(e.status===401) throw e;
+      return {snapshot,analysis:null,warning:'Оцінки TypeSafe не вдалося прочитати. Довідку сформовано за архівом.'};
+    }
+  } catch(e) {if(e.status===401) ArgusCloud.logout(e.message);throw e;}
+});
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
@@ -53,13 +62,13 @@ function update(snapshot,analysis,warning='') {
 let analysisWarning='', activeSnapshot;
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='';
-  try { analysis=await drive.readAnalysis(); }
+  try { analysis=await drive.readAnalysis(snapshot); }
   catch(e) { if(e.status===401) throw e; warning='Аналітика тимчасово недоступна'; }
   if(current!==generation || snapshot!==activeSnapshot) return;
   if(analysis?.updated_at!==analysisDate || warning!==analysisWarning) {
     analysisWarning=warning;
     update(snapshot,analysis,warning);
-    if(booted && location.hash !== '#/keywords') window.dispatchEvent(new PopStateEvent('popstate'));
+    if(booted && location.hash !== '#/keywords' && !reports.isMounted()) window.dispatchEvent(new PopStateEvent('popstate'));
   }
 }
 async function refresh() {
@@ -75,7 +84,7 @@ async function refresh() {
     if(snapshot!==activeSnapshot || changed) {
       activeSnapshot=snapshot; analysisWarning='';
       update(snapshot,null);
-      if (location.hash !== '#/keywords') window.dispatchEvent(new PopStateEvent('popstate'));
+      if (location.hash !== '#/keywords' && !reports.isMounted()) window.dispatchEvent(new PopStateEvent('popstate'));
     }
     await refreshAnalysis(snapshot,current);
   } catch(e) {

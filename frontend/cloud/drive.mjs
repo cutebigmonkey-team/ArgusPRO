@@ -1,5 +1,5 @@
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
-import {validateAnalysis} from './analysis.mjs';
+import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
@@ -92,7 +92,7 @@ export async function readArchive() {
   const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
-  if(!catalogFile) return {items:[],packages:[],updated_at:null};
+  if(!catalogFile) {cached=null;return {items:[],packages:[],updated_at:null};}
   if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
     return cached.value;
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
@@ -103,6 +103,7 @@ export async function readArchive() {
     return fetchBytes('files/'+id+'?alt=media',limit);
   },checksum);
   if(current!==generation) throw new Error('Сеанс завершено.');
+  value.snapshot_sha256=catalog.snapshot_sha256;
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
@@ -243,19 +244,23 @@ export async function readMonitor() {
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return report;
 }
-export async function readAnalysis() {
+export async function readAnalysis(snapshot=cached?.value) {
+  const archive=cached;
+  if(!archive || archive.value!==snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
   if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
     throw new Error('Пошкоджений індекс аналітики.');
-  // Never attach stale assessments to a newly collected/edited publication.
-  if (!cached || pointer.snapshot_sha256 !== cached.sha) return null;
+  if(archive.analysisDigest===pointer.sha256) return archive.analysis;
   const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
   if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
   const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
-  if (result.snapshot_sha256 !== cached.sha) return null;
-  return result;
+  if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
+  const analysis=await analysisForArchive(result,snapshot,checksum);
+  archive.analysisDigest=pointer.sha256;
+  archive.analysis=analysis;
+  return analysis;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
