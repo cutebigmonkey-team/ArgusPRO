@@ -66,6 +66,14 @@ if __name__=='__main__':
     try:
         store = from_environment()
         store.assert_private()
+        from site_sources import with_submissions
+        catalog = store.read_json('sources.json')
+        if catalog is not None:
+            updated = with_submissions(store, catalog)
+            if updated != catalog:
+                store.json('sources.json', updated, mutable=True)
+                if store.read_json('sources.json') != updated:
+                    raise ValueError('Website source registry readback failed')
         drain(store,directory/'package.zip',report)
     except Exception as exc:
         report['archive_status'] = 'Archive Error'

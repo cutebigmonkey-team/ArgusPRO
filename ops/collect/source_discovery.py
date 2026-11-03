@@ -166,15 +166,23 @@ def source_counts(rows):
 
 
 def registered_discoveries(catalog):
-    return [s for s in (catalog or {}).get('sources',[]) if s['id'].startswith('discovery-')
-            and any(r.get('kind') in ('discovered_public_feed','discovered_public_channel','reviewed_public_source') for r in s.get('references',[]))]
+    return [s for s in (catalog or {}).get('sources',[]) if
+            (s['id'].startswith('discovery-') and any(r.get('kind') in
+             ('discovered_public_feed','discovered_public_channel','reviewed_public_source') for r in s.get('references',[])))
+            or (s['id'].startswith('web-') and {'kind':'site_submission'} in s.get('references',[]))]
 
 
 def add_registered(catalog, saved):
     known = {catalog_url(s.get('url')) for s in catalog['sources']}
     ids = {s['id'] for s in catalog['sources']}
-    return {**catalog, 'sources':catalog['sources']+[s for s in registered_discoveries(saved)
-            if s['id'] not in ids and catalog_url(s['url']) not in known]}
+    sources = list(catalog['sources'])
+    for row in registered_discoveries(saved):
+        key = catalog_url(row['url'])
+        if key and row['id'] not in ids and key not in known:
+            sources.append(row)
+            ids.add(row['id'])
+            known.add(key)
+    return {**catalog, 'sources':sources}
 
 
 def publisher_links(body, page, stamp):
