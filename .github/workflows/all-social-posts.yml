@@ -17,6 +17,8 @@ jobs:
   incremental:
     if: (github.event.schedule == '2-59/5 * * * *' || github.event_name == 'push') && vars.ARGUS_INCREMENTAL_ENABLED == 'true'
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
+    with:
+      timer_tick: true
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
@@ -48,6 +50,8 @@ jobs:
     needs: watchdog
     if: needs.watchdog.outputs.overdue == 'true'
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
+    with:
+      timer_tick: true
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
