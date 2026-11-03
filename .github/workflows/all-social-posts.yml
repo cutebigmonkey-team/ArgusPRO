@@ -19,9 +19,9 @@ on:
         description: Optional public YouTube watch metadata captured by the dispatching collector
         type: string
       platform:
-        description: Platform for the reviewed-social collection
+        description: Platform for reviewed social profiles or history
         type: choice
-        options: [all, meta, facebook, instagram, x, youtube, threads, tiktok]
+        options: [all, meta, facebook, instagram, x, youtube, threads, tiktok, telegram, rss, mailru, vk, ok, max, rutube, whatsapp, reddit]
         default: all
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
     if: inputs.operation == 'incremental' || inputs.operation == 'history' || inputs.operation == 'article-backfill' || inputs.operation == 'reviewed-social'
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
     with:
-      source_id: ${{ inputs.operation == 'article-backfill' && inputs.source_id || '' }}
+      source_id: ${{ (inputs.operation == 'article-backfill' || inputs.operation == 'history') && inputs.source_id || '' }}
       post_url: ${{ inputs.operation == 'article-backfill' && inputs.post_url || '' }}
       public_observation: ${{ inputs.operation == 'article-backfill' && inputs.public_observation || '' }}
       reviewed_social: ${{ inputs.operation == 'reviewed-social' }}

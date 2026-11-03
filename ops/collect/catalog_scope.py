@@ -67,12 +67,13 @@ def due_batch(catalog, state, enabled, now, budget=24):
             'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
 
 
-def history_batch(catalog,state,enabled,now,per_platform=2):
+def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
     from source_health import instant, BLOCKED, LIMITED
     cooling=cooling_hosts(catalog,state,now)
     groups=collections.defaultdict(list)
     exclusions=collections.Counter()
     for source in catalog['sources']:
+        if source_id and source['id']!=source_id:continue
         platform=source['platform']
         if platform not in enabled or not source.get('enabled',True):continue
         host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
@@ -115,7 +116,8 @@ if __name__=='__main__':
     group.add_argument('--incremental',action='store_true')
     group.add_argument('--backfill',action='store_true')
     group.add_argument('--reviewed-social',action='store_true')
-    p.add_argument('--platform',choices=('all','meta','facebook','instagram','x','youtube','threads','tiktok'),default='all')
+    from registry import ENGINES
+    p.add_argument('--platform',choices=('all','meta',*ENGINES),default='all')
     a=p.parse_args()
     catalog=select(json.loads(Path('ops/collect/sources.json').read_text(encoding='utf-8')),a.requested_only,a.facebook_only)
     root=Path('registry');root.mkdir(exist_ok=True)
@@ -136,7 +138,8 @@ if __name__=='__main__':
         state=json.loads((root/'cursors.json').read_bytes())
         clock=datetime.now(timezone.utc)
         if a.backfill:
-            catalog=history_batch(catalog,state,enabled,clock)
+            platforms=enabled if a.platform=='all' else enabled.intersection({'facebook','instagram'} if a.platform=='meta' else {a.platform})
+            catalog=history_batch(catalog,state,platforms,clock,source_id=os.getenv('BACKFILL_SOURCE'))
         elif os.getenv('BACKFILL_SOURCE') or os.getenv('BACKFILL_URL'):
             from url_identity import same_site
             from source_health import LIMITED, instant

@@ -66,7 +66,7 @@ jobs:
           HISTORY: ${{ inputs.backfill }}
         run: |
           if [ "$HISTORY" = "true" ]; then
-            python ops/collect/catalog_scope.py --backfill
+            python ops/collect/catalog_scope.py --backfill --platform "$REVIEWED_PLATFORM"
           elif [ "$REVIEWED_SOCIAL" = "true" ]; then
             python ops/collect/catalog_scope.py --reviewed-social --platform "$REVIEWED_PLATFORM"
           else
@@ -100,7 +100,7 @@ jobs:
           path: registry
       - if: inputs.reviewed_social
         run: python -m playwright install chromium
-      - if: inputs.backfill || (inputs.reviewed_social && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform))
+      - if: (inputs.backfill || inputs.reviewed_social) && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform)
         uses: ./.github/actions/source-adapters
         with:
           media: 'false'
