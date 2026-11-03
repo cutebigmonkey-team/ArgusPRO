@@ -116,11 +116,11 @@ export function fillReport(doc,template,report,snapshot) {
 
 export function createReportsController(loadInputs) {
   let snapshot=null, analysis=null, session=0, mountedTitle, refreshChoices;
-  const drafts=new Map();
+  const drafts=new Map(), templateEdits=new Map();
   return {
     update(s,a) {snapshot=s;analysis=a;if(mountedTitle?.isConnected) refreshChoices?.();},
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;refreshChoices=null;mountedTitle=null;drafts.clear();session++;},
+    clear() {snapshot=null;analysis=null;refreshChoices=null;mountedTitle=null;drafts.clear();templateEdits.clear();session++;},
     mount(main) {
       const current=session;
       const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
@@ -153,15 +153,65 @@ export function createReportsController(loadInputs) {
       };
       refreshChoices();
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
-      let active=null, activeKey='', editable=true, loading=false, request=0;
-      const capture=()=>{if(active && frame.contentDocument?.querySelector('[data-report-field]')) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
-      const editState=()=>{for(const field of frame.contentDocument?.querySelectorAll('[data-report-field]')||[])field.contentEditable=editable&&active?.status!=='approved'?'plaintext-only':'false';};
-      frame.onload=()=>{if(!active || !frame.contentDocument?.querySelector('[data-report-field]')) return;
-        approve.disabled=active.status==='approved';editState();frame.contentDocument?.addEventListener('input',event=>{
-        if(event.target.dataset.reportField){event.target.dataset.review=String(!event.target.textContent.trim()||event.target.textContent.includes(REVIEW));capture();}
-      });};
+      let active=null, activeKey='', editable=false, ready=false, request=0;
+      const capture=()=>{if(ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
+      const editState=()=>{
+        edit.disabled=!ready || active?.status==='approved';
+        edit.textContent=editable?'Завершити редагування':'Редагувати';
+        edit.setAttribute('aria-pressed',String(editable));
+        for(const field of frame.contentDocument?.querySelectorAll('[data-report-field]')||[])field.contentEditable=editable?'plaintext-only':'false';
+      };
+      const begin=()=>{
+        capture();request++;active=null;ready=false;editable=false;
+        edit.disabled=approve.disabled=print.disabled=true;edit.textContent='Редагувати';edit.setAttribute('aria-pressed','false');
+        frame.hidden=true;return request;
+      };
+      const loadTemplate=async name=>{
+        const response=await fetch('./report-templates/'+name+'.html',{credentials:'omit'});
+        if(!response.ok)throw new Error('Шаблон недоступний. Оновіть сторінку та спробуйте ще раз.');
+        return new DOMParser().parseFromString(await response.text(),'text/html');
+      };
+      const show=(doc,seq,applyEdits)=>{
+        // Some metric values share a cell with a layout element (e.g. a trend
+        // arrow). Make only its text editable so typing preserves the layout.
+        [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
+          if(!el.hasAttribute('data-review') || el.hasAttribute('data-report-field') || !el.children.length)return;
+          [...el.childNodes].forEach((node,i)=>{
+            if(node.nodeType!==3 || !node.textContent.trim())return;
+            const field=doc.createElement('span');field.dataset.reportField='text-'+index+'-'+i;
+            field.dataset.review=el.dataset.review;node.replaceWith(field);field.append(node);
+          });
+          if(el.querySelector(':scope > [data-report-field]'))el.removeAttribute('data-review');
+        });
+        const edits=applyEdits && templateEdits.get(template.value);
+        if(edits) for(const field of doc.querySelectorAll('[data-report-field]')) {
+          if(edits.has(field.dataset.reportField)) direct(field,edits.get(field.dataset.reportField));
+        }
+        doc.documentElement.dataset.previewRequest=String(seq);
+        if(!doc.getElementById('report-edit-style')) {
+          const style=doc.createElement('style');style.id='report-edit-style';
+          style.textContent='[contenteditable="plaintext-only"]{outline:1px dashed #687e99;cursor:text;min-width:1ch}[contenteditable="plaintext-only"]:focus{outline:2px solid #175cd3;background:#fff;color:#172b4d}';
+          doc.head.append(style);
+        }
+        frame.srcdoc=doc.documentElement.outerHTML;frame.hidden=false;
+      };
+      frame.onload=()=>{
+        const doc=frame.contentDocument;
+        if(current!==session || !title.isConnected || doc?.documentElement?.dataset.previewRequest!==String(request))return;
+        ready=true;editState();approve.disabled=!active || active.status==='approved';print.disabled=false;
+        doc.addEventListener('input',event=>{
+          const field=event.target;
+          if(!editable || !field.dataset.reportField)return;
+          field.dataset.review=String(!field.textContent.trim()||field.textContent.includes(REVIEW));
+          if(active)capture();
+          else {
+            if(!templateEdits.has(template.value))templateEdits.set(template.value,new Map());
+            templateEdits.get(template.value).set(field.dataset.reportField,field.textContent);
+          }
+        });
+      };
       const generate=async()=>{
-        const seq=++request;capture();loading=true;approve.disabled=true;active=null;frame.hidden=true;
+        const seq=begin();
         notice.textContent='Читаємо актуальний архів…';
         try {
           const inputs=loadInputs?await loadInputs():{snapshot,analysis};
@@ -178,22 +228,19 @@ export function createReportsController(loadInputs) {
             r.statistics,r.recent,r.filters.period==='custom'?[r.filters.start,r.filters.end]:null]);
           const saved=drafts.get(key);
           if(saved) r=saved.report;
-          let html=saved?.html;
-          if(!html){const response=await fetch('./report-templates/'+template.value+'.html',{credentials:'omit'});if(!response.ok)throw new Error('Шаблон недоступний.');
-            const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-            html=fillReport(doc,template.value,r,inputs.snapshot).documentElement.outerHTML;}
+          const doc=saved?new DOMParser().parseFromString(saved.html,'text/html'):
+            fillReport(await loadTemplate(template.value),template.value,r,inputs.snapshot);
           if(current!==session||seq!==request||!title.isConnected)return;
-          active={report:r,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};activeKey=key;frame.srcdoc=html;frame.hidden=false;
+          active={report:r,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};activeKey=key;show(doc,seq,!saved);
           notice.textContent=`${r.statistics.posts} публікацій; оцінено ${r.statistics.assessed}. Частки тональності — лише серед ${r.statistics.sentiment_classified} класифікованих. Розрахунок: ${date(r.generated_at)}. ${r.note} Чернетка зберігається лише в поточному сеансі. «—*» — поле для перевірки.`;
           if(inputs.warning)notice.textContent+=' '+inputs.warning;
         }catch(e){if(seq===request && current===session){active=null;frame.removeAttribute('srcdoc');notice.textContent=e.message;}}
-        finally{if(seq===request)loading=false;}
       };
       button(card,'Згенерувати довідку',generate);
-      button(tools,'Редагування / Перегляд',()=>{editable=!editable;editState();capture();});
-      button(tools,'Друк',()=>{if(active&&!loading)frame.contentWindow.print();});
+      const edit=button(tools,'Редагувати',()=>{editable=!editable;editState();capture();});
+      const print=button(tools,'Друк',()=>{if(ready)frame.contentWindow.print();});
       const approve=button(tools,'Затвердити та завантажити',()=>{
-        if(!active||loading)return;
+        if(!active||!ready)return;
         const doc=frame.contentDocument;
         // Approval records review of the complete draft, including visibly
         // unresolved fields; no AI inference is promoted to a verified fact.
@@ -209,7 +256,16 @@ export function createReportsController(loadInputs) {
         notice.textContent='Затверджений знімок завантажено. Файл містить джерела, параметри розрахунку та поля для перевірки.';
         approve.disabled=true;
       });
-      const resetPreview=()=>{capture();request++;loading=false;active=null;approve.disabled=true;frame.hidden=true;frame.removeAttribute('srcdoc');notice.textContent='Виберіть параметри й натисніть «Згенерувати довідку».';};
+      const resetPreview=async()=>{
+        const seq=begin(), name=template.value;
+        notice.textContent='Завантажуємо шаблон…';
+        try {
+          const doc=await loadTemplate(name);
+          if(seq!==request || current!==session || !title.isConnected)return;
+          show(cleanTemplate(doc,name),seq,true);
+          notice.textContent='Це бланк довідки. Натисніть «Редагувати», щоб змінити поля, або «Згенерувати довідку», щоб заповнити їх даними архіву.';
+        } catch(e) {if(seq===request && current===session)notice.textContent=e.message;}
+      };
       for(const select of [template,period,region,platform,origin])select.onchange=resetPreview;
       resetPreview();
     }
