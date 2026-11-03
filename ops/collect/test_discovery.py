@@ -64,6 +64,16 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(calls,[1,2,2,3,4])
         self.assertEqual((len(rows),second['status'],cursors),(1,'empty_confirmed',{}))
 
+    def test_one_blocked_engine_does_not_hide_remaining_result_pages(self):
+        from discovery_probe import query_pages
+        q={'platform':'instagram','q':'site:instagram.com'}
+        def read(q,lang,page):
+            return {'results':[{'url':f'https://instagram.com/p/ABCDE{page}/'}],
+                    'unresponsive_engines':[['google','access denied']] if page==1 else []}
+        cursors={}
+        rows,report=query_pages(q,cursors,read,budget=3)
+        self.assertEqual((len(rows),report['next_page']),(3,4))
+
     def test_dedup_keeps_evidence_and_replay(self):
         post={'id':'telegram:a/1','platform':'telegram','url':'https://t.me/a/1','observed_at':STAMP,
               'text':'https://instagram.com/p/ABCDE/'}

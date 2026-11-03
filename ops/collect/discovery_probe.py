@@ -63,7 +63,7 @@ def snapshot(source,body,previous=None):
 
 def search_rows(query,payload,limit,stamp):
     records=[]
-    for row in payload.get('results',[])[:100]:
+    for row in payload.get('results',[]):
         item=identity(row.get('url'))
         if not item or item['platform']!=query['platform']: continue
         snippet=plain(row.get('content',''))[:2000]
@@ -114,9 +114,10 @@ def query_pages(query,cursors,read_page,*,budget=3):
             rows=search_rows(query,payload,len(results),now()) if results else []
             for row in rows:accepted[row['canonical_key']]=row
             pages.append({'page':page,'results':len(results),'accepted':len(rows),'unresponsive_engines':failed})
-            if failed:
-                status='partial' if results else 'search_unavailable'
+            if failed and not results:
+                status='search_unavailable'
                 break
+            if failed:status='partial_page_budget'
             signature=hashlib.sha256(json.dumps(sorted(str(row.get('url','')) for row in results)).encode()).hexdigest()
             empty=0 if results else empty+1
             if empty>=2 or (results and signature==seen) or page>=200:
@@ -147,15 +148,20 @@ def searches(config,disabled,root,cursors):
                 if ready: break
                 time.sleep(1)
             if not ready: raise RuntimeError('searxng_start_failed')
+            engines={'google','bing','duckduckgo'}
             def read_page(q,language,page):
+                if not engines:raise RuntimeError('search_engines_unavailable')
                 time.sleep(2)
                 with session.get('http://127.0.0.1:8888/search',params={'q':q,'format':'json','pageno':page,'language':language,
-                        'safesearch':0},timeout=20,allow_redirects=False,stream=True) as response:
+                        'engines':','.join(sorted(engines)),'safesearch':0},timeout=20,allow_redirects=False,stream=True) as response:
                     response.raise_for_status();raw=bytearray()
                     for chunk in response.iter_content(65536):
                         raw.extend(chunk)
                         if len(raw)>2*1024**2:raise ValueError('search_response_too_large')
-                return json.loads(raw)
+                payload=json.loads(raw)
+                for failure in payload.get('unresponsive_engines',[]):
+                    if isinstance(failure,list) and failure:engines.discard(failure[0])
+                return payload
             for query in config['queries'][:16]:
                 if query['platform'] in disabled:continue
                 accepted,report=query_pages(query,cursors,read_page,budget=config['pages_per_query_per_run'])
