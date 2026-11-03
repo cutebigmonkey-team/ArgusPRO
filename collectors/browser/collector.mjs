@@ -138,6 +138,46 @@ async function boundedGoto(page, url) {
   }
 }
 
+async function visibleXPosts(page, sourceUrl, limit) {
+  const target = new URL(sourceUrl);
+  const search = target.pathname === "/search" && target.searchParams.get("q");
+  const profile = target.pathname.match(/^\/([A-Za-z0-9_]{1,15})(?:\/status\/(\d+))?\/?$/);
+  if (!search && (!profile || ["search","home","explore","i","intent"].includes(profile[1].toLowerCase()))) {
+    return {items: [], error: "unsupported_source_shape"};
+  }
+  const items = new Map();
+  let idle = 0;
+  for (let step = 0; step < 60 && idle < 3 && items.size < limit; step++) {
+    const actual = new URL(page.url());
+    if (!hostnameAllowed(actual.href, contracts.x.hosts) || actual.pathname !== target.pathname ||
+        (search && actual.searchParams.get("q") !== search)) return {items: [], error: "unexpected_destination"};
+    const cards = await page.locator("article[data-testid='tweet']").evaluateAll(nodes => nodes.map(card => {
+      const time = card.querySelector("a[href*='/status/'] time");
+      return {url: time?.closest("a")?.href, published_at: time?.dateTime,
+        text: card.querySelector("[data-testid='tweetText']")?.innerText || "",
+        images: Array.from(card.querySelectorAll("[data-testid='tweetPhoto'] img,video[poster]"), n => n.poster || n.src),
+        videos: Array.from(card.querySelectorAll("video"), n => n.currentSrc).filter(url => url.startsWith("https://"))};
+    }));
+    const previous = items.size;
+    for (const card of cards) {
+      if (!hostnameAllowed(card.url, contracts.x.hosts)) continue;
+      const link = new URL(card.url);
+      const post = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/.exec(link.pathname);
+      if (!post || (!search && (post[1].toLowerCase() !== profile[1].toLowerCase() ||
+          (profile[2] && profile[2] !== post[2])))) continue;
+      if (!card.text && !card.images.length && !card.videos.length) continue;
+      const key = "x:" + post[2];
+      items.set(key, {canonical_key:key, idempotency_key:key, post_url:"https://x.com"+link.pathname,
+        text:card.text, published_at:card.published_at, images:card.images, videos:card.videos});
+    }
+    idle = previous === items.size ? idle + 1 : 0;
+    if (items.size >= limit || idle >= 3 || profile?.[2]) break;
+    await page.evaluate(() => window.scrollBy(0, window.innerHeight));
+    await delay(1000);
+  }
+  return {items:[...items.values()], error:items.size ? null : "no_visible_x_posts"};
+}
+
 async function collectSocial(context, sourceUrl, limit) {
   const contract = contracts[platform];
   if (!contract || !hostnameAllowed(sourceUrl, contract.hosts)) {
@@ -157,6 +197,7 @@ async function collectSocial(context, sourceUrl, limit) {
     if (/\/login|\/auth|sign in|log in|увійти|войти/i.test(`${page.url()} ${initialText.slice(0, 3000)}`)) {
       return { items: [], error: "login_required" };
     }
+    if (platform === "x") return await visibleXPosts(page, sourceUrl, limit);
     for (let step = 0; step < 5; step++) {
       await page.evaluate(() => window.scrollBy(0, window.innerHeight * 2));
       await delay(750);
@@ -268,7 +309,7 @@ async function main() {
     if (!credential.error) await context.addCookies(credential.cookies);
     log("started", { mode: "shadow", concurrency: 1 });
     const worker = process.env.ARGUS_WORKER_ID || `${platform}-shadow-vm`;
-    const limit = integer("ARGUS_COLLECTOR_MAX_ITEMS", 20, 1, 50);
+    const limit = platform === "x" ? integer("ARGUS_COLLECTOR_MAX_ITEMS", 100, 1, 1000) : integer("ARGUS_COLLECTOR_MAX_ITEMS", 20, 1, 50);
     while (!stopping.value) {
       const claimed = await db.query(
         "WITH picked AS (SELECT j.id,j.source_id,s.origin,s.url FROM argus_jobs j JOIN sources s ON s.id=j.source_id JOIN platforms p ON p.id=s.platform_id WHERE j.job_type='collect_source' AND p.key=$2 AND j.status IN ('pending','retry') AND j.payload->>'mode'='shadow' AND j.available_at<=now() ORDER BY j.priority DESC,j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1) UPDATE argus_jobs j SET status='processing',locked_at=now(),locked_by=$1,attempts=attempts+1 FROM picked WHERE j.id=picked.id RETURNING j.id::text,picked.source_id::text,picked.origin,picked.url",

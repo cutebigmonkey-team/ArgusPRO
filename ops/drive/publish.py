@@ -109,6 +109,8 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                 for field in ('source_match','capture_mode','publisher_embed_url'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
+                if post['platform']=='x' and 'x_references' in post:
+                    items[archive_id]['x_references'] = post['x_references']
                 if post['platform']=='youtube' and isinstance(post.get('public_date_evidence'),dict):
                     items[archive_id]['public_date_evidence']=post['public_date_evidence']
                 if post['platform'] == 'instagram':

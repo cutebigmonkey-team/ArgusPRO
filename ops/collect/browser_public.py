@@ -85,7 +85,16 @@ def normalize_rows(source,rows,limit):
             requested=identity(source['url'])
             if requested and requested['canonical_key']!='facebook:'+match[1]:
                 reject('different_requested_post',url);continue
-        if platform in ('x','threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():
+        if platform=='x':
+            from x_api import target
+            resolved=target(source)
+            status=re.fullmatch(r'/([A-Za-z0-9_]{1,15})/status/(\d+)/?',urlsplit(url).path)
+            requested=re.fullmatch(r'/([A-Za-z0-9_]{1,15})/status/(\d+)/?',urlsplit(source['url']).path)
+            if not status or (not resolved and (not requested or requested[1].lower()!=status[1].lower() or requested[2]!=status[2])) or (
+                    resolved and resolved[0]=='timeline' and status[1].lower()!=resolved[1].lower()):
+                reject('x_source_mismatch',url)
+                continue
+        if platform in ('threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():
             reject('profile_owner_mismatch',url);continue
         text=str(row.get('text') or '')
         media=(row.get('images') or [])+(row.get('videos') or [])
@@ -168,7 +177,7 @@ async def context_for(browser):
 def page_error(url,body):
     if '__jhash_' in body and '__jua_' in body:return 'challenge_required'
     if re.search(r'cf-chl-|/cdn-cgi/challenge-platform/|sorry, you have been blocked',body[:65536],re.I):return 'challenge_required'
-    if re.search(r'captcha|verify you are human|just a moment|проверка браузера',body[:10000],re.I):return 'challenge_required'
+    if re.search(r'captcha|verify you are human|just a moment|Р С—РЎР‚Р С•Р Р†Р ВµРЎР‚Р С”Р В° Р В±РЎР‚Р В°РЎС“Р В·Р ВµРЎР‚Р В°',body[:10000],re.I):return 'challenge_required'
     if re.search(r'/(?:login|accounts/login|checkpoint|auth)(?:/|\?|$)',url,re.I):return 'login_required'
     return None
 
@@ -191,6 +200,11 @@ async def collect(browser,source,limit):
     script=expression[1]
     targets=[source['url']]
     parsed=urlsplit(source['url'])
+    if platform=='x' and parsed.path.rstrip('/')=='/search':
+        from x_api import target as x_target
+        if not x_target(source):raise ValueError('x_search_query_required')
+        query={'q':x_target(source)[1], 'f':'live'}
+        targets=[parsed._replace(query=urlencode(query)).geturl()]
     if platform=='vk':targets=[urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')),source['url']]
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]+/?',parsed.path):targets.append('https://www.instagram.com/'+parsed.path.strip('/')+'/embed/')
     context=await context_for(browser);items={};last='no_public_posts'
@@ -208,6 +222,9 @@ async def collect(browser,source,limit):
                 body=await page.locator('body').inner_text(timeout=2500)
                 failure=page_error(page.url,body)
                 if failure:raise ValueError(failure)
+                if platform=='x' and parsed.path.rstrip('/')=='/search':
+                    if x_target({**source,'url':page.url})!=x_target(source):
+                        raise ValueError('unexpected_destination')
                 # Collect before each scroll: virtualized feeds remove earlier cards.
                 max_pages,_,seconds=depth.policy('browser')
                 is_wall = platform in ('vk','ok')
@@ -222,8 +239,10 @@ async def collect(browser,source,limit):
                     before=len(items)
                     rows=await page.evaluate(script)
                     candidate_audit.count('browser_observations')
-                    observed = normalize_rows(source,rows,limit)
+                    observed = normalize_rows(source,rows,len(rows) if platform=='x' else limit)
                     for item in observed:
+                        if platform=='x' and item['canonical_key'] in items:
+                            candidate_audit.count('repeat_visible_card')
                         items[item['canonical_key']]=item
                     if is_wall and progress is not None:
                         progress.setdefault('wall_pages', []).append({
@@ -258,8 +277,8 @@ async def collect(browser,source,limit):
                     if is_wall:
                         await wall_dates(context,source,items,progress,deadline)
                         return list(items.values())
-                    return list(items.values())[:limit]
-                last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'unverified_markup'
+                    return list(items.values()) if platform=='x' else list(items.values())[:limit]
+                last='login_required' if re.search(r'sign in|log in|РЎС“Р Р†РЎвЂ“Р в„–РЎвЂљР С‘|Р Р†Р С•Р в„–РЎвЂљР С‘',body,re.I) else 'unverified_markup'
             except Exception as error:
                 last=error_code(error)
                 if items and last not in ('http_401','http_403','http_429','challenge_required','login_required'):

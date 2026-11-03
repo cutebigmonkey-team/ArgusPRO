@@ -25,6 +25,8 @@ on:
         type: string
         default: all
     secrets:
+      ARGUS_X_BEARER_TOKEN:
+        required: false
       ARGUS_DRIVE_OAUTH:
         required: true
       ARGUS_JSONBIN_KEY:

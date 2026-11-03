@@ -1,5 +1,6 @@
 """Combine observations of one verified identity at collection and archive boundaries."""
 from datetime import datetime
+from urllib.parse import urlsplit
 
 
 def full_text(row):
@@ -48,9 +49,15 @@ def merge_observations(previous, incoming):
     for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('media', 100), ('identity_aliases',100)):
         if field in newer or field in older:
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
-    for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments'):
+    for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments', 'x_references'):
         if older.get(field) and not newer.get(field):
             result[field] = older[field]
+    if (newer.get('platform')=='x' and urlsplit(newer.get('source_url') or '').path.rstrip('/')=='/search'
+            and older.get('source_url') and urlsplit(older['source_url']).path.rstrip('/')!='/search'):
+        # A second sighting in search should not move a known publisher to a different feed.
+        for field in ('source_id','source_name','source_url','origin'):
+            if field in older:
+                result[field]=older[field]
     if older.get('files'):
         result['files'] = list({f['sha256']: f for f in older['files'] + newer.get('files', [])}.values())
     if older.get('public_comments') or newer.get('public_comments'):

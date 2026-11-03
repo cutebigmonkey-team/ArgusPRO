@@ -37,6 +37,10 @@ def http_json(url, *, body=None, token=None, params=None, accepted=(200, 201)):
                              params=params, allow_redirects=False, stream=True,
                              timeout=(4, 65 if token else 18)) as response:
             if response.status_code not in accepted:
+                if response.status_code in (429,503):
+                    from datetime import datetime, timezone
+                    from source_health import note_retry_after
+                    note_retry_after(response.headers.get('Retry-After'),datetime.now(timezone.utc))
                 raise ValueError('http_' + str(response.status_code))
             data = bytearray()
             for block in response.iter_content(65536):
@@ -67,9 +71,11 @@ def pravaha(source, limit):
         item = post(source, 'x:' + key, f'https://x.com/{owner}/status/{key}', tweet.get('text') or '',
                     tweet.get('createdAt'), [m.get('url') for m in tweet.get('media', [])])
         if item['text'].strip() or item['media_urls']:
+            if key in accepted:
+                count('duplicate_identity')
             accepted[key] = item
-        if len(accepted) == limit:
-            break
+        else:
+            count('empty_content')
     return list(accepted.values())
 
 
@@ -180,6 +186,9 @@ async def read(tool, source, limit, token=None):
     require_cloud()
     import candidate_audit
     from collections import Counter
+    from source_health import retry_hints, instant
+    hints=[]
+    hint_token=retry_hints.set(hints)
     counts=Counter()
     context_token=candidate_audit.current.set(counts)
     provenance = {'actor_id': ACTORS[tool]} if tool in ACTORS else {'upstream_commit': PINS[tool]['commit']}
@@ -211,15 +220,18 @@ async def read(tool, source, limit, token=None):
         items, status = [], error_code(error)
     finally:
         candidate_audit.current.reset(context_token)
-    audit={}
+        retry_hints.reset(hint_token)
+    audit={'retry_after':max(hints,key=instant)} if hints else {}
     if 'raw_input' in counts:
-        audit={'raw_rows':counts.pop('raw_input'),'rejected_rows':dict(counts)}
+        audit.update(raw_rows=counts.pop('raw_input'),rejected_rows=dict(counts))
     return items, {'tool': tool, **provenance, **audit, 'posts': len(items), 'status': status}
 
 
 def primary(source):
     platform, path = source['platform'], urlsplit(source['url']).path
-    if platform == 'x' and X.fullmatch(path):
+    from x_api import RESERVED
+    match = X.fullmatch(path) if platform == 'x' else None
+    if match and match[1].lower() not in RESERVED:
         return 'pravaha'
     if platform == 'threads' and re.fullmatch(r'/@[A-Za-z0-9_.]{1,64}(?:/post/[A-Za-z0-9_-]{1,64})?/?', path):
         return 'threads-cli'
@@ -236,9 +248,8 @@ async def prime_x_sources(sources, limit, pause):
             await asyncio.sleep(pause)
         started = time.monotonic()
         try:
-            items, attempt = await read('pravaha', source, min(limit, 100))
+            items, attempt = await read('pravaha', source, limit)
         except Exception as error:
-            from run import error_code
             items, attempt = [], {'tool':'pravaha','status':error_code(error),'posts':0}
         prepared[source['id']] = (items, {**attempt, 'primary_seconds': round(time.monotonic() - started, 2)})
         if attempt['status'] == 'http_429':

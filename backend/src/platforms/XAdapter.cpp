@@ -1,5 +1,7 @@
 #include "PlatformAdapter.h"
 
+#include <regex>
+
 namespace argus::browser {
 
 std::unique_ptr<PlatformAdapter> makeXAdapter()
@@ -12,13 +14,33 @@ std::unique_ptr<PlatformAdapter> makeXAdapter()
     spec.networkUrlNeedles = {"UserTweets", "UserMedia", "/graphql/"};
     spec.scrollSteps = 60;
     spec.scrollPauseMs = 1500;
-    spec.extractionExpression = R"JS((()=>Array.from(document.querySelectorAll("article[data-testid='tweet'],article")).map((el)=>{const a=el.querySelector("a[href*='/status/']");const t=el.querySelector('time');const text=el.querySelector("[data-testid='tweetText']")?.innerText||el.innerText||'';return {url:a?.href||'',text:text.trim(),publishedAt:t?.getAttribute('datetime')||'',images:Array.from(el.querySelectorAll("[data-testid='tweetPhoto'] img,img[src*='twimg']")).map(x=>x.src).slice(0,8),videos:Array.from(el.querySelectorAll('video[poster],video source[src]')).map(x=>x.src||x.poster).filter(Boolean).slice(0,4)}}).filter(x=>x.url))())JS";
+    spec.extractionExpression = R"JS((()=>Array.from(document.querySelectorAll("article[data-testid='tweet']")).map(card=>{
+        const time=card.querySelector("a[href*='/status/'] time");
+        const link=time?.closest("a");
+        const text=card.querySelector("[data-testid='tweetText']")?.innerText || "";
+        const images=Array.from(card.querySelectorAll("[data-testid='tweetPhoto'] img")).map(img=>img.src);
+        const videos=Array.from(card.querySelectorAll("video")).flatMap(video=>[video.currentSrc,video.poster]).filter(Boolean);
+        return {url:link?.href || "",text:text.trim(),publishedAt:time?.dateTime || "",images,videos};
+    }).filter(row=>row.url))())JS";
     spec.canonicalizer = [hosts = spec.allowedHosts](const std::string &url) {
         if (!allowedHttpUrl(url, hosts)) return std::pair<std::string, std::string>{};
-        const std::string id = regexCapture(url, R"(/status/(\d+))");
+        const std::string path = httpUrlPath(url);
+        const std::string webId = regexCapture(path, R"(^/i/web/status/(\d+)/?$)");
+        if (!webId.empty()) return std::make_pair("x:" + webId, "https://x.com/i/web/status/" + webId);
+        const std::string id = regexCapture(path, R"(^/[A-Za-z0-9_]{1,15}/status/(\d+)/?$)");
         if (id.empty()) return std::pair<std::string, std::string>{};
-        const std::string handle = regexCapture(url, R"(https?://[^/]+/([^/?#]+)/status/\d+)");
+        const std::string handle = regexCapture(path, R"(^/([^/]+)/status/)");
         return std::make_pair("x:" + id, "https://x.com/" + (handle.empty() ? "i" : handle) + "/status/" + id);
+    };
+    spec.sourceVerifier = [hosts = spec.allowedHosts](const Json::Value &row, const std::string &source) {
+        if (!allowedHttpUrl(source, hosts) || !row["url"].isString()) return false;
+        const std::string path = httpUrlPath(source);
+        if (path == "/search") return !regexCapture(source, R"([?&]q=([^&#]+))").empty();
+        const std::string handle = regexCapture(path, R"(^/([A-Za-z0-9_]{1,15})(?:/status/\d+)?/?$)");
+        if (handle.empty()) return false;
+        const std::string id = regexCapture(path, R"(/status/(\d+)/?$)");
+        return std::regex_match(httpUrlPath(row["url"].asString()),
+                                std::regex("/" + handle + "/status/" + (id.empty() ? "[0-9]+" : id) + "/?", std::regex::icase));
     };
     return makeDomAdapter(std::move(spec));
 }

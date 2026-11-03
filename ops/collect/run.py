@@ -180,7 +180,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
             candidate_audit.reject('no_public_content',key)
             continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
         from social_links import extract
         item['outbound_social_links']=extract(content,url)
         items.append(item)
@@ -356,6 +356,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from cloud_social import collect as cloud_collect
         items,attempts=await cloud_collect(source,min(limit,100))
         return items,attempts[-1]['status'],attempts
+    from x_api import is_profile as x_profile
     profile_path=urllib.parse.urlsplit(source['url']).path
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
         from rss_gateway import collect as gateway
@@ -387,7 +388,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             items=[];attempt={'tool':'instaloader' if platform=='instagram' else 'facebook-scraper','status':error_code(error),'posts':0}
         attempts.append(attempt)
         if items or attempt['status'] in STOP:return items,attempt['status'],attempts
-    if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and re.fullmatch(r'/[A-Za-z0-9_]+/?',profile_path)):
+    if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and x_profile(source)):
         from public_embeds import collect as embed
         try:
             items=await asyncio.wait_for(asyncio.to_thread(embed,source,limit),timeout=18)
@@ -396,7 +397,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             status='ok' if items else 'stale_feed_only' if count else 'no_public_posts'
         except Exception as error:status=error_code(error)
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
-        if items or status in ('http_401','http_403','http_429','login_required','challenge_required'):return items,status,attempts
+        if items or status.startswith('robots_') or status in ('http_401','http_403','http_429','login_required','challenge_required'):return items,status,attempts
     if platform == 'tiktok' and os.environ.get('ARGUS_CANDIDATE_FEEDS') == '1':
         from candidate_feeds import feed
         from cloud_social import STOP
@@ -460,6 +461,8 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             if recovered:items=recovered;status='ok'
             elif diagnostic['status']=='rate_limited':status='http_429'
         except Exception as error:attempts.append({'tool':'yt-dlp','status':error_code(error),'posts':0})
+    if platform=='x' and status in ('no_new_posts','no_public_posts') and any(a.get('status')=='stale_feed_only' for a in attempts):
+        status='stale_feed_only'
     return items,status,attempts
 
 async def run(args):
@@ -468,6 +471,8 @@ async def run(args):
         raise RuntimeError('Collection requires a GitHub-hosted runner')
     from tinyfish_fetch import TinyFetch
     from cloud_social import isolate_platform_tokens
+    from x_api import collect as collect_x_api, target as x_target
+    x_bearer = os.environ.pop('ARGUS_X_BEARER_TOKEN', None)
     isolate_platform_tokens()
     actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None)
     tinyfish = TinyFetch()
@@ -557,6 +562,7 @@ async def run(args):
             begin=time.monotonic()-(primary_result[1]['primary_seconds'] if primary_result else 0)
             group=request_group(source)
             can_request=group not in paused_platforms
+            use_x_api = bool(x_bearer and (incremental or backfill) and x_target(source))
             if not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
                 if source['id'] in head_errors:
@@ -571,6 +577,16 @@ async def run(args):
                     attempts=[attempt]
                     if items or attempt['status'] in WALL:
                         status=attempt['status']
+            elif use_x_api:
+                first_since=since
+                last_success=health(source).get('last_success_at')
+                if since and last_success:
+                    first_since=min(since,instant(last_success))
+                items,status,attempts,update = await asyncio.to_thread(
+                    collect_x_api, source, cursor if cursor.get('url') == source['url'] else {}, x_bearer,
+                    max_pages=page_budget, max_posts=post_budget, seconds=seconds, since=first_since)
+                if update:
+                    state_updates[source['id']] = {**update, 'based_on':cursor.get('updated_at')}
             elif source['platform']=='telegram' and getattr(args,'telegram_history',False):
                 from telegram_history import collect as collect_history
                 try:
@@ -606,13 +622,13 @@ async def run(args):
                     if normalization.get('browser_stop_'+wall):
                         status=wall
                         break
-            if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
+            if can_request and not use_x_api and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:
                     async with asyncio.timeout(max(.01,150-(time.monotonic()-begin))):
                         items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
                 except Exception as error:
                     attempts.append({'tool':'tinyfish_fetch','status':error_code(error),'posts':0})
-            if can_request and items and status=='ok':
+            if can_request and not use_x_api and items and status=='ok':
                 try:
                     async with asyncio.timeout(max(.01,155-(time.monotonic()-begin))):
                         if os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook','x'):
@@ -626,6 +642,8 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
+            if source['platform']=='x' and status=='http_503' and (hints or any(a.get('retry_after') for a in attempts)):
+                paused_platforms.add('x')
             if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and group in paced:
                 paused_platforms.add(group)
             if (not items and source['platform']=='tiktok' and
@@ -644,7 +662,8 @@ async def run(args):
                 paused_platforms.add(group)
             checked_at=now()
             if 'next_url' in progress and source['id'] not in state_updates and (items or progress['next_url']):
-                state_updates[source['id']]={'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
+                state_updates[source['id']]={**({'x_api':cursor['x_api']} if cursor.get('url')==source['url'] and cursor.get('x_api') else {}),
+                                             'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
                                              'based_on':cursor.get('updated_at')}
             if source['platform'] in ('vk','ok') and progress['date_probes'] and items:
                 update = state_updates.setdefault(source['id'],{**cursor,'url':source['url'],'updated_at':checked_at,
@@ -653,7 +672,7 @@ async def run(args):
             if 'facebook_remaining' in progress:
                 state_updates[source['id']]={'url':source['url'],'pending':progress['facebook_remaining'],
                                              'updated_at':checked_at,'based_on':cursor.get('updated_at')}
-            if since:
+            if since and not use_x_api:
                 raw_count=len(items)
                 items=candidate_audit.windowed(items)
                 if raw_count!=len(items) and not incremental:
@@ -688,7 +707,7 @@ async def run(args):
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
             record['rejections']=rejected
-            record['pre_window_rows']=raw_count if since else len(items)
+            record['pre_window_rows']=raw_count if since and not use_x_api else len(items)
             if 'wall_pages' in progress: record['wall_pages'] = progress['wall_pages']
             # Feed history runs in a worker with its own crawl counters.
             for attempt in attempts:
@@ -696,7 +715,7 @@ async def run(args):
                     normalization['raw_input'] += attempt.get('raw_rows', 0)
                     for page in attempt.get('pages', []):
                         normalization.update(c['reason'] for c in page.get('candidates', []) if c['reason'])
-                if attempt.get('tool') in ('public_feed_history','publisher_news_sitemap'):
+                if attempt.get('tool') in ('public_feed_history','publisher_news_sitemap','pravaha'):
                     normalization['raw_input'] += attempt.get('raw_rows',0)
                     normalization.update(attempt.get('rejected_rows',{}))
             record['parser_inputs']=normalization.pop('raw_input',0)
@@ -705,12 +724,16 @@ async def run(args):
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
             record['checked_at']=checked_at
+            hints.extend(a['retry_after'] for a in attempts if a.get('retry_after'))
             if hints:record['retry_after']=max(hints,key=instant)
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
             checkpoint=state_updates.get(source['id'],cursor if cursor.get('url')==source['url'] else {})
             record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('next_url'))) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
+            if use_x_api:
+                record['coverage'] = 'x_api_v2'
+                record['remaining_ranges'] = int(bool((checkpoint or cursor).get('x_api',{}).get('next_token')))
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
@@ -729,7 +752,7 @@ async def run(args):
                 retry_hints.set(hints)
                 try:
                     async with semaphore:
-                        if (incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60):
+                        if source['id'] not in x_reads and ((incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
                         await asyncio.wait_for(collect_one(source),timeout=165)
                 except Exception as exc:
@@ -805,7 +828,7 @@ async def run(args):
             for source in group:
                 await one(source)
 
-        batch_x = 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
+        batch_x = not (x_bearer and (incremental or backfill)) and 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
         x_group = [s for s in ready if batch_x and s['platform'] == 'x']
         jobs = [one(s) for s in ready if not batch_x or s['platform'] != 'x']
         if x_group:

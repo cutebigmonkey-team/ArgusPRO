@@ -134,14 +134,35 @@ def parse_x(body,source,limit):
         row=entry.get('content',{}).get('tweet',{})
         if not isinstance(row,dict):continue
         user=row.get('user') or {};identity=str(row.get('id_str') or '')
-        if str(user.get('screen_name','')).lower()!=name.lower() or not identity.isdigit():continue
-        media=[m.get('media_url_https','') for m in (row.get('extended_entities') or row.get('entities') or {}).get('media',[]) if isinstance(m,dict)]
+        if str(user.get('screen_name','')).lower()!=name.lower():
+            count('source_owner_mismatch')
+            continue
+        if not identity.isdigit():
+            count('invalid_post_identity')
+            continue
+        media=[]
+        for part in (row.get('extended_entities') or row.get('entities') or {}).get('media',[]):
+            if not isinstance(part,dict):continue
+            videos=[v for v in (part.get('video_info') or {}).get('variants',[]) if v.get('content_type')=='video/mp4']
+            if videos:
+                media.append(max(videos,key=lambda v:v.get('bitrate',0)).get('url'))
+            media.append(part.get('media_url_https'))
         item=post(source,'x:'+identity,'https://x.com/'+name+'/status/'+identity,
                   str(row.get('full_text') or row.get('text') or ''),timestamp(row.get('created_at')),media)
-        item.update(capture_mode='public_timeline_embed',text_may_be_truncated=not bool(row.get('full_text')))
+        refs=[]
+        for label,ref in [('replied_to',row.get('in_reply_to_status_id_str')),('quoted',row.get('quoted_status_id_str')),
+                          ('retweeted',(row.get('retweeted_status') or {}).get('id_str'))]:
+            if ref and str(ref).isdigit():
+                refs.append({'type':label,'id':str(ref)})
+        item.update(capture_mode='public_timeline_embed',text_may_be_truncated=not bool(row.get('full_text')),x_references=refs)
+        if not item['text'] and not item['media_urls']:
+            count('empty_content')
+            continue
+        if item['canonical_key'] in items:
+            count('duplicate_identity')
         items[item['canonical_key']]=item
-        if len(items)>=limit:break
-    return list(items.values())
+    # A public embed is already a bounded snapshot and may put pinned posts first.
+    return sorted(items.values(), key=lambda r:int(r['canonical_key'][2:]), reverse=True)
 
 
 def collect(source,limit):
@@ -151,6 +172,13 @@ def collect(source,limit):
         body,_=fetch('https://www.tiktok.com/embed/@'+name)
         return parse_tiktok(body,source,limit)
     if source['platform']=='x':
-        body,_=fetch('https://syndication.twitter.com/srv/timeline-profile/screen-name/'+name)
+        from crawl_common import CrawlState
+        from candidate_audit import current
+        url='https://syndication.twitter.com/srv/timeline-profile/screen-name/'+name
+        # CrawlState owns a separate counter for its website parsers.
+        counters=current.get()
+        reader=CrawlState({'platform':'rss','url':url},1,1)
+        current.set(counters)
+        body,_=reader.read(url)
         return parse_x(body,source,limit)
     raise ValueError('unsupported_embed')

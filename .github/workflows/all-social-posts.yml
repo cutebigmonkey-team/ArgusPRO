@@ -38,6 +38,7 @@ jobs:
       timer_tick: ${{ inputs.operation == 'timer-live' }}
       reviewed_platform: ${{ inputs.platform || 'all' }}
     secrets:
+      ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   reclassify:

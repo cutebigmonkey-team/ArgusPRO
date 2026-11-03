@@ -83,6 +83,9 @@ def normalize(url):
     else:platform='rss'
     # Source identity parameters, not locale or tracking. Website queries can be functional.
     if platform in ('facebook','youtube'):q=[(k,v) for k,v in q if k in ('id','story_fbid','v','list')]
+    elif platform=='x' and path=='/search':
+        q=[(k,v) for k,v in q if k=='q' and v.strip()]
+        if len(q)!=1:raise ValueError('x_search_query_required')
     elif platform not in ('rss','mailru'):q=[]
     else:q=[(k,v) for k,v in q if not k.lower().startswith(('utm_','fbclid','yclid','gclid','__cf_'))]
     return platform,U.urlunsplit(('https',host,U.quote(path,safe="/@:!$&'()*+,;=-._~"),U.urlencode(q),''))

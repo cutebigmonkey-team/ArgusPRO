@@ -30,6 +30,8 @@ on:
         type: string
         default: all
     secrets:
+      ARGUS_X_BEARER_TOKEN:
+        required: false
       ARGUS_DRIVE_OAUTH:
         required: true
       ARGUS_JSONBIN_KEY:
@@ -131,18 +133,19 @@ jobs:
         if: inputs.reviewed_social && contains(fromJSON('["all","meta","facebook"]'), inputs.reviewed_platform)
         continue-on-error: true
         uses: ./.github/actions/facebook-x
+      - if: inputs.backfill || inputs.reviewed_social
+        run: python -m pip install requests==2.34.2
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+          ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
           ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
           ARGUS_FACEBOOK_GRAPH: ${{ steps.facebook_graph.outcome == 'success' && '1' || '0' }}
           HISTORY: ${{ inputs.backfill }}
         run: |
           if [ "$HISTORY" = "true" ]; then
-            python -m pip install requests==2.34.2
             export ARGUS_SOURCE_ADAPTERS=1
             options=(--backfill --public-page --telegram-history --cursors registry/cursors.json)
           elif [ "$REVIEWED_SOCIAL" = "true" ]; then
-            python -m pip install requests==2.34.2
             export ARGUS_SOURCE_ADAPTERS=1
             options=(--public-page --cursors registry/cursors.json)
           else

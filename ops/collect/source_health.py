@@ -69,6 +69,10 @@ def update(previous, record):
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
         interval = min(interval, 60)
+    if platform == 'x' and status in {'connection_reset','http_500','stale_feed_only','x_incomplete_response'}:
+        interval = min(interval, 60)
+    if platform == 'x' and success and record.get('remaining_ranges'):
+        interval = 1
     if status in LIMITED | BLOCKED:
         interval = max(interval, 24*60 if status in BLOCKED else 60)
     if status == 'stale_feed_only':
@@ -88,6 +92,11 @@ def update(previous, record):
         if record.get('retry_after'):
             host_until=max(host_until,instant(record['retry_after']))
             next_check=max(next_check,host_until)
+    if platform=='x' and status in LIMITED:
+        # A reset time applies to this shared quota. Repeated failures should
+        # not leave a source asleep for days after the quota is available.
+        host_until=max(checked+timedelta(minutes=1),instant(record['retry_after'])) if record.get('retry_after') else checked+timedelta(hours=1)
+        next_check=host_until
     elif status=='http_503' and record.get('retry_after'):
         host_until=instant(record['retry_after'])
     engines = dict(previous.get('engines', {}))
@@ -110,7 +119,7 @@ def update(previous, record):
         score -= min(1,attempt.get('max_process_rss_kib',0)/(512*1024))
         engines[tool] = {'runs':prior.get('runs',0)+1, 'successes':prior.get('successes',0)+int(ok),
                          'errors':prior.get('errors',0)+int(not ok), 'new_posts':prior.get('new_posts',0)+fresh,
-                         'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
+                         'last_status':attempt['status'], 'last_checked_at':when, 'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
                          'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
     if status in LIMITED:
@@ -145,6 +154,10 @@ def update(previous, record):
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
             'last_post_id':last_id, 'last_post_published_at':latest_date,
             'remaining_ranges':record.get('remaining_ranges',0),
+            **({'x_pipeline':{'found':record.get('parser_inputs'), 'processed':record.get('collector_rows'),
+                              'saved_new':len(new), 'already_archived':len(set(record.get('canonical_keys',[]))-new), 'verified':len(set(record.get('canonical_keys',[]))),
+                              'skipped_by_reason':record.get('parser_exclusions',{}),
+                              'unavailable_ranges':[a['unavailable_range'] for a in record['attempts'] if a.get('unavailable_range')]}} if platform=='x' else {}),
             'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
             'collection_latency':record.get('collection_latency'),
             'last_content_verified_at':when if record.get('delivery',{}).get('saved_ids') else previous.get('last_content_verified_at'),
