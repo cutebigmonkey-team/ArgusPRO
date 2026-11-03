@@ -15,6 +15,9 @@ def percentiles(values):
 
 def summarize(catalog,state,items,when):
     days=Counter();hours=Counter();recent={}
+    platform_new=Counter()
+    fresh_lags=defaultdict(list)
+    cutoff=when-timedelta(hours=1)
     per_source=defaultdict(list)
     per_platform=defaultdict(list)
     for post in items:
@@ -33,7 +36,17 @@ def summarize(catalog,state,items,when):
             age=when-instant(post['first_archived_at'])
             if timedelta(0)<=age<=timedelta(days=1):
                 days[sid]+=1
-                if age<=timedelta(hours=1):hours[sid]+=1
+                if age<=timedelta(hours=1):
+                    hours[sid]+=1
+                    platform=post.get('platform')
+                    platform_new[platform]+=1
+                    if (post.get('published_at') and not post.get('published_at_is_estimated')
+                            and post.get('discovered_at') and not post.get('discovery_is_upper_bound')):
+                        published=instant(post['published_at'])
+                        discovered=instant(post['discovered_at'])
+                        if cutoff<=published<=discovered<=when:
+                            fresh_lags[platform].append((discovered-published).total_seconds())
+    window=defaultdict(Counter)
     rows={}; x_rows={}; x_lags=[]
     for source in catalog.get('sources',[]):
         sid=source['id']
@@ -48,7 +61,17 @@ def summarize(catalog,state,items,when):
         elif status and status not in EMPTY|{'ok'}:label='ERROR'
         elif not last.get('next_check_at') or instant(last['next_check_at'])<when:label='DELAYED'
         else:label='ACTIVE'
-        rows[sid]={'name':source.get('name'),'platform':source.get('platform'),'status':label,'last_result':status,
+        platform=source.get('platform')
+        totals=window[platform]
+        if source.get('enabled', True):totals['enabled_sources']+=1
+        attempts=[event for row in checks for event in row.get('recent_checks',[])
+                  if cutoff<instant(event['at'])<=when]
+        totals['measured_checks']+=len(attempts)
+        totals['sources_attempted']+=int(bool(attempts))
+        totals['verified_content_checks']+=sum(event['verified'] for event in attempts)
+        totals['checks_with_error']+=sum(event['status'] not in EMPTY|{'ok','publisher_only'} for event in attempts)
+        verified=[r['last_content_verified_at'] for r in checks if r.get('last_content_verified_at')]
+        rows[sid]={'last_content_verified_at':max(verified,key=instant,default=None),'name':source.get('name'),'platform':source.get('platform'),'status':label,'last_result':status,
                    'last_attempt':last.get('last_checked_at'),'next_check_at':last.get('next_check_at'),
                    'last_success':max((r['last_success_at'] for r in checks if r.get('last_success_at')),key=instant,default=None),
                    'last_pipeline':last.get('pipeline'), 'remaining_ranges':last.get('remaining_ranges'),
@@ -102,5 +125,7 @@ def summarize(catalog,state,items,when):
         p['sources_archiving_24h']+=int(row['new_24h']>0)
         p['new_24h']+=row['new_24h']
         p['pending_ranges']+=row['remaining_ranges'] or 0
-    return {'x':x,'as_of':when.isoformat(),'registered':len(rows),'counts':dict(Counter(r['status'] for r in rows.values())),
+    hourly={platform:{**counts,'new_archive_ids':platform_new[platform],'fresh_dated_ids':len(fresh_lags[platform]),
+                      'detection_seconds':percentiles(fresh_lags[platform])} for platform,counts in window.items()}
+    return {'platforms_last_hour':hourly,'x':x,'as_of':when.isoformat(),'registered':len(rows),'counts':dict(Counter(r['status'] for r in rows.values())),
             'platforms':platforms,'discovery_latency_seconds_24h':{p:percentiles(per_platform[p]) for p in platforms},'sources':rows}

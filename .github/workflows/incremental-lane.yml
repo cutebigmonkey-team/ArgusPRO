@@ -138,6 +138,7 @@ jobs:
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
+          ARGUS_COLLECTOR_REVISION: ${{ needs.plan.outputs.revision }}
           ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
           ARGUS_FACEBOOK_GRAPH: ${{ steps.facebook_graph.outcome == 'success' && '1' || '0' }}
           HISTORY: ${{ inputs.backfill }}

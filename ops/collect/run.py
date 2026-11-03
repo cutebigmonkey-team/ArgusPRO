@@ -839,6 +839,8 @@ async def run(args):
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
+    revision=os.environ.get('ARGUS_COLLECTOR_REVISION','')
+    if re.fullmatch('[0-9a-f]{40}',revision):report['collector_revision']=revision
     if incremental:
         report.update(incremental=True,live_lane=catalog.get('live_lane'),live_planned_at=catalog.get('live_planned_at'),live_order=catalog.get('live_order',[]),started_sources=started_sources,
                       news_signals=catalog.get('news_signals',{}),publisher_alternatives=catalog.get('publisher_alternatives',{}))

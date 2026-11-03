@@ -145,7 +145,12 @@ def update(previous, record):
         last_id = record.get('latest_post_id') or last_id
     else:
         latest_date = previous.get('last_post_published_at')
-    return {'url':record['url'], 'last_checked_at':when,
+    # Private rolling receipts distinguish an attempted check from a confirmed
+    # content read. Store only time, outcome and verification; archive deltas own the IDs.
+    recent_checks = [event for event in previous.get('recent_checks', [])
+                     if checked-timedelta(hours=1) < instant(event['at']) <= checked]
+    recent_checks.append({'at':when,'status':status,'verified':bool(record.get('delivery',{}).get('saved_ids'))})
+    return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
             'last_success_at':when if success else previous.get('last_success_at'),
             'successful_checks':previous.get('successful_checks',0)+int(success),
             'failed_checks':previous.get('failed_checks',0)+int(not success),
