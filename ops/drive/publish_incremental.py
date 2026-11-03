@@ -20,12 +20,17 @@ def deliver(store, package, report):
     confirm_collection(snapshot,result,report)
     if not report.get('permalink_backfill'):
         commit(store,report,snapshot=snapshot)
-    monitor = store.read_json('monitor.json')
-    if monitor:
-        monitor['incremental'] = {'run_id':report['run_id'],'checked_at':report['updated_at'],
-            'selected':len(report['sources']), 'new_to_archive':report['new_to_archive'],
-            'archive_verified':sum(row.get('archived_posts',0) for row in report['sources'])}
-        store.json('monitor.json',monitor,mutable=True)
+    from datetime import datetime,timezone
+    from collection_health import summarize
+    monitor=store.read_json('monitor.json') or {'format':'argus-monitor-v1'}
+    lane='history' if report.get('backfill') else 'incremental' if report.get('incremental') else 'focused_collection'
+    first=next(iter(report.get('started_sources',[])),None)
+    monitor[lane]={'run_id':report['run_id'],'checked_at':report['updated_at'],'first_started':first,
+        'first_news':report.get('news_signals',{}).get(first),'selected':len(report['sources']),
+        'new_to_archive':report['new_to_archive'],'archive_verified':sum(row.get('archived_posts',0) for row in report['sources'])}
+    monitor['source_health']=summarize(store.read_json('sources.json') or {},store.read_json('collection-cursors.json') or {},
+                                      snapshot['items'],datetime.now(timezone.utc))
+    store.json('monitor.json',monitor,mutable=True)
 
 
 def drain(store, package, report):

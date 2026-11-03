@@ -193,7 +193,9 @@ def monitor(store, results, state):
             stages.append({'tool':tool,'status':report.get('status','unknown'),
                            'observed_at':report.get('observed_at'),'metrics':metrics})
     store.assert_private()
-    return store.json('monitor.json',{'format':'argus-monitor-v1','updated_at':now(),
+    previous=store.read_json('monitor.json') or {}
+    return store.json('monitor.json',{**{k:previous[k] for k in ('source_health','incremental','history','focused_collection') if k in previous},
+        'format':'argus-monitor-v1','updated_at':now(),
         'state':state,'stages':stages,'run_id':os.environ.get('GITHUB_RUN_ID',''),
         'repository':'cutebigmonkey-team/ArgusPRO'},mutable=True)
 
