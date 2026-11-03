@@ -36,6 +36,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     visited = set()
     items = {}
     pages = []
+    samples = []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours) if window_hours else datetime.min.replace(tzinfo=timezone.utc)
     status = 'ok'
     head = source['url']
@@ -71,10 +72,20 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 rows = list(crawl.items.values())
                 more = links
             else:
+                from candidate_audit import publisher_candidate, sample_candidates
+                from run import feed_date
+                candidates=[]
+                for entry in parsed.entries:
+                    link=urljoin(final,entry.get('link') or '')
+                    if entry.get('link') and crawl.allowed(link):
+                        candidates.append(publisher_candidate(source['platform'],link,feed_date(entry)))
+                samples.extend(sample_candidates(candidates))
                 rows = feed_entries(source, parsed.entries, len(parsed.entries), base_url=final)
-                same_site_rows = [p for p in rows if crawl.allowed(p['post_url'])]
-                crawl.exclusions['off_site_permalink'] += len(rows) - len(same_site_rows)
-                rows = same_site_rows
+                from candidate_audit import reject
+                for row in rows:
+                    if not crawl.allowed(row['post_url']):
+                        reject('off_site_permalink',row['canonical_key'])
+                rows = [p for p in rows if crawl.allowed(p['post_url'])]
                 if not rows and (parsed.bozo or parsed.entries):
                     status = 'unverified_markup'
                     break
@@ -82,7 +93,10 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                         if link.get('rel') == 'next' and link.get('href')][:1]
             fresh = [p for p in rows if not p.get('published_at') or instant(p['published_at']) >= cutoff]
             items.update((p['canonical_key'], p) for p in fresh)
-            crawl.exclusions['before_publication_window'] += len(rows) - len(fresh)
+            from candidate_audit import reject
+            for row in rows:
+                if row.get('published_at') and instant(row['published_at'])<cutoff:
+                    reject('before_publication_window',row['canonical_key'])
             pages.append({'rows':len(rows), 'in_window':len(fresh)})
             visited.add(url)
             if index: pending.pop(0)
@@ -110,7 +124,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if checkpoint and previous.get('sitemap_next'):
         checkpoint['sitemap_next'] = previous['sitemap_next']
     attempt = {'tool':'public_feed_history','status':status,'posts':len(items),'pages':pages,
-               'raw_rows':crawl.exclusions['raw_input'],
+               'raw_rows':crawl.exclusions['raw_input'],'publisher_sample':samples,
                'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},
                'remaining_pages':len(pending)}
     return list(items.values()), status, [attempt], checkpoint

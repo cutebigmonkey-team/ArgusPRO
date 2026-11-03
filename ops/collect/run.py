@@ -152,7 +152,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
         if url and base_url and source['platform'] in ('rss','mailru'):
             url=urllib.parse.urljoin(base_url,url)
         if not url_ok(url):
-            candidate_audit.count('invalid_feed_permalink')
+            candidate_audit.reject('invalid_feed_permalink',url)
             continue
         platform=source['platform']
         if platform in ('rss','mailru'):
@@ -168,7 +168,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
             url='https://www.reddit.com/r/'+target[1]+'/comments/'+identity+'/'
         key=platform+':'+(identity or hashlib.sha256(url.split('#')[0].encode()).hexdigest())
         if key in seen:
-            candidate_audit.count('repeated_feed_identity')
+            candidate_audit.reject('repeated_feed_identity',key)
             continue
         published=feed_date(entry)
         content=next(iter(entry.get('content',[])),{}).get('value','') or entry.get('summary','')
@@ -177,7 +177,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
         media.extend(e.get('url','') for e in entry.get('media_thumbnail',[]))
         item=post(source,key,url,text,published,media)
         if not text and not item['media_urls']:
-            candidate_audit.count('no_public_content')
+            candidate_audit.reject('no_public_content',key)
             continue
         item['capture_mode']='native_feed'
         item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
@@ -327,11 +327,11 @@ async def collect_existing(browser,source,limit,media_fallback=False):
                 key = row['canonical_key']
                 verified[key] = merge_observations(verified.get(key), row)
             if status in BLOCKS | {'unexpected_destination'}:
-                return list(verified.values())[:limit], status, attempts
+                return list(verified.values()) if depth.browser_progress.get() is not None else list(verified.values())[:limit], status, attempts
             if len(verified) >= limit and all(row.get('published_at') and row.get('text_may_be_truncated') is False for row in rows):
                 break
         if verified or (readers and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY')=='true'):
-            return list(verified.values())[:limit], 'ok' if verified else status, attempts
+            return list(verified.values()) if depth.browser_progress.get() is not None else list(verified.values())[:limit], 'ok' if verified else status, attempts
     if platform=='max':
         from max_sdk import collect as max_collect
         return await max_collect(source,limit)
@@ -545,7 +545,9 @@ async def run(args):
             if incremental and health(source).get('remaining_ranges', 0):
                 page_budget = min(2 * page_budget, depth.CONFIG['live']['target_max_pages_per_source'])
             cursor=cursors.get(source['id'],{})
-            progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None}
+            progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
+                      'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
+                      'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}
             depth.browser_progress.set(progress if incremental or backfill else None)
             normalization=candidate_audit.start()
             rejected=[]
@@ -644,6 +646,13 @@ async def run(args):
             if 'next_url' in progress and source['id'] not in state_updates and (items or progress['next_url']):
                 state_updates[source['id']]={'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
                                              'based_on':cursor.get('updated_at')}
+            if source['platform'] in ('vk','ok') and progress['date_probes'] and items:
+                update = state_updates.setdefault(source['id'],{**cursor,'url':source['url'],'updated_at':checked_at,
+                                                                  'based_on':cursor.get('updated_at')})
+                update['date_probes']=progress['date_probes']
+            if 'facebook_remaining' in progress:
+                state_updates[source['id']]={'url':source['url'],'pending':progress['facebook_remaining'],
+                                             'updated_at':checked_at,'based_on':cursor.get('updated_at')}
             if since:
                 raw_count=len(items)
                 items=candidate_audit.windowed(items)
@@ -815,7 +824,7 @@ async def run(args):
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     if incremental:
         report.update(incremental=True,live_lane=catalog.get('live_lane'),live_planned_at=catalog.get('live_planned_at'),live_order=catalog.get('live_order',[]),started_sources=started_sources,
-                      news_signals=catalog.get('news_signals',{}))
+                      news_signals=catalog.get('news_signals',{}),publisher_alternatives=catalog.get('publisher_alternatives',{}))
     if backfill: report['backfill'] = True
     if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}
     if catalog.get('permalink_backfill'): report['permalink_backfill'] = True

@@ -93,9 +93,22 @@ def uploads(channel, start):
     listing=json.loads(result.stdout)
     if listing.get('id')!=playlist or listing.get('channel_id')!=channel:raise ValueError('playlist_owner_mismatch')
     entries=listing.get('entries',[])
-    if len(entries)>PAGE or any(e.get('channel_id')!=channel or not VIDEO.fullmatch(e.get('id','')) for e in entries):
-        raise ValueError('playlist_entry_owner_mismatch')
-    return [e['id'] for e in entries]
+    if not isinstance(entries,list) or len(entries)>PAGE:raise ValueError('invalid_upload_page')
+    from candidate_audit import reject
+    slots = []
+    for entry in entries:
+        video = entry.get('id') if isinstance(entry,dict) else None
+        if not isinstance(video,str) or not VIDEO.fullmatch(video):
+            reject('invalid_video_id')
+            slots.append(None)
+        elif entry.get('channel_id') not in (None,'',channel):
+            reject('playlist_entry_owner_mismatch','youtube:'+video)
+            slots.append(None)
+        else:
+            # A missing flat-playlist owner is resolved against the watch/oEmbed
+            # record before publication. Keep physical slots for pagination.
+            slots.append(video)
+    return slots
 
 
 def collect(source, previous, *, backfill=False,details=4,seconds=45):
@@ -152,9 +165,9 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
         if live_uploads:
             first_page=uploads(channel,1)
             known=set(previous.get('uploads_head',[]))
-            additions=[video for video in first_page if video not in known]
+            additions=[video for video in first_page if video and video not in known]
             pending=state.get('pending',[])
-            state['uploads_head']=first_page
+            state['uploads_head']=[video for video in first_page if video]
             if first_page and not known.intersection(first_page):
                 # First use, or a whole page arrived since the previous poll.
                 state.update(start=1,next_start=PAGE-4 if len(first_page)==PAGE else None)
@@ -167,7 +180,7 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
             ids=first_page if start==1 and first_page is not None else uploads(channel,start)
             boundary=set(state.get('boundary',[]))
             end=next((i for i,v in enumerate(ids) if v in boundary),len(ids))
-            state.update(pending=[v for v in ids[:end] if v not in head],page_recent=False,
+            state.update(pending=[v for v in ids[:end] if v and v not in head],page_recent=False,
                          next_start=start+PAGE-5 if len(ids)==PAGE and end==len(ids) else None)
             # Native entries also count toward the age of the page.
             if set(head).intersection(ids[:end]):
@@ -175,8 +188,11 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
         for video in state['pending'][:details]:
             if time.monotonic()>=deadline:break
             try:item=watch(source,channel,video)
-            except ValueError as error:
-                if str(error)!='video_unavailable':raise
+            except Exception as error:
+                reason = error_code(error)
+                if reason not in ('video_unavailable','video_owner_mismatch','http_404','http_410'):raise
+                from candidate_audit import reject
+                reject(reason,'youtube:'+video)
                 unavailable+=1
                 state['pending']=state['pending'][1:]
                 time.sleep(.5)

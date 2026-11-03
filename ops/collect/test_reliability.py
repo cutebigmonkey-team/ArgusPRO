@@ -104,6 +104,16 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(recovered['consecutive_errors'],0)
         self.assertEqual(recovered['last_new_post_at'],recovered['last_checked_at'])
 
+    def test_transient_failure_retries_and_server_retry_after_wins(self):
+        when='2026-11-01T00:00:00Z'
+        row={'url':'https://news.test','platform':'rss','checked_at':when,'new_keys':[],
+             'status':'http_503','seconds':1,'attempts':[]}
+        old={'url':row['url'],'consecutive_errors':12}
+        deadline=instant(update(old,row)['next_check_at'])
+        self.assertLessEqual(deadline-instant(when),dt.timedelta(minutes=66))
+        until='2026-11-02T02:00:00Z'
+        self.assertEqual(instant(update(old,{**row,'retry_after':until})['next_check_at']),instant(until))
+
     def test_richer_observation_in_either_order_for_every_platform(self):
         for platform in run.PLATFORMS:
             with self.subTest(platform=platform):

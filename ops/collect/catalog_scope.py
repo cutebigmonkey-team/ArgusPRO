@@ -81,6 +81,29 @@ def due_batch(catalog, state, enabled, now, budget=36):
             first.append(source)
             selected.add(sid)
             hot_slots -= 1
+    # Prefer an independently accessible, already configured channel of the same
+    # catalog publisher when its website has an access wall. Keep original attribution.
+    def publisher(source):
+        return (source.get('origin'), ' '.join(source.get('name','').casefold().split()))
+    protected = collections.defaultdict(list)
+    for site in catalog['sources']:
+        if site['platform'] not in ('rss','mailru') or not site.get('enabled',True):
+            continue
+        checks = [state.get(section,{}).get(site['id'],{}) for section in ('polling','incremental_polling')]
+        checks = [r for r in checks if r.get('url')==site['url'] and r.get('last_checked_at')]
+        recent = max(checks,key=lambda r:instant(r['last_checked_at']),default={})
+        if recent.get('collector_status') in ('robots_challenge_required','robots_denied','http_403','challenge_required'):
+            protected[publisher(site)].append(site['id'])
+    alternatives = {}
+    for _, sid, candidate in due:
+        name = publisher(candidate)
+        if name[0] not in ('general','dsns') or not name[1] or candidate['platform'] in ('rss','mailru'):
+            continue
+        if name not in protected:continue
+        if sid not in selected and len(first)<budget//2 and len(alternatives)<2:
+            first.append(candidate)
+            selected.add(sid)
+        if sid in selected:alternatives[sid]=protected[name]
     groups=collections.defaultdict(collections.deque)
     for _,sid,source in due:
         if sid not in selected:
@@ -121,7 +144,7 @@ def due_batch(catalog, state, enabled, now, budget=36):
         if not groups[platform]:
             del groups[platform]
     return {**catalog,'sources':ordered,'cooling_platforms':sorted(cooling),'live_planned_at':now.isoformat(),'live_order':[s['id'] for s in ordered],
-            'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
+            'publisher_alternatives':alternatives, 'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
 
 
 FEED_PLATFORMS = {'telegram', 'rss', 'mailru'}

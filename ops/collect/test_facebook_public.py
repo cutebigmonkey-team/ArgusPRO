@@ -49,6 +49,31 @@ class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
                'https://www.facebook.com/foreign/posts/789']
         self.assertEqual(set(owned_story_links(source,links)),{'facebook:123','facebook:456'})
 
+    async def test_verified_wall_permalink_can_supply_an_absolute_publication_date(self):
+        from browser_public import wall_dates
+        from types import SimpleNamespace
+        import time
+        source={'platform':'ok','url':'https://ok.ru/group/7'}
+        url='https://ok.ru/publisher/topic/42'
+        record={'canonical_key':'ok:42','post_url':url,'published_at':None}
+        context=AsyncMock()
+        page=context.new_page.return_value
+        page.url=url
+        page.goto.return_value=SimpleNamespace(status=200)
+        from unittest.mock import Mock
+        page.locator=Mock(return_value=SimpleNamespace(inner_text=AsyncMock(return_value='Public topic')))
+        page.evaluate.return_value='2026-01-01T06:30:00+00:00'
+        progress={}
+        with patch('browser_public.asyncio.sleep',new_callable=AsyncMock):
+            await wall_dates(context,source,{'ok:42':record},progress,time.monotonic()+20)
+            self.assertEqual(record['published_at'],'2026-01-01T06:30:00+00:00')
+            record['published_at']=None
+            await wall_dates(context,source,{'ok:42':record},progress,time.monotonic()+20)
+            self.assertEqual(context.new_page.await_count,1)
+            page.url='https://ok.ru/publisher/topic/99'
+            await wall_dates(context,source,{'ok:42':record},{},time.monotonic()+20)
+            self.assertIsNone(record['published_at'])
+
     async def test_public_browser_precedes_static_login_result(self):
         source = {'platform':'facebook','url':'https://www.facebook.com/example'}
         with patch.dict(os.environ, {'ARGUS_EMBED_COLLECTION':'1'}), patch('facebook_feed.collect',new_callable=AsyncMock) as read:

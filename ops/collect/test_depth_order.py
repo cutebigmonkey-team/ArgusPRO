@@ -53,6 +53,18 @@ class NewsOrder(unittest.TestCase):
         self.assertTrue(recent_live_plan(state, now, 'feeds'))
         self.assertFalse(recent_live_plan(state, now, 'platforms'))
 
+    def test_access_wall_prefers_configured_alternate_without_changing_its_origin(self):
+        now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)
+        site=dict(id='web',name='Publisher',url='https://example.org/',platform='rss',origin='dsns')
+        channel=dict(id='z',name='Publisher',url='https://t.me/publisher',platform='telegram',origin='dsns')
+        sources=[site,channel]+[dict(channel,id=str(i),name='Different',url='https://t.me/foo'+str(i)) for i in range(10)]
+        state={'incremental_polling':{'web':dict(url=site['url'],collector_status='robots_challenge_required',
+                last_checked_at=now.isoformat(),next_check_at='2026-11-04T10:05:00Z')}}
+        plan=due_batch({'sources':sources},state,{'telegram','rss'},now,6)
+        self.assertEqual(plan['publisher_alternatives'],{'z':['web']})
+        self.assertIn(channel,plan['sources'])
+        self.assertNotIn(site,plan['sources'])
+
     def test_long_collection_does_not_consume_the_next_timer_tick(self):
         from catalog_scope import recent_live_plan
         now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)

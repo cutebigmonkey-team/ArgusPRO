@@ -33,7 +33,7 @@ def children(body,crawl):
     return sorted(dict.fromkeys(links),key=lambda u:'news' not in urlsplit(u).path.rsplit('/',1)[-1].lower())
 
 
-def rows(body,crawl):
+def rows(body,crawl,candidates=None):
     root=document(body)
     if root.tag!='{'+NS['sm']+'}urlset':raise ValueError('invalid_news_sitemap')
     items={}; inputs=0
@@ -43,7 +43,13 @@ def rows(body,crawl):
         inputs+=1
         url=(item.findtext('sm:loc','',NS) or '').strip()
         title=(article.findtext('news:title','',NS) or '').strip()
-        if not title or not crawl.allowed(url) or urlsplit(url).path in ('','/'):continue
+        if candidates is not None and title and crawl.allowed(url) and urlsplit(url).path not in ('','/'):
+            from candidate_audit import publisher_candidate
+            candidates.append(publisher_candidate(crawl.source['platform'],url,date(article.findtext('news:publication_date',None,NS))))
+        if not title or not crawl.allowed(url) or urlsplit(url).path in ('','/'):
+            from candidate_audit import reject
+            reject('missing_news_title' if not title else 'invalid_news_permalink',url)
+            continue
         post=row_post(crawl.source,{'url':url,'text':title,'published_at':date(article.findtext('news:publication_date',None,NS)),
                                    'capture_mode':'public_news_sitemap'})
         post['text_may_be_truncated']=True
@@ -60,15 +66,22 @@ def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
     cursor=previous.get('sitemap_next')
     start=links.index(cursor) if cursor in links else 0
     targets=(links[start:]+links[:start])[:max(0,crawl.max_pages-1)]
-    items={};inputs=0;status='ok'
+    items={};inputs=0;status='ok'; samples=[]
     for target in (targets if links else [url]):
         try:
             if items and (time.monotonic()>=deadline or len(items)>=crawl.limit): break
             data,_=crawl.read(target) if links else (body,url)
-            posts,count=rows(data,crawl)
+            from candidate_audit import sample_candidates
+            candidates=[]
+            posts,count=rows(data,crawl,candidates)
+            samples.extend(sample_candidates(candidates))
             inputs+=count
-            items.update((p['canonical_key'],p) for p in posts
-                         if not p['published_at'] or instant(p['published_at'])>=cutoff)
+            from candidate_audit import reject
+            for p in posts:
+                if p['published_at'] and instant(p['published_at'])<cutoff:
+                    reject('before_publication_window',p['canonical_key'])
+                else:
+                    items[p['canonical_key']]=p
             if links:
                 cursor=links[(links.index(target)+1) % len(links)]
         except Exception as exc:
@@ -78,4 +91,4 @@ def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
     if status=='ok' and not items:status='no_new_posts' if inputs else 'unverified_markup'
     update={'url':crawl.source['url'],'sitemap_next':cursor,'updated_at':now()} if inputs or (links and cursor) else None
     return list(items.values()),status,[{'tool':'publisher_news_sitemap','posts':len(items),'raw_rows':inputs,
-           'status':status,'index_sections':len(links),'sections_checked':crawl.pages-1 if links else 1}],update
+           'status':status,'publisher_sample':samples,'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},'index_sections':len(links),'sections_checked':crawl.pages-1 if links else 1}],update

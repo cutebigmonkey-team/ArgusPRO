@@ -80,10 +80,13 @@ def normalize_rows(source,rows,limit):
             reject('wall_owner_mismatch_or_private', url);continue
         if platform=='facebook':
             from social_links import identity
-            if not identity(url) or not facebook_owned(source,row,url):continue
+            if not identity(url) or not facebook_owned(source,row,url):
+                reject('unverified_facebook_owner_or_identity',url);continue
             requested=identity(source['url'])
-            if requested and requested['canonical_key']!='facebook:'+match[1]:continue
-        if platform in ('x','threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():continue
+            if requested and requested['canonical_key']!='facebook:'+match[1]:
+                reject('different_requested_post',url);continue
+        if platform in ('x','threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():
+            reject('profile_owner_mismatch',url);continue
         text=str(row.get('text') or '')
         media=(row.get('images') or [])+(row.get('videos') or [])
         if not text.strip() and not media:
@@ -97,6 +100,56 @@ def normalize_rows(source,rows,limit):
         items[item['canonical_key']]=item
         if len(items)>=limit and platform not in ('vk','ok'):break
     return list(items.values())
+
+
+async def http_status(response):
+    if response and response.status in (429,503):
+        from datetime import datetime, timezone
+        from source_health import note_retry_after
+        note_retry_after(await response.header_value('retry-after'),datetime.now(timezone.utc))
+    return response.status if response else 0
+
+
+async def wall_dates(context, source, items, progress, deadline):
+    from datetime import datetime, timezone, timedelta
+    from run import date, HOSTS, IDENTITIES
+    from source_health import instant
+    if progress is None:return
+    now = datetime.now(timezone.utc)
+    prior = progress.get('date_probes') or {}
+    probes = {key:stamp for key,stamp in prior.items() if now-instant(stamp)<timedelta(hours=6)}
+    candidates = [p for k,p in items.items() if not p.get('published_at') and k not in probes]
+    for item in candidates[:2]:
+        if deadline-time.monotonic()<9:break
+        await asyncio.sleep(2)
+        detail=await context.new_page()
+        try:
+            response=await detail.goto(item['post_url'],wait_until='domcontentloaded',timeout=6000)
+            if await http_status(response)>=400:
+                if response.status in (401,403,429,503):raise ValueError('http_'+str(response.status))
+                continue
+            failure=page_error(detail.url, await detail.locator('body').inner_text(timeout=1800))
+            if failure:raise ValueError(failure)
+            platform=source['platform']
+            match=re.search(IDENTITIES[platform],urlsplit(detail.url).path)
+            if urlsplit(detail.url).hostname not in HOSTS[platform] or not match or platform+':'+match[1]!=item['canonical_key']:
+                continue
+            value=await detail.evaluate('''() => {
+                const root=document.head;
+                for(const selector of ['meta[property="article:published_time"]','meta[itemprop="datePublished"]']){
+                    const v=root.querySelector(selector)?.content;
+                    if(v)return v;
+                }
+                return null;
+            }''')
+            stamp=date(value)
+            if stamp and instant(stamp)<=now:
+                item['published_at']=stamp
+                item['date_source']='public_permalink_metadata'
+            probes[item['canonical_key']]=now.isoformat()
+        finally:
+            await detail.close()
+            progress['date_probes']=dict(list(probes.items())[-128:])
 
 
 async def context_for(browser):
@@ -147,7 +200,7 @@ async def collect(browser,source,limit):
         for target in dict.fromkeys(targets):
             try:
                 response=await page.goto(target,wait_until='domcontentloaded',timeout=15000)
-                if response and response.status>=400:raise ValueError('http_'+str(response.status))
+                if await http_status(response)>=400:raise ValueError('http_'+str(response.status))
                 if page_error(page.url,'') == 'login_required':raise ValueError('login_required')
                 if platform in ('vk','ok') and urlsplit(page.url).hostname not in HOSTS[platform]:
                     raise ValueError('unexpected_destination')
@@ -175,7 +228,7 @@ async def collect(browser,source,limit):
                     if is_wall and progress is not None:
                         progress.setdefault('wall_pages', []).append({
                             'url':page.url,'cards':len(rows),'permalinks':list(dict.fromkeys(
-                                row['url'] for row in rows if row.get('url'))),
+                                urlsplit(row['url']).path for row in rows if row.get('url'))),
                             'accepted_keys':[item['canonical_key'] for item in observed]})
                     idle=idle+1 if len(items)==before else 0
                     selector = 'a[rel~=next][href],link[rel~=next][href]'
@@ -194,14 +247,18 @@ async def collect(browser,source,limit):
                     if next_url:
                         visited.add(next_url)
                         response=await page.goto(next_url,wait_until='domcontentloaded',timeout=9000)
-                        if response and response.status>=400:raise ValueError('http_'+str(response.status))
+                        if await http_status(response)>=400:raise ValueError('http_'+str(response.status))
                         if page.url!=next_url:raise ValueError('unexpected_destination')
                         idle=0
                         continue
                     if idle>=depth.CONFIG['platforms']['browser']['idle_observations']:break
                     await page.evaluate('window.scrollBy(0,Math.max(window.innerHeight,document.documentElement.clientHeight))')
                     await page.wait_for_timeout(900+400*idle)
-                if items:return list(items.values()) if is_wall else list(items.values())[:limit]
+                if items:
+                    if is_wall:
+                        await wall_dates(context,source,items,progress,deadline)
+                        return list(items.values())
+                    return list(items.values())[:limit]
                 last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'unverified_markup'
             except Exception as error:
                 last=error_code(error)
@@ -228,7 +285,7 @@ async def website(browser,source,limit):
         page=await context.new_page()
         async def read(url):
             response=await page.goto(url,wait_until='domcontentloaded',timeout=15000)
-            if response and response.status>=400:raise ValueError('http_'+str(response.status))
+            if await http_status(response)>=400:raise ValueError('http_'+str(response.status))
             await page.wait_for_timeout(800)
             body=await page.content()
             if len(body)>8*1024**2:raise ValueError('response_too_large')

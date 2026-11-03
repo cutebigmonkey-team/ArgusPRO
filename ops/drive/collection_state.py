@@ -22,9 +22,15 @@ def commit(store,report,*,snapshot=None):
     history=report.get('backfill') is True
     cursors = state.setdefault('history_sources',{}) if history else state.setdefault('incremental_sources', {}) if incremental else state['sources']
     valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
-           ((incremental or history) and r['platform'] in ('rss','mailru','youtube','instagram','tiktok','threads','vk','ok','x'))}
+           ((incremental or history) and r['platform'] in ('rss','mailru','youtube','facebook','instagram','tiktok','threads','vk','ok','x'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
+        if valid[key]['platform']=='facebook':
+            from facebook_feed import owned_story_links
+            pending = value.get('pending', [])
+            if (not isinstance(pending,list) or len(pending)>2048 or
+                    set(owned_story_links(valid[key],pending).values())!=set(pending)):
+                raise ValueError('invalid_facebook_frontier')
         if value.get('next_url'):
             from browser_public import continuation
             from urllib.parse import urlsplit

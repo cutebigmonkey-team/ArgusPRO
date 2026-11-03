@@ -183,7 +183,10 @@ def owned_story_links(source, links):
 async def collect(browser, source, limit):
     context = await context_for(browser)
     items, stops = {}, []
-    discovered = {}
+    import depth
+    progress = depth.browser_progress.get()
+    prior = progress.get('facebook_pending', []) if progress is not None else []
+    discovered = owned_story_links(source, prior)
     started = time.monotonic()
     deadline = started + 80
     diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0, 'raw_rows':0}
@@ -262,8 +265,8 @@ async def collect(browser, source, limit):
                 combine(items, rows)
                 if required_key:
                     return 'permalink_read'
-                if label in ('timeline','posts_tab') and len(discovered) < limit:
-                    links = await page.locator('a[href]').evaluate_all('(a)=>a.slice(0,1600).map(n=>n.href)')
+                if label in ('timeline','posts_tab'):
+                    links = await page.locator('a[href]').evaluate_all('(a)=>a.map(n=>n.href)')
                     discovered.update(owned_story_links(scope, links))
                 if page_flags and page_flags[-1] is False:
                     return 'server_end'
@@ -299,6 +302,7 @@ async def collect(browser, source, limit):
             surfaces.append(('page_plugin','https://www.facebook.com/plugins/page.php?'+urlencode(
                 {'href':source['url'],'tabs':'timeline','width':500,'height':800})))
         inspected=set()
+        exhausted=set()
         for label,url in surfaces:
             if label == 'photos_tab':
                 if len(items) >= limit:
@@ -340,6 +344,9 @@ async def collect(browser, source, limit):
                 inspected.add(key)
                 diagnostics['permalinks_read']+=1
                 outcome=await bounded(permalink,'permalink',key)
+                if outcome in ('http_404','http_410') and key not in items:
+                    exhausted.add(key)
+                    exclusions['unavailable_or_unverified_permalink'] += 1
                 if outcome in BLOCKS:
                     stops.append({'surface':'permalink','stop':outcome})
                     break
@@ -350,7 +357,20 @@ async def collect(browser, source, limit):
     posts=[r for r in items.values() if r['text'].strip() or r['media_urls']]
     exclusions['no_public_content']+=len(items)-len(posts)
     diagnostics['rejected_rows']={k:v for k,v in exclusions.items() if v}
-    posts=posts[:limit]
+    # The per-surface budget limits browsing, not already-verified observations.
+    # Revalidate all persistent permalinks on restore and again on the detail page.
+    if progress is not None:
+        complete = {row['canonical_key'] for row in posts}
+        pending = {key:url for key,url in discovered.items() if key not in complete and key not in exhausted}
+        # Rotate attempted unresolved URLs behind links not yet fetched.
+        remaining = list(owned_story_links(source,[pending[key] for key in sorted(pending,key=inspected.__contains__)]).values())
+        exclusions['unpersistable_owner_alias'] += len(pending)-len(remaining)
+        if len(remaining)<=2048:
+            progress['facebook_remaining'] = remaining
+        else:
+            diagnostics['frontier_overflow'] = len(remaining)
+            exclusions['frontier_overflow'] += len(remaining)
+    if progress is None:posts=posts[:limit]
     for row in posts:
         row['source_url']=source['url']
     outcomes=[s['stop'] for s in stops]

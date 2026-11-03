@@ -86,6 +86,17 @@ class IncrementalTests(unittest.TestCase):
             last,_,_,_=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
         self.assertEqual(len({p['canonical_key'] for p in rows+more+last}),3)
         self.assertTrue(all(p['published_at']==stamp.isoformat() and p['text_may_be_truncated'] for p in rows+more))
+    def test_youtube_public_playlist_partial_owner_metadata_keeps_page_slots(self):
+        import youtube_history as history
+        from types import SimpleNamespace
+        import json
+        channel='UC'+'a'*22
+        entries=[{'id':'12345678901','channel_id':channel},{'id':'12345678902'},
+                 {'id':'12345678903','channel_id':'UC'+'b'*22},{'id':'bad'}]
+        response=SimpleNamespace(returncode=0,stdout=json.dumps({'id':'UU'+channel[2:],'channel_id':channel,'entries':entries}))
+        with patch.object(history.subprocess,'run',return_value=response):
+            self.assertEqual(history.uploads(channel,1),['12345678901','12345678902',None,None])
+
     def test_youtube_gap_keeps_native_head_and_retries_failed_detail(self):
         import youtube_history as history
         from contextlib import ExitStack

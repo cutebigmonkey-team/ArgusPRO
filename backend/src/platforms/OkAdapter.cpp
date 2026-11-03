@@ -15,6 +15,7 @@ std::unique_ptr<PlatformAdapter> makeOkAdapter()
     spec.extractionExpression = R"JS((()=>{
   const rows = [];
   for (const card of document.querySelectorAll('[data-feed-id],.feed-w,.group-feed_w,article')) {
+    if (!card.hasAttribute('data-feed-id') && (card.closest('[data-feed-id]') || card.querySelector('[data-feed-id]'))) continue;
     let ctx = {};
     try { ctx = JSON.parse(card.dataset.seenParams || '{}').data || {}; } catch {}
     const topic = String(ctx.mediaTopicId || '');
