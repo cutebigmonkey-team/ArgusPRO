@@ -1,0 +1,21 @@
+name: Check requested public channel identifiers
+on:
+  push:
+    branches: [codex/verify-requested-peers]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install --quiet beautifulsoup4 feedparser --break-system-packages
+      - run: python3 ops/collect/check_requested_channels.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-channel-identities
+          path: requested-channel-checks.json
+          retention-days: 2
