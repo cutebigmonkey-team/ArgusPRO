@@ -40,11 +40,11 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
 
 
-def request_body(text, model=MODEL):
+def request_body(text, model=MODEL, max_bytes=24000):
     body = encode({'model': model, 'state': text, 'questions': QUESTIONS})
     # UTF-8 bytes are a deliberately conservative token reservation. This is
     # well below both documented context limits; never silently truncate text.
-    if not text.strip() or len(body) > 24000:
+    if not text.strip() or len(body) > max_bytes:
         raise ValueError('payload_limit')
     return body
 

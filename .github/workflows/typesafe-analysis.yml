@@ -7,6 +7,10 @@ on:
     - cron: '37 * * * *'
   workflow_dispatch:
     inputs:
+      cohort_sha256:
+        description: Optional digest of a private publication ID manifest for a bounded backfill
+        type: string
+        required: false
       check_models:
         description: Only verify the existing API key and list available models
         type: boolean
@@ -67,4 +71,5 @@ jobs:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
           ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG || '{}' }}
+          ARGUS_TYPESAFE_COHORT: ${{ inputs.cohort_sha256 || '' }}
         run: python ops/ai/worker.py

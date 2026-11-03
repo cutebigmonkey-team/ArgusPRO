@@ -74,6 +74,8 @@ class Worker:
         if self.model not in ('jev-1.14.0', 'jev-1.13.0'): raise ValueError('Pin a documented versioned model')
         self.batch_size = min(4, max(1, int(self.config.get('concurrency', 2))))
         self.max_posts = min(500, max(1, int(self.config.get('max_posts', 50))))
+        self.max_bytes = int(self.config.get('max_request_bytes', 24000))
+        if not 1 <= self.max_bytes <= 65536: raise ValueError('Invalid request byte limit')
         self.rps = float(self.config.get('requests_per_second', 1))
         self.tps = float(self.config.get('tokens_per_second', 1000))
         self.daily_tokens = int(self.config.get('daily_input_tokens', 100000))
@@ -102,7 +104,7 @@ class Worker:
         except (ValueError, TypeError, KeyError):
             return key, {'status': 'uncertain', 'error': 'invalid_response'}
 
-    async def run(self, snapshot, policy):
+    async def run(self, snapshot, policy, target_ids=None):
         self.store.assert_private()
         self.ledger = self.store.read_json(LEDGER) or {'format': 'argus-typesafe-ledger-v1', 'jobs': {}, 'days': {}}
         if self.ledger.get('format') != 'argus-typesafe-ledger-v1': raise ValueError('Invalid ledger')
@@ -117,12 +119,13 @@ class Worker:
             if text is None:
                 statuses[item['id']] = 'blocked_privacy'
                 continue
-            try: body = request_body(text, self.model)
+            try: body = request_body(text, self.model, self.max_bytes)
             except ValueError:
                 statuses[item['id']] = 'payload_limit'
                 continue
             key = hashlib.sha256(body + VERSION.encode()).hexdigest()
             bindings[item['id']] = key
+            if target_ids is not None and item['id'] not in target_ids: continue
             job = self.ledger['jobs'].get(key, {})
             if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now):
                 pending[key] = body
@@ -132,7 +135,7 @@ class Worker:
         # Prioritize this week's report. Keep archive order for the backlog.
         # A long request that cannot fit today must not block a smaller one.
         remaining = self.daily_tokens - budget['reserved_tokens']
-        slots = min(self.max_posts, self.daily_requests - budget['requests'])
+        slots = min(self.max_posts if target_ids is None else 500, self.daily_requests - budget['requests'])
         keys = []
         if now >= self.ledger.get('pause_until', 0):
             for key in sorted(pending, key=lambda k: recent.get(k, float('-inf')), reverse=True):
@@ -142,7 +145,11 @@ class Worker:
                     keys.append(key)
                     remaining -= size
         stop = False
+        # Yield the shared archive writer with time to publish the full archive
+        # product. A later dispatch resumes from the durable request ledger.
+        deadline = time.monotonic() + 8*60 if target_ids is not None else float('inf')
         for offset in range(0, len(keys), self.batch_size):
+            if time.monotonic() >= deadline: break
             wave = []
             for key in keys[offset:offset + self.batch_size]:
                 body = pending[key]
@@ -220,7 +227,18 @@ def main():
     store.assert_private()
     policy = store.read_json('typesafe-policy.json') or {}
     config = json.loads(os.environ.get('ARGUS_TYPESAFE_CONFIG', '{}'))
-    result = asyncio.run(Worker(store, client, config).run(load_snapshot(store), policy))
+    digest = os.environ.get('ARGUS_TYPESAFE_COHORT', '')
+    target_ids = None
+    if digest:
+        if not re.fullmatch('[a-f0-9]{64}', digest): raise ValueError('Invalid cohort digest')
+        manifest = store.read_json('typesafe-cohort-'+digest+'.json')
+        if not isinstance(manifest,dict) or sha(manifest)!=digest or manifest.get('format')!='argus-typesafe-cohort-v1':
+            raise ValueError('Invalid cohort manifest')
+        ids=manifest.get('ids')
+        if not isinstance(ids,list) or not ids or not all(isinstance(i,str) and i for i in ids):
+            raise ValueError('Invalid cohort IDs')
+        target_ids=set(ids)
+    result = asyncio.run(Worker(store, client, config).run(load_snapshot(store), policy, target_ids))
     print(json.dumps(result))
 
 

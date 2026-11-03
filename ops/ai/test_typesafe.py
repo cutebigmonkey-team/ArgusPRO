@@ -74,6 +74,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(retry_seconds('120'),120)
         self.assertGreater(retry_seconds('Wed, 21 Oct 2030 07:28:00 GMT',NOW),120)
         with self.assertRaises(ValueError):request_body('я'*24000)
+        self.assertEqual(json.loads(request_body('я'*24000,max_bytes=65536))['state'],'я'*24000)
     def test_privacy_defaults_edit_expiry_and_regex(self):
         self.assertIsNone(approved_text(POST,{},NOW))
         changed={**POST,'text':'Changed'}
@@ -86,6 +87,15 @@ class ContractTests(unittest.TestCase):
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def worker(self,store,client,**config):
         return Worker(store,client,{'requests_per_second':100,'tokens_per_second':1000000,**config},clock=lambda:NOW)
+    async def test_target_filters_requests_but_publishes_every_record(self):
+        store=Store();client=Client()
+        server=self.worker(store,client,public_dsns_consent=True)
+        rows=[{**POST,'id':'other','text':'A different publication'},POST]
+        await server.run({**SNAPSHOT,'items':rows},{},{POST['id']})
+        self.assertEqual([c['state'] for c in client.calls],[POST['text']])
+        product=next(v for v in store.files.values() if v.get('format')=='argus-typesafe-v1')
+        self.assertEqual(set(product['assessments']),{POST['id'],'other'})
+        self.assertEqual(product['assessments']['other']['status'],'pending_budget')
     async def test_anonymous_archive_consent_is_separate_and_only_sends_publication_text(self):
         item={**POST,'url':'https://publisher.org/news/1','source_url':'https://publisher.org/rss',
               'source_id':'publisher','tool':'native_feed','capture_mode':'native_feed','text_may_be_truncated':False,
