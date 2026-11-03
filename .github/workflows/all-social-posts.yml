@@ -20,6 +20,7 @@ jobs:
     with:
       timer_tick: true
     secrets:
+      ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   watchdog:
@@ -53,6 +54,7 @@ jobs:
     with:
       timer_tick: true
     secrets:
+      ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   history:
@@ -61,6 +63,7 @@ jobs:
     with:
       backfill: true
     secrets:
+      ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   collect:
