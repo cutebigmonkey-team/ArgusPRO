@@ -54,7 +54,7 @@ def update(previous, record):
         return previous
     checked = instant(when)
     new = set(record['new_keys'])
-    success = status == 'ok' or status in EMPTY
+    success = status == 'ok' or status in EMPTY or (status=='publisher_only' and bool(record.get('canonical_keys')))
     failures = 0 if success else previous.get('consecutive_errors', 0) + 1
     quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
     platform = record.get('platform')
@@ -103,7 +103,7 @@ def update(previous, record):
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):
         label = 'Login Required'
-    elif status=='stale_feed_only' or record.get('remaining_ranges') or any(
+    elif status in ('stale_feed_only','publisher_only') or record.get('remaining_ranges') or any(
             surface.get('stop') in {'time_budget','snapshot_limit','login_prompt','login_required','http_429'}
             for attempt in record['attempts'] for surface in attempt.get('surfaces',[]) if record.get('posts')):
         label = 'Partial Results'

@@ -39,3 +39,12 @@ class NewsOrder(unittest.TestCase):
         self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[sources[1]])
         state['history_polling']['aaa']['host_cooldown_until']='2026-11-04T09:00:00Z'
         self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[])
+
+    def test_cooling_platform_only_admits_an_independent_publisher_copy(self):
+        now=datetime(2026,11,3,11,tzinfo=timezone.utc)
+        sources=[dict(id=k,platform='tiktok',url='https://www.tiktok.com/@'+k) for k in ('owned','other')]
+        sources[0]['references']=[{'kind':'publisher_embed','url':'https://example.org/story'}]
+        state={'polling':{'other':{'url':sources[1]['url'],'collector_status':'http_429','next_check_at':'2026-11-04T11:00:00Z'}}}
+        batch=history_batch({'sources':sources},state,{'tiktok'},now)
+        self.assertEqual(batch['sources'],sources[:1])
+        self.assertIn('tiktok',batch['cooling_platforms'])

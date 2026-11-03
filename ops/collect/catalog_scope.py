@@ -77,12 +77,14 @@ def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
         platform=source['platform']
         if platform not in enabled or not source.get('enabled',True):continue
         host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
-        if host in cooling:
+        publisher_only=(platform=='tiktok' and host in cooling and any(
+            r.get('kind')=='publisher_embed' for r in source.get('references',[])))
+        if host in cooling and not publisher_only:
             exclusions[platform+':host_cooldown']+=1
             continue
         checks=[state.get(k,{}).get(source['id'],{}) for k in ('polling','incremental_polling')]
         checks=[r for r in checks if r.get('url')==source['url']]
-        if any(r.get('collector_status') in BLOCKED|LIMITED and r.get('next_check_at') and instant(r['next_check_at'])>now for r in checks):continue
+        if not publisher_only and any(r.get('collector_status') in BLOCKED|LIMITED and r.get('next_check_at') and instant(r['next_check_at'])>now for r in checks):continue
         prior=state.get('history_polling',{}).get(source['id'],{})
         if prior.get('url')!=source['url']:prior={}
         if prior.get('next_check_at') and instant(prior['next_check_at'])>now:continue

@@ -612,6 +612,8 @@ async def run(args):
                         recovered,attempt=await asyncio.to_thread(publisher_tiktok,source,args.posts)
                     attempts.append(attempt)
                     items=recovered
+                    if items and status=='deferred_rate_limit':
+                        status='publisher_only'
                 except Exception as error:
                     attempts.append({'tool':'publisher_tiktok_embed','status':error_code(error),'posts':0})
             checked_at=now()
