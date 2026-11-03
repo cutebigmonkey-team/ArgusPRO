@@ -72,14 +72,15 @@ def structured_rows(body,url):
              'capture_mode':'public_article_excerpt'}]
 
 def article_links(body,url,limit):
-    soup,_=documents(body);links=[]
+    soup,_=documents(body);links=[];seen=set()
     for anchor in soup.select('article a[href],main a[href],.news-list a[href],.news-item a[href],a[href]'):
         target=urljoin(url,anchor.get('href','')).split('#')[0];p=urlsplit(target)
-        if not same_site(target,url) or target.rstrip('/')==url.rstrip('/') or target in links:continue
+        if not same_site(target,url) or target.rstrip('/')==url.rstrip('/') or target in seen:continue
         if not re.search(r'/(?:news|novini|novyny|article|articles|proisshestviya|novosti|politics|society)/.+|/\d{4}/\d{2}/\d{2}/.+|/\d{5,}(?:[-./]|$)',p.path):continue
         if len(anchor.get_text(' ',strip=True))<12:continue
+        seen.add(target)
         links.append(target)
-        if len(links)>=limit:break
+        if limit is not None and len(links)>=limit:break
     return links
 
 

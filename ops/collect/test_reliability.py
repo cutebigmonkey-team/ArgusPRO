@@ -77,6 +77,14 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(platform_status(1,['not_due'],0),'partial')
         self.assertEqual(platform_status(2,['ok','http_429'],3),'partial')
 
+    def test_recent_publication_remains_due_after_a_quiet_poll(self):
+        record = dict(platform='facebook', url='https://example.org/news', checked_at='2026-11-03T10:20:00Z',
+                      new_keys=[], status='no_new_posts', seconds=1, attempts=[])
+        prior = dict(url=record['url'], quiet_checks=4, last_post_published_at='2026-11-03T10:01:00Z')
+        self.assertEqual(instant(update(prior, record)['next_check_at']), instant('2026-11-03T10:21:00Z'))
+        later = {**record, 'retry_after':'2026-11-03T12:00:00Z'}
+        self.assertEqual(instant(update(prior, later)['next_check_at']), instant(later['retry_after']))
+
     def test_replays_and_stale_results_do_not_reset_health(self):
         record={'url':'https://t.me/example','checked_at':'2026-11-01T00:00:00Z','new_keys':[],'status':'ok',
                 'seconds':4,'attempts':[{'tool':'a','status':'timeout'},{'tool':'b','status':'ok'}]}

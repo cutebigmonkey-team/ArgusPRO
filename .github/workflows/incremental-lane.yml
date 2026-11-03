@@ -1,0 +1,199 @@
+name: Poll due ARGUS sources
+on:
+  workflow_call:
+    outputs:
+      published:
+        value: ${{ jobs.publish.outputs.published }}
+    inputs:
+      lane:
+        type: string
+        required: true
+      source_id:
+        type: string
+        default: ''
+      post_url:
+        type: string
+        default: ''
+      public_observation:
+        type: string
+        default: ''
+      reviewed_social:
+        type: boolean
+        default: false
+      backfill:
+        type: boolean
+        default: false
+      timer_tick:
+        type: boolean
+        default: false
+      reviewed_platform:
+        type: string
+        default: all
+    secrets:
+      ARGUS_DRIVE_OAUTH:
+        required: true
+      ARGUS_JSONBIN_KEY:
+        required: true
+permissions:
+  contents: read
+# Coalesce ticks before collection starts. Completed batches use the writer queue.
+concurrency:
+  group: ${{ inputs.backfill && 'argus-history-poll' || inputs.reviewed_social && 'argus-reviewed-social-poll' || format('argus-incremental-{0}', inputs.lane) }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      size: ${{ steps.plan.outputs.size }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: backend_argusPRO
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/collection_state.py prepare --path registry/cursors.json
+      - id: plan
+        env:
+          BACKFILL_SOURCE: ${{ inputs.source_id }}
+          BACKFILL_URL: ${{ inputs.post_url }}
+          PUBLIC_OBSERVATION: ${{ inputs.public_observation }}
+          REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+          REVIEWED_PLATFORM: ${{ inputs.reviewed_platform }}
+          HISTORY: ${{ inputs.backfill }}
+          LIVE_LANE: ${{ inputs.lane }}
+          TIMER_TICK: ${{ inputs.timer_tick }}
+        run: |
+          if [ "$HISTORY" = "true" ]; then
+            python ops/collect/catalog_scope.py --backfill --platform "$REVIEWED_PLATFORM"
+          elif [ "$REVIEWED_SOCIAL" = "true" ]; then
+            python ops/collect/catalog_scope.py --reviewed-social --platform "$REVIEWED_PLATFORM"
+          elif [ "$TIMER_TICK" = "true" ]; then
+            python ops/collect/catalog_scope.py --incremental --timer --lane "$LIVE_LANE"
+          else
+            python ops/collect/catalog_scope.py --incremental --lane "$LIVE_LANE"
+          fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "size=$(jq '.sources|length' registry/sources.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.size != '0'
+        with:
+          name: incremental-plan${{ inputs.lane == 'feeds' && '-feeds' || '' }}
+          path: registry/
+          retention-days: 2
+  collect:
+    needs: plan
+    if: needs.plan.outputs.size != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.reviewed_social && 45 || inputs.backfill && 20 || 12 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 playwright==1.55.0 yt-dlp==2026.10.26
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-plan${{ inputs.lane == 'feeds' && '-feeds' || '' }}
+          path: registry
+      - id: live_readers
+        if: ${{ !inputs.backfill && !inputs.reviewed_social }}
+        run: |
+          facebook=$(jq 'any(.sources[]; .platform == "facebook")' registry/sources.json)
+          echo "facebook=$facebook" >> "$GITHUB_OUTPUT"
+      - id: facebook_graph
+        if: steps.live_readers.outputs.facebook == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/remaining-tools
+        with:
+          facebook_only: 'true'
+      - if: inputs.reviewed_social
+        run: python -m playwright install chromium
+      - if: (inputs.backfill || inputs.reviewed_social) && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform)
+        uses: ./.github/actions/source-adapters
+        with:
+          media: 'false'
+      - id: facebook
+        if: inputs.reviewed_social && contains(fromJSON('["all","meta","facebook"]'), inputs.reviewed_platform)
+        continue-on-error: true
+        uses: ./.github/actions/facebook-x
+      - env:
+          REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
+          ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
+          ARGUS_FACEBOOK_GRAPH: ${{ steps.facebook_graph.outcome == 'success' && '1' || '0' }}
+          HISTORY: ${{ inputs.backfill }}
+        run: |
+          if [ "$HISTORY" = "true" ]; then
+            python -m pip install requests==2.34.2
+            export ARGUS_SOURCE_ADAPTERS=1
+            options=(--backfill --public-page --telegram-history --cursors registry/cursors.json)
+          elif [ "$REVIEWED_SOCIAL" = "true" ]; then
+            python -m pip install requests==2.34.2
+            export ARGUS_SOURCE_ADAPTERS=1
+            options=(--public-page --cursors registry/cursors.json)
+          else
+            options=(--incremental --public-page --telegram-history --cursors registry/cursors.json)
+          fi
+          python ops/collect/run.py "${options[@]}" --window-hours 48 --sources-per-platform 0 --sources registry/sources.json --registry registry/collectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: incremental-batch${{ inputs.lane == 'feeds' && '-feeds' || '' }}
+          path: |
+            collection/output/report.json
+            collection/output/package.zip
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    outputs:
+      published: ${{ steps.verified.outputs.published }}
+    needs: [plan, collect]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: argus-drive-writer
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-batch${{ inputs.lane == 'feeds' && '-feeds' || '' }}
+          path: batch
+      - name: Verify durable identities before committing source checkpoints
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          for attempt in 1 2 3; do
+            python ops/drive/publish_incremental.py && exit 0
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: incremental-result${{ inputs.lane == 'feeds' && '-feeds' || '' }}
+          path: batch/report.json
+          retention-days: 7
+      - id: verified
+        run: echo "published=true" >> "$GITHUB_OUTPUT"

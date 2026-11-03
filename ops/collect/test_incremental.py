@@ -70,7 +70,7 @@ class IncrementalTests(unittest.TestCase):
         from crawl_common import CrawlState
         from datetime import timedelta
         base='https://news.example'
-        state=CrawlState({'platform':'rss','id':'feed','url':base+'/'},100,3)
+        state=CrawlState({'platform':'rss','id':'feed','url':base+'/'},1,3)
         stamp=datetime.now(timezone.utc)
         index='<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(
             '<sitemap><loc>'+base+'/'+p+'.xml</loc></sitemap>' for p in ('news','a','b'))+'</sitemapindex>'
@@ -82,8 +82,9 @@ class IncrementalTests(unittest.TestCase):
             return xml.encode(),url
         with patch.object(state,'read',side_effect=read):
             rows,_,_,cursor=sitemap(state,base+'/index.xml',{},stamp-timedelta(days=2))
-            more,_,_,_=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
-        self.assertEqual(len({p['canonical_key'] for p in rows+more}),3)
+            more,_,_,cursor=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
+            last,_,_,_=sitemap(state,base+'/index.xml',cursor,stamp-timedelta(days=2))
+        self.assertEqual(len({p['canonical_key'] for p in rows+more+last}),3)
         self.assertTrue(all(p['published_at']==stamp.isoformat() and p['text_may_be_truncated'] for p in rows+more))
     def test_youtube_gap_keeps_native_head_and_retries_failed_detail(self):
         import youtube_history as history
@@ -174,3 +175,37 @@ class IncrementalTests(unittest.TestCase):
             self.assertEqual(cursor['pending'],[base+'/4'])
             following,status,_,_ = collect(source,cursor)
         self.assertEqual(len({p['canonical_key'] for p in rows+following}),440)
+
+    def test_listing_links_survive_small_fetch_budgets_and_resume(self):
+        base = 'https://news.example'
+        source = {'id':'feed','platform':'rss','url':base+'/'}
+        links = [f'{base}/news/story-{i}' for i in range(45)]
+        listing = ''.join(f'<a href="{link}">Article number {i}</a>' for i,link in enumerate(links))
+        def read(crawl,url):
+            if url == source['url']:
+                return listing.encode(),url
+            entry = f'<entry><title>Story</title><link href="{url}"/></entry>'
+            return f'<feed xmlns="http://www.w3.org/2005/Atom">{entry}</feed>'.encode(),url
+        cursor = {}
+        found = set()
+        with patch('crawl_common.CrawlState.read',read), patch('crawl_common.CrawlState.robots_allowed'):
+            for _ in range(5):
+                rows,status,_,cursor = collect(source,cursor,max_pages=10)
+                self.assertEqual(status,'ok')
+                found.update(p['post_url'] for p in rows)
+        self.assertEqual(found,set(links))
+
+    def test_old_atom_page_retains_next_and_counts_filtered_rows(self):
+        base = 'https://news.example'
+        source = {'id':'feed','platform':'rss','url':base+'/1'}
+        def read(crawl,url):
+            link = '<link rel="next" href="/2"/>' if url.endswith('/1') else ''
+            date = '2000-01-01T00:00:00Z' if link else datetime.now(timezone.utc).isoformat()
+            row = f'<entry><title>Story</title><published>{date}</published><link href="{url}/post"/></entry>'
+            return f'<feed xmlns="http://www.w3.org/2005/Atom">{link}{row}</feed>'.encode(),url
+        with patch('crawl_common.CrawlState.read',read), patch('crawl_common.CrawlState.robots_allowed'):
+            _,_,attempts,cursor = collect(source,{},max_pages=1)
+            self.assertEqual(cursor['pending'],[base+'/2'])
+            self.assertEqual(attempts[0]['rejected_rows'],{'before_publication_window':1})
+            rows,_,_,_ = collect(source,cursor,max_pages=2)
+        self.assertEqual([p['post_url'] for p in rows],[base+'/2/post'])

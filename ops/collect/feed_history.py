@@ -62,13 +62,15 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
             parsed = feedparser.parse(body)
             if not parsed.version:
                 # Use the existing same-site HTML article and alternate-feed discovery.
-                links = crawl.consume(body, final)
-                links += crawl.pending
+                crawl.items.clear()
+                links = crawl.consume(body, final, checkpoint_links=True)
                 rows = list(crawl.items.values())
                 more = links
             else:
                 rows = feed_entries(source, parsed.entries, len(parsed.entries), base_url=final)
-                rows = [p for p in rows if crawl.allowed(p['post_url'])]
+                same_site_rows = [p for p in rows if crawl.allowed(p['post_url'])]
+                crawl.exclusions['off_site_permalink'] += len(rows) - len(same_site_rows)
+                rows = same_site_rows
                 if not rows and (parsed.bozo or parsed.entries):
                     status = 'unverified_markup'
                     break
@@ -76,19 +78,24 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                         if link.get('rel') == 'next' and link.get('href')][:1]
             fresh = [p for p in rows if not p.get('published_at') or instant(p['published_at']) >= cutoff]
             items.update((p['canonical_key'], p) for p in fresh)
+            crawl.exclusions['before_publication_window'] += len(rows) - len(fresh)
             pages.append({'rows':len(rows), 'in_window':len(fresh)})
             visited.add(url)
             if index: pending.pop(0)
-            if not parsed.version or not rows or fresh:
-                for link in more:
-                    if crawl.allowed(link) and link not in visited and link not in pending:
-                        pending.append(link)
+            # A pinned or out-of-order page can contain only older articles.
+            # Keep the publisher's continuation for the next budgeted pass.
+            queued = set(pending)
+            for link in more:
+                if crawl.allowed(link) and link not in visited and link not in queued:
+                    pending.append(link)
+                    queued.add(link)
             if len(pending) > 2048:
                 # Keep the last committed frontier and retry. Never truncate unseen work.
                 return list(items.values()), 'feed_continuation_overflow', [
                     {'tool':'public_feed_history','status':'feed_continuation_overflow','posts':len(items)}], None
             if not parsed.version and not rows and not more:
                 status = 'unverified_markup'
+                if index: pending.append(url)
                 break
         except Exception as error:
             status = error_code(error)
@@ -97,5 +104,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
         status = 'no_new_posts'
     checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
     attempt = {'tool':'public_feed_history','status':status,'posts':len(items),'pages':pages,
-               'raw_rows':crawl.exclusions['raw_input'],'remaining_pages':len(pending)}
+               'raw_rows':crawl.exclusions['raw_input'],
+               'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},
+               'remaining_pages':len(pending)}
     return list(items.values()), status, [attempt], checkpoint

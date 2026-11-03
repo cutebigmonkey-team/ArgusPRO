@@ -111,9 +111,22 @@ def due_batch(catalog, state, enabled, now, budget=36):
             'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
 
 
-def recent_live_plan(state,now):
+FEED_PLATFORMS = {'telegram', 'rss', 'mailru'}
+
+
+def live_platforms(enabled, lane):
+    if lane == 'feeds':
+        return enabled & FEED_PLATFORMS
+    if lane == 'platforms':
+        return enabled - FEED_PLATFORMS
+    return enabled
+
+
+def recent_live_plan(state,now,lane=None):
     from source_health import instant
     stamp=state.get('last_live_planned_at') or state.get('last_live_commit_at')
+    if lane in ('feeds', 'platforms'):
+        stamp = state.get('live_plans', {}).get(lane)
     return bool(stamp and timedelta(0)<=now-instant(stamp)<timedelta(minutes=4))
 
 
@@ -167,6 +180,7 @@ if __name__=='__main__':
     group.add_argument('--incremental',action='store_true')
     group.add_argument('--backfill',action='store_true')
     p.add_argument('--timer',action='store_true')
+    p.add_argument('--lane', choices=('all','feeds','platforms','focused'), default='all')
     group.add_argument('--reviewed-social',action='store_true')
     from registry import ENGINES
     p.add_argument('--platform',choices=('all','meta',*ENGINES),default='all')
@@ -210,8 +224,9 @@ if __name__=='__main__':
                 backfill['watch_observation']=json.loads(event)
             catalog={**catalog,'sources':[backfill],'permalink_backfill':True}
         else:
-            catalog = due_batch(catalog,state,enabled,clock)
-            if a.timer and recent_live_plan(state,clock):
+            catalog = due_batch(catalog,state,live_platforms(enabled,a.lane),clock)
+            catalog['live_lane'] = a.lane
+            if a.timer and recent_live_plan(state,clock,a.lane):
                 catalog.update(sources=[],live_order=[],news_signals={},collection_scope='recent live plan already acknowledged')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     print(json.dumps({'sources':len(catalog['sources']),'platforms':dict(collections.Counter(s['platform'] for s in catalog['sources']))}))

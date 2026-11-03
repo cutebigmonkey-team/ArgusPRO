@@ -84,6 +84,8 @@ class CrawlState:
                 if failure:raise ValueError(failure)
                 parser.parse(text.splitlines())
             except urllib.error.HTTPError as error:
+                if error.code==429:
+                    raise
                 if error.code==404:parser.parse([])
                 else:
                     failure=page_error(target,error.read(65536).decode('utf-8','replace'))
@@ -113,7 +115,7 @@ class CrawlState:
                             current=urljoin(current,error.headers.get('Location',''))
                             if not self.allowed(current):raise ValueError('cross_origin_redirect')
                             break
-                        if error.code not in (502,503,504) or attempt:raise
+                        if error.code not in (502,503,504) or attempt or (error.headers and error.headers.get('Retry-After')):raise
                     except (urllib.error.URLError,TimeoutError):
                         if attempt:raise
                 else:continue
@@ -123,7 +125,7 @@ class CrawlState:
             if code in STOP or code.startswith('robots_'):self.stopped=True
             raise
 
-    def consume(self,body,url):
+    def consume(self,body,url, *, checkpoint_links=False):
         from run import feed_posts
         from web_pages import article_rows,article_links
         from article_enrichment import row_post
@@ -142,7 +144,7 @@ class CrawlState:
                 if len(item['text'])>len(previous['text']):
                     if not item.get('published_at'):item['published_at']=previous.get('published_at')
                     self.items[key]=item
-            elif len(self.items)<self.limit:self.items[key]=item
+            elif checkpoint_links or len(self.items)<self.limit:self.items[key]=item
         if self.stopped:return []
         soup=BeautifulSoup(body,'html.parser')
         urls=[p['post_url'] for p in posts] if is_feed else []
@@ -155,12 +157,13 @@ class CrawlState:
             import feedparser
             parsed = feedparser.parse(body)
             self.empty_feed |= bool(parsed.version and not parsed.bozo and not parsed.entries)
-        if not is_feed and len(self.items)<self.limit:
+        if not is_feed and (checkpoint_links or len(self.items)<self.limit):
             urls+=[urljoin(url,n['href']) for n in soup.select('link[rel="alternate"][href]')[:4]
                    if n.get('type') in ('application/rss+xml','application/atom+xml')]
-            urls+=article_links(body,url,self.max_pages)
+            urls+=article_links(body,url,None if checkpoint_links else self.max_pages)
             # Semantic article cards also cover nonstandard article paths.
-            urls += [urljoin(url,n['href']) for n in soup.select('article a[href]')[:40]
+            anchors=soup.select('article a[href]')
+            urls += [urljoin(url,n['href']) for n in (anchors if checkpoint_links else anchors[:40])
                      if len(n.get_text(' ',strip=True))>=12]
         pending=[]
         for candidate in urls:
@@ -169,6 +172,8 @@ class CrawlState:
                 pending.append(candidate)
         # Enqueue one at a time: newly discovered feed articles take precedence
         # over alternate feeds, without reserving the entire budget on the homepage.
+        if checkpoint_links:
+            return list(dict.fromkeys(pending))
         self.pending=list(dict.fromkeys(pending+self.pending))[:20]
         return self.next_urls()
 

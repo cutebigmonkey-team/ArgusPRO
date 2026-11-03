@@ -60,6 +60,11 @@ def update(previous, record):
     platform = record.get('platform')
     base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
     interval = min(base * 2**min(quiet,3), base * 5)
+    # A quiet poll immediately after a publication is common for a live publisher.
+    # Keep it eligible for the next tick while its confirmed publication is recent.
+    if success and any(stamp and timedelta(0) <= checked - instant(stamp) <= timedelta(minutes=30)
+                       for stamp in (record.get('latest_published_at'), previous.get('last_post_published_at'))):
+        interval = min(interval, 1)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in LIMITED | BLOCKED:
@@ -70,6 +75,8 @@ def update(previous, record):
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
     next_check=checked+timedelta(minutes=interval)
+    if record.get('retry_after'):
+        next_check = max(next_check, instant(record['retry_after']))
     host_until=None
     if status in LIMITED:
         host_until=checked+timedelta(hours=1)

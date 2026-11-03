@@ -62,6 +62,11 @@ def commit(store,report,*,snapshot=None):
         if report.get('live_planned_at'):
             from source_health import instant
             planned=instant(report['live_planned_at'])
+            lane = report.get('live_lane')
+            if lane in ('feeds', 'platforms') and planned <= instant(state['last_live_commit_at']):
+                plans = state.setdefault('live_plans', {})
+                if lane not in plans or planned > instant(plans[lane]):
+                    plans[lane] = planned.isoformat()
             previous=state.get('last_live_planned_at')
             if planned<=instant(state['last_live_commit_at']) and (not previous or planned>instant(previous)):
                 state['last_live_planned_at']=planned.isoformat()

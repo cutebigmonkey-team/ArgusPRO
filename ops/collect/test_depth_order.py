@@ -40,6 +40,19 @@ class NewsOrder(unittest.TestCase):
             self.assertEqual(len(chosen), 6)
             self.assertEqual(sum(s['origin'] == 'general' for s in chosen), 3)
 
+    def test_live_lanes_cover_each_platform_once_and_acknowledge_separately(self):
+        from catalog_scope import live_platforms, recent_live_plan
+        now = datetime(2026, 11, 3, 10, 5, tzinfo=timezone.utc)
+        enabled = {'telegram', 'rss', 'youtube', 'mailru', 'x'}
+        feeds = live_platforms(enabled, 'feeds')
+        platforms = live_platforms(enabled, 'platforms')
+        self.assertEqual(feeds, {'telegram', 'rss', 'mailru'})
+        self.assertFalse(feeds & platforms)
+        self.assertEqual(feeds | platforms, enabled)
+        state = {'live_plans': {'feeds': now.isoformat()}, 'last_live_planned_at': now.isoformat()}
+        self.assertTrue(recent_live_plan(state, now, 'feeds'))
+        self.assertFalse(recent_live_plan(state, now, 'platforms'))
+
     def test_long_collection_does_not_consume_the_next_timer_tick(self):
         from catalog_scope import recent_live_plan
         now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)

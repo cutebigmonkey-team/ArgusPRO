@@ -174,7 +174,7 @@ def feed_entries(source, entries, limit, *, base_url=None):
             candidate_audit.count('no_public_content')
             continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('…','...'))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
         from social_links import extract
         item['outbound_social_links']=extract(content,url)
         items.append(item)
@@ -650,10 +650,11 @@ async def run(args):
                 all_posts[key]=merge_observations(all_posts.get(key),item)
             record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                     'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
-            record['latest_published_at']=max((p['published_at'] for p in items if p.get('published_at')),default=None)
-            dated = [p for p in items if p.get('published_at')]
-            if dated:
-                record['latest_post_id'] = max(dated, key=lambda p: instant(p['published_at']))['canonical_key']
+            latest = max((p for p in items if p.get('published_at') and not p.get('published_at_is_estimated')),
+                         key=lambda p: instant(p['published_at']), default=None)
+            record['latest_published_at'] = latest['published_at'] if latest else None
+            if latest:
+                record['latest_post_id'] = latest['canonical_key']
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
             record['parser_inputs']=normalization.pop('raw_input',0)
@@ -773,7 +774,7 @@ async def run(args):
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     if incremental:
-        report.update(incremental=True,live_planned_at=catalog.get('live_planned_at'),live_order=catalog.get('live_order',[]),started_sources=started_sources,
+        report.update(incremental=True,live_lane=catalog.get('live_lane'),live_planned_at=catalog.get('live_planned_at'),live_order=catalog.get('live_order',[]),started_sources=started_sources,
                       news_signals=catalog.get('news_signals',{}))
     if backfill: report['backfill'] = True
     if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}
