@@ -28,8 +28,8 @@ def cooling_hosts(catalog, state, now):
     return cooling
 
 
-def due_batch(catalog, state, enabled, now, budget=24):
-    """Reserve half the slots for overdue public feeds and half for the whole catalog."""
+def due_batch(catalog, state, enabled, now, budget=36):
+    """Start with confirmed news, represent due platforms, then drain the oldest backlog."""
     from source_health import instant, BLOCKED, LIMITED
     from news_order import SIGNAL_WINDOW
     cooling = cooling_hosts(catalog,state,now)
@@ -60,11 +60,38 @@ def due_batch(catalog, state, enabled, now, budget=24):
             if 0<=(now-stamp).total_seconds()<=SIGNAL_WINDOW.total_seconds():published.append((stamp,sid,source))
     first=[s for _,_,s in sorted(published)[:max(1,budget//2)]]
     if not first:
-        first=[s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:budget//2]
+        first=[s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:1]
     selected={s['id'] for s in first}
-    ordered=(first+[s for _,k,s in due if k not in selected])[:budget]
-    return {**catalog,'sources':ordered,'live_order':[s['id'] for s in ordered],
+    groups=collections.defaultdict(collections.deque)
+    for _,sid,source in due:
+        if sid not in selected:
+            groups[source['platform']].append(source)
+    # Keep the oldest first. Use a second slot for a source with a verified
+    # delivery, even when many untried profiles sort ahead of it.
+    for queue in groups.values():
+        for source in list(queue)[1:]:
+            checks=(state.get(section,{}).get(source['id'],{}) for section in ('incremental_polling','polling'))
+            if any(r.get('url')==source['url'] and r.get('discovered_posts',0)>0 for r in checks):
+                queue.remove(source)
+                queue.insert(1,source)
+                break
+    ordered=first[:budget]
+    slots=collections.Counter(s['platform'] for s in ordered)
+    while groups and len(ordered)<budget:
+        # Ties follow the oldest eligible source in the original queue.
+        platform=min(groups,key=slots.__getitem__)
+        ordered.append(groups[platform].popleft())
+        slots[platform]+=1
+        if not groups[platform]:
+            del groups[platform]
+    return {**catalog,'sources':ordered,'live_planned_at':now.isoformat(),'live_order':[s['id'] for s in ordered],
             'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
+
+
+def recent_live_plan(state,now):
+    from source_health import instant
+    stamp=state.get('last_live_planned_at') or state.get('last_live_commit_at')
+    return bool(stamp and timedelta(0)<=now-instant(stamp)<timedelta(minutes=4))
 
 
 def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
@@ -162,10 +189,7 @@ if __name__=='__main__':
             catalog={**catalog,'sources':[backfill],'permalink_backfill':True}
         else:
             catalog = due_batch(catalog,state,enabled,clock)
-            if a.timer and state.get('last_live_commit_at'):
-                from source_health import instant
-                age=clock-instant(state['last_live_commit_at'])
-                if timedelta(0)<=age<timedelta(minutes=4):
-                    catalog.update(sources=[],live_order=[],news_signals={},collection_scope='recent live publication already acknowledged')
+            if a.timer and recent_live_plan(state,clock):
+                catalog.update(sources=[],live_order=[],news_signals={},collection_scope='recent live plan already acknowledged')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     print(json.dumps({'sources':len(catalog['sources']),'platforms':dict(collections.Counter(s['platform'] for s in catalog['sources']))}))

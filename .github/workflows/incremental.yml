@@ -104,6 +104,17 @@ jobs:
         with:
           name: incremental-plan
           path: registry
+      - id: live_readers
+        if: ${{ !inputs.backfill && !inputs.reviewed_social }}
+        run: |
+          facebook=$(jq 'any(.sources[]; .platform == "facebook")' registry/sources.json)
+          echo "facebook=$facebook" >> "$GITHUB_OUTPUT"
+      - id: facebook_graph
+        if: steps.live_readers.outputs.facebook == 'true'
+        continue-on-error: true
+        uses: ./.github/actions/remaining-tools
+        with:
+          facebook_only: 'true'
       - if: inputs.reviewed_social
         run: python -m playwright install chromium
       - if: (inputs.backfill || inputs.reviewed_social) && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform)
@@ -117,6 +128,7 @@ jobs:
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
+          ARGUS_FACEBOOK_GRAPH: ${{ steps.facebook_graph.outcome == 'success' && '1' || '0' }}
           HISTORY: ${{ inputs.backfill }}
         run: |
           if [ "$HISTORY" = "true" ]; then

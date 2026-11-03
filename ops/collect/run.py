@@ -289,7 +289,8 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         from source_health import preferred
         from facebook_feed import collect as collect_feed, BLOCKS
         from remaining_social import adapter
-        readers = (['fbgql'] if remaining_enabled else []) + (['facebook_public_feed'] if browser else [])
+        graph_enabled = remaining_enabled or os.getenv('ARGUS_FACEBOOK_GRAPH') == '1'
+        readers = (['fbgql'] if graph_enabled else []) + (['facebook_public_feed'] if browser else [])
         if os.getenv('ARGUS_REVIEWED_FACEBOOK_CLI') == '1':
             from facebook_x import read, supports
             if supports(source):
@@ -498,7 +499,7 @@ async def run(args):
             cursors={**{k:{**v,'before':None,'exhausted':True,'updated_at':None} for k,v in state.get('sources',{}).items()
                         if v.get('head_id')},**cursors}
         polling=state.get('history_polling' if backfill else 'incremental_polling' if incremental else 'polling',{})
-    semaphore=asyncio.Semaphore(3)
+    semaphore=asyncio.Semaphore(4 if incremental else 3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
@@ -770,7 +771,7 @@ async def run(args):
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
     if incremental:
-        report.update(incremental=True,live_order=catalog.get('live_order',[]),started_sources=started_sources,
+        report.update(incremental=True,live_planned_at=catalog.get('live_planned_at'),live_order=catalog.get('live_order',[]),started_sources=started_sources,
                       news_signals=catalog.get('news_signals',{}))
     if backfill: report['backfill'] = True
     if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}

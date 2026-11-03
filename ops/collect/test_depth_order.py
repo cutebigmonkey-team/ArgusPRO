@@ -5,6 +5,32 @@ from news_order import pending_news
 
 
 class NewsOrder(unittest.TestCase):
+    def test_clustered_ids_cannot_crowd_due_platforms_out_of_live(self):
+        now=datetime(2026,11,3,10,1,tzinfo=timezone.utc)
+        platforms=['rss']*40+['facebook','instagram','x','threads','youtube','tiktok']
+        sources=[dict(id=f'{i:03}',url=f'https://example.org/{i}',platform=p) for i,p in enumerate(platforms)]
+        batch=due_batch({'sources':sources},{},set(platforms),now,12)['sources']
+        self.assertEqual(len({s['id'] for s in batch}),12)
+        self.assertEqual({s['platform'] for s in batch},set(platforms))
+        self.assertEqual(batch[0],sources[0])
+
+    def test_second_slot_for_a_productive_source_keeps_oldest_slot(self):
+        now=datetime(2026,11,3,10,1,tzinfo=timezone.utc)
+        sources=[dict(id=str(i),url=f'https://example.org/{i}',platform='facebook') for i in range(6)]
+        prior={'polling':{'5':dict(url=sources[5]['url'],discovered_posts=3)}}
+        plan=due_batch({'sources':sources},prior,{'facebook'},now,3)
+        self.assertEqual(plan['live_order'],['0','5','1'])
+
+    def test_long_collection_does_not_consume_the_next_timer_tick(self):
+        from catalog_scope import recent_live_plan
+        now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)
+        state={'last_live_commit_at':'2026-11-03T10:04:01Z'}
+        self.assertTrue(recent_live_plan(state,now))
+        state['last_live_planned_at']='2026-11-03T10:00:00Z'
+        self.assertFalse(recent_live_plan(state,now))
+        state['last_live_planned_at']='2026-11-03T10:03:00Z'
+        self.assertTrue(recent_live_plan(state,now))
+
     def test_only_owner_scoped_server_continuations_are_reusable(self):
         from browser_public import continuation
         owner='https://m.vk.com/wall-42'
