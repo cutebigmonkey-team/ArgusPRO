@@ -55,12 +55,17 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert(await page.getByRole('button',{name:'Затвердити та завантажити'}).isDisabled());
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
     await edit.click();
+    await frame.locator('.doc-title').first().fill('Робочий заголовок');
+    await frame.locator('table th').first().fill('Редагована колонка');
+    await frame.locator('tbody tr').last().locator('td [contenteditable="plaintext-only"],td[contenteditable="plaintext-only"]').last().fill('Останній рядок');
     await frame.locator('.card-val').first().fill('Внесено редактором');
     await page.getByRole('button',{name:'Завершити редагування'}).click();
     assert.equal(await page.evaluate(()=>window.reportReads),0);
     await page.getByRole('button',{name:'Згенерувати довідку'}).click();
     await frame.getByText(/SYNTHETIC/).first().waitFor();
     assert.equal(await frame.locator('.card-val').first().textContent(),'Внесено редактором');
+    assert.equal(await frame.locator('.doc-title').first().textContent(),'Робочий заголовок');
+    assert.equal(await frame.locator('table th').first().textContent(),'Редагована колонка');
     assert.equal(await page.evaluate(()=>window.reportReads),1);
     assert((await frame.locator('.top5-label').first().textContent()).includes('Останні публікації'));
     assert((await frame.locator('.post-text').first().textContent()).includes('SYNTHETIC'));
@@ -75,6 +80,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
     assert.equal(artifact.report.statistics.negative_percent,null);
     assert.equal(artifact.status,'approved');assert(artifact.html.includes('Перевірений текст редактора'));assert(artifact.unresolved_fields.length>0);
+    assert(artifact.html.includes('Останній рядок'));
     assert(await page.getByRole('button',{name:'Затвердити та завантажити'}).isDisabled());
     if(process.env.REPORT_SCREENSHOT)await page.screenshot({path:process.env.REPORT_SCREENSHOT,fullPage:true});
     const selects=page.locator('select');await selects.nth(0).selectOption('zvit');
@@ -82,6 +88,8 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.getByRole('button',{name:'Згенерувати довідку'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
     await edit.click();
+    await frame.locator('.ph-title').last().fill('Редагована сторінка');
+    await frame.locator('tbody tr').first().locator('td').first().fill('Власний запис');
     await frame.locator('.m-val').nth(1).locator('[contenteditable="plaintext-only"]').first().fill('2');
     await page.getByRole('button',{name:'Завершити редагування'}).click();
     assert.equal((await frame.locator('.m-val').nth(1).textContent()).trim(),'2');
