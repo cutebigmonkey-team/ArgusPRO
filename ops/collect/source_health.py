@@ -147,6 +147,8 @@ def update(previous, record):
         latest_date = previous.get('last_post_published_at')
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),
+            'successful_checks':previous.get('successful_checks',0)+int(success),
+            'failed_checks':previous.get('failed_checks',0)+int(not success),
             'last_new_post_at':when if new else previous.get('last_new_post_at'),
             'next_check_at':next_check.isoformat(), 'host_cooldown_until':host_until.isoformat() if host_until else None,'quiet_checks':quiet,
             'source_status':label, 'collector_name':next((a['tool'] for a in record['attempts']
@@ -165,6 +167,7 @@ def update(previous, record):
             'pipeline':{'collector_rows':record.get('collector_rows'),
                         'parser_inputs':record.get('parser_inputs'),
                         'parser_exclusions':record.get('parser_exclusions'),
+                        'reported_pages':sum(len(a['pages']) for a in record['attempts'] if isinstance(a.get('pages'),list)),
                         'unique_keys':len(set(record.get('canonical_keys',[]))),
                         'new_keys':len(new),
                         'archive_verified_keys':len(set(record.get('canonical_keys',[])))},

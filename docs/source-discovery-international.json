@@ -1,0 +1,15 @@
+{
+  "finished_at": "2026-11-03T12:05:22.262521+00:00",
+  "configured": 643,
+  "cursor": "https://www.europarl.europa.eu/at-your-service/en/stay-informed/rss-feeds",
+  "attempts": [
+    {
+      "url": "https://www.europarl.europa.eu/at-your-service/en/stay-informed/rss-feeds",
+      "status": "robots_http_403"
+    }
+  ],
+  "candidates": [],
+  "counts": {},
+  "samples": [],
+  "feed_collection": []
+}

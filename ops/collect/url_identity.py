@@ -38,8 +38,17 @@ def archive_identities(rows):
     return aliases
 
 
+def url_ok(url):
+    if not isinstance(url,str):
+        return False
+    try:
+        u=urlsplit(url)
+        return u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and u.port in (None,80,443)
+    except (ValueError,TypeError):
+        return False
+
+
 def same_site(left,right):
-    from run import url_ok
     if not url_ok(left) or not url_ok(right):return False
     return urlsplit(left).hostname.removeprefix('www.')==urlsplit(right).hostname.removeprefix('www.')
 

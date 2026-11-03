@@ -163,7 +163,8 @@ def recent_live_plan(state,now,lane=None):
     stamp=state.get('last_live_planned_at') or state.get('last_live_commit_at')
     if lane in ('feeds', 'platforms'):
         stamp = state.get('live_plans', {}).get(lane)
-    return bool(stamp and timedelta(0)<=now-instant(stamp)<timedelta(minutes=4))
+    cooldown = timedelta(minutes=1 if lane=='feeds' else 4)
+    return bool(stamp and timedelta(0)<=now-instant(stamp)<cooldown)
 
 
 def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
@@ -223,6 +224,10 @@ if __name__=='__main__':
     a=p.parse_args()
     catalog=select(json.loads(Path('ops/collect/sources.json').read_text(encoding='utf-8')),a.requested_only,a.facebook_only)
     root=Path('registry');root.mkdir(exist_ok=True)
+    dynamic=root/'discovered-sources.json'
+    if (a.incremental or a.backfill) and dynamic.is_file():
+        from source_discovery import add_registered
+        catalog=add_registered(catalog,json.loads(dynamic.read_bytes()))
     if a.reviewed_social:
         from import_sheet import is_verified_profile
         state=json.loads((root/'cursors.json').read_bytes())

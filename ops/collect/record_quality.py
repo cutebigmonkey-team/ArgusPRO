@@ -46,7 +46,7 @@ def merge_observations(previous, incoming):
         result['retained_date_observed_at']=older['observed_at']
         if older.get('facebook_date_source'):
             result['facebook_date_source'] = older['facebook_date_source']
-    for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('media', 100), ('identity_aliases',100)):
+    for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('outbound_profile_links', 100), ('media', 100), ('identity_aliases',100)):
         if field in newer or field in older:
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
     for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments', 'x_references'):

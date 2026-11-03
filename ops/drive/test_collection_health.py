@@ -4,6 +4,13 @@ from pathlib import Path
 import sys
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
 from collection_health import summarize
+from collection_health import percentiles
+
+
+class LatencyTests(unittest.TestCase):
+    def test_nearest_rank_reports_sample_size_and_empty_population(self):
+        self.assertEqual(percentiles([]),{'n':0,'p50':None,'p90':None,'p99':None})
+        self.assertEqual(percentiles(range(1,101)),{'n':100,'p50':50,'p90':90,'p99':99})
 
 
 class HealthTests(unittest.TestCase):

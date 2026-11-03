@@ -13,7 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-storage'))
 from storage import validate_package, timestamp
 from drive_store import from_environment, encoded, MAX_JSON, write_parts, read_parts, reuse_snapshot_parts
 sys.path.append(str(Path(__file__).resolve().parents[1]/'collect'))
-from social_links import validated_urls
+from social_links import validated_urls, profile_links
 from source_origin import catalog_origins
 from record_quality import merge_observations, video_caption
 from url_identity import archive_identities, identity_keys
@@ -104,6 +104,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     'source_id':post.get('source_id',''),'source_url':post.get('source_url',''),
                     'source_name':str(post.get('source_name',''))[:1000],
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
+                    'outbound_profile_links':profile_links(post.get('outbound_profile_links',[])),
                     'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
                 for field in ('source_match','capture_mode','publisher_embed_url'):
@@ -158,7 +159,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     merged['discovery_is_upper_bound'] = True
                 changed = not old or any(old.get(f) != merged.get(f) for f in
                     ('text','published_at','url','files','media_urls','origin','public_comments',
-                     'instagram_comments','outbound_social_links','text_may_be_truncated','video_analysis_text'))
+                     'instagram_comments','outbound_social_links','outbound_profile_links','text_may_be_truncated','video_analysis_text'))
                 merged['updated_at'] = now() if changed else old.get('updated_at') or old.get('imported_at') or old['observed_at']
                 items[archive_id] = merged
             # The archive view is ordered by first retained discovery. Refetching

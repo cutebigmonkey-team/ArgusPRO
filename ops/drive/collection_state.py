@@ -95,6 +95,9 @@ def main():
             from news_order import pending_news
             state['first_news']=pending_news(load_snapshot(store,pointer)['items'],state.get('incremental_polling',{}),datetime.now(timezone.utc))
         path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(state),encoding='utf-8')
+        from source_discovery import registered_discoveries
+        path.with_name('discovered-sources.json').write_bytes(json.dumps({
+            'sources':registered_discoveries(store.read_json('sources.json'))}).encode())
         print(json.dumps({'prepared_cursors':len(state['sources'])}))
     else:
         report=json.loads(path.read_text(encoding='utf-8'))

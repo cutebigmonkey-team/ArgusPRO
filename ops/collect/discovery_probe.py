@@ -96,7 +96,7 @@ def start_search(root):
     return process
 
 
-def query_pages(query,cursors,read_page,*,budget=3):
+def query_pages(query,cursors,read_page,*,budget=3,source_candidates=None):
     import hashlib
     language=query.get('language','uk-UA')
     key=hashlib.sha256(json.dumps([query['platform'],query['q'],language],ensure_ascii=False).encode()).hexdigest()
@@ -112,6 +112,9 @@ def query_pages(query,cursors,read_page,*,budget=3):
             if not isinstance(results,list):raise ValueError('invalid_search_response')
             failed=payload.get('unresponsive_engines',[])
             rows=search_rows(query,payload,len(results),now()) if results else []
+            if source_candidates is not None:
+                from source_discovery import public_profiles
+                source_candidates.extend(public_profiles((r.get('url','') for r in results), 'search_result', query['q'], now()))
             for row in rows:accepted[row['canonical_key']]=row
             pages.append({'page':page,'results':len(results),'accepted':len(rows),'unresponsive_engines':failed})
             if failed and not results:
@@ -134,7 +137,7 @@ def query_pages(query,cursors,read_page,*,budget=3):
     return list(accepted.values()),{**query,'status':status,'accepted':len(accepted),'pages':pages,'next_page':cursors.get(key,{}).get('next')}
 
 
-def searches(config,disabled,root,cursors):
+def searches(config,disabled,root,cursors,source_candidates=None):
     rows=[]; reports=[]; process=start_search(root)
     try:
         ready=False
@@ -164,7 +167,7 @@ def searches(config,disabled,root,cursors):
                 return payload
             for query in config['queries'][:16]:
                 if query['platform'] in disabled:continue
-                accepted,report=query_pages(query,cursors,read_page,budget=config['pages_per_query_per_run'])
+                accepted,report=query_pages(query,cursors,read_page,budget=config['pages_per_query_per_run'],source_candidates=source_candidates)
                 rows.extend(accepted);reports.append(report)
     finally:
         if process.poll() is None:
@@ -187,15 +190,24 @@ def main():
     incoming=from_posts(input_data['posts'],disabled)
     reports={'archive_posts_scanned':len(input_data['posts']),'cross_links':len(incoming)}
     catalog=json.loads(Path(__file__).with_name('sources.json').read_text(encoding='utf-8'))['sources']
+    from source_discovery import scan, merge_candidates, mentioned_profiles, source_counts
+    from source_origin import catalog_url
+    catalog += input_data.get('registered_discoveries', [])
+    cooldowns=input_data.get('discovery_cooldowns',{})
+    validation_cursors=input_data.get('validation_cursors',{})
+    candidates, site_cursor, site_checks = scan(catalog, input_data.get('site_cursor'), disabled,cooldowns=cooldowns,
+                                               directory_sites=input_data.get('directory_sites',[]),validation_cursors=validation_cursors)
+    for post in input_data['posts']:
+        candidates.extend(mentioned_profiles(post))
     search_cursor=input_data.get('search_cursor')
     if config.get('catalog_queries'):
         from discovery_plan import plan
         queries,search_cursor=plan(catalog,search_cursor,disabled,min(16,config.get('queries_per_run',16)),
-                                  configured=config['queries'],languages=config['languages'])
+                                  configured=config['queries'],languages=config['languages'],publisher_queries=True)
         config={**config,'queries':queries}
         reports['search_scope']={**search_cursor,'selected':len(queries)}
     try:
-        indexed,report=searches(config,disabled,root,(search_cursor or {}).setdefault('continuations',{})); incoming+=indexed; reports['searches']=report
+        indexed,report=searches(config,disabled,root,(search_cursor or {}).setdefault('continuations',{}), candidates); incoming+=indexed; reports['searches']=report
         if config.get('catalog_queries'):
             from discovery_plan import advance
             search_cursor=advance(search_cursor,len(report))
@@ -233,7 +245,13 @@ def main():
     records=merge_records([],incoming)
     reports.update(format='argus-social-discovery-report-v1',run_id=os.environ['GITHUB_RUN_ID'],updated_at=now(),
                    discovered_links=len(records),monitors=monitors,upstreams=MANIFEST)
-    output={'records':records,'baselines':baselines,'report':reports,'search_cursor':search_cursor}
+    known = {catalog_url(s['url']) for s in catalog}
+    candidates = merge_candidates([], [r for r in candidates if r['platform'] not in disabled and
+                                       catalog_url(r['url']) not in known])
+    reports.update(publisher_site_checks=site_checks, candidate_counts=source_counts(candidates))
+    output={'records':records,'baselines':baselines,'report':reports,'search_cursor':search_cursor,
+            'source_candidates':candidates,'site_cursor':site_cursor,'discovery_cooldowns':cooldowns,
+            'validation_cursors':validation_cursors}
     (root/'result.json').write_text(json.dumps(output,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({'links':len(records),'cross_links':reports['cross_links'],'searches':reports['searches'],
                       'monitors':[{k:r[k] for k in ('url','status')} for r in monitors]},ensure_ascii=True))

@@ -28,6 +28,7 @@ import feedparser
 from record_quality import merge_observations
 from source_health import instant, reader_history, platform_status
 import candidate_audit
+from url_identity import url_ok
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
 HOSTS = {
@@ -50,12 +51,6 @@ IDENTITIES = {
 }
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
-
-def url_ok(url):
-    try:
-        u = urllib.parse.urlsplit(url)
-        return u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and u.port in (None,80,443)
-    except (ValueError,TypeError): return False
 
 @lru_cache(maxsize=4096)
 def public_host(host):
@@ -119,23 +114,22 @@ def telegram_html(source,limit,body):
     for node in soup.select('.tgme_widget_message[data-post]'):
         identity=node.get('data-post','')
         if not re.fullmatch(re.escape(channel)+r'/\d+',identity,re.I): continue
-        text=node.select_one('.tgme_widget_message_text'); stamp=node.select_one('time[datetime]')
+        text=node.select_one('.tgme_widget_message_text')
+        stamp=node.select_one('.tgme_widget_message_date time[datetime]') or node.select_one('time[datetime]')
+        parts=[text.get_text('\n',strip=True)] if text else []
+        for detail in node.select('.tgme_widget_message_document_title,.tgme_widget_message_poll_question,.tgme_widget_message_poll_option_text'):
+            value=detail.get_text(' ',strip=True)
+            if value and value not in parts:parts.append(value)
         media=[]
         for element in node.select('[style]'):
             media.extend(re.findall(r"url\(['\"]?(https?://[^)'\"]+)",element.get('style','')))
         media += [element.get('src') for element in node.select('video[src],audio[src],video source[src],audio source[src],img.tgme_widget_message_sticker[src]')]
         media += [element['href'] for element in node.select('a.tgme_widget_message_document[href]') if url_ok(element['href']) and urllib.parse.urlsplit(element['href']).hostname!='t.me']
-        body_text = text.get_text('\n', strip=True) if text else ''
-        question = node.select_one('.tgme_widget_message_poll_question')
-        if question:
-            poll = [question.get_text(' ',strip=True)]
-            poll.extend(option.get_text(' ',strip=True) for option in node.select('.tgme_widget_message_poll_option_text'))
-            body_text = '\n'.join(filter(None, [body_text, *poll]))
-        if not body_text and not media: continue
+        if not any(parts) and not media: continue
         item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
-                  body_text,stamp.get('datetime') if stamp else None,media)
-        from social_links import extract
-        item['outbound_social_links']=extract(str(text)) if text else []
+                  '\n'.join(parts),stamp.get('datetime') if stamp else None,media)
+        from social_links import outbound
+        item.update(outbound(str(text) if text else ''))
         items.append(item)
     return items[-limit:]
 
@@ -181,8 +175,8 @@ def feed_entries(source, entries, limit, *, base_url=None):
             continue
         item['capture_mode']='native_feed'
         item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
-        from social_links import extract
-        item['outbound_social_links']=extract(content,url)
+        from social_links import outbound
+        item.update(outbound(content,url))
         items.append(item)
         seen.add(key)
         if len(items)>=limit: break
