@@ -57,6 +57,8 @@ def commit(store,report,*,snapshot=None):
                 updated['pagination_cursor'] = cursor.get('before')
     from datetime import datetime,timezone
     from news_order import pending_news
+    if incremental and report.get('sources') and not report.get('permalink_backfill'):
+        state['last_live_commit_at']=datetime.now(timezone.utc).isoformat()
     state['first_news']=pending_news(items,state.get('incremental_polling',{}),datetime.now(timezone.utc))
     state['news_snapshot_sha']=(store.read_json('catalog.json') or {}).get('snapshot_sha256')
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)

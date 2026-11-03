@@ -117,6 +117,7 @@ if __name__=='__main__':
     group.add_argument('--facebook-only',action='store_true')
     group.add_argument('--incremental',action='store_true')
     group.add_argument('--backfill',action='store_true')
+    p.add_argument('--timer',action='store_true')
     group.add_argument('--reviewed-social',action='store_true')
     from registry import ENGINES
     p.add_argument('--platform',choices=('all','meta',*ENGINES),default='all')
@@ -161,5 +162,10 @@ if __name__=='__main__':
             catalog={**catalog,'sources':[backfill],'permalink_backfill':True}
         else:
             catalog = due_batch(catalog,state,enabled,clock)
+            if a.timer and state.get('last_live_commit_at'):
+                from source_health import instant
+                age=clock-instant(state['last_live_commit_at'])
+                if timedelta(0)<=age<timedelta(minutes=4):
+                    catalog.update(sources=[],live_order=[],news_signals={},collection_scope='recent live publication already acknowledged')
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     print(json.dumps({'sources':len(catalog['sources']),'platforms':dict(collections.Counter(s['platform'] for s in catalog['sources']))}))

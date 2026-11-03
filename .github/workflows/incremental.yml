@@ -18,6 +18,9 @@ on:
       backfill:
         type: boolean
         default: false
+      timer_tick:
+        type: boolean
+        default: false
       reviewed_platform:
         type: string
         default: all
@@ -64,11 +67,14 @@ jobs:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           REVIEWED_PLATFORM: ${{ inputs.reviewed_platform }}
           HISTORY: ${{ inputs.backfill }}
+          TIMER_TICK: ${{ inputs.timer_tick }}
         run: |
           if [ "$HISTORY" = "true" ]; then
             python ops/collect/catalog_scope.py --backfill --platform "$REVIEWED_PLATFORM"
           elif [ "$REVIEWED_SOCIAL" = "true" ]; then
             python ops/collect/catalog_scope.py --reviewed-social --platform "$REVIEWED_PLATFORM"
+          elif [ "$TIMER_TICK" = "true" ]; then
+            python ops/collect/catalog_scope.py --incremental --timer
           else
             python ops/collect/catalog_scope.py --incremental
           fi

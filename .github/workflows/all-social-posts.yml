@@ -7,7 +7,7 @@ on:
       operation:
         description: Run the collectors or backfill catalog origin in the existing archive
         type: choice
-        options: [collect, collect-public, incremental, history, article-backfill, reviewed-social, reclassify]
+        options: [collect, collect-public, incremental, timer-live, history, article-backfill, reviewed-social, reclassify]
         default: collect
       source_id:
         description: Registered publisher ID for a confirmed missing public article
@@ -27,7 +27,7 @@ permissions:
   contents: read
 jobs:
   incremental:
-    if: inputs.operation == 'incremental' || inputs.operation == 'history' || inputs.operation == 'article-backfill' || inputs.operation == 'reviewed-social'
+    if: contains(fromJSON('["incremental","timer-live","history","article-backfill","reviewed-social"]'), inputs.operation)
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
     with:
       source_id: ${{ (inputs.operation == 'article-backfill' || inputs.operation == 'history') && inputs.source_id || '' }}
@@ -35,6 +35,7 @@ jobs:
       public_observation: ${{ inputs.operation == 'article-backfill' && inputs.public_observation || '' }}
       reviewed_social: ${{ inputs.operation == 'reviewed-social' }}
       backfill: ${{ inputs.operation == 'history' }}
+      timer_tick: ${{ inputs.operation == 'timer-live' }}
       reviewed_platform: ${{ inputs.platform || 'all' }}
     secrets:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
@@ -60,7 +61,7 @@ jobs:
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
         run: python ops/drive/reclassify.py --apply
   collect:
-    if: inputs.operation != 'reclassify' && inputs.operation != 'history' && inputs.operation != 'incremental' && inputs.operation != 'article-backfill' && inputs.operation != 'reviewed-social' && (github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true')
+    if: ${{ !contains(fromJSON('["reclassify","history","incremental","timer-live","article-backfill","reviewed-social"]'), inputs.operation) && (github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true') }}
     uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
     with:
       requested_only: false
