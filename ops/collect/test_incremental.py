@@ -92,6 +92,23 @@ class IncrementalTests(unittest.TestCase):
             self.assertEqual(len(rows),17)
             self.assertFalse(cursor['start'])
 
+    def test_missing_atom_checks_new_uploads_before_resuming_pending_details(self):
+        import youtube_history as history
+        from urllib.error import HTTPError
+        source={'platform':'youtube','url':'https://www.youtube.com/channel/UC'+'a'*22}
+        channel='UC'+'a'*22
+        prior={'channel':channel,'uploads_head':['old'],'pending':['waiting'],'start':56}
+        def detail(src,owner,video):
+            return {'canonical_key':'youtube:'+video,'published_at':datetime.now(timezone.utc).isoformat()}
+        with patch.object(history,'fetch',side_effect=HTTPError(source['url'],404,'missing',{},None)), patch.object(
+                history,'uploads',return_value=['breaking','old']) as listing, patch.object(history,'watch',side_effect=detail), patch.object(history.time,'sleep'):
+            rows,_,_,state=history.collect(source,prior,details=1)
+            self.assertEqual([r['canonical_key'] for r in rows],['youtube:breaking'])
+            self.assertEqual(state['pending'],['waiting'])
+            rows,_,_,state=history.collect(source,state,details=1)
+            self.assertEqual([r['canonical_key'] for r in rows],['youtube:waiting'])
+            self.assertTrue(all(call.args==(channel,1) for call in listing.call_args_list))
+
     def test_missing_atom_feed_checks_the_verified_uploads_playlist(self):
         import youtube_history as history
         from urllib.error import HTTPError

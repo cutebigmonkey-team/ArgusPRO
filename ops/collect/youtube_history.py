@@ -137,7 +137,7 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
     if backfill and not previous.get('history_initialized'):
         state.update(start=1,pending=[],boundary=[],page_recent=False,history_initialized=True)
     elif atom_status=='http_404' and not state.get('start') and not backfill:
-        state.update(start=1,pending=[],boundary=[],page_recent=False)
+        state.update(start=1,next_start=None,pending=[],boundary=[],page_recent=False)
     elif not backfill and head and len(head)>=15 and not set(head).intersection(previous.get('head',[])) and any(
             not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows):
         # Overlap on every new head gap, retaining the older boundary until covered.
@@ -147,9 +147,24 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
     found=[]
     unavailable=0
     try:
-        if not state.get('pending'):
+        live_uploads = atom_status=='http_404' and not backfill
+        first_page = None
+        if live_uploads:
+            first_page=uploads(channel,1)
+            known=set(previous.get('uploads_head',[]))
+            additions=[video for video in first_page if video not in known]
+            pending=state.get('pending',[])
+            state['uploads_head']=first_page
+            if first_page and not known.intersection(first_page):
+                # First use, or a whole page arrived since the previous poll.
+                state.update(start=1,next_start=PAGE-4 if len(first_page)==PAGE else None)
+            if additions:
+                state['pending']=list(dict.fromkeys(additions+pending))
+            if not state.get('pending') and state.get('start')==1 and not additions:
+                state['start']=state.get('next_start')
+        if not state.get('pending') and state.get('start'):
             start=state['start']
-            ids=uploads(channel,start)
+            ids=first_page if start==1 and first_page is not None else uploads(channel,start)
             boundary=set(state.get('boundary',[]))
             end=next((i for i,v in enumerate(ids) if v in boundary),len(ids))
             state.update(pending=[v for v in ids[:end] if v not in head],page_recent=False,
