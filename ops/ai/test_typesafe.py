@@ -86,6 +86,24 @@ class ContractTests(unittest.TestCase):
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def worker(self,store,client,**config):
         return Worker(store,client,{'requests_per_second':100,'tokens_per_second':1000000,**config},clock=lambda:NOW)
+    async def test_weekly_queue_prefers_recent_eligible_text_even_if_its_duplicate_is_old(self):
+        store=Store();client=Client()
+        old='2020-01-01T00:00:00Z'
+        items=[{**POST,'id':'older','published_at':old,'text':'Older'},
+               {**POST,'id':'copy','published_at':old},
+               {**POST,'id':'future','published_at':'2030-01-01T00:00:00Z','text':'Future'},POST]
+        await self.worker(store,client,max_posts=1,public_dsns_consent=True).run({**SNAPSHOT,'items':items},{})
+        self.assertEqual([c['state'] for c in client.calls],[POST['text']])
+        self.assertEqual(len(store.files[LEDGER]['jobs']),1)
+    async def test_large_request_does_not_block_a_smaller_approved_one(self):
+        store=Store();client=Client()
+        long={**POST,'id':'long','text':'A'*3000}
+        limit=len(request_body(POST['text']))
+        await self.worker(store,client,public_dsns_consent=True,daily_input_tokens=limit,max_posts=1).run(
+            {**SNAPSHOT,'items':[long,POST]}, {})
+        self.assertEqual([c['state'] for c in client.calls],[POST['text']])
+        budget=next(iter(store.files[LEDGER]['days'].values()))
+        self.assertEqual(budget['reserved_tokens'],limit)
     async def test_replay_dedup_and_private_snapshot_binding(self):
         store=Store();client=Client();w=self.worker(store,client)
         await w.run(SNAPSHOT,policy());await self.worker(store,client).run(SNAPSHOT,policy())

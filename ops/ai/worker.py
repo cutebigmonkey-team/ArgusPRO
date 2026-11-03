@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'drive'))
 from drive_store import from_environment, encoded
 from publish import load_snapshot
 from typesafe import ApiError, Client, MODEL, VERSION, request_body, validate
-from reporting import build_reports
+from reporting import build_reports, timestamp
 from privacy import official_channels, verified_public, RESTRICTED
 
 LEDGER = 'typesafe-ledger-v1.json'
@@ -108,6 +108,7 @@ class Worker:
         day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
         budget = self.ledger['days'].setdefault(day, {'reserved_tokens': 0, 'requests': 0, 'input_tokens': 0, 'output_tokens': 0})
         bindings, statuses, pending = {}, {}, {}
+        recent = {}
         for item in snapshot['items']:
             text = approved_text(item, policy, now, self.public_dsns_consent, self.channels)
             if text is None:
@@ -120,8 +121,23 @@ class Worker:
             key = hashlib.sha256(body + VERSION.encode()).hexdigest()
             bindings[item['id']] = key
             job = self.ledger['jobs'].get(key, {})
-            if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now): pending[key] = body
-        keys = list(pending)[:self.max_posts] if now >= self.ledger.get('pause_until', 0) else []
+            if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now):
+                pending[key] = body
+                published = timestamp(item.get('published_at'))
+                if published is not None and now - 7 * 86400 <= published <= now:
+                    recent[key] = max(recent.get(key, published), published)
+        # Prioritize this week's report. Keep archive order for the backlog.
+        # A long request that cannot fit today must not block a smaller one.
+        remaining = self.daily_tokens - budget['reserved_tokens']
+        slots = min(self.max_posts, self.daily_requests - budget['requests'])
+        keys = []
+        if now >= self.ledger.get('pause_until', 0):
+            for key in sorted(pending, key=lambda k: recent.get(k, float('-inf')), reverse=True):
+                if len(keys) >= slots: break
+                size = len(pending[key])
+                if size <= remaining:
+                    keys.append(key)
+                    remaining -= size
         stop = False
         for offset in range(0, len(keys), self.batch_size):
             wave = []
