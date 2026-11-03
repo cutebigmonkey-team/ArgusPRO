@@ -14,7 +14,7 @@ def cooling_hosts(catalog, state, now):
     from source_health import LIMITED, instant
     cooling = set()
     for source in catalog['sources']:
-        for section in ('incremental_polling','polling'):
+        for section in ('incremental_polling','polling','history_polling'):
             entry = state.get(section,{}).get(source['id'],{})
             if (entry.get('url') == source['url'] and entry.get('collector_status') in LIMITED
                     and entry.get('next_check_at') and instant(entry['next_check_at']) > now):
@@ -46,9 +46,40 @@ def due_batch(catalog, state, enabled, now, budget=24):
         if not when or instant(when) <= now:
             due.append((instant(when).timestamp() if when else 0, key, source))
     due.sort(key=lambda row: row[:2])
-    fast = [s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:budget//2]
-    selected = {s['id'] for s in fast}
-    return {**catalog, 'sources':(fast+[s for _,k,s in due if k not in selected])[:budget]}
+    signals=state.get('first_news',{})
+    published=[]
+    for _,sid,source in due:
+        signal=signals.get(sid,{})
+        if signal.get('url')==source['url'] and signal.get('published_at'):
+            stamp=instant(signal['published_at'])
+            if 0<=(now-stamp).total_seconds()<=48*3600:published.append((stamp,sid,source))
+    first=[s for _,_,s in sorted(published)[:max(1,budget//2)]]
+    if not first:
+        first=[s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:budget//2]
+    selected={s['id'] for s in first}
+    ordered=(first+[s for _,k,s in due if k not in selected])[:budget]
+    return {**catalog,'sources':ordered,'live_order':[s['id'] for s in ordered],
+            'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
+
+
+def history_batch(catalog,state,enabled,now,per_platform=2):
+    from source_health import instant, BLOCKED, LIMITED
+    cooling=cooling_hosts(catalog,state,now)
+    groups=collections.defaultdict(list)
+    for source in catalog['sources']:
+        platform=source['platform']
+        if platform not in enabled or not source.get('enabled',True):continue
+        host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
+        if host in cooling:continue
+        checks=[state.get(k,{}).get(source['id'],{}) for k in ('polling','incremental_polling')]
+        checks=[r for r in checks if r.get('url')==source['url']]
+        if any(r.get('collector_status') in BLOCKED|LIMITED and r.get('next_check_at') and instant(r['next_check_at'])>now for r in checks):continue
+        prior=state.get('history_polling',{}).get(source['id'],{})
+        if prior.get('url')!=source['url']:prior={}
+        if prior.get('next_check_at') and instant(prior['next_check_at'])>now:continue
+        groups[platform].append((prior.get('last_checked_at',''),source['id'],source))
+    return {**catalog,'sources':[s for group in groups.values() for _,_,s in sorted(group)[:per_platform]],
+            'collection_scope':'bounded historical collection','cooling_platforms':sorted(cooling)}
 
 
 def select(catalog,requested_only=False,facebook_only=False):
@@ -67,6 +98,7 @@ if __name__=='__main__':
     group.add_argument('--requested-only',action='store_true')
     group.add_argument('--facebook-only',action='store_true')
     group.add_argument('--incremental',action='store_true')
+    group.add_argument('--backfill',action='store_true')
     group.add_argument('--reviewed-social',action='store_true')
     p.add_argument('--platform',choices=('all','meta','facebook','instagram','x','youtube','threads','tiktok'),default='all')
     a=p.parse_args()
@@ -82,13 +114,15 @@ if __name__=='__main__':
         catalog={**catalog,'sources':profiles,'collection_scope':'verified general social profiles',
                  'platform_scope':sorted({s['platform'] for s in profiles}),
                  'cooling_platforms':sorted(cooling & {s['platform'] for s in profiles})}
-    if a.incremental:
+    if a.incremental or a.backfill:
         from registry import validate
         registry = validate(json.loads((root/'collectors.json').read_bytes()))
         enabled = {r['platform'] for r in registry['collectors'] if r['enabled']}
         state=json.loads((root/'cursors.json').read_bytes())
         clock=datetime.now(timezone.utc)
-        if os.getenv('BACKFILL_SOURCE') or os.getenv('BACKFILL_URL'):
+        if a.backfill:
+            catalog=history_batch(catalog,state,enabled,clock)
+        elif os.getenv('BACKFILL_SOURCE') or os.getenv('BACKFILL_URL'):
             from url_identity import same_site
             from source_health import LIMITED, instant
             source=next((s for s in catalog['sources'] if s['id']==os.getenv('BACKFILL_SOURCE')),None)

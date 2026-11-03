@@ -23,11 +23,12 @@ def next_before(source,body,before=None):
     return None,'public_history_exhausted'
 
 
-def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time.sleep):
+def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time.sleep,*,max_posts=10000,seconds=85,live=False):
     from cloud_social import require_cloud,telegram_page
     from run import fetch,error_code,now,telegram_html
     require_cloud()
-    if not 1<=max_pages<=5: raise ValueError('invalid_page_budget')
+    if not 1<=max_pages<=200: raise ValueError('invalid_page_budget')
+    deadline=time.monotonic()+seconds
     channel=urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
     if not re.fullmatch(r'[A-Za-z0-9_]{3,64}',channel): raise ValueError('invalid_channel')
     previous=previous or {}; fetcher=fetcher or fetch; parser=parser or telegram_page
@@ -38,12 +39,25 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
     if ((head is not None and (type(head) is not int or head<1)) or len(gaps)>16 or
             any(len(pair)!=2 or any(type(n) is not int for n in pair) or not 0<pair[1]<pair[0] for pair in gaps)):
         raise ValueError('invalid_history_cursor')
+    stop='page_budget'
     for index in range(max_pages):
-        fill_gap=index>0 and bool(gaps) and (index==1 or exhausted)
+        if index and (len(result)>=max_posts or time.monotonic()>=deadline):
+            stop='post_budget' if len(result)>=max_posts else 'time_budget'
+            break
+        if index and live and not gaps and head and previous.get('head_id'):
+            stop='head_checkpoint'
+            break
+        fill_gap=index>0 and bool(gaps) and (live or index%2==1 or exhausted)
         cursor=None if index==0 else gaps[0][0] if fill_gap else before
         url='https://t.me/s/'+channel+('?'+'before='+str(cursor) if cursor else '')
         try:
-            body,final=fetcher(url)
+            try:
+                body,final=fetcher(url)
+            except Exception as exc:
+                if error_code(exc) not in ('timeout','network_error','http_502','http_503','http_504') or time.monotonic()+3>=deadline:raise
+                import random
+                pause(1+random.random())
+                body,final=fetcher(url)
             if urlsplit(final).hostname!='t.me' or urlsplit(final).path.rstrip('/')!='/s/'+channel:
                 raise ValueError('unexpected_telegram_redirect')
             parser_error = None
@@ -91,7 +105,9 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             update={'url':source['url'],'before':before,'exhausted':exhausted,'updated_at':now(),
                     'head_id':head,'gaps':[pair.copy() for pair in gaps],
                     'scope':'anonymous_public_history','tool':'tg-radar+TelegramChannels'}
-            if exhausted and not gaps: break
+            if exhausted and not gaps:
+                stop='public_history_exhausted'
+                break
             pause(1)
         except Exception as error:
             status=error_code(error); pages.append({'before':cursor,'status':status,'posts':0}); break
@@ -99,5 +115,5 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
     overall='ok' if result and status in ('more_public_history','public_history_exhausted') else status
     return list(result.values()),overall,[{'tool':'telegram_public_history','status':overall,'posts':len(result),
         'raw_rows':sum(p.get('raw_rows',0) for p in pages),
-        'pages':pages,'history_state':'public_history_exhausted' if exhausted else 'pending',
+        'pages':pages,'stop_reason':stop if overall=='ok' else status,'history_state':'public_history_exhausted' if exhausted else 'pending',
         'full_platform_history_guaranteed':False}],update

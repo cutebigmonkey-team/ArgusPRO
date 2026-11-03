@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 import re
+import time
 from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qs
 
 
@@ -81,6 +82,7 @@ def page_error(url,body):
 
 async def collect(browser,source,limit):
     from run import error_code
+    import candidate_audit,depth
     platform=source['platform']
     if platform=='facebook':
         from facebook_feed import collect as collect_feed
@@ -110,18 +112,29 @@ async def collect(browser,source,limit):
                 failure=page_error(page.url,body)
                 if failure:raise ValueError(failure)
                 # Collect before each scroll: virtualized feeds remove earlier cards.
-                for step in range(4):
+                max_pages,_,seconds=depth.policy('browser')
+                deadline=time.monotonic()+seconds
+                idle=0
+                for step in range(max_pages):
+                    failure=page_error(page.url,await page.locator('body').inner_text(timeout=2500))
+                    if failure:raise ValueError(failure)
+                    before=len(items)
                     rows=await page.evaluate(script)
+                    candidate_audit.count('browser_observations')
                     for item in normalize_rows(source,rows,limit):
                         items[item['canonical_key']]=item
-                    if len(items)>=limit:break
-                    await page.evaluate('window.scrollBy(0,window.innerHeight)')
-                    await page.wait_for_timeout(900)
+                    idle=idle+1 if len(items)==before else 0
+                    if len(items)>=limit or idle>=depth.CONFIG['platforms']['browser']['idle_observations'] or time.monotonic()>=deadline:break
+                    await page.evaluate('window.scrollBy(0,Math.max(window.innerHeight,document.documentElement.clientHeight))')
+                    await page.wait_for_timeout(900+400*idle)
                 if items:return list(items.values())[:limit]
                 last='login_required' if re.search(r'sign in|log in|увійти|войти',body,re.I) else 'unverified_markup'
             except Exception as error:
                 last=error_code(error)
-                if last in ('http_429','challenge_required'):
+                if last in ('http_401','http_403','http_429','challenge_required','login_required'):
+                    if items:
+                        candidate_audit.count('browser_stop_'+last)
+                        return list(items.values())[:limit]
                     raise ValueError(last) from None
         if last!='no_public_posts':raise ValueError(last)
         return []

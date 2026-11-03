@@ -478,19 +478,22 @@ async def run(args):
     cursors={}; state_updates={}; polling={}
     adaptive=getattr(args,'adaptive',False)
     incremental=getattr(args,'incremental',False)
+    import depth
+    backfill=getattr(args,'backfill',False)
+    depth.mode.set('backfill' if backfill else 'live')
     batch_time=dt.datetime.now(dt.timezone.utc)
-    hours=getattr(args,'window_hours',0)
+    hours=0 if backfill else getattr(args,'window_hours',0)
     since=batch_time-dt.timedelta(hours=hours) if hours and not catalog.get('permalink_backfill') else None
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
-        cursors=state.get('incremental_sources' if incremental else 'sources',{})
+        cursors=state.get('history_sources' if backfill else 'incremental_sources' if incremental else 'sources',{})
         if incremental:
             # A verified daily Telegram head is a safe starting point. The
             # fast lane only needs to catch up from it, not re-read deep history.
             cursors={**{k:{**v,'before':None,'exhausted':True,'updated_at':None} for k,v in state.get('sources',{}).items()
                         if v.get('head_id')},**cursors}
-        polling=state.get('incremental_polling' if incremental else 'polling',{})
+        polling=state.get('history_polling' if backfill else 'incremental_polling' if incremental else 'polling',{})
     semaphore=asyncio.Semaphore(3)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
@@ -500,7 +503,7 @@ async def run(args):
     x_reads = {}
     async with async_playwright() as playwright:
         import shutil
-        browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental else None)
+        browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental or backfill else None)
         def health(source):
             previous=polling.get(source['id'],{})
             return previous if previous.get('url')==source['url'] else {}
@@ -510,7 +513,10 @@ async def run(args):
                             'platform':source['platform'],'status':status,'posts':0,'seconds':0,
                             'canonical_keys':[],'attempts':[],'full_history_verified':False})
 
+        started_sources=[]
         async def collect_one(source):
+            started_sources.append(source['id'])
+            page_budget,post_budget,seconds=depth.policy(source['platform'])
             normalization=candidate_audit.start()
             candidate_audit.publication_window.set(since)
             primary_result=x_reads.get(source['id'])
@@ -529,23 +535,31 @@ async def run(args):
                 try:
                     if not source_valid(source): raise ValueError('invalid_source')
                     cursor=cursors.get(source['id'],{})
-                    native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental else None
-                    items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,parser=native)
+                    native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental or backfill else None
+                    items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,
+                        parser=native,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
                     if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
                 except Exception as error:
                     status=error_code(error)
                     items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
-            elif incremental and source['platform'] in ('rss','mailru'):
+            elif (incremental or backfill) and source['platform'] in ('rss','mailru'):
                 from feed_history import collect as collect_feed
                 cursor=cursors.get(source['id'],{})
-                items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {})
+                items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {},
+                    window_hours=0 if backfill else hours or 48,max_pages=page_budget,max_posts=post_budget,seconds=seconds)
                 if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
-            elif incremental and source['platform']=='youtube':
+            elif (incremental or backfill) and source['platform']=='youtube':
                 from youtube_history import collect as collect_youtube
                 cursor=cursors.get(source['id'],{})
-                items,status,attempts,update=await asyncio.to_thread(collect_youtube,source,cursor if cursor.get('url')==source['url'] else {})
+                items,status,attempts,update=await asyncio.to_thread(collect_youtube,source,cursor if cursor.get('url')==source['url'] else {},
+                    backfill=backfill,details=depth.CONFIG['platforms']['youtube'][depth.mode.get()+'_details'],seconds=seconds)
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
-            else:items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
+            else:
+                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
+                for wall in ('http_401','http_403','http_429','challenge_required','login_required'):
+                    if normalization.get('browser_stop_'+wall):
+                        status=wall
+                        break
             if can_request and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:
                     async with asyncio.timeout(max(.01,150-(time.monotonic()-begin))):
@@ -613,6 +627,7 @@ async def run(args):
             record['canonical_keys']=sorted({p['canonical_key'] for p in items})
             record['collector_rows']=len(items)
             record['parser_inputs']=normalization.pop('raw_input',0)
+            record['browser_observations']=normalization.pop('browser_observations',0)
             record['parser_exclusions']=dict(normalization)
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
@@ -621,7 +636,7 @@ async def run(args):
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
             checkpoint=state_updates.get(source['id'],{})
-            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('start')))
+            record['remaining_ranges']=len(checkpoint.get('gaps',[])) + len(checkpoint.get('pending',[])) + int(bool(checkpoint.get('start'))) + int(bool(checkpoint.get('before') and not checkpoint.get('exhausted')))
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
@@ -674,6 +689,9 @@ async def run(args):
                     skipped(source,'not_due')
                 else:
                     ready.append(source)
+        if incremental and catalog.get('live_order'):
+            priority={sid:i for i,sid in enumerate(catalog['live_order'])}
+            ready.sort(key=lambda source:priority.get(source['id'],len(priority)))
         async def collect_x_batch(group):
             from source_adapters import prime_x_sources
             async with semaphore:
@@ -703,7 +721,10 @@ async def run(args):
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
             'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
-    if incremental: report['incremental'] = True
+    if incremental:
+        report.update(incremental=True,live_order=catalog.get('live_order',[]),started_sources=started_sources,
+                      news_signals=catalog.get('news_signals',{}))
+    if backfill: report['backfill'] = True
     if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}
     if catalog.get('permalink_backfill'): report['permalink_backfill'] = True
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -726,6 +747,7 @@ if __name__=='__main__':
     parser.add_argument('--cursors')
     parser.add_argument('--adaptive',action='store_true')
     parser.add_argument('--incremental',action='store_true')
+    parser.add_argument('--backfill',action='store_true')
     parser.add_argument('--window-hours',type=int,choices=range(0,169),metavar='0..168',default=0)
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')

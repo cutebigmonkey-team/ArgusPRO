@@ -51,7 +51,8 @@ def rows(body,crawl):
     return list(items.values()),inputs
 
 
-def collect(crawl, url, previous, cutoff):
+def collect(crawl, url, previous, cutoff, *, deadline=float('inf')):
+    import time
     from run import error_code, now
     from source_health import instant
     body,_=crawl.read(url)
@@ -59,10 +60,12 @@ def collect(crawl, url, previous, cutoff):
     targets=links[:1]
     cursor=previous.get('sitemap_next')
     if len(links)>1:
-        targets.append(cursor if cursor in links[1:] else links[1])
+        start=links.index(cursor) if cursor in links[1:] else 1
+        targets.extend((links[start:]+links[1:start])[:max(0,crawl.max_pages-2)])
     items={};inputs=0;status='ok'
     for target in targets or [url]:
         try:
+            if items and (time.monotonic()>=deadline or len(items)>=crawl.limit): break
             data,_=crawl.read(target) if links else (body,url)
             posts,count=rows(data,crawl)
             inputs+=count
@@ -77,4 +80,4 @@ def collect(crawl, url, previous, cutoff):
     if status=='ok' and not items:status='no_new_posts' if inputs else 'unverified_markup'
     update={'url':crawl.source['url'],'sitemap_next':cursor,'updated_at':now()} if inputs else None
     return list(items.values()),status,[{'tool':'publisher_news_sitemap','posts':len(items),'raw_rows':inputs,
-           'status':status,'index_sections':len(links),'sections_checked':len(targets) if status in ('ok','no_new_posts') else None}],update
+           'status':status,'index_sections':len(links),'sections_checked':crawl.pages-1 if links else 1}],update

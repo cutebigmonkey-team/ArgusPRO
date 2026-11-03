@@ -13,14 +13,16 @@ from url_identity import archive_identities
 
 def commit(store,report,*,snapshot=None):
     state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
-    archived=archive_identities((snapshot if snapshot is not None else load_snapshot(store))['items'])
+    items=(snapshot if snapshot is not None else load_snapshot(store))['items']
+    archived=archive_identities(items)
     for source in report['sources']:
         for key in source.get('canonical_keys',[]):
             if key not in archived: raise ValueError('cursor_before_archive')
     incremental = report.get('incremental') is True
-    cursors = state.setdefault('incremental_sources', {}) if incremental else state['sources']
+    history=report.get('backfill') is True
+    cursors = state.setdefault('history_sources',{}) if history else state.setdefault('incremental_sources', {}) if incremental else state['sources']
     valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
-           (incremental and r['platform'] in ('rss','mailru','youtube'))}
+           ((incremental or report.get('backfill')) and r['platform'] in ('rss','mailru','youtube'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
         before=value.get('before')
@@ -35,7 +37,7 @@ def commit(store,report,*,snapshot=None):
     for row in report['sources']:
         if 'checked_at' not in row or 'new_keys' not in row:
             continue
-        health = state.setdefault('incremental_polling' if incremental else 'polling', {})
+        health = state.setdefault('history_polling' if history else 'incremental_polling' if incremental else 'polling', {})
         key = row['source_id']
         updated = update(health.get(key, {}), row)
         if updated:
@@ -46,6 +48,9 @@ def commit(store,report,*,snapshot=None):
             cursor = cursors.get(key, {})
             if cursor.get('url') == row['url']:
                 updated['pagination_cursor'] = cursor.get('before')
+    from datetime import datetime,timezone
+    from news_order import pending_news
+    state['first_news']=pending_news(items,state.get('incremental_polling',{}),datetime.now(timezone.utc))
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
     if store.read_json('collection-cursors.json')!=state: raise ValueError('cursor_readback_mismatch')
     return {'telegram_sources_with_cursor':len(state['sources']),
@@ -57,6 +62,10 @@ def main():
     store=from_environment(); store.assert_private(); path=Path(args.path)
     if args.action=='prepare':
         state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+        if 'first_news' not in state:
+            from datetime import datetime,timezone
+            from news_order import pending_news
+            state['first_news']=pending_news(load_snapshot(store)['items'],state.get('incremental_polling',{}),datetime.now(timezone.utc))
         path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(state),encoding='utf-8')
         print(json.dumps({'prepared_cursors':len(state['sources'])}))
     else:

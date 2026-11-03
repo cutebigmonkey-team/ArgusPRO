@@ -98,7 +98,8 @@ def uploads(channel, start):
     return [e['id'] for e in entries]
 
 
-def collect(source, previous):
+def collect(source, previous, *, backfill=False,details=4,seconds=45):
+    deadline=time.monotonic()+seconds
     channel=resolve(source,fetch)
     if source.get('backfill_url'):
         u=urlsplit(source['backfill_url'])
@@ -125,8 +126,10 @@ def collect(source, previous):
     attempts=[{'tool':'youtube_native_atom','posts':len(rows),'status':'ok' if rows else 'no_public_posts'}]
     if previous.get('channel')!=channel:previous={}
     state={**previous,'channel':channel,'url':source['url'],'head':head,'updated_at':now()}
-    cutoff=datetime.now(timezone.utc)-timedelta(hours=48)
-    if head and len(head)>=15 and not set(head).intersection(previous.get('head',[])) and any(
+    cutoff=datetime.min.replace(tzinfo=timezone.utc) if backfill else datetime.now(timezone.utc)-timedelta(hours=48)
+    if backfill and not previous.get('history_initialized'):
+        state.update(start=1,pending=[],boundary=[],page_recent=False,history_initialized=True)
+    elif not backfill and head and len(head)>=15 and not set(head).intersection(previous.get('head',[])) and any(
             not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows):
         # Overlap on every new head gap, retaining the older boundary until covered.
         state.update(start=1,pending=[],boundary=previous.get('boundary',previous.get('head',[])),page_recent=False)
@@ -145,7 +148,8 @@ def collect(source, previous):
             # Native entries also count toward the age of the page.
             if set(head).intersection(ids[:end]):
                 state['page_recent']=any(not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows)
-        for video in state['pending'][:4]:
+        for video in state['pending'][:details]:
+            if time.monotonic()>=deadline:break
             try:item=watch(source,channel,video)
             except ValueError as error:
                 if str(error)!='video_unavailable':raise

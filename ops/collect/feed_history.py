@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin
 
 import feedparser
+import time
 
 from crawl_common import CrawlState
 from run import error_code, feed_entries, now
@@ -27,14 +28,15 @@ def backfill_article(source):
     return posts,status,[{'tool':'public_article_backfill','status':status,'posts':len(posts)}],None
 
 
-def collect(source, previous, *, window_hours=48):
+def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, seconds=45):
     if source.get('backfill_url'):return backfill_article(source)
-    crawl = CrawlState(source, 100, 3)
+    crawl = CrawlState(source, max_posts, max_pages)
+    deadline=time.monotonic()+seconds
     pending = list(previous.get('pending', []))
     visited = set()
     items = {}
     pages = []
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours) if window_hours else datetime.min.replace(tzinfo=timezone.utc)
     status = 'ok'
     head = source['url']
     from news_sitemap import declared,collect as sitemap_posts
@@ -42,11 +44,13 @@ def collect(source, previous, *, window_hours=48):
     sitemap=declared(crawl)
     if sitemap:
         try:
-            result=sitemap_posts(crawl,sitemap,previous,cutoff)
+            result=sitemap_posts(crawl,sitemap,previous,cutoff,deadline=deadline)
             if result[1]!='unverified_markup':return result
         except Exception as exc:
             if crawl.stopped or error_code(exc) in ('http_401','http_403','http_429'):raise
     for index in range(crawl.max_pages):
+        if index and (time.monotonic()>=deadline or len(items)>=max_posts):
+            break
         if index and not pending:
             break
         url = pending[0] if index else head
@@ -61,7 +65,7 @@ def collect(source, previous, *, window_hours=48):
                 links = crawl.consume(body, final)
                 links += crawl.pending
                 rows = list(crawl.items.values())
-                more = links if index == 0 else []
+                more = links
             else:
                 rows = feed_entries(source, parsed.entries, len(parsed.entries), base_url=final)
                 rows = [p for p in rows if crawl.allowed(p['post_url'])]
@@ -79,7 +83,7 @@ def collect(source, previous, *, window_hours=48):
                 for link in more:
                     if crawl.allowed(link) and link not in visited and link not in pending:
                         pending.append(link)
-            if len(pending) > 64:
+            if len(pending) > 2048:
                 # Keep the last committed frontier and retry. Never truncate unseen work.
                 return list(items.values()), 'feed_continuation_overflow', [
                     {'tool':'public_feed_history','status':'feed_continuation_overflow','posts':len(items)}], None

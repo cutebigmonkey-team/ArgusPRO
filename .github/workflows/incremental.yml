@@ -15,6 +15,9 @@ on:
       reviewed_social:
         type: boolean
         default: false
+      backfill:
+        type: boolean
+        default: false
       reviewed_platform:
         type: string
         default: all
@@ -27,7 +30,7 @@ permissions:
   contents: read
 # Coalesce ticks before collection starts. Completed batches use the writer queue.
 concurrency:
-  group: ${{ inputs.reviewed_social && 'argus-reviewed-social-poll' || 'argus-incremental-poll' }}
+  group: ${{ inputs.backfill && 'argus-history-poll' || inputs.reviewed_social && 'argus-reviewed-social-poll' || 'argus-incremental-poll' }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -60,8 +63,11 @@ jobs:
           PUBLIC_OBSERVATION: ${{ inputs.public_observation }}
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           REVIEWED_PLATFORM: ${{ inputs.reviewed_platform }}
+          HISTORY: ${{ inputs.backfill }}
         run: |
-          if [ "$REVIEWED_SOCIAL" = "true" ]; then
+          if [ "$HISTORY" = "true" ]; then
+            python ops/collect/catalog_scope.py --backfill
+          elif [ "$REVIEWED_SOCIAL" = "true" ]; then
             python ops/collect/catalog_scope.py --reviewed-social --platform "$REVIEWED_PLATFORM"
           else
             python ops/collect/catalog_scope.py --incremental
@@ -78,7 +84,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.size != '0'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.reviewed_social && 45 || 12 }}
+    timeout-minutes: ${{ inputs.reviewed_social && 45 || inputs.backfill && 20 || 12 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -94,7 +100,7 @@ jobs:
           path: registry
       - if: inputs.reviewed_social
         run: python -m playwright install chromium
-      - if: inputs.reviewed_social && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform)
+      - if: inputs.backfill || (inputs.reviewed_social && contains(fromJSON('["all","x","threads"]'), inputs.reviewed_platform))
         uses: ./.github/actions/source-adapters
         with:
           media: 'false'
@@ -105,8 +111,13 @@ jobs:
       - env:
           REVIEWED_SOCIAL: ${{ inputs.reviewed_social }}
           ARGUS_REVIEWED_FACEBOOK_CLI: ${{ steps.facebook.outcome == 'success' && '1' || '0' }}
+          HISTORY: ${{ inputs.backfill }}
         run: |
-          if [ "$REVIEWED_SOCIAL" = "true" ]; then
+          if [ "$HISTORY" = "true" ]; then
+            python -m pip install requests==2.34.2
+            export ARGUS_SOURCE_ADAPTERS=1
+            options=(--backfill --public-page --telegram-history --cursors registry/cursors.json)
+          elif [ "$REVIEWED_SOCIAL" = "true" ]; then
             python -m pip install requests==2.34.2
             export ARGUS_SOURCE_ADAPTERS=1
             options=(--public-page --cursors registry/cursors.json)

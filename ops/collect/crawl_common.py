@@ -30,7 +30,7 @@ class CrawlState:
     def __init__(self,source,limit,max_pages):
         from run import source_valid
         if not source_valid(source) or source['platform'] not in ('rss','mailru'):raise ValueError('invalid_source')
-        if not 1<=limit<=100 or not 1<=max_pages<=4:raise ValueError('invalid_crawl_bounds')
+        if not 1<=limit<=10000 or not 1<=max_pages<=200:raise ValueError('invalid_crawl_bounds')
         self.empty_feed=False
         from candidate_audit import start
         self.exclusions=start()
