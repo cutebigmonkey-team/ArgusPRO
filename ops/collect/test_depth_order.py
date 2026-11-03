@@ -35,3 +35,7 @@ class NewsOrder(unittest.TestCase):
         self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[sources[1]])
         state['history_polling']['aaa'].update(collector_status='http_429',next_check_at='2026-11-04T11:00:00Z')
         self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[])
+        state['history_polling']['aaa']['last_checked_at']='2026-11-03T08:00:00Z'
+        self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[sources[1]])
+        state['history_polling']['aaa']['host_cooldown_until']='2026-11-04T09:00:00Z'
+        self.assertEqual(history_batch({'sources':sources},state,{'telegram'},now,1)['sources'],[])

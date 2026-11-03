@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 
 reader_history = ContextVar('reader_history', default={})
+retry_hints = ContextVar('retry_hints',default=None)
 SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_budget'}
 LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
@@ -24,6 +25,16 @@ def platform_status(configured, statuses, posts):
 
 def instant(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def note_retry_after(value,when):
+    from email.utils import parsedate_to_datetime
+    hints=retry_hints.get()
+    if hints is None or not value:return
+    try:
+        until=when+timedelta(seconds=int(value)) if str(value).isdigit() else parsedate_to_datetime(value)
+        if until>when:hints.append(until.isoformat())
+    except (ValueError,TypeError,OverflowError):pass
 
 
 def preferred(tools):
@@ -58,6 +69,13 @@ def update(previous, record):
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
+    next_check=checked+timedelta(minutes=interval)
+    host_until=None
+    if status in LIMITED:
+        host_until=checked+timedelta(hours=1)
+        if record.get('retry_after'):
+            host_until=max(host_until,instant(record['retry_after']))
+            next_check=max(next_check,host_until)
     engines = dict(previous.get('engines', {}))
     for attempt in record['attempts']:
         tool = attempt.get('tool')
@@ -107,7 +125,7 @@ def update(previous, record):
     return {'url':record['url'], 'last_checked_at':when,
             'last_success_at':when if success else previous.get('last_success_at'),
             'last_new_post_at':when if new else previous.get('last_new_post_at'),
-            'next_check_at':(checked+timedelta(minutes=interval)).isoformat(), 'quiet_checks':quiet,
+            'next_check_at':next_check.isoformat(), 'host_cooldown_until':host_until.isoformat() if host_until else None,'quiet_checks':quiet,
             'source_status':label, 'collector_name':next((a['tool'] for a in record['attempts']
                 if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),

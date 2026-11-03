@@ -3,7 +3,7 @@ import argparse
 import collections
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -16,15 +16,21 @@ def cooling_hosts(catalog, state, now):
     for source in catalog['sources']:
         for section in ('incremental_polling','polling','history_polling'):
             entry = state.get(section,{}).get(source['id'],{})
-            if (entry.get('url') == source['url'] and entry.get('collector_status') in LIMITED
-                    and entry.get('next_check_at') and instant(entry['next_check_at']) > now):
+            if entry.get('url') != source['url'] or entry.get('collector_status') not in LIMITED:continue
+            # Legacy next_check_at backs off this individual source for up to
+            # seven days. Host-wide throttling has its own timer.
+            until=entry.get('host_cooldown_until')
+            if not until and entry.get('last_checked_at'):
+                until=(instant(entry['last_checked_at'])+timedelta(hours=1)).isoformat()
+            until=until or entry.get('next_check_at')
+            if until and instant(until)>now:
                 cooling.add(urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform'])
     return cooling
 
 
 def due_batch(catalog, state, enabled, now, budget=24):
     """Reserve half the slots for overdue public feeds and half for the whole catalog."""
-    from source_health import instant
+    from source_health import instant, BLOCKED, LIMITED
     from news_order import SIGNAL_WINDOW
     cooling = cooling_hosts(catalog,state,now)
     due = []
@@ -38,11 +44,9 @@ def due_batch(catalog, state, enabled, now, budget=24):
         last = state.get('incremental_polling', {}).get(key, {})
         if last.get('url') != source['url']:
             last = {}
-        full = state.get('polling', {}).get(key, {})
-        if full.get('url') == source['url'] and full.get('collector_status') in (
-                'login_required','http_429','http_401','http_403','robots_denied','robots_challenge_required'):
-            if full.get('next_check_at') and instant(full['next_check_at']) > now:
-                continue
+        other=[state.get(k,{}).get(key,{}) for k in ('polling','history_polling')]
+        if any(r.get('url')==source['url'] and r.get('collector_status') in BLOCKED|LIMITED|{'robots_challenge_required'}
+               and r.get('next_check_at') and instant(r['next_check_at'])>now for r in other):continue
         when = last.get('next_check_at')
         if not when or instant(when) <= now:
             due.append((instant(when).timestamp() if when else 0, key, source))
@@ -67,20 +71,30 @@ def history_batch(catalog,state,enabled,now,per_platform=2):
     from source_health import instant, BLOCKED, LIMITED
     cooling=cooling_hosts(catalog,state,now)
     groups=collections.defaultdict(list)
+    exclusions=collections.Counter()
     for source in catalog['sources']:
         platform=source['platform']
         if platform not in enabled or not source.get('enabled',True):continue
         host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
-        if host in cooling:continue
+        if host in cooling:
+            exclusions[platform+':host_cooldown']+=1
+            continue
         checks=[state.get(k,{}).get(source['id'],{}) for k in ('polling','incremental_polling')]
         checks=[r for r in checks if r.get('url')==source['url']]
         if any(r.get('collector_status') in BLOCKED|LIMITED and r.get('next_check_at') and instant(r['next_check_at'])>now for r in checks):continue
         prior=state.get('history_polling',{}).get(source['id'],{})
         if prior.get('url')!=source['url']:prior={}
         if prior.get('next_check_at') and instant(prior['next_check_at'])>now:continue
-        groups[platform].append((prior.get('last_checked_at',''),source['id'],source))
-    return {**catalog,'sources':[s for group in groups.values() for _,_,s in sorted(group)[:per_platform]],
-            'collection_scope':'bounded historical collection','cooling_platforms':sorted(cooling)}
+        productive=any(r.get('archived_posts',0)>0 and r.get('last_success_at') for r in checks)
+        groups[platform].append((prior.get('last_checked_at',''),source['id'],source,productive))
+    chosen=[]
+    for group in groups.values():
+        oldest=sorted(group)
+        productive=next((r for r in oldest if r[3]),None) if per_platform>1 else None
+        selected=([productive] if productive else [])+[r for r in oldest if r!=productive]
+        chosen.extend(row[2] for row in selected[:per_platform])
+    return {**catalog,'sources':chosen,'collection_scope':'bounded historical collection',
+            'cooling_platforms':sorted(cooling),'exclusions':dict(exclusions)}
 
 
 def select(catalog,requested_only=False,facebook_only=False):

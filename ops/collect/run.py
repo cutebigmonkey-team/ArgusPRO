@@ -250,7 +250,11 @@ def source_valid(source):
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 
 def error_code(error):
-    if isinstance(error,urllib.error.HTTPError): return 'http_'+str(error.code)
+    if isinstance(error,urllib.error.HTTPError):
+        if error.code==429 and error.headers:
+            from source_health import note_retry_after
+            note_retry_after(error.headers.get('Retry-After'),dt.datetime.now(dt.timezone.utc))
+        return 'http_'+str(error.code)
     if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
     if type(error).__module__.startswith('playwright') and type(error).__name__=='TimeoutError':return 'timeout'
     if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
@@ -518,6 +522,9 @@ async def run(args):
         started_sources=[]
         async def collect_one(source):
             started_sources.append(source['id'])
+            from source_health import retry_hints
+            hints=[]
+            retry_hints.set(hints)
             page_budget,post_budget,seconds=depth.policy(source['platform'])
             cursor=cursors.get(source['id'],{})
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None}
@@ -650,6 +657,7 @@ async def run(args):
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
             record['checked_at']=checked_at
+            if hints:record['retry_after']=max(hints,key=instant)
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
             record['full_texts']=sum(bool(p.get('text')) and p.get('text_may_be_truncated') is False for p in items)
             record['coverage']='public_history_batch' if source['platform']=='telegram' and getattr(args,'telegram_history',False) else 'available_page_only'
