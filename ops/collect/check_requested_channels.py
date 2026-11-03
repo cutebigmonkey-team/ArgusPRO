@@ -7,12 +7,7 @@ from bs4 import BeautifulSoup
 from crawl_common import CrawlState
 from run import error_code
 
-targets = {
-    'exilenova_plus':2232931988, 'shot_shot':1100158992, 'radar_russia_bpla':2771349169,
-    'mod_russia':1082968817, 'crimeanwind':1757764525, 'mchs_official':1151131428,
-    'breakingmash':1117628569, 'solovievlive':1315735637, 'astrapress':1700501351,
-    'supernova_plus':None,
-}
+targets = {'mash':1117628569}
 results=[]
 reader=CrawlState({'platform':'rss','url':'https://t.me/'},1000,len(targets))
 for handle, native_id in targets.items():
