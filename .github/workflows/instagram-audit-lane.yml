@@ -1,0 +1,127 @@
+name: Poll due ARGUS sources
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: number
+        required: true
+    secrets:
+      ARGUS_DRIVE_OAUTH:
+        required: true
+      ARGUS_JSONBIN_KEY:
+        required: true
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      size: ${{ steps.plan.outputs.size }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - env:
+          ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
+          ARGUS_JSONBIN_BIN_ID: ${{ vars.ARGUS_JSONBIN_BIN_ID }}
+        run: python ops/collect/registry.py --output registry/collectors.json
+      - env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: python ops/drive/collection_state.py prepare --path registry/cursors.json
+      - id: plan
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          PART: ${{ inputs.part }}
+        run: |
+          python ops/drive/instagram_audit.py --part "$PART"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "size=$(jq '.sources|length' registry/sources.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.size != '0'
+        with:
+          name: incremental-plan-${{ inputs.part }}
+          path: registry/
+          retention-days: 2
+  collect:
+    needs: plan
+    if: needs.plan.outputs.size != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 playwright==1.55.0 yt-dlp==2026.10.26
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-plan-${{ inputs.part }}
+          path: registry
+      - run: python -m pip install requests==2.34.2
+      - name: Check public Instagram profiles with the production history collector
+        env:
+          ARGUS_SOURCE_ADAPTERS: '1'
+          ARGUS_COLLECTOR_REVISION: ${{ needs.plan.outputs.revision }}
+        run: |
+          python ops/collect/run.py --backfill --public-page --sources-per-platform 0 --sources registry/sources.json --cursors registry/cursors.json --registry registry/collectors.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: incremental-batch-${{ inputs.part }}
+          path: |
+            collection/output/report.json
+            collection/output/package.zip
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    outputs:
+      published: ${{ steps.verified.outputs.published }}
+    needs: [plan, collect]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: argus-drive-writer
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          name: incremental-batch-${{ inputs.part }}
+          path: batch
+      - name: Verify durable identities before committing source checkpoints
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          for attempt in 1 2 3; do
+            python ops/drive/publish_incremental.py && exit 0
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: incremental-result-${{ inputs.part }}
+          path: batch/report.json
+          retention-days: 7
+      - id: verified
+        run: echo "published=true" >> "$GITHUB_OUTPUT"

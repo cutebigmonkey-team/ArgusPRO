@@ -1,77 +1,51 @@
-name: Collect all supplied social sources
+name: Audit 530 Ukrainian public Instagram profiles
 on:
-  schedule:
-    - cron: '31 3 * * *'
   workflow_dispatch:
-    inputs:
-      operation:
-        description: Run the collectors or backfill catalog origin in the existing archive
-        type: choice
-        options: [collect, collect-public, incremental, timer-live, history, article-backfill, reviewed-social, reclassify]
-        default: collect
-      source_id:
-        description: Registered publisher ID for a confirmed missing public article
-        type: string
-      post_url:
-        description: Public permalink on that publisher's site
-        type: string
-      public_observation:
-        description: Optional public YouTube watch metadata captured by the dispatching collector
-        type: string
-      platform:
-        description: Platform for reviewed social profiles or history
-        type: choice
-        options: [all, meta, facebook, instagram, x, youtube, threads, tiktok, telegram, rss, mailru, vk, ok, max, rutube, whatsapp, reddit]
-        default: all
 permissions:
   contents: read
+concurrency:
+  group: argus-audit-public-instagram-530
+  cancel-in-progress: false
 jobs:
-  incremental:
-    if: contains(fromJSON('["incremental","timer-live","history","article-backfill","reviewed-social"]'), inputs.operation)
-    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/incremental.yml@backend_argusPRO
+  check:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9]
+    uses: ./.github/workflows/instagram-audit-lane.yml
     with:
-      source_id: ${{ (inputs.operation == 'article-backfill' || inputs.operation == 'history') && inputs.source_id || '' }}
-      post_url: ${{ inputs.operation == 'article-backfill' && inputs.post_url || '' }}
-      public_observation: ${{ inputs.operation == 'article-backfill' && inputs.public_observation || '' }}
-      reviewed_social: ${{ inputs.operation == 'reviewed-social' }}
-      backfill: ${{ inputs.operation == 'history' }}
-      timer_tick: ${{ inputs.operation == 'timer-live' }}
-      reviewed_platform: ${{ inputs.platform || 'all' }}
+      part: ${{ matrix.part }}
     secrets:
-      ARGUS_X_BEARER_TOKEN: ${{ secrets.ARGUS_X_BEARER_TOKEN }}
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
-  reclassify:
-    if: github.ref == 'refs/heads/backend_argusPRO' && inputs.operation == 'reclassify'
+  report:
+    needs: check
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    concurrency:
-      group: argus-drive-writer
-      queue: max
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: python -m pip install -r ops/drive/requirements.txt
-      - name: Verify and reclassify all archive parts
+      - run: python -m pip install -r ops/drive/requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: incremental-result-*
+          path: results
+      - name: Read back archived posts and all 530 source statuses
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
-        run: python ops/drive/reclassify.py --apply
-  collect:
-    if: ${{ !contains(fromJSON('["reclassify","history","incremental","timer-live","article-backfill","reviewed-social"]'), inputs.operation) && (github.event_name != 'schedule' || vars.ARGUS_ALL_SOCIAL_ENABLED == 'true') }}
-    uses: cutebigmonkey-team/ArgusPRO/.github/workflows/platform-collect.yml@backend_argusPRO
-    with:
-      requested_only: false
-      adaptive: ${{ github.event_name == 'schedule' }}
-      public_page: true
-    secrets:
-      TINYFISH_API_KEY: ${{ inputs.operation != 'collect-public' && secrets.TINYFISH_API_KEY || '' }}
-      ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
-      ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
-      ARGUS_VK_TOKEN: ${{ secrets.ARGUS_VK_TOKEN }}
-      ARGUS_MAX_BOT_TOKEN: ${{ secrets.ARGUS_MAX_BOT_TOKEN }}
-      ARGUS_APIFY_TOKEN: ${{ inputs.operation != 'collect-public' && secrets.ARGUS_APIFY_TOKEN || '' }}
+        run: python ops/drive/instagram_audit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instagram-530
+          path: |
+            instagram-530.md
+            instagram-530.json
+          retention-days: 90
