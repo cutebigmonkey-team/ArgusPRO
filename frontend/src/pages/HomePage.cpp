@@ -305,11 +305,16 @@ void fetchPlatformsThenPosts()
 void mount(val main)
 {
     clearAutoRefreshTimer();
+#ifndef ARGUS_CLOUD_APP
     const unsigned long refreshGeneration = ++g_autoRefreshGeneration;
     const int refreshEpoch = EventBridge::instance().epoch();
+#endif
     EventBridge::instance().setPageUnmountHandler([] {
         ++g_autoRefreshGeneration;
         clearAutoRefreshTimer();
+#ifdef ARGUS_CLOUD_APP
+        g_main.call<void>("removeAttribute", std::string("data-argus-on-argus-live-feed"));
+#endif
     });
 
     g_main = main;
@@ -317,7 +322,11 @@ void mount(val main)
     g_pageCount = 1;
     layout::Topbar::setOnChange(onFiltersChanged);
     fetchPlatformsThenPosts();
+#ifdef ARGUS_CLOUD_APP
+    dom::on(main, "argus-live-feed", [](val) { fetchPosts(false); });
+#else
     scheduleAutoRefresh(refreshEpoch, refreshGeneration);
+#endif
 }
 
 }  // namespace argus::pages::HomePage

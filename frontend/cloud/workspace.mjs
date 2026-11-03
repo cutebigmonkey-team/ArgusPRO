@@ -8,6 +8,15 @@ const status = document.getElementById('cloud-status'), toolbar = document.getEl
 if (location.hash === '#/archive') location.replace('./archive/');
 let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
 let sources=[], sourceRevision=0, currentAnalysis=null;
+const badge=document.getElementById('cloud-new');
+let pendingCount=0, lastDetails=0, analysisPending=false;
+const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
+function redraw() {
+  const feed=root.querySelector('[data-argus-on-argus-live-feed]');
+  if(feed) feed.dispatchEvent(new Event('argus-live-feed'));
+  else if(!document.querySelector('.modal-overlay')) window.dispatchEvent(new PopStateEvent('popstate'));
+}
+badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   authenticated:false,
   async addSource(name,url,region,origin,submit,message,overlay) {
@@ -29,7 +38,7 @@ window.ArgusCloud = {
   mountReports(main) {reports.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
-    generation++; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
+    generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -56,7 +65,7 @@ async function refreshAnalysis(snapshot,current) {
   if(analysis?.updated_at!==analysisDate || warning!==analysisWarning) {
     analysisWarning=warning;
     update(snapshot,analysis,warning);
-    if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
+    if(booted && !readingOlder()) redraw();
   }
 }
 async function refresh() {
@@ -64,16 +73,28 @@ async function refresh() {
   busy = true; const current = generation;
   try {
     const revision=sourceRevision;
-    const [snapshot,rows] = await Promise.all([drive.readArchive(),drive.readSources()]);
+    const details=Date.now()-lastDetails>=60000;
+    const snapshot=await drive.readArchive();
     if (current !== generation) return;
-    const changed=revision===sourceRevision && JSON.stringify(rows)!==JSON.stringify(sources);
-    if(changed) sources=rows;
-    if(snapshot!==activeSnapshot || changed) {
-      activeSnapshot=snapshot; analysisWarning='';
-      update(snapshot,null);
-      window.dispatchEvent(new PopStateEvent('popstate'));
+    if(snapshot!==activeSnapshot) {
+      const ids=new Set(activeSnapshot.items.map(p=>p.id));
+      pendingCount+=snapshot.items.filter(p=>!p.sample && !ids.has(p.id)).length;
+      badge.hidden=pendingCount===0; badge.textContent='Нові публікації · '+pendingCount;
+      activeSnapshot=snapshot;
+      update(snapshot,currentAnalysis,analysisWarning);
+      if(!readingOlder()) redraw();
     }
-    await refreshAnalysis(snapshot,current);
+    if(details && !analysisPending) {
+      lastDetails=Date.now(); analysisPending=true;
+      void (async()=>{
+        const latest=await drive.readSources();
+        if(current!==generation) return;
+        if(revision===sourceRevision && JSON.stringify(latest)!==JSON.stringify(sources)) {
+          sources=latest; update(activeSnapshot,currentAnalysis,analysisWarning);
+        }
+        await refreshAnalysis(activeSnapshot,current);
+      })().catch(e=>{if(current===generation) status.textContent=e.message;}).finally(()=>{analysisPending=false;});
+    }
   } catch(e) {
     if (current === generation) {
       if ([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
@@ -95,7 +116,7 @@ button.onclick = async () => {
     if (!booted) { await window.ArgusModule(); booted = true; }
     else window.dispatchEvent(new PopStateEvent('popstate'));
     if (current !== generation) {root.replaceChildren(); return;}
-    refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, 30000);
+    refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, 7000);
     await refreshAnalysis(snapshot,current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {button.disabled = !drive.secure || !drive.ready;}

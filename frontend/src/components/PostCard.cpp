@@ -106,6 +106,7 @@ val postCard(const models::Post &post)
 
     val time = dom::createEl("span", "post-card__time");
     dom::setText(time, post.publishedAt.empty() ? "Дата публікації невідома" : dateutil::relativeFromNow(post.publishedAt));
+    if (!post.discoveredAt.empty()) dom::appendText(time, " · Виявлено " + dateutil::relativeFromNow(post.discoveredAt));
     dom::appendChild(meta, time);
     dom::appendChild(body, meta);
 

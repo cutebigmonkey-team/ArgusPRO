@@ -156,7 +156,11 @@ std::vector<const Post *> filteredPosts()
         out.push_back(&p);
     }
     std::stable_sort(out.begin(), out.end(),
-                      [](const Post *a, const Post *b) { return a->publishedAt > b->publishedAt; });
+                      [](const Post *a, const Post *b) {
+                          if (a->publishedAt.empty() || b->publishedAt.empty())
+                              return !a->publishedAt.empty() && b->publishedAt.empty();
+                          return dateutil::epochMillis(a->publishedAt) > dateutil::epochMillis(b->publishedAt);
+                      });
     return out;
 }
 
@@ -349,6 +353,7 @@ val buildCard(const Post &p)
     val timeSpan = dom::createEl("span");
     dom::appendChild(timeSpan, dom::icon("calendar", 11));
     dom::appendText(timeSpan, p.publishedAt.empty() ? "Дата публікації невідома" : dateutil::relativeFromNow(p.publishedAt));
+    if (!p.discoveredAt.empty()) dom::appendText(timeSpan, " · Виявлено " + dateutil::relativeFromNow(p.discoveredAt));
     dom::appendChild(submeta, timeSpan);
     dom::appendChild(metaText, submeta);
     dom::appendChild(metaRow, metaText);
@@ -512,11 +517,16 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
 void mount(val main)
 {
     clearAutoRefreshTimer();
+#ifndef ARGUS_CLOUD_APP
     const unsigned long refreshGeneration = ++g_autoRefreshGeneration;
     const int refreshEpoch = EventBridge::instance().epoch();
+#endif
     EventBridge::instance().setPageUnmountHandler([] {
         ++g_autoRefreshGeneration;
         clearAutoRefreshTimer();
+#ifdef ARGUS_CLOUD_APP
+        g_main.call<void>("removeAttribute", std::string("data-argus-on-argus-live-feed"));
+#endif
     });
 
     g_main = main;
@@ -538,7 +548,11 @@ void mount(val main)
             for (const auto &r : body["regions"]) g_regionNames.push_back(models::jsonStr(r, "name"));
         fetchPosts();
     });
+#ifdef ARGUS_CLOUD_APP
+    dom::on(main, "argus-live-feed", [](val) { fetchPosts(false); });
+#else
     scheduleAutoRefresh(refreshEpoch, refreshGeneration);
+#endif
 }
 
 }  // namespace argus::pages::DsnsResourcesPage
