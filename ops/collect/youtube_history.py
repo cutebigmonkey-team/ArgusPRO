@@ -120,15 +120,24 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
             item['published_at']=published
             item['public_date_evidence']={k:event[k] for k in ('format','url','video_id','channel_id','publishDate','observed_at','response_sha256')}
         return [item],'ok',[{'tool':'youtube_public_watch','status':'ok','posts':1}],None
-    body,_=fetch('https://www.youtube.com/feeds/videos.xml?channel_id='+channel)
-    rows=parse(source,body,channel,100)
+    atom_status='ok'
+    try:
+        body,_=fetch('https://www.youtube.com/feeds/videos.xml?channel_id='+channel)
+        rows=parse(source,body,channel,100)
+    except Exception as exc:
+        if error_code(exc)!='http_404':raise
+        # A missing Atom feed is not evidence that the channel has no public uploads.
+        rows=[]
+        atom_status='http_404'
     head=[p['canonical_key'].split(':',1)[1] for p in rows]
-    attempts=[{'tool':'youtube_native_atom','posts':len(rows),'status':'ok' if rows else 'no_public_posts'}]
+    attempts=[{'tool':'youtube_native_atom','posts':len(rows),'status':atom_status if rows or atom_status!='ok' else 'no_public_posts'}]
     if previous.get('channel')!=channel:previous={}
     state={**previous,'channel':channel,'url':source['url'],'head':head,'updated_at':now()}
     cutoff=datetime.min.replace(tzinfo=timezone.utc) if backfill else datetime.now(timezone.utc)-timedelta(hours=48)
     if backfill and not previous.get('history_initialized'):
         state.update(start=1,pending=[],boundary=[],page_recent=False,history_initialized=True)
+    elif atom_status=='http_404' and not state.get('start') and not backfill:
+        state.update(start=1,pending=[],boundary=[],page_recent=False)
     elif not backfill and head and len(head)>=15 and not set(head).intersection(previous.get('head',[])) and any(
             not p.get('published_at') or instant(p['published_at'])>=cutoff for p in rows):
         # Overlap on every new head gap, retaining the older boundary until covered.
@@ -169,4 +178,6 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
         status=error_code(error)
     attempts.append({'tool':'youtube_uploads','status':status,'posts':len(found),
                      'unavailable_details':unavailable,'remaining_details':len(state.get('pending',[])),'more_history':bool(state.get('start'))})
+    if not rows and not found and status=='ok':
+        status='no_new_posts' if not state.get('pending') and not state.get('start') else 'partial_results'
     return rows+found,status,attempts,state

@@ -31,7 +31,8 @@ async def main():
     registry = validate(json.loads(Path('registry/collectors.json').read_text(encoding='utf-8')))
     disabled = {r['platform'] for r in registry['collectors'] if not r['enabled']}
     sources = selected_sources(catalog, config)
-    limit = registry['execution']['max_posts']; gate = asyncio.Semaphore(2); results = []; posts = {}
+    limit = 100  # One public head in this lane; resumable history runs separately.
+    gate = asyncio.Semaphore(2); results = []; posts = {}
     started = time.monotonic()
     from playwright.async_api import async_playwright
     from browser_public import collect

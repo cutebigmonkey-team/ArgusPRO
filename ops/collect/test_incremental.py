@@ -91,6 +91,19 @@ class IncrementalTests(unittest.TestCase):
                 rows,status,_,cursor=history.collect(source,cursor)
             self.assertEqual(len(rows),17)
             self.assertFalse(cursor['start'])
+
+    def test_missing_atom_feed_checks_the_verified_uploads_playlist(self):
+        import youtube_history as history
+        from urllib.error import HTTPError
+        source={'platform':'youtube','url':'https://www.youtube.com/channel/UC'+'a'*22,'id':'channel'}
+        video='12345678901'
+        item={'canonical_key':'youtube:'+video,'published_at':datetime.now(timezone.utc).isoformat()}
+        with patch.object(history,'fetch',side_effect=HTTPError(source['url'],404,'missing',{},None)), \
+                patch.object(history,'uploads',return_value=[video]),patch.object(history,'watch',return_value=item), \
+                patch.object(history.time,'sleep'):
+            rows,status,attempts,_=history.collect(source,{})
+        self.assertEqual((rows,status),([item],'ok'))
+        self.assertEqual(attempts[0]['status'],'http_404')
     def test_verified_permalink_recovery_preserves_the_source_date(self):
         url='https://www.kommersant.ru/doc/9078670'
         source={'url':'https://kommersant.ru/','platform':'rss','backfill_url':url,'id':'publisher'}
