@@ -22,9 +22,16 @@ def commit(store,report,*,snapshot=None):
     history=report.get('backfill') is True
     cursors = state.setdefault('history_sources',{}) if history else state.setdefault('incremental_sources', {}) if incremental else state['sources']
     valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
-           ((incremental or report.get('backfill')) and r['platform'] in ('rss','mailru','youtube'))}
+           ((incremental or history) and r['platform'] in ('rss','mailru','youtube','instagram','tiktok','threads','vk','ok','x'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
+        if value.get('next_url'):
+            from browser_public import continuation
+            from urllib.parse import urlsplit
+            target=value['url']
+            if valid[key]['platform']=='vk' and urlsplit(value['next_url']).hostname=='m.vk.com':
+                target=urlsplit(target)._replace(netloc='m.vk.com').geturl()
+            if continuation(target,value['next_url'])!=value['next_url']:raise ValueError('invalid_browser_continuation')
         before=value.get('before')
         if before is not None and (type(before) is not int or before<1): raise ValueError('invalid_cursor')
         old=cursors.get(key)
@@ -51,6 +58,7 @@ def commit(store,report,*,snapshot=None):
     from datetime import datetime,timezone
     from news_order import pending_news
     state['first_news']=pending_news(items,state.get('incremental_polling',{}),datetime.now(timezone.utc))
+    state['news_snapshot_sha']=(store.read_json('catalog.json') or {}).get('snapshot_sha256')
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
     if store.read_json('collection-cursors.json')!=state: raise ValueError('cursor_readback_mismatch')
     return {'telegram_sources_with_cursor':len(state['sources']),
@@ -62,10 +70,11 @@ def main():
     store=from_environment(); store.assert_private(); path=Path(args.path)
     if args.action=='prepare':
         state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
-        if 'first_news' not in state:
+        pointer=store.read_json('catalog.json')
+        if 'news_snapshot_sha' not in state or state['news_snapshot_sha']!=(pointer or {}).get('snapshot_sha256'):
             from datetime import datetime,timezone
             from news_order import pending_news
-            state['first_news']=pending_news(load_snapshot(store)['items'],state.get('incremental_polling',{}),datetime.now(timezone.utc))
+            state['first_news']=pending_news(load_snapshot(store,pointer)['items'],state.get('incremental_polling',{}),datetime.now(timezone.utc))
         path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(state),encoding='utf-8')
         print(json.dumps({'prepared_cursors':len(state['sources'])}))
     else:

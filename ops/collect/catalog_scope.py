@@ -25,6 +25,7 @@ def cooling_hosts(catalog, state, now):
 def due_batch(catalog, state, enabled, now, budget=24):
     """Reserve half the slots for overdue public feeds and half for the whole catalog."""
     from source_health import instant
+    from news_order import SIGNAL_WINDOW
     cooling = cooling_hosts(catalog,state,now)
     due = []
     for source in catalog['sources']:
@@ -52,7 +53,7 @@ def due_batch(catalog, state, enabled, now, budget=24):
         signal=signals.get(sid,{})
         if signal.get('url')==source['url'] and signal.get('published_at'):
             stamp=instant(signal['published_at'])
-            if 0<=(now-stamp).total_seconds()<=48*3600:published.append((stamp,sid,source))
+            if 0<=(now-stamp).total_seconds()<=SIGNAL_WINDOW.total_seconds():published.append((stamp,sid,source))
     first=[s for _,_,s in sorted(published)[:max(1,budget//2)]]
     if not first:
         first=[s for _,_,s in due if s['platform'] in ('telegram','rss','youtube','reddit','mailru')][:budget//2]

@@ -145,7 +145,7 @@ def fbgql(source, http, limit=5, diagnostics=None):
     continuations = 0
     def more(posts, job):
         nonlocal last_count, continuations
-        if len(posts) <= last_count or len(posts) >= limit or continuations >= 2 or getattr(http,'budget',1) < 1:
+        if len(posts) <= last_count or len(posts) >= limit or getattr(http,'budget',1) < 1:
             return False
         last_count = len(posts)
         continuations += 1

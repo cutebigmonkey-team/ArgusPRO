@@ -5,14 +5,21 @@ from news_order import pending_news
 
 
 class NewsOrder(unittest.TestCase):
+    def test_only_owner_scoped_server_continuations_are_reusable(self):
+        from browser_public import continuation
+        owner='https://m.vk.com/wall-42'
+        self.assertEqual(continuation(owner,'?offset=100'),owner+'?offset=100')
+        for target in ('https://other.example/wall-42?offset=100','/wall-99?offset=100','?id=99&offset=100','/login'):
+            self.assertIsNone(continuation(owner,target))
     def test_original_publication_time_precedes_later_repost_and_backlog_gets_a_slot(self):
-        now=datetime(2026,11,3,11,tzinfo=timezone.utc)
+        now=datetime(2026,11,3,10,1,tzinfo=timezone.utc)
         sources=[dict(id=k,platform=p,url='https://example.org/'+k) for k,p in
                  [('unseen','rss'),('repost','telegram'),('original','rss')]]
         def record(source,hour):
             return dict(id='post-'+source['id'],source_id=source['id'],source_url=source['url'],
                         published_at=f'2026-11-03T{hour}:02:00+00:00')
-        posts=[record(sources[1],'10'),record(sources[2],'09'),dict(record(sources[0],'08'),published_at_is_estimated=True)]
+        posts=[dict(record(sources[1],'09'),published_at='2026-11-03T09:44:00Z'),record(sources[2],'09'),
+               record(sources[0],'08'),dict(record(sources[0],'09'),published_at_is_estimated=True)]
         news=pending_news(posts,{},now)
         plan=due_batch({'sources':sources},{'first_news':news},{'rss','telegram'},now,3)
         self.assertEqual(plan['live_order'][0],'original')

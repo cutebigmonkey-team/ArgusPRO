@@ -18,6 +18,10 @@ class ArgusVkRss extends Vk2rss {
         $params['count'] = $limit;
         if ($api_method === 'wall.get') {
             $params['filter'] = 'owner';
+            if ($offset !== null) {
+                if (filter_var($offset, FILTER_VALIDATE_INT) === false || (int)$offset < 0) throw new Exception('invalid_offset');
+                $params['offset'] = (int)$offset;
+            }
             if ($this->domain) $params['domain'] = $this->domain;
             else $params['owner_id'] = $this->owner_id;
         }

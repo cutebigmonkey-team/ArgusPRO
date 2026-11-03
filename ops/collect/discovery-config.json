@@ -1,12 +1,13 @@
 {
   "catalog_queries":true,
-  "queries_per_run":16,
+  "queries_per_run":8,
+  "languages":["uk-UA"],
+  "pages_per_query_per_run":3,
   "queries":[
     {"platform":"instagram","q":"site:instagram.com/p/ \"ДСНС\""},
     {"platform":"instagram","q":"site:instagram.com/p/ \"dsns_ukraine\""},
     {"platform":"facebook","q":"site:facebook.com \"ДСНС\""},
     {"platform":"facebook","q":"site:facebook.com/dsns.gov.ua/posts/"}
   ],
-  "watch_urls":["https://www.instagram.com/dsns_ukraine","https://www.facebook.com/dsns.gov.ua","https://www.facebook.com/lvivdsns","https://dsns.gov.ua/"],
-  "max_results_per_query":10
+  "watch_urls":["https://www.instagram.com/dsns_ukraine","https://www.facebook.com/dsns.gov.ua","https://www.facebook.com/lvivdsns","https://dsns.gov.ua/"]
 }

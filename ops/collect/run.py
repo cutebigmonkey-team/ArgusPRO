@@ -501,6 +501,8 @@ async def run(args):
     if incremental:paced['youtube']=1.0
     locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set(catalog.get('cooling_platforms',[]))
     x_reads = {}
+    head_cache={}
+    head_errors={}
     async with async_playwright() as playwright:
         import shutil
         browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental or backfill else None)
@@ -517,6 +519,9 @@ async def run(args):
         async def collect_one(source):
             started_sources.append(source['id'])
             page_budget,post_budget,seconds=depth.policy(source['platform'])
+            cursor=cursors.get(source['id'],{})
+            progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None}
+            depth.browser_progress.set(progress if incremental or backfill else None)
             normalization=candidate_audit.start()
             candidate_audit.publication_window.set(since)
             primary_result=x_reads.get(source['id'])
@@ -524,6 +529,12 @@ async def run(args):
             can_request=source['platform'] not in paused_platforms
             if not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
+                if source['id'] in head_errors:
+                    status=head_errors[source['id']]
+                    attempts=[{'tool':'telegram_public_head','status':status,'posts':0}]
+                elif source['id'] in head_cache:
+                    items=telegram_html(source,100,head_cache[source['id']][0])
+                    attempts=[{'tool':'telegram_public_head','status':'ok','posts':len(items)}]
                 if primary_result:
                     from source_adapters import WALL
                     items,attempt=primary_result
@@ -536,8 +547,12 @@ async def run(args):
                     if not source_valid(source): raise ValueError('invalid_source')
                     cursor=cursors.get(source['id'],{})
                     native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental or backfill else None
+                    def read_page(url):
+                        if '?' not in url and source['id'] in head_errors:raise ValueError(head_errors[source['id']])
+                        if '?' not in url and source['id'] in head_cache:return head_cache[source['id']]
+                        return fetch(url)
                     items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,
-                        parser=native,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
+                        parser=native,fetcher=read_page,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
                     if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
                 except Exception as error:
                     status=error_code(error)
@@ -593,6 +608,9 @@ async def run(args):
                 except Exception as error:
                     attempts.append({'tool':'publisher_tiktok_embed','status':error_code(error),'posts':0})
             checked_at=now()
+            if 'next_url' in progress and source['id'] not in state_updates and (items or progress['next_url']):
+                state_updates[source['id']]={'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
+                                             'based_on':cursor.get('updated_at')}
             if since:
                 raw_count=len(items)
                 items=candidate_audit.windowed(items)
@@ -692,6 +710,26 @@ async def run(args):
         if incremental and catalog.get('live_order'):
             priority={sid:i for i,sid in enumerate(catalog['live_order'])}
             ready.sort(key=lambda source:priority.get(source['id'],len(priority)))
+            from news_order import telegram_head,pending_news
+            signals=catalog.setdefault('news_signals',{})
+            # Sample a small number of public heads only when no recent archive
+            # signal exists. Reuse the page even if it contained no fresh news.
+            if not signals:
+                probes=[s for s in ready if s['platform']=='telegram' and source_valid(s)][:3]
+                for i,source in enumerate(probes):
+                    if i:await asyncio.sleep(paced['telegram'])
+                    try:
+                        observation,posts=await asyncio.to_thread(telegram_head,source)
+                        head_cache[source['id']]=observation
+                        signals.update(pending_news([{**p,'id':p['canonical_key']} for p in posts],polling,dt.datetime.now(dt.timezone.utc)))
+                    except Exception as error:
+                        code=error_code(error);head_errors[source['id']]=code
+                        if code=='http_429':
+                            paused_platforms.add('telegram')
+                            break
+            if signals:
+                ready.sort(key=lambda s:(0,instant(signals[s['id']]['published_at'])) if s['id'] in signals else (1,priority[s['id']]))
+                catalog['live_order']=[s['id'] for s in ready]
         async def collect_x_batch(group):
             from source_adapters import prime_x_sources
             async with semaphore:

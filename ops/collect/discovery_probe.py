@@ -96,7 +96,44 @@ def start_search(root):
     return process
 
 
-def searches(config,disabled,root):
+def query_pages(query,cursors,read_page,*,budget=3):
+    import hashlib
+    language=query.get('language','uk-UA')
+    key=hashlib.sha256(json.dumps([query['platform'],query['q'],language],ensure_ascii=False).encode()).hexdigest()
+    previous=cursors.get(key,{})
+    page=previous.get('next',1)
+    seen=previous.get('signature')
+    empty=previous.get('empty',0)
+    accepted={};pages=[];status='page_budget'
+    for _ in range(budget):
+        try:
+            payload=read_page(query['q'],language,page)
+            results=payload['results']
+            if not isinstance(results,list):raise ValueError('invalid_search_response')
+            failed=payload.get('unresponsive_engines',[])
+            rows=search_rows(query,payload,len(results),now()) if results else []
+            for row in rows:accepted[row['canonical_key']]=row
+            pages.append({'page':page,'results':len(results),'accepted':len(rows),'unresponsive_engines':failed})
+            if failed:
+                status='partial' if results else 'search_unavailable'
+                break
+            signature=hashlib.sha256(json.dumps(sorted(str(row.get('url','')) for row in results)).encode()).hexdigest()
+            empty=0 if results else empty+1
+            if empty>=2 or (results and signature==seen) or page>=200:
+                status='empty_confirmed' if empty>=2 else 'repeated_page' if signature==seen else 'depth_target'
+                cursors.pop(key,None)
+                break
+            page+=1
+            seen=signature
+            cursors[key]={'next':page,'signature':seen,'empty':empty}
+        except Exception as exc:
+            status='search_failed'
+            pages.append({'page':page,'error_type':type(exc).__name__})
+            break
+    return list(accepted.values()),{**query,'status':status,'accepted':len(accepted),'pages':pages,'next_page':cursors.get(key,{}).get('next')}
+
+
+def searches(config,disabled,root,cursors):
     rows=[]; reports=[]; process=start_search(root)
     try:
         ready=False
@@ -110,23 +147,19 @@ def searches(config,disabled,root):
                 if ready: break
                 time.sleep(1)
             if not ready: raise RuntimeError('searxng_start_failed')
-            for query in config['queries'][:16]:
-                if query['platform'] in disabled: continue
-                try:
-                    with session.get('http://127.0.0.1:8888/search',params={'q':query['q'],'format':'json',
-                        'pageno':1,'language':'uk-UA','safesearch':0},timeout=20,allow_redirects=False,stream=True) as response:
-                        response.raise_for_status(); raw=b''
-                        for chunk in response.iter_content(65536):
-                            raw+=chunk
-                            if len(raw)>2*1024**2: raise ValueError('search_response_too_large')
-                    payload=json.loads(raw); accepted=search_rows(query,payload,min(10,config['max_results_per_query']),now())
-                    rows+=accepted
-                    failed=payload.get('unresponsive_engines',[])
-                    reports.append({**query,'status':'partial' if failed and accepted else 'search_unavailable' if failed and not payload.get('results') else 'ok' if accepted else 'no_matching_posts',
-                        'results':len(payload.get('results',[])),'accepted':len(accepted),'unresponsive_engines':failed})
-                except Exception as error:
-                    reports.append({**query,'status':'search_failed','error_type':type(error).__name__})
+            def read_page(q,language,page):
                 time.sleep(2)
+                with session.get('http://127.0.0.1:8888/search',params={'q':q,'format':'json','pageno':page,'language':language,
+                        'safesearch':0},timeout=20,allow_redirects=False,stream=True) as response:
+                    response.raise_for_status();raw=bytearray()
+                    for chunk in response.iter_content(65536):
+                        raw.extend(chunk)
+                        if len(raw)>2*1024**2:raise ValueError('search_response_too_large')
+                return json.loads(raw)
+            for query in config['queries'][:16]:
+                if query['platform'] in disabled:continue
+                accepted,report=query_pages(query,cursors,read_page,budget=config['pages_per_query_per_run'])
+                rows.extend(accepted);reports.append(report)
     finally:
         if process.poll() is None:
             os.killpg(process.pid,signal.SIGTERM)
@@ -151,11 +184,12 @@ def main():
     search_cursor=input_data.get('search_cursor')
     if config.get('catalog_queries'):
         from discovery_plan import plan
-        queries,search_cursor=plan(catalog,search_cursor,disabled,min(16,config.get('queries_per_run',16)))
+        queries,search_cursor=plan(catalog,search_cursor,disabled,min(16,config.get('queries_per_run',16)),
+                                  configured=config['queries'],languages=config['languages'])
         config={**config,'queries':queries}
         reports['search_scope']={**search_cursor,'selected':len(queries)}
     try:
-        indexed,report=searches(config,disabled,root); incoming+=indexed; reports['searches']=report
+        indexed,report=searches(config,disabled,root,(search_cursor or {}).setdefault('continuations',{})); incoming+=indexed; reports['searches']=report
         if config.get('catalog_queries'):
             from discovery_plan import advance
             search_cursor=advance(search_cursor,len(report))

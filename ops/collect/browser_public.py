@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qs
+from urllib.parse import urlsplit, urlunsplit, urlencode, parse_qs, urljoin
 
 
 def facebook_owned(source,row,url):
@@ -26,6 +26,18 @@ def facebook_owned(source,row,url):
     return bool(profile) and (owner==profile or any(path.startswith(profile+'/'+part+'/') for part in ('posts','videos','permalink','reel','reels')))
 
 
+def continuation(base, candidate):
+    if not candidate:return None
+    absolute=urljoin(base,candidate)
+    owner=urlsplit(base); link=urlsplit(absolute)
+    if (link.scheme!='https' or link.netloc!=owner.netloc or link.username or link.password or
+            link.path.rstrip('/')!=owner.path.rstrip('/') or len(absolute)>2048 or link.fragment):return None
+    fixed=parse_qs(owner.query); query=parse_qs(link.query)
+    paging={'page','cursor','after','before','offset','max_id','start_from','page_token','nextPageToken'}
+    if not (paging & query.keys()) or {k:v for k,v in query.items() if k not in paging}!={k:v for k,v in fixed.items() if k not in paging}:return None
+    return absolute
+
+
 def normalize_rows(source,rows,limit):
     from run import HOSTS, IDENTITIES, post, social_url
     from public_embeds import timestamp
@@ -44,7 +56,7 @@ def normalize_rows(source,rows,limit):
             if not identity(url) or not facebook_owned(source,row,url):continue
             requested=identity(source['url'])
             if requested and requested['canonical_key']!='facebook:'+match[1]:continue
-        if platform=='x' and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():continue
+        if platform in ('x','threads','tiktok') and urlsplit(url).path.split('/')[1].lower()!=urlsplit(source['url']).path.split('/')[1].lower():continue
         text=str(row.get('text') or '')
         media=(row.get('images') or [])+(row.get('videos') or [])
         if not text.strip() and not media:continue
@@ -101,6 +113,7 @@ async def collect(browser,source,limit):
     if platform=='vk':targets=[urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')),source['url']]
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]+/?',parsed.path):targets.append('https://www.instagram.com/'+parsed.path.strip('/')+'/embed/')
     context=await context_for(browser);items={};last='no_public_posts'
+    progress=depth.browser_progress.get()
     try:
         page=await context.new_page()
         for target in dict.fromkeys(targets):
@@ -115,6 +128,7 @@ async def collect(browser,source,limit):
                 max_pages,_,seconds=depth.policy('browser')
                 deadline=time.monotonic()+seconds
                 idle=0
+                visited={target}
                 for step in range(max_pages):
                     failure=page_error(page.url,await page.locator('body').inner_text(timeout=2500))
                     if failure:raise ValueError(failure)
@@ -124,7 +138,24 @@ async def collect(browser,source,limit):
                     for item in normalize_rows(source,rows,limit):
                         items[item['canonical_key']]=item
                     idle=idle+1 if len(items)==before else 0
-                    if len(items)>=limit or idle>=depth.CONFIG['platforms']['browser']['idle_observations'] or time.monotonic()>=deadline:break
+                    links=await page.locator('a[rel~=next][href],link[rel~=next][href]').evaluate_all('(els)=>els.map(e=>e.href)')
+                    next_url=next((u for link in links if (u:=continuation(target,link)) and u not in visited),None)
+                    # Always inspect the current head before resuming a durable backwards link.
+                    if progress is not None and step==0:
+                        resume=continuation(target,progress.get('resume'))
+                        if resume and resume not in visited:next_url=resume
+                    if progress is not None and (rows or next_url) and urlsplit(target).path.rstrip('/')==parsed.path.rstrip('/'):
+                        # A cut-off page must be revisited; never checkpoint past unseen cards.
+                        progress.update(next_url=continuation(target,page.url) if len(items)>=limit else next_url)
+                    if len(items)>=limit or time.monotonic()>=deadline:break
+                    if next_url:
+                        visited.add(next_url)
+                        response=await page.goto(next_url,wait_until='domcontentloaded',timeout=9000)
+                        if response and response.status>=400:raise ValueError('http_'+str(response.status))
+                        if page.url!=next_url:raise ValueError('unexpected_destination')
+                        idle=0
+                        continue
+                    if idle>=depth.CONFIG['platforms']['browser']['idle_observations']:break
                     await page.evaluate('window.scrollBy(0,Math.max(window.innerHeight,document.documentElement.clientHeight))')
                     await page.wait_for_timeout(900+400*idle)
                 if items:return list(items.values())[:limit]

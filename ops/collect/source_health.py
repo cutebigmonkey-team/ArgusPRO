@@ -53,6 +53,11 @@ def update(previous, record):
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in LIMITED | BLOCKED:
         interval = max(interval, 24*60 if status in BLOCKED else 60)
+    if failures:
+        import hashlib
+        # Stable for replay of one observation; spread retries across the host.
+        fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
+        interval=min(7*24*60,interval*(1+0.1*fraction))
     engines = dict(previous.get('engines', {}))
     for attempt in record['attempts']:
         tool = attempt.get('tool')

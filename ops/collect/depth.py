@@ -5,6 +5,7 @@ from pathlib import Path
 
 CONFIG = json.loads(Path(__file__).with_name('depth.json').read_bytes())
 mode = ContextVar('depth_mode', default='live')
+browser_progress = ContextVar('browser_progress',default=None)
 
 
 def policy(platform):

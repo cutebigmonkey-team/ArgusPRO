@@ -49,6 +49,21 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(rows),1); self.assertEqual(rows[0]['snippet'],'Уривок')
         self.assertEqual(rows[0]['text'],''); self.assertIsNone(rows[0]['published_at'])
 
+    def test_search_continuation_survives_empty_and_error(self):
+        from discovery_probe import query_pages
+        q={'platform':'instagram','q':'site:instagram.com/p/ example'}
+        cursors={}
+        calls=[]
+        def reader(query,language,page):
+            calls.append(page)
+            if page==2 and len(calls)==2:raise TimeoutError()
+            return {'results':[{'url':'https://instagram.com/p/ABCDE/'}] if page==2 else []}
+        _,first=query_pages(q,cursors,reader)
+        self.assertEqual(first['status'],'search_failed')
+        rows,second=query_pages(q,cursors,reader)
+        self.assertEqual(calls,[1,2,2,3,4])
+        self.assertEqual((len(rows),second['status'],cursors),(1,'empty_confirmed',{}))
+
     def test_dedup_keeps_evidence_and_replay(self):
         post={'id':'telegram:a/1','platform':'telegram','url':'https://t.me/a/1','observed_at':STAMP,
               'text':'https://instagram.com/p/ABCDE/'}

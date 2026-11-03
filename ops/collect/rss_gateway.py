@@ -34,7 +34,7 @@ def parse(body,source,limit):
             owner.username or owner.password or owner.port not in (None,443) or
             owner.path.strip('/').lower()!=name.lower()):return []
     except ValueError:return []
-    for entry in feed.entries[:100]:
+    for entry in feed.entries:
         try:
             url=urlsplit(entry.get('link',''))
             identity=re.fullmatch(r'/(?:p|reel)/([A-Za-z0-9_-]+)/?',url.path)

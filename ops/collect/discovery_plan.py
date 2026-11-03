@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit,parse_qs
 
 
-def plan(catalog,previous=None,disabled=(),budget=16):
+def plan(catalog,previous=None,disabled=(),budget=16,*,configured=(),languages=('uk-UA',)):
     from run import source_valid
     groups={'instagram':[],'facebook':[]}; invalid=[]
     for source in sorted(catalog,key=lambda s:s['id']):
@@ -27,12 +27,20 @@ def plan(catalog,previous=None,disabled=(),budget=16):
             elif re.fullmatch(r'groups/[A-Za-z0-9_.-]+',path):q='site:facebook.com/'+path+'/posts/'
             else:q='site:facebook.com/'+path
         groups[platform].append({'platform':platform,'q':q,'source_id':source['id'],'source_url':source['url']})
-    queries=[q for pair in itertools.zip_longest(groups['instagram'],groups['facebook']) for q in pair if q]
+    configured=[q for q in configured if q['platform'] not in disabled and q.get('enabled',True)]
+    # Mix standalone configured topics and source-scoped searches; previously
+    # catalog mode replaced the configured topics completely.
+    terms={p:sorted({w for q in configured if q['platform']==p for w in re.findall(r'"([^"]+)"',q['q'])}) for p in groups}
+    owners=[q for pair in itertools.zip_longest(groups['instagram'],groups['facebook']) for q in pair if q]
+    combos=[{**q,'q':q['q']+' "'+term+'"'} for q in owners for term in terms[q['platform']] if term not in q['q']]
+    queries=[{**q,'language':lang} for segment in itertools.zip_longest(configured,owners,combos)
+             for q in segment if q for lang in languages]
     digest=hashlib.sha256(json.dumps(queries,sort_keys=True).encode()).hexdigest()
     previous=previous or {}; start=previous.get('offset',0) if previous.get('catalog_sha256')==digest else 0
     if type(start) is not int or not 0<=start<max(1,len(queries)):start=0
     selected=queries[start:start+budget]
-    return selected,{'catalog_sha256':digest,'offset':start,'total':len(queries),'invalid_source_ids':invalid}
+    return selected,{'catalog_sha256':digest,'offset':start,'total':len(queries),'invalid_source_ids':invalid,
+                     'continuations':previous.get('continuations',{}) if previous.get('catalog_sha256')==digest else {}}
 
 
 def advance(cursor,processed):

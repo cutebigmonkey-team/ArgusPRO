@@ -127,7 +127,7 @@ def parse_x(body,source,limit):
     except ValueError:return []
     entries=data.get('props',{}).get('pageProps',{}).get('timeline',{}).get('entries',[]);items={}
     count('raw_input',len(entries))
-    for entry in entries[:100]:
+    for entry in entries:
         if not isinstance(entry,dict):continue
         row=entry.get('content',{}).get('tweet',{})
         if not isinstance(row,dict):continue
