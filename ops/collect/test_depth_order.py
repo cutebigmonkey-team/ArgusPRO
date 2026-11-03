@@ -28,6 +28,18 @@ class NewsOrder(unittest.TestCase):
         plan=due_batch({'sources':sources},{},{'facebook'},now,2)
         self.assertEqual(plan['live_order'],['0','5'])
 
+    def test_live_slots_balance_both_feeds_throughout_the_batch(self):
+        now = datetime(2026, 11, 3, 10, 1, tzinfo=timezone.utc)
+        platforms = ('telegram', 'facebook', 'instagram', 'youtube')
+        sources = [dict(id=f'{p}-{i:02}', platform=p, url=f'https://example.org/{p}/{i}',
+                        origin='dsns' if i < 10 else 'general')
+                   for p in platforms for i in range(20)]
+        batch = due_batch({'sources': sources}, {}, set(platforms), now, 24)['sources']
+        for platform in platforms:
+            chosen = [s for s in batch if s['platform'] == platform]
+            self.assertEqual(len(chosen), 6)
+            self.assertEqual(sum(s['origin'] == 'general' for s in chosen), 3)
+
     def test_long_collection_does_not_consume_the_next_timer_tick(self):
         from catalog_scope import recent_live_plan
         now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)

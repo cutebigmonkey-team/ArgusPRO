@@ -90,10 +90,20 @@ def due_batch(catalog, state, enabled, now, budget=36):
         queue.insert(1,choice)
     ordered=first[:budget]
     slots=collections.Counter(s['platform'] for s in ordered)
+    origin_slots = collections.Counter((s['platform'], s.get('origin')) for s in ordered)
     while groups and len(ordered)<budget:
         # Ties follow the oldest eligible source in the original queue.
         platform=min(groups,key=slots.__getitem__)
-        ordered.append(groups[platform].popleft())
+        queue = groups[platform]
+        source = queue[0]
+        origin = source.get('origin')
+        if origin in ('general', 'dsns'):
+            other = 'dsns' if origin == 'general' else 'general'
+            if origin_slots[platform, other] < origin_slots[platform, origin]:
+                source = next((s for s in queue if s.get('origin') == other), source)
+        queue.remove(source)
+        ordered.append(source)
+        origin_slots[platform, source.get('origin')] += 1
         slots[platform]+=1
         if not groups[platform]:
             del groups[platform]
