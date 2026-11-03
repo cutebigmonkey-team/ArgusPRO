@@ -36,7 +36,7 @@ export function toPost(item) {
     viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
   };
 }
-export function createWorkspaceData(snapshot, analysis = null) {
+export function createWorkspaceData(snapshot, analysis = null, registered = []) {
   const orderTime = value => {
     const time = Date.parse(value);
     return Number.isFinite(time) ? time : -Infinity;
@@ -47,13 +47,19 @@ export function createWorkspaceData(snapshot, analysis = null) {
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
   }
-  const platforms = [...new Set(posts.map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
+  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
+  for(const r of registered) {
+    const id=r.platform+':'+r.id;
+    sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
+      status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});
+  }
   for (const p of posts) {
     const key = p.platform + ':' + p.sourceId;
     if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:p.publishedAt, url:''});
     const s = sourceMap.get(key); s.postCountTotal++;
+    if(!s.lastPostAt) s.lastPostAt=p.publishedAt;
     if (Date.now() - Date.parse(p.publishedAt) <= 86400000 && Date.parse(p.publishedAt) <= Date.now()) s.postCount24h++;
   }
   return function response(path) {
