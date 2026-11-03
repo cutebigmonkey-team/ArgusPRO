@@ -4,6 +4,7 @@
 #include "components/QueryState.h"
 #include "components/SourceTabs.h"
 #include "core/Dom.h"
+#include "core/Deployment.h"
 #include "core/EventBridge.h"
 #include "core/Fetch.h"
 #include "core/Models.h"
@@ -175,6 +176,16 @@ void render()
     dom::setText(titleEl, "Усі пости");
     dom::appendChild(headerLeft, titleEl);
     dom::appendChild(header, headerLeft);
+    if (deployment::cloud)
+    {
+        val label = dom::createEl("label", "keyword-tools");
+        dom::setText(label, "Ключове слово");
+        val select = dom::createEl("select", "form-input");
+        val::global("ArgusCloud")["keywords"].call<void>("mountSelect", select);
+        dom::on(select, "change", [](val) { onFiltersChanged(); });
+        dom::appendChild(label, select);
+        dom::appendChild(header, label);
+    }
     dom::appendChild(g_main, header);
 
     dom::appendChild(g_main, components::sourceTabs(g_platforms, g_selectedPlatform, onTabChange));
@@ -203,6 +214,7 @@ void render()
     if (filtered.empty())
     {
         const bool filtersActive = g_selectedPlatform != "all" ||
+                                    (deployment::cloud && !val::global("ArgusCloud")["keywords"].call<std::string>("selectedWord").empty()) ||
                                     !layout::Topbar::currentQuery().empty() ||
                                     !layout::Topbar::currentDateFrom().empty();
         dom::appendChild(g_main,
@@ -253,6 +265,11 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     // crowd the smaller networks out of the first 1,000 results.
     std::string url = "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
     if (g_selectedPlatform != "all") url += "&platform=" + g_selectedPlatform;
+    if (deployment::cloud)
+    {
+        auto word = val::global("ArgusCloud")["keywords"].call<std::string>("selectedWord");
+        if (!word.empty()) url += "&keyword=" + val::global("encodeURIComponent")(val(word)).as<std::string>();
+    }
     fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading,
                          onFinished = std::move(onFinished)](bool ok, nlohmann::json body, int) mutable {
         if (onFinished) onFinished();

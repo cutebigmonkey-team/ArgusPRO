@@ -1,6 +1,7 @@
 import * as drive from './drive.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
+import {createKeywords} from './keywords.mjs';
 const reports = createReportsController();
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
@@ -10,6 +11,7 @@ let generation = 0, booted = false, refreshTimer, response = null, snapshotDate,
 let sources=[], sourceRevision=0, currentAnalysis=null;
 window.ArgusCloud = {
   authenticated:false,
+  keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
     if(!this.authenticated || submit.disabled) return;
     const current=generation;
@@ -30,6 +32,7 @@ window.ArgusCloud = {
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
     generation++; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
+    this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -56,12 +59,13 @@ async function refreshAnalysis(snapshot,current) {
   if(analysis?.updated_at!==analysisDate || warning!==analysisWarning) {
     analysisWarning=warning;
     update(snapshot,analysis,warning);
-    if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
+    if(booted && location.hash !== '#/keywords') window.dispatchEvent(new PopStateEvent('popstate'));
   }
 }
 async function refresh() {
   if (busy || !ArgusCloud.authenticated) return;
   busy = true; const current = generation;
+  void ArgusCloud.keywords.refresh();
   try {
     const revision=sourceRevision;
     const [snapshot,rows] = await Promise.all([drive.readArchive(),drive.readSources()]);
@@ -71,7 +75,7 @@ async function refresh() {
     if(snapshot!==activeSnapshot || changed) {
       activeSnapshot=snapshot; analysisWarning='';
       update(snapshot,null);
-      window.dispatchEvent(new PopStateEvent('popstate'));
+      if (location.hash !== '#/keywords') window.dispatchEvent(new PopStateEvent('popstate'));
     }
     await refreshAnalysis(snapshot,current);
   } catch(e) {
@@ -89,6 +93,7 @@ button.onclick = async () => {
     if (current !== generation) return;
     sources=rows; activeSnapshot=snapshot; analysisWarning='';
     update(snapshot,null); ArgusCloud.authenticated = true;
+    void ArgusCloud.keywords.refresh();
     document.body.classList.add('cloud-authenticated');
     login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
     if (!location.hash || location.hash === '#/login') history.replaceState(null, '', '#/');
