@@ -19,13 +19,15 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: argus-drive-writer
+  group: argus-social-discovery
   queue: max
 jobs:
   discovery:
     if: github.event_name != 'schedule' || vars.ARGUS_SOCIAL_DISCOVERY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,6 +36,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - run: python -m pip install -r ops/drive/requirements.txt requests==2.34.2 beautifulsoup4==4.14.3 feedparser==6.0.12
       - name: Read private switches
         env:
@@ -67,8 +71,46 @@ jobs:
       - name: Search, monitor and extract cross-links without account sessions
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.import_run == '')
         run: .discovery-tools/python/bin/python ops/collect/discovery_probe.py
-      - name: Publish discovery index and verify replay
+      - uses: actions/upload-artifact@v4
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/backend_argusPRO')
+        with:
+          name: argus-discovery-input
+          path: |
+            collection/discovery/result.json
+            collection/discovery/searxng.log
+            registry/collectors.json
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && (!inputs.publish || github.ref != 'refs/heads/backend_argusPRO')
+        with:
+          name: argus-social-discovery
+          path: |
+            collection/discovery/result.json
+            collection/discovery/searxng.log
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: discovery
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/backend_argusPRO')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: argus-drive-writer
+      queue: max
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.discovery.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r ops/drive/requirements.txt requests==2.34.2 beautifulsoup4==4.14.3 feedparser==6.0.12
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-discovery-input
+      - name: Publish discovery index and verify replay
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
