@@ -21,6 +21,13 @@ class NewsOrder(unittest.TestCase):
         plan=due_batch({'sources':sources},prior,{'facebook'},now,3)
         self.assertEqual(plan['live_order'],['0','5','1'])
 
+    def test_due_general_facebook_profiles_get_a_turn_alongside_official_pages(self):
+        now=datetime(2026,11,3,10,1,tzinfo=timezone.utc)
+        sources=[dict(id=str(i),url=f'https://facebook.com/{i}',platform='facebook',
+                      origin='dsns' if i<5 else 'general') for i in range(6)]
+        plan=due_batch({'sources':sources},{},{'facebook'},now,2)
+        self.assertEqual(plan['live_order'],['0','5'])
+
     def test_long_collection_does_not_consume_the_next_timer_tick(self):
         from catalog_scope import recent_live_plan
         now=datetime(2026,11,3,10,5,tzinfo=timezone.utc)

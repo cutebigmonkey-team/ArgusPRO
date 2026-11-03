@@ -72,15 +72,22 @@ def due_batch(catalog, state, enabled, now, budget=36):
     for _,sid,source in due:
         if sid not in selected:
             groups[source['platform']].append(source)
-    # Keep the oldest first. Use a second slot for a source with a verified
-    # delivery, even when many untried profiles sort ahead of it.
+    # Keep the oldest first. When both tabs have due sources on this platform,
+    # give the other publisher group a turn before repeating the first.
     for queue in groups.values():
-        for source in list(queue)[1:]:
+        rest=list(queue)[1:]
+        origin=queue[0].get('origin')
+        other=[s for s in rest if s.get('origin') in ('general','dsns') and s['origin']!=origin]
+        candidates=other or rest
+        if not candidates:continue
+        choice=candidates[0]
+        for source in candidates:
             checks=(state.get(section,{}).get(source['id'],{}) for section in ('incremental_polling','polling'))
             if any(r.get('url')==source['url'] and r.get('discovered_posts',0)>0 for r in checks):
-                queue.remove(source)
-                queue.insert(1,source)
+                choice=source
                 break
+        queue.remove(choice)
+        queue.insert(1,choice)
     ordered=first[:budget]
     slots=collections.Counter(s['platform'] for s in ordered)
     while groups and len(ordered)<budget:
