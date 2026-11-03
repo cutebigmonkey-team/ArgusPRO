@@ -138,14 +138,22 @@ def is_verified_profile(source):
             and any(ref.get('kind') == 'verified_public_profile' for ref in source.get('references', [])))
 
 
+def is_operator_source(source):
+    return any(ref.get('kind') == 'operator_supplied_source' for ref in source.get('references', []))
+
+
 def preserve_verified_profiles(catalog, previous):
-    """Keep independently reviewed public profiles when the workbook is reimported."""
+    """Keep reviewed profiles and operator-supplied addresses on workbook reimport."""
     sources = {(s['platform'], s['url']):s for s in catalog['sources']}
     for profile in previous.get('sources', []):
-        if not is_verified_profile(profile):
+        if not (is_verified_profile(profile) or is_operator_source(profile)):
             continue
-        evidence = [ref for ref in profile['references'] if ref.get('kind') in ('verified_public_profile','publisher_embed')]
+        evidence = [ref for ref in profile['references'] if ref.get('kind') in ('verified_public_profile','publisher_embed','operator_supplied_source')]
         key = (profile['platform'], profile['url'])
+        if key not in sources and is_operator_source(profile):
+            workbook_key = normalize(profile['url'])
+            if workbook_key in sources:
+                key = workbook_key
         if key not in sources:
             sources[key] = profile
             continue

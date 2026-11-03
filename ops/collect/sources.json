@@ -1304,6 +1304,34 @@
       ]
     },
     {
+      "id": "operator-98d019e72e4113bc4ff4cc1b",
+      "name": "Громадська організація \"РЕВІЗІЯ ВЛАДИ\"",
+      "url": "https://www.facebook.com/groups/422302511278438",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.facebook.com/groups/422302511278438"
+        }
+      ]
+    },
+    {
+      "id": "operator-5b89c28c360314457938ab97",
+      "name": "Бойкот пожежних України",
+      "url": "https://www.facebook.com/groups/758033867637504",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.facebook.com/groups/758033867637504"
+        }
+      ]
+    },
+    {
       "id": "sheet-e91cde8f321bbfc0057be4af",
       "name": "Хмельницький обласний центр з гідрометеорології",
       "url": "https://www.facebook.com/hmelcgm",
@@ -3095,6 +3123,20 @@
       ]
     },
     {
+      "id": "operator-05e19456447f44bd7faeacef",
+      "name": "ЦИВІЛЬНА ОБОРОНА",
+      "url": "https://www.facebook.com/profile.php?id=61577372090650",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.facebook.com/profile.php?id=61577372090650"
+        }
+      ]
+    },
+    {
       "id": "sheet-a9ce21eafcd25923375c2469",
       "name": "profile.php",
       "url": "https://www.facebook.com/profile.php?id=61577726792159",
@@ -3310,6 +3352,20 @@
           "kind": "verified_public_profile",
           "owner_kind": "media",
           "url": "https://www.radiosvoboda.org/contacts"
+        }
+      ]
+    },
+    {
+      "id": "operator-e054a97298491b747f9f372c",
+      "name": "РЯТУВАЛЬНИКИ КИЄВА",
+      "url": "https://www.facebook.com/rescue.sos.ua",
+      "platform": "facebook",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.facebook.com/rescue.sos.ua"
         }
       ]
     },
@@ -6149,6 +6205,20 @@
       ]
     },
     {
+      "id": "operator-e450611ca127a6c29dd36da4",
+      "name": "Новости - Министерство Российской Федерации по делам гражданской обороны, чрезвычайным ситуациям и ликвидации последствий стихийных бедствий - МЧС России",
+      "url": "https://mchs.gov.ru/deyatelnost/press-centr/novosti",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://mchs.gov.ru/deyatelnost/press-centr/novosti"
+        }
+      ]
+    },
+    {
       "id": "sheet-eb1ac874907b6f0453039421",
       "name": "news/2025/07/14/v-rossiyskom-messendzhere-max-poyavilis-kanaly-nekotorye-iz-nih-skopirovali-iz-telegrama-dazhe-ne-uvedomiv-avtorov",
       "url": "https://meduza.io/news/2025/07/14/v-rossiyskom-messendzhere-max-poyavilis-kanaly-nekotorye-iz-nih-skopirovali-iz-telegrama-dazhe-ne-uvedomiv-avtorov",
@@ -6389,6 +6459,34 @@
       ]
     },
     {
+      "id": "operator-29a4759fa23f7999bcb3ad73",
+      "name": "Российская газета – последние новости и события России и мира сегодня",
+      "url": "https://rg.ru/",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://rg.ru/"
+        }
+      ]
+    },
+    {
+      "id": "operator-45c79e5c403b54772be9a20c",
+      "name": "РИА Новости",
+      "url": "https://ria.ru/incidents/",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://ria.ru/incidents/"
+        }
+      ]
+    },
+    {
       "id": "sheet-16bca72071c788ea714f6e29",
       "name": "riaru.online",
       "url": "https://riaru.online/",
@@ -6399,6 +6497,20 @@
         {
           "sheet": "Sites Russia",
           "cell": "A8"
+        }
+      ]
+    },
+    {
+      "id": "operator-3e0d9e005fa8389bd5415149",
+      "name": "Русская служба The Moscow Times",
+      "url": "https://ru.themoscowtimes.com/",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://ru.themoscowtimes.com/"
         }
       ]
     },
@@ -6517,6 +6629,34 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C368"
+        }
+      ]
+    },
+    {
+      "id": "operator-633a9a09f3c53e5ecd3d3dd6",
+      "name": "Настоящее Время",
+      "url": "https://www.currenttime.tv/",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.currenttime.tv/"
+        }
+      ]
+    },
+    {
+      "id": "operator-cbf587119207debf7fcbe526",
+      "name": "Россия: новости, аналитика, война в Украине, президентские выборы",
+      "url": "https://www.dw.com/ru/%D1%80%D0%BE%D1%81%D1%81%D0%B8%D1%8F/s-2225",
+      "platform": "rss",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://www.dw.com/ru/%D1%80%D0%BE%D1%81%D1%81%D0%B8%D1%8F/s-2225"
         }
       ]
     },
@@ -6645,6 +6785,21 @@
       ]
     },
     {
+      "id": "operator-206f512ef0863c28e8ffe36a",
+      "name": "ASTRA",
+      "url": "https://t.me/astrapress",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/astrapress",
+          "telegram_channel_id": 1700501351
+        }
+      ]
+    },
+    {
       "id": "sheet-0906673d6d5beb5df8983661",
       "name": "Чернігівський обласний центр з гідрометеорології",
       "url": "https://t.me/chernihivchm",
@@ -6669,6 +6824,21 @@
         {
           "sheet": "Telegram Russia",
           "cell": "A1"
+        }
+      ]
+    },
+    {
+      "id": "operator-8207b81ab259d9fbb040e7ad",
+      "name": "Крымский ветер",
+      "url": "https://t.me/crimeanwind",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/crimeanwind",
+          "telegram_channel_id": 1757764525
         }
       ]
     },
@@ -6879,6 +7049,21 @@
         {
           "sheet": "Telegram ДСНС",
           "cell": "A4"
+        }
+      ]
+    },
+    {
+      "id": "operator-cb08a94ad2203820b190a896",
+      "name": "Exilenova+",
+      "url": "https://t.me/exilenova_plus",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/exilenova_plus",
+          "telegram_channel_id": 2232931988
         }
       ]
     },
@@ -7119,6 +7304,36 @@
       ]
     },
     {
+      "id": "operator-261a03b74c477d0f7bd0e136",
+      "name": "Mash",
+      "url": "https://t.me/mash",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/mash",
+          "telegram_channel_id": 1117628569
+        }
+      ]
+    },
+    {
+      "id": "operator-9c675e7058778f8cdc4e8e9e",
+      "name": "МЧС России",
+      "url": "https://t.me/mchs_official",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/mchs_official",
+          "telegram_channel_id": 1151131428
+        }
+      ]
+    },
+    {
       "id": "sheet-cd9e0b6ddfe545ed1e64d8af",
       "name": "medvedev_telegram",
       "url": "https://t.me/medvedev_telegram",
@@ -7235,6 +7450,21 @@
       ]
     },
     {
+      "id": "operator-00e927a2a75856dac339307d",
+      "name": "Первый Радар РФ | БПЛА | Обстрелы",
+      "url": "https://t.me/radar_russia_bpla",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/radar_russia_bpla",
+          "telegram_channel_id": 2771349169
+        }
+      ]
+    },
+    {
       "id": "sheet-47d67c0409996c8c64bc4089",
       "name": "Рівненський обласний центр з гідрометеорології",
       "url": "https://t.me/rivnenskuigidrometcentr",
@@ -7249,6 +7479,36 @@
       ]
     },
     {
+      "id": "operator-e7943ceb5d3426ac9473bdc9",
+      "name": "SHOT",
+      "url": "https://t.me/shot_shot",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/shot_shot",
+          "telegram_channel_id": 1100158992
+        }
+      ]
+    },
+    {
+      "id": "operator-cd0f4821ba159a5c81526a08",
+      "name": "СОЛОВЬЁВ",
+      "url": "https://t.me/solovievlive",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/solovievlive",
+          "telegram_channel_id": 1315735637
+        }
+      ]
+    },
+    {
       "id": "sheet-94f2b7b6d7f852e664eee332",
       "name": "Сумський обласний центр з гідрометеорології",
       "url": "https://t.me/sumy_hmc",
@@ -7259,6 +7519,20 @@
         {
           "sheet": "ДСНС ресурси",
           "cell": "C299"
+        }
+      ]
+    },
+    {
+      "id": "operator-25d45a17edac2b9dc4dc8539",
+      "name": "Supernova+ – Telegram",
+      "url": "https://t.me/supernova_plus",
+      "platform": "telegram",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "operator_supplied_source",
+          "url": "https://t.me/supernova_plus"
         }
       ]
     },

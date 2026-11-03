@@ -43,7 +43,10 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     from news_sitemap import declared,collect as sitemap_posts
     crawl.robots_allowed(head)
     explicit_feed = any(ref.get('kind') == 'discovered_public_feed' for ref in source.get('references', []))
-    sitemap=None if explicit_feed else declared(crawl)
+    from import_sheet import is_operator_source
+    from urllib.parse import urlsplit
+    requested_section = is_operator_source(source) and bool(urlsplit(head).path.strip('/'))
+    sitemap=None if explicit_feed or requested_section else declared(crawl)
     if sitemap:
         try:
             result=sitemap_posts(crawl,sitemap,previous,cutoff,deadline=deadline)

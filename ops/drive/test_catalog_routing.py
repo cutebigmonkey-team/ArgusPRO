@@ -68,6 +68,21 @@ class CatalogRoutingTests(unittest.TestCase):
         catalog_origins(self.store,register=True)
         self.assertEqual(updated,self.store.read_json('sources.json'))
 
+    def test_operator_bookmarks_register_once_and_survive_workbook_reimport(self):
+        from import_sheet import is_operator_source, preserve_verified_profiles
+        from source_origin import catalog_origins
+        shipped=json.loads((Path(__file__).resolve().parents[1]/'collect/sources.json').read_bytes())
+        requested=[s for s in shipped['sources'] if is_operator_source(s)]
+        original={'sources':[s for s in shipped['sources'] if not is_operator_source(s)]}
+        self.assertTrue(requested)
+        self.store.json('sources.json', original, mutable=True)
+        catalog_origins(self.store,register=True)
+        saved=self.store.read_json('sources.json')
+        self.assertEqual(saved['sources'],original['sources']+requested)
+        catalog_origins(self.store,register=True)
+        self.assertEqual(self.store.read_json('sources.json'),saved)
+        self.assertEqual(preserve_verified_profiles(original,shipped)['sources'],shipped['sources'])
+
     def test_multipart_legacy_reclassification_preserves_every_other_field_and_is_idempotent(self):
         with patch('publish.MAX_JSON', 100), patch('drive_store.PART_BYTES', 512):
             publish(self.store,self.package)
