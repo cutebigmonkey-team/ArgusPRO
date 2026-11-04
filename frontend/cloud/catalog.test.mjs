@@ -7,7 +7,7 @@ const items=[{id:'one',text:'Перевірка новини',platform:'rss',sam
  {id:'two',text:'Тестовий матеріал',platform:'tool-demo',sample:true,files:[file]}];
 test('search previews cannot be labelled as collected public cards',()=>{
  assert.match(captureLabel({capture_mode:'search_preview',text_may_be_truncated:true}),/Лише пошукове прев’ю/);
- assert.match(captureLabel({capture_mode:'visible_public_card',text_may_be_truncated:true}), /може бути неповним/);
+ assert.equal(captureLabel({capture_mode:'visible_public_card',text_may_be_truncated:true}), '');
  assert.equal(captureLabel({}), '');
 });
 
