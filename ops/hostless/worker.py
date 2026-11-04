@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -137,9 +138,12 @@ def run():
     if missing:
         emit('configuration_missing',names=missing)
         return
+    emit('archive_access_check')
     store=from_environment();store.assert_private()
+    emit('archive_catalog_loading')
     pointer=store.read_json('catalog.json')
     if not pointer:raise ValueError('existing_archive_required')
+    emit('archive_snapshot_loading',expected_posts=pointer.get('posts'))
     snapshot=load_snapshot(store,pointer)
     emit('archive_read_verified',posts=len(snapshot['items']),updated_at=snapshot.get('updated_at'))
     del snapshot
@@ -189,6 +193,8 @@ def run():
 
 
 if __name__=='__main__':
+    socket.setdefaulttimeout(30)
+    emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'))
     while True:
         try:
             run()
