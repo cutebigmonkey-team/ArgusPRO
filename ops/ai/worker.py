@@ -85,7 +85,17 @@ class Worker:
         self.gate = asyncio.Lock()
         self.next_start = 0
 
-    def save(self): self.store.json(LEDGER, self.ledger, mutable=True)
+    def save(self):
+        # The serialized writer can safely repeat this identical checkpoint,
+        # including when Drive committed it but the connection lost the reply.
+        # Retry storage only: never replay a TypeSafe request here.
+        for attempt in range(4):
+            try:
+                self.store.json(LEDGER, self.ledger, mutable=True)
+                return
+            except (ConnectionError, TimeoutError):
+                if attempt == 3: raise
+                time.sleep(2 ** attempt)
 
     async def request(self, key, body):
         async with self.gate:

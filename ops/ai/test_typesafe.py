@@ -156,6 +156,31 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         store=Store();store.fail=True;client=Client()
         with self.assertRaises(RuntimeError):await self.worker(store,client).run(SNAPSHOT,policy())
         self.assertFalse(client.calls)
+    async def test_lost_checkpoint_reply_retries_storage_without_repeating_api(self):
+        for failed_status in ('inflight', 'completed'):
+            with self.subTest(failed_status=failed_status):
+                store=Store();client=Client();write=store.json;failed=False
+                def flaky(name,data,mutable=False):
+                    nonlocal failed
+                    result=write(name,data,mutable)
+                    if name==LEDGER and not failed and next(iter(data['jobs'].values()))['status']==failed_status:
+                        failed=True
+                        raise ConnectionResetError('lost Drive reply')
+                    return result
+                store.json=flaky
+                with patch('worker.time.sleep'):
+                    await self.worker(store,client).run(SNAPSHOT,policy())
+                await self.worker(store,client).run(SNAPSHOT,policy())
+                self.assertTrue(failed)
+                self.assertEqual(len(client.calls),1)
+                self.assertEqual(next(iter(store.files[LEDGER]['jobs'].values()))['status'],'completed')
+    async def test_repeated_network_checkpoint_failure_never_calls_api(self):
+        store=Store();client=Client()
+        with patch.object(store,'json',side_effect=ConnectionResetError('offline')) as save, patch('worker.time.sleep'):
+            with self.assertRaises(ConnectionResetError):
+                await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertEqual(save.call_count,4)
+        self.assertFalse(client.calls)
     async def test_ambiguous_and_inflight_requests_never_replay(self):
         store=Store();client=Client(ApiError('ambiguous_transport'))
         await self.worker(store,client).run(SNAPSHOT,policy())
