@@ -92,6 +92,7 @@ class Pending:
         blob=bytes(row['package'])
         if hashlib.sha256(blob).hexdigest()!=row['digest']:raise ValueError('pending_checksum')
         report=json.loads(row['report'])
+        emit('archive_write_started',run_id=report['run_id'],selected=len(report['sources']))
         with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
             self.journal.check_session()
@@ -204,6 +205,7 @@ def run():
                 with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
                     package,report=collect(chosen,state,registry,Path(temporary))
                     pending.stage(package,report)
+                    emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
                 pending.recover(store)
             else:emit('no_due_sources',lane=lane)
             time.sleep(15)

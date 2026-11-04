@@ -16,7 +16,15 @@ def can_partition(name):
     return name in ('posts.json','incremental-pending.json') or bool(re.fullmatch(r'package-[0-9a-f]{64}\.json',name))
 
 def encoded(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    # A single emoji can widen the entire dumps() string to four bytes/character.
+    # Encode JSON tokens directly so large archives do not hold that temporary
+    # Unicode copy alongside their objects and UTF-8 bytes on small workers.
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True,
+                              separators=(',', ':'), allow_nan=False)
+    output = io.BytesIO()
+    for token in encoder.iterencode(value):
+        output.write(token.encode('utf-8'))
+    return output.getvalue()
 
 def valid_id(value):
     if not isinstance(value, str) or not ID.fullmatch(value):
