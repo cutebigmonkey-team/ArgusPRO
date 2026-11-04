@@ -11,5 +11,7 @@ COPY ops/collect /app/ops/collect
 COPY ops/drive /app/ops/drive
 COPY ops/local-storage /app/ops/local-storage
 COPY ops/hostless /app/ops/hostless
+COPY backend/src/platforms/*Adapter.cpp /app/backend/src/platforms/
+RUN python /app/ops/hostless/check_image.py
 USER 10001:10001
 CMD ["python","/app/ops/hostless/worker.py"]

@@ -21,9 +21,16 @@ other Drive writers and confirm no job is still running. The PostgreSQL lock
 serializes this worker only: old GitHub workflows do not acquire it. Use one
 replica and stop the old deployment before replacing its running writer.
 
-The worker alternates small feeds/platform batches, preserving the existing
-catalog selection, health/backoff, identity and archive format. It runs one
-source at a time. Optional authenticated/external adapters still require their
+The worker admits small batches across all eligible platforms. Platforms least
+recently checked get the next turn, then the oldest source within that platform.
+This avoids starving small platforms behind the large Instagram/Facebook queues.
+Successful quiet polls have a five-minute eligibility target; server cooldowns,
+login/robots blocks and failure backoff remain in force. `schedule_status` reports
+overdue sources explicitly: this free worker does NOT guarantee a five-minute
+check of every source in the 1,198-source catalog. It runs one source at a time.
+Private browser extraction assets are included and verified at image build time.
+`platform_verified` reports actual checked/inserted/verified counts by platform.
+Optional authenticated/external adapters still require their
 dependencies/authorized credentials; blocked sources remain reported, not
 synthetically filled. No bulk media download or AI analysis is enabled here.
 

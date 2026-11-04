@@ -43,7 +43,9 @@ def preferred(tools):
     return sorted(tools, key=lambda tool: -stats.get(tool, {}).get('score', 0))
 
 
-def update(previous, record):
+def update(previous, record, *, target_seconds=None):
+    if target_seconds is not None and (type(target_seconds) is not int or not 60 <= target_seconds <= 86400):
+        raise ValueError('invalid_poll_target')
     when = record['checked_at']
     if previous.get('url') != record['url']:
         previous = {}
@@ -69,6 +71,8 @@ def update(previous, record):
     # Keep the existing platform base interval for a verified populated wall.
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
+    if success and target_seconds is not None:
+        interval = min(interval, target_seconds / 60)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):

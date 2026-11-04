@@ -21,7 +21,7 @@ OPS=Path(__file__).resolve().parents[1]
 for directory in ('collect','drive','local-storage'):
     sys.path.insert(0,str(OPS/directory))
 
-from catalog_scope import due_batch, live_platforms
+from planning import plan
 from drive_store import encoded, from_environment
 from publish import load_snapshot
 from publish_incremental import drain, deliver, PENDING
@@ -104,6 +104,12 @@ class Pending:
              new_posts=report.get('new_to_archive'),
              verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
              statuses=dict(Counter(r['status'] for r in report['sources'])))
+        for platform in sorted({row['platform'] for row in report['sources']}):
+            rows=[row for row in report['sources'] if row['platform']==platform]
+            emit('platform_verified',platform=platform,selected=len(rows),
+                 new_posts=sum(len(row.get('new_keys',[])) for row in rows),
+                 verified_posts=sum(row.get('archived_posts',0) for row in rows),
+                 statuses=dict(Counter(row['status'] for row in rows)))
         return True
 
 
@@ -143,7 +149,9 @@ def collect(catalog,state,registry,output):
         raise
     if code:raise RuntimeError('collector_exit_'+str(code))
     result=output/'result'
-    return result/'package.zip',json.loads((result/'report.json').read_bytes())
+    report=json.loads((result/'report.json').read_bytes())
+    report['poll_target_seconds']=300
+    return result/'package.zip',report
 
 
 def run():
@@ -184,8 +192,6 @@ def run():
         recover_drive(store,journal)
         refreshed=time.monotonic()
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
-        lanes=['feeds','platforms']
-        cycle=0
         while True:
             journal.check_session()
             if pending.recover(store):continue
@@ -196,18 +202,20 @@ def run():
             remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             catalog=merge_catalog(shipped,remote)
             state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
-            lane=lanes[cycle%len(lanes)];cycle+=1
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
-            chosen=due_batch(catalog,state,live_platforms(enabled,lane),datetime.now(timezone.utc),budget=4)
-            chosen['live_lane']=lane
+            chosen=plan(catalog,state,enabled,datetime.now(timezone.utc),budget=4)
+            emit('schedule_status',target_seconds=chosen['poll_target_seconds'],
+                 eligible_sources=chosen['eligible_sources'],overdue_sources=chosen['overdue_sources'],
+                 platforms_waiting=chosen['platforms_waiting'])
             if chosen['sources']:
-                emit('collection_started',lane=lane,selected=len(chosen['sources']))
+                emit('collection_started',lane='all',selected=len(chosen['sources']),
+                     platforms=sorted({source['platform'] for source in chosen['sources']}))
                 with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
                     package,report=collect(chosen,state,registry,Path(temporary))
                     pending.stage(package,report)
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
                 pending.recover(store)
-            else:emit('no_due_sources',lane=lane)
+            else:emit('no_due_sources',lane='all')
             time.sleep(15)
     finally:journal.close()
 

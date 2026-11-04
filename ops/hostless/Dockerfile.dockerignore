@@ -8,6 +8,10 @@
 !ops/local-storage/*.py
 !ops/hostless/
 !ops/hostless/**
+!backend/
+!backend/src/
+!backend/src/platforms/
+!backend/src/platforms/*Adapter.cpp
 **/__pycache__/
 **/*.pyc
 **/*.env
