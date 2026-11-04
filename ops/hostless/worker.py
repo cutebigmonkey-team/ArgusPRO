@@ -222,7 +222,8 @@ def run():
 
 if __name__=='__main__':
     socket.setdefaulttimeout(30)
-    emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'))
+    emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'),
+         code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     while True:
         try:
             run()
