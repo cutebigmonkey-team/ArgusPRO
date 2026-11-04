@@ -1,0 +1,79 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import worker
+from runtime_policy import require_cloud
+
+
+class WorkerSafety(unittest.TestCase):
+    def test_collector_does_not_inherit_writer_credentials(self):
+        with patch.dict(os.environ,{'DATABASE_URL':'private','ARGUS_DRIVE_OAUTH':'private',
+                'ARGUS_JSONBIN_KEY':'private','PATH':'bin','ARGUS_X_BEARER_TOKEN':'api'},clear=True):
+            env=worker.collector_environment('cloud-test')
+        self.assertEqual(set(env)&{'DATABASE_URL','ARGUS_DRIVE_OAUTH','ARGUS_JSONBIN_KEY'},set())
+        self.assertEqual(env['ARGUS_X_BEARER_TOKEN'],'api')
+        self.assertNotIn('GITHUB_ACTIONS',env)
+
+    def test_existing_disabled_source_overrides_shipped_enabled_source(self):
+        source={'id':'1','url':'https://example.com/feed','enabled':True}
+        merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'enabled':False}]})
+        self.assertEqual(merged['sources'],[{**source,'enabled':False}])
+
+    def test_existing_url_is_not_added_again_under_an_old_id(self):
+        source={'id':'old','url':'https://example.com/feed'}
+        merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'id':'new'}]})
+        self.assertEqual(len(merged['sources']),1)
+
+    def pending(self):
+        journal=Mock()
+        pending=worker.Pending(journal)
+        blob=b'test-package'
+        journal.db.connection.execute.return_value.fetchone.return_value={
+            'package':blob,'digest':hashlib.sha256(blob).hexdigest(),
+            'report':json.dumps({'run_id':'one','sources':[]})}
+        journal.db.connection.execute.reset_mock()
+        return pending,journal
+
+    def test_failed_archive_ack_keeps_pending_package(self):
+        pending,journal=self.pending()
+        with patch.object(worker,'drain',side_effect=RuntimeError('archive unavailable')):
+            with self.assertRaises(RuntimeError):pending.recover(Mock())
+        self.assertFalse(any('DELETE' in call.args[0] for call in journal.db.connection.execute.call_args_list))
+
+    def test_pending_removed_only_after_successful_archive_ack(self):
+        pending,journal=self.pending()
+        with patch.object(worker,'drain') as drain, patch.object(worker,'emit'):
+            self.assertTrue(pending.recover(Mock()))
+        drain.assert_called_once()
+        self.assertIn('DELETE',journal.db.connection.execute.call_args.args[0])
+
+    def test_lost_database_session_stops_archive_write(self):
+        pending,journal=self.pending()
+        journal.check_session.side_effect=RuntimeError('session lost')
+        with patch.object(worker,'drain') as drain:
+            with self.assertRaises(RuntimeError):pending.recover(Mock())
+        drain.assert_not_called()
+
+    def test_corrupt_pending_never_reaches_archive(self):
+        pending,journal=self.pending()
+        journal.db.connection.execute.return_value.fetchone.return_value['package']=b'corrupt'
+        with patch.object(worker,'drain') as drain:
+            with self.assertRaisesRegex(ValueError,'pending_checksum'):pending.recover(Mock())
+        drain.assert_not_called()
+
+    def test_runtime_must_be_explicit_and_linux_for_hostless(self):
+        with patch.dict(os.environ,{},clear=True):
+            with self.assertRaises(RuntimeError):require_cloud()
+        with patch.dict(os.environ,{'ARGUS_COLLECTOR_RUNTIME':'hostless'},clear=True):
+            with patch('sys.platform','linux'):require_cloud()
+            with patch('sys.platform','win32'):
+                with self.assertRaises(RuntimeError):require_cloud()
+
+
+if __name__=='__main__':unittest.main()

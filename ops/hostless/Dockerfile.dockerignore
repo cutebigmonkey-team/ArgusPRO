@@ -1,0 +1,16 @@
+**
+!ops/
+!ops/collect/
+!ops/collect/**
+!ops/drive/
+!ops/drive/**
+!ops/local-storage/
+!ops/local-storage/*.py
+!ops/hostless/
+!ops/hostless/**
+**/__pycache__/
+**/*.pyc
+**/*.env
+**/.env*
+**/*oauth*.json
+**/*secret*.json

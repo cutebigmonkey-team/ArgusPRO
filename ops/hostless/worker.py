@@ -1,0 +1,200 @@
+"""Private cloud worker using the existing archive format and acknowledgement path.
+
+Drive holds acknowledged cursors. PostgreSQL holds one pending package and a
+session lock. No archive credential enters a collector subprocess or image.
+"""
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+OPS=Path(__file__).resolve().parents[1]
+for directory in ('collect','drive','local-storage'):
+    sys.path.insert(0,str(OPS/directory))
+
+from catalog_scope import due_batch, live_platforms
+from drive_store import encoded, from_environment
+from publish import load_snapshot
+from publish_incremental import drain, deliver, PENDING
+from registry import fetch_registry
+from site_sources import with_submissions
+
+MAX_BATCH_BYTES=32*1024**2
+
+
+def emit(event, **fields):
+    print(json.dumps({'event':event,'at':datetime.now(timezone.utc).isoformat(),**fields}),flush=True)
+
+
+def collector_environment(run_id):
+    allowed={'PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH',
+             'ARGUS_X_BEARER_TOKEN','ARGUS_MAX_BOT_TOKEN','ARGUS_VK_TOKEN'}
+    env={k:v for k,v in os.environ.items() if k in allowed}
+    env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_RUN_ID=run_id,
+               PYTHONUNBUFFERED='1',PYTHONDONTWRITEBYTECODE='1')
+    return env
+
+
+def merge_catalog(shipped, remote):
+    # Existing private edits, including disabled sources, take precedence.
+    rows=list(remote.get('sources',[]))
+    ids={r['id'] for r in rows}; urls={r['url'] for r in rows}
+    rows.extend(r for r in shipped['sources'] if r['id'] not in ids and r['url'] not in urls)
+    return {**shipped,**remote,'sources':rows}
+
+
+class Pending:
+    def __init__(self,journal):
+        self.journal=journal
+        self.db=journal.db.connection
+        self.db.execute('''CREATE TABLE IF NOT EXISTS runtime_pending
+            (slot INTEGER PRIMARY KEY CHECK(slot=1), digest TEXT NOT NULL,
+             package BYTEA NOT NULL, report TEXT NOT NULL)''')
+
+    def stage(self,package,report):
+        self.journal.check_session()
+        blob=package.read_bytes()
+        if not 0<len(blob)<=MAX_BATCH_BYTES: raise ValueError('batch_size_exceeded')
+        self.db.execute('INSERT INTO runtime_pending VALUES (1,%s,%s,%s)',
+                        (hashlib.sha256(blob).hexdigest(),blob,encoded(report).decode()))
+
+    def recover(self,store):
+        self.journal.check_session()
+        row=self.db.execute('SELECT * FROM runtime_pending WHERE slot=1').fetchone()
+        if row is None:return False
+        blob=bytes(row['package'])
+        if hashlib.sha256(blob).hexdigest()!=row['digest']:raise ValueError('pending_checksum')
+        report=json.loads(row['report'])
+        with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
+            package=Path(temporary)/'package.zip';package.write_bytes(blob)
+            self.journal.check_session()
+            drain(store,package,report)
+        # drain returns only after identity and checkpoint read-back succeeded.
+        self.journal.check_session()
+        self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
+        emit('archive_verified',run_id=report['run_id'],selected=len(report['sources']),
+             new_posts=report.get('new_to_archive'),
+             verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
+             statuses=dict(Counter(r['status'] for r in report['sources'])))
+        return True
+
+
+def recover_drive(store,journal):
+    import base64
+    staged=store.read_json(PENDING) or {}
+    if staged.get('state')!='pending':return
+    blob=base64.b64decode(staged['package'],validate=True)
+    if hashlib.sha256(blob).hexdigest()!=staged['sha256']:raise ValueError('drive_pending_checksum')
+    with tempfile.TemporaryDirectory(prefix='argus-drive-recovery-') as temporary:
+        path=Path(temporary)/'package.zip';path.write_bytes(blob)
+        journal.check_session()
+        deliver(store,path,staged['report'])
+    store.json(PENDING,{'state':'acknowledged','sha256':staged['sha256'],
+                       'run_id':staged['report']['run_id']},mutable=True)
+    emit('previous_drive_batch_recovered')
+
+
+def collect(catalog,state,registry,output):
+    for name,value in [('sources',catalog),('cursors',state),('registry',registry)]:
+        (output/(name+'.json')).write_bytes(encoded(value))
+    run_id='hostless-'+uuid.uuid4().hex
+    command=[sys.executable,str(OPS/'collect/run.py'),'--incremental','--public-page',
+             '--telegram-history','--sources',str(output/'sources.json'),
+             '--cursors',str(output/'cursors.json'),'--registry',str(output/'registry.json'),
+             '--output',str(output/'result'),'--sources-per-platform','0','--posts','30',
+             '--window-hours','0','--concurrency','1']
+    # Silence child traceback/text; it can contain fetched URLs or private rows.
+    proc=subprocess.Popen(command,env=collector_environment(run_id),cwd=OPS.parent,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    try:
+        code=proc.wait(timeout=600)
+    except BaseException:
+        if proc.poll() is None:
+            os.killpg(proc.pid,signal.SIGKILL)
+            proc.wait()
+        raise
+    if code:raise RuntimeError('collector_exit_'+str(code))
+    result=output/'result'
+    return result/'package.zip',json.loads((result/'report.json').read_bytes())
+
+
+def run():
+    from runtime_policy import require_cloud
+    require_cloud()
+    mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
+    if mode not in ('preflight','collect'):raise ValueError('invalid_runtime_mode')
+    required=['ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','ARGUS_JSONBIN_KEY',
+              'ARGUS_JSONBIN_BIN_ID','DATABASE_URL']
+    missing=[key for key in required if not os.getenv(key)]
+    if missing:
+        emit('configuration_missing',names=missing)
+        return
+    store=from_environment();store.assert_private()
+    pointer=store.read_json('catalog.json')
+    if not pointer:raise ValueError('existing_archive_required')
+    snapshot=load_snapshot(store,pointer)
+    emit('archive_read_verified',posts=len(snapshot['items']),updated_at=snapshot.get('updated_at'))
+    del snapshot
+    from argus_collectors.postgres import PostgresJournal
+    schema='argus_drive_'+hashlib.sha256(store.root.encode()).hexdigest()[:24]
+    emit('state_connecting')
+    journal=PostgresJournal(os.environ['DATABASE_URL'],schema=schema)
+    try:
+        pending=Pending(journal)
+        emit('registry_loading')
+        registry=fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],
+                                os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+        emit('preflight_ok',tls='verify-full',database_session='locked',mode=mode)
+        if mode=='preflight':return
+        if os.getenv('ARGUS_ARCHIVE_WRITER_OWNER')!='hostless':
+            raise RuntimeError('archive_writer_cutover_not_confirmed')
+        # One worker replica; old GitHub writers must be paused before this flag.
+        pending.recover(store)
+        recover_drive(store,journal)
+        refreshed=time.monotonic()
+        shipped=json.loads((OPS/'collect/sources.json').read_bytes())
+        lanes=['feeds','platforms']
+        cycle=0
+        while True:
+            journal.check_session()
+            if pending.recover(store):continue
+            if time.monotonic()-refreshed>=21600:
+                registry=fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],
+                                        os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+                refreshed=time.monotonic()
+            remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
+            catalog=merge_catalog(shipped,remote)
+            state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+            lane=lanes[cycle%len(lanes)];cycle+=1
+            enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
+            chosen=due_batch(catalog,state,live_platforms(enabled,lane),datetime.now(timezone.utc),budget=4)
+            chosen['live_lane']=lane
+            if chosen['sources']:
+                emit('collection_started',lane=lane,selected=len(chosen['sources']))
+                with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
+                    package,report=collect(chosen,state,registry,Path(temporary))
+                    pending.stage(package,report)
+                pending.recover(store)
+            else:emit('no_due_sources',lane=lane)
+            time.sleep(15)
+    finally:journal.close()
+
+
+if __name__=='__main__':
+    while True:
+        try:
+            run()
+            if os.getenv('ARGUS_RUNTIME_MODE','preflight')=='preflight':
+                while True:time.sleep(60)  # No repeated JSONBin reads in preflight.
+            time.sleep(60)
+        except Exception as error:
+            emit('worker_error',error_type=type(error).__name__,sqlstate=getattr(error,'sqlstate',None))
+            time.sleep(60)

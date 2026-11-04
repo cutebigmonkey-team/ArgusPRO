@@ -16,8 +16,8 @@ MANIFEST = json.loads(Path(__file__).with_name('social-upstreams.json').read_tex
 
 
 def require_cloud():
-    if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
-        raise RuntimeError('Social collection requires a GitHub-hosted runner')
+    from runtime_policy import require_cloud as check
+    check()
 
 
 def tool_root():
@@ -181,7 +181,7 @@ def platform_token(name):
 
 def worker_env():
     return {k:v for k,v in os.environ.items() if k in
-            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT')}
+            ('PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','GITHUB_ACTIONS','RUNNER_ENVIRONMENT','ARGUS_COLLECTOR_RUNTIME')}
 
 
 async def process(command, root, output, timeout=50, extra_env=None):

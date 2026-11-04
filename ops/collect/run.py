@@ -461,8 +461,8 @@ async def collect_existing(browser,source,limit,media_fallback=False):
 
 async def run(args):
     from playwright.async_api import async_playwright
-    if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
-        raise RuntimeError('Collection requires a GitHub-hosted runner')
+    from runtime_policy import require_cloud
+    require_cloud()
     from tinyfish_fetch import TinyFetch
     from cloud_social import isolate_platform_tokens
     from x_api import collect as collect_x_api, target as x_target
@@ -507,7 +507,8 @@ async def run(args):
             cursors={**{k:{**v,'before':None,'exhausted':True,'updated_at':None} for k,v in state.get('sources',{}).items()
                         if v.get('head_id')},**cursors}
         polling=state.get('history_polling' if backfill else 'incremental_polling' if incremental else 'polling',{})
-    semaphore=asyncio.Semaphore(4 if incremental else 3)
+    concurrency=getattr(args,'concurrency',None) or (4 if incremental else 3)
+    semaphore=asyncio.Semaphore(concurrency)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
@@ -838,7 +839,7 @@ async def run(args):
         summary['posts']=sum(r['posts'] for r in records)
         summary['results']=dict(collections.Counter(r['status'] for r in records))
         summary['status']=platform_status(summary['configured'],summary['results'],summary['posts'])
-    report={'format':'argus-collection-report-v1','run_id':os.environ.get('GITHUB_RUN_ID',''),
+    report={'format':'argus-collection-report-v1','run_id':os.environ.get('ARGUS_RUN_ID') or os.environ.get('GITHUB_RUN_ID',''),
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
@@ -872,6 +873,7 @@ if __name__=='__main__':
     parser.add_argument('--adaptive',action='store_true')
     parser.add_argument('--incremental',action='store_true')
     parser.add_argument('--backfill',action='store_true')
+    parser.add_argument('--concurrency',type=int,choices=range(1,5))
     parser.add_argument('--window-hours',type=int,choices=range(0,169),metavar='0..168',default=0)
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
