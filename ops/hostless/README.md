@@ -3,6 +3,8 @@
 Build `ops/hostless/Dockerfile` from this private repository. Keep this image,
 catalogs, logs and credentials private. The public ARGUS-Collectors dependency
 is pinned to commit 54af59c; it supplies the verified-TLS PostgreSQL session lock.
+The binary libpq/OpenSSL package needs `SSL_CERT_FILE` pointing at Debian's
+public CA bundle. The image sets it explicitly; keep `verify-full` enabled.
 
 Use one worker replica, 0.25 vCPU / 512 MB RAM, no local volume. PostgreSQL must
 use session pooling; combined database+worker consumption must fit the account's
