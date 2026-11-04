@@ -35,6 +35,24 @@ def emit(event, **fields):
     print(json.dumps({'event':event,'at':datetime.now(timezone.utc).isoformat(),**fields}),flush=True)
 
 
+def error_category(error):
+    """Return only constant classifications; driver text can contain secrets."""
+    message=str(error).lower()
+    for category,markers in (
+        ('tls_certificate',('certificate verify failed','root certificate','certificate validation')),
+        ('tls_hostname',('does not match host name','hostname mismatch')),
+        ('tls_unavailable',('does not support ssl','ssl is not enabled')),
+        ('authentication',('password authentication failed','no password supplied','authentication failed')),
+        ('dns',('could not translate host name','name or service not known','name resolution')),
+        ('refused',('connection refused',)),
+        ('timeout',('timeout expired','timed out')),
+        ('database_missing',('database does not exist','does not exist')),
+        ('connection_closed',('server closed the connection','connection reset','eof detected')),
+    ):
+        if any(marker in message for marker in markers):return category
+    return 'unclassified'
+
+
 def collector_environment(run_id):
     allowed={'PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH',
              'ARGUS_X_BEARER_TOKEN','ARGUS_MAX_BOT_TOKEN','ARGUS_VK_TOKEN'}
@@ -202,5 +220,6 @@ if __name__=='__main__':
                 while True:time.sleep(60)  # No repeated JSONBin reads in preflight.
             time.sleep(60)
         except Exception as error:
-            emit('worker_error',error_type=type(error).__name__,sqlstate=getattr(error,'sqlstate',None))
+            emit('worker_error',error_type=type(error).__name__,category=error_category(error),
+                 sqlstate=getattr(error,'sqlstate',None))
             time.sleep(60)
