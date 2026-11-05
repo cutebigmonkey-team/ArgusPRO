@@ -47,6 +47,14 @@ class PostMetricsTests(unittest.TestCase):
             row=source_adapters.pravaha({'platform':'x','url':'https://x.com/example'},1)[0]
         self.assertEqual(counters(row),{'likes':12,'comments':4,'shares':3,'views':None})
 
+    def test_old_pravaha_defaults_are_removed_on_refresh_without_erasing_native_zero(self):
+        from record_quality import merge_observations
+        old={'capture_mode':'pravaha','observed_at':'2026-11-05T12:00:00Z','views':0,'likes':0,'engagement':{'views':0,'likes':0}}
+        new={'capture_mode':'pravaha','observed_at':'2026-11-05T13:00:00Z','engagement':{'shares':3,'comments':4}}
+        self.assertEqual(counters(merge_observations(old,new)),{'views':None,'likes':None,'shares':3,'comments':4})
+        old['capture_mode']='x_api'
+        self.assertEqual(counters(merge_observations(old,new))['views'],0)
+
     def test_refresh_throttles_rotates_and_never_erases_known_metrics(self):
         item=self.item();item['engagement']={'likes':7}
         reader=Mock(return_value=(self.body(),self.url))
