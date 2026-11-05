@@ -71,7 +71,12 @@ def pravaha(source, limit):
         item = post(source, 'x:' + key, f'https://x.com/{owner}/status/{key}', tweet.get('text') or '',
                     tweet.get('createdAt'), [m.get('url') for m in tweet.get('media', [])])
         from engagement_metrics import retain_counters
-        retain_counters(item,tweet)
+        # Pinned Pravaha defaults absent counters to 0 (syndication views are
+        # always 0). Only its positive observations are distinguishable from
+        # those placeholders; the native X API retains verified zero separately.
+        retain_counters(item,{name:tweet[field] for name,field in
+            (('likes','likes'),('comments','replies'),('shares','retweets'),('views','views'))
+            if type(tweet.get(field)) is int and tweet[field]>0})
         if item['text'].strip() or item['media_urls']:
             if key in accepted:
                 count('duplicate_identity')
