@@ -87,6 +87,27 @@ class ContractTests(unittest.TestCase):
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     def worker(self,store,client,**config):
         return Worker(store,client,{'requests_per_second':100,'tokens_per_second':1000000,**config},clock=lambda:NOW)
+    async def test_expired_slot_publishes_cache_without_reserving_or_sending(self):
+        store=Store();client=Client()
+        result=await self.worker(store,client).run(SNAPSHOT,policy(),max_seconds=0)
+        self.assertEqual(client.calls,[])
+        self.assertEqual(result['requests_this_run'],0)
+        self.assertEqual(result['pending_eligible'],1)
+
+    async def test_failed_product_readback_does_not_advance_pointer(self):
+        store=Store();client=Client();read=store.read_json
+        store.read_json=lambda name: None if name.startswith('typesafe-') and name.endswith('.json') and name != LEDGER else read(name)
+        with self.assertRaisesRegex(ValueError,'typesafe_readback_failed'):
+            await self.worker(store,client).run(SNAPSHOT,policy())
+        self.assertNotIn('typesafe-catalog.json',store.files)
+        self.assertEqual(next(iter(store.files[LEDGER]['jobs'].values()))['status'],'completed')
+
+    async def test_lost_writer_guard_prevents_requests(self):
+        store=Store();client=Client()
+        def guard():raise RuntimeError('session lost')
+        with self.assertRaises(RuntimeError):
+            await Worker(store,client,guard=guard).run(SNAPSHOT,policy())
+        self.assertEqual(client.calls,[])
     async def test_target_filters_requests_but_publishes_every_record(self):
         store=Store();client=Client()
         server=self.worker(store,client,public_dsns_consent=True)

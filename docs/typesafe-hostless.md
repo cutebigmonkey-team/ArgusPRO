@@ -1,0 +1,51 @@
+# Automatic TypeSafe on the existing Hostless worker
+
+The `argus-collectors-v2` process now calls TypeSafe after verified archive delivery
+and descriptive analytics publication. It uses the already acquired PostgreSQL
+writer session; there is no new paid compute resource, local production process,
+GitHub dispatch or independent archive writer.
+
+Set the existing TypeSafe key as the Hostless secret `TYPESAFE_API_KEY`, copy the
+existing repository variable into `ARGUS_TYPESAFE_CONFIG`, and set
+`ARGUS_TYPESAFE_ENABLED=true`. Do not place the key in Git, the image or logs.
+The collector subprocess environment excludes this secret.
+
+Disable the old GitHub workflow and set its `ARGUS_TYPESAFE_ENABLED=false` before
+enabling the Hostless copy. GitHub's concurrency group cannot coordinate with a
+cloud worker; re-enabling that workflow concurrently would be unsafe.
+
+The deployed policy remains the existing pinned `jev-1.14.0` model, public-text
+consents, 2,300 requests / 10,000,000 conservatively reserved input tokens per UTC
+day, 1 request/sec, 1,000 tokens/sec and 50,000 request bytes. Runtime slots lower
+concurrency to one and cap a slot at eight requests. No new wave starts after 45
+seconds (the in-flight HTTP call has a 35-second timeout); Drive readback and
+report creation can take additional time. The next slot becomes eligible 300
+seconds after the previous slot finishes, then runs after a collector cycle.
+These are scheduling bounds, not a promise of five-minute archive coverage.
+
+The existing private `typesafe-ledger-v1.json` persists budgets and completed
+requests across deployments. The payload+rules hash reuses existing results;
+only new eligible payloads consume requests. Inflight/ambiguous requests are
+never automatically replayed. Rate-limit responses retain their existing
+Retry-After/backoff. The full request payload is constructed only for the small
+selected batch to avoid retaining a second encoded copy of the whole archive.
+
+Immutable TypeSafe products and the catalog pointer are read back before a
+`typesafe_published` event confirms success. Logs include `new_completed`,
+`requests_this_run`, `requests_today`, `pending_eligible`, version digest and LIVE
+sequence, but no publication text or key. `typesafe_failed` only contains the
+exception type. A missing key logs `typesafe_unavailable`; it never fabricates
+results or blocks collection. A lost writer session stops the writer.
+
+The frontend already reads the private TypeSafe catalog at most 60 seconds after
+its next metadata poll, verifies hashes, and joins matching records to the LIVE
+archive. No frontend rebuild is needed for this move.
+
+This reuses free Hostless compute; it does not change the existing TypeSafe API
+pricing or account limits. The provider remains the existing authorized service.
+API contract checked against https://docs.typesafe.ai/api/system-one and
+https://docs.typesafe.ai/api/errors on 2026-11-05.
+
+Validation: 24 TypeSafe tests and 32 Hostless tests, including bounded scheduling,
+durable deduplication, missing/disabled key, writer lock loss, no collector secret
+inheritance, expired slots, failed readback, rate limits and ambiguous requests.
