@@ -7,6 +7,22 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_channel_cache_is_scoped_expires_and_still_validates_atom(self):
+        import youtube_history as history
+        from datetime import timedelta
+        channel='UCXoJ8kY9zpLBEz-8saaT3ew'
+        source={'platform':'youtube','url':'https://www.youtube.com/@example'}
+        previous={'url':source['url'],'channel':channel,'channel_resolved_at':datetime.now(timezone.utc).isoformat()}
+        with patch.object(history,'resolve',return_value=channel) as resolver,patch.object(history,'fetch',return_value=(b'feed','url')),patch.object(history,'parse',return_value=[]) as parser:
+            _,_,_,state=history.collect(source,previous,reuse_channel=True)
+            resolver.assert_not_called();parser.assert_called_once_with(source,b'feed',channel,100)
+            self.assertEqual(state['channel_resolved_at'],previous['channel_resolved_at'])
+            for invalid in ({'url':'https://www.youtube.com/@another'},
+                            {'channel_resolved_at':(datetime.now(timezone.utc)-timedelta(minutes=16)).isoformat()},
+                            {'channel_resolved_at':'invalid'}):
+                resolver.reset_mock();history.collect(source,{**previous,**invalid},reuse_channel=True)
+                resolver.assert_called_once()
+
     def test_stale_instagram_cache_continues_to_public_profile(self):
         import asyncio
         from unittest.mock import AsyncMock

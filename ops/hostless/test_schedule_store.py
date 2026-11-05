@@ -134,7 +134,7 @@ class DurableSchedule(unittest.TestCase):
             {**source('z'+str(i),'rss'),'url':f'https://host{i}.example/feed'} for i in range(20)]}
         self.queue.sync(catalog,{}, {'instagram','rss'})
         selected=self.queue.claim(1000,limit=32)
-        self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),4)
+        self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),5)  # 100s / (10s estimate + 8s pacing)
         self.assertGreater(sum(s['platform']=='rss' for s in selected),1)
 
     def test_changed_url_cannot_inherit_pending_result_health(self):

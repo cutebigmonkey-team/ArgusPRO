@@ -21,5 +21,20 @@ class CheckpointTests(unittest.TestCase):
             result=commit(store,self.report());before=dict(store.files);commit(store,self.report())
         self.assertEqual(result['telegram_sources_with_cursor'],1);self.assertEqual(before,store.files)
 
+    def test_returned_state_still_requires_physical_readback(self):
+        store=MemoryStore();snapshot={'items':[{'id':'telegram:example/1','platform':'telegram'}]}
+        result=commit(store,self.report(),snapshot=snapshot,return_state=True)
+        self.assertEqual(result,store.read_json('collection-cursors.json'))
+        original=store.read_json;reads=0
+        def corrupt(name):
+            nonlocal reads
+            if name=='collection-cursors.json':
+                reads+=1
+                if reads==2:return {'corrupt':True}
+            return original(name)
+        with patch.object(store,'read_json',side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError,'cursor_readback_mismatch'):
+                commit(store,self.report(),snapshot=snapshot,return_state=True)
+
 
 if __name__=='__main__':unittest.main()
