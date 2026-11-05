@@ -138,14 +138,15 @@ class ScheduleStore:
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
             if browser and browser_count>=3: continue
             cost=max(1,min(60,row['latency']))
-            # Platform locks serialize these jobs even with spare global slots.
+            # Platform admission limits apply even with spare global slots.
             # Reserve their pacing cost before filling a batch; otherwise a
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
             group=platform if pacing else urlsplit(source['url']).hostname
-            if platform_seconds.get(group,0)+cost+pacing>100 and group in platform_seconds:continue
+            platform_budget=200 if platform in ('telegram','youtube') else 100
+            if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
             if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>500): continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select

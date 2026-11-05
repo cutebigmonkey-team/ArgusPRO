@@ -363,6 +363,7 @@ def run():
             monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
                                 'comments':comments.metrics(),
                                 'source_concurrency':6,'browser_contexts':1,'batch_limit':64,
+                                'platform_concurrency':{'telegram':2,'youtube':2,'browser':1},
                                 'archive_posts':len(feed.snapshot['items']),'feed_sequence':feed.head['last'] if feed.head else 0,
                                 'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',
                                 'last_successful_delivery':pending.last_delivery,'archive_write_failures_this_session':pending.write_failures,

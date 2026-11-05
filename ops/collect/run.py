@@ -519,8 +519,8 @@ async def run(args):
     concurrency=getattr(args,'concurrency',None) or (4 if incremental else 3)
     semaphore=asyncio.Semaphore(concurrency)
     browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
-    # One in-flight source per sensitive platform in each runner. Keep other
-    # platforms free to progress while this platform is cooling down.
+    # Sensitive platforms stay serial; bounded Telegram/YouTube polling admits
+    # two readers with paced starts, within the shared global limit.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
     if incremental:paced['youtube']=1.0
     def request_group(source):
@@ -530,7 +530,9 @@ async def run(args):
     for source in sources:
         if source['platform'] in ('rss','mailru') and request_group(source):
             paced[request_group(source)]=1.0
-    locks={p:asyncio.Lock() for p in paced};last_finished={};paused_platforms=set(catalog.get('cooling_platforms',[]))
+    from source_admission import Admission
+    admission=Admission(paced,{'telegram':2,'youtube':2} if depth.bounded_poll.get() else {})
+    paused_platforms=set(catalog.get('cooling_platforms',[]))
     x_reads = {}
     head_cache={}
     head_errors={}
@@ -835,12 +837,7 @@ async def run(args):
                 if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:
                     async with browser_gate:return await bounded()
                 return await bounded()
-            if platform not in locks:return await admitted()
-            async with locks[platform]:
-                delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
-                if delay>0:await asyncio.sleep(delay)
-                await admitted()
-                last_finished[platform]=time.monotonic()
+            async with admission.enter(platform):await admitted()
         selected=[];summaries=[]
         for platform in PLATFORMS:
             candidates=[s for s in sources if s.get('platform')==platform]
@@ -894,7 +891,7 @@ async def run(args):
                 prepared, throttled = await prime_x_sources(group, args.posts, paced['x'])
             x_reads.update(prepared)
             if prepared:
-                last_finished['x'] = time.monotonic()
+                admission.last['x'] = time.monotonic()
             if throttled:
                 paused_platforms.add('x')
             for source in group:
