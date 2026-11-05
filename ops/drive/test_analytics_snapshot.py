@@ -30,6 +30,19 @@ class AnalyticsTests(unittest.TestCase):
         self.assertIsNone(index.summaries()[self.key]['totalViews'])
         self.assertEqual(index.summaries()[self.key]['totalPosts'],1)
 
+    def test_partial_metrics_are_summed_with_coverage_and_survive_updates(self):
+        rows=[self.item,{**self.item,'id':'test:2','engagement':{'views':100,'likes':5}},
+              {**self.item,'id':'test:3','engagement':{'comments':2}}]
+        index=AnalyticsIndex(rows)
+        summary=index.summaries()[self.key]
+        self.assertEqual(summary['totalViews'],100)
+        self.assertEqual(summary['totalInteractions'],7)
+        self.assertEqual(summary['totalComments'],2)
+        self.assertEqual(summary['metricCoverage']['interactions'],{'knownPosts':2,'totalPosts':3,'completePosts':0})
+        rows[1]={**rows[1],'engagement':{'views':110,'likes':0,'comments':0}}
+        index.update([rows[1]])
+        self.assertEqual(index.summaries(),AnalyticsIndex(rows).summaries())
+
     def test_failed_upload_keeps_previous_pointer_and_retries(self):
         store=MemoryStore();index=AnalyticsIndex([self.item]);base={'snapshot_sha256':'a'*64}
         self.assertTrue(index.publish(store,base,None,'2026-10-26T00:00:00Z'))
