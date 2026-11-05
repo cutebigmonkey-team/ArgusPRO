@@ -76,8 +76,9 @@ def merge_catalog(shipped, remote):
 
 
 class Pending:
-    def __init__(self,journal):
+    def __init__(self,journal,schedule=None):
         self.journal=journal
+        self.schedule=schedule
         self.db=journal.db.connection
         self.db.execute('''CREATE TABLE IF NOT EXISTS runtime_pending
             (slot INTEGER PRIMARY KEY CHECK(slot=1), digest TEXT NOT NULL,
@@ -104,7 +105,9 @@ class Pending:
             drain(store,package,report,before_readback=before_archive_readback)
         # drain returns only after identity and checkpoint read-back succeeded.
         self.journal.check_session()
-        self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
+        with self.db.transaction():
+            if self.schedule:self.schedule.acknowledge(report)
+            self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
         emit('archive_verified',run_id=report['run_id'],selected=len(report['sources']),
              new_posts=report.get('new_to_archive'),
              verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
@@ -133,7 +136,7 @@ def recover_drive(store,journal):
     emit('previous_drive_batch_recovered')
 
 
-def collect(catalog,state,registry,output):
+def collect(catalog,state,registry,output,schedule=None):
     for name,value in [('sources',catalog),('cursors',state),('registry',registry)]:
         (output/(name+'.json')).write_bytes(encoded(value))
     run_id='hostless-'+uuid.uuid4().hex
@@ -141,22 +144,79 @@ def collect(catalog,state,registry,output):
              '--telegram-history','--sources',str(output/'sources.json'),
              '--cursors',str(output/'cursors.json'),'--registry',str(output/'registry.json'),
              '--output',str(output/'result'),'--sources-per-platform','0','--posts','30',
-             '--window-hours','0','--concurrency','1']
+             '--window-hours','0','--concurrency','4']
+    if schedule:
+        command.extend(['--stream-results','--batch-seconds','90','--source-timeout','65'])
     # Silence child traceback/text; it can contain fetched URLs or private rows.
     proc=subprocess.Popen(command,env=collector_environment(run_id),cwd=OPS.parent,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     try:
-        code=proc.wait(timeout=600)
+        if schedule:
+            deadline=time.monotonic()+210
+            spool_sources={hashlib.sha256(s['id'].encode()).hexdigest():s for s in catalog['sources']}
+            def harvest():
+                for path in sorted((output/'result'/'spool').glob('*.json')):
+                    source=spool_sources.get(path.stem)
+                    if not source:raise ValueError('unexpected_spool_file')
+                    try:
+                        if path.stat().st_size>8*1024**2:raise ValueError('source_result_too_large')
+                        payload=json.loads(path.read_bytes())
+                        if payload['record']['source_id']!=source['id']:raise ValueError('spool_source_mismatch')
+                        schedule.stage(payload,time.time())
+                    except (ValueError,KeyError,TypeError):
+                        schedule.quarantine(source,'invalid_or_oversized_result',time.time())
+                        emit('source_result_quarantined',platform=source['platform'])
+                    path.unlink()  # only after durable database INSERT
+            while proc.poll() is None:
+                harvest()
+                if time.monotonic()>deadline:raise TimeoutError('batch_deadline')
+                time.sleep(.25)
+            harvest()
+            # Completed source results survive a later child failure. Unfinished
+            # leases are released only after that process group is gone.
+            code=proc.returncode
+        else:code=proc.wait(timeout=600)
     except BaseException:
         if proc.poll() is None:
             os.killpg(proc.pid,signal.SIGKILL)
             proc.wait()
         raise
+    if schedule:
+        if code:emit('collector_batch_interrupted',exit_code=code)
+        schedule.release_abandoned()
+        return None
     if code:raise RuntimeError('collector_exit_'+str(code))
     result=output/'result'
     report=json.loads((result/'report.json').read_bytes())
     report['poll_target_seconds']=300
     return result/'package.zip',report
+
+
+def assemble(schedule,output):
+    """Amortize full archive publication across bounded durable source results."""
+    from storage import pack
+    from record_quality import merge_observations
+    posts={};rows=[];updates={};tokens={};size=0
+    for payload in schedule.pending():
+        encoded_size=len(encoded(payload))
+        if rows and size+encoded_size>16*1024**2:break
+        size+=encoded_size
+        row=payload['record'];sid=row['source_id']
+        rows.append(row);tokens[sid]=payload['token']
+        if payload.get('state_update'):updates[sid]=payload['state_update']
+        for post in payload['posts']:
+            key=post['canonical_key'];posts[key]=merge_observations(posts.get(key),post)
+    if not rows:return None
+    source=output/'posts.jsonl'
+    with source.open('w',encoding='utf-8') as stream:
+        for post in posts.values():stream.write(json.dumps(post,ensure_ascii=False)+'\n')
+    media=output/'media';media.mkdir()
+    package=output/'package.zip';pack(source,media,package)
+    report={'format':'argus-collection-report-v1','run_id':'hostless-'+uuid.uuid4().hex,
+            'updated_at':datetime.now(timezone.utc).isoformat(),'sources':rows,
+            'state_updates':updates,'incremental':True,'live_lane':'all','poll_target_seconds':300,'poll_headroom_seconds':30,
+            'lease_tokens':tokens,'started_sources':[r['source_id'] for r in rows if r.get('started_at')]}
+    return package,report
 
 
 def run():
@@ -185,7 +245,9 @@ def run():
     emit('state_connecting')
     journal=PostgresJournal(os.environ['DATABASE_URL'],schema=schema)
     try:
-        pending=Pending(journal)
+        from schedule_store import ScheduleStore
+        schedule=ScheduleStore(journal.db.connection)
+        pending=Pending(journal,schedule)
         emit('registry_loading')
         registry=fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],
                                 os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
@@ -196,9 +258,13 @@ def run():
         # One worker replica; old GitHub writers must be paused before this flag.
         pending.recover(store)
         recover_drive(store,journal)
+        schedule.release_abandoned()
         refreshed=time.monotonic()
+        from utilization import Utilization
+        utilization=Utilization();utilization.sample()
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
         while True:
+            cycle_started=time.monotonic()
             journal.check_session()
             if pending.recover(store):continue
             if time.monotonic()-refreshed>=21600:
@@ -209,22 +275,36 @@ def run():
             catalog=merge_catalog(shipped,remote)
             state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
-            chosen=plan(catalog,state,enabled,datetime.now(timezone.utc),budget=4)
-            emit('schedule_status',target_seconds=chosen['poll_target_seconds'],
-                 eligible_sources=chosen['eligible_sources'],overdue_sources=chosen['overdue_sources'],
-                 platforms_waiting=chosen['platforms_waiting'])
+            schedule.sync(catalog,state,enabled)
+            sources=schedule.claim(time.time(),limit=32)
+            chosen={**catalog,'sources':sources,'live_lane':'all','live_order':[s['id'] for s in sources]}
+            emit('schedule_status',target_seconds=300,**schedule.metrics(time.time()))
             if chosen['sources']:
                 emit('memory_reclaimed',phase='before_collection',**release_memory())
                 emit('collection_started',lane='all',selected=len(chosen['sources']),
                      platforms=sorted({source['platform'] for source in chosen['sources']}))
                 with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
-                    package,report=collect(chosen,state,registry,Path(temporary))
+                    try:collect(chosen,state,registry,Path(temporary),schedule)
+                    except TimeoutError:
+                        emit('collector_batch_deadline',pending=schedule.metrics(time.time())['pending_results'])
+                        schedule.release_abandoned()
+            else:emit('no_due_sources',lane='all')
+            with tempfile.TemporaryDirectory(prefix='argus-merge-') as temporary:
+                batch=assemble(schedule,Path(temporary))
+                if batch:
+                    package,report=batch
                     pending.stage(package,report)
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
-                pending.recover(store)
-                emit('memory_reclaimed',phase='after_archive',**release_memory())
-            else:emit('no_due_sources',lane='all')
-            time.sleep(15)
+            if batch:pending.recover(store)
+            emit('memory_reclaimed',phase='after_archive',**release_memory())
+            # Small independent telemetry object, no archive scan or credentials.
+            monitor=store.read_json('monitor.json') or {}
+            monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
+                                'source_concurrency':4,'browser_contexts':1,'batch_limit':32,
+                                **utilization.sample(),'cycle_seconds':round(time.monotonic()-cycle_started,3)}
+            store.json('monitor.json',monitor,mutable=True)
+            emit('cycle_completed',**monitor['runtime'])
+            time.sleep(2 if sources else 15)
     finally:journal.close()
 
 

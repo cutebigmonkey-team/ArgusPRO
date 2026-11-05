@@ -1,0 +1,101 @@
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path[:0]=[str(Path(__file__).resolve().parent),str(Path(__file__).resolve().parents[1]/'collect')]
+from schedule_store import ScheduleStore,iso
+
+
+def source(i=0,platform='rss'):
+    return {'id':str(i),'url':f'https://example.com/{i}','platform':platform}
+
+
+def payload(s,when=1000,status='ok'):
+    return {'token':s['_lease_token'],'posts':[],'state_update':None,
+            'record':{'source_id':s['id'],'url':s['url'],'platform':s['platform'],
+                      'status':status,'started_at':iso(when-1),'checked_at':iso(when),
+                      'seconds':1,'canonical_keys':[],'new_keys':[],'attempts':[]}}
+
+
+def acknowledge(store,items):
+    report={'sources':[p['record'] for p in items],
+            'lease_tokens':{p['record']['source_id']:p['token'] for p in items}}
+    with store.transaction():store.acknowledge(report)
+
+
+class DurableSchedule(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.path=Path(self.temp.name)/'queue.sqlite'
+        self.db=self.open()
+        self.queue=ScheduleStore(self.db,sqlite=True)
+        self.queue.sync({'sources':[source(i) for i in range(20)]},{},{'rss'})
+
+    def open(self):
+        db=sqlite3.connect(self.path);db.row_factory=sqlite3.Row
+        return db
+
+    def tearDown(self):
+        self.db.close();self.temp.cleanup()
+
+    def test_two_connections_cannot_claim_same_source(self):
+        first=self.queue.claim(1000,limit=10)
+        other=self.open()
+        try:
+            second=ScheduleStore(other,sqlite=True).claim(1000,limit=20)
+            self.assertFalse({s['id'] for s in first}&{s['id'] for s in second})
+            self.assertEqual(len(first)+len(second),20)
+        finally:other.close()
+
+    def test_completed_results_survive_restart_and_lease_expiry(self):
+        s=self.queue.claim(1000,limit=1,lease_seconds=2)[0]
+        p=payload(s);self.queue.stage(p,1001)
+        self.db.close();self.db=self.open();self.queue=ScheduleStore(self.db,sqlite=True)
+        self.queue.release_abandoned();self.db.commit()
+        self.assertEqual(self.queue.pending(),[p])
+        self.assertNotIn(s['id'],{s['id'] for s in self.queue.claim(2000,limit=32)})
+        acknowledge(self.queue,[p]);self.assertEqual(self.queue.pending(),[])
+        self.assertIn(s['id'],{s['id'] for s in self.queue.claim(2000,limit=32)})
+
+    def test_late_result_cannot_replace_new_lease(self):
+        old=self.queue.claim(1000,limit=1,lease_seconds=1)[0]
+        self.queue.claim(1002,limit=32)
+        with self.assertRaisesRegex(ValueError,'expired_source_lease'):self.queue.stage(payload(old),1003)
+
+    def test_failed_delivery_does_not_advance_health_or_duplicate_result(self):
+        s=self.queue.claim(1000,limit=1)[0];p=payload(s)
+        self.queue.stage(p,1001);self.queue.stage(p,1002)
+        self.assertEqual(len(self.queue.pending()),1)
+        row=self.queue.execute('SELECT * FROM runtime_schedule WHERE id=?',(s['id'],)).fetchone()
+        self.assertEqual(row['last_completed_at'],0)
+        self.assertEqual(json.loads(row['health']),{})
+        with self.assertRaises(RuntimeError):
+            with self.queue.transaction():
+                self.queue.acknowledge({'sources':[p['record']],'lease_tokens':{s['id']:p['token']}})
+                raise RuntimeError('database commit interrupted')
+        self.assertEqual(len(self.queue.pending()),1)
+        acknowledge(self.queue,[p]);self.assertEqual(len(self.queue.pending()),0)
+
+    def test_retry_after_not_shortened_and_disabled_not_admitted(self):
+        s=self.queue.claim(1000,limit=1)[0];p=payload(s,status='http_429')
+        p['record']['retry_after']=iso(90000)
+        self.queue.stage(p,1001);acknowledge(self.queue,[p])
+        self.assertGreaterEqual(self.queue.execute('SELECT next_check_at FROM runtime_schedule WHERE id=?',(s['id'],)).fetchone()[0],90000)
+        self.queue.sync({'sources':[{**source(99),'enabled':False}]},{},{'rss'})
+        self.assertEqual(self.queue.claim(100000),[])
+
+    def test_never_checked_sources_not_starved_by_frequent_successes(self):
+        seen=set()
+        for tick in range(4):
+            selected=self.queue.claim(1000+tick*301,limit=5)
+            seen.update(s['id'] for s in selected)
+            items=[payload(s,1000+tick*301) for s in selected]
+            for p in items:self.queue.stage(p,1000+tick*301)
+            acknowledge(self.queue,items)
+        self.assertEqual(len(seen),20)
+
+
+if __name__=='__main__':unittest.main()

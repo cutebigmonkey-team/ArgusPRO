@@ -52,7 +52,8 @@ def commit(store,report,*,snapshot=None):
             continue
         health = state.setdefault('history_polling' if history else 'incremental_polling' if incremental else 'polling', {})
         key = row['source_id']
-        updated = update(health.get(key, {}), row, target_seconds=report.get('poll_target_seconds'))
+        updated = update(health.get(key, {}), row, target_seconds=report.get('poll_target_seconds'),
+                         headroom_seconds=report.get('poll_headroom_seconds',0))
         if updated:
             health[key] = updated
             for field in ('last_checked_at','last_success_at','last_new_post_at','next_check_at','collector_status','consecutive_errors',

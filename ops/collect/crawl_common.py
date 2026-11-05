@@ -52,11 +52,10 @@ class CrawlState:
             'Accept':'text/html,application/rss+xml,application/atom+xml,application/xml,text/xml,text/plain,*/*;q=0.5'})
         event={'url':url,'stage':'robots' if urlsplit(url).path=='/robots.txt' else 'page'}
         try:
-            with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:
-                body=response.read(8*1024**2+1)
-                event.update(status=response.status,bytes=len(body))
-                if len(body)>8*1024**2:raise ValueError('response_too_large')
-                return body,response.url
+            from http_pool import request as pooled_request
+            body,final=pooled_request(url,dict(request.header_items()),10)
+            event.update(status=200,bytes=len(body))
+            return body,final
         except urllib.error.HTTPError as error:
             event['status']=error.code;raise
         except Exception as error:

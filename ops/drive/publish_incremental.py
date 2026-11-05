@@ -27,14 +27,18 @@ def deliver(store, package, report, *, before_readback=None):
         commit(store,report,snapshot=snapshot)
     from datetime import datetime,timezone
     from collection_health import summarize
+    from monitoring_metrics import summarize as monitoring_summary
     monitor=store.read_json('monitor.json') or {'format':'argus-monitor-v1'}
     lane='history' if report.get('backfill') else 'incremental' if report.get('incremental') else 'focused_collection'
     first=next(iter(report.get('started_sources',[])),None)
     monitor[lane]={'run_id':report['run_id'],'checked_at':report['updated_at'],'first_started':first,
         'first_news':report.get('news_signals',{}).get(first),'selected':len(report['sources']),
         'new_to_archive':report['new_to_archive'],'archive_verified':sum(row.get('archived_posts',0) for row in report['sources'])}
-    monitor['source_health']=summarize(store.read_json('sources.json') or {},store.read_json('collection-cursors.json') or {},
-                                      snapshot['items'],datetime.now(timezone.utc))
+    catalog=store.read_json('sources.json') or {}
+    state=store.read_json('collection-cursors.json') or {}
+    when=datetime.now(timezone.utc)
+    monitor['source_health']=summarize(catalog,state,snapshot['items'],when)
+    monitor['coverage']=monitoring_summary(catalog,state,snapshot['items'],when)
     store.json('monitor.json',monitor,mutable=True)
 
 

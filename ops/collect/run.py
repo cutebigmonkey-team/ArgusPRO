@@ -68,12 +68,16 @@ class Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 def fetch(url, timeout=12):
-    safe_url(url)
-    request = urllib.request.Request(url, headers={'User-Agent':'ArgusPRO/1.0 public-feed-reader','Accept':'application/atom+xml,application/rss+xml,text/html;q=0.8,*/*;q=0.5'})
-    with urllib.request.build_opener(Redirects()).open(request,timeout=timeout) as response:
-        data = response.read(8*1024**2+1)
-        if len(data)>8*1024**2: raise ValueError('response_too_large')
-        return data, response.url
+    from http_pool import request
+    for _ in range(6):
+        safe_url(url)
+        try:
+            return request(url,{'User-Agent':'ArgusPRO/1.0 public-feed-reader',
+                           'Accept':'application/atom+xml,application/rss+xml,text/html;q=0.8,*/*;q=0.5'},timeout)
+        except urllib.error.HTTPError as error:
+            if error.code not in (301,302,303,307,308) or not error.headers.get('Location'):raise
+            url=urllib.parse.urljoin(url,error.headers['Location'])
+    raise ValueError('redirect_limit')
 
 def plain(value): return BeautifulSoup(str(value),'html.parser').get_text(' ',strip=True)[:100000]
 
@@ -526,7 +530,28 @@ async def run(args):
     head_errors={}
     async with async_playwright() as playwright:
         import shutil
-        browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental or backfill else None)
+        from browser_pool import LazyBrowser
+        browser=LazyBrowser(playwright.chromium,executable_path=shutil.which('google-chrome') if incremental or backfill else None,
+                            contexts=1 if os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless' else concurrency)
+        streamed=set()
+        def stream_result(source):
+            if not getattr(args,'stream_results',False) or source['id'] in streamed:return
+            records=[r for r in results if r['source_id']==source['id']]
+            if not records:return
+            record=records[-1]
+            keys=set(record['canonical_keys'])
+            payload={'token':source['_lease_token'],'record':record,
+                     'posts':[all_posts[k] for k in keys if k in all_posts],
+                     'state_update':state_updates.get(source['id'])}
+            spool=root/'spool';spool.mkdir(exist_ok=True)
+            name=hashlib.sha256(source['id'].encode()).hexdigest()
+            temporary=spool/(name+'.tmp')
+            temporary.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+            temporary.replace(spool/(name+'.json'))
+            streamed.add(source['id'])
+            # Once exported, parent persists this result before acknowledging a
+            # checkpoint. A crash before persistence leaves the lease retryable.
+            for key in keys:all_posts.pop(key,None)
         def health(source):
             previous=polling.get(source['id'],{})
             return previous if previous.get('url')==source['url'] else {}
@@ -537,8 +562,10 @@ async def run(args):
                             'canonical_keys':[],'attempts':[],'full_history_verified':False})
 
         started_sources=[]
+        started_at={}
         async def collect_one(source):
             started_sources.append(source['id'])
+            started_at[source['id']]=now()
             from source_health import retry_hints
             hints=retry_hints.get()
             page_budget,post_budget,seconds=depth.policy(source['platform'])
@@ -723,6 +750,7 @@ async def run(args):
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
             record['checked_at']=checked_at
+            record['started_at']=started_at[source['id']]
             hints.extend(a['retry_after'] for a in attempts if a.get('retry_after'))
             if hints:record['retry_after']=max(hints,key=instant)
             record['confirmed_dates']=sum(bool(p.get('published_at')) for p in items)
@@ -751,9 +779,9 @@ async def run(args):
                 retry_hints.set(hints)
                 try:
                     async with semaphore:
-                        if source['id'] not in x_reads and ((incremental and time.monotonic()-start>4*60) or (adaptive and time.monotonic()-start>18*60)):
+                        if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
-                        await asyncio.wait_for(collect_one(source),timeout=165)
+                        await asyncio.wait_for(collect_one(source),timeout=getattr(args,'source_timeout',165))
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
                     status=error_code(exc)
@@ -761,7 +789,12 @@ async def run(args):
                         paused_platforms.add(platform)
                     skipped(source,status)
                     results[-1].update(checked_at=now())
+                    if source['id'] in started_at:
+                        results[-1]['started_at']=started_at[source['id']]
+                        results[-1]['seconds']=round((instant(results[-1]['checked_at'])-instant(started_at[source['id']])).total_seconds(),3)
                     if hints:results[-1]['retry_after']=max(hints,key=instant)
+                finally:
+                    stream_result(source)
             if platform not in locks:return await bounded()
             async with locks[platform]:
                 delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
@@ -799,7 +832,7 @@ async def run(args):
             signals=catalog.setdefault('news_signals',{})
             # Sample a small number of public heads only when no recent archive
             # signal exists. Reuse the page even if it contained no fresh news.
-            if not signals and catalog.get('live_lane') != 'feeds':
+            if not signals and catalog.get('live_lane') != 'feeds' and not getattr(args,'stream_results',False):
                 probes=[s for s in ready if s['platform']=='telegram' and source_valid(s)][:3]
                 for i,source in enumerate(probes):
                     if i:await asyncio.sleep(paced['telegram'])
@@ -853,6 +886,7 @@ async def run(args):
     if since: report['publication_window']={'hours':hours,'since':since.isoformat(),'until':report['updated_at'],'undated':'retain_separately'}
     if catalog.get('permalink_backfill'): report['permalink_backfill'] = True
     (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    if getattr(args,'stream_results',False):return
     (root/'sources.json').write_text(json.dumps(catalog,ensure_ascii=False),encoding='utf-8')
     posts=root/'posts.jsonl';posts.write_text(''.join(json.dumps(p,ensure_ascii=False)+'\n' for p in all_posts.values()),encoding='utf-8')
     media=root/'media';media.mkdir(exist_ok=True)
@@ -873,6 +907,9 @@ if __name__=='__main__':
     parser.add_argument('--adaptive',action='store_true')
     parser.add_argument('--incremental',action='store_true')
     parser.add_argument('--backfill',action='store_true')
+    parser.add_argument('--stream-results',action='store_true')
+    parser.add_argument('--batch-seconds',type=int,default=240)
+    parser.add_argument('--source-timeout',type=int,default=165)
     parser.add_argument('--concurrency',type=int,choices=range(1,5))
     parser.add_argument('--window-hours',type=int,choices=range(0,169),metavar='0..168',default=0)
     args=parser.parse_args()

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock,patch
+from unittest.mock import Mock,MagicMock,patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import worker
@@ -31,7 +31,7 @@ class WorkerSafety(unittest.TestCase):
         self.assertEqual(len(merged['sources']),1)
 
     def pending(self):
-        journal=Mock()
+        journal=MagicMock()
         pending=worker.Pending(journal)
         blob=b'test-package'
         journal.db.connection.execute.return_value.fetchone.return_value={

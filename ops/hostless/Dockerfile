@@ -3,7 +3,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostless PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 COPY ops/drive/requirements.txt /app/drive-requirements.txt
-RUN pip install --no-cache-dir -r drive-requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12 soupsieve==2.9.0 playwright==1.55.0 yt-dlp==2026.10.26 'psycopg[binary]==3.3.8' \
+RUN pip install --no-cache-dir -r drive-requirements.txt beautifulsoup4==4.14.3 feedparser==6.0.12 soupsieve==2.9.0 playwright==1.55.0 yt-dlp==2026.10.26 trafilatura==2.3.1 urllib3==2.8.0 'psycopg[binary]==3.3.8' \
     && pip install --no-cache-dir 'https://github.com/cutebigmonkey-team/ARGUS-Collectors/archive/54af59c52e5da9d64069dd31eabab3a2ff198fe9.tar.gz' \
     && python -m playwright install --with-deps chromium \
     && useradd --uid 10001 --create-home collector

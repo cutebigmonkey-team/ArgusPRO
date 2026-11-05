@@ -43,9 +43,10 @@ def preferred(tools):
     return sorted(tools, key=lambda tool: -stats.get(tool, {}).get('score', 0))
 
 
-def update(previous, record, *, target_seconds=None):
+def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     if target_seconds is not None and (type(target_seconds) is not int or not 60 <= target_seconds <= 86400):
         raise ValueError('invalid_poll_target')
+    if type(headroom_seconds) is not int or not 0<=headroom_seconds<=30:raise ValueError('invalid_poll_headroom')
     when = record['checked_at']
     if previous.get('url') != record['url']:
         previous = {}
@@ -72,7 +73,7 @@ def update(previous, record, *, target_seconds=None):
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
     if success and target_seconds is not None:
-        interval = min(interval, target_seconds / 60)
+        interval = (target_seconds-headroom_seconds) / 60
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
@@ -157,8 +158,12 @@ def update(previous, record, *, target_seconds=None):
     # content read. Store only time, outcome and verification; archive deltas own the IDs.
     recent_checks = [event for event in previous.get('recent_checks', [])
                      if checked-timedelta(hours=1) < instant(event['at']) <= checked]
-    recent_checks.append({'at':when,'status':status,'verified':bool(record.get('delivery',{}).get('saved_ids'))})
+    recent_checks.append({'at':when,'status':status,'verified':bool(record.get('delivery',{}).get('saved_ids')),
+                          'successful':success,'new_posts':len(new),'seconds':record.get('seconds'),
+                          'delivery_seconds':(record.get('collection_latency') or {}).get('discovery_to_archive_readback',[])})
     return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
+            'last_attempt_at':record.get('started_at') or when,'last_completed_at':when,
+            'consecutive_failures':failures,
             'last_success_at':when if success else previous.get('last_success_at'),
             'successful_checks':previous.get('successful_checks',0)+int(success),
             'failed_checks':previous.get('failed_checks',0)+int(not success),
