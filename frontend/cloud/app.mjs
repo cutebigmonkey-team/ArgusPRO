@@ -102,7 +102,7 @@ function render() {
 }
 function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
-  if(!report) {$('content').append(node('div','Звітів ще немає. Перший запуск виконується в GitHub Actions.','empty'));return;}
+  if(!report) {$('content').append(node('div','Звітів хмарного збору ще немає.','empty'));return;}
   const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані',completed:'Пошук завершено',not_configured:'Потрібен ключ пошукового API',disabled:'Вимкнено'};
   $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
   const coverage=coverageView(report);
@@ -111,6 +111,22 @@ function renderMonitor(report) {
     for(const text of [...coverage.lines,...coverage.platforms])panel.append(node('p',text));
     const details=node('details','');details.append(node('summary','Остання успішна перевірка кожного джерела'));
     for(const text of coverage.sources)details.append(node('p',text));
+    panel.append(details);$('content').append(panel);
+  }
+  if(report.live) {
+    const live=report.live, stale=Date.now()-Date.parse(live.updated_at)>90000;
+    const platforms=Object.values(live.platforms), total=k=>platforms.reduce((s,p)=>s+(p[k]||0),0);
+    const queue=live.pending, flowing=platforms.some(p=>p.new['5']>0);
+    const panel=node('article','','card');
+    panel.append(node('h2','Безперервний збір'),node('p',stale?'Телеметрія застаріла':queue?'Очікують доставки: '+queue:flowing?'Нові записи надходять':'За 5 хвилин нових записів немає'));
+    panel.append(node('p',`Активні джерела: ${total('active')} · Перевірені за годину: ${total('checked')} · Без успішної перевірки: ${total('without_success')} · Черга доставки: ${queue} · Черга помилок: ${live.dead_letters}`));
+    panel.append(node('p','Остання успішна перевірка: '+(live.last_success?stamp(new Date(live.last_success*1000).toISOString()):'—')));
+    for(const [platform,m] of Object.entries(live.platforms)) {
+      panel.append(node('h3',platform),node('p',`Нові за 1 / 5 / 15 / 60 хв: ${[1,5,15,60].map(n=>m.new[n]).join(' / ')} · Перевірено за годину: ${m.checked}/${m.active}`),
+        node('p',`Останні перевірки джерел · отримано ${m.received}, збережено нових ${m.saved}, дублікатів ${m.duplicates}, джерел із помилкою ${m.errors} · Затримка за годину, середня / p95: ${m.mean_seconds??'—'} / ${m.p95_seconds??'—'} с`));
+    }
+    const details=node('details','');details.append(node('summary','Остання перевірка кожного джерела'));
+    for(const [id,r] of Object.entries(live.sources)) details.append(node('p',`${id} · ${r.status||'Ще не перевірено'} · ${r.checked?stamp(new Date(r.checked*1000).toISOString()):'—'} · отримано / нових / дублікатів: ${r.received??'—'} / ${r.saved??'—'} / ${r.duplicates??'—'}`));
     panel.append(details);$('content').append(panel);
   }
   for(const stage of report.stages) {
@@ -131,7 +147,7 @@ async function refresh() {
     const value=await (monitor?drive.readMonitor():drive.readArchive());
     if(current!==session) return;
     if(monitor) renderMonitor(value); else {
-      const changed=archive.updated_at!==value.updated_at || !$('content').children.length;
+      const changed=archive.updated_at!==value.updated_at || archive.liveSequence!==value.liveSequence || !$('content').children.length;
       archive=value;const selected=$('platform').value;
       $('platform').replaceChildren(node('option','Усі платформи'));$('platform').firstChild.value='';
       for(const name of Object.keys(summarize(archive.items).platforms).sort()) {const option=node('option',name);option.value=name;$('platform').append(option);}
@@ -149,7 +165,7 @@ $('signin').onclick=async()=>{
     archive=await drive.readArchive();if(current!==session)return;
     document.body.classList.remove('login-view');
     $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
-    await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},60000);
+    await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
   } catch(e) {if(current===session) login(e.message);}
   finally {$('signin').disabled=false;}
 };

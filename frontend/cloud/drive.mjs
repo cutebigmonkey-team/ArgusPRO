@@ -1,3 +1,4 @@
+import {createJournal} from './journal.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
@@ -6,6 +7,7 @@ const writeScope='https://www.googleapis.com/auth/drive.file';
 const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
 let token='', expires=0, generation=0, oauth, cached=null;
+let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
@@ -24,7 +26,7 @@ export function prepareSignIn() {
   });
 }
 export function clearSession() {
-  token=''; expires=0; generation++; cached=null; registryCache=null; writeToken=''; writeExpires=0;
+  token=''; expires=0; generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
 }
@@ -88,7 +90,7 @@ async function checkFolder() {
   const root=await json('files/'+config.folderId+'?fields=id,mimeType,trashed');
   if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
 }
-export async function readArchive() {
+async function readBaseArchive() {
   const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
@@ -106,6 +108,16 @@ export async function readArchive() {
   value.snapshot_sha256=catalog.snapshot_sha256;
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
+}
+export async function readArchive() {
+  const read=journal;
+  const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
+  const head=file?await json('files/'+file.id+'?alt=media'):null;
+  return read(base,head,async cursor=>{
+    const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
+    if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
+    return JSON.parse(new TextDecoder().decode(bytes));
+  });
 }
 export function sourceAddress(value) {
   let u;
@@ -238,11 +250,12 @@ export async function writeKeyword(id, word) {
 }
 export async function readMonitor() {
   await checkFolder();
-  const file=await named('monitor.json');
-  if(!file) return null;
+  const [file,liveFile]=await Promise.all([named('monitor.json'),named('live-health.json')]);
+  const live=liveFile?await json('files/'+liveFile.id+'?alt=media'):null;
+  if(!file) return live?{stages:[],live,updated_at:live.updated_at}:null;
   const report=await json('files/'+file.id+'?alt=media');
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
-  return report;
+  return {...report,live};
 }
 export async function readAnalysis(snapshot=cached?.value) {
   const archive=cached;

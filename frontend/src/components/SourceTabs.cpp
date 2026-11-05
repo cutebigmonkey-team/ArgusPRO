@@ -12,6 +12,7 @@ val sourceTabs(const std::vector<models::Platform> &platforms, const std::string
     val wrap = dom::createEl("div", "source-tabs");
     for (const auto &p : platforms)
     {
+        if (p.id == "whatsapp") continue;
         val tab = dom::createEl(
             "button",
             std::string("source-tabs__pill") + (p.id == active ? " source-tabs__pill--active" : ""));

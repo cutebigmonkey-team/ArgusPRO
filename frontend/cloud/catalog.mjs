@@ -1,8 +1,9 @@
 export const FORMAT = 'argus-drive-catalog-v1';
 export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(value);
 export function captureLabel(item) {
+  if (item.processing_status === 'metadata_only') return 'Публічне прев’ю недоступне. Збережено метадані.';
   if (item.capture_mode === 'search_preview') return 'Лише пошукове прев’ю. Повний текст не отримано.';
-  return '';
+    return '';
 }
 export function validateCatalog(value) {
   const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
@@ -45,11 +46,11 @@ export async function readSnapshot(catalog, read, checksum) {
     throw new Error('Неповний індекс архіву.');
   return snapshot;
 }
-export function validateSnapshot(value) {
+export function validateSnapshot(value, uniqueIds=true) {
   if (!value || !Array.isArray(value.items) || !Array.isArray(value.packages)) throw new Error('Невірний індекс архіву.');
   const ids = new Set();
   for (const item of value.items) {
-    if (!item || typeof item.id !== 'string' || ids.has(item.id) || typeof item.text !== 'string' ||
+    if (!item || typeof item.id !== 'string' || (uniqueIds && ids.has(item.id)) || typeof item.text !== 'string' ||
         typeof item.platform !== 'string' || !Array.isArray(item.files)) throw new Error('Пошкоджений запис архіву.');
     ids.add(item.id);
     for (const f of item.files) if (!fileId(f.drive_id) || !/^[a-f0-9]{64}$/.test(f.sha256) ||

@@ -172,17 +172,27 @@ export function createReportsController(loadInputs) {
         return new DOMParser().parseFromString(await response.text(),'text/html');
       };
       const show=(doc,seq,applyEdits)=>{
-        // Some metric values share a cell with a layout element (e.g. a trend
-        // arrow). Make only its text editable so typing preserves the layout.
-        [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
-          if(!el.hasAttribute('data-review') || el.hasAttribute('data-report-field') || !el.children.length)return;
-          [...el.childNodes].forEach((node,i)=>{
-            if(node.nodeType!==3 || !node.textContent.trim())return;
-            const field=doc.createElement('span');field.dataset.reportField='text-'+index+'-'+i;
-            field.dataset.review=el.dataset.review;node.replaceWith(field);field.append(node);
+        // Both template and generated document have the same element order.
+        // Stable addresses let a heading, table cell or mixed-text row retain
+        // its edits without making the row's markup itself editable.
+        if(!doc.documentElement.hasAttribute('data-editor-fields')) {
+          [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
+            if(el.closest('script,style,svg,template'))return;
+            if(!el.children.length) {
+              if(el.textContent.trim() || el.matches('td,th,[data-report-field]'))
+                el.dataset.reportField='field-'+index;
+              return;
+            }
+            [...el.childNodes].forEach((node,i)=>{
+              if(node.nodeType!==3 || !node.textContent.trim())return;
+              const field=doc.createElement('span');field.dataset.reportField='text-'+index+'-'+i;
+              if(el.hasAttribute('data-review'))field.dataset.review=el.dataset.review;
+              node.replaceWith(field);field.append(node);
+            });
+            if(el.querySelector(':scope > [data-report-field]'))el.removeAttribute('data-review');
           });
-          if(el.querySelector(':scope > [data-report-field]'))el.removeAttribute('data-review');
-        });
+          doc.documentElement.dataset.editorFields='true';
+        }
         const edits=applyEdits && templateEdits.get(template.value);
         if(edits) for(const field of doc.querySelectorAll('[data-report-field]')) {
           if(edits.has(field.dataset.reportField)) direct(field,edits.get(field.dataset.reportField));
@@ -224,7 +234,7 @@ export function createReportsController(loadInputs) {
             if(!r)throw new Error('В архіві немає актуальної довідки для цих параметрів.');
           } else r=archiveReport(inputs.snapshot,inputs.analysis,selection);
           const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
-          const key=JSON.stringify([digest,template.value,selection,inputs.analysis?.updated_at,
+          const key=JSON.stringify([digest,template.value,[...(templateEdits.get(template.value)||[])],selection,inputs.analysis?.updated_at,
             r.statistics,r.recent,r.filters.period==='custom'?[r.filters.start,r.filters.end]:null]);
           const saved=drafts.get(key);
           if(saved) r=saved.report;
@@ -232,8 +242,7 @@ export function createReportsController(loadInputs) {
             fillReport(await loadTemplate(template.value),template.value,r,inputs.snapshot);
           if(current!==session||seq!==request||!title.isConnected)return;
           active={report:r,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};activeKey=key;show(doc,seq,!saved);
-          notice.textContent=`${r.statistics.posts} публікацій; оцінено ${r.statistics.assessed}. Частки тональності — лише серед ${r.statistics.sentiment_classified} класифікованих. Розрахунок: ${date(r.generated_at)}. ${r.note} Чернетка зберігається лише в поточному сеансі. «—*» — поле для перевірки.`;
-          if(inputs.warning)notice.textContent+=' '+inputs.warning;
+          notice.textContent=inputs.warning || '';
         }catch(e){if(seq===request && current===session){active=null;frame.removeAttribute('srcdoc');notice.textContent=e.message;}}
       };
       button(card,'Згенерувати довідку',generate);
