@@ -3,6 +3,18 @@ import test from 'node:test';
 import {createJournal} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
+test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
+  const ref=n=>({first:n,last:n,id:'file000000'+n,sha:String(n).padStart(64,'0')});
+  const post=id=>({id,text:id,platform:'rss',files:[],origin:'general',published_at:'2026-11-05T10:00:00Z',observed_at:'2026-11-05T10:00:00Z'});
+  const read=createJournal(),base={items:[post('a'),post('b')],packages:[],live_checkpoint:ref(2)};
+  assert.equal(await read(base,ref(2),()=>assert.fail('old page fetched')),base);
+  const result=await read(base,ref(3),async r=>{assert.equal(r.last,3);return {previous:ref(2),items:[post('c')],updated_at:'2026-11-05T11:00:00Z'};});
+  assert.equal(result.items.length,3);
+  assert.equal(result.updated_at,'2026-11-05T11:00:00Z');
+  const compacted={...result,live_checkpoint:ref(3)};
+  assert.equal((await createJournal()(compacted,ref(3),()=>assert.fail())).items.length,3);
+});
+
 test('disconnect midway through catch-up, retry, duplicate and late publication',async()=>{
   const journal=createJournal(), pages=new Map();
   const ref=n=>({first:n,last:n,id:'file000000'+n,sha:String(n).padStart(64,'0')});
