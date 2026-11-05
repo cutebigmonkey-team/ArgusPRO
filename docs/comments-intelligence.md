@@ -47,16 +47,39 @@ page is a complete search. Browser cache is limited to 12 pages and DOM to 500 r
   RSS itself does not supply comments.
 - Reddit: public JSON and nested replies with robots checks. Omitted `more` reply
   nodes produce partial status; private/login/robots responses stop collection.
-- Telegram: the referenced TheMyxa/telegram-parser uses Telethon and explicitly
-  requires API_ID/API_HASH and an account session. This module reports that
-  limitation without keys. An optional Telethon adapter exists but is inactive
-  without credentials/dependency; no anonymous completeness is claimed.
-- X, Threads, VK, OK, MAX, Disqus and other platforms: unsupported for dedicated
-  comment collection in this release, explicitly shown. No invented empty success.
+- Telegram: the default reads the official public discussion widget, retaining
+  comment IDs, authors, dates and reply links. A durable `before` cursor follows
+  the widget's read-only `loadComments` operation with fresh public form fields;
+  only the same Telegram API origin is allowed. No user key/session is needed.
+  Unavailable discussions remain explicit and empty HTML is never a zero count.
+  The optional Telethon path remains available only with existing credentials.
+- Threads: reads public server-rendered records, including the newer
+  `media.text_post_app_info.direct_replies` connections and legacy rooted chains.
+  Shortcode/numeric post identity scopes every reply; recommendations, quotes,
+  reposts and unrelated chains are excluded. The visible public window remains
+  partial. An empty success requires both a verified connection and explicit zero.
+- X: accepts publicly embedded replies only with the target conversation ID and
+  an explicit reply parent. VK: requires the exact wall container for replies.
+  OK/MAX and these platforms also accept Schema.org Comment records only under
+  the exact publication URL. A public page without such evidence is not an empty
+  successful collection. Login/challenge/HTTP restrictions stop requests.
+- Disqus and other unlisted platforms still need a dedicated adapter.
+
+New public adapters reactivate only formerly unsupported/no-session jobs. Real
+rate-limit circuits survive upgrades. Recent unchecked posts precede historical
+backfill within each platform, with rotation across all supported platforms.
+
+The website groups comments from different storage pages in one discussion per
+post, places replies under their parents and deduplicates repeated page rows.
+Platform collection diagnostics remain in the private catalog and worker logs;
+they are not rendered on the public application interface.
 
 Reference checks: https://github.com/TheMyxa/telegram-parser#requirements,
 https://github.com/dhnnnn/api-medsoscrawling (manual login/cookie management),
 https://github.com/yt-dlp/yt-dlp#extractor-arguments.
+Public discussion references: https://core.telegram.org/widgets/discussion,
+https://github.com/ArchiveTeam/telegram-grab/blob/master/telegram.lua,
+https://github.com/Egor01KKK/threads-content-research-agent/tree/main/threads.
 
 ## AI and budgets
 
