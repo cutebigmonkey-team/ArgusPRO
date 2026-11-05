@@ -50,7 +50,7 @@ function button(text,click) {const node=el('button',text,'btn btn--secondary');n
 // Deliberately restricted Markdown: text, headings, emphasis, lists, tables and
 // quotes. HTML, arbitrary URLs, images, iframes and script never become DOM markup.
 export function markdown(target,text) {
-  target.replaceChildren();const lines=String(text).split('\n');let table=null,list=null;
+  target.replaceChildren();const lines=String(text).split('\n');let table=null,list=null,code=null;
   const inline=(node,value)=>{
     for(const part of value.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
       if(part.startsWith('**')&&part.endsWith('**'))node.append(el('strong',part.slice(2,-2)));
@@ -59,6 +59,8 @@ export function markdown(target,text) {
     }
   };
   for(const line of lines) {
+    if(/^\s*```/.test(line)) {if(code){code=null;}else{const pre=el('pre');code=el('code');pre.append(code);target.append(pre);}table=null;list=null;continue;}
+    if(code){code.append(document.createTextNode(line+'\n'));continue;}
     if(!line.trim()){table=null;list=null;continue;}
     if(/^\s*\|.*\|\s*$/.test(line)) {
       if(/^\s*\|[\s:|\-]+\|\s*$/.test(line))continue;
@@ -75,9 +77,9 @@ export function markdown(target,text) {
 
 export function createRagChat(request) {
   let host=null,conversation=null,controller=null,generation=0,snapshot=null,busy=false;
-  let transcript,notice,history,form,field,send,from,to,platform,origin;
+  let transcript,notice,history,form,field,send,stop,from,to,platform,origin,empty;
   const clear=()=>{generation++;controller?.abort();controller=null;conversation=null;snapshot=null;host=null;busy=false;};
-  const update=value=>{snapshot=value;};
+  const update=value=>{snapshot=value;if(platform&&active()){const selected=platform.value;platform.replaceChildren(new Option('Усі',''));for(const p of [...new Set((snapshot?.items||[]).map(r=>r.platform))].sort())platform.add(new Option(p,p));platform.value=selected;}};
   const active=()=>host?.isConnected;
   async function refreshHistory(){
     const current=generation;
@@ -93,52 +95,61 @@ export function createRagChat(request) {
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
   }
   function sources(target,rows){
-    if(!rows?.length)return;const cards=el('div','','rag-sources');
+    if(!rows?.length)return;const details=el('details','','rag-evidence');details.append(el('summary',`Джерела ARGUS · ${rows.length}`));
+    details.append(el('p','Цитати підтверджують факт публікації, а не правдивість її змісту.','rag-proof-note'));
+    const cards=el('div','','rag-sources');
     for(const row of rows){const card=el('article','','rag-source');card.append(el('strong',`[${row.number}] ${row.source_name||row.platform||'Джерело'}`));
-      card.append(el('small',[row.origin,row.platform,row.published_at?new Date(row.published_at).toLocaleString('uk-UA'):'Час невідомий'].join(' · ')));
+      card.append(el('small',[row.origin,row.platform,row.published_at?new Date(row.published_at).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'}):'Час невідомий'].join(' · ')));
       card.append(el('blockquote',row.quote));const href=safeLink(row.url);
       if(href){const link=el('a','Першоджерело ↗');link.href=href;link.target='_blank';link.rel='noopener noreferrer';card.append(link);}
       card.append(button('Відкрити в ARGUS',()=>openPost(row)));cards.append(card);
-    }target.append(cards);
+    }details.append(cards);target.append(details);
   }
   function message(role,text,rows){const card=el('article','','rag-message '+(role==='user'?'rag-user':'rag-assistant'));
+    empty?.remove();
     card.append(el('strong',role==='user'?'Ви':'ARGUS_AI'));const body=el('div','','rag-markdown');markdown(body,text);card.append(body);sources(card,rows);transcript.append(card);return {card,body};}
   function filters(){const value=dateFilters(from.value,to.value);
     if(platform.value)value.platforms=[platform.value];if(origin.value)value.origins=[origin.value];return value;}
   async function submit(event){event.preventDefault();if(busy||!field.value.trim())return;
-    const question=field.value.trim();field.value='';busy=true;send.disabled=true;history.disabled=true;
-    const current=++generation;controller?.abort();controller=new AbortController();message('user',question);const reply=message('assistant','Шукаю в архіві ARGUS…');let text='';
+    const question=field.value.trim();field.value='';busy=true;send.disabled=true;history.disabled=true;stop.hidden=false;
+    const current=++generation;controller?.abort();controller=new AbortController();message('user',question);const reply=message('assistant','…');let text='';
     try{const response=await request('/api/ai/chat',{method:'POST',body:JSON.stringify({message:question,filters:filters(),conversation_id:conversation}),signal:controller.signal});
       await readEvents(response.body,event=>{if(current!==generation||!active())return;
         if(event.conversation_id)conversation=event.conversation_id;
-        if(event.type==='status')notice.textContent=event.stage==='generating'?'DeepSeek аналізує дозволені фрагменти…':'Пошук у повному індексі…';
-        if(event.type==='retrieval')notice.textContent=`Знайдено: ${event.matched_count}. Відібрано: ${event.examined_count}. Передано AI: ${event.external_count}.`;
+        if(event.type==='status')notice.textContent=event.stage==='generating_general'?'DeepSeek відповідає…':event.stage==='generating'?'Готую відповідь за новинами…':'Перевіряю зібрані новини…';
+        if(event.type==='retrieval')notice.textContent=event.matched_count?`Знайдено матеріалів: ${event.matched_count}`:'Готую відповідь…';
         if(event.type==='delta'){text+=event.text;reply.body.textContent=text;}
-        if(event.type==='done'){markdown(reply.body,event.content);sources(reply.card,event.sources);notice.textContent=`${event.mode==='deepseek'?'DeepSeek':'Архівні фрагменти'} · Знайдено: ${event.matched_count}`;
-          if(event.statistics){const table=el('table');for(const group of event.statistics.groups||[]){const tr=el('tr');for(const val of [group.platform,group.origin,String(group.count)])tr.append(el('td',val));table.append(tr);}reply.card.append(table);}
-        }
+        if(event.type==='done'){markdown(reply.body,event.content);sources(reply.card,event.sources);notice.textContent=event.mode==='deepseek_general'?'DeepSeek · поза базою ARGUS':event.basis==='archive'?`Матеріали ARGUS · ${event.matched_count}`:event.mode==='unavailable'?'DeepSeek недоступний':'';}
         transcript.scrollTop=transcript.scrollHeight;
       },controller.signal);
       if(current===generation)await refreshHistory();
-    }catch(error){if(current===generation&&active()&&error.name!=='AbortError'){reply.body.textContent=error.message;notice.textContent='Відповідь не завершена.';}}
-    finally{if(current===generation){busy=false;send.disabled=false;history.disabled=false;}}
+    }catch(error){if(current===generation&&active()){if(!text)reply.body.textContent=error.name==='AbortError'?'Відповідь зупинено.':error.message;notice.textContent=error.name==='AbortError'?'Зупинено':'Відповідь не завершена.';}}
+    finally{if(current===generation){busy=false;send.disabled=false;history.disabled=false;stop.hidden=true;}}
+  }
+  function welcome(){empty=el('div','','rag-empty');empty.append(el('h2','Чим можу допомогти?'),el('p','Запитайте про новини або почніть розмову.'));transcript.replaceChildren(empty);}
+  async function loadConversation(){
+    if(busy)return;const current=++generation;controller?.abort();controller=new AbortController();conversation=history.value||null;welcome();if(!conversation)return;
+    try{const response=await request('/api/ai/conversations?id='+encodeURIComponent(conversation),{signal:controller.signal});const data=await response.json();if(current!==generation||!active())return;for(const row of data.messages||[])message(row.role,row.content,row.sources);}
+    catch(error){if(current===generation&&active()&&error.name!=='AbortError')notice.textContent=error.message;}
   }
   async function mount(main){
     generation++;controller?.abort();controller=new AbortController();busy=false;host=main;main.replaceChildren();
-    const layout=el('section','','rag-chat');layout.append(el('h1','ARGUS_AI'),el('p','Запитуйте про зібрані матеріали. Відповіді містять перевірені фрагменти та першоджерела.'));
+    const layout=el('section','','rag-chat');layout.append(el('h1','ARGUS_AI'));
     const controls=el('div','','rag-controls');history=el('select');history.setAttribute('aria-label','Історія діалогів');history.add(new Option('Нова розмова',''));
-    const newChat=button('Нова розмова',()=>{generation++;controller?.abort();controller=new AbortController();conversation=null;transcript.replaceChildren();history.value='';busy=false;send.disabled=false;history.disabled=false;notice.textContent='';});controls.append(history,newChat);
-    history.onchange=async()=>{if(busy)return;const current=++generation;controller?.abort();controller=new AbortController();conversation=history.value||null;transcript.replaceChildren();if(!conversation)return;
-      try{const response=await request('/api/ai/conversations?id='+encodeURIComponent(conversation),{signal:controller.signal});const data=await response.json();if(current!==generation)return;for(const row of data.messages||[])message(row.role,row.content,row.sources);}
-      catch(error){if(current===generation)notice.textContent=error.message;}};
-    for(const [label,make] of [['Від',()=>{from=el('input');from.type='date';return from;}],['До',()=>{to=el('input');to.type='date';return to;}],['Платформа',()=>{platform=el('select');platform.add(new Option('Усі',''));for(const p of [...new Set((snapshot?.items||[]).map(r=>r.platform))].sort())platform.add(new Option(p,p));return platform;}],['Потік',()=>{origin=el('select');for(const [t,v] of [['Усі доступні',''],['Загальний','general'],['ДСНС','dsns']])origin.add(new Option(t,v));return origin;}]]){const wrapper=el('label',label);const control=make();control.setAttribute('aria-label',label);wrapper.append(control);controls.append(wrapper);}
-    layout.append(controls);notice=el('p','','rag-status');notice.setAttribute('role','status');layout.append(notice);
+    const newChat=button('Нова розмова',()=>{generation++;controller?.abort();controller=new AbortController();conversation=null;welcome();history.value='';busy=false;send.disabled=false;history.disabled=false;stop.hidden=true;notice.textContent='';field.focus();});controls.append(history,newChat);
+    history.onchange=loadConversation;
+    layout.append(controls);
+    const searchOptions=el('details','','rag-search-options');searchOptions.append(el('summary','Пошук у новинах'));const filterRow=el('div','','rag-controls');searchOptions.append(filterRow);
+    for(const [label,make] of [['Від',()=>{from=el('input');from.type='date';return from;}],['До',()=>{to=el('input');to.type='date';return to;}],['Платформа',()=>{platform=el('select');platform.add(new Option('Усі',''));for(const p of [...new Set((snapshot?.items||[]).map(r=>r.platform))].sort())platform.add(new Option(p,p));return platform;}],['Потік',()=>{origin=el('select');for(const [t,v] of [['Усі доступні',''],['Загальний','general'],['ДСНС','dsns']])origin.add(new Option(t,v));return origin;}]]){const wrapper=el('label',label);const control=make();control.setAttribute('aria-label',label);wrapper.append(control);filterRow.append(wrapper);}
+    layout.append(searchOptions);notice=el('p','','rag-status');notice.setAttribute('role','status');layout.append(notice);
     transcript=el('div','','rag-transcript');transcript.setAttribute('aria-live','polite');layout.append(transcript);
-    form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=3;field.required=true;field.setAttribute('aria-label','Запит до ARGUS_AI');field.placeholder='Що сталося сьогодні?';
-    send=el('button','Надіслати','btn btn--primary');send.type='submit';form.append(field,send);form.onsubmit=submit;layout.append(form);main.append(layout);
+    welcome();form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=2;field.required=true;field.setAttribute('aria-label','Запит до ARGUS_AI');field.placeholder='Напишіть повідомлення…';
+    field.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(!busy&&field.value.trim())form.requestSubmit();}};
+    send=el('button','Надіслати','btn btn--primary');send.type='submit';stop=button('Зупинити',()=>controller?.abort());stop.hidden=true;form.append(field,stop,send);form.onsubmit=submit;layout.append(form,el('small','Enter — надіслати · Shift + Enter — новий рядок','rag-compose-hint'));main.append(layout);
     const current=generation;
     try{const response=await request('/api/ai/status',{signal:controller.signal});const state=await response.json();if(current!==generation)return;
-      notice.textContent=`В індексі: ${state.index.indexed_documents}. У черзі: ${state.index.pending}. ${state.providers.configured?'DeepSeek налаштовано.':'DeepSeek не налаштовано; доступні архівні фрагменти.'}`;await refreshHistory();
+      notice.textContent=state.providers.configured?'':'DeepSeek ще не підключено. Доступний пошук у новинах.';await refreshHistory();
+      if(current===generation&&conversation)await loadConversation();
     }catch(error){if(current===generation)notice.textContent=error.message;}
   }
   window.addEventListener('hashchange',()=>{if(host&&!host.isConnected){generation++;controller?.abort();busy=false;}});
