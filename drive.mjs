@@ -13,6 +13,17 @@ let analysisCache=null;
 let descriptiveCache=null;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
+export async function aiRequest(path,options={}) {
+  if(!token || Date.now()>=expires)throw new Error('Увійдіть у ARGUS повторно.');
+  let base;
+  try {base=new URL(config.aiBaseUrl);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw new Error();}
+  catch {throw new Error('AI-сервер ще не підключено. Надсилання повідомлень стане доступним після його запуску.');}
+  if(!/^\/api\/ai\/(?:status|conversations(?:\?id=[a-f0-9]{32})?|chat)$/.test(path))throw new Error('Неприпустимий AI-запит.');
+  const response=await fetch(new URL(path,base),{...options,credentials:'omit',redirect:'error',cache:'no-store',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(!response.ok)throw new Error(response.status===403?'Немає доступу до архіву чи діалогу. Увійдіть повторно.':response.status===429?'Ліміт запитів вичерпано. Спробуйте пізніше.':'AI-сервер тимчасово недоступний.');
+  return response;
+}
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
 export const secure = window.isSecureContext && (location.protocol==='https:' || ['localhost','127.0.0.1'].includes(location.hostname));
 export function prepareSignIn() {

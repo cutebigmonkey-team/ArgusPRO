@@ -1,4 +1,6 @@
 import * as drive from './drive.mjs';
+import {createRagChat} from './rag-chat.mjs';
+const ragChat=createRagChat((path,options)=>drive.aiRequest(path,options));
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
@@ -27,6 +29,7 @@ const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
+  if(location.hash==='#/argus-ai') return;
   if(location.hash==='#/tv') return;
   if(location.hash==='#/comments') {void comments.refresh();return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
@@ -39,6 +42,8 @@ function redraw() {
 badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   authenticated:false,
+  mountAi(main) {void ragChat.mount(main);},
+  unmountAi() {ragChat.unmount();},
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
     if(!this.authenticated || submit.disabled) return;
@@ -62,6 +67,7 @@ window.ArgusCloud = {
   unmountTelevision() {television.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
+    ragChat.clear();
     television.clear();
     comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
@@ -78,6 +84,7 @@ window.ArgusCloud = {
   },
 };
 function update(snapshot,analysis,warning='') {
+  ragChat.update(snapshot);
   currentAnalysis=analysis;
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
