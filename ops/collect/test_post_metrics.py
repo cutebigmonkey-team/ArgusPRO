@@ -38,6 +38,15 @@ class PostMetricsTests(unittest.TestCase):
         result={};retain_counters(result,{'statsV2':{'diggCount':'-1','shareCount':'1.5','commentCount':True}})
         self.assertEqual(result,{})
 
+    def test_pravaha_retains_replies_and_retweets_but_not_default_zero(self):
+        from unittest.mock import patch
+        import source_adapters
+        tweet={'id':'123','authorHandle':'example','text':'Post','media':[],
+               'likes':12,'replies':4,'retweets':3,'views':0}
+        with patch.object(source_adapters,'http_json',return_value={'ok':True,'tweets':[tweet]}):
+            row=source_adapters.pravaha({'platform':'x','url':'https://x.com/example'},1)[0]
+        self.assertEqual(counters(row),{'likes':12,'comments':4,'shares':3,'views':None})
+
     def test_refresh_throttles_rotates_and_never_erases_known_metrics(self):
         item=self.item();item['engagement']={'likes':7}
         reader=Mock(return_value=(self.body(),self.url))
