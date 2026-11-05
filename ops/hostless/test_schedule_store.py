@@ -10,7 +10,7 @@ from schedule_store import ScheduleStore,iso
 
 
 def source(i=0,platform='rss'):
-    return {'id':str(i),'url':f'https://example.com/{i}','platform':platform}
+    return {'id':str(i),'url':f'https://source{i}.example/feed','platform':platform}
 
 
 def payload(s,when=1000,status='ok'):
@@ -96,6 +96,24 @@ class DurableSchedule(unittest.TestCase):
             for p in items:self.queue.stage(p,1000+tick*301)
             acknowledge(self.queue,items)
         self.assertEqual(len(seen),20)
+
+    def test_serial_platform_does_not_fill_batch_with_unstartable_jobs(self):
+        catalog={'sources':[source('a'+str(i),'instagram') for i in range(30)]+[
+            {**source('z'+str(i),'rss'),'url':f'https://host{i}.example/feed'} for i in range(20)]}
+        self.queue.sync(catalog,{}, {'instagram','rss'})
+        selected=self.queue.claim(1000,limit=32)
+        self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),4)
+        self.assertGreater(sum(s['platform']=='rss' for s in selected),1)
+
+    def test_changed_url_cannot_inherit_pending_result_health(self):
+        s=self.queue.claim(1000,limit=1)[0];p=payload(s)
+        self.queue.stage(p,1001)
+        changed={**s,'url':'https://new.example/feed'}
+        self.queue.sync({'sources':[changed]},{},{'rss'})
+        acknowledge(self.queue,[p])
+        row=self.queue.execute('SELECT * FROM runtime_schedule WHERE id=?',(s['id'],)).fetchone()
+        self.assertEqual(json.loads(row['health']),{})
+        self.assertEqual(row['next_check_at'],0)
 
 
 if __name__=='__main__':unittest.main()

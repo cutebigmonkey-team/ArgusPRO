@@ -9,6 +9,7 @@ import json
 import time
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from source_health import update, SKIPPED
 
@@ -89,12 +90,20 @@ class ScheduleStore:
             platform=json.loads(row['source'])['platform']
             (rest if platform in seen else first).append(row)
             seen.add(platform)
-        chosen=[]; estimated=0.0; browser_count=0
+        chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         for row in first+rest:
             source=json.loads(row['source'])
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
             if browser and browser_count>=3: continue
             cost=max(1,min(60,row['latency']))
+            # Platform locks serialize these jobs even with spare global slots.
+            # Reserve their pacing cost before filling a batch; otherwise a
+            # large Instagram catalogue spends most leases on deferred jobs.
+            platform=source['platform']
+            pacing={'instagram':8,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
+                    'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
+            group=platform if pacing else urlsplit(source['url']).hostname
+            if platform_seconds.get(group,0)+cost+pacing>80 and group in platform_seconds:continue
             if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>240): continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select
@@ -107,6 +116,7 @@ class ScheduleStore:
             if result.rowcount:
                 chosen.append({**source,'_lease_token':token})
                 estimated+=cost;browser_count+=int(browser)
+                platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
         return chosen
 
     def stage(self, payload, now):
@@ -158,9 +168,11 @@ class ScheduleStore:
             result=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
             if not old or not result or result['token']!=token:raise ValueError('ack_lease_mismatch')
             health=json.loads(old['health'])
-            if record['status'] not in SKIPPED and record.get('checked_at'):
+            changed=json.loads(old['source'])['url']!=record['url']
+            if changed:health={}
+            elif record['status'] not in SKIPPED and record.get('checked_at'):
                 health=update(health,record,target_seconds=300,headroom_seconds=30)
-            completed=stamp(record.get('checked_at')) or old['last_completed_at']
+            completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
             self.execute('''UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
                 lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?''',
                 (json.dumps(health),stamp(health.get('next_check_at')),completed,
