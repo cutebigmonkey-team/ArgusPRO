@@ -17,11 +17,11 @@ export async function aiRequest(path,options={}) {
   if(!token || Date.now()>=expires)throw new Error('Увійдіть у ARGUS повторно.');
   let base;
   try {base=new URL(config.aiBaseUrl);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw new Error();}
-  catch {throw new Error('Постійний AI backend ще не підключено. Адміністратор має налаштувати його адресу.');}
+  catch {throw new Error('AI-сервер ще не підключено. Надсилання повідомлень стане доступним після його запуску.');}
   if(!/^\/api\/ai\/(?:status|conversations(?:\?id=[a-f0-9]{32})?|chat)$/.test(path))throw new Error('Неприпустимий AI-запит.');
   const response=await fetch(new URL(path,base),{...options,credentials:'omit',redirect:'error',cache:'no-store',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
-  if(!response.ok)throw new Error(response.status===403?'Немає доступу до архіву чи діалогу. Увійдіть повторно.':response.status===429?'Ліміт запитів вичерпано. Спробуйте пізніше.':'AI backend тимчасово недоступний.');
+  if(!response.ok)throw new Error(response.status===403?'Немає доступу до архіву чи діалогу. Увійдіть повторно.':response.status===429?'Ліміт запитів вичерпано. Спробуйте пізніше.':'AI-сервер тимчасово недоступний.');
   return response;
 }
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
@@ -292,6 +292,38 @@ export async function readMonitor() {
   const report=await json('files/'+file.id+'?alt=media');
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return {...report,live};
+}
+// TV metadata stays in the existing private archive. Media never passes through Drive.
+export async function readTvHealth() {
+  const file=await named('tv-health.json');
+  return file?JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',1024*1024))):null;
+}
+export async function readTvIntelligence() {
+  const file=await named('tv-intelligence.json');if(!file)return [];
+  const data=JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',2*1024*1024)));
+  if(data.format!=='argus-tv-intelligence-v1'||!Array.isArray(data.items))throw new Error('Невірний індекс TV Intelligence');
+  return data.items.slice(0,500).filter(r=>typeof r.text==='string'&&r.text.length<=4000&&typeof r.channelId==='string'&&Number.isFinite(Date.parse(r.timestamp)));
+}
+async function tvPreferenceFile(auth) {
+  // Per-user root file: never put personal walls in the shared archive folder.
+  const params=new URLSearchParams({q:"trashed=false and 'me' in owners and appProperties has { key='argusTV' and value='v1' }",
+    pageSize:'2',fields:'files(id,description),nextPageToken'});
+  const page=JSON.parse(new TextDecoder().decode(await fetchBytes('files?'+params,32768,auth)));
+  if(page.nextPageToken||page.files?.length>1)throw new Error('У Drive є дублікати налаштувань TV; узгодьте їх перед збереженням.');
+  return page.files?.[0]||null;
+}
+export async function loadTvPreferences() {
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  return file?.description?JSON.parse(file.description):null;
+}
+export async function saveTvPreferences(preferences) {
+  const description=JSON.stringify(preferences);if(description.length>12000)throw new Error('Забагато збережених конфігурацій TV.');
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  const metadata=file?{description}:{name:'ARGUS TV settings.json',mimeType:'application/json',description,appProperties:{argusTV:'v1'}};
+  const path=(file?'files/'+file.id:'files')+'?fields=id,description';
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes(path,32768,auth,metadata,file?'PATCH':'POST')));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Не вдалося підтвердити збереження TV.');
+  return preferences;
 }
 export async function readAnalysis(snapshot=cached?.value) {
   const current=generation;

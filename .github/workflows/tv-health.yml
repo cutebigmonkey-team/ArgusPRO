@@ -1,0 +1,36 @@
+name: TV official live metadata
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish TV metadata to the existing private Drive
+        type: boolean
+        default: false
+# Enable a 15-minute schedule only after reviewing Drive access, API quota,
+# account Actions minutes and the single-writer deployment. No video is relayed.
+permissions:
+  contents: read
+concurrency:
+  group: argus-tv-metadata-writer
+  cancel-in-progress: false
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test metadata and rights gates
+        run: python -m unittest discover -s ops/tv -p 'test_*.py'
+      - name: Dry run
+        if: ${{ !inputs.publish }}
+        run: python ops/tv/health.py
+      - name: Publish and verify TV metadata only
+        if: ${{ inputs.publish }}
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python ops/tv/health.py --publish

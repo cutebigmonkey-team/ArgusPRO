@@ -1,0 +1,23 @@
+name: TV player and metadata checks
+on:
+  pull_request:
+    branches: [frontend_argusPRO]
+    paths: ['frontend/cloud/**', 'frontend/src/main.cpp', 'ops/tv/**', 'ops/package_cloud.py', '.github/workflows/tv-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: node --test frontend/cloud/*.test.mjs
+      - run: python -m unittest discover -s ops/tv -p 'test_*.py'
+      - run: node --check frontend/cloud/television.mjs && node --check frontend/cloud/tv-player.mjs

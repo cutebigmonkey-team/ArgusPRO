@@ -76,9 +76,10 @@ export function markdown(target,text) {
 }
 
 export function createRagChat(request) {
-  let host=null,conversation=null,controller=null,generation=0,snapshot=null,busy=false;
+  let host=null,conversation=null,controller=null,generation=0,snapshot=null,busy=false,ready=false;
   let transcript,notice,history,form,field,send,stop,from,to,platform,origin,empty;
-  const clear=()=>{generation++;controller?.abort();controller=null;conversation=null;snapshot=null;host=null;busy=false;};
+  const unmount=()=>{generation++;controller?.abort();controller=null;host=null;busy=false;ready=false;};
+  const clear=()=>{unmount();conversation=null;snapshot=null;};
   const update=value=>{snapshot=value;if(platform&&active()){const selected=platform.value;platform.replaceChildren(new Option('Усі',''));for(const p of [...new Set((snapshot?.items||[]).map(r=>r.platform))].sort())platform.add(new Option(p,p));platform.value=selected;}};
   const active=()=>host?.isConnected;
   async function refreshHistory(){
@@ -110,7 +111,7 @@ export function createRagChat(request) {
     card.append(el('strong',role==='user'?'Ви':'ARGUS_AI'));const body=el('div','','rag-markdown');markdown(body,text);card.append(body);sources(card,rows);transcript.append(card);return {card,body};}
   function filters(){const value=dateFilters(from.value,to.value);
     if(platform.value)value.platforms=[platform.value];if(origin.value)value.origins=[origin.value];return value;}
-  async function submit(event){event.preventDefault();if(busy||!field.value.trim())return;
+  async function submit(event){event.preventDefault();if(!ready||busy||!field.value.trim())return;
     const question=field.value.trim();field.value='';busy=true;send.disabled=true;history.disabled=true;stop.hidden=false;
     const current=++generation;controller?.abort();controller=new AbortController();message('user',question);const reply=message('assistant','…');let text='';
     try{const response=await request('/api/ai/chat',{method:'POST',body:JSON.stringify({message:question,filters:filters(),conversation_id:conversation}),signal:controller.signal});
@@ -124,7 +125,7 @@ export function createRagChat(request) {
       },controller.signal);
       if(current===generation)await refreshHistory();
     }catch(error){if(current===generation&&active()){if(!text)reply.body.textContent=error.name==='AbortError'?'Відповідь зупинено.':error.message;notice.textContent=error.name==='AbortError'?'Зупинено':'Відповідь не завершена.';}}
-    finally{if(current===generation){busy=false;send.disabled=false;history.disabled=false;stop.hidden=true;}}
+    finally{if(current===generation){busy=false;send.disabled=!ready;history.disabled=!ready;stop.hidden=true;}}
   }
   function welcome(){empty=el('div','','rag-empty');empty.append(el('h2','Чим можу допомогти?'),el('p','Запитайте про новини або почніть розмову.'));transcript.replaceChildren(empty);}
   async function loadConversation(){
@@ -133,25 +134,31 @@ export function createRagChat(request) {
     catch(error){if(current===generation&&active()&&error.name!=='AbortError')notice.textContent=error.message;}
   }
   async function mount(main){
-    generation++;controller?.abort();controller=new AbortController();busy=false;host=main;main.replaceChildren();
+    generation++;controller?.abort();controller=new AbortController();busy=false;ready=false;host=main;main.replaceChildren();
     const layout=el('section','','rag-chat');layout.append(el('h1','ARGUS_AI'));
     const controls=el('div','','rag-controls');history=el('select');history.setAttribute('aria-label','Історія діалогів');history.add(new Option('Нова розмова',''));
-    const newChat=button('Нова розмова',()=>{generation++;controller?.abort();controller=new AbortController();conversation=null;welcome();history.value='';busy=false;send.disabled=false;history.disabled=false;stop.hidden=true;notice.textContent='';field.focus();});controls.append(history,newChat);
+    const newChat=button('Нова розмова',()=>{if(!ready)return;generation++;controller?.abort();controller=new AbortController();conversation=null;welcome();history.value='';busy=false;send.disabled=!ready;history.disabled=!ready;stop.hidden=true;notice.textContent='';field.focus();});newChat.disabled=true;history.disabled=true;controls.append(history,newChat);
     history.onchange=loadConversation;
     layout.append(controls);
     const searchOptions=el('details','','rag-search-options');searchOptions.append(el('summary','Пошук у новинах'));const filterRow=el('div','','rag-controls');searchOptions.append(filterRow);
     for(const [label,make] of [['Від',()=>{from=el('input');from.type='date';return from;}],['До',()=>{to=el('input');to.type='date';return to;}],['Платформа',()=>{platform=el('select');platform.add(new Option('Усі',''));for(const p of [...new Set((snapshot?.items||[]).map(r=>r.platform))].sort())platform.add(new Option(p,p));return platform;}],['Потік',()=>{origin=el('select');for(const [t,v] of [['Усі доступні',''],['Загальний','general'],['ДСНС','dsns']])origin.add(new Option(t,v));return origin;}]]){const wrapper=el('label',label);const control=make();control.setAttribute('aria-label',label);wrapper.append(control);filterRow.append(wrapper);}
-    layout.append(searchOptions);notice=el('p','','rag-status');notice.setAttribute('role','status');layout.append(notice);
+    layout.append(searchOptions);notice=el('p','Перевіряю підключення…','rag-status');notice.setAttribute('role','status');layout.append(notice);
+    const retry=button('Перевірити підключення',()=>void connect());retry.hidden=true;layout.append(retry);
     transcript=el('div','','rag-transcript');transcript.setAttribute('aria-live','polite');layout.append(transcript);
     welcome();form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=2;field.required=true;field.setAttribute('aria-label','Запит до ARGUS_AI');field.placeholder='Напишіть повідомлення…';
-    field.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(!busy&&field.value.trim())form.requestSubmit();}};
-    send=el('button','Надіслати','btn btn--primary');send.type='submit';stop=button('Зупинити',()=>controller?.abort());stop.hidden=true;form.append(field,stop,send);form.onsubmit=submit;layout.append(form,el('small','Enter — надіслати · Shift + Enter — новий рядок','rag-compose-hint'));main.append(layout);
-    const current=generation;
-    try{const response=await request('/api/ai/status',{signal:controller.signal});const state=await response.json();if(current!==generation)return;
-      notice.textContent=state.providers.configured?'':'DeepSeek ще не підключено. Доступний пошук у новинах.';await refreshHistory();
-      if(current===generation&&conversation)await loadConversation();
-    }catch(error){if(current===generation)notice.textContent=error.message;}
+    field.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(ready&&!busy&&field.value.trim())form.requestSubmit();}};
+    send=el('button','Надіслати','btn btn--primary');send.type='submit';send.disabled=true;stop=button('Зупинити',()=>controller?.abort());stop.hidden=true;form.append(field,stop,send);form.onsubmit=submit;layout.append(form,el('small','Enter — надіслати · Shift + Enter — новий рядок','rag-compose-hint'));main.append(layout);
+    async function connect(){
+      const current=generation;retry.disabled=true;notice.textContent='Перевіряю підключення…';
+      try{const response=await request('/api/ai/status',{signal:controller.signal});const state=await response.json();if(current!==generation||!active())return;
+        ready=true;send.disabled=false;history.disabled=false;newChat.disabled=false;retry.hidden=true;
+        notice.textContent=state.providers?.configured?'':'DeepSeek ще не підключено. Доступний пошук у новинах.';await refreshHistory();
+        if(current===generation&&conversation)await loadConversation();
+      }catch(error){if(current===generation&&active()){notice.textContent=error.message;retry.hidden=false;}}
+      finally{if(current===generation)retry.disabled=false;}
+    }
+    await connect();
   }
   window.addEventListener('hashchange',()=>{if(host&&!host.isConnected){generation++;controller?.abort();busy=false;}});
-  return {mount,clear,update};
+  return {mount,unmount,clear,update};
 }

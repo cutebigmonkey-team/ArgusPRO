@@ -5,6 +5,8 @@ import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
+import {createTelevision} from './television.mjs';
+const television=createTelevision(drive);
 const comments=createComments(drive);
 const reports = createReportsController(async()=>{
   try {
@@ -27,6 +29,8 @@ const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
+  if(location.hash==='#/argus-ai') return;
+  if(location.hash==='#/tv') return;
   if(location.hash==='#/comments') {void comments.refresh();return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
   const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
@@ -39,6 +43,7 @@ badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   authenticated:false,
   mountAi(main) {void ragChat.mount(main);},
+  unmountAi() {ragChat.unmount();},
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
     if(!this.authenticated || submit.disabled) return;
@@ -58,9 +63,12 @@ window.ArgusCloud = {
   },
   mountReports(main) {reports.mount(main);},
   mountComments(main) {void comments.mount(main);},
+  mountTelevision(main) {void television.mount(main);},
+  unmountTelevision() {television.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
     ragChat.clear();
+    television.clear();
     comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.keywords = createKeywords();
