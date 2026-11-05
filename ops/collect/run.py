@@ -678,11 +678,13 @@ async def run(args):
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
             metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
-            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < 45:
-                from post_metrics import refresh
+            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45):
+                from post_metrics import refresh,bounded_refresh
                 from source_adapters import WALL
                 if not any(a.get('status') in WALL for a in attempts):
-                    refreshed=await asyncio.to_thread(refresh,source,items,cursor if cursor.get('url')==source['url'] else {})
+                    if depth.bounded_poll.get():
+                        items,refreshed=await bounded_refresh(source,items,cursor if cursor.get('url')==source['url'] else {})
+                    else:refreshed=await asyncio.to_thread(refresh,source,items,cursor if cursor.get('url')==source['url'] else {})
                     if refreshed:
                         metric_attempt,metric_state=refreshed
                         attempts.append(metric_attempt)
@@ -807,9 +809,9 @@ async def run(args):
                             return skipped(source,'deferred_budget')
                         timeout=getattr(args,'source_timeout',165)
                         if getattr(args,'stream_results',False):
-                            timeout=min(timeout,{'rss':35,'mailru':35,'telegram':35,'instagram':35,
+                            timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
                                                  'tiktok':40,'youtube':45,'facebook':40,'threads':40,
-                                                 'vk':35,'ok':35,'whatsapp':20,'x':35}.get(source['platform'],45))
+                                                 'vk':35,'ok':35,'whatsapp':20,'x':35,'rutube':65}.get(source['platform'],65))
                         await asyncio.wait_for(collect_one(source),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
