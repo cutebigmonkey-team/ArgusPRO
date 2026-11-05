@@ -1,4 +1,6 @@
 import * as drive from './drive.mjs';
+import {createRagChat} from './rag-chat.mjs';
+const ragChat=createRagChat((path,options)=>drive.aiRequest(path,options));
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
@@ -36,6 +38,7 @@ function redraw() {
 badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   authenticated:false,
+  mountAi(main) {void ragChat.mount(main);},
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
     if(!this.authenticated || submit.disabled) return;
@@ -57,6 +60,7 @@ window.ArgusCloud = {
   mountComments(main) {void comments.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
+    ragChat.clear();
     comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.keywords = createKeywords();
@@ -72,6 +76,7 @@ window.ArgusCloud = {
   },
 };
 function update(snapshot,analysis,warning='') {
+  ragChat.update(snapshot);
   currentAnalysis=analysis;
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);

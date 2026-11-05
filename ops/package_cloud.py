@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from urllib.parse import urlsplit
 root=Path(__file__).resolve().parents[1]
 source=root/'frontend/cloud'
 out=root/'build-cloud-site'
@@ -14,7 +15,12 @@ folder=os.environ.get('ARGUS_DRIVE_FOLDER_ID','')
 if client and not re.fullmatch(r'[\w-]+\.apps\.googleusercontent\.com',client): raise ValueError('Invalid public OAuth client ID')
 if folder and not re.fullmatch(r'[A-Za-z0-9_-]{10,200}',folder): raise ValueError('Invalid folder ID')
 if bool(client)!=bool(folder): raise ValueError('Configure both OAuth client and folder ID')
-config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder})+';\n'
+ai_url=os.environ.get('ARGUS_AI_BASE_URL','')
+if ai_url:
+    parsed=urlsplit(ai_url)
+    if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
+        raise ValueError('ARGUS_AI_BASE_URL must be the verified HTTPS service origin')
+config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder,'aiBaseUrl':ai_url})+';\n'
 web=root/'frontend/web'
 for name in ('app.js','app.wasm'):
     if not (web/name).is_file(): raise ValueError('Compile ARGUS_CLOUD_APP=ON first: '+name)
@@ -25,7 +31,7 @@ def copy(src,relative):
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
-for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs'): copy(source/name,name)
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
@@ -36,6 +42,10 @@ for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
 bundle='assets/'+digest.hexdigest()[:24]+'/'
 html=(out/'index.html').read_text(encoding='utf-8')
+if ai_url:
+    import html as html_module
+    origin=html_module.escape(ai_url.rstrip('/'),quote=True)
+    html=html.replace("connect-src 'self'", "connect-src 'self' "+origin)
 for name in assets:
     copy(out/name,bundle+name)
     html=html.replace('"./'+name+'"','"./'+bundle+name+'"')

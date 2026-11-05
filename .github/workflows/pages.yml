@@ -2,7 +2,7 @@ name: Build Argus frontend and publish workspace
 
 on:
   push:
-    branches: [frontend_argusPRO, codex/typesafe-frontend, codex/analytics-accuracy]
+    branches: [frontend_argusPRO, codex/typesafe-frontend, codex/analytics-accuracy, codex/survival-rag-cloud-ui]
     paths:
       - 'CNAME'
       - 'frontend/**'
@@ -52,6 +52,7 @@ jobs:
           node --test frontend/cloud/keywords.test.mjs
           node --test frontend/cloud/analysis.test.mjs
           node --test frontend/cloud/analytics-recovery.test.mjs
+          node --test frontend/cloud/rag-chat.test.mjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |
@@ -80,6 +81,7 @@ jobs:
         env:
           ARGUS_GOOGLE_CLIENT_ID: ${{ vars.ARGUS_GOOGLE_CLIENT_ID }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          ARGUS_AI_BASE_URL: ${{ vars.ARGUS_AI_BASE_URL }}
         run: |
           python ops/package_cloud.py
           cp -R build-cloud-site _site

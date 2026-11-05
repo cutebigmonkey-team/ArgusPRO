@@ -70,7 +70,9 @@ int main()
         router.addRoute(routes::kKeywords, [](val main) {
             val::global("ArgusCloud")["keywords"].call<void>("mount", main);
         });
-        registerPlaceholder(routes::kArgusAi, "ARGUS_AI", unavailable);
+        router.addRoute(routes::kArgusAi, [](val main) {
+            val::global("ArgusCloud").call<void>("mountAi", main);
+        });
         registerPlaceholder(routes::kSettings, "Налаштування", unavailable);
     }
 
