@@ -38,6 +38,23 @@ class PostMetricsTests(unittest.TestCase):
         result={};retain_counters(result,{'statsV2':{'diggCount':'-1','shareCount':'1.5','commentCount':True}})
         self.assertEqual(result,{})
 
+    def test_pravaha_retains_replies_and_retweets_but_not_default_zero(self):
+        from unittest.mock import patch
+        import source_adapters
+        tweet={'id':'123','authorHandle':'example','text':'Post','media':[],
+               'likes':12,'replies':4,'retweets':3,'views':0}
+        with patch.object(source_adapters,'http_json',return_value={'ok':True,'tweets':[tweet]}):
+            row=source_adapters.pravaha({'platform':'x','url':'https://x.com/example'},1)[0]
+        self.assertEqual(counters(row),{'likes':12,'comments':4,'shares':3,'views':None})
+
+    def test_old_pravaha_defaults_are_removed_on_refresh_without_erasing_native_zero(self):
+        from record_quality import merge_observations
+        old={'capture_mode':'pravaha','observed_at':'2026-11-05T12:00:00Z','views':0,'likes':0,'engagement':{'views':0,'likes':0}}
+        new={'capture_mode':'pravaha','observed_at':'2026-11-05T13:00:00Z','engagement':{'shares':3,'comments':4}}
+        self.assertEqual(counters(merge_observations(old,new)),{'views':None,'likes':None,'shares':3,'comments':4})
+        old['capture_mode']='x_api'
+        self.assertEqual(counters(merge_observations(old,new))['views'],0)
+
     def test_refresh_throttles_rotates_and_never_erases_known_metrics(self):
         item=self.item();item['engagement']={'likes':7}
         reader=Mock(return_value=(self.body(),self.url))

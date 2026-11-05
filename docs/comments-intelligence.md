@@ -6,6 +6,11 @@ sources are not polled. Comment networking runs in one bounded subprocess while
 the news worker proceeds. The subprocess receives only post metadata and optional
 platform credentials, never Drive, registry or database credentials. The default
 path needs no platform keys, browser cookies, paid scraping service or local PC.
+The supervisor starts comments before the news batch and checks completion every
+two seconds while that subprocess runs. New comment jobs are spaced at least 15
+seconds apart. Results therefore do not wait through the later TypeSafe/Drive
+cycle. Missing public excerpts back off only the affected post; actual access
+gates and rate limits retain the platform pause.
 
 `comment_jobs` stores due time, continuation, last outcome and failure backoff.
 `collected_comments` has deterministic platform/post/external IDs; parent replies

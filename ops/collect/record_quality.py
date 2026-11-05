@@ -16,6 +16,19 @@ def video_caption(text, analysis):
 
 
 def merge_observations(previous, incoming):
+    def strip_adapter_defaults(row):
+        # The pinned X adapter emits 0 for absent fields. Clean old observations
+        # on refresh too, while leaving native/API verified zeros untouched.
+        if not row or row.get('capture_mode')!='pravaha':return row
+        from engagement_metrics import ALIASES
+        row=dict(row)
+        for aliases in ALIASES.values():
+            for field in aliases:
+                if type(row.get(field)) is int and row[field]==0:row.pop(field)
+        if isinstance(row.get('engagement'),dict):
+            row['engagement']={k:v for k,v in row['engagement'].items() if not (type(v) is int and v==0)}
+        return row
+    previous,incoming=map(strip_adapter_defaults,(previous,incoming))
     if not previous:
         return incoming
     def observed(row):
