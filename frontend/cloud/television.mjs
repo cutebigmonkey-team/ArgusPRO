@@ -23,6 +23,11 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     count.textContent=`${channels.length} каналів · ${live} LIVE у стіні · ${channels.filter(c=>c.sources.length).length} із вбудованим джерелом`;}
   function state(slot,value){states.set(slot,value);const tile=tiles.get(slot);if(!tile)return;
     const badge=tile.querySelector('.tv-status');badge.textContent=value.status;badge.dataset.status=value.status;
+    const sourceSelect=tile.querySelector('.tv-source');if(sourceSelect&&value.sourceId)sourceSelect.value=value.sourceId;
+    const channel=channels.find(c=>c.id===prefs.slots[slot]),source=channel?.sources.find(s=>s.id===value.sourceId);
+    if(source){const audio=tile.querySelector('[data-audio]');if(audio)audio.hidden=source.type==='iframe';
+      const q=tile.querySelector('.tv-quality');if(q)q.hidden=['youtube','iframe'].includes(source.type);
+      const meta=tile.querySelector('.tv-meta');if(meta)meta.textContent=`${channel.country} · ${channel.language}`+(source.type==='iframe'?' · Звук і якість: у плеєрі мовника':source.type==='youtube'?' · Якість: ⚙ у плеєрі':'');}
     tile.querySelector('.tv-connection').textContent=value.reason||'';
     tile.querySelector('.tv-last-success').textContent=value.lastSuccess?'Останнє підключення: '+new Date(value.lastSuccess).toLocaleTimeString('uk-UA'):'У цій сесії ще не підключено';
     const quality=tile.querySelector('.tv-quality');const options=players.get(slot)?.qualities()||[];
@@ -60,6 +65,9 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     const quality=el('select','tv-quality');quality.setAttribute('aria-label','Якість відео');quality.add(new Option('Якість: авто','-1'));quality.onchange=()=>players.get(slot)?.quality(quality.value);controls.append(quality);
     if(channel.sources.every(s=>s.type==='youtube')){quality.hidden=true;meta.append(' · Якість: ⚙ у плеєрі');}
     if(channel.sources[0]?.type==='iframe'){audio.hidden=true;quality.hidden=true;meta.append(' · Звук і якість: у плеєрі мовника');}
+    if(channel.sources.length>1){const sourceSelect=el('select','tv-source');sourceSelect.setAttribute('aria-label','Джерело трансляції');
+      for(const s of channel.sources)sourceSelect.add(new Option(s.type==='iframe'?'Плеєр мовника':s.candidateVideoId?'Прямий ефір YouTube':s.type==='youtube'?'Актуальний ефір каналу':'Офіційний '+s.type.toUpperCase(),s.id));
+      sourceSelect.onchange=()=>{players.get(slot)?.selectSource(sourceSelect.value);};controls.append(sourceSelect);}
     const move=el('select','tv-move');move.setAttribute('aria-label','Перемістити канал до комірки');move.add(new Option('Перемістити…',''));
     for(let i=0;i<prefs.layout;i++)if(i!==slot)move.add(new Option('Комірка '+(i+1),String(i)));
     move.onchange=()=>{if(move.value==='')return;const target=Number(move.value);[prefs.slots[slot],prefs.slots[target]]=[prefs.slots[target],prefs.slots[slot]];audioSlot=-1;save();renderSlot(slot);renderSlot(target);};

@@ -54,7 +54,7 @@ export class StreamHealth {
     const generation=this.generation;
     this.retry=this.setTimer(()=>{this.retry=null;if(!this.disposed&&generation===this.generation)this.reconnect();},delay);
   }
-  manual(){this.clearTimer(this.retry);this.retry=null;this.attempt=0;this.generation++;this.reconnect();}
+  manual(reconnect=this.reconnect){this.clearTimer(this.retry);this.retry=null;this.attempt=0;this.generation++;reconnect();}
   dispose(){this.disposed=true;this.generation++;this.clearTimer(this.retry);this.retry=null;}
 }
 export function mergeHealth(channels,snapshot,now=Date.now()) {

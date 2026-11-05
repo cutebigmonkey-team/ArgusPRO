@@ -47,23 +47,29 @@
       "candidateHandle": "24Channel",
       "sources": [
         {
-          "id": "24tv-official-player",
-          "type": "iframe",
-          "url": "https://news24-live.pages.dev/",
+          "id": "24tv-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCja992VI_u2e52c9FHQXw5A",
           "permission": "official-embed",
-          "evidenceUrl": "https://24tv.ua/online/24-kanal"
+          "evidenceUrl": "https://www.youtube.com/watch?v=mWkb-BLcGAY",
+          "identityUrl": "https://www.youtube.com/channel/UCja992VI_u2e52c9FHQXw5A",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "mWkb-BLcGAY",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=mWkb-BLcGAY"
         },
         {
           "id": "24tv-youtube",
           "type": "youtube",
-          "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
+          "channelId": "UCja992VI_u2e52c9FHQXw5A",
           "permission": "official-embed",
-          "evidenceUrl": "https://24tv.ua/online/24-kanal",
-          "identityUrl": "https://www.youtube.com/user/news24"
+          "evidenceUrl": "https://www.youtube.com/watch?v=mWkb-BLcGAY",
+          "identityUrl": "https://www.youtube.com/channel/UCja992VI_u2e52c9FHQXw5A",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Вбудований плеєр, опублікований офіційним сайтом мовника",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.005968+00:00"
     },
@@ -111,7 +117,12 @@
       "languageCode": "uk",
       "officialUrl": "https://www.5.ua/live",
       "candidateHandle": "5channel",
-      "sources": [
+      "sources": [],
+      "status": "RESTRICTED",
+      "reason": "Офіційний плеєр 5 каналу блокує вбудовування на цьому сайті. Поточний YouTube LIVE не підтверджено; відкрийте офіційний ефір.",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.823730+00:00",
+      "unavailableSources": [
         {
           "id": "5kanal-official-player",
           "type": "iframe",
@@ -127,11 +138,7 @@
           "evidenceUrl": "https://www.5.ua/live",
           "identityUrl": "https://www.youtube.com/5channel"
         }
-      ],
-      "status": "UNKNOWN",
-      "reason": "Вбудований плеєр, опублікований офіційним сайтом мовника",
-      "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:52.823730+00:00"
+      ]
     },
     {
       "id": "kyiv24",
@@ -175,16 +182,29 @@
       "candidateHandle": "Priamyi",
       "sources": [
         {
+          "id": "priamyi-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=5CES7S66feM",
+          "identityUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "5CES7S66feM",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=5CES7S66feM"
+        },
+        {
           "id": "priamyi-youtube",
           "type": "youtube",
           "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
           "permission": "official-embed",
-          "evidenceUrl": "https://prm.ua/online/",
-          "identityUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA?sub_confirmation=1"
+          "evidenceUrl": "https://www.youtube.com/watch?v=5CES7S66feM",
+          "identityUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.917030+00:00"
     },
@@ -197,9 +217,31 @@
       "languageCode": "uk",
       "officialUrl": "https://uatv.ua/",
       "candidateHandle": "FREEDOM_TV",
-      "sources": [],
+      "sources": [
+        {
+          "id": "freedom-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCt3igz3aIXfS108KV_jZsMA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://uatv.ua/en/new-satellite-reception-parameters-for-freedom-via-t-rksat/",
+          "identityUrl": "https://www.youtube.com/channel/UCt3igz3aIXfS108KV_jZsMA",
+          "identityEvidence": "Official broadcaster link",
+          "candidateVideoId": "TWRYPwFAuio",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=TWRYPwFAuio"
+        },
+        {
+          "id": "freedom-youtube",
+          "type": "youtube",
+          "channelId": "UCt3igz3aIXfS108KV_jZsMA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://uatv.ua/en/new-satellite-reception-parameters-for-freedom-via-t-rksat/",
+          "identityUrl": "https://www.youtube.com/channel/UCt3igz3aIXfS108KV_jZsMA",
+          "identityEvidence": "Official broadcaster link"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:53.559061+00:00"
     },
@@ -487,9 +529,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.france24.com/en/live",
       "candidateHandle": "France24_en",
-      "sources": [],
+      "sources": [
+        {
+          "id": "france24-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCQfwfsi5VrQ8yKZ-UWmAEFg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=HvZt-nh9sGg",
+          "identityUrl": "https://www.youtube.com/channel/UCQfwfsi5VrQ8yKZ-UWmAEFg",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "HvZt-nh9sGg",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=HvZt-nh9sGg"
+        },
+        {
+          "id": "france24-youtube",
+          "type": "youtube",
+          "channelId": "UCQfwfsi5VrQ8yKZ-UWmAEFg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=HvZt-nh9sGg",
+          "identityUrl": "https://www.youtube.com/channel/UCQfwfsi5VrQ8yKZ-UWmAEFg",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:54.528641+00:00"
     },
@@ -502,7 +566,12 @@
       "languageCode": "fr",
       "officialUrl": "https://www.bfmtv.com/en-direct/",
       "candidateHandle": "BFMTV",
-      "sources": [
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "YouTube повернув окремий канал BFM2, а не BFMTV. Дозволений вбудований LIVE BFMTV ще не підтверджено.",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.528683+00:00",
+      "unavailableSources": [
         {
           "id": "bfmtv-youtube",
           "type": "youtube",
@@ -511,11 +580,7 @@
           "evidenceUrl": "https://www.bfmtv.com/en-direct/",
           "identityUrl": "https://www.youtube.com/c/Bfmtv-actu/videos"
         }
-      ],
-      "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
-      "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:54.528683+00:00"
+      ]
     },
     {
       "id": "tvp",
@@ -556,9 +621,31 @@
       "languageCode": "en",
       "officialUrl": "https://abcnews.go.com/Live",
       "candidateHandle": "ABCNews",
-      "sources": [],
+      "sources": [
+        {
+          "id": "abc-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCBi2mrWuNuyYy4gbM6fU18Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=JdXcXB1dVNs",
+          "identityUrl": "https://www.youtube.com/channel/UCBi2mrWuNuyYy4gbM6fU18Q",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "JdXcXB1dVNs",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=JdXcXB1dVNs"
+        },
+        {
+          "id": "abc-youtube",
+          "type": "youtube",
+          "channelId": "UCBi2mrWuNuyYy4gbM6fU18Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=JdXcXB1dVNs",
+          "identityUrl": "https://www.youtube.com/channel/UCBi2mrWuNuyYy4gbM6fU18Q",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:54.734059+00:00"
     },
@@ -656,9 +743,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.bloomberg.com/live",
       "candidateHandle": "markets",
-      "sources": [],
+      "sources": [
+        {
+          "id": "bloomberg-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCIALMKvObZNtJ6AmdCLP7Lg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=QB5BNdBFujE",
+          "identityUrl": "https://www.youtube.com/channel/UCIALMKvObZNtJ6AmdCLP7Lg",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "QB5BNdBFujE",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=QB5BNdBFujE"
+        },
+        {
+          "id": "bloomberg-youtube",
+          "type": "youtube",
+          "channelId": "UCIALMKvObZNtJ6AmdCLP7Lg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=QB5BNdBFujE",
+          "identityUrl": "https://www.youtube.com/channel/UCIALMKvObZNtJ6AmdCLP7Lg",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:55.243860+00:00"
     },
@@ -786,9 +895,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.ndtv.com/live",
       "candidateHandle": "NDTV",
-      "sources": [],
+      "sources": [
+        {
+          "id": "ndtv-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCZFMm1mMw0F81Z37aaEzTUA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=_KUivQk0Wyw",
+          "identityUrl": "https://www.youtube.com/channel/UCZFMm1mMw0F81Z37aaEzTUA",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "_KUivQk0Wyw",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=_KUivQk0Wyw"
+        },
+        {
+          "id": "ndtv-youtube",
+          "type": "youtube",
+          "channelId": "UCZFMm1mMw0F81Z37aaEzTUA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=_KUivQk0Wyw",
+          "identityUrl": "https://www.youtube.com/channel/UCZFMm1mMw0F81Z37aaEzTUA",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.023335+00:00"
     },
@@ -801,9 +932,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.wionews.com/live-tv",
       "candidateHandle": "WION",
-      "sources": [],
+      "sources": [
+        {
+          "id": "wion-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=qGReUWWiLok",
+          "identityUrl": "https://www.youtube.com/channel/UC_gUM8rL-Lrg6O3adPW9K1g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "qGReUWWiLok",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=qGReUWWiLok"
+        },
+        {
+          "id": "wion-youtube",
+          "type": "youtube",
+          "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=qGReUWWiLok",
+          "identityUrl": "https://www.youtube.com/channel/UC_gUM8rL-Lrg6O3adPW9K1g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.023338+00:00"
     },
@@ -886,9 +1039,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.news18.com/livetv/",
       "candidateHandle": "cnnnews18",
-      "sources": [],
+      "sources": [
+        {
+          "id": "news18-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCef1-8eOpJgud7szVPlZQAQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=zM3OKrjFbME",
+          "identityUrl": "https://www.youtube.com/channel/UCef1-8eOpJgud7szVPlZQAQ",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "zM3OKrjFbME",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=zM3OKrjFbME"
+        },
+        {
+          "id": "news18-youtube",
+          "type": "youtube",
+          "channelId": "UCef1-8eOpJgud7szVPlZQAQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=zM3OKrjFbME",
+          "identityUrl": "https://www.youtube.com/channel/UCef1-8eOpJgud7szVPlZQAQ",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.530868+00:00"
     },
@@ -936,9 +1111,31 @@
       "languageCode": "en",
       "officialUrl": "https://www3.nhk.or.jp/nhkworld/en/live/",
       "candidateHandle": "NHKWORLDJAPAN",
-      "sources": [],
+      "sources": [
+        {
+          "id": "nhkworld-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCSPEjw8F2nQDtmUKPFNF7_A",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www3.nhk.or.jp/nhkworld/en/live_tv/",
+          "identityUrl": "https://www.youtube.com/channel/UCSPEjw8F2nQDtmUKPFNF7_A",
+          "identityEvidence": "Official broadcaster link",
+          "candidateVideoId": "IimtbuqYIE8",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=IimtbuqYIE8"
+        },
+        {
+          "id": "nhkworld-youtube",
+          "type": "youtube",
+          "channelId": "UCSPEjw8F2nQDtmUKPFNF7_A",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www3.nhk.or.jp/nhkworld/en/live_tv/",
+          "identityUrl": "https://www.youtube.com/channel/UCSPEjw8F2nQDtmUKPFNF7_A",
+          "identityEvidence": "Official broadcaster link"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.888019+00:00"
     },
@@ -1071,9 +1268,31 @@
       "languageCode": "en",
       "officialUrl": "https://www.sabcnews.com/",
       "candidateHandle": "sabcnews",
-      "sources": [],
+      "sources": [
+        {
+          "id": "sabc-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC8yH-uI81UUtEMDsowQyx1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=7ccJxFN4qWA",
+          "identityUrl": "https://www.youtube.com/channel/UC8yH-uI81UUtEMDsowQyx1g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "7ccJxFN4qWA",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=7ccJxFN4qWA"
+        },
+        {
+          "id": "sabc-youtube",
+          "type": "youtube",
+          "channelId": "UC8yH-uI81UUtEMDsowQyx1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=7ccJxFN4qWA",
+          "identityUrl": "https://www.youtube.com/channel/UC8yH-uI81UUtEMDsowQyx1g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:57.413180+00:00"
     },
@@ -1180,9 +1399,31 @@
       "languageCode": "sw",
       "officialUrl": "https://www.citizen.digital/tv",
       "candidateHandle": "citizentvkenya",
-      "sources": [],
+      "sources": [
+        {
+          "id": "citizen-reviewed-live",
+          "type": "youtube",
+          "channelId": "UChBQgieUidXV1CmDxSdRm3g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=wLyUu-aMR7c",
+          "identityUrl": "https://www.youtube.com/channel/UChBQgieUidXV1CmDxSdRm3g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
+          "candidateVideoId": "wLyUu-aMR7c",
+          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=wLyUu-aMR7c"
+        },
+        {
+          "id": "citizen-youtube",
+          "type": "youtube",
+          "channelId": "UChBQgieUidXV1CmDxSdRm3g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.youtube.com/watch?v=wLyUu-aMR7c",
+          "identityUrl": "https://www.youtube.com/channel/UChBQgieUidXV1CmDxSdRm3g",
+          "identityEvidence": "Verified YouTube owner and broadcaster domain in description"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:58.140791+00:00"
     },
