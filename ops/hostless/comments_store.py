@@ -50,7 +50,7 @@ def normalize(post,row,now):
 class Comments:
     def __init__(self,db,*,sqlite=False,clock=time.time):
         self.db,self.sqlite,self.clock=db,sqlite,clock
-        self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None
+        self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None;self.next_scan=0
         self.sql('''CREATE TABLE IF NOT EXISTS comment_jobs (
             id TEXT PRIMARY KEY, post TEXT NOT NULL, cursor TEXT, status TEXT NOT NULL,
             reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -68,6 +68,14 @@ class Comments:
         self.sql('''CREATE TABLE IF NOT EXISTS comment_circuits (
             platform TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL)''')
         self.sql('CREATE TABLE IF NOT EXISTS comment_turns (platform TEXT PRIMARY KEY, reserved DOUBLE PRECISION NOT NULL)')
+        # Repair only circuits caused by an absent public excerpt, never a real
+        # login gate or rate limit. A single page cannot establish platform access.
+        platform_expr="json_extract(j.post,'$.platform')" if self.sqlite else "j.post::jsonb->>'platform'"
+        self.sql(f'''DELETE FROM comment_circuits WHERE platform IN ('facebook','instagram','tiktok')
+            AND EXISTS (SELECT 1 FROM comment_jobs j WHERE {platform_expr}=comment_circuits.platform
+                AND j.reason='public_comments_not_exposed')
+            AND NOT EXISTS (SELECT 1 FROM comment_jobs j WHERE {platform_expr}=comment_circuits.platform
+                AND (j.status='rate_limited' OR (j.status='auth_required' AND j.reason!='public_comments_not_exposed')))''')
 
     def sql(self,query,args=()):return self.db.execute(query if self.sqlite else query.replace('?','%s'),args)
     def transaction(self):return self.db if self.sqlite else self.db.transaction()
@@ -161,7 +169,7 @@ class Comments:
             if status not in ('success','partial'):next_cursor=job['cursor']
             self.sql('UPDATE comment_jobs SET cursor=?,status=?,reason=?,due=?,checked=?,failures=? WHERE id=?',
                 (next_cursor,status,str(answer.get('reason',''))[:160],now+delay,now,failures,job['id']))
-            if status in ('rate_limited','auth_required'):
+            if status=='rate_limited' or (status=='auth_required' and answer.get('reason')!='public_comments_not_exposed'):
                 self.sql('''INSERT INTO comment_circuits VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET until_at=excluded.until_at''',
                     (post['platform'],now+delay))
         return changed
@@ -179,7 +187,9 @@ class Comments:
                 except ValueError:answer=dict(status='failed',reason='invalid_adapter_output')
             output.close();self.running=None
             changed=self.acknowledge(job,answer)
-            emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),platform=json.loads(job['post'])['platform'])
+            emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),reason=answer.get('reason'),platform=json.loads(job['post'])['platform'])
+        if self.clock()<self.next_scan:return
+        self.next_scan=self.clock()+15
         for job in self.due(16):
             post=json.loads(job['post'])
             circuit=self.sql('SELECT until_at FROM comment_circuits WHERE platform=?',(post['platform'],)).fetchone()
@@ -201,6 +211,7 @@ class Comments:
                     proc.stdin.close();proc.stdin=None
                     self.running=(proc,job,time.monotonic(),output)
                     self.sql('INSERT INTO comment_turns VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET reserved=excluded.reserved',(post['platform'],self.clock()))
+                    emit('comments_started',platform=post['platform'])
                 except (ValueError,OSError):
                     if 'output' in locals():output.close()
                     self.acknowledge(job,dict(status='failed',reason='adapter_process_failed'))

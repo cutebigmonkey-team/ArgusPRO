@@ -60,6 +60,18 @@ class CommentTests(unittest.TestCase):
     def test_empty_verified_page_success(self):
         self.c.acknowledge(self.job,self.answer([]))
         self.assertEqual(self.c.metrics()['statuses'],{'success':1})
+    def test_missing_public_excerpt_does_not_pause_other_posts(self):
+        self.c.acknowledge(self.job,dict(status='auth_required',reason='public_comments_not_exposed'))
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],0)
+        self.c.sync([{**self.post,'id':'p2'}])
+        self.assertEqual(self.c.due()[0]['id'],'p2')
+        # Previously created excerpt circuits are repaired, true 429s are retained.
+        self.db.execute('INSERT INTO comment_circuits VALUES(?,?)',('facebook',self.now+86400));self.db.commit()
+        Comments(self.db,sqlite=True,clock=lambda:self.now)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],0)
+        self.c.acknowledge(self.c.due()[0],dict(status='rate_limited',reason='http_429',retry_after=3600))
+        Comments(self.db,sqlite=True,clock=lambda:self.now)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],1)
     def test_youtube_nested_pagination(self):
         post={**self.post,'platform':'youtube','url':'https://www.youtube.com/watch?v=abcdefghijk'}
         first={'items':[{'snippet':{'topLevelComment':{'id':'a','snippet':{'textOriginal':'Top'}},'totalReplyCount':2}}],'nextPageToken':'page2'}

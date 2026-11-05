@@ -78,7 +78,9 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
         key = source['platform'] + ':' + identity[1]
         item = post(source, key, social_url(url), text, stamp, media)
         from engagement_metrics import retain_counters
-        retain_counters(item,row)
+        # Only counters explicitly retained by the owning adapter; generic
+        # upstream DTOs can manufacture default zero fields.
+        retain_counters(item,{'engagement':row.get('engagement',{})})
         item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
         if tool == 'fbgql' and str(row.get('facebook_story_id','')).isdigit():
             if identity[1].isdigit() and identity[1]!=str(row['facebook_story_id']):

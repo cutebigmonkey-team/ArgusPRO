@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock,MagicMock,patch
 
@@ -13,6 +14,25 @@ from runtime_policy import require_cloud
 
 
 class WorkerSafety(unittest.TestCase):
+    def test_comments_progress_while_news_child_is_running(self):
+        proc=Mock(returncode=0)
+        proc.poll.side_effect=[None,None,0]
+        progress=Mock()
+        with tempfile.TemporaryDirectory() as directory,patch.object(worker.subprocess,'Popen',return_value=proc),patch.object(worker.time,'sleep'),patch.object(worker.time,'monotonic',return_value=10):
+            worker.collect({'sources':[]},{},{},Path(directory),Mock(),progress=progress)
+        progress.assert_called_once()
+
+    def test_comment_adapter_failure_isolated_but_lost_writer_stops_work(self):
+        comments,journal=Mock(),Mock()
+        comments.tick.side_effect=ValueError('adapter')
+        with patch.object(worker,'emit') as emit:
+            worker.service_comments(comments,journal)
+            self.assertEqual(emit.call_args.args[0],'comments_cycle_failed')
+        journal.check_session.side_effect=RuntimeError('session lost')
+        comments.reset_mock()
+        with self.assertRaises(RuntimeError):worker.service_comments(comments,journal)
+        comments.tick.assert_not_called()
+
     def test_supervisor_concurrency_is_accepted_by_real_collector_cli(self):
         result=subprocess.run([sys.executable,str(worker.OPS/'collect/run.py'),
             '--sources','unused','--concurrency','6','--stream-results',
