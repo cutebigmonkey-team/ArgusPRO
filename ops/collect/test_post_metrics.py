@@ -85,4 +85,17 @@ class PostMetricsTests(unittest.TestCase):
         self.assertEqual(youtube_metrics(body,video),{'views':1534,'likes':1234,'comments':0})
         self.assertEqual(youtube_metrics(body,'OtherId1234'),{})
 
+    def test_youtube_mobile_escaped_json_after_null_player_initializer(self):
+        video='6z-EZWrHJ7o'
+        data={'currentVideoEndpoint':{'watchEndpoint':{'videoId':video}},'contents':{'singleColumnWatchNextResults':{
+            'results':{'results':{'contents':[{'slimVideoMetadataSectionRenderer':{'contents':[
+                {'slimVideoActionBarRenderer':{'buttons':[{'buttonViewModel':{'iconName':'LIKE','title':'14'}}]}}
+            ]}}]}}}}}
+        encoded=json.dumps(data).replace('"',r'\x22').replace('{',r'\x7b').replace('}',r'\x7d')
+        body=("var ytInitialPlayerResponse = null; var ytInitialData = '"+encoded+"';var ytInitialPlayerResponse = "+
+              json.dumps({'videoDetails':{'videoId':video,'viewCount':'807'}})+';').encode()
+        self.assertEqual(youtube_metrics(body,video),{'views':807,'likes':14})
+        from youtube_history import player_metadata
+        self.assertEqual(player_metadata(body)['videoDetails']['videoId'],video)
+
 if __name__=='__main__':unittest.main()

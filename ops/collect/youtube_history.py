@@ -18,8 +18,13 @@ PAGE = 60
 
 
 def player_metadata(body):
-    match=re.search(rb'ytInitialPlayerResponse\s*=\s*',body)
-    return json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0] if match else {}
+    # Mobile pages initialize this variable to null before assigning the actual
+    # player response. A null initializer is not missing/private video evidence.
+    for match in re.finditer(rb'ytInitialPlayerResponse\s*=\s*',body):
+        try:value=json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0]
+        except ValueError:continue
+        if isinstance(value,dict):return value
+    return {}
 
 
 def capture_observation(source,url,reader=fetch):
