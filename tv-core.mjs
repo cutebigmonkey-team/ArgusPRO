@@ -34,7 +34,7 @@ export function validateCatalog(value) {
 }
 // One finite retry budget per incident. A short PLAYING callback cannot reset it.
 export class StreamHealth {
-  constructor({emit,reconnect,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout,random=Math.random}) {
+  constructor({emit,reconnect,now=Date.now,setTimer=(fn,ms)=>globalThis.setTimeout(fn,ms),clearTimer=id=>globalThis.clearTimeout(id),random=Math.random}) {
     Object.assign(this,{emit,reconnect,now,setTimer,clearTimer,random});this.attempt=0;this.generation=0;this.lastSuccess=null;this.disposed=false;
   }
   state(status,reason='') {if(!this.disposed){this.status=status;this.emit({status,reason,attempt:this.attempt,lastSuccess:this.lastSuccess});}}
