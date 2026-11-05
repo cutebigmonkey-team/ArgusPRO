@@ -49,12 +49,12 @@ class TypeSafeSchedule:
             feed.verify_head()
             config = json.loads(os.environ['ARGUS_TYPESAFE_CONFIG'])
             # Give collection its next slot promptly. Never raise existing limits.
-            config['max_posts'] = min(8, int(config.get('max_posts', 50)))
-            config['concurrency'] = 1
+            config['max_posts'] = min(16, int(config.get('max_posts', 50)))
+            config['concurrency'] = min(2, int(config.get('concurrency', 2)))
             Worker, Client = worker_class()
             self.emit('typesafe_started', sequence=(feed.head or {}).get('last', 0))
             result = asyncio.run(Worker(store, Client(), config, guard=journal.check_session).run(
-                feed.snapshot, store.read_json('typesafe-policy.json') or {}, max_seconds=45))
+                feed.snapshot, store.read_json('typesafe-policy.json') or {}, max_seconds=180, request_seconds=90))
             self.emit('typesafe_published', sequence=(feed.head or {}).get('last', 0), **result)
         except Exception as error:
             # A lost writer lock must stop the whole writer; a derived-product

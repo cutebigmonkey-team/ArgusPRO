@@ -4,6 +4,8 @@ import datetime as dt
 import json
 from pathlib import Path
 import sys
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
@@ -93,6 +95,40 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.calls,[])
         self.assertEqual(result['requests_this_run'],0)
         self.assertEqual(result['pending_eligible'],1)
+
+    async def test_slow_preparation_leaves_a_bounded_request_window(self):
+        for overall, window, expected in ((45,None,0),(180,90,1),(60,90,0)):
+            stamp=[100.0];store=Store();client=Client()
+            def prepare():stamp[0]+=60
+            store.assert_private=prepare
+            fake_time=SimpleNamespace(monotonic=lambda:stamp[0],sleep=lambda seconds:None)
+            with patch('worker.time',fake_time):
+                result=await self.worker(store,client).run(SNAPSHOT,policy(),max_seconds=overall,request_seconds=window)
+            self.assertEqual(len(client.calls),expected)
+            self.assertEqual(result['timings']['prepare_seconds'],60)
+            if not expected:self.assertEqual(result['stop_reason'],'slot_deadline')
+
+    async def test_parallel_wave_is_durably_reserved_and_shares_daily_budget(self):
+        store=Store();client=Client();call=client.call
+        barrier=threading.Barrier(2)
+        def simultaneous(body):
+            jobs=list(store.files[LEDGER]['jobs'].values())
+            self.assertEqual(sum(j['status']=='inflight' for j in jobs),2)
+            self.assertEqual(next(iter(store.files[LEDGER]['days'].values()))['requests'],2)
+            barrier.wait(timeout=3)
+            return call(body)
+        client.call=simultaneous
+        rows=[{**POST,'id':str(n),'text':'Synthetic publication '+str(n)} for n in range(6)]
+        config={'public_dsns_consent':True,'concurrency':2,'daily_requests':2,'daily_input_tokens':100000}
+        result=await self.worker(store,client,**config).run({'items':rows},{},max_seconds=180,request_seconds=90)
+        self.assertEqual(result['new_completed'],2)
+        self.assertEqual(len(client.calls),2)
+        self.assertEqual(result['requests_today'],2)
+        # A separate consumer (e.g. comments) must see the same exhausted budget.
+        other=Client()
+        result=await self.worker(store,other,**config).run({'items':rows},{})
+        self.assertEqual(other.calls,[])
+        self.assertEqual(result['stop_reason'],'daily_budget')
 
     async def test_failed_product_readback_does_not_advance_pointer(self):
         store=Store();client=Client();read=store.read_json
