@@ -67,7 +67,6 @@ int main()
         const std::string unavailable = "Цей розділ ще не підключений до хмарного сховища. "
             "Стрічка, ДСНС, джерела, аналітика та архів працюють із зібраними матеріалами.";
         registerPlaceholder(routes::kTv, "Телебачення", unavailable);
-        registerPlaceholder(routes::kComments, "Коментарі", unavailable);
         router.addRoute(routes::kKeywords, [](val main) {
             val::global("ArgusCloud")["keywords"].call<void>("mount", main);
         });
