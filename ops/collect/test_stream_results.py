@@ -10,6 +10,30 @@ import run
 
 
 class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_new_telegram_source_publishes_head_before_following_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            source={'id':'telegram','url':'https://t.me/example','platform':'telegram','_lease_token':'token'}
+            catalog=root/'sources.json';catalog.write_text(json.dumps({'sources':[source]}))
+            args=SimpleNamespace(sources=catalog,output=root/'result',registry=None,cursors=None,
+                adaptive=False,incremental=True,telegram_history=True,sources_per_platform=0,
+                shard_count=1,shard_index=0,posts=5,media_fallback=False,stream_results=True,
+                concurrency=1,source_timeout=65)
+            body=('<div class="tgme_widget_message" data-post="example/42">'
+                  '<div class="tgme_widget_message_text">Verified publication</div>'
+                  '<time datetime="'+run.now()+'"></time></div>'
+                  '<a class="tme_messages_more" href="/s/example?before=42">Older</a>').encode()
+            runtime=MagicMock();runtime.__aenter__.return_value.chromium.launch=AsyncMock()
+            async def metrics(source,items,previous):return items,None
+            with patch('runtime_policy.require_cloud'),patch('cloud_social.require_cloud'),patch('playwright.async_api.async_playwright',return_value=runtime),patch('post_metrics.bounded_refresh',side_effect=metrics),patch('run.fetch',return_value=(body,'https://t.me/s/example')) as fetch:
+                await run.run(args)
+            self.assertEqual(fetch.call_count,1)
+            payload=json.loads(next((root/'result/spool').glob('*.json')).read_text())
+            self.assertEqual(payload['record']['status'],'ok')
+            self.assertEqual(len(payload['posts']),1)
+            self.assertEqual(payload['state_update']['before'],42)
+            self.assertEqual(payload['state_update']['head_id'],42)
+
     async def test_telegram_pagination_uses_remaining_request_budget(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)

@@ -40,6 +40,20 @@ def request_group(source):
     return urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
 
 
+def repaired_timeout_retry(row, now):
+    """An operator may retry one exact timeout after repairing its cause."""
+    try:
+        source=json.loads(row['source']); health=json.loads(row['health'])
+        request=source.get('repaired_timeout_retry',{})
+        return (health.get('url')==source['url'] and health.get('collector_status')=='timeout' and
+                stamp(health.get('last_checked_at')) > 0 and
+                request.get('failed_check_at')==health.get('last_checked_at') and
+                row['last_completed_at'] < stamp(request.get('requested_at')) <= now and
+                stamp(health.get('host_cooldown_until')) <= now)
+    except (TypeError,ValueError,AttributeError,OverflowError):
+        return False
+
+
 class ScheduleStore:
     def __init__(self, connection, *, sqlite=False):
         self.db, self.sqlite = connection, sqlite
@@ -98,9 +112,12 @@ class ScheduleStore:
 
     def claim(self, now, *, limit=32, lease_seconds=600):
         if self.spool_bytes() >= MAX_SPOOL - MAX_RESULT: return []
-        rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1 AND next_check_at<=?
+        rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1
+            AND (next_check_at<=? OR source LIKE ?)
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
-            ORDER BY last_reserved_at, next_check_at, priority DESC, id''',(now,now)).fetchall()
+            ORDER BY last_reserved_at, next_check_at, priority DESC, id''',
+            (now,'%"repaired_timeout_retry"%',now)).fetchall()
+        rows=[row for row in rows if row['next_check_at']<=now or repaired_timeout_retry(row,now)]
         # Requests reorder only eligible work. Leases, retry deadlines, shared
         # circuits and acknowledgement remain authoritative, including retries.
         rows = sorted(rows, key=lambda row: not collection_requested(row, now))
@@ -154,7 +171,8 @@ class ScheduleStore:
                 result=self.execute('''UPDATE runtime_schedule SET lease_token=?,lease_until=?,last_reserved_at=?
                     WHERE id=? AND enabled=1 AND lease_until<=? AND next_check_at<=?
                     AND id NOT IN (SELECT source_id FROM runtime_results)''',
-                    (token,now+lease_seconds,now,row['id'],now,now))
+                    (token,now+lease_seconds,now,row['id'],now,
+                     max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
                 chosen.append({**source,'_lease_token':token})
                 estimated+=cost;browser_count+=int(browser)
