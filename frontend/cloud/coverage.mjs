@@ -1,0 +1,23 @@
+const number=value=>Number.isFinite(value)?value.toLocaleString('uk-UA',{maximumFractionDigits:2}):'—';
+const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('uk-UA'):'—';
+
+export function coverageView(report,now=Date.now()) {
+  const c=report?.coverage,r=report?.runtime;
+  if(!c)return null;
+  const age=now-Date.parse(c.at),stale=!Number.isFinite(age)||age<0||age>300000;
+  return {stale,title:'Покриття джерел',lines:[
+    `Стан на ${date(c.at)}${stale?' · Дані застарілі; поточне покриття не підтверджене':''}`,
+    `Зареєстровано: ${number(c.registered)} · Увімкнено: ${number(c.active)} · Без явного блокування доступу: ${number(c.eligible)}`,
+    `Успішно перевірено за 5 / 15 хв: ${number(c.successful_sources_5m)} / ${number(c.successful_sources_15m)}`,
+    `Coverage 5m від усіх джерел: ${number(c.coverage_5m_all_percent)}% · Серед доступних: ${number(c.coverage_5m_eligible_percent)}%`,
+    `Спроб за 5 хв: ${number(c.attempted_sources_5m)} · Очікують перевірки: ${number(c.overdue)} · Обмеження частоти: ${number(c.rate_limited_sources)}`,
+    `Нових публікацій за останню хвилину: ${number(c.new_posts_per_minute)}`,
+    `Тривалість збору, p50 / p95 / p99: ${['p50','p95','p99'].map(k=>number(c.collection_seconds_1h?.[k])).join(' / ')} с`,
+    `Виявлення → перевірений архів, середня / p50 / p95 / p99: ${['mean','p50','p95','p99'].map(k=>number(c.delivery_seconds_1h?.[k])).join(' / ')} с`,
+    `Черга результатів: ${number(r?.pending_results)} · Найстаріший результат: ${number(r?.oldest_pending_seconds)} с · Помилки доставки результатів: ${number(r?.dead_letters)}`,
+    `Зарезервовано: ${number(r?.leased)} · CPU: ${number(r?.cpu_percent)}% · RAM: ${number(r?.memory_bytes==null?null:r.memory_bytes/1048576)} МіБ`,
+    'Успішна порожня відповідь враховується як перевірка. Авторизація, robots і непідтримувані джерела виключені лише зі знаменника «доступних»; вони залишаються в загальній статистиці.',
+    'Затримка доставки закінчується перевіркою архіву; час появи на екрані користувача не виміряний.'
+  ],platforms:Object.entries(c.platforms||{}).map(([name,p])=>`${name}: успішно за 5 хв ${number(p.successful_sources_5m)}/${number(p.registered)} · нових за годину ${number(p.new_posts_1h??0)} · помилок ${p.error_rate_1h==null?'—':number(100*p.error_rate_1h)+'%'}`),
+  sources:Object.entries(c.sources||{}).map(([id,s])=>`${id} · ${s.status} · успіх: ${date(s.last_success_at)} · остання спроба: ${date(s.last_attempt_at)} · наступна перевірка: ${date(s.next_check_at)}`)};
+}
