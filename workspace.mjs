@@ -2,6 +2,8 @@ import * as drive from './drive.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
+import {createComments} from './comments.mjs';
+const comments=createComments(drive);
 const reports = createReportsController(async()=>{
   try {
     const snapshot=await drive.readArchive();
@@ -23,6 +25,7 @@ const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
+  if(location.hash==='#/comments') {void comments.refresh();return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
   const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
   if(analytics) {analytics.dispatchEvent(new Event('argus-live-analytics'));return;}
@@ -51,8 +54,10 @@ window.ArgusCloud = {
     } finally {submit.disabled=false;}
   },
   mountReports(main) {reports.mount(main);},
+  mountComments(main) {void comments.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
+    comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
@@ -92,6 +97,7 @@ async function refresh() {
   if (busy || !ArgusCloud.authenticated) return;
   busy = true; const current = generation;
   void ArgusCloud.keywords.refresh();
+  if(location.hash==='#/comments') void comments.refresh().catch(e=>{status.textContent=e.message;});
   try {
     const revision=sourceRevision;
     const details=Date.now()-lastDetails>=60000;

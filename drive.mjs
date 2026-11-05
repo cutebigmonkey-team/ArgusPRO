@@ -123,6 +123,27 @@ export async function readArchive() {
     return JSON.parse(new TextDecoder().decode(bytes));
   });
 }
+export async function readCommentsCatalog() {
+  const file=await named('comments-catalog.json');
+  if(!file)return null;
+  const value=await json('files/'+file.id+'?alt=media');
+  if(value.format!=='argus-comments-catalog-v1' || !Array.isArray(value.pages) || value.pages.length>100000)
+    throw new Error('Непідтримуваний індекс коментарів.');
+  for(const p of value.pages) if(!fileId(p.id) || !/^[a-f0-9]{64}$/.test(p.sha256) ||
+    !Number.isInteger(p.size) || p.size<1 || p.size>4*1024*1024 || !Array.isArray(p.platforms) ||
+    !Array.isArray(p.sources) || !Array.isArray(p.posts)) throw new Error('Пошкоджений індекс коментарів.');
+  return value;
+}
+export async function readCommentsPage(page) {
+  if(!fileId(page.id) || !/^[a-f0-9]{64}$/.test(page.sha256) || !Number.isInteger(page.size) || page.size>4*1024*1024)
+    throw new Error('Пошкоджене посилання на коментарі.');
+  const bytes=await fetchBytes('files/'+page.id+'?alt=media',page.size);
+  if(bytes.length!==page.size || await checksum(bytes)!==page.sha256)throw new Error('Контрольна сума коментарів не збігається.');
+  const value=JSON.parse(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-comments-page-v1' || !Array.isArray(value.items) || value.items.length!==page.count)
+    throw new Error('Пошкоджена сторінка коментарів.');
+  return value.items;
+}
 export function sourceAddress(value) {
   let u;
   try {u=new URL(value);} catch {throw new Error('Вкажіть повну публічну адресу джерела.');}

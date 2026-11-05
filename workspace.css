@@ -23,3 +23,16 @@ body.cloud-authenticated{height:100dvh;overflow:hidden;display:grid;grid-templat
 /* Match existing filter controls; keep long diagnostics readable on narrow screens. */
 .analytics-toolbar input {min-width:220px;max-width:100%;padding:10px 14px;border:1px solid #dbe5f2;border-radius:12px;font:inherit;background:var(--card-bg,#fff);color:inherit;}
 .analytics-coverage {font-size:13px;line-height:1.5;color:#64748b;margin:8px 0;max-width:1100px;}
+/* Private cloud comment pages. */
+.cloud-comments { max-width: 1200px; margin: 0 auto; padding: 24px; }
+.cloud-comments .filter-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0; }
+.cloud-comments .filter-row input,.cloud-comments .filter-row select { min-width: 150px; padding: 10px; border: 1px solid #d8e2e8; border-radius: 8px; background: white; color: #193143; }
+.cloud-comments__list { display: grid; gap: 14px; }
+.cloud-comments .comment-post-card { padding: 18px 20px; background: white; color: #193143; border: 1px solid #d8e2e8; border-radius: 12px; }
+.cloud-comments .comment-post-card__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 13px; color: #51677a; }
+.cloud-comments .comment-platform-badge { padding: 4px 8px; background: #edf4f8; border-radius: 6px; }
+.cloud-comments .comment-row__text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 14px 0; }
+.cloud-comments .comment-post-card__footer { margin: 12px 0; padding: 10px; background: #f5f8fa; border-radius: 6px; }
+.cloud-comments .comments-load-more { padding: 9px 14px; border-radius: 7px; border: 1px solid #c6d7e0; background: #f4f9fc; color: #244c65; cursor: pointer; }
+.cloud-comments > .comments-load-more { margin-top: 16px; }
+.comments-health { margin: 24px 0; padding: 16px; border: 1px solid #d8e2e8; border-radius: 8px; }
