@@ -35,4 +35,9 @@ body.cloud-authenticated{height:100dvh;overflow:hidden;display:grid;grid-templat
 .cloud-comments .comment-post-card__footer { margin: 12px 0; padding: 10px; background: #f5f8fa; border-radius: 6px; }
 .cloud-comments .comments-load-more { padding: 9px 14px; border-radius: 7px; border: 1px solid #c6d7e0; background: #f4f9fc; color: #244c65; cursor: pointer; }
 .cloud-comments > .comments-load-more { margin-top: 16px; }
+.cloud-comments .comment-discussion-title { margin: 22px 0 8px; padding-top: 16px; border-top: 1px solid #d8e2e8; font-size: 16px; }
+.cloud-comments .comment-row { padding: 14px 0; }
+.cloud-comments .comment-row__body { width: 100%; min-width: 0; }
+.cloud-comments .comment-row .comment-row__text { margin: 8px 0; }
+.cloud-comments .comment-post-card > .comments-load-more { margin: 12px 8px 0 0; }
 .comments-health { margin: 24px 0; padding: 16px; border: 1px solid #d8e2e8; border-radius: 8px; }
