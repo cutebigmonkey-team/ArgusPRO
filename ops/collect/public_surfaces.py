@@ -2,6 +2,9 @@
 import re
 from urllib.parse import urlsplit
 
+# Public group aliases verified against each page's canonical numeric group.
+OK_ALIASES = {'51773151707254': 'tassagency', '53584201908342': 'mchsrussia'}
+
 
 def wall_surface(source):
     platform=source.get('platform'); p=urlsplit(source.get('url',''))
@@ -10,5 +13,6 @@ def wall_surface(source):
     path=p.path.strip('/')
     # VK's readable widget is excluded: its robots policy disallows /widget_*.
     if platform=='ok' and p.hostname in {'ok.ru','www.ok.ru'} and re.fullmatch(r'group/\d+',path):
-        return ('https://ok.ru/'+path+'/topics',source)
+        public_path=OK_ALIASES.get(path.split('/')[1],path)
+        return ('https://ok.ru/'+public_path+'/topics',source)
     return None
