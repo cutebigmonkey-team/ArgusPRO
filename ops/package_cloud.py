@@ -29,7 +29,7 @@ for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templ
 (out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs'):
         copy(source/name,relative+'/'+name)
     (target/'config.js').write_text(config,encoding='utf-8')
     expected.add(relative+'/config.js')

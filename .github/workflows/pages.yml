@@ -42,6 +42,7 @@ jobs:
           node --check frontend/web/archive.js
           node --check frontend/web/connection.js
           node --check frontend/cloud/app.mjs
+          node --test frontend/cloud/coverage.test.mjs
           node --check frontend/cloud/drive.mjs
           node --test frontend/cloud/catalog.test.mjs
           node --check frontend/cloud/workspace.mjs

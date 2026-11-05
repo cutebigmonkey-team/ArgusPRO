@@ -1,4 +1,5 @@
 import * as drive from './drive.mjs';
+import {coverageView} from './coverage.mjs';
 import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
@@ -104,6 +105,14 @@ function renderMonitor(report) {
   if(!report) {$('content').append(node('div','Звітів ще немає. Перший запуск виконується в GitHub Actions.','empty'));return;}
   const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані',completed:'Пошук завершено',not_configured:'Потрібен ключ пошукового API',disabled:'Вимкнено'};
   $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
+  const coverage=coverageView(report);
+  if(coverage) {
+    const panel=node('article','','card');panel.append(node('h2',coverage.title));
+    for(const text of [...coverage.lines,...coverage.platforms])panel.append(node('p',text));
+    const details=node('details','');details.append(node('summary','Остання успішна перевірка кожного джерела'));
+    for(const text of coverage.sources)details.append(node('p',text));
+    panel.append(details);$('content').append(panel);
+  }
   for(const stage of report.stages) {
     const el=node('article','','card');el.append(node('h2',stage.tool),node('p',status[stage.status] || 'Невідомо'),node('p',stamp(stage.observed_at),'meta'));
     if(Number.isInteger(stage.posts)) el.append(node('p',`Публікацій: ${stage.posts}`));
