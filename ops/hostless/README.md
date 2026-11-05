@@ -29,6 +29,11 @@ login/robots blocks and failure backoff remain in force. `schedule_status` repor
 overdue sources explicitly: this free worker does NOT guarantee a five-minute
 check of every source in the 1,198-source catalog. It runs one source at a time.
 Private browser extraction assets are included and verified at image build time.
+The worker collects Python garbage and returns free glibc heap pages after
+archive work and before browser admission. Numeric `memory_reclaimed` events
+show resident memory before/after; the Linux image build checks that discarded
+64 MiB buffers are released. This reduces retained memory, not the archive's
+peak live allocation or platform/browser resource requirements.
 `platform_verified` reports actual checked/inserted/verified counts by platform.
 Optional authenticated/external adapters still require their
 dependencies/authorized credentials; blocked sources remain reported, not

@@ -22,6 +22,7 @@ for directory in ('collect','drive','local-storage'):
     sys.path.insert(0,str(OPS/directory))
 
 from planning import plan
+from memory import release as release_memory
 from drive_store import encoded, from_environment
 from publish import load_snapshot
 from publish_incremental import drain, deliver, PENDING
@@ -174,6 +175,7 @@ def run():
     snapshot=load_snapshot(store,pointer)
     emit('archive_read_verified',posts=len(snapshot['items']),updated_at=snapshot.get('updated_at'))
     del snapshot
+    emit('memory_reclaimed',phase='startup',**release_memory())
     from argus_collectors.postgres import PostgresJournal
     schema='argus_drive_'+hashlib.sha256(store.root.encode()).hexdigest()[:24]
     emit('state_connecting')
@@ -208,6 +210,7 @@ def run():
                  eligible_sources=chosen['eligible_sources'],overdue_sources=chosen['overdue_sources'],
                  platforms_waiting=chosen['platforms_waiting'])
             if chosen['sources']:
+                emit('memory_reclaimed',phase='before_collection',**release_memory())
                 emit('collection_started',lane='all',selected=len(chosen['sources']),
                      platforms=sorted({source['platform'] for source in chosen['sources']}))
                 with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
@@ -215,6 +218,7 @@ def run():
                     pending.stage(package,report)
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
                 pending.recover(store)
+                emit('memory_reclaimed',phase='after_archive',**release_memory())
             else:emit('no_due_sources',lane='all')
             time.sleep(15)
     finally:journal.close()
