@@ -64,9 +64,11 @@ def approved_text(item, policy, now, public_dsns_consent=False, channels=frozens
 
 
 class Worker:
-    def __init__(self, store, client, config=None, clock=time.time, guard=lambda: None):
+    def __init__(self, store, client, config=None, clock=time.time, guard=lambda: None, pointer=POINTER):
         self.store, self.client, self.clock = store, client, clock
         self.guard = guard
+        if pointer not in (POINTER,'comments-typesafe-catalog.json'):raise ValueError('invalid_analysis_pointer')
+        self.pointer=pointer
         self.config = config or {}
         self.model = self.config.get('model', MODEL)
         self.public_dsns_consent = self.config.get('public_dsns_consent') is True
@@ -227,8 +229,8 @@ class Worker:
         pointer = {'format': 'argus-typesafe-catalog-v1', 'id': file_id, 'sha256': digest,
             'snapshot_sha256': sha(snapshot), 'updated_at': updated}
         self.guard()
-        self.store.json(POINTER, pointer, mutable=True)
-        if self.store.read_json(POINTER) != pointer: raise ValueError('typesafe_pointer_readback_failed')
+        self.store.json(self.pointer, pointer, mutable=True)
+        if self.store.read_json(self.pointer) != pointer: raise ValueError('typesafe_pointer_readback_failed')
         return {'posts': len(assessments), 'completed': sum(r['status'] == 'completed' for r in assessments.values()),
                 'new_completed': new_completed, 'requests_this_run': budget['requests'] - requests_before,
                 'requests_today': budget['requests'], 'reserved_tokens': budget['reserved_tokens'],

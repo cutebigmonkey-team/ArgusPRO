@@ -280,6 +280,8 @@ def run():
         pending.feed=feed
         from comments_store import Comments
         comments=Comments(journal.db.connection)
+        from comments_ai import CommentAnalysis
+        comment_analysis=CommentAnalysis()
         schedule.release_abandoned()
         refreshed=time.monotonic()
         from utilization import Utilization
@@ -333,6 +335,7 @@ def run():
                 journal.check_session()
                 comments.sync(feed.snapshot['items'],catalog['sources'])
                 comments.tick(emit)
+                comment_analysis.run_due(comments,store,journal,emit)
                 journal.check_session()
                 if comments.publish(store):emit('comments_published',**comments.metrics())
             except Exception as error:
@@ -342,6 +345,7 @@ def run():
             # Small independent telemetry object, no archive scan or credentials.
             monitor=feed.monitor if feed.monitor is not None else store.read_json('monitor.json') or {}
             monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
+                                'comments':comments.metrics(),
                                 'source_concurrency':6,'browser_contexts':1,'batch_limit':64,
                                 'archive_posts':len(feed.snapshot['items']),'feed_sequence':feed.head['last'] if feed.head else 0,
                                 'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',

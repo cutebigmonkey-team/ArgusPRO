@@ -80,6 +80,8 @@ class Comments:
             old=self.sql('SELECT payload FROM collected_comments WHERE id=?',(value['id'],)).fetchone()
             if old:
                 previous=json.loads(old['payload']);value['collected_at']=previous['collected_at']
+                if all(previous.get(k)==value.get(k) for k in ('text','platform','published_at')) and previous.get('analysis'):
+                    value['analysis']=previous['analysis'];value['sentiment']=previous.get('sentiment','unknown')
                 if value==previous:continue
             payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
             self.sql('''INSERT INTO collected_comments VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -128,8 +130,16 @@ class Comments:
         self.synced.update(fingerprints)
 
     def due(self,limit=4):
-        return self.sql('''SELECT * FROM comment_jobs WHERE enabled=1 AND due<=?
-            ORDER BY checked,due,id LIMIT ?''',(self.clock(),limit)).fetchall()
+        # Reserve turns across platforms; latest unvisited videos/sites precede
+        # old archive entries, then checked posts rotate by their real deadline.
+        rows=self.sql('''SELECT * FROM comment_jobs WHERE enabled=1 AND due<=?
+            ORDER BY checked,due,id LIMIT 200''',(self.clock(),)).fetchall()
+        first=[];rest=[];seen=set()
+        for row in rows:
+            platform=json.loads(row['post'])['platform']
+            if platform not in seen:first.append(row);seen.add(platform)
+            else:rest.append(row)
+        return (first+rest)[:limit]
 
     def acknowledge(self,job,answer):
         now=self.clock();post=json.loads(job['post']);status=answer.get('status','failed')
@@ -210,11 +220,12 @@ class Comments:
         # This is a read model: PostgreSQL remains the transactional authority.
         now=self.clock()
         if now-self.last_publish<60:return False
-        pages=[];cursor=self.sql('SELECT payload FROM collected_comments ORDER BY platform,COALESCE(published_at,collected_at) DESC,id')
+        pages=[];sources={};cursor=self.sql('SELECT payload FROM collected_comments ORDER BY platform,COALESCE(published_at,collected_at) DESC,id')
         while True:
             records=cursor.fetchmany(100)
             if not records:break
             rows=[json.loads(r['payload']) for r in records];raw=encoded({'format':'argus-comments-page-v1','items':rows})
+            sources.update({r['source_id']:r.get('source_name') or r['source_id'] for r in rows if r.get('source_id')})
             digest=hashlib.sha256(raw).hexdigest();name='comments-'+digest+'.json'
             file=self.page_cache.get(digest)
             if file is None:
@@ -228,7 +239,7 @@ class Comments:
         for row in self.sql('SELECT post,status,reason,checked,due FROM comment_jobs WHERE checked>0 ORDER BY checked DESC').fetchall():
             p=json.loads(row['post'])['platform']
             if p not in {r['platform'] for r in platforms}:platforms.append(dict(platform=p,status=row['status'],reason=row['reason'],checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
-        value=dict(format='argus-comments-catalog-v1',pages=pages,metrics=self.metrics(),platforms=platforms)
+        value=dict(format='argus-comments-catalog-v1',pages=pages,metrics=self.metrics(),platforms=platforms,sources=sources)
         revision=hashlib.sha256(encoded(value)).hexdigest()
         if revision==self.published:self.last_publish=now;return False
         value.update(updated_at=iso(now),revision=revision)
