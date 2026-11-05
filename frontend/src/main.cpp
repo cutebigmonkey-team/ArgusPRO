@@ -73,7 +73,6 @@ int main()
                 val::global("ArgusCloud").call<void>("unmountTelevision");
             });
         });
-        registerPlaceholder(routes::kComments, "Коментарі", unavailable);
         router.addRoute(routes::kKeywords, [](val main) {
             val::global("ArgusCloud")["keywords"].call<void>("mount", main);
         });
