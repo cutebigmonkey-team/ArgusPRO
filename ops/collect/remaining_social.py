@@ -77,6 +77,8 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
                 stamp = None
         key = source['platform'] + ':' + identity[1]
         item = post(source, key, social_url(url), text, stamp, media)
+        from engagement_metrics import retain_counters
+        retain_counters(item,row)
         item.update(capture_mode=tool, collector_commit=commit or MANIFEST[tool]['commit'])
         if tool == 'fbgql' and str(row.get('facebook_story_id','')).isdigit():
             if identity[1].isdigit() and identity[1]!=str(row['facebook_story_id']):

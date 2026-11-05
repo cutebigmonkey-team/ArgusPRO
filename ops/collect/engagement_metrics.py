@@ -4,7 +4,7 @@ from decimal import Decimal
 
 ALIASES = {
     'views': ('views', 'view_count', 'viewCount', 'playCount', 'play_count', 'impression_count'),
-    'likes': ('likes', 'like_count', 'likeCount', 'diggCount', 'reactions', 'favorite_count'),
+    'likes': ('likes', 'like_count', 'likeCount', 'diggCount', 'digg_count', 'reactions', 'favorite_count'),
     'comments': ('comments', 'comments_count', 'comment_count', 'commentCount', 'reply_count', 'replyCount'),
     'shares': ('shares', 'shares_count', 'share_count', 'shareCount', 'reposts', 'repost_count', 'retweet_count', 'forwards'),
 }
@@ -14,6 +14,27 @@ def counters(item):
     return {name: next((obj[key] for obj in (item, nested) for key in aliases
                        if type(obj.get(key)) is int and 0 <= obj[key] <= 9007199254740991), None)
             for name, aliases in ALIASES.items()}
+
+
+def retain_counters(item, row):
+    """Call only after the adapter has verified this exact post and owner."""
+    values = counters(row)
+    for field in ('stats', 'statistics', 'statsV2', 'public_metrics'):
+        nested = row.get(field)
+        if not isinstance(nested, dict): continue
+        # TikTok statsV2 serializes integer counters as decimal strings.
+        if field == 'statsV2':
+            nested = {k:int(v) if isinstance(v,str) and re.fullmatch(r'\d{1,16}',v) else v
+                      for k,v in nested.items()}
+        for name, value in counters(nested).items():
+            if value is not None: values[name] = value
+    known = {k:v for k,v in values.items() if v is not None}
+    if known:
+        item.setdefault('engagement', {}).update(known)
+        for name,value in known.items():
+            field='comments_count' if name=='comments' else name
+            if field in item:item[field]=value
+    return item
 
 def displayed_count(text):
     text = re.sub(r'[\s\u200b]', '', text).upper()

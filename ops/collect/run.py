@@ -677,6 +677,15 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
+            metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
+            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < 45:
+                from post_metrics import refresh
+                from source_adapters import WALL
+                if not any(a.get('status') in WALL for a in attempts):
+                    refreshed=await asyncio.to_thread(refresh,source,items,cursor if cursor.get('url')==source['url'] else {})
+                    if refreshed:
+                        metric_attempt,metric_state=refreshed
+                        attempts.append(metric_attempt)
             if source['platform']=='x' and status=='http_503' and (hints or any(a.get('retry_after') for a in attempts)):
                 paused_platforms.add('x')
             if (status in ('http_429','rate_limited') or any(a.get('status') in ('http_429','rate_limited') for a in attempts)) and (incremental or any(os.environ.get(flag)=='1' for flag in ('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_X','ARGUS_SOCIAL_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_EMBED_COLLECTION'))) and group in paced:
@@ -707,6 +716,9 @@ async def run(args):
             if 'facebook_remaining' in progress:
                 state_updates[source['id']]={'url':source['url'],'pending':progress['facebook_remaining'],
                                              'updated_at':checked_at,'based_on':cursor.get('updated_at')}
+            if metric_state:
+                update=state_updates.setdefault(source['id'],{**cursor,'url':source['url'],'updated_at':checked_at,'based_on':cursor.get('updated_at')})
+                update.update(metric_state)
             if since and not use_x_api:
                 raw_count=len(items)
                 items=candidate_audit.windowed(items)
