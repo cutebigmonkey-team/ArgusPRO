@@ -3,6 +3,7 @@
 #include "core/Routes.h"
 #include "core/Store.h"
 #include "core/Deployment.h"
+#include "core/EventBridge.h"
 #include "pages/ArchivePage.h"
 #include "pages/AnalyticalReportPage.h"
 #include "pages/AnalyticsPage.h"
@@ -66,7 +67,12 @@ int main()
     {
         const std::string unavailable = "Цей розділ ще не підключений до хмарного сховища. "
             "Стрічка, ДСНС, джерела, аналітика та архів працюють із зібраними матеріалами.";
-        registerPlaceholder(routes::kTv, "Телебачення", unavailable);
+        router.addRoute(routes::kTv, [](val main) {
+            val::global("ArgusCloud").call<void>("mountTelevision", main);
+            EventBridge::instance().setPageUnmountHandler([] {
+                val::global("ArgusCloud").call<void>("unmountTelevision");
+            });
+        });
         registerPlaceholder(routes::kComments, "Коментарі", unavailable);
         router.addRoute(routes::kKeywords, [](val main) {
             val::global("ArgusCloud")["keywords"].call<void>("mount", main);

@@ -1,0 +1,464 @@
+[
+  {
+    "id": "suspilne",
+    "linkedUrl": "https://www.youtube.com/@SuspilneNews",
+    "evidenceUrl": "https://suspilne.media/",
+    "checkedAt": "2026-11-05T14:01:52.005440+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
+    "finalUrl": "https://www.youtube.com/@SuspilneNews"
+  },
+  {
+    "id": "24tv",
+    "linkedUrl": "https://www.youtube.com/user/news24",
+    "evidenceUrl": "https://24tv.ua/online/24-kanal",
+    "checkedAt": "2026-11-05T14:01:52.005968+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
+    "finalUrl": "https://www.youtube.com/user/news24"
+  },
+  {
+    "id": "espreso",
+    "linkedUrl": "https://www.youtube.com/c/EspresoTv/featured",
+    "evidenceUrl": "https://espreso.tv/",
+    "checkedAt": "2026-11-05T14:01:52.006461+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCMEiyV8N2J93GdPNltPYM6w",
+    "finalUrl": "https://www.youtube.com/c/EspresoTv/featured"
+  },
+  {
+    "id": "5kanal",
+    "linkedUrl": "https://www.youtube.com/5channel",
+    "evidenceUrl": "https://www.5.ua/live",
+    "checkedAt": "2026-11-05T14:01:52.823730+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCkyrSWEcjZKpIwMxiPfOcgg",
+    "finalUrl": "https://www.youtube.com/5channel"
+  },
+  {
+    "id": "kyiv24",
+    "linkedUrl": "https://www.youtube.com/@kyivchannel",
+    "evidenceUrl": "https://tv.kyiv24.news/",
+    "checkedAt": "2026-11-05T14:01:52.861587+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCcjer2fP4gm72s__h8nqYIQ",
+    "finalUrl": "https://www.youtube.com/@kyivchannel"
+  },
+  {
+    "id": "priamyi",
+    "linkedUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA?sub_confirmation=1",
+    "evidenceUrl": "https://prm.ua/online/",
+    "checkedAt": "2026-11-05T14:01:52.917030+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
+    "finalUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA?sub_confirmation=1"
+  },
+  {
+    "id": "freedom",
+    "linkedUrl": "",
+    "evidenceUrl": "https://uatv.ua/",
+    "checkedAt": "2026-11-05T14:01:53.559061+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "myukraine",
+    "linkedUrl": "https://www.youtube.com/@weukrainetv",
+    "evidenceUrl": "https://weukraine.tv/",
+    "checkedAt": "2026-11-05T14:01:53.559109+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCEduOt4TK8TtOaznB45TrhA",
+    "finalUrl": "https://www.youtube.com/@weukrainetv"
+  },
+  {
+    "id": "russia24",
+    "linkedUrl": "",
+    "evidenceUrl": "https://smotrim.ru/channel/21",
+    "checkedAt": "2026-11-05T14:01:53.749486+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "russia1",
+    "linkedUrl": "",
+    "evidenceUrl": "https://smotrim.ru/channel/1",
+    "checkedAt": "2026-11-05T14:01:53.749499+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "1tv",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.1tv.ru/live",
+    "checkedAt": "2026-11-05T14:01:53.749502+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "ntv",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.ntv.ru/air/",
+    "checkedAt": "2026-11-05T14:01:53.749506+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "rentv",
+    "linkedUrl": "",
+    "evidenceUrl": "https://ren.tv/live",
+    "checkedAt": "2026-11-05T14:01:53.749509+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "rbc",
+    "linkedUrl": "",
+    "evidenceUrl": "https://tv.rbc.ru/",
+    "checkedAt": "2026-11-05T14:01:53.749512+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "moscow24",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.m24.ru/live",
+    "checkedAt": "2026-11-05T14:01:53.749514+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "rt",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.rt.com/on-air/",
+    "checkedAt": "2026-11-05T14:01:53.749517+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "bbc",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.bbc.com/watch-live-news/",
+    "checkedAt": "2026-11-05T14:01:53.749539+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "sky",
+    "linkedUrl": "https://www.youtube.com/skynews",
+    "evidenceUrl": "https://news.sky.com/watch-live",
+    "checkedAt": "2026-11-05T14:01:53.749551+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+    "finalUrl": "https://www.youtube.com/skynews"
+  },
+  {
+    "id": "euronews",
+    "linkedUrl": "https://www.youtube.com/euronews",
+    "evidenceUrl": "https://www.euronews.com/live",
+    "checkedAt": "2026-11-05T14:01:53.805967+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
+    "finalUrl": "https://www.youtube.com/euronews"
+  },
+  {
+    "id": "dw",
+    "linkedUrl": "https://www.youtube.com/dwnews",
+    "evidenceUrl": "https://www.dw.com/en/live-tv/channel-english",
+    "checkedAt": "2026-11-05T14:01:54.299329+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+    "finalUrl": "https://www.youtube.com/dwnews"
+  },
+  {
+    "id": "france24",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.france24.com/en/live",
+    "checkedAt": "2026-11-05T14:01:54.528641+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "bfmtv",
+    "linkedUrl": "https://www.youtube.com/c/Bfmtv-actu/videos",
+    "evidenceUrl": "https://www.bfmtv.com/en-direct/",
+    "checkedAt": "2026-11-05T14:01:54.528683+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCXwDLMDV86ldKoFVc_g8P0g",
+    "finalUrl": "https://www.youtube.com/c/Bfmtv-actu/videos"
+  },
+  {
+    "id": "tvp",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.tvp.info/na-zywo",
+    "checkedAt": "2026-11-05T14:01:54.734040+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "rai",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.rainews.it/notiziari/rainews24",
+    "checkedAt": "2026-11-05T14:01:54.734055+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "abc",
+    "linkedUrl": "",
+    "evidenceUrl": "https://abcnews.go.com/Live",
+    "checkedAt": "2026-11-05T14:01:54.734059+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "cbs",
+    "linkedUrl": "https://www.youtube.com/CBSNews",
+    "evidenceUrl": "https://www.cbsnews.com/live/",
+    "checkedAt": "2026-11-05T14:01:54.734092+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
+    "finalUrl": "https://www.youtube.com/CBSNews"
+  },
+  {
+    "id": "nbc",
+    "linkedUrl": "https://www.youtube.com/nbcnews",
+    "evidenceUrl": "https://www.nbcnews.com/now",
+    "checkedAt": "2026-11-05T14:01:55.015967+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
+    "finalUrl": "https://www.youtube.com/nbcnews"
+  },
+  {
+    "id": "cnn",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.cnn.com/live-tv",
+    "checkedAt": "2026-11-05T14:01:55.243848+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "bloomberg",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.bloomberg.com/live",
+    "checkedAt": "2026-11-05T14:01:55.243860+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "cnbc",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.cnbc.com/live-tv/",
+    "checkedAt": "2026-11-05T14:01:55.243884+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "livenow",
+    "linkedUrl": "https://www.youtube.com/livenowfox",
+    "evidenceUrl": "https://www.livenowfox.com/live",
+    "checkedAt": "2026-11-05T14:01:55.243893+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
+    "finalUrl": "https://www.youtube.com/livenowfox"
+  },
+  {
+    "id": "cgtn",
+    "linkedUrl": "https://www.youtube.com/CGTN",
+    "evidenceUrl": "https://www.cgtn.com/tv",
+    "checkedAt": "2026-11-05T14:01:55.768597+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
+    "finalUrl": "https://www.youtube.com/CGTN"
+  },
+  {
+    "id": "cctv13",
+    "linkedUrl": "",
+    "evidenceUrl": "https://tv.cctv.com/live/cctv13/",
+    "checkedAt": "2026-11-05T14:01:56.023318+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "phoenix",
+    "linkedUrl": "",
+    "evidenceUrl": "https://phtv.ifeng.com/",
+    "checkedAt": "2026-11-05T14:01:56.023331+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "ndtv",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.ndtv.com/live",
+    "checkedAt": "2026-11-05T14:01:56.023335+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "wion",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.wionews.com/live-tv",
+    "checkedAt": "2026-11-05T14:01:56.023338+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "indiatoday",
+    "linkedUrl": "https://www.youtube.com/@indiatoday",
+    "evidenceUrl": "https://www.indiatoday.in/livetv",
+    "checkedAt": "2026-11-05T14:01:56.023363+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
+    "finalUrl": "https://www.youtube.com/@indiatoday"
+  },
+  {
+    "id": "timesnow",
+    "linkedUrl": "https://www.youtube.com/timesnow",
+    "evidenceUrl": "https://www.timesnownews.com/live-tv",
+    "checkedAt": "2026-11-05T14:01:56.222306+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
+    "finalUrl": "https://www.youtube.com/timesnow"
+  },
+  {
+    "id": "news18",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.news18.com/livetv/",
+    "checkedAt": "2026-11-05T14:01:56.530868+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "republic",
+    "linkedUrl": "https://youtube.com/@RepublicWorld",
+    "evidenceUrl": "https://www.republicworld.com/livetv",
+    "checkedAt": "2026-11-05T14:01:56.530899+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
+    "finalUrl": "https://www.youtube.com/@RepublicWorld"
+  },
+  {
+    "id": "nhkworld",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www3.nhk.or.jp/nhkworld/en/live/",
+    "checkedAt": "2026-11-05T14:01:56.888019+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "nhk",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www3.nhk.or.jp/news/",
+    "checkedAt": "2026-11-05T14:01:56.888032+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "ntvnews",
+    "linkedUrl": "https://www.youtube.com/@ntv_news",
+    "evidenceUrl": "https://news.ntv.co.jp/",
+    "checkedAt": "2026-11-05T14:01:56.888059+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
+    "finalUrl": "https://www.youtube.com/@ntv_news"
+  },
+  {
+    "id": "tbs",
+    "linkedUrl": "",
+    "evidenceUrl": "https://newsdig.tbs.co.jp/",
+    "checkedAt": "2026-11-05T14:01:57.120950+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "africanews",
+    "linkedUrl": "https://www.youtube.com/c/africanews",
+    "evidenceUrl": "https://www.africanews.com/live/",
+    "checkedAt": "2026-11-05T14:01:57.120975+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
+    "finalUrl": "https://www.youtube.com/c/africanews"
+  },
+  {
+    "id": "sabc",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.sabcnews.com/",
+    "checkedAt": "2026-11-05T14:01:57.413180+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "channels",
+    "linkedUrl": "https://www.youtube.com/channelsweb",
+    "evidenceUrl": "https://www.channelstv.com/live/",
+    "checkedAt": "2026-11-05T14:01:57.413227+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
+    "finalUrl": "https://www.youtube.com/channelsweb"
+  },
+  {
+    "id": "enca",
+    "linkedUrl": "https://www.youtube.com/user/enewschannel",
+    "evidenceUrl": "https://www.enca.com/",
+    "checkedAt": "2026-11-05T14:01:57.593656+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCI3RT5PGmdi1KVp9FG_CneA",
+    "finalUrl": "https://www.youtube.com/user/enewschannel"
+  },
+  {
+    "id": "ntvkenya",
+    "linkedUrl": "https://www.youtube.com/c/NTVKenyaOnline",
+    "evidenceUrl": "https://ntvkenya.co.ke/live/",
+    "checkedAt": "2026-11-05T14:01:57.691534+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
+    "finalUrl": "https://www.youtube.com/c/NTVKenyaOnline"
+  },
+  {
+    "id": "citizen",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.citizen.digital/tv",
+    "checkedAt": "2026-11-05T14:01:58.140791+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "globonews",
+    "linkedUrl": "",
+    "evidenceUrl": "https://g1.globo.com/globonews/",
+    "checkedAt": "2026-11-05T14:01:58.140804+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "cnnbrasil",
+    "linkedUrl": "https://www.youtube.com/CNNbrasil",
+    "evidenceUrl": "https://www.cnnbrasil.com.br/ao-vivo/",
+    "checkedAt": "2026-11-05T14:01:58.140867+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCvdwhh_fDyWccR42-rReZLw",
+    "finalUrl": "https://www.youtube.com/CNNbrasil"
+  },
+  {
+    "id": "bandnews",
+    "linkedUrl": "",
+    "evidenceUrl": "https://www.band.com.br/bandnews",
+    "checkedAt": "2026-11-05T14:01:58.322390+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "record",
+    "linkedUrl": "",
+    "evidenceUrl": "https://record.r7.com/record-news/",
+    "checkedAt": "2026-11-05T14:01:58.322402+00:00",
+    "result": "NO_LINKED_CHANNEL"
+  },
+  {
+    "id": "jovempan",
+    "linkedUrl": "https://www.youtube.com/@jovempannews",
+    "evidenceUrl": "https://jovempan.com.br/",
+    "checkedAt": "2026-11-05T14:01:58.322431+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCP391YRAjSOdM_bwievgaZA",
+    "finalUrl": "https://www.youtube.com/@jovempannews"
+  },
+  {
+    "id": "tvbrasil",
+    "linkedUrl": "https://www.youtube.com/tvbrasil",
+    "evidenceUrl": "https://tvbrasil.ebc.com.br/",
+    "checkedAt": "2026-11-05T14:01:58.770318+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCSv9d0kQegylHWpP83jWSQg",
+    "finalUrl": "https://www.youtube.com/tvbrasil"
+  },
+  {
+    "id": "aljazeera",
+    "linkedUrl": "https://www.youtube.com/aljazeeraenglish",
+    "evidenceUrl": "https://www.aljazeera.com/video/live",
+    "checkedAt": "2026-11-05T14:01:58.969863+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
+    "finalUrl": "https://www.youtube.com/aljazeeraenglish"
+  },
+  {
+    "id": "trt",
+    "linkedUrl": "https://www.youtube.com/@TRTWorld",
+    "evidenceUrl": "https://www.trtworld.com/live",
+    "checkedAt": "2026-11-05T14:01:59.189715+00:00",
+    "result": "IDENTITY_VERIFIED",
+    "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
+    "finalUrl": "https://www.youtube.com/@TRTWorld"
+  }
+]
