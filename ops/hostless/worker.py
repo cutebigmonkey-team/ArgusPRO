@@ -153,7 +153,15 @@ def recover_drive(store,journal):
     emit('previous_drive_batch_recovered')
 
 
-def collect(catalog,state,registry,output,schedule=None):
+def service_comments(comments,journal):
+    # A lost writer session must stop the worker; an adapter error must not stop news.
+    journal.check_session()
+    try:comments.tick(emit)
+    except Exception as error:
+        emit('comments_cycle_failed',error_type=type(error).__name__,sqlstate=getattr(error,'sqlstate',None))
+
+
+def collect(catalog,state,registry,output,schedule=None,progress=None):
     for name,value in [('sources',catalog),('cursors',state),('registry',registry)]:
         (output/(name+'.json')).write_bytes(encoded(value))
     run_id='hostless-'+uuid.uuid4().hex
@@ -184,8 +192,11 @@ def collect(catalog,state,registry,output,schedule=None):
                         schedule.quarantine(source,'invalid_or_oversized_result',time.time())
                         emit('source_result_quarantined',platform=source['platform'])
                     path.unlink()  # only after durable database INSERT
+            next_progress=0
             while proc.poll() is None:
                 harvest()
+                if progress and time.monotonic()>=next_progress:
+                    progress();next_progress=time.monotonic()+2
                 if time.monotonic()>deadline:raise TimeoutError('batch_deadline')
                 time.sleep(.25)
             harvest()
@@ -302,6 +313,11 @@ def run():
             catalog=merge_catalog(shipped,remote)
             state=feed.verified_state if feed.verified_state is not None else store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
             feed.catalog=catalog
+            # Start and reap comment work while the news subprocess is active,
+            # rather than retaining completed results through long AI/Drive work.
+            try:comments.sync(feed.snapshot['items'],catalog['sources'])
+            except Exception as error:emit('comments_sync_failed',error_type=type(error).__name__)
+            service_comments(comments,journal)
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
             schedule.sync(catalog,state,enabled)
             sources=schedule.claim(time.time(),limit=64)
@@ -312,7 +328,7 @@ def run():
                 emit('collection_started',lane='all',selected=len(chosen['sources']),
                      platforms=sorted({source['platform'] for source in chosen['sources']}))
                 with tempfile.TemporaryDirectory(prefix='argus-collect-') as temporary:
-                    try:collect(chosen,state,registry,Path(temporary),schedule)
+                    try:collect(chosen,state,registry,Path(temporary),schedule,progress=lambda:service_comments(comments,journal))
                     except TimeoutError:
                         emit('collector_batch_deadline',pending=schedule.metrics(time.time())['pending_results'])
                         schedule.release_abandoned()
