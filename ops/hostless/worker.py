@@ -282,6 +282,8 @@ def run():
         refreshed=time.monotonic()
         from utilization import Utilization
         utilization=Utilization();utilization.sample()
+        from typesafe_schedule import TypeSafeSchedule
+        typesafe_schedule=TypeSafeSchedule(emit)
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
         while True:
             cycle_started=time.monotonic()
@@ -325,6 +327,7 @@ def run():
                 # The next cycle retries this derived product. Never lose a
                 # successfully archived publication because statistics failed.
                 emit('analytics_publish_failed',error_type=type(error).__name__)
+            typesafe_schedule.run_due(store,feed,journal)
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
             monitor=feed.monitor if feed.monitor is not None else store.read_json('monitor.json') or {}
