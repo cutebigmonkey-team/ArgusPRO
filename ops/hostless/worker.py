@@ -278,6 +278,8 @@ def run():
         from feed_journal import FeedJournal
         feed=FeedJournal(store)
         pending.feed=feed
+        from comments_store import Comments
+        comments=Comments(journal.db.connection)
         schedule.release_abandoned()
         refreshed=time.monotonic()
         from utilization import Utilization
@@ -325,6 +327,14 @@ def run():
                 # The next cycle retries this derived product. Never lose a
                 # successfully archived publication because statistics failed.
                 emit('analytics_publish_failed',error_type=type(error).__name__)
+            try:
+                journal.check_session()
+                comments.sync(feed.snapshot['items'],catalog['sources'])
+                comments.tick(emit)
+                journal.check_session()
+                if comments.publish(store):emit('comments_published',**comments.metrics())
+            except Exception as error:
+                emit('comments_cycle_failed',error_type=type(error).__name__)
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
             monitor=feed.monitor if feed.monitor is not None else store.read_json('monitor.json') or {}
@@ -339,7 +349,9 @@ def run():
             store.json('monitor.json',monitor,mutable=True)
             emit('cycle_completed',**monitor['runtime'])
             time.sleep(2 if sources else 15)
-    finally:journal.close()
+    finally:
+        if 'comments' in locals():comments.close()
+        journal.close()
 
 
 if __name__=='__main__':
