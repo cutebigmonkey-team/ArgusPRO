@@ -37,6 +37,7 @@ class CrawlState:
         self.source=source;self.limit=limit;self.max_pages=max_pages
         self.origin=urlsplit(source['url']);self.pages=0;self.items={};self.errors=[];self.events=[]
         self.scheduled={source['url']};self.pending=[];self.stopped=False;self.robots={};self.last_request=0.0
+        self.conditional={};self.response_headers={};self.not_modified=set()
 
     def allowed(self,url):
         from url_identity import same_site
@@ -50,14 +51,21 @@ class CrawlState:
         self.last_request=time.monotonic()
         request=urllib.request.Request(url,headers={'User-Agent':USER_AGENT,
             'Accept':'text/html,application/rss+xml,application/atom+xml,application/xml,text/xml,text/plain,*/*;q=0.5'})
+        for name,value in self.conditional.get(url,{}).items():request.add_header(name,value)
         event={'url':url,'stage':'robots' if urlsplit(url).path=='/robots.txt' else 'page'}
         try:
             from http_pool import request as pooled_request
-            body,final=pooled_request(url,dict(request.header_items()),10)
+            headers={}
+            body,final=pooled_request(url,dict(request.header_items()),10,response_headers=headers)
+            self.response_headers[url]=headers
             event.update(status=200,bytes=len(body))
             return body,final
         except urllib.error.HTTPError as error:
-            event['status']=error.code;raise
+            event['status']=error.code
+            if error.code==304 and url in self.conditional:
+                self.not_modified.add(url)
+                return b'',url
+            raise
         except Exception as error:
             from run import error_code
             event['error']=error_code(error);raise

@@ -30,6 +30,13 @@ from registry import fetch_registry
 from site_sources import with_submissions
 
 MAX_BATCH_BYTES=32*1024**2
+STARTED_AT=datetime.now(timezone.utc).isoformat()
+
+
+def release_sha():
+    path=OPS.parent/'release-sha'
+    value=os.getenv('ARGUS_DEPLOYMENT_SHA') or (path.read_text().strip() if path.exists() else '')
+    return value if len(value)==40 and all(c in '0123456789abcdef' for c in value) else None
 
 
 def emit(event, **fields):
@@ -76,9 +83,12 @@ def merge_catalog(shipped, remote):
 
 
 class Pending:
-    def __init__(self,journal,schedule=None):
+    def __init__(self,journal,schedule=None,feed=None):
         self.journal=journal
         self.schedule=schedule
+        self.feed=feed
+        self.write_failures=0
+        self.last_delivery=None
         self.db=journal.db.connection
         self.db.execute('''CREATE TABLE IF NOT EXISTS runtime_pending
             (slot INTEGER PRIMARY KEY CHECK(slot=1), digest TEXT NOT NULL,
@@ -102,12 +112,19 @@ class Pending:
         with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
             self.journal.check_session()
-            drain(store,package,report,before_readback=before_archive_readback)
+            try:
+                if self.feed:drain(store,package,report,journal=self.feed)
+                else:drain(store,package,report,before_readback=before_archive_readback)
+            except Exception:
+                self.write_failures+=1
+                emit('archive_write_failed',run_id=report['run_id'],failures=self.write_failures)
+                raise
         # drain returns only after identity and checkpoint read-back succeeded.
         self.journal.check_session()
         with self.db.transaction():
             if self.schedule:self.schedule.acknowledge(report)
             self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
+        self.last_delivery=datetime.now(timezone.utc).isoformat()
         emit('archive_verified',run_id=report['run_id'],selected=len(report['sources']),
              new_posts=report.get('new_to_archive'),
              verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
@@ -258,6 +275,9 @@ def run():
         # One worker replica; old GitHub writers must be paused before this flag.
         pending.recover(store)
         recover_drive(store,journal)
+        from feed_journal import FeedJournal
+        feed=FeedJournal(store)
+        pending.feed=feed
         schedule.release_abandoned()
         refreshed=time.monotonic()
         from utilization import Utilization
@@ -265,6 +285,7 @@ def run():
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
         while True:
             cycle_started=time.monotonic()
+            transfer_before=dict(store.telemetry)
             journal.check_session()
             if pending.recover(store):continue
             if time.monotonic()-refreshed>=21600:
@@ -296,11 +317,17 @@ def run():
                     pending.stage(package,report)
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
             if batch:pending.recover(store)
+            if feed.compact():emit('archive_compacted',posts=len(feed.snapshot['items']))
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
             monitor=store.read_json('monitor.json') or {}
             monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
                                 'source_concurrency':4,'browser_contexts':1,'batch_limit':32,
+                                'archive_posts':len(feed.snapshot['items']),'feed_sequence':feed.head['last'] if feed.head else 0,
+                                'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',
+                                'last_successful_delivery':pending.last_delivery,'archive_write_failures_this_session':pending.write_failures,
+                                'worker_started_at':STARTED_AT,'deployment_sha':release_sha(),'drive_sync':'verified',
+                                'drive_transfer':{k:round(v-transfer_before[k],3) for k,v in store.telemetry.items()},
                                 **utilization.sample(),'cycle_seconds':round(time.monotonic()-cycle_started,3)}
             store.json('monitor.json',monitor,mutable=True)
             emit('cycle_completed',**monitor['runtime'])

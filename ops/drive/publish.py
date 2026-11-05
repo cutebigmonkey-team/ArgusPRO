@@ -24,6 +24,11 @@ PARTITIONED_FORMAT = 'argus-drive-catalog-v2'
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
 
 def load_snapshot(store, catalog=None):
+    from feed_journal import replay
+    return replay(store,load_base_snapshot(store,catalog))
+
+
+def load_base_snapshot(store, catalog=None):
     if catalog is None:
         catalog = store.read_json('catalog.json')
     if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
@@ -55,10 +60,11 @@ def commit_snapshot(store, snapshot, raw, *, base=None, previous=None):
         raise ValueError('Archive changed during import; retry collected package')
     store.json('catalog.json',catalog,mutable=True)
 
-def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False):
+def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False,
+            previous_snapshot=None,commit_callback=None):
     store.assert_private()
     base = store.read_json('catalog.json')
-    previous = load_snapshot(store, base)
+    previous = previous_snapshot if previous_snapshot is not None else load_snapshot(store, base)
     with tempfile.TemporaryDirectory() as temp:
         with validate_package(archive,temp) as (manifest, posts, extracted):
             if manifest['sample'] and not allow_sample:
@@ -166,6 +172,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             # old material must not reorder unchanged records and their chunks.
             snapshot = {'items':sorted(items.values(),key=lambda p:(p.get('discovered_at') or p['observed_at'],p['id']),reverse=True),
                         'packages':previous['packages']+[package_id],'updated_at':now()}
+            if previous.get('live_checkpoint'):snapshot['live_checkpoint']=previous['live_checkpoint']
             # Couple insertion deltas to the same atomic catalog pointer as the posts.
             deltas = previous.get('collection_deltas', {}).copy()
             if measure:
@@ -173,10 +180,10 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             if deltas:
                 recent = [p for p in snapshot['packages'] if p in deltas][-8:]
                 snapshot['collection_deltas'] = {p:deltas[p] for p in recent}
-            raw = encoded(snapshot)
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
-            commit_snapshot(store, snapshot, raw, base=base, previous=previous)
+            if commit_callback:commit_callback(snapshot,previous,base)
+            else:commit_snapshot(store, snapshot, encoded(snapshot), base=base, previous=previous)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):

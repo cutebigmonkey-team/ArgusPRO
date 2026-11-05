@@ -50,6 +50,38 @@ class DurableSchedule(unittest.TestCase):
             self.assertEqual(len(first)+len(second),20)
         finally:other.close()
 
+    def test_shared_retry_after_survives_restart_and_does_not_stop_other_origins(self):
+        sources=[source(100,'instagram'),source(101,'instagram'),source(102,'rss')]
+        self.queue.sync({'sources':sources},{},{'instagram','rss'})
+        chosen=self.queue.claim(1000,limit=1)[0]
+        self.assertEqual(chosen['platform'],'instagram')
+        item=payload(chosen,status='http_429');item['record']['retry_after']=iso(1600)
+        self.queue.stage(item,1001);acknowledge(self.queue,[item])
+        other=self.open()
+        try:
+            queue=ScheduleStore(other,sqlite=True)
+            self.assertEqual([s['platform'] for s in queue.claim(1200)],['rss'])
+            self.assertTrue(any(s['platform']=='instagram' for s in queue.claim(1601)))
+        finally:other.close()
+
+    def test_three_transient_failures_open_circuit_then_one_probe(self):
+        self.queue.sync({'sources':[source(i,'youtube') for i in range(20)]},{},{'youtube'})
+        for i in range(3):
+            with self.queue.transaction():self.queue.observe_circuit(source(i,'youtube'),{'status':'timeout'},1000+i)
+        self.assertEqual(self.queue.claim(1003),[])
+        self.assertEqual(len(self.queue.claim(1100)),1)
+
+    def test_bad_normalization_never_poison_other_durable_results(self):
+        good,bad=self.queue.claim(1000,limit=2)
+        first=payload(good);self.queue.stage(first,1001)
+        second=payload(bad);second['record']['canonical_keys']=['missing']
+        with self.assertRaisesRegex(ValueError,'manifest_mismatch'):self.queue.stage(second,1001)
+        self.queue.quarantine(bad,'invalid_result',1001)
+        self.assertEqual(len(self.queue.pending()),1)
+        self.assertEqual(self.queue.metrics(1002)['dead_letters'],1)
+        acknowledge(self.queue,[first])
+        self.assertEqual(self.queue.metrics(1002)['pending_results'],0)
+
     def test_completed_results_survive_restart_and_lease_expiry(self):
         s=self.queue.claim(1000,limit=1,lease_seconds=2)[0]
         p=payload(s);self.queue.stage(p,1001)

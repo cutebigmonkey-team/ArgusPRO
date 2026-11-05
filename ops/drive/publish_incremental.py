@@ -25,6 +25,10 @@ def deliver(store, package, report, *, before_readback=None):
     confirm_collection(snapshot,result,report)
     if not report.get('permalink_backfill'):
         commit(store,report,snapshot=snapshot)
+    write_monitor(store,report,snapshot)
+
+
+def write_monitor(store,report,snapshot):
     from datetime import datetime,timezone
     from collection_health import summarize
     from monitoring_metrics import summarize as monitoring_summary
@@ -42,13 +46,18 @@ def deliver(store, package, report, *, before_readback=None):
     store.json('monitor.json',monitor,mutable=True)
 
 
-def drain(store, package, report, *, before_readback=None):
+def drain(store, package, report, *, before_readback=None, journal=None):
     blob = package.read_bytes()
     digest = hashlib.sha256(blob).hexdigest()
     # Reject malformed packages before they can occupy the single recovery slot.
     with tempfile.TemporaryDirectory() as temp, validate_package(package,temp) as (manifest, posts, _):
         if manifest['sample'] or {p['canonical_key'] for p in posts} != {k for r in report['sources'] for k in r['canonical_keys']}:
             raise ValueError('incremental_batch_manifest_mismatch')
+    # PostgreSQL retains this exact package in Hostless. Journal pages are the
+    # durable Drive archive; do not duplicate its recovery blob on every tick.
+    if journal:
+        journal.deliver(package,report)
+        return
     staged = store.read_json(PENDING) or {}
     if staged.get('state')=='pending':
         if staged['sha256'] != digest:

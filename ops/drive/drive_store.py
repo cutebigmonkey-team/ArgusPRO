@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import time
 
 SCOPES = ['https://www.googleapis.com/auth/drive.file']
 ID = re.compile(r'[A-Za-z0-9_-]{10,200}\Z')
@@ -107,6 +108,8 @@ def service_from_info(info):
 class DriveStore:
     def __init__(self, service, root):
         self.service, self.root = service, valid_id(root)
+        self.telemetry={'downloads':0,'download_bytes':0,'download_seconds':0.0,
+                        'uploads':0,'upload_bytes':0,'upload_seconds':0.0}
 
     def assert_private(self):
         folder = self.service.files().get(fileId=self.root,
@@ -135,12 +138,15 @@ class DriveStore:
         return files[0] if files else None
 
     def read_bytes(self, name, limit):
+        started=time.monotonic()
         entry = self.find(name)
         if not entry: return None
         if int(entry.get('size', limit + 1)) > limit:
             raise ValueError('Archive JSON is too large')
         data = self.service.files().get_media(fileId=entry['id']).execute(num_retries=3)
         if len(data) > limit: raise ValueError('Archive JSON is too large')
+        self.telemetry['downloads']+=1;self.telemetry['download_bytes']+=len(data)
+        self.telemetry['download_seconds']+=time.monotonic()-started
         return data
 
     def read_json(self, name):
@@ -154,6 +160,7 @@ class DriveStore:
     def put(self, name, data, mutable=False):
         """Single workflow writer. Retry-safe immutable names; pointer is committed last."""
         from googleapiclient.http import MediaIoBaseUpload
+        started=time.monotonic()
         entry = self.find(name)
         expected = hashlib.md5(data, usedforsecurity=False).hexdigest()
         if entry and entry.get('md5Checksum') == expected and int(entry.get('size', -1)) == len(data):
@@ -176,6 +183,8 @@ class DriveStore:
             _, response = request.next_chunk(num_retries=3)
         if response.get('md5Checksum') != expected or int(response.get('size', -1)) != len(data):
             raise ValueError('Drive upload checksum or size mismatch')
+        self.telemetry['uploads']+=1;self.telemetry['upload_bytes']+=len(data)
+        self.telemetry['upload_seconds']+=time.monotonic()-started
         return response['id']
 
     def json(self, name, value, mutable=False):

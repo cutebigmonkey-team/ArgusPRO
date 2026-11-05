@@ -160,6 +160,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                      if checked-timedelta(hours=1) < instant(event['at']) <= checked]
     recent_checks.append({'at':when,'status':status,'verified':bool(record.get('delivery',{}).get('saved_ids')),
                           'successful':success,'new_posts':len(new),'seconds':record.get('seconds'),
+                          'pooled_http':record.get('pooled_http'),
                           'delivery_seconds':(record.get('collection_latency') or {}).get('discovery_to_archive_readback',[])})
     return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
             'last_attempt_at':record.get('started_at') or when,'last_completed_at':when,
@@ -178,7 +179,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                               'saved_new':len(new), 'already_archived':len(set(record.get('canonical_keys',[]))-new), 'verified':len(set(record.get('canonical_keys',[]))),
                               'skipped_by_reason':record.get('parser_exclusions',{}),
                               'unavailable_ranges':[a['unavailable_range'] for a in record['attempts'] if a.get('unavailable_range')]}} if platform=='x' else {}),
-            'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
+            'delivery_target_seconds':target_seconds or (300 if platform in ('telegram','rss') else 1800),
             'collection_latency':record.get('collection_latency'),
             'last_content_verified_at':when if record.get('delivery',{}).get('saved_ids') else previous.get('last_content_verified_at'),
             'delivery':record.get('delivery'),

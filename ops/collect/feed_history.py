@@ -116,6 +116,12 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours) if window_hours else datetime.min.replace(tzinfo=timezone.utc)
     status = 'ok'
     head = source['url']
+    validators=previous.get('http_validators',{}) if previous.get('url')==head else {}
+    conditional={}
+    for name,header in (('etag','If-None-Match'),('last-modified','If-Modified-Since')):
+        value=validators.get(name)
+        if isinstance(value,str) and len(value)<=1024 and '\r' not in value and '\n' not in value:conditional[header]=value
+    if conditional:crawl.conditional[head]=conditional
     from news_sitemap import declared,collect as sitemap_posts
     crawl.robots_allowed(head)
     explicit_feed = any(ref.get('kind') == 'discovered_public_feed' for ref in source.get('references', []))
@@ -147,7 +153,12 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
             break
         try:
             body, final = crawl.read(url)
-            parsed = feedparser.parse(body)
+            if url in crawl.not_modified:
+                pages.append({'rows':0,'in_window':0,'not_modified':True})
+                visited.add(url)
+                continue  # pending backfill pages remain eligible after a 304 head
+            from feed_formats import parse
+            parsed = parse(body)
             if not parsed.version:
                 # Use the existing same-site HTML article and alternate-feed discovery.
                 crawl.items.clear()
@@ -181,6 +192,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 if row.get('published_at') and instant(row['published_at'])<cutoff:
                     reject('before_publication_window',row['canonical_key'])
             pages.append({'rows':len(rows), 'in_window':len(fresh)})
+            if not index and parsed.version:validators=dict(crawl.response_headers.get(url,{}))
             visited.add(url)
             if index: pending.pop(0)
             # A pinned or out-of-order page can contain only older articles.
@@ -204,6 +216,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if status == 'ok' and not items:
         status = 'no_new_posts'
     checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
+    if checkpoint and validators:checkpoint['http_validators']=validators
     if checkpoint and previous.get('sitemap_next'):
         checkpoint['sitemap_next'] = previous['sitemap_next']
     attempt = {'tool':'public_feed_history','status':status,'posts':len(items),'pages':pages,

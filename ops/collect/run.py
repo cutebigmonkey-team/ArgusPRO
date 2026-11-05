@@ -138,7 +138,8 @@ def telegram_html(source,limit,body):
     return items[-limit:]
 
 def feed_posts(source, body, limit, *, base_url=None):
-    return feed_entries(source,feedparser.parse(body).entries,limit,base_url=base_url)
+    from feed_formats import parse
+    return feed_entries(source,parse(body).entries,limit,base_url=base_url)
 
 
 def feed_entries(source, entries, limit, *, base_url=None):
@@ -775,13 +776,21 @@ async def run(args):
             reader_history.set(previous.get('engines',{}))
             async def bounded():
                 from source_health import retry_hints
+                from http_pool import request_metrics
+                transport={'requests':0,'bytes':0,'seconds':0.0}
+                request_metrics.set(transport)
                 hints=[]
                 retry_hints.set(hints)
                 try:
                     async with semaphore:
                         if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
-                        await asyncio.wait_for(collect_one(source),timeout=getattr(args,'source_timeout',165))
+                        timeout=getattr(args,'source_timeout',165)
+                        if getattr(args,'stream_results',False):
+                            timeout=min(timeout,{'rss':45,'mailru':45,'telegram':45,'instagram':45,
+                                                 'tiktok':60,'youtube':65,'facebook':65,'threads':65,
+                                                 'vk':45,'ok':45,'whatsapp':20,'x':45}.get(source['platform'],65))
+                        await asyncio.wait_for(collect_one(source),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
                     status=error_code(exc)
@@ -794,6 +803,10 @@ async def run(args):
                         results[-1]['seconds']=round((instant(results[-1]['checked_at'])-instant(started_at[source['id']])).total_seconds(),3)
                     if hints:results[-1]['retry_after']=max(hints,key=instant)
                 finally:
+                    for row in reversed(results):
+                        if row['source_id']==source['id']:
+                            row['pooled_http']={k:round(v,3) for k,v in transport.items()}
+                            break
                     stream_result(source)
             if platform not in locks:return await bounded()
             async with locks[platform]:

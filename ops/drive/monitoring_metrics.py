@@ -16,7 +16,7 @@ def percentiles(values):
 
 def summarize(catalog,state,items,now):
     total=len(catalog.get('sources',[]));active=eligible=checked5=checked15=attempted5=overdue=limited=0
-    eligible_checked=0;platforms={};collection=[];delivery=[];sources={}
+    eligible_checked=0;failed5=0;platforms={};collection=[];delivery=[];sources={};http=Counter()
     for source in catalog.get('sources',[]):
         h=state.get('incremental_polling',{}).get(source['id'],{})
         if h.get('url')!=source['url']:h={}
@@ -34,6 +34,7 @@ def summarize(catalog,state,items,now):
             age=(now-instant(h['last_success_at'])).total_seconds()
             success5|=0<=age<300;success15|=0<=age<900
         attempted=any(now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
+        failed5+=int(enabled and any(not successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events))
         checked5+=int(enabled and success5);checked15+=int(enabled and success15)
         attempted5+=int(enabled and attempted);eligible_checked+=int(available and success5)
         overdue+=int(enabled and (not h.get('next_check_at') or instant(h['next_check_at'])<=now))
@@ -43,23 +44,31 @@ def summarize(catalog,state,items,now):
         for event in events:
             if event.get('seconds') is not None:collection.append(event['seconds'])
             delivery.extend(event.get('delivery_seconds',[]))
+            for key,value in (event.get('pooled_http') or {}).items():http[key]+=value
         sources[source['id']]={'last_attempt_at':h.get('last_attempt_at') or h.get('last_checked_at'),
             'last_completed_at':h.get('last_completed_at') or h.get('last_checked_at'),
             'last_success_at':h.get('last_success_at'),'next_check_at':h.get('next_check_at'),
             'status':h.get('collector_status','never_checked')}
-    new_minute=0
+    new_minute=0;new_windows={'5m':0,'1h':0,'24h':0};last_publication=None
     for item in items:
         if item.get('sample') or not item.get('first_archived_at'):continue
         age=(now-instant(item['first_archived_at'])).total_seconds()
+        for label,seconds in (('5m',300),('1h',3600),('24h',86400)):
+            new_windows[label]+=int(0<=age<seconds)
+        if item.get('published_at') and not item.get('published_at_is_estimated'):
+            if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
         if 0<=age<60:new_minute+=1
         if 0<=age<3600:platforms.setdefault(item['platform'],Counter())['new_posts_1h']+=1
     for p in platforms.values():p['error_rate_1h']=p['errors_1h']/p['attempts_1h'] if p['attempts_1h'] else None
     return {'at':now.isoformat(),'registered':total,'active':active,'eligible':eligible,
         'successful_sources_5m':checked5,'successful_sources_15m':checked15,'attempted_sources_5m':attempted5,
+        'failed_sources_5m':failed5,'new_posts':new_windows,'last_publication_at':last_publication,
         'coverage_5m_all_percent':100*checked5/total if total else None,
         'coverage_5m_eligible_percent':100*eligible_checked/eligible if eligible else None,
         'eligible_definition':'enabled excluding explicit authentication, robots and unsupported-source blocks; timeouts and rate limits remain included',
         'overdue':overdue,'rate_limited_sources':limited,'new_posts_per_minute':new_minute,
         'collection_seconds_1h':percentiles(collection),'delivery_seconds_1h':percentiles(delivery),
+        'pooled_http_1h':dict(http),'pooled_http_requests_per_second_1h':http['requests']/3600 if http else None,
+        'http_measurement_scope':'pooled HTTP transport only; excludes browser subresources and external tool traffic',
         'delivery_definition':'first discovery to verified archive readback; not browser render latency',
         'platforms':platforms,'sources':sources}

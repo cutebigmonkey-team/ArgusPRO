@@ -1,0 +1,92 @@
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from test_publish import MemoryStore
+from storage import pack
+from publish import publish,load_snapshot,load_base_snapshot
+from feed_journal import FeedJournal,HEAD,CHECKPOINT
+
+
+class JournalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);(self.root/'media').mkdir()
+        self.store=MemoryStore()
+        self.source={'id':'feed','url':'https://example.com/rss','platform':'rss','origin':'general'}
+        self.store.json('sources.json',{'sources':[self.source]})
+        publish(self.store,self.package(0),measure=True)
+        self.journal=FeedJournal(self.store)
+
+    def package(self,n):
+        post={'canonical_key':'rss:https://example.com/'+str(n),'platform':'rss',
+              'post_url':'https://example.com/'+str(n),'text':'article '+str(n),
+              'published_at':'2026-11-05T10:00:00Z','observed_at':'2026-11-05T10:00:01Z',
+              'source_id':'feed','source_url':self.source['url'],'media':[]}
+        path=self.root/(str(n)+'.jsonl');path.write_text(json.dumps(post)+'\n')
+        package=self.root/(str(n)+'.zip');pack(path,self.root/'media',package)
+        self.record={'source_id':'feed','platform':'rss','url':self.source['url'],
+                     'canonical_keys':[post['canonical_key']],'status':'ok','checked_at':'2026-11-05T10:00:02Z','attempts':[]}
+        return package
+
+    def report(self):return {'run_id':'test','updated_at':'2026-11-05T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
+
+    def test_verified_delta_keeps_base_and_restarts_without_duplicates(self):
+        base=self.store.read_json('catalog.json');p=self.package(1);r=self.report()
+        self.journal.deliver(p,r)
+        self.assertEqual(r['new_to_archive'],1)
+        self.assertEqual(self.store.read_json('catalog.json'),base)
+        self.assertEqual(len(load_base_snapshot(self.store)['items']),1)
+        self.assertEqual(len(load_snapshot(self.store)['items']),2)
+        head=self.store.read_json(HEAD)
+        recovered=FeedJournal(self.store);recovered.deliver(p,self.report())
+        self.assertEqual(self.store.read_json(HEAD),head)
+        self.assertEqual(len(recovered.snapshot['items']),2)
+
+    def test_lost_head_ack_recovers_and_cursor_never_precedes_readback(self):
+        p=self.package(1);r=self.report();original=self.store.json
+        def lose(name,value,mutable=False):
+            answer=original(name,value,mutable)
+            if name==HEAD:raise OSError('lost acknowledgement')
+            return answer
+        with patch.object(self.store,'json',side_effect=lose):
+            with self.assertRaises(OSError):self.journal.deliver(p,r)
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+        recovered=FeedJournal(self.store);recovered.deliver(p,self.report())
+        self.assertEqual(len(recovered.snapshot['items']),2)
+        self.assertIsNotNone(self.store.read_json('collection-cursors.json'))
+
+    def test_corrupt_uploaded_page_prevents_head_and_cursor(self):
+        p=self.package(1);original=self.store.read_bytes
+        def corrupt(name,limit):return b'{}' if name.startswith('live-') else original(name,limit)
+        with patch.object(self.store,'read_bytes',side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError,'checksum'):self.journal.deliver(p,self.report())
+        self.assertIsNone(self.store.read_json(HEAD))
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+
+    def test_compaction_retains_chain_and_checkpoint_skips_old_pages(self):
+        self.journal.deliver(self.package(1),self.report())
+        head=self.journal.head
+        self.assertTrue(self.journal.compact(force=True))
+        self.assertEqual(load_base_snapshot(self.store)[CHECKPOINT],head)
+        self.assertEqual(self.store.read_json(HEAD),head)
+        self.journal.deliver(self.package(2),self.report())
+        original=self.store.read_bytes
+        def forbid_old(name,limit):
+            if name=='live-'+head['sha']+'.json':raise AssertionError('compacted page reread')
+            return original(name,limit)
+        with patch.object(self.store,'read_bytes',side_effect=forbid_old):
+            self.assertEqual(len(FeedJournal(self.store).snapshot['items']),3)
+
+    def test_store_failure_retains_last_confirmed_feed(self):
+        p=self.package(1);self.store.fail='live-'
+        with self.assertRaises(RuntimeError):self.journal.deliver(p,self.report())
+        self.assertEqual(len(self.journal.snapshot['items']),1)
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+
+    def test_external_head_change_refuses_writer(self):
+        self.store.json(HEAD,{'changed':True},mutable=True)
+        with self.assertRaisesRegex(ValueError,'conflict'):self.journal.deliver(self.package(1),self.report())
+

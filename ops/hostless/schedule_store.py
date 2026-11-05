@@ -25,6 +25,10 @@ def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat()
 
 
+def request_group(source):
+    return urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
+
+
 class ScheduleStore:
     def __init__(self, connection, *, sqlite=False):
         self.db, self.sqlite = connection, sqlite
@@ -43,6 +47,9 @@ class ScheduleStore:
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_dead_letters (
             source_id TEXT PRIMARY KEY, category TEXT NOT NULL, failures INTEGER NOT NULL,
             last_failed_at DOUBLE PRECISION NOT NULL)''')
+        self.execute('''CREATE TABLE IF NOT EXISTS runtime_circuits (
+            group_key TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL,
+            failures INTEGER NOT NULL, updated_at DOUBLE PRECISION NOT NULL)''')
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -91,8 +98,13 @@ class ScheduleStore:
             (rest if platform in seen else first).append(row)
             seen.add(platform)
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
+        circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
+        probed=set()
         for row in first+rest:
             source=json.loads(row['source'])
+            group_key=request_group(source)
+            circuit=circuits.get(group_key)
+            if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
             if browser and browser_count>=3: continue
             cost=max(1,min(60,row['latency']))
@@ -117,11 +129,18 @@ class ScheduleStore:
                 chosen.append({**source,'_lease_token':token})
                 estimated+=cost;browser_count+=int(browser)
                 platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
+                probed.add(group_key)
         return chosen
 
     def stage(self, payload, now):
         row=payload['record']; sid=row['source_id']; token=payload['token']
-        raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'))
+        posts=payload.get('posts')
+        if not isinstance(posts,list) or any(not isinstance(p,dict) or any(not isinstance(p.get(k),str)
+                for k in ('canonical_key','platform','post_url','text','observed_at')) for p in posts):
+            raise ValueError('invalid_source_posts')
+        if set(row.get('canonical_keys',[]))!={p['canonical_key'] for p in posts}:
+            raise ValueError('source_post_manifest_mismatch')
+        raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),allow_nan=False)
         size=len(raw.encode())
         if size>MAX_RESULT: raise ValueError('source_result_too_large')
         with self.transaction():
@@ -134,8 +153,28 @@ class ScheduleStore:
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
             self.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',(sid,token,raw,size,now))
+            self.observe_circuit(json.loads(source['source']),row,now)
             if row.get('started_at'):
                 self.execute('UPDATE runtime_schedule SET last_attempt_at=? WHERE id=?',(stamp(row['started_at']),sid))
+
+    def observe_circuit(self,source,record,now):
+        # Quota and transient origin failures apply to sibling sources too.
+        # Auth/robots failures remain source-specific and never disable a platform.
+        key=request_group(source);status=record['status']
+        old=self.execute('SELECT * FROM runtime_circuits WHERE group_key=?',(key,)).fetchone()
+        transient=status in {'timeout','network_error','dns_error','connection_reset','http_502','http_503','http_504'}
+        limited=status in {'http_429','rate_limited','gateway_rate_limited'}
+        if not transient and not limited:
+            if status in {'ok','no_new_posts','no_public_posts'} and old:
+                # A success cannot shorten an explicitly active Retry-After.
+                self.execute('UPDATE runtime_circuits SET failures=0 WHERE group_key=?',(key,))
+            return
+        failures=1+(old['failures'] if old and now-old['updated_at']<600 else 0)
+        until=max(stamp(record.get('retry_after')),now+60 if limited else now+min(300,15*2**min(failures-3,4)) if failures>=3 else now)
+        if old:until=max(until,old['until_at'])
+        self.execute('''INSERT INTO runtime_circuits VALUES(?,?,?,?) ON CONFLICT(group_key)
+            DO UPDATE SET until_at=excluded.until_at,failures=excluded.failures,updated_at=excluded.updated_at''',
+            (key,until,failures,now))
 
     def pending(self,max_bytes=16*1024**2):
         result=[];size=0
@@ -188,5 +227,7 @@ class ScheduleStore:
                 'pending_results':pending['n'],'pending_bytes':self.spool_bytes(),
                 'oldest_pending_seconds':max(0,now-pending['oldest']) if pending['oldest'] else 0,
                 'leased':sum(r['lease_until']>now for r in rows),
+                'open_circuits':self.execute('SELECT COUNT(*) AS n FROM runtime_circuits WHERE until_at>?',(now,)).fetchone()['n'],
+                'oldest_due_seconds':max((max(0,now-r['next_check_at']) for r in rows if r['enabled'] and r['next_check_at']>0),default=0),
                 'due':sum(r['enabled'] and r['next_check_at']<=now for r in rows),
                 'last_attempt_at':max((r['last_attempt_at'] for r in rows),default=0)}
