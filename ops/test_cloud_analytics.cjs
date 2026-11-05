@@ -20,10 +20,10 @@ const root=path.resolve(__dirname,'..');
   await page.evaluate(async()=>{
    const {createWorkspaceData}=await import('/workspace-data.mjs');
    const now=new Date(Date.now()-60000).toISOString();
-   window.testItems=[{id:'isolated:1',platform:'rss',origin:'general',source_id:'source',text:'ІЗОЛЬОВАНИЙ ТЕСТ пожежа',published_at:now,files:[]},
-    {id:'isolated:2',platform:'telegram',origin:'dsns',source_id:'official',source_name:'Ізольоване офіційне джерело',text:'ІЗОЛЬОВАНИЙ ТЕСТ ДСНС',published_at:now,files:[]}];
+   window.testItems=[{id:'isolated:1',platform:'rss',origin:'general',source_id:'source',text:'ІЗОЛЬОВАНИЙ ТЕСТ пожежа',published_at:now,files:[],engagement:{views:120,likes:0,comments:2,shares:1}},
+    {id:'isolated:2',platform:'telegram',origin:'dsns',source_id:'official',source_name:'Ізольоване офіційне джерело',text:'ІЗОЛЬОВАНИЙ ТЕСТ ДСНС',published_at:now,files:[],engagement:{views:50,comments:0,shares:3}}];
    window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},null,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
-   rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path)};
+   rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
    await ArgusModule();
   });
   assert((await page.locator('body').innerText()).includes('Всього постів'));
@@ -48,6 +48,17 @@ const root=path.resolve(__dirname,'..');
    if(name==='Джерела')assert(body.includes('Ізольоване офіційне джерело'));
   }
   await page.screenshot({path:path.join(root,'../ARGUS-analytics-isolated.png'),fullPage:true});
+  await page.getByRole('link',{name:'Всі пости',exact:true}).click();
+  await page.locator('.post-card__stat').first().waitFor();
+  assert.equal(await page.locator('.post-card__stat[title="Реакції: 0"]').count(),2);
+  assert.equal(await page.locator('.post-card__stat[title="Перегляди: 120"]').count(),2);
+  await page.getByRole('link',{name:'ДСНС ресурси',exact:true}).click();
+  await page.locator('.dsns-res-card__stats-left').first().waitFor();
+  assert.equal(await page.locator('.dsns-res-card__stats-left [title="Поширення: 3"]').count(),1);
+  assert.equal(await page.locator('.dsns-res-card__stats-left [title="Перегляди: 50"]').count(),1);
+  assert.equal(await page.locator('.dsns-res-card__stats-left [title="Реакції: джерело не надало лічильник"]').innerText(),'—');
+  await page.getByRole('link',{name:'Аналітика',exact:true}).click();
+  await page.locator('.kpi-card__value').first().waitFor();
   await page.evaluate(()=>{
    testResponse=()=>JSON.stringify({status:503,body:{error:'isolated outage'}});
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));

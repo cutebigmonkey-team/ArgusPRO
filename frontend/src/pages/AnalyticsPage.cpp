@@ -81,6 +81,7 @@ struct AnalyticsSummary
     long totalPosts = 0, uniqueSources = 0, totalViews = 0, totalInteractions = 0, totalComments = 0;
     long positive = 0, neutral = 0, negative = 0;
     long undatedPosts = 0;
+    nlohmann::json metricCoverage = nlohmann::json::object();
     std::vector<DayBucket> postsByDay;
     std::vector<PlatformCount> platformBreakdown;
     std::vector<RegionCount> regionBreakdown;
@@ -169,6 +170,7 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
     if (body.contains("topicSentiment") && body["topicSentiment"].is_array()) s.topicSentiment = body["topicSentiment"];
     else s.topicSentiment = s.topics;
     s.totalPosts = models::jsonLong(body, "totalPosts");
+    if (body.contains("metricCoverage") && body["metricCoverage"].is_object()) s.metricCoverage=body["metricCoverage"];
     s.undatedPosts = models::jsonLong(body, "undatedPosts");
     s.uniqueSources = models::jsonLong(body, "uniqueSources");
     s.totalViews = models::jsonLong(body, "totalViews");
@@ -408,7 +410,7 @@ void renderAllPostsTab(val container)
                                         : rangeByKey(g_allRangeKey).label;
 
     val kpiGrid = dom::createEl("div", "kpi-grid");
-    auto addKpi = [&](const char *icon, const std::string &tone, const std::string &label, long value) {
+    auto addKpi = [&](const char *icon, const std::string &tone, const std::string &label, long value, const std::string &metric = "") {
         val card = dom::createEl("div", std::string("kpi-card kpi-card--lift kpi-card--tint-") + tone);
         val iconBox = dom::createEl("div", std::string("kpi-card__icon kpi-card__icon--") + tone);
         dom::appendChild(iconBox, dom::icon(icon, 18));
@@ -423,13 +425,22 @@ void renderAllPostsTab(val container)
         val subEl = dom::createEl("div", "kpi-card__sub");
         dom::setText(subEl, "Період: " + periodText);
         dom::appendChild(body, subEl);
+        if (!metric.empty() && g_allSummary.metricCoverage.contains(metric)) {
+            const auto &coverage=g_allSummary.metricCoverage[metric];
+            const long known=models::jsonLong(coverage,"knownPosts"), total=models::jsonLong(coverage,"totalPosts");
+            val detail=dom::createEl("div", "kpi-card__sub");
+            dom::setText(detail,"Дані: " + fmtInt(known) + " із " + fmtInt(total) + " постів");
+            dom::appendChild(body,detail);
+            if (value < 0) dom::setText(valueEl,"Немає даних");
+            else if (models::jsonLong(coverage,"completePosts") < total) dom::setText(valueEl,"≥ " + fmtInt(value));
+        }
         dom::appendChild(card, body);
         dom::appendChild(kpiGrid, card);
     };
     addKpi("file-text", "blue", "Всього постів", g_allSummary.totalPosts);
     addKpi("line-chart", "emerald", "Унікальних джерел", g_allSummary.uniqueSources);
-    addKpi("eye", "amber", "Перегляди", g_allSummary.totalViews);
-    addKpi("message-circle", "purple", "Взаємодії", g_allSummary.totalInteractions);
+    addKpi("eye", "amber", "Перегляди", g_allSummary.totalViews, "views");
+    addKpi("message-circle", "purple", "Взаємодії", g_allSummary.totalInteractions, "interactions");
     dom::appendChild(container, kpiGrid);
 
     val chartsRow = dom::createEl("div", "analytics-grid analytics-grid--main-2");
@@ -642,7 +653,7 @@ void renderDsnsTab(val container)
                                         : rangeByKey(g_dsnsRangeKey).label;
 
     val kpiGrid = dom::createEl("div", "kpi-grid");
-    auto addKpi = [&](const char *icon, const std::string &tone, const std::string &label, long value) {
+    auto addKpi = [&](const char *icon, const std::string &tone, const std::string &label, long value, const std::string &metric = "") {
         val card = dom::createEl("div", std::string("kpi-card kpi-card--lift kpi-card--tint-") + tone);
         val iconBox = dom::createEl("div", std::string("kpi-card__icon kpi-card__icon--") + tone);
         dom::appendChild(iconBox, dom::icon(icon, 18));
@@ -657,13 +668,22 @@ void renderDsnsTab(val container)
         val subEl = dom::createEl("div", "kpi-card__sub");
         dom::setText(subEl, "Період: " + periodText);
         dom::appendChild(body, subEl);
+        if (!metric.empty() && g_dsnsSummary.metricCoverage.contains(metric)) {
+            const auto &coverage=g_dsnsSummary.metricCoverage[metric];
+            const long known=models::jsonLong(coverage,"knownPosts"), total=models::jsonLong(coverage,"totalPosts");
+            val detail=dom::createEl("div", "kpi-card__sub");
+            dom::setText(detail,"Дані: " + fmtInt(known) + " із " + fmtInt(total) + " постів");
+            dom::appendChild(body,detail);
+            if (value < 0) dom::setText(valueEl,"Немає даних");
+            else if (models::jsonLong(coverage,"completePosts") < total) dom::setText(valueEl,"≥ " + fmtInt(value));
+        }
         dom::appendChild(card, body);
         dom::appendChild(kpiGrid, card);
     };
     addKpi("file-text", "blue", "Всього постів", g_dsnsSummary.totalPosts);
-    addKpi("eye", "emerald", "Перегляди", g_dsnsSummary.totalViews);
-    addKpi("message-circle", "amber", "Взаємодії", g_dsnsSummary.totalInteractions);
-    addKpi("user", "purple", "Коментарі", g_dsnsSummary.totalComments);
+    addKpi("eye", "emerald", "Перегляди", g_dsnsSummary.totalViews, "views");
+    addKpi("message-circle", "amber", "Взаємодії", g_dsnsSummary.totalInteractions, "interactions");
+    addKpi("user", "purple", "Коментарі", g_dsnsSummary.totalComments, "comments");
     dom::appendChild(container, kpiGrid);
 
     val sectionTabs = dom::createEl("div", "tabs");
@@ -995,7 +1015,7 @@ void render()
     if (deployment::cloud && !g_loading && !g_error) {
         val coverage = dom::createEl("p", "analytics-coverage");
         const auto &summary = g_tab == "dsns" ? g_dsnsSummary : g_allSummary;
-        dom::setText(coverage, assessmentState(summary) + " Перегляди та взаємодії: — означає, що колектор не надав повних даних.");
+        dom::setText(coverage, assessmentState(summary) + " Метрики — сума збережених лічильників джерел. ≥ позначає неповне охоплення; скорочені лічильники джерел можуть бути округлені. Взаємодії: реакції та коментарі.");
         dom::appendChild(g_main, coverage);
     }
 

@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
+
+test('post counters distinguish missing values from real zero and preserve shares',()=>{
+  const unknown=toPost(item('missing'));
+  assert.equal(unknown.likesKnown,false);assert.equal(unknown.viewsKnown,false);assert.equal(unknown.commentsKnown,false);assert.equal(unknown.sharesKnown,false);
+  const real=toPost(item('real',{engagement:{likes:0,views:123,comments:2,shareCount:4}}));
+  assert.deepEqual([real.likes,real.views,real.commentsCount,real.shares],[0,123,2,4]);
+  assert(real.likesKnown&&real.viewsKnown&&real.commentsKnown&&real.sharesKnown);
+});
 test('the real DSNS Air Alert post is in the Kyiv November 2 feed', () => {
   const url='https://t.me/dsns_telegram/79375';
   const post=item('telegram:dsns_telegram/79375',{url,origin:'dsns',published_at:'2026-11-01T22:00:03+00:00'});
