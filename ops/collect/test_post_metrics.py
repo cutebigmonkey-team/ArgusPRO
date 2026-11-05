@@ -10,6 +10,33 @@ from media_metadata import normalize as media_rows
 
 
 class PostMetricsTests(unittest.TestCase):
+    def test_slow_optional_metrics_cannot_mutate_or_discard_valid_news(self):
+        import asyncio,time
+        from unittest.mock import patch
+        from post_metrics import bounded_refresh
+        items=[{'canonical_key':'telegram:example/1','text':'verified news'}]
+        previous={'metrics_offset':3,'metrics_checked_at':'2026-11-01T00:00:00Z'}
+        def slow(source,rows,state):
+            time.sleep(.04);rows[0]['views']=5
+            return {'status':'ok'},{'metrics_offset':4}
+        with patch('post_metrics.refresh',side_effect=slow):
+            rows,result=asyncio.run(bounded_refresh({},items,previous,seconds=.005))
+        self.assertIs(rows,items);self.assertNotIn('views',items[0])
+        self.assertEqual(result[0]['status'],'deferred_budget');self.assertEqual(result[1],previous)
+
+    def test_fast_optional_metrics_are_kept_with_their_checkpoint(self):
+        import asyncio
+        from unittest.mock import patch
+        from post_metrics import bounded_refresh
+        items=[{'canonical_key':'telegram:example/1','text':'verified news'}]
+        def fast(source,rows,state):
+            rows[0]['views']=0
+            return {'status':'ok'},{'metrics_offset':4}
+        with patch('post_metrics.refresh',side_effect=fast):
+            rows,result=asyncio.run(bounded_refresh({},items,{},seconds=1))
+        self.assertEqual(rows[0]['views'],0);self.assertNotIn('views',items[0])
+        self.assertEqual(result[1],{'metrics_offset':4})
+
     source={'platform':'tiktok','url':'https://www.tiktok.com/@dsns','id':'test'}
     url='https://www.tiktok.com/@dsns/video/123456789'
     def item(self):return {'canonical_key':'tiktok:123456789','post_url':self.url}

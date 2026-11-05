@@ -99,6 +99,18 @@ def youtube_metrics(body, video):
     return result
 
 
+async def bounded_refresh(source,items,previous,seconds=6):
+    """A late optional counter response must not cancel or mutate collected news."""
+    import asyncio,copy
+    updated=copy.deepcopy(items)
+    try:
+        result=await asyncio.wait_for(asyncio.to_thread(refresh,source,updated,previous),seconds)
+    except TimeoutError:
+        retained={k:previous[k] for k in ('metrics_checked_at','metrics_offset') if k in previous}
+        return items,({'tool':'public_post_metrics','posts':0,'status':'deferred_budget'},retained)
+    return (updated if result else items),result
+
+
 def refresh(source,items,previous,reader=None,clock=time.time):
     """One rotating post per source per 15 minutes; retain normal polling budgets."""
     from run import fetch,error_code
