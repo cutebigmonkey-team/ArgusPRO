@@ -55,6 +55,10 @@ def build_reports(snapshot, assessments, generated_at, extra_requests=()):
             value('sentiment'), value('topic'), value('risk'), value('relevance'), value('critical'), value('complaint'), value('resonance'),
             metric(p, 'likes'), metric(p, 'comments_count'), metric(p, 'views'), int(bool(values))))
     conn.execute('CREATE INDEX by_period ON posts(published, official, platform, region)')
+    # Most report combinations constrain region/platform. A time-first index
+    # otherwise repeats broad scans for every combination on the small worker.
+    conn.execute('CREATE INDEX by_platform ON posts(platform, published)')
+    conn.execute('CREATE INDEX by_region ON posts(region, platform, published)')
     platforms = ['all'] + [r[0] for r in conn.execute('SELECT DISTINCT platform FROM posts ORDER BY platform')]
     regions = ['all'] + [r[0] for r in conn.execute("SELECT DISTINCT region FROM posts WHERE region <> '' ORDER BY region")]
     day_start = dt.datetime.fromtimestamp(now, KYIV).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()

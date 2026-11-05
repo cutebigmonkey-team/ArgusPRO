@@ -61,3 +61,11 @@ inheritance, expired slots, failed readback, rate limits and ambiguous requests.
 Additional checks cover slow preparation, simultaneous requests with durable
 pre-reservation, shared exhausted daily budgets, and lower configured limits.
 The snapshot digest is computed once and reused for the product and pointer.
+
+Report SQL also has platform-first and region-first indexes. An offline synthetic
+benchmark with 38,000 publications, 1,600 assessments and 3,900 report combinations
+produced byte-identical reports (SHA-256
+`811de443e59b2b366e522630829561c81dec0b334204cc7db7054b0f31fcd50b`):
+20.140 seconds before indexes, 3.515 seconds after, on the local test machine.
+This is a local comparison, not a promise of cloud runtime. No API calls or live
+archive records were used for the benchmark.

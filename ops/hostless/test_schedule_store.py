@@ -50,6 +50,40 @@ class DurableSchedule(unittest.TestCase):
             self.assertEqual(len(first)+len(second),20)
         finally:other.close()
 
+    def test_requested_retry_precedes_unvisited_backlog_then_is_consumed(self):
+        requested={**source('z','telegram'),'collection_requested_at':iso(2000)}
+        catalog={'sources':[source(i,'telegram') for i in range(20)]+[requested]}
+        state={'incremental_polling':{'z':{'url':requested['url'],
+            'last_checked_at':iso(1000),'next_check_at':iso(1900),'collector_status':'timeout'}}}
+        self.queue.sync(catalog,state,{'telegram'})
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=1000 WHERE id=?',('z',))
+        self.db.commit()
+        chosen=self.queue.claim(2001,limit=1)
+        self.assertEqual([s['id'] for s in chosen],['z'])
+        item=payload(chosen[0],2002)
+        self.queue.stage(item,2002);acknowledge(self.queue,[item])
+        self.queue.sync(catalog,{}, {'telegram'})
+        self.assertNotEqual(self.queue.claim(2500,limit=1)[0]['id'],'z')
+
+    def test_request_does_not_override_cooldown_circuit_or_pending_result(self):
+        requested={**source('z','telegram'),'collection_requested_at':iso(1000)}
+        state={'incremental_polling':{'z':{'url':requested['url'],
+            'last_checked_at':iso(900),'next_check_at':iso(2000)}}}
+        self.queue.sync({'sources':[requested]},state,{'telegram'})
+        self.assertEqual(self.queue.claim(1500),[])
+        for i in range(3):self.queue.observe_circuit(requested,{'status':'timeout'},1999+i)
+        self.db.commit()
+        self.assertEqual(self.queue.claim(2002),[])
+        chosen=self.queue.claim(2200,limit=1)[0]
+        self.queue.stage(payload(chosen,2201),2201)
+        self.assertEqual(self.queue.claim(5000),[])
+
+    def test_invalid_and_future_requests_do_not_block_normal_rotation(self):
+        sources=[source('a'),{**source('z'),'collection_requested_at':'invalid'},
+                 {**source('y'),'collection_requested_at':iso(5000)}]
+        self.queue.sync({'sources':sources},{},{'rss'})
+        self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'a')
+
     def test_shared_retry_after_survives_restart_and_does_not_stop_other_origins(self):
         sources=[source(100,'instagram'),source(101,'instagram'),source(102,'rss')]
         self.queue.sync({'sources':sources},{},{'instagram','rss'})

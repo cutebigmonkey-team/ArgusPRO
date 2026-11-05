@@ -36,6 +36,12 @@ run concurrently, with one browser context. Waiting browser jobs do not hold
 HTTP slots. Live page depth and per-source time are bounded; continuation cursors
 retain pending work. Verified YouTube channel resolution is reused for at most
 15 minutes and only for the same source URL.
+An operator can set `collection_requested_at` to a current UTC ISO timestamp on
+an existing private catalog source to request one earlier collection attempt.
+Only already eligible sources move ahead of the backlog; retry deadlines,
+platform circuits, active leases and pending archive results still apply.
+The request is consumed when an attempt after that timestamp is acknowledged,
+including a failed attempt. It does not fabricate success or reset history.
 Private browser extraction assets are included and verified at image build time.
 The worker collects Python garbage and returns free glibc heap pages after
 archive work and before browser admission. Numeric `memory_reclaimed` events
