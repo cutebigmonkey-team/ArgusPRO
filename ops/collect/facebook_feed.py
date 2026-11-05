@@ -188,7 +188,8 @@ async def collect(browser, source, limit):
     prior = progress.get('facebook_pending', []) if progress is not None else []
     discovered = owned_story_links(source, prior)
     started = time.monotonic()
-    deadline = started + 80
+    # Leave time to return verified cards before the supervisor's source timeout.
+    deadline = started + (min(80, depth.policy('browser')[2]) if depth.bounded_poll.get() else 80)
     diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0, 'raw_rows':0}
     from collections import Counter
     exclusions=Counter()

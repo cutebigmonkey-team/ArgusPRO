@@ -200,14 +200,22 @@ async def collect(browser,source,limit):
     script=expression[1]
     targets=[source['url']]
     parsed=urlsplit(source['url'])
+    from public_surfaces import wall_surface
+    surface=wall_surface(source)
+    scope=source
+    if surface:
+        # Use the platform's expressly public feed, not a login-dependent wall.
+        targets=[surface[0]]
+        scope=surface[1]
     if platform=='x' and parsed.path.rstrip('/')=='/search':
         from x_api import target as x_target
         if not x_target(source):raise ValueError('x_search_query_required')
         query={'q':x_target(source)[1], 'f':'live'}
         targets=[parsed._replace(query=urlencode(query)).geturl()]
-    if platform=='vk':targets.append(urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')))
+    if platform=='vk' and not surface:targets.append(urlunsplit(('https','m.vk.com',parsed.path,parsed.query,'')))
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]+/?',parsed.path):targets.append('https://www.instagram.com/'+parsed.path.strip('/')+'/embed/')
     context=await context_for(browser);items={};last='no_public_posts'
+    started=time.monotonic()
     progress=depth.browser_progress.get()
     try:
         page=await context.new_page()
@@ -230,7 +238,9 @@ async def collect(browser,source,limit):
                 is_wall = platform in ('vk','ok')
                 if is_wall and progress and progress.get('resume'):
                     max_pages = min(max_pages * 2, depth.CONFIG[depth.mode.get()]['target_max_pages_per_source'])
-                deadline=time.monotonic()+seconds
+                # Navigation is part of a live poll's budget, not extra time
+                # that can let the outer timeout discard already-read cards.
+                deadline=(started if depth.bounded_poll.get() else time.monotonic())+seconds
                 idle=0
                 visited={target}
                 for step in range(max_pages):
@@ -239,7 +249,11 @@ async def collect(browser,source,limit):
                     before=len(items)
                     rows=await page.evaluate(script)
                     candidate_audit.count('browser_observations')
-                    observed = normalize_rows(source,rows,len(rows) if platform=='x' else limit)
+                    observed = normalize_rows(scope,rows,len(rows) if platform=='x' else limit)
+                    if surface:
+                        for item in observed:
+                            item['source_url']=source['url']
+                            item['capture_mode']='native_public_topics'
                     for item in observed:
                         if platform=='x' and item['canonical_key'] in items:
                             candidate_audit.count('repeat_visible_card')
@@ -259,7 +273,7 @@ async def collect(browser,source,limit):
                     if progress is not None and step==0:
                         resume=continuation(target,progress.get('resume'))
                         if resume and resume not in visited:next_url=resume
-                    if progress is not None and (rows or next_url) and urlsplit(target).path.rstrip('/')==parsed.path.rstrip('/'):
+                    if progress is not None and (rows or next_url) and (surface or urlsplit(target).path.rstrip('/')==parsed.path.rstrip('/')):
                         # A cut-off page must be revisited; never checkpoint past unseen cards.
                         progress.update(next_url=continuation(target,page.url) if not is_wall and len(items)>=limit else next_url)
                     if (len(items)>=limit and not is_wall) or time.monotonic()>=deadline:break

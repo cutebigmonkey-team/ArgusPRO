@@ -9,6 +9,28 @@ from run import collect_source
 
 
 class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_feed_returns_before_the_supervisors_40_second_timeout(self):
+        import depth
+        from facebook_feed import collect
+        context=AsyncMock()
+        budgets=[]
+        async def elapsed(coroutine,timeout):
+            coroutine.close()
+            budgets.append(timeout)
+            return 'time_budget'
+        token=depth.bounded_poll.set(True)
+        try:
+            with patch('facebook_feed.context_for',return_value=context), \
+                 patch('facebook_feed.asyncio.wait_for',side_effect=elapsed), \
+                 patch('facebook_feed.time.monotonic',return_value=0):
+                _,status,_=await collect(object(),{'platform':'facebook','url':'https://www.facebook.com/example'},30)
+            self.assertEqual(status,'time_budget')
+            self.assertTrue(budgets)
+            self.assertTrue(all(0 < seconds < 40 for seconds in budgets))
+            context.close.assert_awaited_once()
+        finally:
+            depth.bounded_poll.reset(token)
+
     def test_owned_media_attachment_survives_without_story_text_or_date(self):
         from facebook_feed import story_post
         source={'platform':'facebook','url':'https://www.facebook.com/example'}

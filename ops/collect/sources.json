@@ -3,6 +3,24 @@
   "workbook_sha256": "1629015ead804c8b52e7e4b8742e18a2a2bf3f4c3cd0479de198353315ab5db0",
   "sources": [
     {
+      "id": "public-ok-tass-51773151707254",
+      "name": "ТАСС",
+      "url": "https://ok.ru/group/51773151707254",
+      "platform": "ok",
+      "origin": "general",
+      "enabled": true,
+      "references": [{"kind": "verified_public_profile", "url": "https://ok.ru/tassagency/topics", "sample_permalink": "https://ok.ru/tassagency/topic/159558607520630", "checked_at": "2026-11-05T13:30:00+00:00"}]
+    },
+    {
+      "id": "public-ok-mchs-53584201908342",
+      "name": "МЧС России",
+      "url": "https://ok.ru/group/53584201908342",
+      "platform": "ok",
+      "origin": "general",
+      "enabled": true,
+      "references": [{"kind": "verified_public_profile", "url": "https://mchs.gov.ru/", "profile_url": "https://ok.ru/mchsrussia/topics", "sample_permalink": "https://ok.ru/mchsrussia/topic/159558110298998", "checked_at": "2026-11-05T13:35:00+00:00"}]
+    },
+    {
       "id": "sheet-7292c3e0ca9e1aaf8d53b92d",
       "name": "Обухівське РУ",
       "url": "https://www.facebook.com/101obuhiv",
