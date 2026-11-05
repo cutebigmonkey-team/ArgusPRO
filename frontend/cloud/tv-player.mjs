@@ -58,7 +58,7 @@ export class TVPlayer {
         const player=new YT.Player(iframe,{events:{
           onReady:()=>{if(active()){player.mute();player.setVolume(this.volume);player.playVideo();}},
           onAutoplayBlocked:()=>{if(active())this.health.state('WAITING','Натисніть Play у плеєрі');},
-          onError:e=>fail('YouTube: '+e.data,[100,101,150,153].includes(e.data)),
+          onError:e=>fail(({100:'YouTube: ефір недоступний або приватний',101:'YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»',150:'YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»',153:'YouTube: не вдалося перевірити сайт вбудовування'})[e.data]||'YouTube: '+e.data,[100,101,150,153].includes(e.data)),
           onStateChange:e=>{
             if(!active())return;
             if(e.data===1){

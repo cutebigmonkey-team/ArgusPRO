@@ -43,10 +43,10 @@ manifest or channel page alone is not proof of playing live or processing rights
   included with the packaged player distributions.
 - `tv-health-dry-run.json`: explicitly UNKNOWN without a configured Data API key.
 
-Only verified YouTube identities are enabled in the initial allowlist. Discovered
+The allowlist has 29 YouTube sources: 28 script-resolved identities plus a separately confirmed broadcaster link for CNBC International. Discovered
 raw HLS URLs are evidence, not automatically approved integrations. HLS, DASH and
 official iframe adapters require an approved source entry and matching CSP origins
-before activation. No claim is made that the other 30 candidates allow embedding.
+before activation. No claim is made that the other 29 candidates allow embedding.
 Add alternative sources only for the same verified broadcaster.
 
 ## Cloud metadata deployment
@@ -109,17 +109,22 @@ python -m unittest discover -s ops/tv -p 'test_*.py'
 python ops/package_cloud.py
 ```
 
-54 JavaScript tests and 8 Python tests passed on 2026-11-05. The full 39-file
+55 JavaScript tests and 8 Python tests passed on 2026-11-05. The full 39-file
 C++/WASM cloud application compiled with the existing Emscripten SDK. Packaging
 includes the TV module, registry, vendor libraries and licenses; all executable
 assets and the catalog share the immutable release URL. No fixtures are published.
 
-The official Suspilne News YouTube page was observed playing LIVE on 2026-11-05.
-This verifies that source, not ARGUS embedding. Production TV Wall, actual iframe
-playback, mobile layout, fullscreen, network-loss recovery and a naturally ending
-LIVE session still need browser acceptance on the deployed cloud build. The user
-requested no local website, so no local browser QA is claimed. Unit player tests
-use controlled adapters; they do not establish real-world 24/7 availability.
+The cloud TV route is published through gh-pages. In the authenticated production
+browser on 2026-11-05, Suspilne News played LIVE at 14:45–14:47 UTC. Search,
+Ukraine filtering, channel replacement and 1/4/9/16 layouts responded. A real
+browser failure (native timer called with a StreamHealth receiver) was fixed and
+covered by a receiver-sensitive regression test. Sky News and Espreso returned
+YouTube error 150; 24 Kanal resolved to an upcoming event. These observations do
+not establish availability of the remaining channels. Mobile layout, fullscreen,
+real cloud preference saves, prolonged network-loss recovery and naturally ending
+LIVE sessions still require acceptance. GitHub Actions is account-limit blocked;
+Pages branch publishing succeeds. The metadata API key remains unconfigured.
+No local website was used for this acceptance test.
 
 Release must preserve any newer frontend commits and deployed RAG/analytics
 changes. Merge the focused source branch into the current frontend branch, build
