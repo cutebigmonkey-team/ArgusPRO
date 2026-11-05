@@ -467,6 +467,15 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         status='stale_feed_only'
     return items,status,attempts
 
+def source_time_budget(args, platform):
+    timeout=getattr(args,'source_timeout',165)
+    if getattr(args,'stream_results',False):
+        timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
+                             'tiktok':40,'youtube':45,'facebook':40,'threads':40,
+                             'vk':35,'ok':35,'whatsapp':20,'x':35,'rutube':65}.get(platform,65))
+    return timeout
+
+
 async def run(args):
     from playwright.async_api import async_playwright
     from runtime_policy import require_cloud
@@ -632,6 +641,13 @@ async def run(args):
                     def read_page(url):
                         if '?' not in url and source['id'] in head_errors:raise ValueError(head_errors[source['id']])
                         if '?' not in url and source['id'] in head_cache:return head_cache[source['id']]
+                        if depth.bounded_poll.get():
+                            # Finish history before the outer deadline so an unavailable
+                            # later page cannot discard already parsed publications.
+                            remaining=min(seconds,source_time_budget(args,'telegram')-10)-(time.monotonic()-begin)
+                            if remaining<=0:raise TimeoutError('telegram_history_budget')
+                            # Pool admission and the HTTP request have separate waits.
+                            return fetch(url,timeout=max(.01,min(12,remaining/2)))
                         return fetch(url)
                     items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,
                         parser=native,fetcher=read_page,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
@@ -680,7 +696,9 @@ async def run(args):
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
             metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
-            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45):
+            metrics_fit=(not getattr(args,'stream_results',False) or
+                         time.monotonic()-begin+10 < source_time_budget(args,source['platform']))
+            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45) and metrics_fit:
                 from post_metrics import refresh,bounded_refresh
                 from source_adapters import WALL
                 if not any(a.get('status') in WALL for a in attempts):
@@ -809,11 +827,7 @@ async def run(args):
                     async with semaphore:
                         if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
-                        timeout=getattr(args,'source_timeout',165)
-                        if getattr(args,'stream_results',False):
-                            timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
-                                                 'tiktok':40,'youtube':45,'facebook':40,'threads':40,
-                                                 'vk':35,'ok':35,'whatsapp':20,'x':35,'rutube':65}.get(source['platform'],65))
+                        timeout=source_time_budget(args,source['platform'])
                         await asyncio.wait_for(collect_one(source),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
