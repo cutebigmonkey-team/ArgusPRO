@@ -825,6 +825,10 @@ void render()
 
 void mount(val main)
 {
+#ifdef ARGUS_CLOUD_APP
+    val::global("ArgusCloud").call<void>("mountComments", main);
+    return;
+#endif
     g_main = main;
     g_loading = true;
     g_error = false;
