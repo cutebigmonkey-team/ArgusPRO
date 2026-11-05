@@ -39,6 +39,7 @@ struct Post
     std::string url;
     std::string mentionTone;  // praise / criticism / other for DSNS-related posts
     long likes = 0;
+    bool engagementKnown = false;
     long commentsCount = 0;
     long views = 0;
 };
@@ -61,6 +62,7 @@ inline Post parsePost(const nlohmann::json &j)
     p.url = jsonStr(j, "url");
     p.mentionTone = jsonStr(j, "mentionTone");
     p.likes = jsonLong(j, "likes");
+    p.engagementKnown = j.value("engagementKnown", false);
     p.commentsCount = jsonLong(j, "commentsCount");
     p.views = jsonLong(j, "views");
     return p;

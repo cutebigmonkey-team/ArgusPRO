@@ -11,17 +11,19 @@ export function assessment(analysis,id) {
   return row?.status === 'completed' && row.version === 'argus-dsns-v1' ? row.assessments : null;
 }
 export async function analysisForArchive(result,snapshot,checksum) {
-  if(result.snapshot_sha256===snapshot.snapshot_sha256) return result;
+  if(!snapshot.liveSequence && result.snapshot_sha256===snapshot.snapshot_sha256) return result;
   // The worker hashes each complete item as compact, sorted UTF-8 JSON.
   // The verified archive arrives in that key order. An edited item or a
   // representation that cannot reproduce the digest gets no assessment.
   const assessments=Object.create(null), encoder=new TextEncoder();
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?
+    Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
   for(const item of snapshot.items) {
     const row=result.assessments[item.id];
-    if(row?.status==='completed' && await checksum(encoder.encode(JSON.stringify(item)))===row.content_sha256)
+    if(row?.status==='completed' && await checksum(encoder.encode(JSON.stringify(canonical(item))))===row.content_sha256)
       assessments[item.id]=row;
   }
-  return Object.keys(assessments).length ? {...result,snapshot_sha256:snapshot.snapshot_sha256,reports:[],assessments} : null;
+  return {...result,snapshot_sha256:snapshot.snapshot_sha256,reports:[],assessments};
 }
 export function enrichSummary(body, posts, analysis) {
   const topics = new Map();

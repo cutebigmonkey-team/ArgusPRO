@@ -21,7 +21,7 @@ function sourceIdentity(item,url,sourceUrl,name) {
 export function toPost(item) {
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
-  let text = string(item.text);
+  let text = string(item.text)||string(item.content);
   const capture=captureLabel(item);
   if (capture) text = text ? capture+'\n\n'+text : capture;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
@@ -29,22 +29,28 @@ export function toPost(item) {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
     sourceName: name || item.platform, region: string(item.region),
+    category:string(item.category), language:string(item.language), keywords:Array.isArray(item.keywords)?item.keywords:[],
     publishedAt: string(item.published_at),
     discoveredAt: string(item.discovered_at) || string(item.observed_at),
     publicationAt: string(item.published_at),
     publicationDay: publicationDay(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
-    likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
-    viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
+    likes: count(item.likes??item.engagement?.likes), views: count(item.views??item.engagement?.views), commentsCount: count(item.comments_count??item.engagement?.comments),
+    viewsKnown:known(item.views??item.engagement?.views),commentsKnown:known(item.comments_count??item.engagement?.comments),engagementKnown:known(item.likes??item.engagement?.likes)&&known(item.comments_count??item.engagement?.comments),
   };
 }
-export function createWorkspaceData(snapshot, analysis = null, registered = []) {
+export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null) {
   const orderTime = value => {
     const time = Date.parse(value);
     return Number.isFinite(time) ? time : -Infinity;
   };
   const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
-  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort(newest('publishedAt'));
+  const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
+  const posts = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()].map(item=>{
+    const source=registry.get(item.platform+':'+item.source_id)||{};
+    return toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
+      region:item.region||source.region});
+  }).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
@@ -66,25 +72,33 @@ export function createWorkspaceData(snapshot, analysis = null, registered = []) 
   }
   return function response(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
-    const isAnalytics=u.pathname==='/api/analytics/summary', now=Date.now();
+    const now=Date.now();
+    const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
     const match = posts.filter(p =>
       (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
-      ((!isAnalytics && !q.has('from') && !q.has('to')) ||
-       withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
+      (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
+      (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
+      withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now));
     let body;
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
-        const keyword = (q.get('keyword') || '').normalize('NFC').toLowerCase();
-        const hits = keyword ? match.filter(p => [p.title,p.text].some(text =>
-          text.normalize('NFC').toLowerCase().includes(keyword))) : match;
-        body = {posts: q.get('sort') === 'discovered_at' ? hits.sort(newest('discoveredAt')) : hits}; break;
+        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
-      case '/fixtures/regions.json': body = {regions}; break;
+      case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/analytics/summary': {
+        const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
+        const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
+        if(prepared) {
+          body=structuredClone(prepared);
+          body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
+          enrichSummary(body,match,analysis);
+          body.aggregation={mode:'cloud',generatedAt:published.generated_at};
+          break;
+        }
         const days = new Map(), byPlatform = new Map(), byRegion = new Map();
         for (const p of match) {
           const date = publicationDay(p.publicationAt);
@@ -93,15 +107,16 @@ export function createWorkspaceData(snapshot, analysis = null, registered = []) 
           if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
         }
         body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
-          totalViews:match.every(p=>p.viewsKnown)?match.reduce((n,p)=>n+p.views,0):null,
-          totalComments:match.every(p=>p.commentsKnown)?match.reduce((n,p)=>n+p.commentsCount,0):null,
-          totalInteractions:match.every(p=>p.engagementKnown)?match.reduce((n,p)=>n+p.likes+p.commentsCount,0):null,
+          totalViews:match.length&&match.every(p=>p.viewsKnown)?match.reduce((n,p)=>n+p.views,0):null,
+          totalComments:match.length&&match.every(p=>p.commentsKnown)?match.reduce((n,p)=>n+p.commentsCount,0):null,
+          totalInteractions:match.length&&match.every(p=>p.engagementKnown)?match.reduce((n,p)=>n+p.likes+p.commentsCount,0):null,
           sentiment:{positive:0,neutral:0,negative:0},
           undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
           postsByDay:continuousDays(days,q.get('from'),q.get('to')),
           platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
           regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
         enrichSummary(body,match,analysis);
+        body.aggregation={mode:'verified_archive',generatedAt:snapshot.updated_at||null};
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});

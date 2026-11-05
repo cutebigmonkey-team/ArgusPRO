@@ -93,6 +93,8 @@ AnalyticsSummary g_allSummary;   // /api/analytics/summary (every origin)
 AnalyticsSummary g_dsnsSummary;  // /api/analytics/summary?origin=dsns
 std::vector<Post> g_dsnsPosts;   // /api/posts?limit=1000&origin=dsns — identity for "Топ джерел"/"Топ постів"
 std::vector<std::string> g_regionNames;
+std::vector<components::SelectOption> g_platformOptions, g_categoryOptions;
+std::string g_platform = "all", g_category = "all", g_keyword;
 
 std::string g_tab = "all";  // "all" | "dsns"
 
@@ -124,6 +126,7 @@ std::string g_dsnsRangeKey = "all";
 std::string g_dsnsDateFrom, g_dsnsDateTo;
 
 void render();
+void fetchDsnsPosts();
 
 std::string urlEncode(const std::string &s)
 {
@@ -152,6 +155,10 @@ std::string summaryUrl(const std::string &origin, const std::string &region, con
     if (!region.empty()) url += "&region=" + urlEncode(region);
     if (!from.empty()) url += "&from=" + urlEncode(from);
     if (!to.empty()) url += "&to=" + urlEncode(to);
+    if (deployment::cloud) {
+        url += "&platform=" + urlEncode(g_platform) + "&category=" + urlEncode(g_category);
+        if (!g_keyword.empty()) url += "&keyword=" + urlEncode(g_keyword);
+    }
     return url;
 }
 
@@ -203,9 +210,10 @@ void fetchAllSummary()
 {
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myGen = ++g_allSummaryGeneration;
-    const std::string url = summaryUrl("", "", summaryFromParam(g_allDateFrom, g_allRangeKey), summaryToParam(g_allDateTo));
+    const std::string url = summaryUrl(deployment::cloud ? "general" : "", "", summaryFromParam(g_allDateFrom, g_allRangeKey), summaryToParam(g_allDateTo));
     fetch::getJson(url, [myEpoch, myGen](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch || myGen != g_allSummaryGeneration) return;
+        g_error = !ok;
         if (ok) g_allSummary = parseSummary(body);
         render();
     });
@@ -220,9 +228,35 @@ void fetchDsnsSummary()
         summaryUrl("dsns", region, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
     fetch::getJson(url, [myEpoch, myGen](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch || myGen != g_dsnsSummaryGeneration) return;
+        g_error = !ok;
         if (ok) g_dsnsSummary = parseSummary(body);
+        if (deployment::cloud && ok) fetchDsnsPosts(); else render();
+    });
+}
+
+void fetchDsnsPosts()
+{
+    const int epoch = EventBridge::instance().epoch();
+    const auto generation = g_dsnsSummaryGeneration;
+    const std::string region = g_dsnsRegion == "Загальна" ? "" : g_dsnsRegion;
+    std::string url = summaryUrl("dsns", region, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
+    url.replace(0, std::string("/api/analytics/summary").size(), "/api/posts");
+    fetch::getJson(url, [epoch,generation](bool ok, nlohmann::json body, int) {
+        if (EventBridge::instance().epoch()!=epoch || generation!=g_dsnsSummaryGeneration) return;
+        g_error = !ok;
+        if (ok) {
+            g_dsnsPosts.clear();
+            for (const auto &p : body["posts"]) g_dsnsPosts.push_back(models::parsePost(p));
+        }
         render();
     });
+}
+
+std::string assessmentState(const AnalyticsSummary &summary)
+{
+    if (!summary.totalPosts) return "Даних за вибраний період немає";
+    if (!summary.ai.value("available", false)) return "Індекс оцінок тимчасово недоступний або ще не опублікований. Це не означає відсутність згадок ДСНС.";
+    return "Оцінено " + std::to_string(models::jsonLong(summary.ai,"assessed")) + " із " + std::to_string(summary.totalPosts) + " публікацій. Для решти оцінки відсутні.";
 }
 
 const std::unordered_map<std::string, std::string> kPlatformColors = {
@@ -405,7 +439,7 @@ void renderAllPostsTab(val container)
     dom::appendChild(dynCard, legendDotsRow({{"#3B82F6", "Кількість постів"}}));
     if (g_allSummary.postsByDay.empty())
     {
-        dom::appendChild(dynCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+        dom::appendChild(dynCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
     }
     else
     {
@@ -430,7 +464,7 @@ void renderAllPostsTab(val container)
     }
     if (platTotal <= 0)
     {
-        dom::appendChild(platCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+        dom::appendChild(platCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
     }
     else
     {
@@ -444,7 +478,7 @@ void renderAllPostsTab(val container)
     dom::appendChild(sentDynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
     if (g_allSummary.postsByDay.empty() || g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative == 0)
     {
-        dom::appendChild(sentDynCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
+        dom::appendChild(sentDynCard, components::emptyState("Немає перевірених оцінок тональності", assessmentState(g_allSummary)));
     }
     else
     {
@@ -469,7 +503,7 @@ void renderAllPostsTab(val container)
     const long sentTotal = g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative;
     if (sentTotal <= 0)
     {
-        dom::appendChild(sentTotalCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
+        dom::appendChild(sentTotalCard, components::emptyState("Немає перевірених оцінок тональності", assessmentState(g_allSummary)));
     }
     else
     {
@@ -487,14 +521,14 @@ void renderAllPostsTab(val container)
     for (const auto &t : g_allSummary.topics)
         topicSlices.push_back({models::jsonStr(t, "label"), static_cast<double>(models::jsonLong(t, "count")), "#3B82F6"});
     if (topicSlices.empty())
-        dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", "TypeSafe ще не оцінив дозволені матеріали або потрібна перевірка"));
+        dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", assessmentState(g_allSummary)));
     else dom::appendChild(topicsCard, components::barList(topicSlices));
     dom::appendChild(topicsRow, topicsCard);
 
     val topicSentCard = cardBegin("Тональність за темами");
     dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
     if (g_allSummary.topicSentiment.empty())
-        dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", "Неоцінені матеріали не зараховуються до нейтральних"));
+        dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", assessmentState(g_allSummary)));
     for (const auto &t : g_allSummary.topicSentiment)
     {
         val row = dom::createEl("div", "analytics-legend");
@@ -509,7 +543,7 @@ void renderAllPostsTab(val container)
     std::vector<components::ChartSlice> geoSlices;
     for (const auto &r : g_allSummary.regionBreakdown) geoSlices.push_back({r.region, static_cast<double>(r.count), "#3B82F6"});
     if (geoSlices.empty())
-        dom::appendChild(geoCard, components::emptyState("Даних поки немає", "Регіон визначається лише для постів ДСНС"));
+        dom::appendChild(geoCard, components::emptyState("Даних поки немає", "У відібраних публікаціях та реєстрі джерел немає даних про регіон"));
     else
         dom::appendChild(geoCard, components::barList(geoSlices));
     dom::appendChild(topicsRow, geoCard);
@@ -529,6 +563,7 @@ std::vector<const Post *> filteredDsnsPosts()
     }
     for (const auto &p : g_dsnsPosts)
     {
+        if (deployment::cloud) { out.push_back(&p); continue; }
         if (g_dsnsRegion != "Загальна" && p.region != g_dsnsRegion) continue;
         if (!g_dsnsDateFrom.empty())
         {
@@ -562,7 +597,7 @@ std::vector<SourceCount> groupBySource(const std::vector<const Post *> &posts)
     for (const auto *p : posts)
     {
         if (p->platform == "vk" || p->platform == "ok") continue;
-        const std::string key = p->sourceId.empty() ? p->sourceName : p->sourceId;
+        const std::string key = p->platform + ":" + (p->sourceId.empty() ? p->sourceName : p->sourceId);
         auto &e = m[key];
         e.sourceId = key;
         e.sourceName = p->sourceName;
@@ -720,7 +755,7 @@ void renderDsnsTab(val container)
         dom::appendChild(dynCard, legendDotsRow({{"#3B82F6", "Кількість постів"}}));
         if (g_dsnsSummary.postsByDay.empty())
         {
-            dom::appendChild(dynCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+            dom::appendChild(dynCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
         }
         else
         {
@@ -745,7 +780,7 @@ void renderDsnsTab(val container)
             platTotal += p.count;
         }
         if (platTotal <= 0)
-            dom::appendChild(platCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+            dom::appendChild(platCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
         else
             dom::appendChild(platCard, donutWithCustomLegend(slices, static_cast<double>(platTotal)));
         dom::appendChild(row, platCard);
@@ -758,7 +793,7 @@ void renderDsnsTab(val container)
         dom::appendChild(dynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
         if (g_dsnsSummary.postsByDay.empty() || g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative == 0)
         {
-            dom::appendChild(dynCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
+            dom::appendChild(dynCard, components::emptyState("Немає перевірених оцінок тональності", assessmentState(g_dsnsSummary)));
         }
         else
         {
@@ -783,7 +818,7 @@ void renderDsnsTab(val container)
         const long total = g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative;
         if (total <= 0)
         {
-            dom::appendChild(totalCard, components::emptyState("Даних поки немає", "Серед цих постів поки немає згадок ДСНС"));
+            dom::appendChild(totalCard, components::emptyState("Немає перевірених оцінок тональності", assessmentState(g_dsnsSummary)));
         }
         else
         {
@@ -802,13 +837,13 @@ void renderDsnsTab(val container)
         std::vector<components::ChartSlice> slices;
         for (const auto &t : g_dsnsSummary.topics)
             slices.push_back({models::jsonStr(t,"label"),static_cast<double>(models::jsonLong(t,"count")),"#3B82F6"});
-        if (slices.empty()) dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", "За обраний період"));
+        if (slices.empty()) dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", assessmentState(g_dsnsSummary)));
         else dom::appendChild(topicsCard, components::barList(slices));
         dom::appendChild(row, topicsCard);
 
         val topicSentCard = cardBegin("Тональність за темами");
         dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-        if (g_dsnsSummary.topicSentiment.empty()) dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", "За обраний період"));
+        if (g_dsnsSummary.topicSentiment.empty()) dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", assessmentState(g_dsnsSummary)));
         for (const auto &t : g_dsnsSummary.topicSentiment)
         {
             val entry = dom::createEl("div", "analytics-legend");
@@ -833,7 +868,7 @@ void renderDsnsTab(val container)
             platTotal += p.count;
         }
         if (platTotal <= 0)
-            dom::appendChild(platCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+            dom::appendChild(platCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
         else
             dom::appendChild(platCard, donutWithCustomLegend(slices, static_cast<double>(platTotal)));
         dom::appendChild(row, platCard);
@@ -842,7 +877,7 @@ void renderDsnsTab(val container)
         auto sources = groupBySource(filtered);
         if (sources.empty())
         {
-            dom::appendChild(srcCard, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+            dom::appendChild(srcCard, components::emptyState("Даних за вибраний період немає", "Змініть період або фільтри. Недатовані публікації доступні лише за весь час."));
         }
         else
         {
@@ -875,12 +910,13 @@ void renderDsnsTab(val container)
     {
         val card = cardBegin("Топ постів за взаємодіями");
         std::vector<const Post *> sorted = filtered;
+        if (deployment::cloud) sorted.erase(std::remove_if(sorted.begin(), sorted.end(), [](const Post *p) { return !p->engagementKnown; }), sorted.end());
         std::sort(sorted.begin(), sorted.end(), [](const Post *a, const Post *b) {
-            return (a->likes + a->commentsCount + a->views) > (b->likes + b->commentsCount + b->views);
+            return (a->likes + a->commentsCount) > (b->likes + b->commentsCount);
         });
         if (sorted.empty())
         {
-            dom::appendChild(card, components::emptyState("Даних поки немає", "Очікується заповнення після роботи парсерів"));
+            dom::appendChild(card, components::emptyState("Немає даних про взаємодії", "Колектори не надали підтверджених лічильників для цього періоду. Відсутні значення не дорівнюють нулю."));
         }
         else
         {
@@ -900,7 +936,7 @@ void renderDsnsTab(val container)
                 dom::setText(title, !p->title.empty() ? p->title : (!p->text.empty() ? p->text : p->sourceName));
                 dom::appendChild(row, title);
                 val valueEl = dom::createEl("span", "analytics-top-post__value");
-                dom::setText(valueEl, fmtInt(p->likes + p->commentsCount + p->views));
+                dom::setText(valueEl, fmtInt(p->likes + p->commentsCount));
                 dom::appendChild(row, valueEl);
                 if (!p->imageUrl.empty())
                 {
@@ -947,6 +983,30 @@ void render()
     }
     dom::appendChild(titleWrap, tabsBar);
     dom::appendChild(g_main, titleWrap);
+    if (deployment::cloud && !g_loading) {
+        val filters = dom::createEl("div", "analytics-toolbar");
+        dom::appendChild(filters, components::selectDropdown(g_platform, g_platformOptions, [](const std::string &v) {
+            g_platform=v; fetchAllSummary(); fetchDsnsSummary();
+        }, "Платформа"));
+        dom::appendChild(filters, components::selectDropdown(g_category, g_categoryOptions, [](const std::string &v) {
+            g_category=v; fetchAllSummary(); fetchDsnsSummary();
+        }, "Категорія джерел"));
+        val keyword=dom::createEl("input", "input");
+        dom::setAttr(keyword,"placeholder","Ключове слово або фраза");
+        dom::setAttr(keyword,"aria-label","Ключове слово або фраза");
+        keyword.set("value",g_keyword);
+        dom::on(keyword,"change",[](val event) {
+            g_keyword=event["target"]["value"].as<std::string>(); fetchAllSummary(); fetchDsnsSummary();
+        });
+        dom::appendChild(filters,keyword);
+        dom::appendChild(g_main,filters);
+    }
+    if (deployment::cloud && !g_loading && !g_error) {
+        val coverage = dom::createEl("p", "analytics-coverage");
+        const auto &summary = g_tab == "dsns" ? g_dsnsSummary : g_allSummary;
+        dom::setText(coverage, assessmentState(summary) + " Перегляди та взаємодії: — означає, що колектор не надав повних даних.");
+        dom::appendChild(g_main, coverage);
+    }
 
     if (g_loading)
     {
@@ -955,7 +1015,7 @@ void render()
     }
     if (g_error)
     {
-        dom::appendChild(g_main, components::errorState("Не вдалося завантажити аналітику", "Перевірте, що сервер запущений"));
+        dom::appendChild(g_main, components::errorState("Не вдалося завантажити аналітику", "Сталася помилка завантаження. Перевірте доступ до архіву й повторіть оновлення."));
         return;
     }
 
@@ -976,9 +1036,17 @@ void render()
 void mount(val main)
 {
     g_main = main;
+    if (deployment::cloud) {
+        dom::on(main, "argus-live-analytics", [](val) { fetchAllSummary(); fetchDsnsSummary(); });
+        EventBridge::instance().setPageUnmountHandler([main]() {
+            main.call<void>("removeAttribute", std::string("data-argus-on-argus-live-analytics"));
+            main.call<void>("removeEventListener", std::string("argus-live-analytics"), val::module_property("argusDispatchEvent"));
+        });
+    }
     g_loading = true;
     g_error = false;
     g_tab = "all";
+    g_platform="all"; g_category="all"; g_keyword.clear();
     g_allRangeKey = "all";
     g_allDateFrom.clear();
     g_allDateTo.clear();
@@ -1002,11 +1070,17 @@ void mount(val main)
     fetch::getJson("/fixtures/regions.json", [myEpoch](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch) return;
         g_regionNames.clear();
+        g_platformOptions={{"all","Усі платформи"}};
+        g_categoryOptions={{"all","Усі категорії джерел"}};
+        if (body.contains("platforms")) for (const auto &p : body["platforms"])
+            g_platformOptions.push_back({models::jsonStr(p,"id"),models::jsonStr(p,"label")});
+        if (body.contains("categories")) for (const auto &c : body["categories"])
+            if (c.is_string()) g_categoryOptions.push_back({c.get<std::string>(),c.get<std::string>()});
         if (ok && body.contains("regions"))
             for (const auto &r : body["regions"]) g_regionNames.push_back(models::jsonStr(r, "name"));
 
         const unsigned long allGen = ++g_allSummaryGeneration;
-        const std::string allUrl = summaryUrl("", "", summaryFromParam(g_allDateFrom, g_allRangeKey), summaryToParam(g_allDateTo));
+        const std::string allUrl = summaryUrl(deployment::cloud ? "general" : "", "", summaryFromParam(g_allDateFrom, g_allRangeKey), summaryToParam(g_allDateTo));
         fetch::getJson(allUrl, [myEpoch, allGen](bool ok2, nlohmann::json body2, int) {
             if (EventBridge::instance().epoch() != myEpoch || allGen != g_allSummaryGeneration) return;
             if (!ok2)

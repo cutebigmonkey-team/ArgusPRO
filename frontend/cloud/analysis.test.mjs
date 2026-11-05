@@ -29,7 +29,7 @@ test('after the archive changes only byte-matching completed assessments are reu
   const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
   const records=['one','two','new'].map(id=>({...p,id}));
   const analysis={...a,assessments:Object.fromEntries(records.slice(0,2).map(item=>[item.id,
-    {...a.assessments.one,content_sha256:hash(JSON.stringify(item))}]))};
+    {...a.assessments.one,content_sha256:hash(JSON.stringify(Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b)))))}]))};
   records[1].text+=' edited';
   const snapshot={items:records,snapshot_sha256:'b'.repeat(64)};
   const verified=await analysisForArchive(analysis,snapshot,hash);
