@@ -26,7 +26,7 @@ export function validateCatalog(value) {
     ids.add(c.id);
     for(const s of c.sources) {
       if(!s.id||!safeHttps(s.evidenceUrl)||s.permission!=='official-embed') throw new Error('Джерело без підтвердження');
-      if(s.type==='youtube') {if(!/^UC[\w-]{22}$/.test(s.channelId)) throw new Error('Невірний YouTube канал');}
+      if(s.type==='youtube') {if(!/^UC[\w-]{22}$/.test(s.channelId)||s.candidateVideoId&&!/^[\w-]{11}$/.test(s.candidateVideoId)) throw new Error('Невірний YouTube канал');}
       else if(!['hls','dash','iframe'].includes(s.type)||!safeHttps(s.url)) throw new Error('Невідомий плеєр');
     }
   }

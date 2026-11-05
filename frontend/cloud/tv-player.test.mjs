@@ -59,6 +59,13 @@ test('unknown live metadata pauses video rather than playing an unverified recor
  const instances=environment(t),{states}=player(t);await flush();instances[0].data={};instances[0].events.onStateChange({data:1});
  assert.equal(instances[0].paused,true);assert.equal(states.at(-1).status,'UNKNOWN');
 });
+test('reviewed broadcaster video IDs still require live playback and expire when ended',async t=>{
+ const instances=environment(t),{p,states}=player(t,{channel:{...channel,sources:[{...source,candidateVideoId:'abcdefghijk'}]}});await flush();
+ assert.match(instances[0].iframe.src,/embed\/abcdefghijk/);instances[0].data={};instances[0].events.onStateChange({data:1});
+ assert.equal(states.at(-1).status,'UNKNOWN');assert.equal(instances[0].paused,true);
+ instances[0].events.onStateChange({data:0});t.mock.timers.tick(4000);await flush();
+ assert.match(instances[1].iframe.src,/embed\/live_stream\?/);assert.equal(p.sources[0].candidateVideoId,undefined);
+});
 test('muting and native YouTube audio intent are exposed to the wall controller',async t=>{
  const instances=environment(t);let intent=0;const {p}=player(t,{onAudioIntent:()=>intent++});await flush();
  p.setAudio(false,35);assert.equal(instances[0].muted,false);assert.equal(instances[0].volume,35);

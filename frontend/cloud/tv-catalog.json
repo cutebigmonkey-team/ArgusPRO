@@ -12,6 +12,17 @@
       "candidateHandle": "SuspilneNews",
       "sources": [
         {
+          "id": "suspilne-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://suspilne.media/",
+          "identityUrl": "https://www.youtube.com/@SuspilneNews",
+          "candidateVideoId": "EHiuKvFUr2w",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=EHiuKvFUr2w"
+        },
+        {
           "id": "suspilne-youtube",
           "type": "youtube",
           "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
@@ -21,7 +32,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.005440+00:00"
     },
@@ -36,6 +47,13 @@
       "candidateHandle": "24Channel",
       "sources": [
         {
+          "id": "24tv-official-player",
+          "type": "iframe",
+          "url": "https://news24-live.pages.dev/",
+          "permission": "official-embed",
+          "evidenceUrl": "https://24tv.ua/online/24-kanal"
+        },
+        {
           "id": "24tv-youtube",
           "type": "youtube",
           "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
@@ -45,7 +63,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Вбудований плеєр, опублікований офіційним сайтом мовника",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.005968+00:00"
     },
@@ -56,9 +74,20 @@
       "country": "Україна",
       "language": "Українська",
       "languageCode": "uk",
-      "officialUrl": "https://espreso.tv/",
+      "officialUrl": "https://espreso.tv/stream/",
       "candidateHandle": "EspresoTv",
       "sources": [
+        {
+          "id": "espreso-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCMEiyV8N2J93GdPNltPYM6w",
+          "permission": "official-embed",
+          "evidenceUrl": "https://espreso.tv/stream/",
+          "identityUrl": "https://www.youtube.com/c/EspresoTv/featured",
+          "candidateVideoId": "ScdUZNkwcYc",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=ScdUZNkwcYc"
+        },
         {
           "id": "espreso-youtube",
           "type": "youtube",
@@ -69,7 +98,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.006461+00:00"
     },
@@ -84,6 +113,13 @@
       "candidateHandle": "5channel",
       "sources": [
         {
+          "id": "5kanal-official-player",
+          "type": "iframe",
+          "url": "https://dyvy.tv/api/v1/partner/776067/5/embed-player",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.5.ua/live"
+        },
+        {
           "id": "5kanal-youtube",
           "type": "youtube",
           "channelId": "UCkyrSWEcjZKpIwMxiPfOcgg",
@@ -93,7 +129,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Вбудований плеєр, опублікований офіційним сайтом мовника",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.823730+00:00"
     },
@@ -108,6 +144,13 @@
       "candidateHandle": "Kyiv24Live",
       "sources": [
         {
+          "id": "kyiv24-official-player",
+          "type": "iframe",
+          "url": "https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player",
+          "permission": "official-embed",
+          "evidenceUrl": "https://tv.kyiv24.news/"
+        },
+        {
           "id": "kyiv24-youtube",
           "type": "youtube",
           "channelId": "UCcjer2fP4gm72s__h8nqYIQ",
@@ -117,7 +160,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Вбудований плеєр, опублікований офіційним сайтом мовника",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:52.861587+00:00"
     },
@@ -171,6 +214,17 @@
       "candidateHandle": "weukrainetv",
       "sources": [
         {
+          "id": "myukraine-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCEduOt4TK8TtOaznB45TrhA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://weukraine.tv/",
+          "identityUrl": "https://www.youtube.com/@weukrainetv",
+          "candidateVideoId": "Mv6PEi0hRmg",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=Mv6PEi0hRmg"
+        },
+        {
           "id": "myukraine-youtube",
           "type": "youtube",
           "channelId": "UCEduOt4TK8TtOaznB45TrhA",
@@ -180,7 +234,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:53.559109+00:00"
     },
@@ -330,6 +384,17 @@
       "candidateHandle": "SkyNews",
       "sources": [
         {
+          "id": "sky-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://news.sky.com/watch-live",
+          "identityUrl": "https://www.youtube.com/skynews",
+          "candidateVideoId": "p6jVii7Wan8",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=p6jVii7Wan8"
+        },
+        {
           "id": "sky-youtube",
           "type": "youtube",
           "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
@@ -339,7 +404,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:53.749551+00:00"
     },
@@ -354,6 +419,17 @@
       "candidateHandle": "euronews",
       "sources": [
         {
+          "id": "euronews-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.euronews.com/live",
+          "identityUrl": "https://www.youtube.com/euronews",
+          "candidateVideoId": "pykpO5kQJ98",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=pykpO5kQJ98"
+        },
+        {
           "id": "euronews-youtube",
           "type": "youtube",
           "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
@@ -363,7 +439,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:53.805967+00:00"
     },
@@ -378,6 +454,17 @@
       "candidateHandle": "dwnews",
       "sources": [
         {
+          "id": "dw-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.dw.com/en/live-tv/channel-english",
+          "identityUrl": "https://www.youtube.com/dwnews",
+          "candidateVideoId": "LuKwFajn37U",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=LuKwFajn37U"
+        },
+        {
           "id": "dw-youtube",
           "type": "youtube",
           "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
@@ -387,7 +474,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:54.299329+00:00"
     },
@@ -486,6 +573,17 @@
       "candidateHandle": "CBSNews",
       "sources": [
         {
+          "id": "cbs-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cbsnews.com/live/",
+          "identityUrl": "https://www.youtube.com/CBSNews",
+          "candidateVideoId": "S_-uVzcokmE",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=S_-uVzcokmE"
+        },
+        {
           "id": "cbs-youtube",
           "type": "youtube",
           "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
@@ -495,7 +593,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:54.734092+00:00"
     },
@@ -510,6 +608,17 @@
       "candidateHandle": "NBCNews",
       "sources": [
         {
+          "id": "nbc-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.nbcnews.com/now",
+          "identityUrl": "https://www.youtube.com/nbcnews",
+          "candidateVideoId": "dD1jAjrBedI",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=dD1jAjrBedI"
+        },
+        {
           "id": "nbc-youtube",
           "type": "youtube",
           "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
@@ -519,7 +628,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:55.015967+00:00"
     },
@@ -562,18 +671,9 @@
       "languageCode": "en",
       "officialUrl": "https://www.cnbc.com/live-tv/",
       "candidateHandle": "CNBC",
-      "sources": [
-        {
-          "id": "cnbc-youtube",
-          "type": "youtube",
-          "channelId": "UCo7a6riBFJ3tkeHjvkXPn1g",
-          "permission": "official-embed",
-          "evidenceUrl": "https://www.cnbc.com/live-tv/",
-          "identityUrl": "https://www.youtube.com/user/CNBCInternational/"
-        }
-      ],
+      "sources": [],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "CNBC International не є прямим ефіром CNBC US; доступ до CNBC перевіряється на офіційному сайті",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:55.243884+00:00"
     },
@@ -588,6 +688,17 @@
       "candidateHandle": "LiveNOWfromFOX",
       "sources": [
         {
+          "id": "livenow-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.livenowfox.com/live",
+          "identityUrl": "https://www.youtube.com/livenowfox",
+          "candidateVideoId": "2Emp24rAosg",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=2Emp24rAosg"
+        },
+        {
           "id": "livenow-youtube",
           "type": "youtube",
           "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
@@ -597,7 +708,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:55.243893+00:00"
     },
@@ -612,6 +723,17 @@
       "candidateHandle": "cgtn",
       "sources": [
         {
+          "id": "cgtn-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cgtn.com/tv",
+          "identityUrl": "https://www.youtube.com/CGTN",
+          "candidateVideoId": "0i7n3r01L2U",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=0i7n3r01L2U"
+        },
+        {
           "id": "cgtn-youtube",
           "type": "youtube",
           "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
@@ -621,7 +743,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:55.768597+00:00"
     },
@@ -696,6 +818,17 @@
       "candidateHandle": "indiatoday",
       "sources": [
         {
+          "id": "indiatoday-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.indiatoday.in/livetv",
+          "identityUrl": "https://www.youtube.com/@indiatoday",
+          "candidateVideoId": "hGl2fhHrUPg",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=hGl2fhHrUPg"
+        },
+        {
           "id": "indiatoday-youtube",
           "type": "youtube",
           "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
@@ -705,7 +838,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.023363+00:00"
     },
@@ -720,6 +853,17 @@
       "candidateHandle": "TimesNow",
       "sources": [
         {
+          "id": "timesnow-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.timesnownews.com/live-tv",
+          "identityUrl": "https://www.youtube.com/timesnow",
+          "candidateVideoId": "GZCI0BPn1Do",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=GZCI0BPn1Do"
+        },
+        {
           "id": "timesnow-youtube",
           "type": "youtube",
           "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
@@ -729,7 +873,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.222306+00:00"
     },
@@ -759,6 +903,17 @@
       "candidateHandle": "RepublicWorld",
       "sources": [
         {
+          "id": "republic-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.republicworld.com/livetv",
+          "identityUrl": "https://youtube.com/@RepublicWorld",
+          "candidateVideoId": "9P-EjDqbd-k",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=9P-EjDqbd-k"
+        },
+        {
           "id": "republic-youtube",
           "type": "youtube",
           "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
@@ -768,7 +923,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.530899+00:00"
     },
@@ -813,6 +968,17 @@
       "candidateHandle": "ntv_news",
       "sources": [
         {
+          "id": "ntvnews-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://news.ntv.co.jp/",
+          "identityUrl": "https://www.youtube.com/@ntv_news",
+          "candidateVideoId": "IW6h2NaS2Hk",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=IW6h2NaS2Hk"
+        },
+        {
           "id": "ntvnews-youtube",
           "type": "youtube",
           "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
@@ -822,7 +988,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.888059+00:00"
     },
@@ -835,9 +1001,29 @@
       "languageCode": "ja",
       "officialUrl": "https://newsdig.tbs.co.jp/",
       "candidateHandle": "tbsnewsdig",
-      "sources": [],
+      "sources": [
+        {
+          "id": "tbs-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC6AG81pAkf6Lbi_1VC5NmPA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://newsdig.tbs.co.jp/",
+          "identityUrl": "https://www.youtube.com/watch?v=Anr15FA9OCI",
+          "candidateVideoId": "Anr15FA9OCI",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=Anr15FA9OCI"
+        },
+        {
+          "id": "tbs-youtube",
+          "type": "youtube",
+          "channelId": "UC6AG81pAkf6Lbi_1VC5NmPA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://newsdig.tbs.co.jp/",
+          "identityUrl": "https://www.youtube.com/watch?v=Anr15FA9OCI"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:57.120950+00:00"
     },
@@ -852,6 +1038,17 @@
       "candidateHandle": "africanews",
       "sources": [
         {
+          "id": "africanews-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.africanews.com/live/",
+          "identityUrl": "https://www.youtube.com/c/africanews",
+          "candidateVideoId": "NQjabLGdP5g",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=NQjabLGdP5g"
+        },
+        {
           "id": "africanews-youtube",
           "type": "youtube",
           "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
@@ -861,7 +1058,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:57.120975+00:00"
     },
@@ -891,6 +1088,17 @@
       "candidateHandle": "ChannelsTelevision",
       "sources": [
         {
+          "id": "channels-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.channelstv.com/live/",
+          "identityUrl": "https://www.youtube.com/channelsweb",
+          "candidateVideoId": "d4zDorDl5UE",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=d4zDorDl5UE"
+        },
+        {
           "id": "channels-youtube",
           "type": "youtube",
           "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
@@ -900,7 +1108,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:57.413227+00:00"
     },
@@ -939,6 +1147,17 @@
       "candidateHandle": "NTVKenya",
       "sources": [
         {
+          "id": "ntvkenya-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://ntvkenya.co.ke/live/",
+          "identityUrl": "https://www.youtube.com/c/NTVKenyaOnline",
+          "candidateVideoId": "n65C6I_OYmc",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=n65C6I_OYmc"
+        },
+        {
           "id": "ntvkenya-youtube",
           "type": "youtube",
           "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
@@ -948,7 +1167,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:57.691534+00:00"
     },
@@ -993,6 +1212,17 @@
       "candidateHandle": "CNNbrasil",
       "sources": [
         {
+          "id": "cnnbrasil-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCvdwhh_fDyWccR42-rReZLw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cnnbrasil.com.br/ao-vivo/",
+          "identityUrl": "https://www.youtube.com/CNNbrasil",
+          "candidateVideoId": "QjbgAiCQjJM",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=QjbgAiCQjJM"
+        },
+        {
           "id": "cnnbrasil-youtube",
           "type": "youtube",
           "channelId": "UCvdwhh_fDyWccR42-rReZLw",
@@ -1002,7 +1232,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:58.140867+00:00"
     },
@@ -1047,6 +1277,17 @@
       "candidateHandle": "jovempannews",
       "sources": [
         {
+          "id": "jovempan-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCP391YRAjSOdM_bwievgaZA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://jovempan.com.br/",
+          "identityUrl": "https://www.youtube.com/@jovempannews",
+          "candidateVideoId": "kcXWdjGCda8",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=kcXWdjGCda8"
+        },
+        {
           "id": "jovempan-youtube",
           "type": "youtube",
           "channelId": "UCP391YRAjSOdM_bwievgaZA",
@@ -1056,7 +1297,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:58.322431+00:00"
     },
@@ -1095,6 +1336,17 @@
       "candidateHandle": "aljazeeraenglish",
       "sources": [
         {
+          "id": "aljazeera-reviewed-live",
+          "type": "youtube",
+          "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.aljazeera.com/video/live",
+          "identityUrl": "https://www.youtube.com/aljazeeraenglish",
+          "candidateVideoId": "gCNeDWCI0vo",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=gCNeDWCI0vo"
+        },
+        {
           "id": "aljazeera-youtube",
           "type": "youtube",
           "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
@@ -1104,7 +1356,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:58.969863+00:00"
     },
@@ -1119,6 +1371,17 @@
       "candidateHandle": "trtworld",
       "sources": [
         {
+          "id": "trt-reviewed-live",
+          "type": "youtube",
+          "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.trtworld.com/live",
+          "identityUrl": "https://www.youtube.com/@TRTWorld",
+          "candidateVideoId": "JV5w1MhzcfQ",
+          "reviewedAt": "2026-11-05T15:00:33.114848+00:00",
+          "liveEvidenceUrl": "https://www.youtube.com/watch?v=JV5w1MhzcfQ"
+        },
+        {
           "id": "trt-youtube",
           "type": "youtube",
           "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
@@ -1128,7 +1391,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:59.189715+00:00"
     }

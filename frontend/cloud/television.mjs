@@ -1,12 +1,12 @@
 import {LAYOUTS,REGIONS,normalizePreferences,matchesChannel,validateCatalog,mergeHealth} from './tv-core.mjs';
 import {TVPlayer} from './tv-player.mjs';
-const key='argus-tv-v1',goodKey='argus-tv-last-good-v1';
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;};
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))||fallback;}catch{return fallback;}};
 const store=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
 const button=(label,action,cls='')=>{const n=el('button',cls,label);n.type='button';n.onclick=action;return n;};
 const link=(text,url)=>{const n=el('a','tv-link',text);n.href=url;n.target='_blank';n.rel='noopener noreferrer';return n;};
-export function createTelevision(drive,{Player=TVPlayer}={}) {
+export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'}={}) {
+  const key=storageKey,goodKey=storageKey==='argus-tv-v1'?'argus-tv-last-good-v1':storageKey+'-last-good';
   let main,channels=[],prefs,epoch=0,activeSlot=0,audioSlot=-1,region='Усі країни',query='',wall,list,count,note,regionNav,layoutButtons,presetSelect;
   let refreshTimer,observer,cloudBusy=false;const players=new Map(),tiles=new Map(),states=new Map();
   let lastGood=read(goodKey,{});
@@ -59,6 +59,7 @@ export function createTelevision(drive,{Player=TVPlayer}={}) {
     controls.append(audio,refresh,full,star);
     const quality=el('select','tv-quality');quality.setAttribute('aria-label','Якість відео');quality.add(new Option('Якість: авто','-1'));quality.onchange=()=>players.get(slot)?.quality(quality.value);controls.append(quality);
     if(channel.sources.every(s=>s.type==='youtube')){quality.hidden=true;meta.append(' · Якість: ⚙ у плеєрі');}
+    if(channel.sources[0]?.type==='iframe'){audio.hidden=true;quality.hidden=true;meta.append(' · Звук і якість: у плеєрі мовника');}
     const move=el('select','tv-move');move.setAttribute('aria-label','Перемістити канал до комірки');move.add(new Option('Перемістити…',''));
     for(let i=0;i<prefs.layout;i++)if(i!==slot)move.add(new Option('Комірка '+(i+1),String(i)));
     move.onchange=()=>{if(move.value==='')return;const target=Number(move.value);[prefs.slots[slot],prefs.slots[target]]=[prefs.slots[target],prefs.slots[slot]];audioSlot=-1;save();renderSlot(slot);renderSlot(target);};

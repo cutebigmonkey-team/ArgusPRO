@@ -49,10 +49,11 @@ export class TVPlayer {
         await ytReady();if(!active())return;
         const iframe=document.createElement('iframe');iframe.title=this.channel.name+' — прямий ефір';
         const params=new URLSearchParams({enablejsapi:'1',autoplay:'1',mute:'1',playsinline:'1',controls:'1',origin:location.origin,rel:'0'});
-        // Only fresh Data API results may use a video ID; otherwise resolve the broadcaster's current live session.
+        // A reviewed broadcaster video is only a candidate: playback must independently prove LIVE.
         const fresh=source.verifiedLiveAt&&Date.now()-Date.parse(source.verifiedLiveAt)<1200000;
-        if(!fresh)params.set('channel',source.channelId);
-        iframe.src='https://www.youtube.com/embed/'+(fresh?source.videoId:'live_stream')+'?'+params;
+        const videoId=fresh?source.videoId:source.candidateVideoId;
+        if(!videoId)params.set('channel',source.channelId);
+        iframe.src='https://www.youtube.com/embed/'+(videoId||'live_stream')+'?'+params;
         iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';iframe.allowFullscreen=true;
         iframe.referrerPolicy='strict-origin-when-cross-origin';this.host.append(iframe);
         const player=new YT.Player(iframe,{events:{
@@ -67,7 +68,7 @@ export class TVPlayer {
               confirmedLive=data.isLive===true||(fresh&&data.video_id===source.videoId);
               if(confirmedLive)success();else {player.pauseVideo();this.health.state('UNKNOWN','LIVE не підтверджено; відтворення призупинено');}
               this.setAudio(this.muted,this.volume);lastProgress=Date.now();
-            } else if(e.data===0){delete source.videoId;delete source.verifiedLiveAt;fail('LIVE-сесію завершено; пошук актуального ефіру');}
+            } else if(e.data===0){delete source.videoId;delete source.candidateVideoId;delete source.verifiedLiveAt;fail('LIVE-сесію завершено; пошук актуального ефіру');}
             else if(e.data===2)this.health.state('PAUSED','На паузі');
             else if(e.data===3){lastProgress=Date.now();this.health.state('BUFFERING','Буферизація');}
           }
