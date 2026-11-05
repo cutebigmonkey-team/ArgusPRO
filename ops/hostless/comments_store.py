@@ -16,6 +16,7 @@ from pathlib import Path
 from drive_store import encoded
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
+PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit','x','vk','ok','max')
 
 
 def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
@@ -69,6 +70,12 @@ class Comments:
         self.sql('''CREATE TABLE IF NOT EXISTS comment_circuits (
             platform TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL)''')
         self.sql('CREATE TABLE IF NOT EXISTS comment_turns (platform TEXT PRIMARY KEY, reserved DOUBLE PRECISION NOT NULL)')
+        # One-time upgrade of jobs previously excluded before any public request.
+        for platform,reason in [('telegram','telegram_user_session_required'),*[(p,'comment_adapter_not_available') for p in ('threads','x','vk','ok','max')]]:
+            self.sql("UPDATE comment_jobs SET status='pending',reason='',checked=0,due=? WHERE reason=? AND post LIKE ?",
+                (self.clock(),reason,'%"platform":"'+platform+'"%'))
+        self.sql("DELETE FROM comment_circuits WHERE platform='telegram' AND NOT EXISTS (SELECT 1 FROM comment_jobs WHERE post LIKE ? AND (status='rate_limited' OR (status='auth_required' AND reason!='telegram_user_session_required')))",
+            ('%"platform":"telegram"%',))
         # Repair only circuits caused by an absent public excerpt, never a real
         # login gate or rate limit. A single page cannot establish platform access.
         platform_expr="json_extract(j.post,'$.platform')" if self.sqlite else "j.post::jsonb->>'platform'"
@@ -122,10 +129,8 @@ class Comments:
                     self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
                 status,reason='pending',''
                 platform=post['platform']
-                if platform not in ('facebook','instagram','tiktok','youtube','telegram','rss','wordpress','reddit'):
+                if platform not in PLATFORMS:
                     status,reason='unsupported','comment_adapter_not_available'
-                elif platform=='telegram' and any(not os.getenv(k) for k in ('ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION')):
-                    status,reason='auth_required','telegram_user_session_required'
                 pending.append((post['id'],encoded(value).decode(),status,reason,now if status=='pending' else now+86400,enabled,0 if status=='pending' else now))
                 for field in ('public_comments','instagram_comments'):
                     if value.get(field):embedded.append((value,value[field]))
@@ -141,11 +146,11 @@ class Comments:
 
     def due(self,limit=4):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
-        platforms=sorted(('youtube','facebook','instagram','tiktok','rss','wordpress','reddit','telegram'),key=lambda p:turns.get(p,0))
+        platforms=sorted(PLATFORMS,key=lambda p:turns.get(p,0))
         date="json_extract(post,'$.published_at')" if self.sqlite else "post::jsonb->>'published_at'"
         found=[]
         for platform in platforms:
-            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND post LIKE ? ORDER BY checked,due,'+date+' DESC,id LIMIT ?',
+            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND post LIKE ? ORDER BY checked,'+date+' DESC NULLS LAST,due,id LIMIT ?',
                 (self.clock(),'%"platform":"'+platform+'"%',limit)).fetchall()
             if rows:found.append(rows)
         # One turn per platform before additional jobs from the same platform.
@@ -197,7 +202,7 @@ class Comments:
             if circuit and circuit['until_at']>self.clock():
                 self.sql('UPDATE comment_jobs SET due=? WHERE id=?',(circuit['until_at'],job['id']))
                 continue
-            if post['platform'] not in ('facebook','instagram','tiktok','youtube','telegram','rss','wordpress','reddit'):
+            if post['platform'] not in PLATFORMS:
                 answer=dict(rows=[],status='unsupported',reason='comment_adapter_not_available')
                 self.acknowledge(job,answer)
             else:

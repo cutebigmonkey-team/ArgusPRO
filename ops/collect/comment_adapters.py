@@ -200,7 +200,9 @@ def reddit(post,cursor):
 
 def telegram(post,cursor):
     required=('ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION')
-    if any(not os.getenv(k) for k in required):return result(status='auth_required',reason='telegram_user_session_required')
+    if any(not os.getenv(k) for k in required):
+        from comment_public import telegram_public
+        return telegram_public(post,cursor)
     match=re.search(r'^https://t\.me/(?:s/)?(\w+)/(\d+)',post['url'])
     if not match:return result(status='unsupported',reason='public_channel_post_required')
     async def run():
@@ -283,6 +285,8 @@ def social_public(post,cursor):
 
 
 ADAPTERS.update(facebook=social_public,instagram=social_public,tiktok=social_public)
+from comment_public import threads_public,remaining_public
+ADAPTERS.update(threads=threads_public,x=remaining_public,vk=remaining_public,ok=remaining_public,max=remaining_public)
 
 
 def collect(post,cursor=None):
