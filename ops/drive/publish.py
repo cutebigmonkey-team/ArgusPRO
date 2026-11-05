@@ -146,7 +146,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                         teaser=re.sub(r'(?:…|\.\.\.)\s*(?:see more|більше|показати більше)?\s*$','',saved['text'],flags=re.I).strip()
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
+                # Preserve optional publisher metrics and metadata; missing is unknown.
+                for field in ('title','category','language','keywords','engagement','likes','views','comments_count','region'):
+                    if field in post: items[archive_id][field]=post[field]
                 merged = merge_observations(old, items[archive_id])
+                from analytics_snapshot import normalize
+                merged=normalize(merged,origins.metadata.get((merged['platform'],merged.get('source_id'))))
                 if old and old.get('public_date_evidence') and old.get('published_at')==merged.get('published_at'):
                     merged.setdefault('public_date_evidence',old['public_date_evidence'])
                 merged['origin'] = origins.resolve(merged)

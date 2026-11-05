@@ -23,12 +23,14 @@ def catalog_url(url):
 class SourceOrigins:
     def __init__(self, sources):
         self.by_id = {}
+        self.metadata = {}
         self.by_url = {}
         pins = json.loads(Path(__file__).with_name('dsns-official-sources.json').read_bytes())['youtube_channels']
         for source in sources:
             origin = source.get('origin', 'unknown')
             origin = origin if origin in ('general', 'dsns') else 'unknown'
             platform = source['platform']
+            self.metadata[(platform, source['id'])] = source
             self.by_id[(platform, source['id'])] = origin
             url = catalog_url(source.get('url'))
             if url and url[0] == platform:

@@ -78,6 +78,8 @@ class FeedJournal:
         self.compacted=time.monotonic()
         self.pages=0; self.bytes=0
         self.last_write_seconds=None
+        from analytics_snapshot import AnalyticsIndex
+        self.analytics=AnalyticsIndex(self.snapshot['items'],(store.read_json('sources.json') or {}).get('sources',[]))
 
     def verify_head(self):
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')
@@ -112,7 +114,12 @@ class FeedJournal:
         # acknowledged state. Recovery replays it from Drive after a lost ack.
         self.snapshot=replay(self.store,previous,new)
         self.head=new;self.pages+=1;self.bytes+=len(raw)
+        self.analytics.update(changed)
         self.last_write_seconds=round(time.monotonic()-started,3)
+
+    def publish_analytics(self):
+        self.verify_head()
+        return self.analytics.publish(self.store,self.base,self.head,self.snapshot.get('updated_at'))
 
     def deliver(self,package,report):
         from publish import publish,confirm_collection

@@ -318,6 +318,12 @@ def run():
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
             if batch:pending.recover(store)
             if feed.compact():emit('archive_compacted',posts=len(feed.snapshot['items']))
+            try:
+                if feed.publish_analytics():emit('analytics_published',posts=len(feed.analytics.rows),sequence=(feed.head or {}).get('last',0))
+            except Exception as error:
+                # The next cycle retries this derived product. Never lose a
+                # successfully archived publication because statistics failed.
+                emit('analytics_publish_failed',error_type=type(error).__name__)
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
             monitor=store.read_json('monitor.json') or {}

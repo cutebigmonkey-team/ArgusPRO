@@ -22,6 +22,8 @@ def merge_observations(previous, incoming):
         return datetime.fromisoformat(row['observed_at'].replace('Z', '+00:00'))
     older, newer = sorted((previous, incoming), key=observed)
     result = dict(newer)
+    for field in ('title','category','language','keywords','engagement','likes','views','comments_count','region'):
+        if field not in result and field in older:result[field]=older[field]
     result['discovered_at'] = min((row.get('discovered_at') or row['observed_at']
                                    for row in (older, newer)), key=datetime.fromisoformat)
     result['collected_at'] = newer.get('collected_at') or newer['observed_at']
