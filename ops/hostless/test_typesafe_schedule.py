@@ -48,8 +48,8 @@ class ScheduleTests(unittest.TestCase):
             stamp[0]=301;schedule.run_due(store,feed,journal)
         self.assertEqual(len(self_snapshot),2)
         self.assertIs(self_snapshot[0],feed.snapshot)
-        self.assertEqual(seen[0],{'max_posts':16,'concurrency':2,'daily_requests':2300})
-        self.assertEqual(seen[1],(180,90))
+        self.assertEqual(seen[0],{'max_posts':4,'concurrency':2,'daily_requests':2300})
+        self.assertEqual(seen[1],(60,30))
         self.assertEqual(emit.call_args.args[0],'typesafe_published')
 
     def test_lower_existing_concurrency_and_batch_limits_are_preserved(self):

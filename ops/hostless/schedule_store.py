@@ -142,11 +142,11 @@ class ScheduleStore:
             # Reserve their pacing cost before filling a batch; otherwise a
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
-            pacing={'instagram':8,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
+            pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
             group=platform if pacing else urlsplit(source['url']).hostname
             if platform_seconds.get(group,0)+cost+pacing>100 and group in platform_seconds:continue
-            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>400): continue
+            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>500): continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select
             # the same candidate but cannot obtain the same live lease.
