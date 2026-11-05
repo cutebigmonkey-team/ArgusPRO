@@ -334,6 +334,8 @@ def library_rows(source, rows, limit, tool):
         if not isinstance(text,str) or not isinstance(media,list) or (not text.strip() and not media):continue
         key=platform+':'+identity[1]
         item=post(source,key,social_url(url),text,row.get('published_at'),media)
+        from engagement_metrics import retain_counters
+        retain_counters(item,row)
         item.update(capture_mode=tool.replace('-','_'),collector_commit=MANIFEST[tool]['commit'])
         items[key]=item
         if len(items)>=limit:break

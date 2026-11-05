@@ -29,8 +29,9 @@ def tiktok_rows(source, rows, limit):
         author = str(row.get("author") or "").lstrip("@").lower()
         if link[1].lower() != author or author != target[1].lower() or target[2] not in (None, link[2]):
             continue
-        accepted.append({"url": row["url"], "source_owner": author, "text": row.get("desc"),
-                         "published": row.get("create_time"), "media": [row.get("cover"), row.get("play_addr")]})
+        from engagement_metrics import retain_counters
+        accepted.append(retain_counters({"url": row["url"], "source_owner": author, "text": row.get("desc"),
+                         "published": row.get("create_time"), "media": [row.get("cover"), row.get("play_addr")]},row))
     return normalize(source, accepted, limit, "tiktok-cli", PINS["tiktok-cli"]["commit"])
 
 

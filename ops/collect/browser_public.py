@@ -101,6 +101,8 @@ def normalize_rows(source,rows,limit):
         if not text.strip() and not media:
             reject('no_public_text_or_media', url);continue
         item=post(source,platform+':'+match[1],social_url(url),text,timestamp(row.get('publishedAt')),media)
+        from engagement_metrics import retain_counters
+        retain_counters(item,row)
         item.update(capture_mode='visible_public_card',text_may_be_truncated=True)
         if platform=='facebook' and row.get('expanded') and len(text)<=100000:
             item.update(text_may_be_truncated=False,facebook_text_source='expanded_card')

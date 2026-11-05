@@ -14,9 +14,10 @@ def tiktok_row(video, username, requested_id):
         return None
     if requested_id and video_id != requested_id:
         return None
-    return {'url': f'https://www.tiktok.com/@{author}/video/{video_id}', 'source_owner': author,
+    from engagement_metrics import retain_counters
+    return retain_counters({'url': f'https://www.tiktok.com/@{author}/video/{video_id}', 'source_owner': author,
             'text': video.get('desc'), 'published': video.get('createTime'),
-            'media': [(video.get('video') or {}).get('cover')]}
+            'media': [(video.get('video') or {}).get('cover')]},video)
 
 
 async def tiktok(username, video_id, limit):
@@ -64,6 +65,8 @@ def tweets(username, tweet_id, limit):
                 continue
             rows.append({'url': f'https://x.com/{author}/status/{tweet.id}', 'source_owner': author,
                          'text': tweet.rawContent, 'published': tweet.date.isoformat(),
+                         'engagement':{'likes':getattr(tweet,'likeCount',None),'comments':getattr(tweet,'replyCount',None),
+                                       'shares':getattr(tweet,'retweetCount',None),'views':getattr(tweet,'viewCount',None)},
                          'media': [getattr(m, 'fullUrl', None) or getattr(m, 'thumbnailUrl', None)
                                    for m in tweet.media or []]})
     return rows

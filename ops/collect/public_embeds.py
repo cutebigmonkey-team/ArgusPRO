@@ -116,9 +116,8 @@ def parse_tiktok(body,source,limit):
         item=post(source,'tiktok:'+identity,'https://www.tiktok.com/@'+name+'/video/'+identity,
                   str(row.get('desc') or row.get('title') or ''),timestamp(row.get('createTime') or row.get('create_time')),[cover])
         item.update(capture_mode='public_creator_embed',text_may_be_truncated=True)
-        from engagement_metrics import counters
-        metrics = counters({**row, 'engagement':row.get('stats') or row.get('statistics') or {}})
-        if any(v is not None for v in metrics.values()): item['engagement'] = metrics
+        from engagement_metrics import retain_counters
+        retain_counters(item,row)
         items[item['canonical_key']]=item
         if len(items)>=limit:break
     return list(items.values())
