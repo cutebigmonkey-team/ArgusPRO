@@ -18,6 +18,14 @@ function harness(){let time=0,id=0;const jobs=new Map(),events=[],reconnects=[];
  const h=new StreamHealth({emit:e=>events.push(e),reconnect:()=>reconnects.push(time),now:()=>time,random:()=>0,
   setTimer:(f,ms)=>{jobs.set(++id,{f,ms});return id;},clearTimer:id=>jobs.delete(id)});
  return {h,jobs,events,reconnects,tick(){const [id,job]=jobs.entries().next().value;jobs.delete(id);time+=job.ms;job.f();},advance(ms){time+=ms;}};}
+test('browser timers retain Window receiver instead of the StreamHealth instance',()=>{
+ const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout;let cleared=false;
+ try {
+  globalThis.setTimeout=function(){assert.equal(this,globalThis);return 17;};
+  globalThis.clearTimeout=function(){assert.equal(this,globalThis);cleared=true;};
+  const h=new StreamHealth({emit:()=>{},reconnect:()=>{}});h.failure('network');h.dispose();assert.ok(cleared);
+ }finally{globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;}
+});
 test('recovery has exponential backoff and finite circuit breaker',()=>{const x=harness();const waits=[];
  for(let i=0;i<6;i++){x.h.failure('network');waits.push([...x.jobs.values()][0].ms);x.h.failure('duplicate');assert.equal(x.jobs.size,1);x.tick();}
  x.h.failure('still offline');assert.deepEqual(waits,[2000,4000,8000,16000,32000,60000]);assert.equal(x.jobs.size,0);assert.equal(x.h.status,'OFFLINE');
