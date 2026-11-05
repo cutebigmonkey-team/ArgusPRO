@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/anonnerdfrenzy/survival-llm",
+  "revision": "7d1fe29cddfbdf8ab39bd70f6ce1f7d6209c7e1c",
+  "files": {
+    "LICENSE": "86fade5f28bb3cdca3736c0ee40e3d3879319d9e8ad7a40eeac018b890358f3e",
+    "core.py": "ba298df60267f5de96bebd7a2e8e87cc745cc3baa215d95bfa1383f4d7a4ace0",
+    "library/search.py": "b88f910729c05c7e82de3438acc04e6477dfeb2f338c12db6f3bebb853c80896",
+    "library/myfiles.py": "bd7dd4b3df89262a35129916a94ed732d784b54a9a4727c1ece866c610846e0c",
+    "library/build_library.py": "f725c7b3fd0650be239d1a49ce86cfed93551c953fb024760121ff3afad25eb4",
+    "SOURCES.md": "a253b68803410f6dafb0eb97d2be7a8c2c097a8458dfacba11751a9bdc03cb2e"
+  }
+}

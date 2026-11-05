@@ -1,0 +1,38 @@
+name: ARGUS RAG cloud verification
+on:
+  push:
+    branches: [codex/survival-rag-cloud]
+    paths: ['ops/rag/**', '.github/workflows/rag.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rag_ci
+          POSTGRES_PASSWORD: ephemeral_ci_only
+          POSTGRES_DB: rag_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install the same dependencies as the HTTP service
+        run: python -m pip install -r ops/drive/requirements.txt 'psycopg[binary]==3.3.8' 'waitress==3.0.2' 'tzdata==2025.2'
+      - name: Run retrieval, API, publisher, and PostgreSQL integration tests
+        env:
+          RAG_TEST_DATABASE_URL: postgresql://rag_ci:ephemeral_ci_only@localhost:5432/rag_ci
+        run: python -m unittest discover -s ops/rag -v
+      - name: Build the production image without credentials
+        run: docker build -f ops/rag/Dockerfile -t argus-rag-ci .
+      - name: Verify container imports as its unprivileged user
+        run: docker run --rm argus-rag-ci python -c "import sys; sys.path.insert(0, '/app/ops/rag'); import server, waitress, psycopg; assert server.Chat"
