@@ -1,5 +1,5 @@
 import * as drive from './drive.mjs';
-import {coverageView} from './coverage.mjs';
+import {coverageView,monitorHeadline} from './coverage.mjs';
 import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
@@ -104,7 +104,9 @@ function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
   if(!report) {$('content').append(node('div','Звітів хмарного збору ще немає.','empty'));return;}
   const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані',completed:'Пошук завершено',not_configured:'Потрібен ключ пошукового API',disabled:'Вимкнено'};
-  $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
+  const headline=monitorHeadline(report);
+  if(headline)$('stats').append(...headline.stats.map(([label,value])=>stat(label,value)));
+  else $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
   const coverage=coverageView(report);
   if(coverage) {
     const panel=node('article','','card');panel.append(node('h2',coverage.title));
@@ -129,6 +131,8 @@ function renderMonitor(report) {
     for(const [id,r] of Object.entries(live.sources)) details.append(node('p',`${id} · ${r.status||'Ще не перевірено'} · ${r.checked?stamp(new Date(r.checked*1000).toISOString()):'—'} · отримано / нових / дублікатів: ${r.received??'—'} / ${r.saved??'—'} / ${r.duplicates??'—'}`));
     panel.append(details);$('content').append(panel);
   }
+  const history=headline?node('details','','card'):$('content');
+  if(headline){history.append(node('summary','Історичний звіт GitHub · '+stamp(report.updated_at)));$('content').append(history);}
   for(const stage of report.stages) {
     const el=node('article','','card');el.append(node('h2',stage.tool),node('p',status[stage.status] || 'Невідомо'),node('p',stamp(stage.observed_at),'meta'));
     if(Number.isInteger(stage.posts)) el.append(node('p',`Публікацій: ${stage.posts}`));
@@ -137,9 +141,9 @@ function renderMonitor(report) {
       el.append(node('p',`${labels[reason] || reason}: ${count}`,'meta'));
     }
     for(const metric of stage.metrics || []) if(Number.isFinite(metric.wall_seconds)) el.append(node('p',`${metric.stage}: ${metric.wall_seconds.toFixed(1)} с${Number.isFinite(metric.max_process_rss_kib)?' · RAM процесу '+(metric.max_process_rss_kib/1024).toFixed(1)+' МіБ':''}`,'meta'));
-    $('content').append(el);
+    history.append(el);
   }
-  if(/^\d+$/.test(report.run_id || '')) {const a=sourceLink('https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/'+report.run_id,'Відкрити запуск у GitHub ↗');$('content').append(a);}
+  if(/^\d+$/.test(report.run_id || '')) {const a=sourceLink('https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/'+report.run_id,'Відкрити запуск у GitHub ↗');history.append(a);}
 }
 async function refresh() {
   if(loading) return;loading=true;$('refresh').disabled=true;const current=session;
@@ -153,7 +157,7 @@ async function refresh() {
       for(const name of Object.keys(summarize(archive.items).platforms).sort()) {const option=node('option',name);option.value=name;$('platform').append(option);}
       $('platform').value=selected;if(changed)render();
     }
-    $('status').textContent='Оновлено: '+stamp(value?.updated_at);
+    $('status').textContent='Оновлено: '+stamp(monitor?(monitorHeadline(value)?.at||value?.updated_at):value?.updated_at);
   } catch(e) {if(current===session) {if([401,403,404].includes(e.status)) login(e.message);else $('status').textContent=e.message;}}
   finally {if(current===session) {loading=false;$('refresh').disabled=false;}}
 }

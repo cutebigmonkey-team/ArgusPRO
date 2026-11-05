@@ -1,6 +1,18 @@
 const number=value=>Number.isFinite(value)?value.toLocaleString('uk-UA',{maximumFractionDigits:2}):'—';
 const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('uk-UA'):'—';
 
+export function monitorHeadline(report,now=Date.now()) {
+  if(!report?.runtime && !report?.coverage)return null;
+  const r=report.runtime,c=report.coverage;
+  const times=[r?.at,c?.at].filter(t=>Number.isFinite(Date.parse(t)));
+  const at=times.sort((a,b)=>Date.parse(b)-Date.parse(a))[0];
+  const age=now-Date.parse(r?.at),fresh=Number.isFinite(age)&&age>=0&&age<=300000;
+  return {at,stats:[['Worker Hostless',fresh?'Телеметрія актуальна':'Телеметрія застаріла або відсутня'],
+    ['Успішно за 5 хв',number(c?.successful_sources_5m)],
+    ['Остання доставка',date(r?.last_successful_delivery)],
+    ['Версія worker',r?.deployment_sha?.slice(0,7)||'—']]};
+}
+
 export function coverageView(report,now=Date.now()) {
   const c=report?.coverage,r=report?.runtime;
   if(!c)return null;
