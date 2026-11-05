@@ -677,8 +677,8 @@ async def run(args):
                                 await enrich_media(items,attempts)
                 except Exception as error:
                     attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
-            metric_state={}
-            if can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < 45:
+            metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
+            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < 45:
                 from post_metrics import refresh
                 from source_adapters import WALL
                 if not any(a.get('status') in WALL for a in attempts):
