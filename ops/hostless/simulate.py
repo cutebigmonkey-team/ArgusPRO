@@ -16,7 +16,7 @@ from schedule_store import ScheduleStore,iso
 PLATFORMS=('facebook','instagram','mailru','ok','rss','rutube','telegram','threads','tiktok','vk','whatsapp','x','youtube')
 
 
-def simulate(seconds=300,*,faults=False,service_seconds=.05,publish_seconds=.2):
+def simulate(seconds=300,*,faults=False,finite_outage=False,service_seconds=.05,publish_seconds=.2):
     begin=time.monotonic();count=1198;epoch=1800000000.0;now=epoch
     last={};attempts=0;peak_pending=0;max_gap=0;restarts=0;last_limited={};violations=0
     catalog={'sources':[{'id':str(i),'platform':PLATFORMS[i%13],
@@ -39,7 +39,7 @@ def simulate(seconds=300,*,faults=False,service_seconds=.05,publish_seconds=.2):
             items=[]
             for s in selected:
                 sid=s['id'];status='ok';delay=service_seconds
-                if faults and sid not in last_limited and int(sid)%29==0:
+                if faults and sid not in last_limited and int(sid)%29==0 and (not finite_outage or now-epoch<500):
                     status='http_429'
                 elif faults and int(sid)%53==0 and now-epoch<500:status='http_403'
                 elif faults and int(sid)%47==0 and now-epoch<500:status='http_503'
@@ -82,7 +82,7 @@ def simulate(seconds=300,*,faults=False,service_seconds=.05,publish_seconds=.2):
         db.close()
     return {'kind':'virtual_clock_queue_simulation','sources':count,'virtual_seconds':seconds,
         'fixture_service_seconds':service_seconds,'fixture_publish_seconds':publish_seconds,
-        'faults':faults,'successful_sources_5m':sum(now-300<t<=now for t in last.values()),
+        'faults':faults,'finite_outage':finite_outage,'successful_sources_5m':sum(now-300<t<=now for t in last.values()),
         'ever_successful':len(last),'max_success_gap_seconds':round(max_gap,2),
         'attempts':attempts,'unique_simulated_archive_ids':unique,'duplicate_archive_ids':duplicates,
         'max_pending_results':peak_pending,'remaining_pending_results':metrics['pending_results'],
@@ -92,4 +92,5 @@ def simulate(seconds=300,*,faults=False,service_seconds=.05,publish_seconds=.2):
 if __name__=='__main__':
     results=[simulate(n) for n in (300,1800,7200)]
     results.append(simulate(7200,faults=True))
+    results.append(simulate(7200,faults=True,finite_outage=True))
     print(json.dumps(results,indent=2))
