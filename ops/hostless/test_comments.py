@@ -55,7 +55,8 @@ class CommentTests(unittest.TestCase):
         self.c.sync([self.post],[])
         self.assertEqual(self.c.due(),[])
         with patch.dict('os.environ',{},clear=True):
-            self.assertEqual(collect({**self.post,'platform':'telegram'})['status'],'auth_required')
+            with patch('comment_public.telegram_public',return_value={'status':'partial'}) as public:
+                self.assertEqual(collect({**self.post,'platform':'telegram'})['status'],'partial');public.assert_called_once()
             with patch('comment_adapters.youtube_public',return_value={'status':'partial'}) as public:
                 self.assertEqual(collect({**self.post,'platform':'youtube'})['status'],'partial');public.assert_called_once()
         self.assertEqual(collect({**self.post,'platform':'max'})['status'],'unsupported')
@@ -116,9 +117,24 @@ class CommentTests(unittest.TestCase):
         with patch('crawl_common.CrawlState.read',side_effect=[(html,post['url']),(data,'https://example.org/wp-json/wp/v2/comments')]):answer=wordpress(post,None)
         self.assertEqual(answer['rows'][0]['text'],'Hello');self.assertEqual(answer['rows'][0]['parent_id'],'1')
     def test_child_failure_does_not_drop_next_job(self):
-        self.c.sync([{**self.post,'id':'p2','platform':'max'}])
+        self.c.sync([{**self.post,'id':'p2','platform':'unsupported-platform'}])
         with patch('comments_store.subprocess.Popen',side_effect=OSError('test')):self.c.tick(lambda *a,**k:None)
         self.assertNotIn('pending',self.c.metrics()['statuses'])
+    def test_upgrade_enables_public_platform_jobs_without_losing_limits(self):
+        self.c.sync([{**self.post,'id':'tg','platform':'telegram'},{**self.post,'id':'th','platform':'threads'}])
+        self.db.execute("UPDATE comment_jobs SET status='auth_required',reason='telegram_user_session_required',due=? WHERE id='tg'",(self.now+86400,))
+        self.db.execute("UPDATE comment_jobs SET status='unsupported',reason='comment_adapter_not_available',due=? WHERE id='th'",(self.now+86400,))
+        self.db.execute("INSERT INTO comment_circuits VALUES('telegram',?)",(self.now+86400,));self.db.commit()
+        resumed=Comments(self.db,sqlite=True,clock=lambda:self.now)
+        self.assertEqual({r['id'] for r in resumed.due(10)},{'p1','tg','th'})
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],0)
+        self.c.acknowledge(next(r for r in resumed.due(10) if r['id']=='tg'),dict(status='rate_limited',reason='http_429',retry_after=3600))
+        Comments(self.db,sqlite=True,clock=lambda:self.now)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],1)
+    def test_new_unchecked_posts_precede_older_backfill(self):
+        self.now+=30
+        self.c.sync([{**self.post,'id':'latest','published_at':'2026-11-05T12:00:00Z'}])
+        self.assertEqual(self.c.due()[0]['id'],'latest')
     def test_publication_is_partitioned_and_unchanged_pages_reused(self):
         self.c.acknowledge(self.job,self.answer([dict(id=str(i),text='Comment '+str(i)) for i in range(230)]))
         store=MemoryStore();self.c.publish(store);catalog=store.read_json('comments-catalog.json')
