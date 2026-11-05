@@ -933,7 +933,7 @@ if __name__=='__main__':
     parser.add_argument('--stream-results',action='store_true')
     parser.add_argument('--batch-seconds',type=int,default=240)
     parser.add_argument('--source-timeout',type=int,default=165)
-    parser.add_argument('--concurrency',type=int,choices=range(1,5))
+    parser.add_argument('--concurrency',type=int,choices=range(1,7))
     parser.add_argument('--window-hours',type=int,choices=range(0,169),metavar='0..168',default=0)
     args=parser.parse_args()
     if not 0<=args.sources_per_platform<=100 or not 1<=args.posts<=30 or not 0<=args.shard_index<args.shard_count<=32: parser.error('Bounds exceeded')
