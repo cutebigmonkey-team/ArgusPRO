@@ -26,7 +26,7 @@ export function createComments(drive){
     const meta=el('div','comment-post-card__meta');
     meta.append(el('strong','',row.author||'Автор не вказаний'),el('span','comment-platform-badge',names[row.platform]||row.platform),el('span','',row.source_name||''));
     const stamp=row.published_at||row.collected_at;
-    if(stamp)meta.append(el('time','',new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
+    if(stamp)meta.append(el('time','',(row.published_at?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: ')+new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
     node.append(meta,el('p','comment-row__text',row.text));
     if(row.parent_id){const parent=el('a','','↳ Відповідь на коментар');parent.href='#comment-'+row.parent_id;
       parent.onclick=e=>{e.preventDefault();const target=document.getElementById('comment-'+row.parent_id);if(target)target.scrollIntoView({block:'center'});else {filters.post=row.post_id;render();}};node.append(parent);}
@@ -53,9 +53,10 @@ export function createComments(drive){
         if(selected.length)break;
       }
       summary.textContent='У сховищі: '+(catalog.metrics?.comments||0)+' коментарів · Показано за фільтрами: '+shown+
-        (offset<pages.length?' · Є наступні сторінки':' · Перегляд завершено');
+        (offset<pages.length?' · Є наступні сторінки':catalog.metrics?.comments?' · Перегляд завершено':'')+
+        (catalog.metrics?.statuses?.pending?' · Дописів у черзі перевірки: '+catalog.metrics.statuses.pending:'');
       more.hidden=offset>=pages.length;
-      if(!shown&&more.hidden)list.append(el('p','query-state','Коментарів за цими умовами поки немає. Перевірте статуси платформ нижче.'));
+      if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли. Стан збору та обмеження платформ наведено нижче.'));
     }catch(e){if(current===epoch){summary.textContent='Не вдалося прочитати коментарі: '+e.message;more.hidden=false;}}
     finally{if(current===epoch){loading=false;more.disabled=false;}}
   }
@@ -73,6 +74,7 @@ export function createComments(drive){
     summary=el('p','query-state__label','Завантаження коментарів…');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more','Завантажити наступні коментарі');more.onclick=next;
     section.append(summary,list,more);
     const health=el('details','comments-health');health.append(el('summary','','Стан збору за платформами'));
+    health.open=Boolean(catalog&&!catalog.metrics?.comments);
     for(const row of catalog?.platforms||[])health.append(el('p','',(names[row.platform]||row.platform)+': '+(states[row.status]||row.status)+' — '+(reasons[row.reason]||row.reason||'Перевірку завершено')));
     section.append(health,el('p','query-state__label','Оцінки TypeSafe стосуються ставлення до ДСНС. Без підтвердженої оцінки — «Не оцінено». Доступні коментарі не є репрезентативною думкою населення.'));
     main.replaceChildren(section);
