@@ -94,7 +94,7 @@ AnalyticsSummary g_dsnsSummary;  // /api/analytics/summary?origin=dsns
 std::vector<Post> g_dsnsPosts;   // /api/posts?limit=1000&origin=dsns — identity for "Топ джерел"/"Топ постів"
 std::vector<std::string> g_regionNames;
 std::vector<components::SelectOption> g_platformOptions, g_categoryOptions;
-std::string g_platform = "all", g_category = "all", g_keyword;
+std::string g_platform = "all", g_category = "all";
 
 std::string g_tab = "all";  // "all" | "dsns"
 
@@ -157,7 +157,6 @@ std::string summaryUrl(const std::string &origin, const std::string &region, con
     if (!to.empty()) url += "&to=" + urlEncode(to);
     if (deployment::cloud) {
         url += "&platform=" + urlEncode(g_platform) + "&category=" + urlEncode(g_category);
-        if (!g_keyword.empty()) url += "&keyword=" + urlEncode(g_keyword);
     }
     return url;
 }
@@ -991,14 +990,6 @@ void render()
         dom::appendChild(filters, components::selectDropdown(g_category, g_categoryOptions, [](const std::string &v) {
             g_category=v; fetchAllSummary(); fetchDsnsSummary();
         }, "Категорія джерел"));
-        val keyword=dom::createEl("input", "input");
-        dom::setAttr(keyword,"placeholder","Ключове слово або фраза");
-        dom::setAttr(keyword,"aria-label","Ключове слово або фраза");
-        keyword.set("value",g_keyword);
-        dom::on(keyword,"change",[](val event) {
-            g_keyword=event["target"]["value"].as<std::string>(); fetchAllSummary(); fetchDsnsSummary();
-        });
-        dom::appendChild(filters,keyword);
         dom::appendChild(g_main,filters);
     }
     if (deployment::cloud && !g_loading && !g_error) {
@@ -1046,7 +1037,7 @@ void mount(val main)
     g_loading = true;
     g_error = false;
     g_tab = "all";
-    g_platform="all"; g_category="all"; g_keyword.clear();
+    g_platform="all"; g_category="all";
     g_allRangeKey = "all";
     g_allDateFrom.clear();
     g_allDateTo.clear();

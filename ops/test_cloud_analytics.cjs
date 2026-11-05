@@ -32,17 +32,13 @@ const root=path.resolve(__dirname,'..');
   const allText=await page.locator('body').innerText();assert(!allText.includes('Серед цих постів поки немає згадок'));
   await page.getByRole('button',{name:'Весь час',exact:true}).click();
   await page.getByText('24 години',{exact:true}).click();
-  await page.getByRole('textbox',{name:'Ключове слово або фраза'}).fill('пожежа');
-  await page.getByRole('textbox',{name:'Ключове слово або фраза'}).press('Tab');
+  assert.equal(await page.getByRole('textbox',{name:'Ключове слово або фраза'}).count(),0);
   await page.evaluate(()=>{
    testItems.push({...testItems[0],id:'isolated:new'});rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
-  assert.equal(await page.getByRole('textbox',{name:'Ключове слово або фраза'}).inputValue(),'пожежа');
   assert(await page.getByRole('button',{name:'24 години',exact:true}).isVisible());
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'2');
-  await page.getByRole('textbox',{name:'Ключове слово або фраза'}).fill('');
-  await page.getByRole('textbox',{name:'Ключове слово або фраза'}).press('Tab');
   await page.getByRole('button',{name:'ДСНС',exact:true}).click();
   for(const name of ['Тональність','Тематики','Джерела','Пости','Огляд']){
    await page.getByRole('main').getByRole('button',{name,exact:true}).click();
