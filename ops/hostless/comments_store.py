@@ -58,6 +58,11 @@ class Comments:
             reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
             failures INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1)''')
         self.sql('CREATE INDEX IF NOT EXISTS comment_due ON comment_jobs(enabled,due,checked)')
+        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "(post::jsonb->>'platform')"
+        date_expr="json_extract(post,'$.published_at')" if self.sqlite else "(post::jsonb->>'published_at')"
+        # Avoid a full archive scan for every platform on each comment turn.
+        self.sql(f'''CREATE INDEX IF NOT EXISTS comment_platform_turn
+            ON comment_jobs ({platform_expr},enabled,due,checked,{date_expr} DESC)''')
         self.sql('''CREATE TABLE IF NOT EXISTS collected_comments (
             id TEXT PRIMARY KEY, post_id TEXT NOT NULL, platform TEXT NOT NULL, source_id TEXT NOT NULL,
             published_at TEXT, collected_at TEXT NOT NULL, payload TEXT NOT NULL)''')
@@ -148,10 +153,11 @@ class Comments:
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
         platforms=sorted(PLATFORMS,key=lambda p:turns.get(p,0))
         date="json_extract(post,'$.published_at')" if self.sqlite else "post::jsonb->>'published_at'"
+        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
         found=[]
         for platform in platforms:
-            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND post LIKE ? ORDER BY checked,'+date+' DESC NULLS LAST,due,id LIMIT ?',
-                (self.clock(),'%"platform":"'+platform+'"%',limit)).fetchall()
+            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND '+platform_expr+'=? ORDER BY checked,'+date+' DESC NULLS LAST,due,id LIMIT ?',
+                (self.clock(),platform,limit)).fetchall()
             if rows:found.append(rows)
         # One turn per platform before additional jobs from the same platform.
         return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]

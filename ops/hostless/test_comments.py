@@ -63,6 +63,24 @@ class CommentTests(unittest.TestCase):
     def test_empty_verified_page_success(self):
         self.c.acknowledge(self.job,self.answer([]))
         self.assertEqual(self.c.metrics()['statuses'],{'success':1})
+    def test_platform_turn_uses_index_and_preserves_due_order(self):
+        posts=[{**self.post,'id':'fb-new','published_at':'2026-11-05T10:00:00Z'},
+               {**self.post,'id':'tg-new','platform':'telegram','published_at':'2026-11-05T11:00:00Z'},
+               {**self.post,'id':'fb-held','published_at':'2026-11-05T12:00:00Z'}]
+        self.c.sync(posts)
+        self.db.execute("UPDATE comment_jobs SET due=? WHERE id='fb-held'",(self.now+900,));self.db.commit()
+        jobs=self.c.due(4)
+        self.assertEqual([row['id'] for row in jobs],['tg-new','fb-new','p1'])
+        self.assertNotIn('fb-held',{row['id'] for row in jobs})
+        plans=[]
+        original=self.c.sql
+        def explain(query,args=()):
+            if query.startswith('SELECT * FROM comment_jobs WHERE'):
+                plans.extend(row['detail'] for row in self.db.execute('EXPLAIN QUERY PLAN '+query,args))
+            return original(query,args)
+        with patch.object(self.c,'sql',side_effect=explain):self.c.due()
+        self.assertTrue(any('comment_platform_turn' in plan for plan in plans),plans)
+        self.assertFalse(any('SCAN comment_jobs' in plan for plan in plans),plans)
     def test_missing_public_excerpt_does_not_pause_other_posts(self):
         self.c.acknowledge(self.job,dict(status='auth_required',reason='public_comments_not_exposed'))
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],0)
