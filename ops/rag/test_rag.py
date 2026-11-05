@@ -123,6 +123,11 @@ class RagTests(unittest.TestCase):
         results=self.index.search('пожеж',READER);self.assertEqual(len(results['results']),1);self.assertEqual(len(results['results'][0]['reposts']),1)
         result=Tools(self.index,READER).call('findOriginalSource',{'postId':post()['id']})
         self.assertFalse(result['is_verified_original']);self.assertEqual(result['earliest_in_argus']['id'],post(2)['id'])
+    def test_chat_earliest_match_has_a_verifiable_source_card(self):
+        self.load([post(),post(2,published_at='2026-11-04T08:00:00Z')])
+        result=list(self.chat.turn(READER,'Хто першим повідомив про пожежу?'))[-1]
+        self.assertEqual(result['sources'][0]['id'],post(2)['id'])
+        self.assertIn('Це не доведене першоджерело',result['content'])
     def test_all_tools_read_real_database(self):
         self.load([post(),post(2)])
         tools=Tools(self.index,READER)

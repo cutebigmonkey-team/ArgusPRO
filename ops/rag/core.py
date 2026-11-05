@@ -127,6 +127,8 @@ class Chat:
         if target:
             if 'findOriginalSource' in planned or 'хто перш' in question.casefold():
                 observations['findOriginalSource']=tools.call('findOriginalSource',{'postId':target['post_id'],'filters':effective})
+                earliest=observations['findOriginalSource'].get('earliest_in_argus')
+                if earliest: retrieved['results']=[earliest]+[r for r in retrieved['results'] if r['id']!=earliest['id']][:self.top_k-1]
             if 'getSourceHistory' in planned:
                 source=target.get('source_id')
                 if source:
@@ -202,6 +204,7 @@ class Chat:
         archive_time=timestamp(health.get('updated_at'))
         if not archive_time or time.time()-archive_time>3600: parts.append('Архів давно не оновлювався або час оновлення невідомий.')
         if mode!='deepseek': parts.append('Режим перевірених фрагментів: відповідь мовної моделі зараз недоступна.' if provider_error or not can_call else 'Наведено доступні архівні фрагменти.')
+        if provider_error=='rate_limit': parts.append('Досягнуто ліміту безкоштовного AI endpoint. Спробуйте пізніше; перемикання на платну модель вимкнено.')
         answer='\n\n'.join(parts)
         message={'role':'assistant','content':answer,'sources':sources,'mode':mode,'statistics':stats,
                  'scope_hash':digest({'access':principal['access'],'origins':principal['origins']}),

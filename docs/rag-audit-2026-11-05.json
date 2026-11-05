@@ -1,0 +1,67 @@
+{
+  "archive_posts": 39090,
+  "archive_updated_at": "2026-11-05T13:52:59.243367+00:00",
+  "archive_sha256": "81af3073e535cf2e9c52be07dca87c6cb0227b64886887ee5751ecca3eeebdd6",
+  "platforms": {
+    "facebook": 705,
+    "instagram": 3616,
+    "mailru": 265,
+    "ok": 107,
+    "rss": 6127,
+    "rutube": 4,
+    "telegram": 18663,
+    "threads": 451,
+    "tiktok": 422,
+    "vk": 112,
+    "x": 2040,
+    "youtube": 6578
+  },
+  "origins": {
+    "dsns": 16537,
+    "general": 22499,
+    "unknown": 54
+  },
+  "external_provider_called": false,
+  "final_code_checked_at": 1793889893.8131237,
+  "search_checks": [
+    {
+      "query": "ДСНС",
+      "matched": 6404,
+      "returned": 5
+    },
+    {
+      "query": "пожежа",
+      "matched": 3154,
+      "returned": 5
+    },
+    {
+      "query": "Київ",
+      "matched": 1469,
+      "returned": 5
+    },
+    {
+      "query": "йцукеннеіснуючий928137",
+      "matched": 0,
+      "returned": 0
+    }
+  ],
+  "answer_check": {
+    "mode": "evidence_only",
+    "sources": 6,
+    "all_quotes_exist": true,
+    "all_urls_match_archive": true
+  },
+  "index": {
+    "indexed_documents": 39090,
+    "expected_documents": 39090,
+    "pending": 0,
+    "consistent": true,
+    "semantic_search": false
+  },
+  "public_readable_posts": 39088,
+  "readmodels": {
+    "comments": 0,
+    "assessed_posts": 1372
+  },
+  "hash_scope": "enriched audit snapshot, including verified derived metadata"
+}
