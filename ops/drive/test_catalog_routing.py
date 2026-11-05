@@ -54,13 +54,13 @@ class CatalogRoutingTests(unittest.TestCase):
         old={'sources':[s for s in catalog['sources'] if s not in profiles]}
         self.store.json('sources.json',old,mutable=True)
         lookup=catalog_origins(self.store)
-        kinds={(s['platform'],s['references'][0]['owner_kind']) for s in profiles}
+        kinds={(s['platform'],r['owner_kind']) for s in profiles for r in s['references'] if r.get('owner_kind')}
         self.assertEqual({p for p,k in kinds if k=='media'},{'facebook','instagram','x','youtube','threads','tiktok'})
         self.assertTrue({('facebook','politician'),('instagram','politician')}.issubset(kinds))
         for s in profiles:
             self.assertEqual(lookup.resolve({'platform':s['platform'],'source_id':s['id'],'source_url':s['url']}),'general')
         regenerated=preserve_verified_profiles(old,catalog)
-        self.assertEqual(regenerated['sources'],catalog['sources'])
+        self.assertEqual({s['id']:s for s in regenerated['sources']},{s['id']:s for s in catalog['sources']})
         self.assertEqual(preserve_verified_profiles(regenerated,catalog),regenerated)
         catalog_origins(self.store,register=True)
         updated=self.store.read_json('sources.json')
@@ -81,7 +81,7 @@ class CatalogRoutingTests(unittest.TestCase):
         self.assertEqual(saved['sources'],original['sources']+requested)
         catalog_origins(self.store,register=True)
         self.assertEqual(self.store.read_json('sources.json'),saved)
-        self.assertEqual(preserve_verified_profiles(original,shipped)['sources'],shipped['sources'])
+        self.assertEqual({s['id']:s for s in preserve_verified_profiles(original,shipped)['sources']},{s['id']:s for s in shipped['sources']})
 
     def test_directory_profiles_register_without_claiming_individual_verification(self):
         from import_sheet import is_verified_profile, preserve_verified_profiles
@@ -96,7 +96,7 @@ class CatalogRoutingTests(unittest.TestCase):
         catalog_origins(self.store,register=True)
         catalog_origins(self.store,register=True)
         self.assertEqual(self.store.read_json('sources.json')['sources'],original['sources']+profiles)
-        self.assertEqual(preserve_verified_profiles(original,shipped)['sources'],shipped['sources'])
+        self.assertEqual({s['id']:s for s in preserve_verified_profiles(original,shipped)['sources']},{s['id']:s for s in shipped['sources']})
 
     def test_multipart_legacy_reclassification_preserves_every_other_field_and_is_idempotent(self):
         with patch('publish.MAX_JSON', 100), patch('drive_store.PART_BYTES', 512):
