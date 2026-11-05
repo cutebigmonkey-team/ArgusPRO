@@ -15,6 +15,17 @@ class EngagementTests(unittest.TestCase):
         self.assertEqual(displayed_count('0'),0)
         self.assertEqual(displayed_count('1,234'),1234)
         self.assertIsNone(displayed_count('no views'))
+        compact=card.format('<span class="tgme_reaction">❤33</span><span class="tgme_reaction">🔥<span class="tgme_reaction_count">2</span></span><span class="tgme_widget_message_replies_text">View 4 comments</span>').encode()
+        self.assertEqual(telegram_html(source,10,compact)[0]['engagement'],{'likes':35,'comments':4})
+
+    def test_public_x_embed_counters_stay_on_verified_author(self):
+        import json
+        from public_embeds import parse_x
+        row={'id_str':'123','user':{'screen_name':'example'},'full_text':'Post','favorite_count':4,'reply_count':2,'retweet_count':3}
+        data={'props':{'pageProps':{'timeline':{'entries':[{'content':{'tweet':row}}]}}}}
+        body=('<script id="__NEXT_DATA__">'+json.dumps(data)+'</script>').encode()
+        result=parse_x(body,{'platform':'x','url':'https://x.com/example'},10)[0]
+        self.assertEqual(result['engagement'],{'views':None,'likes':4,'comments':2,'shares':3})
 
     def test_aliases_zero_and_invalid_counts(self):
         self.assertEqual(counters({'engagement':{'playCount':10,'likeCount':0,'reply_count':2,'shareCount':4}}),{'views':10,'likes':0,'comments':2,'shares':4})

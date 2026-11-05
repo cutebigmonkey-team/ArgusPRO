@@ -135,6 +135,16 @@ def story_post(source, story, required_key=None):
         row['facebook_date_source'] = 'story_creation_time'
     comments = []
     feedback = story.get('feedback') if isinstance(story.get('feedback'),dict) else {}
+    feedback = feedback or branch(content,'feedback') or branch(story,'comet_sections','feedback','story','feedback')
+    metrics = {}
+    for name, candidates in {
+        'likes':(branch(feedback,'reaction_count').get('count'),),
+        'comments':(branch(feedback,'comment_count').get('total_count'),branch(feedback,'comments').get('total_count')),
+        'shares':(branch(feedback,'share_count').get('count'),),
+    }.items():
+        value = next((v for v in candidates if type(v) is int and v >= 0), None)
+        if value is not None: metrics[name] = value
+    if metrics: row['engagement'] = metrics
     connection = feedback.get('display_comments') or feedback.get('comments') or {}
     edges = connection.get('edges') if isinstance(connection,dict) else None
     for edge in edges[:20] if isinstance(edges,list) else []:
