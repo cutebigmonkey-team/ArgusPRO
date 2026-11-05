@@ -20,15 +20,14 @@ def metric(value):
 
 def normalize(item, source=None):
     source=source or {}
-    engagement=item.get('engagement') if isinstance(item.get('engagement'),dict) else {}
+    from engagement_metrics import counters
     return {**item, 'url':item.get('url') or item.get('post_url') or '', 'source_id':item.get('source_id') or '',
         'source_name':item.get('source_name') or source.get('name') or '',
         'category':item.get('category') or source.get('category') or '',
         'region':item.get('region') or source.get('region') or '',
         'title':item.get('title') or '', 'content':item.get('text') or item.get('content') or '',
         'collected_at':item.get('collected_at') or item.get('observed_at'),
-        'engagement':{k:metric(item.get(old) if item.get(old) is not None else engagement.get(k)) for k,old in
-                      [('likes','likes'),('views','views'),('comments','comments_count')]},
+        'engagement':counters(item),
         'keywords':list(dict.fromkeys(k for k in item.get('keywords',[]) if isinstance(k,str)))
                    if isinstance(item.get('keywords'),list) else [],
         'language':item.get('language') or ''}
@@ -52,7 +51,9 @@ def contribution(item, now):
         'platform':p['platform'],'category':p['category'],'region':p['region'],'day':day,
         'source':p['platform']+':'+source if source else '',
         'views':e['views'],'comments':e['comments'],
-        'interactions':e['likes']+e['comments'] if e['likes'] is not None and e['comments'] is not None else None}
+        'interactions':sum(v for v in (e['likes'],e['comments']) if v is not None)
+                       if e['likes'] is not None or e['comments'] is not None else None,
+        'interactionsComplete':e['likes'] is not None and e['comments'] is not None}
 
 def keys(row):
     return itertools.product(*[("",row[k]) if row[k] else ("",) for k in ('origin','platform','region','category')])
@@ -70,6 +71,7 @@ class AnalyticsIndex:
             for metric in ('views','comments','interactions'):
                 value=row[metric]
                 if value is not None:c[metric]+=sign*value;c[metric+'Known']+=sign
+            c['interactionsComplete']+=sign*int(row['interactionsComplete'])
             for field,value in [('sources',row['source']),('days',row['day']),('platforms',row['platform']),('regions',row['region'])]:
                 if value:
                     group[field][value]+=sign
@@ -97,8 +99,11 @@ class AnalyticsIndex:
             c=g['counts'];n=c['posts']
             result[json.dumps(key,separators=(',',':'),ensure_ascii=False)]={
                 'totalPosts':n,'uniqueSources':len(g['sources']),'undatedPosts':c['undated'],
-                **{out:c[metric] if c[metric+'Known']==n else None for out,metric in
+                **{out:c[metric] if c[metric+'Known'] else None for out,metric in
                    [('totalViews','views'),('totalComments','comments'),('totalInteractions','interactions')]},
+                'metricCoverage':{metric:{'knownPosts':c[metric+'Known'],'totalPosts':n,
+                    'completePosts':c['interactionsComplete'] if metric=='interactions' else c[metric+'Known']}
+                    for metric in ('views','comments','interactions')},
                 'postsByDay':[{'date':day,'posts':count} for day,count in sorted(g['days'].items())],
                 'platformBreakdown':[{'platform':p,'count':n} for p,n in sorted(g['platforms'].items(),key=lambda x:(-x[1],x[0]))],
                 'regionBreakdown':[{'region':r,'count':n} for r,n in sorted(g['regions'].items())]}

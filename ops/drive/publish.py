@@ -147,7 +147,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                         if teaser and old['text'].startswith(teaser):
                             saved.update(text=old['text'],text_may_be_truncated=False,facebook_text_source=old['facebook_text_source'],facebook_retained_text=True)
                 # Preserve optional publisher metrics and metadata; missing is unknown.
-                for field in ('title','category','language','keywords','engagement','likes','views','comments_count','region'):
+                for field in ('title','category','language','keywords','engagement','likes','views','comments_count','shares','region'):
                     if field in post: items[archive_id][field]=post[field]
                 merged = merge_observations(old, items[archive_id])
                 from analytics_snapshot import normalize

@@ -132,6 +132,9 @@ def telegram_html(source,limit,body):
         if not any(parts) and not media: continue
         item=post(source,'telegram:'+identity.lower(),'https://t.me/'+identity,
                   '\n'.join(parts),stamp.get('datetime') if stamp else None,media)
+        from engagement_metrics import telegram_counters
+        metrics = telegram_counters(node)
+        if metrics: item['engagement'] = metrics
         from social_links import outbound
         item.update(outbound(str(text) if text else ''))
         items.append(item)
