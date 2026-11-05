@@ -161,9 +161,9 @@ def collect(catalog,state,registry,output,schedule=None):
              '--telegram-history','--sources',str(output/'sources.json'),
              '--cursors',str(output/'cursors.json'),'--registry',str(output/'registry.json'),
              '--output',str(output/'result'),'--sources-per-platform','0','--posts','30',
-             '--window-hours','0','--concurrency','4']
+             '--window-hours','0','--concurrency','6']
     if schedule:
-        command.extend(['--stream-results','--batch-seconds','90','--source-timeout','65'])
+        command.extend(['--stream-results','--batch-seconds','105','--source-timeout','65'])
     # Silence child traceback/text; it can contain fetched URLs or private rows.
     proc=subprocess.Popen(command,env=collector_environment(run_id),cwd=OPS.parent,
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
@@ -294,10 +294,11 @@ def run():
                 refreshed=time.monotonic()
             remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             catalog=merge_catalog(shipped,remote)
-            state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+            state=feed.verified_state if feed.verified_state is not None else store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+            feed.catalog=catalog
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
             schedule.sync(catalog,state,enabled)
-            sources=schedule.claim(time.time(),limit=32)
+            sources=schedule.claim(time.time(),limit=64)
             chosen={**catalog,'sources':sources,'live_lane':'all','live_order':[s['id'] for s in sources]}
             emit('schedule_status',target_seconds=300,**schedule.metrics(time.time()))
             if chosen['sources']:
@@ -326,9 +327,9 @@ def run():
                 emit('analytics_publish_failed',error_type=type(error).__name__)
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
-            monitor=store.read_json('monitor.json') or {}
+            monitor=feed.monitor if feed.monitor is not None else store.read_json('monitor.json') or {}
             monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
-                                'source_concurrency':4,'browser_contexts':1,'batch_limit':32,
+                                'source_concurrency':6,'browser_contexts':1,'batch_limit':64,
                                 'archive_posts':len(feed.snapshot['items']),'feed_sequence':feed.head['last'] if feed.head else 0,
                                 'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',
                                 'last_successful_delivery':pending.last_delivery,'archive_write_failures_this_session':pending.write_failures,

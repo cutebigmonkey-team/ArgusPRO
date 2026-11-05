@@ -28,7 +28,7 @@ def deliver(store, package, report, *, before_readback=None):
     write_monitor(store,report,snapshot)
 
 
-def write_monitor(store,report,snapshot):
+def write_monitor(store,report,snapshot,*,verified_state=None,catalog=None):
     from datetime import datetime,timezone
     from collection_health import summarize
     from monitoring_metrics import summarize as monitoring_summary
@@ -38,12 +38,13 @@ def write_monitor(store,report,snapshot):
     monitor[lane]={'run_id':report['run_id'],'checked_at':report['updated_at'],'first_started':first,
         'first_news':report.get('news_signals',{}).get(first),'selected':len(report['sources']),
         'new_to_archive':report['new_to_archive'],'archive_verified':sum(row.get('archived_posts',0) for row in report['sources'])}
-    catalog=store.read_json('sources.json') or {}
-    state=store.read_json('collection-cursors.json') or {}
+    if catalog is None:catalog=store.read_json('sources.json') or {}
+    state=verified_state if verified_state is not None else store.read_json('collection-cursors.json') or {}
     when=datetime.now(timezone.utc)
     monitor['source_health']=summarize(catalog,state,snapshot['items'],when)
     monitor['coverage']=monitoring_summary(catalog,state,snapshot['items'],when)
     store.json('monitor.json',monitor,mutable=True)
+    return monitor
 
 
 def drain(store, package, report, *, before_readback=None, journal=None):

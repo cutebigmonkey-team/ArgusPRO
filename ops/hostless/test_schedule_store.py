@@ -134,7 +134,7 @@ class DurableSchedule(unittest.TestCase):
             {**source('z'+str(i),'rss'),'url':f'https://host{i}.example/feed'} for i in range(20)]}
         self.queue.sync(catalog,{}, {'instagram','rss'})
         selected=self.queue.claim(1000,limit=32)
-        self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),4)
+        self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),5)  # 100s / (10s estimate + 8s pacing)
         self.assertGreater(sum(s['platform']=='rss' for s in selected),1)
 
     def test_changed_url_cannot_inherit_pending_result_health(self):
@@ -146,6 +146,35 @@ class DurableSchedule(unittest.TestCase):
         row=self.queue.execute('SELECT * FROM runtime_schedule WHERE id=?',(s['id'],)).fetchone()
         self.assertEqual(json.loads(row['health']),{})
         self.assertEqual(row['next_check_at'],0)
+
+    def test_recent_publisher_keeps_a_live_turn_without_starving_backlog(self):
+        live=source('z','instagram')
+        catalog={'sources':[source('a'+str(i),'instagram') for i in range(10)]+[live,source('rss','rss')]}
+        health={'url':live['url'],'last_checked_at':iso(900),'last_success_at':iso(900),
+                'last_post_published_at':iso(890),'collector_status':'ok','next_check_at':iso(1000)}
+        self.queue.sync(catalog,{'incremental_polling':{'z':health}},{'instagram','rss'})
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=900 WHERE id=?',('z',))
+        self.db.commit()
+        selected=self.queue.claim(1000,limit=4)
+        self.assertIn('z',{s['id'] for s in selected})
+        self.assertIn('rss',{s['id'] for s in selected})
+        self.assertEqual(sum(s['id'].startswith('a') for s in selected),2)
+
+    def test_live_preference_never_bypasses_retry_after(self):
+        live=source('z','instagram')
+        health={'url':live['url'],'last_checked_at':iso(900),'last_success_at':iso(900),
+                'last_post_published_at':iso(890),'collector_status':'ok','next_check_at':iso(1600)}
+        self.queue.sync({'sources':[source('a','instagram'),live]},
+                        {'incremental_polling':{'z':health}},{'instagram'})
+        self.assertEqual([s['id'] for s in self.queue.claim(1000,limit=4)],['a'])
+
+    def test_single_slot_keeps_oldest_source_rotation(self):
+        live=source('z','instagram')
+        health={'url':live['url'],'last_checked_at':iso(900),'last_success_at':iso(900),
+                'last_post_published_at':iso(890),'collector_status':'ok','next_check_at':iso(1000)}
+        self.queue.sync({'sources':[source('a','instagram'),live]},
+                        {'incremental_polling':{'z':health}},{'instagram'})
+        self.assertEqual([s['id'] for s in self.queue.claim(1000,limit=1)],['a'])
 
 
 if __name__=='__main__':unittest.main()

@@ -111,9 +111,15 @@ def uploads(channel, start):
     return slots
 
 
-def collect(source, previous, *, backfill=False,details=4,seconds=45):
+def collect(source, previous, *, backfill=False,details=4,seconds=45,reuse_channel=False):
     deadline=time.monotonic()+seconds
-    channel=resolve(source,fetch)
+    resolved=previous.get('channel_resolved_at')
+    try:age=(datetime.now(timezone.utc)-instant(resolved)).total_seconds() if resolved else -1
+    except (ValueError,TypeError):age=-1
+    cached=(reuse_channel and not backfill and previous.get('url')==source['url'] and
+            re.fullmatch(CHANNEL,str(previous.get('channel',''))) and 0<=age<900)
+    channel=previous['channel'] if cached else resolve(source,fetch)
+    resolved=resolved if cached else now()
     if source.get('backfill_url'):
         u=urlsplit(source['backfill_url'])
         ids=parse_qs(u.query).get('v',[])
@@ -145,7 +151,7 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45):
     head=[p['canonical_key'].split(':',1)[1] for p in rows]
     attempts=[{'tool':'youtube_native_atom','posts':len(rows),'status':atom_status if rows or atom_status!='ok' else 'no_public_posts'}]
     if previous.get('channel')!=channel:previous={}
-    state={**previous,'channel':channel,'url':source['url'],'head':head,'updated_at':now()}
+    state={**previous,'channel':channel,'channel_resolved_at':resolved,'url':source['url'],'head':head,'updated_at':now()}
     cutoff=datetime.min.replace(tzinfo=timezone.utc) if backfill else datetime.now(timezone.utc)-timedelta(hours=48)
     if backfill and not previous.get('history_initialized'):
         state.update(start=1,pending=[],boundary=[],page_recent=False,history_initialized=True)

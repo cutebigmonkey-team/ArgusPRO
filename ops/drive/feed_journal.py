@@ -78,6 +78,7 @@ class FeedJournal:
         self.compacted=time.monotonic()
         self.pages=0; self.bytes=0
         self.last_write_seconds=None
+        self.verified_state=None;self.monitor=None;self.catalog=None
         from analytics_snapshot import AnalyticsIndex
         self.analytics=AnalyticsIndex(self.snapshot['items'],(store.read_json('sources.json') or {}).get('sources',[]))
 
@@ -130,8 +131,10 @@ class FeedJournal:
                        previous_snapshot=self.snapshot,commit_callback=self.commit)
         self.verify_head()
         confirm_collection(self.snapshot,result,report)
-        if not report.get('permalink_backfill'):commit(self.store,report,snapshot=self.snapshot)
-        write_monitor(self.store,report,self.snapshot)
+        if not report.get('permalink_backfill'):
+            self.verified_state=commit(self.store,report,snapshot=self.snapshot,return_state=True)
+        else:self.verified_state=None
+        self.monitor=write_monitor(self.store,report,self.snapshot,verified_state=self.verified_state,catalog=self.catalog)
 
     def compact(self,force=False):
         if not force and self.pages<120 and self.bytes<16*1024**2 and time.monotonic()-self.compacted<3600:return False

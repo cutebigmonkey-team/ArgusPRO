@@ -499,6 +499,7 @@ async def run(args):
     import depth
     backfill=getattr(args,'backfill',False)
     depth.mode.set('backfill' if backfill else 'live')
+    depth.bounded_poll.set(bool(incremental and getattr(args,'stream_results',False)))
     batch_time=dt.datetime.now(dt.timezone.utc)
     hours=0 if backfill else getattr(args,'window_hours',0)
     since=batch_time-dt.timedelta(hours=hours) if hours and not catalog.get('permalink_backfill') else None
@@ -514,6 +515,7 @@ async def run(args):
         polling=state.get('history_polling' if backfill else 'incremental_polling' if incremental else 'polling',{})
     concurrency=getattr(args,'concurrency',None) or (4 if incremental else 3)
     semaphore=asyncio.Semaphore(concurrency)
+    browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
     # One in-flight source per sensitive platform in each runner. Keep other
     # platforms free to progress while this platform is cooling down.
     paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
@@ -577,6 +579,8 @@ async def run(args):
             if (incremental and cursor.get('url')==source['url'] and cursor.get('sitemap_next') and latest
                     and dt.timedelta(0)<=batch_time-instant(latest)<=dt.timedelta(minutes=30)):
                 page_budget=min(depth.CONFIG['live']['target_max_pages_per_source'],max(page_budget,3*depth.CONFIG['platforms']['rss']['live_pages']))
+            if depth.bounded_poll.get():
+                page_budget=min(page_budget,depth.policy(source['platform'])[0])
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
                       'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
                       'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}
@@ -640,7 +644,8 @@ async def run(args):
                 from youtube_history import collect as collect_youtube
                 cursor=cursors.get(source['id'],{})
                 items,status,attempts,update=await asyncio.to_thread(collect_youtube,source,cursor if cursor.get('url')==source['url'] else {},
-                    backfill=backfill,details=depth.CONFIG['platforms']['youtube'][depth.mode.get()+'_details'],seconds=seconds)
+                    backfill=backfill,details=2 if depth.bounded_poll.get() else depth.CONFIG['platforms']['youtube'][depth.mode.get()+'_details'],
+                    seconds=seconds,reuse_channel=depth.bounded_poll.get())
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
                 items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
@@ -787,9 +792,9 @@ async def run(args):
                             return skipped(source,'deferred_budget')
                         timeout=getattr(args,'source_timeout',165)
                         if getattr(args,'stream_results',False):
-                            timeout=min(timeout,{'rss':45,'mailru':45,'telegram':45,'instagram':45,
-                                                 'tiktok':60,'youtube':65,'facebook':65,'threads':65,
-                                                 'vk':45,'ok':45,'whatsapp':20,'x':45}.get(source['platform'],65))
+                            timeout=min(timeout,{'rss':35,'mailru':35,'telegram':35,'instagram':35,
+                                                 'tiktok':40,'youtube':45,'facebook':40,'threads':40,
+                                                 'vk':35,'ok':35,'whatsapp':20,'x':35}.get(source['platform'],45))
                         await asyncio.wait_for(collect_one(source),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
@@ -808,11 +813,16 @@ async def run(args):
                             row['pooled_http']={k:round(v,3) for k,v in transport.items()}
                             break
                     stream_result(source)
-            if platform not in locks:return await bounded()
+            async def admitted():
+                # Waiting for the single browser must not occupy HTTP slots.
+                if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:
+                    async with browser_gate:return await bounded()
+                return await bounded()
+            if platform not in locks:return await admitted()
             async with locks[platform]:
                 delay=paced[platform]-(time.monotonic()-last_finished.get(platform,0))
                 if delay>0:await asyncio.sleep(delay)
-                await bounded()
+                await admitted()
                 last_finished[platform]=time.monotonic()
         selected=[];summaries=[]
         for platform in PLATFORMS:

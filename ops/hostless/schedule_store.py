@@ -90,13 +90,28 @@ class ScheduleStore:
         rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1 AND next_check_at<=?
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
             ORDER BY last_reserved_at, next_check_at, priority DESC, id''',(now,now)).fetchall()
-        # Oldest sources win, with one reserved turn per waiting platform. The
-        # remaining capacity is source-based, not equal shares for 3 vs 628 rows.
-        first, rest, seen = [], [], set()
+        # Give each platform a live turn before draining its discovery backlog.
+        # Prefer an overdue, recently successful publisher for that single turn;
+        # the rest of the batch still rotates oldest-first through ALL sources.
+        # Eligibility/cooldowns above and circuits below remain authoritative.
+        groups = {}
         for row in rows:
             platform=json.loads(row['source'])['platform']
-            (rest if platform in seen else first).append(row)
-            seen.add(platform)
+            groups.setdefault(platform,[]).append(row)
+        first=[]
+        for candidates in groups.values():
+            live=[]
+            for row in candidates:
+                health=json.loads(row['health'])
+                last_success=stamp(health.get('last_success_at'))
+                last_post=max(stamp(health.get('last_post_published_at')),stamp(health.get('last_new_post_at')))
+                if (limit>len(groups) and last_success and last_post and
+                        0 <= now-last_success <= 86400 and 0 <= now-last_post <= 86400 and
+                        health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
+                    live.append(row)
+            first.append((live or candidates)[0])
+        reserved={row['id'] for row in first}
+        rest=[row for row in rows if row['id'] not in reserved]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
         probed=set()
@@ -115,8 +130,8 @@ class ScheduleStore:
             pacing={'instagram':8,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
             group=platform if pacing else urlsplit(source['url']).hostname
-            if platform_seconds.get(group,0)+cost+pacing>80 and group in platform_seconds:continue
-            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>240): continue
+            if platform_seconds.get(group,0)+cost+pacing>100 and group in platform_seconds:continue
+            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>400): continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select
             # the same candidate but cannot obtain the same live lease.

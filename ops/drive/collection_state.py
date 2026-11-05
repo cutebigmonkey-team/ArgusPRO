@@ -11,7 +11,7 @@ from source_health import update
 from url_identity import archive_identities
 
 
-def commit(store,report,*,snapshot=None):
+def commit(store,report,*,snapshot=None,return_state=False):
     state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
     items=(snapshot if snapshot is not None else load_snapshot(store))['items']
     archived=archive_identities(items)
@@ -80,7 +80,9 @@ def commit(store,report,*,snapshot=None):
     state['first_news']=pending_news(items,state.get('incremental_polling',{}),datetime.now(timezone.utc))
     state['news_snapshot_sha']=(store.read_json('catalog.json') or {}).get('snapshot_sha256')
     state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
-    if store.read_json('collection-cursors.json')!=state: raise ValueError('cursor_readback_mismatch')
+    verified=store.read_json('collection-cursors.json')
+    if verified!=state: raise ValueError('cursor_readback_mismatch')
+    if return_state:return verified
     return {'telegram_sources_with_cursor':len(state['sources']),
             'public_history_exhausted':sum(bool(s.get('exhausted')) for s in state['sources'].values())}
 

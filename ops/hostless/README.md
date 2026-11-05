@@ -21,13 +21,21 @@ other Drive writers and confirm no job is still running. The PostgreSQL lock
 serializes this worker only: old GitHub workflows do not acquire it. Use one
 replica and stop the old deployment before replacing its running writer.
 
-The worker admits small batches across all eligible platforms. Platforms least
-recently checked get the next turn, then the oldest source within that platform.
-This avoids starving small platforms behind the large Instagram/Facebook queues.
+The worker admits bounded batches across all eligible platforms. Each platform
+gets a turn before the remaining capacity rotates through the oldest sources.
+When capacity remains for backlog, that first turn prefers an overdue publisher
+that both succeeded and produced a post in the last day. All source deadlines
+and platform circuits still apply. This keeps active publishers moving while
+unvisited and quiet sources continue through the rest of the batch.
 Successful quiet polls have a five-minute eligibility target; server cooldowns,
 login/robots blocks and failure backoff remain in force. `schedule_status` reports
 overdue sources explicitly: this free worker does NOT guarantee a five-minute
-check of every source in the 1,198-source catalog. It runs one source at a time.
+check of every source in the 1,198-source catalog. Admission is capped at 64
+sources and estimated platform/runtime budgets; up to six source operations can
+run concurrently, with one browser context. Waiting browser jobs do not hold
+HTTP slots. Live page depth and per-source time are bounded; continuation cursors
+retain pending work. Verified YouTube channel resolution is reused for at most
+15 minutes and only for the same source URL.
 Private browser extraction assets are included and verified at image build time.
 The worker collects Python garbage and returns free glibc heap pages after
 archive work and before browser admission. Numeric `memory_reclaimed` events
