@@ -43,6 +43,7 @@ def normalize(post,row,now):
         origin=post.get('origin','unknown'),parent_id=key(post['platform'],post['id'],parent) if parent else None,
         author=str(row.get('author') or '')[:200],text=text[:16000],url=str(row.get('url') or '')[:2048],
         published_at=timestamp(row.get('published_at')),updated_at=timestamp(row.get('updated_at')),
+        published_at_precision='approximate' if row.get('published_at_precision')=='approximate' else 'source',
         collected_at=iso(now),likes=row.get('likes') if type(row.get('likes')) is int else None,
         sentiment='unknown',collection_status='partial')
 

@@ -35,18 +35,29 @@ def tiktok_metrics(body, item):
 
 def youtube_metrics(body, video):
     def js(name):
-        match = re.search(rb'\b'+name.encode()+rb'\s*=\s*',body)
-        try: return json.JSONDecoder().raw_decode(body[match.end():].decode('utf-8'))[0] if match else {}
-        except ValueError: return {}
+        for match in re.finditer(rb'\b'+name.encode()+rb'\s*=\s*',body):
+            tail=body[match.end():].decode('utf-8')
+            try:
+                if tail.startswith("'"):
+                    # Mobile YouTube serializes JSON inside a JS string. Parse
+                    # the string as data; never execute scripts from the page.
+                    from yt_dlp.utils import js_to_json
+                    literal=re.match(r"'(?:[^'\\]|\\.)*'",tail)
+                    value=json.loads(js_to_json(literal[0])) if literal else None
+                else:value=json.JSONDecoder().raw_decode(tail)[0]
+                if isinstance(value,str):value=json.loads(value)
+                if isinstance(value,dict):return value
+            except ValueError:continue
+        return {}
     player = js('ytInitialPlayerResponse')
     details = player.get('videoDetails',{})
-    if details.get('videoId') != video: return {}
+    data=js('ytInitialData')
+    endpoint=data.get('currentVideoEndpoint',{}).get('watchEndpoint',{}).get('videoId')
+    if details.get('videoId') not in (None,video) or endpoint not in (None,video):return {}
+    if details.get('videoId')!=video and endpoint!=video:return {}
     result = {}
     views = str(details.get('viewCount',''))
     if re.fullmatch(r'\d{1,16}',views) and int(views)<=9007199254740991: result['views']=int(views)
-    data=js('ytInitialData')
-    endpoint=data.get('currentVideoEndpoint',{}).get('watchEndpoint',{}).get('videoId')
-    if endpoint and endpoint!=video: return result
     def text(value):
         if isinstance(value,str):return value
         if not isinstance(value,dict):return ''
@@ -55,14 +66,21 @@ def youtube_metrics(body, video):
         label=text(value).strip()
         match=re.search(r'\d[\d,\s.]*[KMB]?',label,re.I)
         return displayed_count(match[0]) if match else None
-    content=data.get('contents',{}).get('twoColumnWatchNextResults',{}).get('results',{}).get('results',{}).get('contents',[])
+    layout=data.get('contents',{})
+    layout=layout.get('twoColumnWatchNextResults') or layout.get('singleColumnWatchNextResults') or {}
+    content=layout.get('results',{}).get('results',{}).get('contents',[])
+    content=content+[section for item in content for section in item.get('slimVideoMetadataSectionRenderer',{}).get('contents',[])]
     for section in content:
         primary=section.get('videoPrimaryInfoRenderer',{})
         stack=list(primary.get('videoActions',{}).get('menuRenderer',{}).get('topLevelButtons',[]))
+        stack.extend(section.get('slimVideoActionBarRenderer',{}).get('buttons',[]))
         while stack:
             value=stack.pop()
             if isinstance(value,list):stack.extend(value)
             elif isinstance(value,dict):
+                if value.get('iconName')=='LIKE':
+                    amount=displayed_count(text(value.get('title')))
+                    if amount is not None:result['likes']=amount
                 for field in ('label','accessibilityText'):
                     label=value.get(field)
                     if isinstance(label,str) and (re.search(r'^\d[\d,\s.]*[KMB]?\s+likes?\b',label,re.I) or

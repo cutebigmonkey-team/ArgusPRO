@@ -28,7 +28,13 @@ page is a complete search. Browser cache is limited to 12 pages and DOM to 500 r
 
 ## Adapters and actual limits
 
-- YouTube: installed yt-dlp, no key/cookies/media downloads. Up to 200 latest
+- YouTube: pinned youtube-comment-downloader reads public comment continuations
+  directly, without user keys, login cookies or player/media downloads. Each request
+  has a bounded timeout, one attempt and a total 24-second cooperative budget.
+  Previously received rows survive a later request error; 429 retains Retry-After.
+  Relative YouTube publication labels are marked approximate after date parsing.
+  The older yt-dlp path remains a fallback only when the package is unavailable.
+  Up to 200 latest
   comments, including bounded replies, per visit. Always marked partial; public
   bot/login restrictions remain visible. Optional Data API implementation supports
   durable pagination of roots and replies when an operator already has a key.

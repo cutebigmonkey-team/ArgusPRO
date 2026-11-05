@@ -2,11 +2,13 @@ import json
 import sqlite3
 import sys
 import unittest
+import types
+import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 for p in ('hostless','drive','collect','local-storage'):sys.path.insert(0,str(Path(__file__).resolve().parents[1]/p))
 from comments_store import Comments,key
-from comment_adapters import collect,youtube,wordpress
+from comment_adapters import collect,youtube,wordpress,youtube_public
 from test_publish import MemoryStore
 
 
@@ -79,6 +81,34 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(answer['cursor'],{'page':'page2','replies':['a']})
         with patch.dict('os.environ',{'ARGUS_YOUTUBE_API_KEY':'test'}),patch('comment_adapters.get',return_value={'items':[{'id':'b','snippet':{'textOriginal':'Reply','parentId':'a'}}]}):second=youtube(post,answer['cursor'])
         self.assertEqual(second['rows'][0]['parent_id'],'a');self.assertEqual(second['cursor']['page'],'page2')
+    def test_keyless_youtube_reader_bounds_results_and_retains_replies(self):
+        session=Mock();session.request.return_value.status_code=200
+        class Reader:
+            def __init__(self):self.session=session
+            def get_comments(self,video,**kwargs):
+                self.session.request('GET','https://www.youtube.com/watch?v='+video)
+                yield dict(cid='root.reply',reply=True,text='Response',votes='1.2K',time_parsed=1793880000)
+                for n in range(250):yield dict(cid=str(n),text='Public',votes='12')
+        module=types.SimpleNamespace(YoutubeCommentDownloader=Reader,SORT_BY_RECENT=1)
+        original_request=session.request
+        with patch.dict(sys.modules,{'youtube_comment_downloader':module}):
+            answer=youtube_public(dict(url='https://youtu.be/abcdefghijk'),None)
+        self.assertEqual(len(answer['rows']),200);self.assertEqual(answer['status'],'partial')
+        self.assertEqual(answer['rows'][0]['parent_id'],'root');self.assertIsNone(answer['rows'][0]['likes'])
+        self.assertEqual(answer['rows'][0]['published_at_precision'],'approximate')
+        self.assertLessEqual(sum(original_request.call_args.kwargs['timeout']),8)
+        session.close.assert_called_once()
+    def test_keyless_youtube_keeps_partial_rows_and_retry_after(self):
+        class Reader:
+            def __init__(self):self.session=Mock()
+            def get_comments(self,*args,**kwargs):
+                yield dict(cid='one',text='Public')
+                raise urllib.error.HTTPError('https://www.youtube.com',429,'limited',{'Retry-After':'120'},None)
+        module=types.SimpleNamespace(YoutubeCommentDownloader=Reader,SORT_BY_RECENT=1)
+        with patch.dict(sys.modules,{'youtube_comment_downloader':module}):
+            answer=youtube_public(dict(url='https://www.youtube.com/watch?v=abcdefghijk'),None)
+        self.assertEqual(answer['status'],'rate_limited');self.assertEqual(answer['retry_after'],120)
+        self.assertEqual(len(answer['rows']),1)
     def test_wordpress_detects_endpoint_and_strips_html(self):
         post={**self.post,'platform':'rss','url':'https://example.org/news/'}
         html=b'<link rel="alternate" type="application/json" href="https://example.org/wp-json/wp/v2/posts/123">'

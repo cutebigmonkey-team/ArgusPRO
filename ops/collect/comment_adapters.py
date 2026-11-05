@@ -63,6 +63,63 @@ def youtube(post, cursor):
 
 
 def youtube_public(post,cursor):
+    """Read public comment continuations directly; no player/media extraction."""
+    try:
+        from youtube_comment_downloader import YoutubeCommentDownloader,SORT_BY_RECENT
+    except ImportError:
+        return youtube_ytdlp(post,cursor)
+    u=urlsplit(post['url'])
+    if u.hostname not in ('www.youtube.com','youtube.com','m.youtube.com','youtu.be'):
+        return result(status='unsupported',reason='invalid_youtube_url')
+    video=parse_qs(u.query).get('v',[''])[0]
+    if u.hostname=='youtu.be':video=u.path.strip('/')
+    if not video:
+        match=re.search(r'/(?:shorts|embed)/([\w-]{11})',u.path);video=match[1] if match else ''
+    if not re.fullmatch(r'[\w-]{11}',video):return result(status='unsupported',reason='video_id_missing')
+    deadline=time.monotonic()+24
+    class Reader(YoutubeCommentDownloader):
+        def ajax_request(self,endpoint,ytcfg,**kwargs):
+            return super().ajax_request(endpoint,ytcfg,retries=1,sleep=0,timeout=8)
+    client=Reader();request=client.session.request
+    def bounded_request(method,url,**kwargs):
+        if urlsplit(url).hostname not in ('www.youtube.com','youtube.com','consent.youtube.com'):
+            raise ValueError('unexpected_comment_endpoint')
+        left=deadline-time.monotonic()
+        if left<1:raise TimeoutError('comment_page_deadline')
+        kwargs['timeout']=(min(3,left/2),min(5,left/2))
+        response=request(method,url,**kwargs)
+        if response.status_code>=400:
+            raise urllib.error.HTTPError(url,response.status_code,'public_comment_http_error',response.headers,None)
+        return response
+    client.session.request=bounded_request
+    rows=[]
+    try:
+        for c in client.get_comments(video,sort_by=SORT_BY_RECENT,sleep=0):
+            identity=str(c.get('cid') or '')
+            if not identity or not c.get('text'):continue
+            votes=str(c.get('votes','')).replace(',','').replace(' ','')
+            rows.append(dict(id=identity,parent_id=identity.split('.')[0] if c.get('reply') and '.' in identity else None,
+                text=c['text'],author=c.get('author'),published_at=c.get('time_parsed'),published_at_precision='approximate',
+                likes=int(votes) if votes.isdigit() else None,
+                url='https://www.youtube.com/watch?'+urlencode({'v':video,'lc':identity})))
+            if len(rows)>=200 or time.monotonic()>=deadline:break
+    except urllib.error.HTTPError as error:
+        if not rows:raise
+        if error.code==429:
+            try:retry=float(error.headers.get('Retry-After',0))
+            except (ValueError,TypeError):
+                try:retry=max(0,parsedate_to_datetime(error.headers['Retry-After']).timestamp()-time.time())
+                except Exception:retry=0
+            return result(rows,'rate_limited','http_429',retry_after=retry)
+        return result(rows,'partial','youtube_public_interrupted')
+    except Exception:
+        if rows:return result(rows,'partial','youtube_public_interrupted')
+        raise
+    finally:client.session.close()
+    return result(rows,'partial','youtube_public_bounded_200') if rows else result(status='failed',reason='youtube_comments_not_verified')
+
+
+def youtube_ytdlp(post,cursor):
     """Use the existing yt-dlp dependency, without keys, cookies or video downloads."""
     import yt_dlp
     from yt_dlp.utils import DownloadError
