@@ -1,0 +1,111 @@
+// Translate the verified private snapshot into the existing Argus UI contract.
+// No fixtures, remote images, or invented engagement/sentiment data.
+import {assessment,enrichSummary} from './analysis.mjs';
+import {captureLabel} from './catalog.mjs';
+import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+export const safeUrl = value => {
+  try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
+  catch { return ''; }
+};
+const string = value => typeof value === 'string' ? value : '';
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+const known = value => Number.isSafeInteger(value) && value >= 0;
+function sourceIdentity(item,url,sourceUrl,name) {
+  if(item.source_id||sourceUrl||name)return string(item.source_id)||sourceUrl||name;
+  if(!url)return '';
+  const u=new URL(url), parts=u.pathname.split('/').filter(Boolean);
+  if(['t.me','telegram.me'].includes(u.hostname))return parts[0]?u.hostname+'/'+(parts[0]==='s'?parts[1]:parts[0]):'';
+  if(['rss','web','website'].includes(item.platform))return u.hostname;
+  return '';
+}
+export function toPost(item) {
+  const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
+  const name = string(item.source_name);
+  let text = string(item.text);
+  const capture=captureLabel(item);
+  if (capture) text = text ? capture+'\n\n'+text : capture;
+  if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
+  return {
+    id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
+    sourceId: sourceIdentity(item,url,sourceUrl,name),
+    sourceName: name || item.platform, region: string(item.region),
+    publishedAt: string(item.published_at),
+    discoveredAt: string(item.discovered_at) || string(item.observed_at),
+    publicationAt: string(item.published_at),
+    publicationDay: publicationDay(item.published_at),
+    text, title: string(item.title), url, imageUrl: '', mentionTone: '',
+    likes: count(item.likes), views: count(item.views), commentsCount: count(item.comments_count),
+    viewsKnown:known(item.views),commentsKnown:known(item.comments_count),engagementKnown:known(item.likes)&&known(item.comments_count),
+  };
+}
+export function createWorkspaceData(snapshot, analysis = null, registered = []) {
+  const orderTime = value => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const posts = snapshot.items.filter(p => !p.sample).map(toPost).sort(newest('publishedAt'));
+  for (const p of posts) {
+    const a = assessment(analysis,p.id);
+    p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
+  }
+  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
+  const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
+  const sourceMap = new Map();
+  for(const r of registered) {
+    const id=r.platform+':'+r.id;
+    sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
+      status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});
+  }
+  for (const p of posts) {
+    const key = p.platform + ':' + p.sourceId;
+    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:p.publishedAt, url:''});
+    const s = sourceMap.get(key); s.postCountTotal++;
+    if(!s.lastPostAt) s.lastPostAt=p.publishedAt;
+    if (Date.now() - Date.parse(p.publishedAt) <= 86400000 && Date.parse(p.publishedAt) <= Date.now()) s.postCount24h++;
+  }
+  return function response(path) {
+    const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    const isAnalytics=u.pathname==='/api/analytics/summary', now=Date.now();
+    const match = posts.filter(p =>
+      (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
+      (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
+      (!q.get('region') || p.region === q.get('region')) &&
+      ((!isAnalytics && !q.has('from') && !q.has('to')) ||
+       withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
+    let body;
+    switch (u.pathname) {
+      case '/api/posts': case '/fixtures/posts.json': {
+        const keyword = (q.get('keyword') || '').normalize('NFC').toLowerCase();
+        const hits = keyword ? match.filter(p => [p.title,p.text].some(text =>
+          text.normalize('NFC').toLowerCase().includes(keyword))) : match;
+        body = {posts: q.get('sort') === 'discovered_at' ? hits.sort(newest('discoveredAt')) : hits}; break;
+      }
+      case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
+      case '/fixtures/regions.json': body = {regions}; break;
+      case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
+      case '/api/analytics/summary': {
+        const days = new Map(), byPlatform = new Map(), byRegion = new Map();
+        for (const p of match) {
+          const date = publicationDay(p.publicationAt);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.set(date, (days.get(date) || 0) + 1);
+          byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
+          if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
+        }
+        body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
+          totalViews:match.every(p=>p.viewsKnown)?match.reduce((n,p)=>n+p.views,0):null,
+          totalComments:match.every(p=>p.commentsKnown)?match.reduce((n,p)=>n+p.commentsCount,0):null,
+          totalInteractions:match.every(p=>p.engagementKnown)?match.reduce((n,p)=>n+p.likes+p.commentsCount,0):null,
+          sentiment:{positive:0,neutral:0,negative:0},
+          undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
+          postsByDay:continuousDays(days,q.get('from'),q.get('to')),
+          platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
+          regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
+        enrichSummary(body,match,analysis);
+        break;
+      }
+      default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
+    }
+    return JSON.stringify({status:200,body});
+  };
+}
