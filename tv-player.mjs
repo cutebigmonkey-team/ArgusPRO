@@ -19,7 +19,7 @@ export class TVPlayer {
     Object.assign(this,{host,channel,onState,onSuccess,onAudioIntent,volume});this.muted=true;this.epoch=0;this.destroyed=false;this.sourceIndex=0;
     this.sources=[...channel.sources];const index=this.sources.findIndex(s=>s.id===preferredSource);
     if(index>0)this.sources.unshift(...this.sources.splice(index,1));
-    this.health=new StreamHealth({emit:onState,reconnect:()=>{this.sourceIndex=(this.sourceIndex+1)%Math.max(1,this.sources.length);void this.connect();}});
+    this.health=new StreamHealth({emit:value=>onState({...value,sourceId:this.sources[this.sourceIndex]?.id}),reconnect:()=>{this.sourceIndex=(this.sourceIndex+1)%Math.max(1,this.sources.length);void this.connect();}});
     if(Number.isFinite(Date.parse(lastSuccess)))this.health.lastSuccess=Date.parse(lastSuccess);
     this.cleanups=[];void this.connect();
   }
@@ -34,14 +34,14 @@ export class TVPlayer {
       if(restricted&&this.sourceIndex+1<this.sources.length){this.sourceIndex++;void this.connect();return;}
       this.cleanup();this.health.failure(message,{restricted});};
     const success=()=>{if(!active())return;this.health.connected();this.onSuccess?.(source.id);};
-    let lastProgress=Date.now(),previous=-1,confirmedLive=false;
+    let lastProgress=Date.now(),previous=-1,confirmedLive=false,confirmYoutube=()=>{};
     const audioWatch=setInterval(()=>{if(active()&&this.youtube&&this.muted&&this.youtube.isMuted?.()===false)this.onAudioIntent?.();},500);
     this.cleanups.push(()=>clearInterval(audioWatch));
     const watchdog=setInterval(()=>{
       if(!active())return;
       if(['PAUSED','WAITING','RESTRICTED','OFFLINE'].includes(this.health.status))return;
       const position=this.youtube?.getCurrentTime?.()??this.media?.currentTime??-1;
-      if(position>previous+.05){previous=position;lastProgress=Date.now();if(confirmedLive&&this.health.status!=='LIVE')success();this.health.progress();}
+      if(position>previous+.05){previous=position;lastProgress=Date.now();if(!confirmedLive&&this.youtube?.getPlayerState?.()===1)confirmYoutube();if(confirmedLive&&this.health.status!=='LIVE')success();this.health.progress();}
       else if(Date.now()-lastProgress>35000)fail('Потік не просувається');
     },5000);this.cleanups.push(()=>clearInterval(watchdog));
     try {
@@ -57,22 +57,24 @@ export class TVPlayer {
         iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';iframe.allowFullscreen=true;
         iframe.referrerPolicy='strict-origin-when-cross-origin';this.host.append(iframe);
         const player=new YT.Player(iframe,{events:{
-          onReady:()=>{if(active()){player.mute();player.setVolume(this.volume);player.playVideo();}},
+          onReady:()=>{if(active()){player.mute();player.setVolume(this.volume);player.playVideo();if(player.getPlayerState?.()===1)confirmYoutube();}},
           onAutoplayBlocked:()=>{if(active())this.health.state('WAITING','Натисніть Play у плеєрі');},
           onError:e=>fail(({100:'YouTube: ефір недоступний або приватний',101:'YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»',150:'YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»',153:'YouTube: не вдалося перевірити сайт вбудовування'})[e.data]||'YouTube: '+e.data,[100,101,150,153].includes(e.data)),
           onStateChange:e=>{
             if(!active())return;
-            if(e.data===1){
+            if(e.data===1)confirmYoutube();
+            else if(e.data===0){delete source.videoId;delete source.candidateVideoId;delete source.verifiedLiveAt;fail('LIVE-сесію завершено; пошук актуального ефіру');}
+            else if(e.data===2)this.health.state('PAUSED','На паузі');
+            else if(e.data===3){lastProgress=Date.now();this.health.state('BUFFERING','Буферизація');}
+          }
+        }});
+        confirmYoutube=()=>{if(!active())return;
               const data=player.getVideoData?.()||{};
               if(data.isLive===false){fail('Завершений ефір не відтворюється');return;}
               confirmedLive=data.isLive===true||(fresh&&data.video_id===source.videoId);
               if(confirmedLive)success();else {player.pauseVideo();this.health.state('UNKNOWN','LIVE не підтверджено; відтворення призупинено');}
               this.setAudio(this.muted,this.volume);lastProgress=Date.now();
-            } else if(e.data===0){delete source.videoId;delete source.candidateVideoId;delete source.verifiedLiveAt;fail('LIVE-сесію завершено; пошук актуального ефіру');}
-            else if(e.data===2)this.health.state('PAUSED','На паузі');
-            else if(e.data===3){lastProgress=Date.now();this.health.state('BUFFERING','Буферизація');}
-          }
-        }});this.youtube=player;this.cleanups.push(()=>player.destroy());
+        };this.youtube=player;this.cleanups.push(()=>player.destroy());
       } else if(source.type==='iframe') {
         const iframe=document.createElement('iframe');iframe.src=source.url;iframe.title=this.channel.name;
         iframe.allow='fullscreen; encrypted-media; picture-in-picture';iframe.allowFullscreen=true;
@@ -131,6 +133,7 @@ export class TVPlayer {
   quality(value){if(this.hls)this.hls.currentLevel=Number(value);
     if(this.shaka){this.shaka.configure({abr:{enabled:value==='-1'}});const track=this.shaka.getVariantTracks().find(t=>String(t.id)===value);if(track)this.shaka.selectVariantTrack(track,true);}}
   retry(){this.health.manual();}
+  selectSource(id){const index=this.sources.findIndex(s=>s.id===id);if(index<0)return;this.sourceIndex=index;this.health.manual(()=>void this.connect());}
   suspend(){this.cleanup();this.health.dispose();this.onState({status:'PAUSED',reason:'Призупинено поза видимою областю'});}
   destroy(){this.destroyed=true;this.health.dispose();this.cleanup();}
 }
