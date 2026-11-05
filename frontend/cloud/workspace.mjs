@@ -1,4 +1,7 @@
 import * as drive from './drive.mjs';
+import {createControlCenter} from './control-center.mjs';
+import {assessment} from './analysis.mjs';
+const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
@@ -21,10 +24,12 @@ if (location.hash === '#/archive') location.replace('./archive/');
 let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
 let sources=[], sourceRevision=0, currentAnalysis=null;
 let publishedAnalytics=null;
+let pendingCritical=new Map();
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
+  if(['#/settings','#/personalization','#/profile','#/help','#/notifications'].includes(location.hash))return;
   if(location.hash==='#/comments') {void comments.refresh();return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
   const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
@@ -35,6 +40,7 @@ function redraw() {
 }
 badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
+  control,
   authenticated:false,
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
@@ -57,6 +63,8 @@ window.ArgusCloud = {
   mountComments(main) {void comments.mount(main);},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
+    pendingCritical.clear();
+    control.clear();
     comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.keywords = createKeywords();
@@ -86,6 +94,10 @@ async function refreshAnalysis(snapshot,current) {
   try {published=await drive.readPublishedAnalytics(snapshot);}
   catch(e) {if(e.status===401)throw e;warning='Snapshot статистики тимчасово недоступний; показано перевірений архів';}
   if(current!==generation || snapshot!==activeSnapshot) return;
+  for(const [id,post] of pendingCritical) {
+    const a=assessment(analysis,id);
+    if(a){if(a.critical?.value===true)control.observePosts([{...post,critical:true}]);pendingCritical.delete(id);}
+  }
   if(analysis!==currentAnalysis || warning!==analysisWarning || published!==publishedAnalytics) {
     publishedAnalytics=published;
     analysisWarning=warning;
@@ -105,6 +117,11 @@ async function refresh() {
     if (current !== generation) return;
     if(snapshot!==activeSnapshot) {
       const ids=new Set(activeSnapshot.items.map(p=>p.id));
+      const fresh=snapshot.items.filter(p=>!ids.has(p.id));
+      if(control.preferences().notifications.priority==='critical') {
+        for(const p of fresh)pendingCritical.set(p.id,p);
+        while(pendingCritical.size>1000)pendingCritical.delete(pendingCritical.keys().next().value);
+      } else control.observePosts(fresh);
       pendingCount+=snapshot.items.filter(p=>!p.sample && !ids.has(p.id)).length;
       badge.hidden=pendingCount===0; badge.textContent='Нові публікації · '+pendingCount;
       activeSnapshot=snapshot;
@@ -116,6 +133,7 @@ async function refresh() {
     if((details || lastDetails===0) && !analysisPending) {
       lastDetails=Date.now(); analysisPending=true;
       void (async()=>{
+        if(control.preferences().notifications.errors) {try{control.observeErrors(await drive.readMonitor());}catch{}}
         const latest=await drive.readSources();
         if(current!==generation) return;
         if(revision===sourceRevision && JSON.stringify(latest)!==JSON.stringify(sources)) {
@@ -139,18 +157,22 @@ button.onclick = async () => {
     if (current !== generation) return;
     sources=rows; activeSnapshot=snapshot; analysisWarning='';
     update(snapshot,null); ArgusCloud.authenticated = true;
+    await control.load();
+    if(current!==generation)return;
     void ArgusCloud.keywords.refresh();
     document.body.classList.add('cloud-authenticated');
     login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
-    if (!location.hash || location.hash === '#/login') history.replaceState(null, '', '#/');
+    if (!location.hash || location.hash === '#/login' || location.hash === '#/') history.replaceState(null, '', '#'+control.preferences().startPage);
     if (!booted) { await window.ArgusModule(); booted = true; }
     else window.dispatchEvent(new PopStateEvent('popstate'));
+    control.apply();
     if (current !== generation) {root.replaceChildren(); return;}
     refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, 7000);
     await refreshAnalysis(snapshot,current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {button.disabled = !drive.secure || !drive.ready;}
 };
+document.getElementById('cloud-alerts').onclick=()=>{location.hash='#/notifications';document.getElementById('cloud-alerts').hidden=true;};
 document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
 document.getElementById('cloud-refresh').onclick = refresh;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

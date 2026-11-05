@@ -25,7 +25,7 @@ def copy(src,relative):
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
-for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs'): copy(source/name,name)
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
@@ -42,7 +42,7 @@ for name in assets:
 (out/'index.html').write_text(html,encoding='utf-8')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','preferences.mjs'):
         copy(source/name,relative+'/'+name)
     (target/'config.js').write_text(config,encoding='utf-8')
     expected.add(relative+'/config.js')

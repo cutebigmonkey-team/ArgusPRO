@@ -71,7 +71,13 @@ int main()
             val::global("ArgusCloud")["keywords"].call<void>("mount", main);
         });
         registerPlaceholder(routes::kArgusAi, "ARGUS_AI", unavailable);
-        registerPlaceholder(routes::kSettings, "Налаштування", unavailable);
+        for (const auto &section : {"settings", "personalization", "profile", "help", "notifications"})
+        {
+            const std::string name(section);
+            router.addRoute("/" + name, [name](val main) {
+                val::global("ArgusCloud")["control"].call<void>("mount", main, name);
+            });
+        }
     }
 
     val root = dom::byId("app-root");

@@ -70,6 +70,10 @@ val navRow(const std::string &label, const std::string &path, const std::string 
 
 void toggleTheme(val)
 {
+    if (deployment::cloud) {
+        val::global("ArgusCloud")["control"].call<void>("toggleTheme");
+        return;
+    }
     store::toggleTheme();
     rebuildContents();
 }
@@ -109,6 +113,15 @@ void buildUserMenu(val parent)
 {
     val wrap = dom::createEl("div", "sidebar__user");
     val button = dom::createEl("button", "sidebar__user-button");
+    dom::setAttr(button, "aria-expanded", g_userMenuOpen ? "true" : "false");
+    dom::setAttr(button, "aria-label", "Меню користувача");
+    dom::on(wrap, "keydown", [](val event) {
+        if (dom::val2str(event["key"]) == "Escape") {
+            g_userMenuOpen = false;
+            rebuildContents();
+            g_aside.call<val>("querySelector", std::string(".sidebar__user-button")).call<void>("focus");
+        }
+    });
 
     val avatar = dom::createEl("div", "sidebar__avatar");
     dom::setText(avatar, "МК");
@@ -144,11 +157,11 @@ void buildUserMenu(val parent)
             dom::appendChild(panel, entry);
         };
 
-        addEntry("Персоналізація", "settings", [](val) { toast::showComingSoon(); });
-        addEntry("Профіль", "user", [](val) { toast::showComingSoon(); });
+        addEntry("Персоналізація", "settings", [](val) { g_userMenuOpen = false; Router::instance().navigate("/personalization"); });
+        addEntry("Профіль", "user", [](val) { g_userMenuOpen = false; Router::instance().navigate("/profile"); });
         addEntry("Налаштування", "settings",
-                  [](val) { Router::instance().navigate(routes::kSettings); });
-        addEntry("Довідка", "circle-x", [](val) { toast::showComingSoon(); });
+                  [](val) { g_userMenuOpen = false; Router::instance().navigate(routes::kSettings); });
+        addEntry("Довідка", "circle-x", [](val) { g_userMenuOpen = false; Router::instance().navigate("/help"); });
 
         val divider = dom::createEl("div", "sidebar__divider");
         dom::appendChild(panel, divider);
