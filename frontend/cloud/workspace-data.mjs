@@ -10,6 +10,23 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
+const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+function publisherMetric(item,key) {
+  for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
+  return null;
+}
+function metricSummary(posts) {
+  const metricCoverage={}, result={metricCoverage};
+  for(const [name,out,value,has,complete] of [
+    ['views','totalViews',p=>p.views,p=>p.viewsKnown,p=>p.viewsKnown],
+    ['comments','totalComments',p=>p.commentsCount,p=>p.commentsKnown,p=>p.commentsKnown],
+    ['interactions','totalInteractions',p=>p.likes+p.commentsCount,p=>p.likesKnown||p.commentsKnown,p=>p.engagementKnown]]) {
+    const rows=posts.filter(has);
+    result[out]=rows.length?rows.reduce((n,p)=>n+value(p),0):null;
+    metricCoverage[name]={knownPosts:rows.length,totalPosts:posts.length,completePosts:posts.filter(complete).length};
+  }
+  return result;
+}
 function sourceIdentity(item,url,sourceUrl,name) {
   if(item.source_id||sourceUrl||name)return string(item.source_id)||sourceUrl||name;
   if(!url)return '';
@@ -19,6 +36,7 @@ function sourceIdentity(item,url,sourceUrl,name) {
   return '';
 }
 export function toPost(item) {
+  const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   let text = string(item.text)||string(item.content);
@@ -35,8 +53,8 @@ export function toPost(item) {
     publicationAt: string(item.published_at),
     publicationDay: publicationDay(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
-    likes: count(item.likes??item.engagement?.likes), views: count(item.views??item.engagement?.views), commentsCount: count(item.comments_count??item.engagement?.comments),
-    viewsKnown:known(item.views??item.engagement?.views),commentsKnown:known(item.comments_count??item.engagement?.comments),engagementKnown:known(item.likes??item.engagement?.likes)&&known(item.comments_count??item.engagement?.comments),
+    likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
+    viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
 }
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null) {
@@ -94,6 +112,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         if(prepared) {
           body=structuredClone(prepared);
+          Object.assign(body,metricSummary(match));
           body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
           enrichSummary(body,match,analysis);
           body.aggregation={mode:'cloud',generatedAt:published.generated_at};
@@ -107,9 +126,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
         }
         body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
-          totalViews:match.length&&match.every(p=>p.viewsKnown)?match.reduce((n,p)=>n+p.views,0):null,
-          totalComments:match.length&&match.every(p=>p.commentsKnown)?match.reduce((n,p)=>n+p.commentsCount,0):null,
-          totalInteractions:match.length&&match.every(p=>p.engagementKnown)?match.reduce((n,p)=>n+p.likes+p.commentsCount,0):null,
+          ...metricSummary(match),
           sentiment:{positive:0,neutral:0,negative:0},
           undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
           postsByDay:continuousDays(days,q.get('from'),q.get('to')),

@@ -42,6 +42,8 @@ struct Post
     bool engagementKnown = false;
     long commentsCount = 0;
     long views = 0;
+    long shares = 0;
+    bool likesKnown = false, commentsKnown = false, viewsKnown = false, sharesKnown = false;
 };
 
 inline Post parsePost(const nlohmann::json &j)
@@ -65,6 +67,11 @@ inline Post parsePost(const nlohmann::json &j)
     p.engagementKnown = j.value("engagementKnown", false);
     p.commentsCount = jsonLong(j, "commentsCount");
     p.views = jsonLong(j, "views");
+    p.shares = jsonLong(j, "shares");
+    p.likesKnown = j.value("likesKnown", j.contains("likes") && j["likes"].is_number());
+    p.commentsKnown = j.value("commentsKnown", j.contains("commentsCount") && j["commentsCount"].is_number());
+    p.viewsKnown = j.value("viewsKnown", j.contains("views") && j["views"].is_number());
+    p.sharesKnown = j.value("sharesKnown", j.contains("shares") && j["shares"].is_number());
     return p;
 }
 

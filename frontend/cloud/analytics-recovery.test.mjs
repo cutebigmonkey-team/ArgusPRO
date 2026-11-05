@@ -7,6 +7,18 @@ const row={id:'test:1',platform:'rss',origin:'general',source_id:'s',text:'По�
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const sorted=value=>Array.isArray(value)?value.map(sorted):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,sorted(value[k])])):value;
 
+test('publisher metrics sum available observations with honest coverage, including cached cloud summaries',()=>{
+  const items=[row,{...row,id:'test:2',engagement:{views:100,likeCount:5}},
+    {...row,id:'test:3',engagement:{reply_count:2,views:0}}];
+  const expected={knownPosts:2,totalPosts:3,completePosts:0};
+  for(const published of [null,{summaries:{'["general","","",""]':{totalPosts:3,totalViews:null,totalInteractions:null,postsByDay:[]}}}]){
+    const summary=JSON.parse(createWorkspaceData({items},null,[],published)('/api/analytics/summary?origin=general')).body;
+    assert.equal(summary.totalViews,100);assert.equal(summary.totalInteractions,7);assert.equal(summary.totalComments,2);
+    assert.deepEqual(summary.metricCoverage.interactions,expected);
+    assert.deepEqual(summary.metricCoverage.views,{knownPosts:2,totalPosts:3,completePosts:2});
+  }
+});
+
 test('LIVE overlay preserves unchanged assessments, rejects edited content even with the same base digest',async()=>{
   const original={...row,engagement:{views:4,likes:2}};
   const a={snapshot_sha256:'a'.repeat(64),assessments:{[row.id]:{status:'completed',content_sha256:hash(JSON.stringify(sorted(original)))}},reports:[{}]};
