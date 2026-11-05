@@ -16,10 +16,14 @@ cloud worker; re-enabling that workflow concurrently would be unsafe.
 
 The deployed policy remains the existing pinned `jev-1.14.0` model, public-text
 consents, 2,300 requests / 10,000,000 conservatively reserved input tokens per UTC
-day, 1 request/sec, 1,000 tokens/sec and 50,000 request bytes. Runtime slots lower
-concurrency to one and cap a slot at eight requests. No new wave starts after 45
-seconds (the in-flight HTTP call has a 35-second timeout); Drive readback and
-report creation can take additional time. The next slot becomes eligible 300
+day, 1 request/sec, 1,000 tokens/sec and 50,000 request bytes. Runtime slots cap
+concurrency at two (or the configured lower value) and cap a slot at 16 requests
+(or the configured lower value). After archive preparation, new waves may start
+for up to 90 seconds, also bounded by 180 seconds from the run's start. Previously
+the 45-second limit included ledger reads and full-archive preparation, while
+concurrency was forced to one; a slot therefore often completed only 1–2 requests.
+The in-flight HTTP call retains its 35-second timeout. Drive checkpoints, readback
+and report creation can take additional time. The next slot becomes eligible 300
 seconds after the previous slot finishes, then runs after a collector cycle.
 These are scheduling bounds, not a promise of five-minute archive coverage.
 
@@ -33,7 +37,11 @@ selected batch to avoid retaining a second encoded copy of the whole archive.
 Immutable TypeSafe products and the catalog pointer are read back before a
 `typesafe_published` event confirms success. Logs include `new_completed`,
 `requests_this_run`, `requests_today`, `pending_eligible`, version digest and LIVE
-sequence, but no publication text or key. `typesafe_failed` only contains the
+sequence, stop reason, safe error-code counts and stage timings (preparation,
+request window, checkpoint writes, summed API time, binding, reports, publication
+and total), but no publication text or key. Summed API time can exceed the request
+window because calls overlap. Checkpoint time is included in the request window.
+`typesafe_failed` only contains the
 exception type. A missing key logs `typesafe_unavailable`; it never fabricates
 results or blocks collection. A lost writer session stops the writer.
 
@@ -46,6 +54,10 @@ pricing or account limits. The provider remains the existing authorized service.
 API contract checked against https://docs.typesafe.ai/api/system-one and
 https://docs.typesafe.ai/api/errors on 2026-11-05.
 
-Validation: 24 TypeSafe tests and 32 Hostless tests, including bounded scheduling,
+Validation after the throughput change: 26 TypeSafe tests, 47 Hostless tests and
+67 Drive tests, including bounded scheduling,
 durable deduplication, missing/disabled key, writer lock loss, no collector secret
 inheritance, expired slots, failed readback, rate limits and ambiguous requests.
+Additional checks cover slow preparation, simultaneous requests with durable
+pre-reservation, shared exhausted daily budgets, and lower configured limits.
+The snapshot digest is computed once and reused for the product and pointer.

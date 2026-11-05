@@ -32,9 +32,9 @@ class ScheduleTests(unittest.TestCase):
         class Worker:
             def __init__(self, store, client, config, guard):
                 seen.append(config);guard()
-            async def run(self, snapshot, policy, max_seconds):
+            async def run(self, snapshot, policy, max_seconds, request_seconds):
                 self_snapshot.append(snapshot); self.assert_budget=max_seconds
-                seen.append(max_seconds)
+                seen.append((max_seconds, request_seconds))
                 return {'new_completed':1}
         self_snapshot=[]; emit=Mock(); stamp=[0]
         schedule=TypeSafeSchedule(emit, clock=lambda:stamp[0])
@@ -48,9 +48,19 @@ class ScheduleTests(unittest.TestCase):
             stamp[0]=301;schedule.run_due(store,feed,journal)
         self.assertEqual(len(self_snapshot),2)
         self.assertIs(self_snapshot[0],feed.snapshot)
-        self.assertEqual(seen[0],{'max_posts':8,'concurrency':1,'daily_requests':2300})
-        self.assertEqual(seen[1],45)
+        self.assertEqual(seen[0],{'max_posts':16,'concurrency':2,'daily_requests':2300})
+        self.assertEqual(seen[1],(180,90))
         self.assertEqual(emit.call_args.args[0],'typesafe_published')
+
+    def test_lower_existing_concurrency_and_batch_limits_are_preserved(self):
+        seen=[]
+        class Worker:
+            def __init__(self,store,client,config,guard):seen.append(config)
+            async def run(self,*args,**kwargs):return {}
+        env={**ENV,'ARGUS_TYPESAFE_CONFIG':'{"max_posts":3,"concurrency":1,"daily_requests":17}'}
+        with patch.dict(os.environ,env,clear=True), patch('typesafe_schedule.worker_class',return_value=(Worker,Mock())):
+            TypeSafeSchedule(Mock()).run_due(Mock(),Mock(),Mock())
+        self.assertEqual(seen,[{'max_posts':3,'concurrency':1,'daily_requests':17}])
 
     def test_lost_session_prevents_egress(self):
         journal=Mock();journal.check_session.side_effect=RuntimeError('lost')
