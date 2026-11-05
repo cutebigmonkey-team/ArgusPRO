@@ -120,11 +120,6 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
         const body=el('div','tv-body'),aside=el('aside','tv-sidebar');const search=el('input','tv-search');search.type='search';search.placeholder='Канал, країна, мова';search.setAttribute('aria-label','Пошук телеканалів');search.oninput=()=>{query=search.value;renderCatalog();};aside.append(search);
         regionNav=el('nav','tv-regions');regionNav.setAttribute('aria-label','Регіони телебачення');for(const name of REGIONS)regionNav.append(button(name,()=>{region=name;renderCatalog();}));aside.append(regionNav);
         list=el('div','tv-catalog');aside.append(list);wall=el('div','tv-wall');body.append(aside,wall);shell.append(body);
-        const info=el('details','tv-intelligence');info.append(el('summary','','TV Intelligence · тексти й сигнали'),el('p','','Обробка доступна лише для джерел із дозволом. Субтитри та Whisper не видобуваються з YouTube-плеєрів. Повні ефіри не записуються.'));
-        const signals=el('div');info.append(signals);if(drive?.readTvIntelligence)info.append(button('Завантажити сигнали',async()=>{const current=epoch;try{const rows=await drive.readTvIntelligence();if(current!==epoch)return;
-          signals.replaceChildren();for(const row of rows){const c=channels.find(c=>c.id===row.channelId);if(!c)continue;const card=el('article');card.append(el('strong','',`${c.name} · ${row.timestamp}`),el('p','',row.translationUk||row.text),link('Першоджерело',c.officialUrl));signals.append(card);}if(!rows.length)signals.textContent='Дозволених транскриптів у сховищі поки немає.';
-        }catch(e){if(current===epoch)signals.textContent=e.message;}}));shell.append(info);
-        shell.append(el('p','tv-footnote','LIVE означає підтверджене відтворення прямого потоку. UNKNOWN — стан не підтверджено. Доступність залежить від мовника та вашого регіону.'));
         main.replaceChildren(shell);presets();renderCatalog();renderWall();
         // Resource conservation without repeatedly recreating off-screen players: pause only muted videos;
         // preserve YouTube native state and never reclaim the active audio tile.
