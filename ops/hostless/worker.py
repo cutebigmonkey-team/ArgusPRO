@@ -36,6 +36,10 @@ def emit(event, **fields):
     print(json.dumps({'event':event,'at':datetime.now(timezone.utc).isoformat(),**fields}),flush=True)
 
 
+def before_archive_readback():
+    emit('memory_reclaimed',phase='before_readback',**release_memory())
+
+
 def error_category(error):
     """Return only constant classifications; driver text can contain secrets."""
     message=str(error).lower()
@@ -97,7 +101,7 @@ class Pending:
         with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
             self.journal.check_session()
-            drain(store,package,report)
+            drain(store,package,report,before_readback=before_archive_readback)
         # drain returns only after identity and checkpoint read-back succeeded.
         self.journal.check_session()
         self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
@@ -123,7 +127,7 @@ def recover_drive(store,journal):
     with tempfile.TemporaryDirectory(prefix='argus-drive-recovery-') as temporary:
         path=Path(temporary)/'package.zip';path.write_bytes(blob)
         journal.check_session()
-        deliver(store,path,staged['report'])
+        deliver(store,path,staged['report'],before_readback=before_archive_readback)
     store.json(PENDING,{'state':'acknowledged','sha256':staged['sha256'],
                        'run_id':staged['report']['run_id']},mutable=True)
     emit('previous_drive_batch_recovered')

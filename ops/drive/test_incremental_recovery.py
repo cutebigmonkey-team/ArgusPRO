@@ -12,6 +12,12 @@ from test_publish import MemoryStore
 
 class IncrementalRecoveryTests(unittest.TestCase):
     def test_crash_after_archive_then_recovery_with_next_batch(self):
+        self.check_recovery('commit')
+
+    def test_crash_before_readback_keeps_cursor_then_recovers_both_batches(self):
+        self.check_recovery('readback')
+
+    def check_recovery(self, phase):
         store = MemoryStore()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -30,11 +36,21 @@ class IncrementalRecoveryTests(unittest.TestCase):
                        'canonical_keys':[key],'checked_at':when,'status':'ok','attempts':[],'seconds':1}
                 return path, {'run_id':str(seq),'incremental':True,'updated_at':when,'sources':[row]}
             first,second = batch(1),batch(2)
-            with patch('publish_incremental.commit',side_effect=RuntimeError('crash')):
-                with self.assertRaises(RuntimeError):drain(store,*first)
+            def interrupted_readback():
+                self.assertEqual(len(load_snapshot(store)['items']),1)
+                self.assertIsNone(store.read_json('collection-cursors.json'))
+                raise RuntimeError('crash before independent readback')
+            if phase=='readback':
+                with self.assertRaises(RuntimeError):
+                    drain(store,*first,before_readback=interrupted_readback)
+            else:
+                with patch('publish_incremental.commit',side_effect=RuntimeError('crash')):
+                    with self.assertRaises(RuntimeError):drain(store,*first)
             self.assertEqual(store.read_json(PENDING)['state'],'pending')
             self.assertIsNone(store.read_json('collection-cursors.json'))
-            drain(store,*second)
+            readbacks=[]
+            drain(store,*second,before_readback=lambda:readbacks.append(len(load_snapshot(store)['items'])))
+            self.assertEqual(readbacks,[1,2])
             self.assertEqual(store.read_json(PENDING)['run_id'],'2')
             self.assertEqual(len(load_snapshot(store)['items']),2)
             self.assertEqual(second[1]['new_to_archive'],1)

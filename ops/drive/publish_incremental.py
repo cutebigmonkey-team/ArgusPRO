@@ -14,8 +14,13 @@ from storage import validate_package
 PENDING = 'incremental-pending.json'
 
 
-def deliver(store, package, report):
+def deliver(store, package, report, *, before_readback=None):
     result = publish(store,package,measure=True,changes_only=True)
+    # Publication releases its snapshot and encoded buffers before this point.
+    # Small cloud workers can return retained allocator pages before decoding
+    # the independent verification snapshot. Never skip that verification.
+    if before_readback is not None:
+        before_readback()
     snapshot = load_snapshot(store)
     confirm_collection(snapshot,result,report)
     if not report.get('permalink_backfill'):
@@ -33,7 +38,7 @@ def deliver(store, package, report):
     store.json('monitor.json',monitor,mutable=True)
 
 
-def drain(store, package, report):
+def drain(store, package, report, *, before_readback=None):
     blob = package.read_bytes()
     digest = hashlib.sha256(blob).hexdigest()
     # Reject malformed packages before they can occupy the single recovery slot.
@@ -49,11 +54,11 @@ def drain(store, package, report):
             with tempfile.TemporaryDirectory() as temp:
                 path = Path(temp)/'package.zip'
                 path.write_bytes(prior)
-                deliver(store,path,staged['report'])
+                deliver(store,path,staged['report'],before_readback=before_readback)
     if staged.get('sha256') != digest or staged.get('state') != 'pending':
         store.json(PENDING,{'state':'pending','sha256':digest,'package':base64.b64encode(blob).decode(),
                             'report':report},mutable=True)
-    deliver(store,package,report)
+    deliver(store,package,report,before_readback=before_readback)
     store.json(PENDING,{'state':'acknowledged','sha256':digest,'run_id':report['run_id']},mutable=True)
 
 
