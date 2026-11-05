@@ -29,13 +29,15 @@ def post(number=1,**changes):
 
 class FakeModel:
     name='deepseek';available=True;max_context=16000
-    def __init__(self): self.calls=[];self.fail=False;self.inject=False
+    def __init__(self): self.calls=[];self.fail=False;self.inject=False;self.intent='archive';self.query='пожеж'
     def complete(self,messages,index):
         self.calls.append(messages)
         if self.fail:raise ProviderError('provider_unavailable')
+        if 'загальна розмова поза базою ARGUS' in messages[0]['content']:
+            return 'Можу пояснити це простими словами. Уточніть, що саме вас цікавить.'
         value=json.loads(messages[-1]['content'])
         if 'evidence' not in value:
-            return encode({'query':'пожеж','tools':['searchPosts']})
+            return encode({'intent':self.intent,'query':self.query,'tools':['searchPosts']})
         if self.inject:return encode({'claims':[{'id':'made-up','quote':'Invented source'}],'analysis':''})
         row=value['evidence'][0]
         return encode({'claims':[{'id':row['id'],'quote':row['snippet']}],'analysis':'Матеріал описує реагування рятувальників.'})
@@ -53,7 +55,7 @@ class RagTests(unittest.TestCase):
     def test_existing_publication_and_real_link(self):
         self.load([post()]);events=list(self.chat.turn(READER,'Знайди пожежі'))
         last=events[-1];self.assertEqual(last['mode'],'deepseek');self.assertEqual(last['sources'][0]['url'],post()['url'])
-        self.assertIn(post()['text'],last['content']);self.assertTrue(any(e['type']=='delta' for e in events))
+        self.assertEqual(post()['text'],last['sources'][0]['quote']);self.assertIn('Матеріал описує',last['content']);self.assertTrue(any(e['type']=='delta' for e in events))
     def test_missing_material_not_invented(self):
         self.model.available=False;self.load([post()]);result=list(self.chat.turn(READER,'Плутонієвий астероїд'))[-1]
         self.assertIn(INSUFFICIENT,result['content']);self.assertEqual(result['sources'],[])
@@ -69,9 +71,44 @@ class RagTests(unittest.TestCase):
     def test_followup_context_saved_by_owner(self):
         self.load([post()]);first=list(self.chat.turn(READER,'Пожежа у Києві'))[-1]
         list(self.chat.turn(READER,'А що про це пишуть у Facebook?',conversation_id=first['conversation_id']))
-        plan=json.loads(self.model.calls[-1][-1]['content'])
+        plan=json.loads(self.model.calls[2][-1]['content'])
         self.assertIn('Пожежа у Києві',plan['previous_questions']);self.assertEqual(plan['filters']['platforms'],['facebook'])
         self.assertEqual(len(self.chat.history(READER,first['conversation_id'])['messages']),4)
+    def test_no_news_uses_general_deepseek_without_fabricated_sources(self):
+        self.load([post()]);self.model.query='астрофізика'
+        answer=list(self.chat.turn(READER,'Поясни астрофізику'))[-1]
+        self.assertEqual(answer['mode'],'deepseek_general');self.assertEqual(answer['sources'],[])
+        self.assertEqual(answer['basis'],'general');self.assertIn('поза базою ARGUS',answer['content'])
+        self.assertNotIn('evidence',self.model.calls[-1][-1]['content'])
+        self.assertIn('Не вигадуй актуальні події',self.model.calls[-1][0]['content'])
+    def test_general_intent_does_not_retrieve_irrelevant_news(self):
+        self.load([post()]);self.model.intent='general'
+        answer=list(self.chat.turn(READER,'Привіт! Допоможи написати привітання.'))[-1]
+        self.assertEqual(answer['mode'],'deepseek_general');self.assertEqual(answer['sources'],[])
+        self.assertNotIn(post()['text'],encode(self.model.calls))
+    def test_general_conversation_retains_assistant_context(self):
+        self.model.intent='general';self.load([])
+        first=list(self.chat.turn(READER,'Поясни поняття індексу'))[-1]
+        second=list(self.chat.turn(READER,'Поясни коротше',conversation_id=first['conversation_id']))[-1]
+        self.assertEqual(second['mode'],'deepseek_general')
+        self.assertTrue(any(m['role']=='assistant' and first['content']==m['content'] for m in self.model.calls[-1]))
+        self.assertEqual(len(self.chat.history(READER,first['conversation_id'])['messages']),4)
+    def test_general_fallback_never_exports_revoked_archive_context(self):
+        self.load([post()]);first=list(self.chat.turn(READER,'Пожежа'))[-1]
+        self.load([post(visibility='restricted')]);self.model.calls=[]
+        second=list(self.chat.turn(READER,'Поясни простіше',conversation_id=first['conversation_id']))[-1]
+        self.assertEqual(second['mode'],'deepseek_general')
+        self.assertNotIn('Матеріал описує реагування',encode(self.model.calls))
+        self.assertNotIn(post()['text'],encode(self.model.calls))
+    def test_explicit_news_filters_keep_archive_route(self):
+        self.model.intent='general';self.load([post()])
+        answer=list(self.chat.turn(READER,'Пожежа',{'platforms':['telegram']}))[-1]
+        self.assertEqual(answer['basis'],'archive');self.assertTrue(answer['sources'])
+    def test_general_provider_failure_does_not_claim_a_response(self):
+        self.model.fail=True;self.load([])
+        answer=list(self.chat.turn(READER,'Привіт'))[-1]
+        self.assertEqual(answer['mode'],'unavailable');self.assertEqual(answer['sources'],[])
+        self.assertEqual(len(self.model.calls),1);self.assertIn('недоступний',answer['content'])
     def test_provider_failure_preserves_archive_answer(self):
         self.model.fail=True;self.load([post()]);result=list(self.chat.turn(READER,'пожеж'))[-1]
         self.assertEqual(result['mode'],'evidence_only');self.assertEqual(len(result['sources']),1)
