@@ -18,11 +18,14 @@ const status = document.getElementById('cloud-status'), toolbar = document.getEl
 if (location.hash === '#/archive') location.replace('./archive/');
 let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
 let sources=[], sourceRevision=0, currentAnalysis=null;
+let publishedAnalytics=null;
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
   if(location.hash === '#/keywords' || reports.isMounted()) return;
+  const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
+  if(analytics) {analytics.dispatchEvent(new Event('argus-live-analytics'));return;}
   const feed=root.querySelector('[data-argus-on-argus-live-feed]');
   if(feed) feed.dispatchEvent(new Event('argus-live-feed'));
   else if(!document.querySelector('.modal-overlay')) window.dispatchEvent(new PopStateEvent('popstate'));
@@ -53,6 +56,7 @@ window.ArgusCloud = {
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
+    publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
     document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
@@ -64,21 +68,24 @@ window.ArgusCloud = {
 };
 function update(snapshot,analysis,warning='') {
   currentAnalysis=analysis;
-  response = createWorkspaceData(snapshot,analysis,sources); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
+  response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
   status.textContent = 'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (warning ? ' · '+warning : analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються');
 }
 let analysisWarning='', activeSnapshot;
 async function refreshAnalysis(snapshot,current) {
-  let analysis=null, warning='';
+  let analysis=null, warning='',published=null;
   try { analysis=await drive.readAnalysis(snapshot); }
   catch(e) { if(e.status===401) throw e; warning='Аналітика тимчасово недоступна'; }
+  try {published=await drive.readPublishedAnalytics(snapshot);}
+  catch(e) {if(e.status===401)throw e;warning='Snapshot статистики тимчасово недоступний; показано перевірений архів';}
   if(current!==generation || snapshot!==activeSnapshot) return;
-  if(analysis?.updated_at!==analysisDate || warning!==analysisWarning) {
+  if(analysis!==currentAnalysis || warning!==analysisWarning || published!==publishedAnalytics) {
+    publishedAnalytics=published;
     analysisWarning=warning;
     update(snapshot,analysis,warning);
-    if(booted && !readingOlder()) redraw();
+    if(booted && (location.hash==='#/analytics' || !readingOlder())) redraw();
   }
 }
 async function refresh() {
@@ -95,10 +102,12 @@ async function refresh() {
       pendingCount+=snapshot.items.filter(p=>!p.sample && !ids.has(p.id)).length;
       badge.hidden=pendingCount===0; badge.textContent='Нові публікації · '+pendingCount;
       activeSnapshot=snapshot;
-      update(snapshot,currentAnalysis,analysisWarning);
-      if(!readingOlder()) redraw();
+      publishedAnalytics=null;
+      update(snapshot,null,'Оцінки звіряються з новими публікаціями');
+      if(location.hash==='#/analytics' || !readingOlder()) redraw();
+      lastDetails=0;
     }
-    if(details && !analysisPending) {
+    if((details || lastDetails===0) && !analysisPending) {
       lastDetails=Date.now(); analysisPending=true;
       void (async()=>{
         const latest=await drive.readSources();

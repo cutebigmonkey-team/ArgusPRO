@@ -9,6 +9,8 @@ const api='https://www.googleapis.com/drive/v3/';
 let token='', expires=0, generation=0, oauth, cached=null;
 let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
+let analysisCache=null;
+let descriptiveCache=null;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
@@ -26,6 +28,8 @@ export function prepareSignIn() {
   });
 }
 export function clearSession() {
+  analysisCache=null;
+  descriptiveCache=null;
   token=''; expires=0; generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
@@ -258,22 +262,43 @@ export async function readMonitor() {
   return {...report,live};
 }
 export async function readAnalysis(snapshot=cached?.value) {
-  const archive=cached;
-  if(!archive || archive.value!==snapshot) return null;
+  const current=generation;
+  if(!snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
   if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
     throw new Error('Пошкоджений індекс аналітики.');
-  if(archive.analysisDigest===pointer.sha256) return archive.analysis;
-  const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
-  if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
-  const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  let result=analysisCache?.digest===pointer.sha256?analysisCache.raw:null;
+  if(!result) {
+    const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+    if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
+    result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  }
   if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
+  if(analysisCache?.digest===pointer.sha256 && analysisCache.snapshot===snapshot) return analysisCache.value;
   const analysis=await analysisForArchive(result,snapshot,checksum);
-  archive.analysisDigest=pointer.sha256;
-  archive.analysis=analysis;
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
   return analysis;
+}
+export async function readPublishedAnalytics(snapshot) {
+  const current=generation;
+  const file=await named('analytics-catalog.json');
+  if(!file)return null;
+  const pointer=await json('files/'+file.id+'?alt=media');
+  if(pointer.format!=='argus-analytics-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
+    throw new Error('Пошкоджений snapshot статистики.');
+  if(pointer.base_sha256!==snapshot.snapshot_sha256 || pointer.live_sequence!==(snapshot.liveSequence||snapshot.live_checkpoint?.last||0) ||
+     pointer.live_sha256!==(snapshot.live_sha256||snapshot.live_checkpoint?.sha||null))return null;
+  if(descriptiveCache?.digest===pointer.sha256)return descriptiveCache.value;
+  const bytes=await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+  if(await checksum(bytes)!==pointer.sha256)throw new Error('Не збігається контрольна сума статистики.');
+  const value=JSON.parse(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-analytics-v1' || !value.summaries || value.base_sha256!==pointer.base_sha256 || value.live_sequence!==pointer.live_sequence || value.live_sha256!==pointer.live_sha256)
+    throw new Error('Неповний snapshot статистики.');
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  descriptiveCache={digest:pointer.sha256,value};return value;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');

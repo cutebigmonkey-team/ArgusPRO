@@ -49,7 +49,7 @@ export function createJournal() {
       for(const k of keys) aliases.set(k,id);
     }
     previousBase=base;
-    result={...base,items:[...items.values()],liveSequence:last,updated_at:latestUpdated||base.updated_at};
+    result={...base,items:[...items.values()],liveSequence:last,live_sha256:digest,updated_at:latestUpdated||base.updated_at};
     return result;
   };
 }
