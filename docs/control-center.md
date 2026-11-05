@@ -21,8 +21,8 @@ The controller creates three additive tables: `runtime_control`, `runtime_contro
 - Compile the existing cloud C++/WASM target; package with `ops/package_cloud.py`.
 - `node --test frontend/cloud/*.test.mjs`: 41 passing tests at this revision's verification stage.
 - Companion Hostless suite: 63 passing tests, including authorization, revision/replay handling, restart persistence, real scheduler admission/deadlines/priorities, and TypeSafe parameter forwarding.
-- `node ops/test_control_center.cjs`: 20 passing browser scenarios using the actual compiled UI and archive renderer with explicitly synthetic adapters. No production OAuth, live writes or real AI requests occur in this test. Screenshots and results go to the workspace's `.control-qa` folder. The fixture server is test-only and is excluded from Pages packaging.
-- Desktop and 390 px mobile layouts inspected. The browser test verifies navigation, settings/profile reload, rejected writes, notifications, pending command receipts, help search, theme, font, page size, media preferences, role UI restrictions and keyboard focus.
+- `node ops/test_control_center.cjs`: 28 passing browser scenarios using the actual compiled UI and archive renderer with explicitly synthetic adapters. No production OAuth, live writes or real AI requests occur in this test. Screenshots and results go to the workspace's `.control-qa` folder. The fixture server is test-only and is excluded from Pages packaging.
+- Desktop and 390 px mobile layouts inspected. The browser test verifies navigation, settings/profile reload, rejected writes, notifications, pending command receipts, help search, theme, font, page size, media preferences, role UI restrictions keyboard focus, avatar upload/removal/size rejection, system-theme changes, within-group tab ordering and profile logout clearing. The sound button successfully invokes Web Audio; audible output has not been confirmed.
 
 ## Remaining acceptance work
 
@@ -33,3 +33,5 @@ The control center/help are bilingual and common existing WASM UI labels have En
 The change was rebased onto frontend f7d73f2 and Hostless 2887e0e; the scheduler conflict was resolved while preserving one-shot request admission and explicit priorities. Check for any subsequent remote changes immediately before deployment. Preserve the configured owner writer and secrets. Validate in production with an owner and a separate reader, then restore any intentionally changed test settings. Do not report the overall request complete until those checks and the remaining functionality are resolved.
 
 Google resource contracts used: https://developers.google.com/workspace/drive/api/reference/rest/v3/files and https://developers.google.com/workspace/drive/api/reference/rest/v3/about.
+
+The owner requested keeping this implementation local for review. Do not deploy or perform production writes on the basis of this task.

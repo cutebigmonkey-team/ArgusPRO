@@ -47,6 +47,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null,
     if(role&&role.textContent!==roleName)role.textContent=roleName;
     const src=preferences.avatar||identity.photoLink;
     if(avatar&&src&&avatar.querySelector('img')?.getAttribute('src')!==src){const img=el('img');img.src=src;img.alt='';img.referrerPolicy='no-referrer';avatar.replaceChildren(img);}
+    if(avatar&&!src){const initials=String(display||'ARGUS').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]||'').join('').toLocaleUpperCase();if(avatar.textContent!==initials||avatar.querySelector('img'))avatar.textContent=initials;}
     for(const a of document.querySelectorAll('.sidebar__nav a')) {
       const i=preferences.tabOrder.indexOf(a.getAttribute('href')?.replace(/^#/,''));
       if(i>=0&&a.style.order!==String(i))a.style.order=i;
