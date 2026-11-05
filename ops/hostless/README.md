@@ -42,6 +42,14 @@ Only already eligible sources move ahead of the backlog; retry deadlines,
 platform circuits, active leases and pending archive results still apply.
 The request is consumed when an attempt after that timestamp is acknowledged,
 including a failed attempt. It does not fabricate success or reset history.
+
+After fixing a collector timeout, `repaired_timeout_retry` can name its exact
+`failed_check_at` and a current `requested_at`. This permits one retry of that
+timeout before the internal failure backoff expires. It does not change stored
+health or checkpoints, bypass server cooldowns, shared circuits, leases or
+pending results, or apply to authentication/rate-limit errors. A new completed
+attempt makes the named failure obsolete.
+
 Private browser extraction assets are included and verified at image build time.
 The worker collects Python garbage and returns free glibc heap pages after
 archive work and before browser admission. Numeric `memory_reclaimed` events

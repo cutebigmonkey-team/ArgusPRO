@@ -589,6 +589,11 @@ async def run(args):
             if incremental and health(source).get('remaining_ranges', 0):
                 page_budget = min(2 * page_budget, depth.CONFIG['live']['target_max_pages_per_source'])
             cursor=cursors.get(source['id'],{})
+            if (depth.bounded_poll.get() and source['platform']=='telegram' and
+                    (cursor.get('url')!=source['url'] or not cursor.get('head_id'))):
+                # Publish the first verified head before attempting older pages.
+                # Its checkpoint retains the continuation for subsequent passes.
+                page_budget=1
             latest=health(source).get('last_post_published_at')
             if (incremental and cursor.get('url')==source['url'] and cursor.get('sitemap_next') and latest
                     and dt.timedelta(0)<=batch_time-instant(latest)<=dt.timedelta(minutes=30)):

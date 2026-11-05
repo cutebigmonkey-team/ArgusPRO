@@ -27,6 +27,45 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_repaired_timeout_retry_still_obeys_shared_circuit_and_pending_result(self):
+        requested={**source('z','telegram'),'collection_requested_at':iso(1000),
+            'repaired_timeout_retry':{'failed_check_at':iso(900),'requested_at':iso(1000)}}
+        health={'url':requested['url'],'last_checked_at':iso(900),
+                'next_check_at':iso(5000),'collector_status':'timeout'}
+        self.queue.sync({'sources':[requested]},{'incremental_polling':{'z':health}},{'telegram'})
+        for i in range(3):self.queue.observe_circuit(requested,{'status':'timeout'},999+i)
+        self.db.commit()
+        self.assertEqual(self.queue.claim(1002),[])
+        chosen=self.queue.claim(1200,limit=1)[0]
+        self.queue.stage(payload(chosen,1201),1201)
+        self.assertEqual(self.queue.claim(10000),[])
+
+    def test_repaired_timeout_retry_is_exact_and_consumed_even_on_failure(self):
+        requested={**source('z','telegram'),'collection_requested_at':iso(1000),
+            'repaired_timeout_retry':{'failed_check_at':iso(900),'requested_at':iso(1000)}}
+        health={'url':requested['url'],'last_checked_at':iso(900),
+                'next_check_at':iso(5000),'collector_status':'timeout'}
+        catalog={'sources':[requested]}
+        self.queue.sync(catalog,{'incremental_polling':{'z':health}},{'telegram'})
+        chosen=self.queue.claim(1001,limit=1)
+        self.assertEqual([s['id'] for s in chosen],['z'])
+        item=payload(chosen[0],1002,status='timeout')
+        self.queue.stage(item,1002);acknowledge(self.queue,[item])
+        self.assertEqual(self.queue.claim(1003),[])
+
+    def test_repair_retry_never_overrides_server_stop_or_another_failure(self):
+        for status,extra in [('http_429',{}),('login_required',{}),
+                             ('timeout',{'host_cooldown_until':iso(5000)}),
+                             ('timeout',{'last_checked_at':iso(950)})]:
+            with self.subTest(status=status,extra=extra):
+                self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+                requested={**source('z','telegram'),'repaired_timeout_retry':
+                    {'failed_check_at':iso(900),'requested_at':iso(1000)}}
+                health={'url':requested['url'],'last_checked_at':iso(900),
+                        'next_check_at':iso(5000),'collector_status':status,**extra}
+                self.queue.sync({'sources':[requested]},{'incremental_polling':{'z':health}},{'telegram'})
+                self.assertEqual(self.queue.claim(1001),[])
+
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.path=Path(self.temp.name)/'queue.sqlite'
