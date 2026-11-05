@@ -213,8 +213,8 @@
       "name": "FREEДОМ",
       "region": "Україна",
       "country": "Україна",
-      "language": "Українська",
-      "languageCode": "uk",
+      "language": "Російська",
+      "languageCode": "ru",
       "officialUrl": "https://uatv.ua/",
       "candidateHandle": "FREEDOM_TV",
       "sources": [
@@ -934,18 +934,6 @@
       "candidateHandle": "WION",
       "sources": [
         {
-          "id": "wion-reviewed-live",
-          "type": "youtube",
-          "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
-          "permission": "official-embed",
-          "evidenceUrl": "https://www.youtube.com/watch?v=qGReUWWiLok",
-          "identityUrl": "https://www.youtube.com/channel/UC_gUM8rL-Lrg6O3adPW9K1g",
-          "identityEvidence": "Verified YouTube owner and broadcaster domain in description",
-          "candidateVideoId": "qGReUWWiLok",
-          "reviewedAt": "2026-11-05T15:29:33.372397+00:00",
-          "liveEvidenceUrl": "https://www.youtube.com/watch?v=qGReUWWiLok"
-        },
-        {
           "id": "wion-youtube",
           "type": "youtube",
           "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
@@ -956,7 +944,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Знайдено офіційну LIVE-сесію; відтворення перевіряє плеєр",
+      "reason": "Поточний LIVE не підтверджено; остання сесія завершилася",
       "processingAllowed": false,
       "checkedAt": "2026-11-05T14:01:56.023338+00:00"
     },

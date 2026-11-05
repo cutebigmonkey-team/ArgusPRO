@@ -1,0 +1,27 @@
+{
+  "checkedAt": "2026-11-05T15:51:54.295626+00:00",
+  "channels": [
+    {
+      "id": "wion",
+      "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
+      "videoId": "eJ4-678-r08",
+      "title": "LIVE: Buy Peace for $51 Billion? Houthis Demand Massive Payout From Saudi Arabia to End Attacks",
+      "live": {},
+      "status": "OK",
+      "url": "https://www.youtube.com/channel/UC_gUM8rL-Lrg6O3adPW9K1g/live"
+    },
+    {
+      "id": "enca",
+      "error": "AttributeError"
+    },
+    {
+      "id": "tvbrasil",
+      "channelId": "UCSv9d0kQegylHWpP83jWSQg",
+      "videoId": "vSIrqqIa5Go",
+      "title": "Repórter Brasil Tarde, 05/11/2026",
+      "live": {},
+      "status": "OK",
+      "url": "https://www.youtube.com/channel/UCSv9d0kQegylHWpP83jWSQg/live"
+    }
+  ]
+}

@@ -1,0 +1,512 @@
+[
+  {
+    "time": "2026-11-05T15:13:12.723Z",
+    "rows": [
+      {
+        "channel": "Суспільне Новини",
+        "iframe": "https://www.youtube.com/embed/EHiuKvFUr2w?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      },
+      {
+        "channel": "Еспресо",
+        "iframe": "https://www.youtube.com/embed/ScdUZNkwcYc?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Al Jazeera English",
+        "iframe": "https://www.youtube.com/embed/gCNeDWCI0vo?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Deutsche Welle",
+        "iframe": "https://www.youtube.com/embed/LuKwFajn37U?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:14:22.053Z",
+    "rows": [
+      {
+        "channel": "Ми — Україна",
+        "iframe": "https://www.youtube.com/embed/Mv6PEi0hRmg?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Euronews",
+        "iframe": "https://www.youtube.com/embed/pykpO5kQJ98?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "CBS News 24/7",
+        "iframe": "https://www.youtube.com/embed/S_-uVzcokmE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "CGTN",
+        "iframe": "https://www.youtube.com/embed/0i7n3r01L2U?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:16:29.518Z",
+    "rows": [
+      {
+        "channel": "NTV Kenya",
+        "iframe": "https://www.youtube.com/embed/n65C6I_OYmc?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "TBS NEWS DIG",
+        "iframe": "https://www.youtube.com/embed/live_stream?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0&channel=UC6AG81pAkf6Lbi_1VC5NmPA",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      },
+      {
+        "channel": "TRT World",
+        "iframe": "https://www.youtube.com/embed/JV5w1MhzcfQ?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Africanews",
+        "iframe": "https://www.youtube.com/embed/NQjabLGdP5g?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:18:57.419Z",
+    "rows": [
+      {
+        "channel": "India Today",
+        "iframe": "https://www.youtube.com/embed/hGl2fhHrUPg?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Times Now",
+        "iframe": "https://www.youtube.com/embed/GZCI0BPn1Do?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Republic TV",
+        "iframe": "https://www.youtube.com/embed/9P-EjDqbd-k?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "NTV News",
+        "iframe": "https://www.youtube.com/embed/IW6h2NaS2Hk?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:21:01.914Z",
+    "rows": [
+      {
+        "channel": "NBC News NOW",
+        "iframe": "https://www.youtube.com/embed/dD1jAjrBedI?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Sky News",
+        "iframe": "https://www.youtube.com/embed/p6jVii7Wan8?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "LiveNOW from FOX",
+        "iframe": "https://www.youtube.com/embed/2Emp24rAosg?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "CNN Brasil",
+        "iframe": "https://www.youtube.com/embed/QjbgAiCQjJM?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:24:31.688Z",
+    "rows": [
+      {
+        "channel": "5 канал",
+        "iframe": "https://dyvy.tv/api/v1/partner/776067/5/embed-player",
+        "reason": "Офіційний плеєр: статус і звук контролює мовник",
+        "status": "UNKNOWN"
+      },
+      {
+        "channel": "Київ24",
+        "iframe": "https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player",
+        "reason": "Офіційний плеєр: статус і звук контролює мовник",
+        "status": "UNKNOWN"
+      },
+      {
+        "channel": "Прямий",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "Jovem Pan News",
+        "iframe": "https://www.youtube.com/embed/kcXWdjGCda8?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:33:42.445Z",
+    "rows": [
+      {
+        "channel": "5 канал",
+        "iframe": "https://dyvy.tv/api/v1/partner/776067/5/embed-player",
+        "reason": "Офіційний плеєр: статус і звук контролює мовник",
+        "status": "UNKNOWN"
+      },
+      {
+        "channel": "Київ24",
+        "iframe": "https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player",
+        "reason": "Офіційний плеєр: статус і звук контролює мовник",
+        "status": "UNKNOWN"
+      },
+      {
+        "channel": "Прямий",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "Jovem Pan News",
+        "reason": "Ліміт повторів вичерпано. Потік не просувається Натисніть «Оновити».",
+        "status": "OFFLINE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:36:41.954Z",
+    "rows": [
+      {
+        "channel": "Channels Television",
+        "iframe": "https://www.youtube.com/embed/d4zDorDl5UE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "eNCA",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "TV Brasil",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "TBS NEWS DIG",
+        "reason": "Потік не просувається · повтор 3/6 через 9 с",
+        "status": "RECONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:39:30.074Z",
+    "rows": [
+      {
+        "channel": "Суспільне Новини",
+        "iframe": "https://www.youtube.com/embed/EHiuKvFUr2w?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "24 Канал",
+        "iframe": "https://www.youtube.com/embed/mWkb-BLcGAY?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Прямий",
+        "iframe": "https://www.youtube.com/embed/5CES7S66feM?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "FREEДОМ",
+        "iframe": "https://www.youtube.com/embed/TWRYPwFAuio?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:40:20.668Z",
+    "rows": [
+      {
+        "channel": "Суспільне Новини",
+        "iframe": "https://www.youtube.com/embed/EHiuKvFUr2w?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "24 Канал",
+        "iframe": "https://www.youtube.com/embed/mWkb-BLcGAY?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Прямий",
+        "iframe": "https://www.youtube.com/embed/5CES7S66feM?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "FREEДОМ",
+        "iframe": "https://www.youtube.com/embed/TWRYPwFAuio?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:46:09.518Z",
+    "rows": [
+      {
+        "channel": "Суспільне Новини",
+        "iframe": "https://www.youtube.com/embed/EHiuKvFUr2w?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "24 Канал",
+        "iframe": "https://www.youtube.com/embed/mWkb-BLcGAY?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Прямий",
+        "iframe": "https://www.youtube.com/embed/5CES7S66feM?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "FREEДОМ",
+        "iframe": "https://www.youtube.com/embed/TWRYPwFAuio?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:46:42.208Z",
+    "rows": [
+      {
+        "channel": "France 24",
+        "iframe": "https://www.youtube.com/embed/HvZt-nh9sGg?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "NHK World-Japan",
+        "iframe": "https://www.youtube.com/embed/IimtbuqYIE8?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "WION",
+        "reason": "Завершений ефір не відтворюється · повтор 1/6 через 3 с",
+        "status": "RECONNECTING"
+      },
+      {
+        "channel": "NDTV",
+        "iframe": "https://www.youtube.com/embed/_KUivQk0Wyw?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:46:52.927Z",
+    "rows": [
+      {
+        "channel": "France 24",
+        "iframe": "https://www.youtube.com/embed/HvZt-nh9sGg?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "NHK World-Japan",
+        "iframe": "https://www.youtube.com/embed/IimtbuqYIE8?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "WION",
+        "iframe": "https://www.youtube.com/embed/live_stream?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0&channel=UC_gUM8rL-Lrg6O3adPW9K1g",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      },
+      {
+        "channel": "NDTV",
+        "iframe": "https://www.youtube.com/embed/_KUivQk0Wyw?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:47:18.908Z",
+    "rows": [
+      {
+        "channel": "SABC News",
+        "iframe": "https://www.youtube.com/embed/live_stream?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0&channel=UC8yH-uI81UUtEMDsowQyx1g",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Citizen TV",
+        "iframe": "https://www.youtube.com/embed/wLyUu-aMR7c?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "ABC News Live",
+        "iframe": "https://www.youtube.com/embed/JdXcXB1dVNs?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Bloomberg TV",
+        "iframe": "https://www.youtube.com/embed/QB5BNdBFujE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:47:31.822Z",
+    "rows": [
+      {
+        "channel": "SABC News",
+        "iframe": "https://www.youtube.com/embed/live_stream?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0&channel=UC8yH-uI81UUtEMDsowQyx1g",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Citizen TV",
+        "iframe": "https://www.youtube.com/embed/wLyUu-aMR7c?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "ABC News Live",
+        "iframe": "https://www.youtube.com/embed/JdXcXB1dVNs?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Bloomberg TV",
+        "iframe": "https://www.youtube.com/embed/QB5BNdBFujE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:47:53.381Z",
+    "rows": [
+      {
+        "channel": "News18",
+        "iframe": "https://www.youtube.com/embed/zM3OKrjFbME?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "TBS NEWS DIG",
+        "iframe": "https://www.youtube.com/embed/Anr15FA9OCI?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "Jovem Pan News",
+        "iframe": "https://www.youtube.com/embed/kcXWdjGCda8?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "NDTV",
+        "iframe": "https://www.youtube.com/embed/_KUivQk0Wyw?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:48:14.013Z",
+    "rows": [
+      {
+        "channel": "Bloomberg TV",
+        "iframe": "https://www.youtube.com/embed/QB5BNdBFujE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "WION",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "eNCA",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "TV Brasil",
+        "iframe": "https://www.youtube.com/embed/live_stream?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0&channel=UCSv9d0kQegylHWpP83jWSQg",
+        "reason": "З’єднання з офіційним джерелом",
+        "status": "CONNECTING"
+      }
+    ]
+  },
+  {
+    "time": "2026-11-05T15:51:59.900Z",
+    "rows": [
+      {
+        "channel": "Bloomberg TV",
+        "iframe": "https://www.youtube.com/embed/QB5BNdBFujE?enablejsapi=1&autoplay=1&mute=1&playsinline=1&controls=1&origin=https%3A%2F%2Fargusnews.online&rel=0",
+        "reason": "Прямий ефір відтворюється",
+        "status": "LIVE"
+      },
+      {
+        "channel": "WION",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "eNCA",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      },
+      {
+        "channel": "TV Brasil",
+        "reason": "YouTube: мовник заборонив вбудовування; відкрийте «Офіційний ефір»",
+        "status": "RESTRICTED"
+      }
+    ]
+  }
+]

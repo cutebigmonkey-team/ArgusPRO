@@ -33,7 +33,7 @@ ES module components are used instead of introducing a second React application.
 ## Registry and source evidence
 
 `frontend/cloud/tv-catalog.json` is the reviewed playback allowlist. Source
-identity requires a link from the broadcaster's own website. An accessible
+identity requires a broadcaster backlink or a verified YouTube owner with the official broadcaster domain in the description; exceptions include explicit identity evidence in the catalog. An accessible
 manifest or channel page alone is not proof of playing live or processing rights.
 
 - `tv-source-audit.json`: timestamped read-only audit of all 58 official sites,
@@ -43,11 +43,12 @@ manifest or channel page alone is not proof of playing live or processing rights
   included with the packaged player distributions.
 - `tv-health-dry-run.json`: explicitly UNKNOWN without a configured Data API key.
 
-The allowlist has 29 YouTube sources: 28 script-resolved identities plus a separately confirmed broadcaster link for CNBC International. Discovered
-raw HLS URLs are evidence, not automatically approved integrations. HLS, DASH and
-official iframe adapters require an approved source entry and matching CSP origins
-before activation. No claim is made that the other 29 candidates allow embedding.
-Add alternative sources only for the same verified broadcaster.
+The catalog has 37 channels with playback sources, using YouTube and an official
+iframe for Kyiv24. The remaining 21 are explicit unverified or restricted candidates.
+Reviewed current video IDs remain candidates: the player independently requires
+live playback. See tv-verification.uk.md for measured availability and evidence.
+Raw HLS URLs are not automatically enabled; alternate sources must identify the
+same broadcaster. CNBC International and BFM2 are not substitutes for CNBC/BFMTV.
 
 ## Cloud metadata deployment
 
@@ -109,22 +110,21 @@ python -m unittest discover -s ops/tv -p 'test_*.py'
 python ops/package_cloud.py
 ```
 
-55 JavaScript tests and 8 Python tests passed on 2026-11-05. The full 39-file
+58 JavaScript tests and 8 Python tests passed on 2026-11-05. The full 39-file
 C++/WASM cloud application compiled with the existing Emscripten SDK. Packaging
 includes the TV module, registry, vendor libraries and licenses; all executable
 assets and the catalog share the immutable release URL. No fixtures are published.
 
-The cloud TV route is published through gh-pages. In the authenticated production
-browser on 2026-11-05, Suspilne News played LIVE at 14:45–14:47 UTC. Search,
-Ukraine filtering, channel replacement and 1/4/9/16 layouts responded. A real
-browser failure (native timer called with a StreamHealth receiver) was fixed and
-covered by a receiver-sensitive regression test. Sky News and Espreso returned
-YouTube error 150; 24 Kanal resolved to an upcoming event. These observations do
-not establish availability of the remaining channels. Mobile layout, fullscreen,
-real cloud preference saves, prolonged network-loss recovery and naturally ending
-LIVE sessions still require acceptance. GitHub Actions is account-limit blocked;
-Pages branch publishing succeeds. The metadata API key remains unconfigured.
-No local website was used for this acceptance test.
+The cloud TV route is published through gh-pages. Main-route controls and
+expanded playback acceptance used the production domain, with an isolated public
+test page loading the identical immutable TV module. See tv-verification.uk.md
+and tv-browser-acceptance.json for per-channel observations. The timer receiver
+bug and the autoplay-before-API-readiness race have regression coverage.
+Mobile overflow and single-audio behavior were checked. The managed browser
+rejected fullscreen; real Drive preference saves and a continuous 24/7 run remain
+unverified. GitHub Actions is account-limit blocked; Pages publishing succeeds.
+Metadata discovery is not scheduled and its API key is absent.
+No local website was used for acceptance.
 
 Release must preserve any newer frontend commits and deployed RAG/analytics
 changes. Merge the focused source branch into the current frontend branch, build
