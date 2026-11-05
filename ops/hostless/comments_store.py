@@ -67,6 +67,7 @@ class Comments:
             PRIMARY KEY(id,sha))''')
         self.sql('''CREATE TABLE IF NOT EXISTS comment_circuits (
             platform TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL)''')
+        self.sql('CREATE TABLE IF NOT EXISTS comment_turns (platform TEXT PRIMARY KEY, reserved DOUBLE PRECISION NOT NULL)')
 
     def sql(self,query,args=()):return self.db.execute(query if self.sqlite else query.replace('?','%s'),args)
     def transaction(self):return self.db if self.sqlite else self.db.transaction()
@@ -130,16 +131,16 @@ class Comments:
         self.synced.update(fingerprints)
 
     def due(self,limit=4):
-        # Reserve turns across platforms; latest unvisited videos/sites precede
-        # old archive entries, then checked posts rotate by their real deadline.
-        rows=self.sql('''SELECT * FROM comment_jobs WHERE enabled=1 AND due<=?
-            ORDER BY checked,due,id LIMIT 200''',(self.clock(),)).fetchall()
-        first=[];rest=[];seen=set()
-        for row in rows:
-            platform=json.loads(row['post'])['platform']
-            if platform not in seen:first.append(row);seen.add(platform)
-            else:rest.append(row)
-        return (first+rest)[:limit]
+        turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
+        platforms=sorted(('youtube','facebook','instagram','tiktok','rss','wordpress','reddit','telegram'),key=lambda p:turns.get(p,0))
+        date="json_extract(post,'$.published_at')" if self.sqlite else "post::jsonb->>'published_at'"
+        found=[]
+        for platform in platforms:
+            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND post LIKE ? ORDER BY checked,due,'+date+' DESC,id LIMIT ?',
+                (self.clock(),'%"platform":"'+platform+'"%',limit)).fetchall()
+            if rows:found.append(rows)
+        # One turn per platform before additional jobs from the same platform.
+        return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]
 
     def acknowledge(self,job,answer):
         now=self.clock();post=json.loads(job['post']);status=answer.get('status','failed')
@@ -199,6 +200,7 @@ class Comments:
                     proc.stdin.write(encoded({'post':post,'cursor':json.loads(job['cursor']) if job['cursor'] else None}))
                     proc.stdin.close();proc.stdin=None
                     self.running=(proc,job,time.monotonic(),output)
+                    self.sql('INSERT INTO comment_turns VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET reserved=excluded.reserved',(post['platform'],self.clock()))
                 except (ValueError,OSError):
                     if 'output' in locals():output.close()
                     self.acknowledge(job,dict(status='failed',reason='adapter_process_failed'))
