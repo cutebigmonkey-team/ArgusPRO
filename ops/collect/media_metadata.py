@@ -81,6 +81,8 @@ def normalize(source,info,limit):
         text='\n\n'.join(dict.fromkeys(str(v) for v in (row['title'],row.get('description')) if v))
         thumbs=[t.get('url','') for t in row.get('thumbnails',[]) if isinstance(t,dict)]
         item=post(source,key,url,text,stamp,thumbs)
+        from engagement_metrics import retain_counters
+        retain_counters(item,row)
         item['capture_mode']='yt_dlp_metadata';item['text_may_be_truncated']=not bool(row.get('description'))
         # Language names only; signed subtitle/media URLs and request headers are not exported.
         item['subtitle_languages']=sorted(set((row.get('subtitles') or {}).keys()))[:100]

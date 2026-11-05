@@ -2,7 +2,7 @@
 
 Every outbound attempt is durably reserved BEFORE sending. An interrupted or
 ambiguous attempt requires explicit operator review, never automatic replay.
-Run only under the repository-wide argus-drive-writer concurrency group.
+Run under the shared Hostless writer session lock or the legacy serialized workflow.
 """
 import argparse
 import asyncio
@@ -64,8 +64,11 @@ def approved_text(item, policy, now, public_dsns_consent=False, channels=frozens
 
 
 class Worker:
-    def __init__(self, store, client, config=None, clock=time.time):
+    def __init__(self, store, client, config=None, clock=time.time, guard=lambda: None, pointer=POINTER):
         self.store, self.client, self.clock = store, client, clock
+        self.guard = guard
+        if pointer not in (POINTER,'comments-typesafe-catalog.json'):raise ValueError('invalid_analysis_pointer')
+        self.pointer=pointer
         self.config = config or {}
         self.model = self.config.get('model', MODEL)
         self.public_dsns_consent = self.config.get('public_dsns_consent') is True
@@ -89,19 +92,26 @@ class Worker:
         # The serialized writer can safely repeat this identical checkpoint,
         # including when Drive committed it but the connection lost the reply.
         # Retry storage only: never replay a TypeSafe request here.
-        for attempt in range(4):
-            try:
-                self.store.json(LEDGER, self.ledger, mutable=True)
-                return
-            except (ConnectionError, TimeoutError):
-                if attempt == 3: raise
-                time.sleep(2 ** attempt)
+        started = time.monotonic()
+        try:
+            for attempt in range(4):
+                try:
+                    self.guard()
+                    self.store.json(LEDGER, self.ledger, mutable=True)
+                    return
+                except (ConnectionError, TimeoutError):
+                    if attempt == 3: raise
+                    time.sleep(2 ** attempt)
+        finally:
+            self.timings['checkpoint_seconds'] += time.monotonic() - started
 
     async def request(self, key, body):
         async with self.gate:
             await asyncio.sleep(max(0, self.next_start - time.monotonic()))
             self.next_start = time.monotonic() + max(1 / self.rps, len(body) / self.tps)
         try:
+            self.guard()
+            started = time.monotonic()
             raw = await asyncio.to_thread(self.client.call, body)
             result = validate(raw)
             return key, {'status': 'completed', 'result': result}
@@ -113,8 +123,14 @@ class Worker:
             return key, {'status': 'failed' if exc.code in (400, 401, 403, 413, 415, 422) else 'uncertain', 'error': str(exc.code)}
         except (ValueError, TypeError, KeyError):
             return key, {'status': 'uncertain', 'error': 'invalid_response'}
+        finally:
+            if 'started' in locals(): self.timings['api_seconds_sum'] += time.monotonic() - started
 
-    async def run(self, snapshot, policy, target_ids=None):
+    async def run(self, snapshot, policy, target_ids=None, max_seconds=None, request_seconds=None):
+        started = time.monotonic()
+        deadline = started + max_seconds if max_seconds is not None else float('inf')
+        self.timings = {'checkpoint_seconds': 0.0, 'api_seconds_sum': 0.0}
+        self.guard()
         self.store.assert_private()
         self.ledger = self.store.read_json(LEDGER) or {'format': 'argus-typesafe-ledger-v1', 'jobs': {}, 'days': {}}
         if self.ledger.get('format') != 'argus-typesafe-ledger-v1': raise ValueError('Invalid ledger')
@@ -122,6 +138,8 @@ class Worker:
         self.next_start = time.monotonic() + max(0, self.ledger.get('next_request_at', 0) - now)
         day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
         budget = self.ledger['days'].setdefault(day, {'reserved_tokens': 0, 'requests': 0, 'input_tokens': 0, 'output_tokens': 0})
+        requests_before = budget['requests']
+        new_completed = 0
         bindings, statuses, pending = {}, {}, {}
         recent = {}
         for item in snapshot['items']:
@@ -138,7 +156,9 @@ class Worker:
             if target_ids is not None and item['id'] not in target_ids: continue
             job = self.ledger['jobs'].get(key, {})
             if not job or (job.get('status') == 'retry' and job.get('retry_at', 0) <= now):
-                pending[key] = body
+                # Retain a reference to the existing text, not a second encoded
+                # request for every archived post on the small cloud worker.
+                pending[key] = (text, len(body))
                 published = timestamp(item.get('published_at'))
                 if published is not None and now - 7 * 86400 <= published <= now:
                     recent[key] = max(recent.get(key, published), published)
@@ -150,21 +170,32 @@ class Worker:
         if now >= self.ledger.get('pause_until', 0):
             for key in sorted(pending, key=lambda k: recent.get(k, float('-inf')), reverse=True):
                 if len(keys) >= slots: break
-                size = len(pending[key])
+                size = pending[key][1]
                 if size <= remaining:
                     keys.append(key)
                     remaining -= size
         stop = False
+        request_started = time.monotonic()
+        self.timings['prepare_seconds'] = request_started - started
+        if request_seconds is not None: deadline = min(deadline, request_started + request_seconds)
+        stop_reason = 'request_cap' if keys else ('provider_backoff' if now < self.ledger.get('pause_until', 0)
+            else 'daily_budget' if pending else 'no_eligible')
+        errors = {}
         # Yield the shared archive writer with time to publish the full archive
         # product. A later dispatch resumes from the durable request ledger.
-        deadline = time.monotonic() + 8*60 if target_ids is not None else float('inf')
+        if target_ids is not None: deadline = min(deadline, time.monotonic() + 8*60)
         for offset in range(0, len(keys), self.batch_size):
-            if time.monotonic() >= deadline: break
+            # Do not reserve a wave that would wait beyond this cloud slot.
+            if max(time.monotonic(), self.next_start) >= deadline:
+                stop_reason = 'slot_deadline'
+                break
+            self.guard()
             wave = []
             for key in keys[offset:offset + self.batch_size]:
-                body = pending[key]
+                body = request_body(pending[key][0], self.model, self.max_bytes)
                 if budget['requests'] >= self.daily_requests or budget['reserved_tokens'] + len(body) > self.daily_tokens:
                     stop = True
+                    stop_reason = 'daily_budget'
                     break
                 old = self.ledger['jobs'].get(key, {})
                 budget['requests'] += 1
@@ -179,6 +210,7 @@ class Worker:
             for key, result in results:
                 self.ledger['jobs'][key].update(result, updated_at=self.clock())
                 if result['status'] == 'completed':
+                    new_completed += 1
                     usage = result['result']['usage']
                     budget['input_tokens'] += usage['input_tokens']
                     budget['output_tokens'] += usage['output_tokens']
@@ -186,11 +218,18 @@ class Worker:
                     if usage['input_tokens'] > self.ledger['jobs'][key]['reserved_tokens']:
                         budget['reserved_tokens'] += usage['input_tokens'] - self.ledger['jobs'][key]['reserved_tokens']
                         stop = True
-                if result.get('error') in ('401', '403', '429', '529'): stop = True
+                if result.get('error'):
+                    code = result['error']
+                    errors[code] = errors.get(code, 0) + 1
+                if result.get('error') in ('401', '403', '429', '529'):
+                    stop = True
+                    stop_reason = 'provider_backoff' if result['error'] in ('429', '529') else 'provider_error'
                 if result.get('error') in ('429', '529'):
                     self.ledger['pause_until'] = max(self.ledger.get('pause_until', 0), result['retry_at'])
             self.save()
             if stop: break
+        self.timings['request_window_seconds'] = time.monotonic() - request_started
+        product_started = time.monotonic()
         assessments = {}
         for item in snapshot['items']:
             key = bindings.get(item['id'])
@@ -201,20 +240,37 @@ class Worker:
             if status == 'completed': record.update(job['result'])
             assessments[item['id']] = record
         updated = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
-        product = {'format': 'argus-typesafe-v1', 'snapshot_sha256': sha(snapshot), 'updated_at': updated,
+        snapshot_digest = sha(snapshot)
+        self.timings['binding_seconds'] = time.monotonic() - product_started
+        reports_started = time.monotonic()
+        reports = build_reports(snapshot, assessments, updated, policy.get('report_requests', []))
+        self.timings['report_seconds'] = time.monotonic() - reports_started
+        publish_started = time.monotonic()
+        product = {'format': 'argus-typesafe-v1', 'snapshot_sha256': snapshot_digest, 'updated_at': updated,
             'public_dsns_consent': self.public_dsns_consent,
             'public_archive_consent': self.public_archive_consent,
             'assessments': assessments, 'budget': budget,
             'estimated_reserved_usd': round(budget['reserved_tokens'] * .042 / 1000000, 8),
-            'reports': build_reports(snapshot, assessments, updated, policy.get('report_requests', []))}
+            'reports': reports}
         # Separate immutable derived snapshot: never rewrite the collector index.
         digest = sha(product)
         name = 'typesafe-' + digest + '.json'
+        self.guard()
         file_id = self.store.json(name, product)
-        self.store.json(POINTER, {'format': 'argus-typesafe-catalog-v1', 'id': file_id, 'sha256': digest,
-            'snapshot_sha256': sha(snapshot), 'updated_at': updated}, mutable=True)
+        if self.store.read_json(name) != product: raise ValueError('typesafe_readback_failed')
+        pointer = {'format': 'argus-typesafe-catalog-v1', 'id': file_id, 'sha256': digest,
+            'snapshot_sha256': snapshot_digest, 'updated_at': updated}
+        self.guard()
+        self.store.json(self.pointer, pointer, mutable=True)
+        if self.store.read_json(self.pointer) != pointer: raise ValueError('typesafe_pointer_readback_failed')
+        self.timings['publish_seconds'] = time.monotonic() - publish_started
+        self.timings['total_seconds'] = time.monotonic() - started
         return {'posts': len(assessments), 'completed': sum(r['status'] == 'completed' for r in assessments.values()),
-                'requests_today': budget['requests'], 'reserved_tokens': budget['reserved_tokens']}
+                'new_completed': new_completed, 'requests_this_run': budget['requests'] - requests_before,
+                'requests_today': budget['requests'], 'reserved_tokens': budget['reserved_tokens'],
+                'pending_eligible': sum(r['status'] == 'pending_budget' for r in assessments.values()),
+                'updated_at': updated, 'sha256': digest, 'stop_reason': stop_reason, 'request_errors': errors,
+                'timings': {k: round(v, 3) for k, v in self.timings.items()}}
 
 
 def main():

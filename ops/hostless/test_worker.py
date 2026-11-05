@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 from unittest.mock import Mock,MagicMock,patch
 
@@ -12,13 +13,20 @@ from runtime_policy import require_cloud
 
 
 class WorkerSafety(unittest.TestCase):
+    def test_supervisor_concurrency_is_accepted_by_real_collector_cli(self):
+        result=subprocess.run([sys.executable,str(worker.OPS/'collect/run.py'),
+            '--sources','unused','--concurrency','6','--stream-results',
+            '--batch-seconds','105','--source-timeout','65','--help'],capture_output=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+
     def test_collector_does_not_inherit_writer_credentials(self):
         with patch.dict(os.environ,{'DATABASE_URL':'private','ARGUS_DRIVE_OAUTH':'private',
-                'ARGUS_JSONBIN_KEY':'private','PATH':'bin','ARGUS_X_BEARER_TOKEN':'api'},clear=True):
+                'ARGUS_JSONBIN_KEY':'private','TYPESAFE_API_KEY':'private','PATH':'bin','ARGUS_X_BEARER_TOKEN':'api'},clear=True):
             env=worker.collector_environment('cloud-test')
         self.assertEqual(set(env)&{'DATABASE_URL','ARGUS_DRIVE_OAUTH','ARGUS_JSONBIN_KEY'},set())
         self.assertEqual(env['ARGUS_X_BEARER_TOKEN'],'api')
         self.assertNotIn('GITHUB_ACTIONS',env)
+        self.assertNotIn('TYPESAFE_API_KEY',env)
 
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}

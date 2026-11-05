@@ -70,6 +70,8 @@ def pravaha(source, limit):
             continue
         item = post(source, 'x:' + key, f'https://x.com/{owner}/status/{key}', tweet.get('text') or '',
                     tweet.get('createdAt'), [m.get('url') for m in tweet.get('media', [])])
+        from engagement_metrics import retain_counters
+        retain_counters(item,tweet)
         if item['text'].strip() or item['media_urls']:
             if key in accepted:
                 count('duplicate_identity')

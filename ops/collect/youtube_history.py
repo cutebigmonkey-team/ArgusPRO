@@ -67,6 +67,9 @@ def watch(source, channel, video):
         if same_watch and details.get('videoId')==video and details.get('channelId')==channel:
             when=player.get('microformat',{}).get('playerMicroformatRenderer',{}).get('publishDate') or when
         result=post(source,'youtube:'+video,url,info['title'],when)
+        from post_metrics import youtube_metrics
+        from engagement_metrics import retain_counters
+        retain_counters(result,youtube_metrics(body,video))
         result.update(capture_mode='youtube_public_oembed',text_may_be_truncated=True)
         return result
     if details.get('videoId')!=video or details.get('channelId')!=channel:
@@ -75,6 +78,9 @@ def watch(source, channel, video):
     if not details.get('title'):raise ValueError('invalid_video_metadata')
     text='\n\n'.join(filter(None,(details['title'],details.get('shortDescription'))))
     result=post(source,'youtube:'+video,url,text,meta.get('publishDate'))
+    from post_metrics import youtube_metrics
+    from engagement_metrics import retain_counters
+    retain_counters(result,youtube_metrics(body,video))
     result.update(capture_mode='youtube_public_watch',text_may_be_truncated=False)
     return result
 

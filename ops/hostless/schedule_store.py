@@ -25,6 +25,17 @@ def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat()
 
 
+def collection_requested(row, now):
+    """One operator request, consumed by an acknowledged collection attempt."""
+    try:
+        value = json.loads(row['source']).get('collection_requested_at')
+        if not isinstance(value, str):return False
+        requested = stamp(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return row['last_completed_at'] < requested <= now
+
+
 def request_group(source):
     return urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
 
@@ -90,13 +101,32 @@ class ScheduleStore:
         rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1 AND next_check_at<=?
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
             ORDER BY last_reserved_at, next_check_at, priority DESC, id''',(now,now)).fetchall()
-        # Oldest sources win, with one reserved turn per waiting platform. The
-        # remaining capacity is source-based, not equal shares for 3 vs 628 rows.
-        first, rest, seen = [], [], set()
+        # Requests reorder only eligible work. Leases, retry deadlines, shared
+        # circuits and acknowledgement remain authoritative, including retries.
+        rows = sorted(rows, key=lambda row: not collection_requested(row, now))
+        # Give each platform a live turn before draining its discovery backlog.
+        # Prefer an overdue, recently successful publisher for that single turn;
+        # the rest of the batch still rotates oldest-first through ALL sources.
+        # Eligibility/cooldowns above and circuits below remain authoritative.
+        groups = {}
         for row in rows:
             platform=json.loads(row['source'])['platform']
-            (rest if platform in seen else first).append(row)
-            seen.add(platform)
+            groups.setdefault(platform,[]).append(row)
+        first=[]
+        for candidates in groups.values():
+            live=[]
+            for row in candidates:
+                health=json.loads(row['health'])
+                last_success=stamp(health.get('last_success_at'))
+                last_post=max(stamp(health.get('last_post_published_at')),stamp(health.get('last_new_post_at')))
+                if (limit>len(groups) and last_success and last_post and
+                        0 <= now-last_success <= 86400 and 0 <= now-last_post <= 86400 and
+                        health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
+                    live.append(row)
+            requested=[row for row in candidates if collection_requested(row, now)]
+            first.append((requested or live or candidates)[0])
+        reserved={row['id'] for row in first}
+        rest=[row for row in rows if row['id'] not in reserved]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
         probed=set()

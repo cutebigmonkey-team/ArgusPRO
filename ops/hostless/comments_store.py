@@ -1,0 +1,251 @@
+"""Durable comment jobs and verified, paginated private Drive read model.
+
+Uses the supervisor's existing PostgreSQL session lock. SQLite is test-only.
+Comment and cursor updates are one transaction; publication retries independently.
+"""
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from drive_store import encoded
+
+STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
+
+
+def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
+
+
+def timestamp(value):
+    try:
+        if isinstance(value,(int,float)):return iso(value)
+        return datetime.fromisoformat(value.replace('Z','+00:00')).astimezone(timezone.utc).isoformat() if value else None
+    except (ValueError,AttributeError,OverflowError,OSError):return None
+
+
+def key(platform,post_id,external):
+    return hashlib.sha256(encoded([platform,post_id,str(external)])).hexdigest()
+
+
+def normalize(post,row,now):
+    external=str(row.get('id') or '')
+    text=row.get('text')
+    if not external or not isinstance(text,str) or not text.strip():return None
+    parent=row.get('parent_id')
+    return dict(id=key(post['platform'],post['id'],external),external_id=external[:300],post_id=post['id'],
+        platform=post['platform'],source_id=post.get('source_id',''),source_name=post.get('source_name',''),
+        post_url=post.get('url',''),post_text=(post.get('text') or post.get('title') or '')[:600],
+        origin=post.get('origin','unknown'),parent_id=key(post['platform'],post['id'],parent) if parent else None,
+        author=str(row.get('author') or '')[:200],text=text[:16000],url=str(row.get('url') or '')[:2048],
+        published_at=timestamp(row.get('published_at')),updated_at=timestamp(row.get('updated_at')),
+        collected_at=iso(now),likes=row.get('likes') if type(row.get('likes')) is int else None,
+        sentiment='unknown',collection_status='partial')
+
+
+class Comments:
+    def __init__(self,db,*,sqlite=False,clock=time.time):
+        self.db,self.sqlite,self.clock=db,sqlite,clock
+        self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None
+        self.sql('''CREATE TABLE IF NOT EXISTS comment_jobs (
+            id TEXT PRIMARY KEY, post TEXT NOT NULL, cursor TEXT, status TEXT NOT NULL,
+            reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
+            failures INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1)''')
+        self.sql('CREATE INDEX IF NOT EXISTS comment_due ON comment_jobs(enabled,due,checked)')
+        self.sql('''CREATE TABLE IF NOT EXISTS collected_comments (
+            id TEXT PRIMARY KEY, post_id TEXT NOT NULL, platform TEXT NOT NULL, source_id TEXT NOT NULL,
+            published_at TEXT, collected_at TEXT NOT NULL, payload TEXT NOT NULL)''')
+        self.sql('CREATE INDEX IF NOT EXISTS comment_post ON collected_comments(post_id)')
+        self.sql('CREATE INDEX IF NOT EXISTS comment_platform_date ON collected_comments(platform,published_at)')
+        self.sql('CREATE INDEX IF NOT EXISTS comment_source ON collected_comments(source_id,collected_at)')
+        self.sql('''CREATE TABLE IF NOT EXISTS comment_versions (
+            id TEXT NOT NULL, sha TEXT NOT NULL, observed_at TEXT NOT NULL, payload TEXT NOT NULL,
+            PRIMARY KEY(id,sha))''')
+        self.sql('''CREATE TABLE IF NOT EXISTS comment_circuits (
+            platform TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL)''')
+        self.sql('CREATE TABLE IF NOT EXISTS comment_turns (platform TEXT PRIMARY KEY, reserved DOUBLE PRECISION NOT NULL)')
+
+    def sql(self,query,args=()):return self.db.execute(query if self.sqlite else query.replace('?','%s'),args)
+    def transaction(self):return self.db if self.sqlite else self.db.transaction()
+
+    def upsert(self,post,rows,now,status='partial'):
+        changed=0
+        for raw in rows:
+            value=normalize(post,raw,now)
+            if not value:continue
+            value['collection_status']='collected' if status=='success' else 'partial'
+            old=self.sql('SELECT payload FROM collected_comments WHERE id=?',(value['id'],)).fetchone()
+            if old:
+                previous=json.loads(old['payload']);value['collected_at']=previous['collected_at']
+                if all(previous.get(k)==value.get(k) for k in ('text','platform','published_at')) and previous.get('analysis'):
+                    value['analysis']=previous['analysis'];value['sentiment']=previous.get('sentiment','unknown')
+                if value==previous:continue
+            payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
+            self.sql('''INSERT INTO collected_comments VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                published_at=excluded.published_at,payload=excluded.payload''',
+                (value['id'],value['post_id'],value['platform'],value['source_id'],value['published_at'],value['collected_at'],payload))
+            self.sql('INSERT INTO comment_versions VALUES(?,?,?,?) ON CONFLICT(id,sha) DO NOTHING',(value['id'],digest,iso(now),payload))
+            changed+=1
+        return changed
+
+    def sync(self,posts,sources=None):
+        now=self.clock();active=None if sources is None else {s['id'] for s in sources if s.get('enabled',True)}
+        existing={r['id']:json.loads(r['post']).get('url') for r in self.sql('SELECT id,post FROM comment_jobs').fetchall()} if not self.synced else None
+        pending=[];fingerprints={};embedded=[]
+        with self.transaction():
+            for post in posts:
+                if post.get('sample') or not post.get('id') or not post.get('url'):continue
+                enabled=int(active is None or post.get('source_id') in active)
+                fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments')
+                value={k:post[k] for k in fields if k in post}
+                value['text']=str(value.get('text',''))[:600]
+                fingerprint=hashlib.sha256(encoded([value,enabled])).hexdigest()
+                if self.synced.get(post['id'])==fingerprint:continue
+                if existing is not None:previous_url=existing.get(post['id'])
+                else:
+                    old=self.sql('SELECT post FROM comment_jobs WHERE id=?',(post['id'],)).fetchone()
+                    previous_url=json.loads(old['post']).get('url') if old else None
+                if previous_url and previous_url!=post['url']:
+                    self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
+                status,reason='pending',''
+                platform=post['platform']
+                if platform not in ('facebook','instagram','tiktok','youtube','telegram','rss','wordpress','reddit'):
+                    status,reason='unsupported','comment_adapter_not_available'
+                elif platform=='telegram' and any(not os.getenv(k) for k in ('ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION')):
+                    status,reason='auth_required','telegram_user_session_required'
+                pending.append((post['id'],encoded(value).decode(),status,reason,now if status=='pending' else now+86400,enabled,0 if status=='pending' else now))
+                for field in ('public_comments','instagram_comments'):
+                    if value.get(field):embedded.append((value,value[field]))
+                fingerprints[post['id']]=fingerprint
+            query='''INSERT INTO comment_jobs(id,post,status,reason,due,enabled,checked) VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET post=excluded.post,enabled=excluded.enabled'''
+            if pending:
+                cursor=self.db.cursor()
+                cursor.executemany(query if self.sqlite else query.replace('?','%s'),pending)
+                cursor.close()
+            for value,rows in embedded:self.upsert(value,rows,now)
+        self.synced.update(fingerprints)
+
+    def due(self,limit=4):
+        turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
+        platforms=sorted(('youtube','facebook','instagram','tiktok','rss','wordpress','reddit','telegram'),key=lambda p:turns.get(p,0))
+        date="json_extract(post,'$.published_at')" if self.sqlite else "post::jsonb->>'published_at'"
+        found=[]
+        for platform in platforms:
+            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND post LIKE ? ORDER BY checked,due,'+date+' DESC,id LIMIT ?',
+                (self.clock(),'%"platform":"'+platform+'"%',limit)).fetchall()
+            if rows:found.append(rows)
+        # One turn per platform before additional jobs from the same platform.
+        return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]
+
+    def acknowledge(self,job,answer):
+        now=self.clock();post=json.loads(job['post']);status=answer.get('status','failed')
+        if status not in STATUSES:raise ValueError('invalid_comment_status')
+        failures=job['failures']+1 if status in ('failed','rate_limited') else 0
+        published=timestamp(post.get('published_at'))
+        age=now-datetime.fromisoformat(published).timestamp() if published else 86400*8
+        delay=300 if age<7200 else 1800 if age<86400 else 21600 if age<604800 else 86400
+        if status in ('auth_required','forbidden','unsupported'):delay=86400
+        if failures:delay=min(86400,60*2**min(failures,10))+random.uniform(0,30)
+        delay=max(delay,float(answer.get('retry_after',0) or 0))
+        cursor=answer.get('cursor')
+        if cursor and status in ('success','partial'):delay=30
+        with self.transaction():
+            changed=self.upsert(post,answer.get('rows',[]),now,status)
+            # Access errors preserve continuation; successful full scans reset it.
+            next_cursor=json.dumps(cursor) if cursor else None
+            if status not in ('success','partial'):next_cursor=job['cursor']
+            self.sql('UPDATE comment_jobs SET cursor=?,status=?,reason=?,due=?,checked=?,failures=? WHERE id=?',
+                (next_cursor,status,str(answer.get('reason',''))[:160],now+delay,now,failures,job['id']))
+            if status in ('rate_limited','auth_required'):
+                self.sql('''INSERT INTO comment_circuits VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET until_at=excluded.until_at''',
+                    (post['platform'],now+delay))
+        return changed
+
+    def tick(self,emit):
+        # A child overlaps the news cycle. Never wait for comment networking here.
+        if self.running:
+            proc,job,started,output=self.running
+            if proc.poll() is None and time.monotonic()-started<45:return
+            if proc.poll() is None:
+                proc.kill();proc.communicate();answer=dict(status='failed',reason='adapter_timeout')
+            else:
+                proc.communicate();output.seek(0);out=output.read(4*1024**2+1)
+                try:answer=json.loads(out) if proc.returncode==0 and len(out)<4*1024**2 else dict(status='failed',reason='adapter_process_failed')
+                except ValueError:answer=dict(status='failed',reason='invalid_adapter_output')
+            output.close();self.running=None
+            changed=self.acknowledge(job,answer)
+            emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),platform=json.loads(job['post'])['platform'])
+        for job in self.due(16):
+            post=json.loads(job['post'])
+            circuit=self.sql('SELECT until_at FROM comment_circuits WHERE platform=?',(post['platform'],)).fetchone()
+            if circuit and circuit['until_at']>self.clock():
+                self.sql('UPDATE comment_jobs SET due=? WHERE id=?',(circuit['until_at'],job['id']))
+                continue
+            if post['platform'] not in ('facebook','instagram','tiktok','youtube','telegram','rss','wordpress','reddit'):
+                answer=dict(rows=[],status='unsupported',reason='comment_adapter_not_available')
+                self.acknowledge(job,answer)
+            else:
+                allowed={'PATH','HOME','LANG','SSL_CERT_FILE','ARGUS_YOUTUBE_API_KEY','YOUTUBE_API_KEY',
+                    'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'}
+                env={k:v for k,v in os.environ.items() if k in allowed}
+                try:
+                    output=tempfile.TemporaryFile()
+                    proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve().parents[1]/'collect/comment_adapters.py')],
+                        stdin=subprocess.PIPE,stdout=output,stderr=subprocess.DEVNULL,env=env)
+                    proc.stdin.write(encoded({'post':post,'cursor':json.loads(job['cursor']) if job['cursor'] else None}))
+                    proc.stdin.close();proc.stdin=None
+                    self.running=(proc,job,time.monotonic(),output)
+                    self.sql('INSERT INTO comment_turns VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET reserved=excluded.reserved',(post['platform'],self.clock()))
+                except (ValueError,OSError):
+                    if 'output' in locals():output.close()
+                    self.acknowledge(job,dict(status='failed',reason='adapter_process_failed'))
+                break
+
+    def close(self):
+        if self.running:
+            proc,_,_,output=self.running
+            if proc.poll() is None:proc.kill()
+            proc.communicate();output.close();self.running=None
+
+    def metrics(self):
+        counts={r['status']:r['n'] for r in self.sql('SELECT status,COUNT(*) AS n FROM comment_jobs GROUP BY status').fetchall()}
+        total=self.sql('SELECT COUNT(*) AS n FROM collected_comments').fetchone()['n']
+        recent={str(seconds):self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE collected_at>=?',(iso(self.clock()-seconds),)).fetchone()['n'] for seconds in (300,3600,86400)}
+        return dict(comments=total,jobs=sum(counts.values()),statuses=counts,recent=recent)
+
+    def publish(self,store):
+        # This is a read model: PostgreSQL remains the transactional authority.
+        now=self.clock()
+        if now-self.last_publish<60:return False
+        pages=[];sources={};cursor=self.sql('SELECT payload FROM collected_comments ORDER BY platform,COALESCE(published_at,collected_at) DESC,id')
+        while True:
+            records=cursor.fetchmany(100)
+            if not records:break
+            rows=[json.loads(r['payload']) for r in records];raw=encoded({'format':'argus-comments-page-v1','items':rows})
+            sources.update({r['source_id']:r.get('source_name') or r['source_id'] for r in rows if r.get('source_id')})
+            digest=hashlib.sha256(raw).hexdigest();name='comments-'+digest+'.json'
+            file=self.page_cache.get(digest)
+            if file is None:
+                file=store.put(name,raw)
+                if store.read_bytes(name,len(raw))!=raw:raise ValueError('comments_page_readback')
+                self.page_cache[digest]=file
+            dates=[r['published_at'] or r['collected_at'] for r in rows]
+            pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(rows),platforms=sorted({r['platform'] for r in rows}),
+                sources=sorted({r['source_id'] for r in rows}),posts=sorted({r['post_id'] for r in rows}),first=min(dates),last=max(dates)))
+        platforms=[]
+        for row in self.sql('SELECT post,status,reason,checked,due FROM comment_jobs WHERE checked>0 ORDER BY checked DESC').fetchall():
+            p=json.loads(row['post'])['platform']
+            if p not in {r['platform'] for r in platforms}:platforms.append(dict(platform=p,status=row['status'],reason=row['reason'],checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
+        value=dict(format='argus-comments-catalog-v1',pages=pages,metrics=self.metrics(),platforms=platforms,sources=sources)
+        revision=hashlib.sha256(encoded(value)).hexdigest()
+        if revision==self.published:self.last_publish=now;return False
+        value.update(updated_at=iso(now),revision=revision)
+        store.json('comments-catalog.json',value,mutable=True)
+        if store.read_json('comments-catalog.json')!=value:raise ValueError('comments_catalog_readback')
+        self.published=revision;self.last_publish=now
+        return True

@@ -278,10 +278,16 @@ def run():
         from feed_journal import FeedJournal
         feed=FeedJournal(store)
         pending.feed=feed
+        from comments_store import Comments
+        comments=Comments(journal.db.connection)
+        from comments_ai import CommentAnalysis
+        comment_analysis=CommentAnalysis()
         schedule.release_abandoned()
         refreshed=time.monotonic()
         from utilization import Utilization
         utilization=Utilization();utilization.sample()
+        from typesafe_schedule import TypeSafeSchedule
+        typesafe_schedule=TypeSafeSchedule(emit)
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
         while True:
             cycle_started=time.monotonic()
@@ -319,10 +325,27 @@ def run():
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
             if batch:pending.recover(store)
             if feed.compact():emit('archive_compacted',posts=len(feed.snapshot['items']))
+            try:
+                if feed.publish_analytics():emit('analytics_published',posts=len(feed.analytics.rows),sequence=(feed.head or {}).get('last',0))
+            except Exception as error:
+                # The next cycle retries this derived product. Never lose a
+                # successfully archived publication because statistics failed.
+                emit('analytics_publish_failed',error_type=type(error).__name__)
+            try:
+                journal.check_session()
+                comments.sync(feed.snapshot['items'],catalog['sources'])
+                comments.tick(emit)
+                comment_analysis.run_due(comments,store,journal,emit)
+                journal.check_session()
+                if comments.publish(store):emit('comments_published',**comments.metrics())
+            except Exception as error:
+                emit('comments_cycle_failed',error_type=type(error).__name__)
+            typesafe_schedule.run_due(store,feed,journal)
             emit('memory_reclaimed',phase='after_archive',**release_memory())
             # Small independent telemetry object, no archive scan or credentials.
             monitor=feed.monitor if feed.monitor is not None else store.read_json('monitor.json') or {}
             monitor['runtime']={'at':datetime.now(timezone.utc).isoformat(),**schedule.metrics(time.time()),
+                                'comments':comments.metrics(),
                                 'source_concurrency':6,'browser_contexts':1,'batch_limit':64,
                                 'archive_posts':len(feed.snapshot['items']),'feed_sequence':feed.head['last'] if feed.head else 0,
                                 'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',
@@ -333,7 +356,9 @@ def run():
             store.json('monitor.json',monitor,mutable=True)
             emit('cycle_completed',**monitor['runtime'])
             time.sleep(2 if sources else 15)
-    finally:journal.close()
+    finally:
+        if 'comments' in locals():comments.close()
+        journal.close()
 
 
 if __name__=='__main__':

@@ -22,6 +22,15 @@ def merge_observations(previous, incoming):
         return datetime.fromisoformat(row['observed_at'].replace('Z', '+00:00'))
     older, newer = sorted((previous, incoming), key=observed)
     result = dict(newer)
+    for field in ('title','category','language','keywords','engagement','likes','views','comments_count','region'):
+        if field not in result and field in older:result[field]=older[field]
+    from engagement_metrics import counters
+    old_metrics, new_metrics = counters(older), counters(newer)
+    merged_metrics = {k:new_metrics[k] if new_metrics[k] is not None else old_metrics[k] for k in old_metrics}
+    if any(v is not None for v in merged_metrics.values()):
+        result['engagement'] = merged_metrics
+        for key, top in (('views','views'),('likes','likes'),('comments','comments_count'),('shares','shares')):
+            if merged_metrics[key] is not None: result[top] = merged_metrics[key]
     result['discovered_at'] = min((row.get('discovered_at') or row['observed_at']
                                    for row in (older, newer)), key=datetime.fromisoformat)
     result['collected_at'] = newer.get('collected_at') or newer['observed_at']

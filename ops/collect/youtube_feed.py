@@ -72,8 +72,16 @@ def parse(source, body, identity, limit):
     if parsed.entries and not accepted:
         raise ValueError('feed_entry_owner_mismatch')
     items = feed_entries(source, accepted, limit)
+    entries = {entry.get('yt_videoid'): entry for entry in accepted}
     for item in items:
         item.update(capture_mode='youtube_native_atom', text_may_be_truncated=True)
+        entry = entries.get(item['canonical_key'].split(':',1)[1], {})
+        metrics = {}
+        # Atom media:statistics is a publisher view count. The star-rating
+        # sample count is not a like count and must not be relabelled as one.
+        raw = entry.get('media_statistics', {}).get('views')
+        if isinstance(raw, str) and raw.isdigit(): metrics['views'] = int(raw)
+        if metrics: item['engagement'] = metrics
     return items
 
 

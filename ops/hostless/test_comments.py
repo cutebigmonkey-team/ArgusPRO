@@ -1,0 +1,87 @@
+import json
+import sqlite3
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+for p in ('hostless','drive','collect','local-storage'):sys.path.insert(0,str(Path(__file__).resolve().parents[1]/p))
+from comments_store import Comments,key
+from comment_adapters import collect,youtube,wordpress
+from test_publish import MemoryStore
+
+
+class CommentTests(unittest.TestCase):
+    def setUp(self):
+        self.db=sqlite3.connect(':memory:');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
+        self.now=1793880000;self.c=Comments(self.db,sqlite=True,clock=lambda:self.now)
+        self.post=dict(id='p1',platform='facebook',url='https://www.facebook.com/test/posts/1',source_id='s',text='Post',published_at='2026-10-01T00:00:00Z')
+        self.c.sync([self.post]);self.job=self.c.due()[0]
+    def answer(self,rows,**kw):return dict(rows=rows,status='success',**kw)
+    def test_edit_dedup_history_and_parent(self):
+        rows=[dict(id='a',text='First'),dict(id='b',text='Reply',parent_id='a')]
+        self.c.acknowledge(self.job,self.answer(rows));self.c.acknowledge(self.job,self.answer(rows))
+        self.assertEqual(self.c.metrics()['comments'],2)
+        row=json.loads(self.db.execute('SELECT payload FROM collected_comments WHERE id=?',(key('facebook','p1','b'),)).fetchone()[0])
+        self.assertEqual(row['parent_id'],key('facebook','p1','a'))
+        self.c.acknowledge(self.job,self.answer([dict(id='a',text='Edited')]))
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],3)
+    def test_old_post_new_reply_restart_and_cursor(self):
+        self.c.acknowledge(self.job,dict(rows=[dict(id='a',text='One')],status='partial',cursor={'page':'next'}))
+        self.now+=31
+        resumed=Comments(self.db,sqlite=True,clock=lambda:self.now);job=resumed.due()[0]
+        self.assertEqual(json.loads(job['cursor']),{'page':'next'})
+        resumed.acknowledge(job,self.answer([dict(id='b',text='New today')]))
+        self.assertEqual(resumed.metrics()['comments'],2)
+        self.assertIsNone(self.db.execute('SELECT cursor FROM comment_jobs').fetchone()[0])
+    def test_failure_retains_cursor_and_retry_after(self):
+        self.db.execute('UPDATE comment_jobs SET cursor=?',(json.dumps({'page':'next'}),));self.db.commit()
+        job=self.c.due()[0]
+        self.c.acknowledge(job,dict(status='rate_limited',retry_after=9000))
+        row=self.db.execute('SELECT * FROM comment_jobs').fetchone()
+        self.assertEqual(row['cursor'],job['cursor']);self.assertGreaterEqual(row['due'],self.now+9000)
+    def test_failed_publish_retains_pointer_then_recovers(self):
+        store=MemoryStore();self.c.acknowledge(self.job,self.answer([dict(id='a',text='One')]))
+        self.c.publish(store);old=store.read_json('comments-catalog.json')
+        self.now+=61;self.c.acknowledge(self.job,self.answer([dict(id='b',text='Two')]))
+        store.fail='comments-'
+        with self.assertRaises(RuntimeError):self.c.publish(store)
+        self.assertEqual(store.read_json('comments-catalog.json'),old)
+        store.fail=None;self.c.publish(store)
+        self.assertEqual(store.read_json('comments-catalog.json')['metrics']['comments'],2)
+    def test_samples_disabled_and_missing_access(self):
+        self.c.sync([{**self.post,'id':'sample','sample':True}],[])
+        self.c.sync([self.post],[])
+        self.assertEqual(self.c.due(),[])
+        with patch.dict('os.environ',{},clear=True):
+            self.assertEqual(collect({**self.post,'platform':'telegram'})['status'],'auth_required')
+            with patch('comment_adapters.youtube_public',return_value={'status':'partial'}) as public:
+                self.assertEqual(collect({**self.post,'platform':'youtube'})['status'],'partial');public.assert_called_once()
+        self.assertEqual(collect({**self.post,'platform':'max'})['status'],'unsupported')
+    def test_empty_verified_page_success(self):
+        self.c.acknowledge(self.job,self.answer([]))
+        self.assertEqual(self.c.metrics()['statuses'],{'success':1})
+    def test_youtube_nested_pagination(self):
+        post={**self.post,'platform':'youtube','url':'https://www.youtube.com/watch?v=abcdefghijk'}
+        first={'items':[{'snippet':{'topLevelComment':{'id':'a','snippet':{'textOriginal':'Top'}},'totalReplyCount':2}}],'nextPageToken':'page2'}
+        with patch.dict('os.environ',{'ARGUS_YOUTUBE_API_KEY':'test'}),patch('comment_adapters.get',return_value=first):answer=youtube(post,None)
+        self.assertEqual(answer['cursor'],{'page':'page2','replies':['a']})
+        with patch.dict('os.environ',{'ARGUS_YOUTUBE_API_KEY':'test'}),patch('comment_adapters.get',return_value={'items':[{'id':'b','snippet':{'textOriginal':'Reply','parentId':'a'}}]}):second=youtube(post,answer['cursor'])
+        self.assertEqual(second['rows'][0]['parent_id'],'a');self.assertEqual(second['cursor']['page'],'page2')
+    def test_wordpress_detects_endpoint_and_strips_html(self):
+        post={**self.post,'platform':'rss','url':'https://example.org/news/'}
+        html=b'<link rel="alternate" type="application/json" href="https://example.org/wp-json/wp/v2/posts/123">'
+        data=json.dumps([dict(id=2,parent=1,content={'rendered':'<b>Hello</b>'},author_name='Reader',date_gmt='2026-11-05T10:00:00')]).encode()
+        with patch('crawl_common.CrawlState.read',side_effect=[(html,post['url']),(data,'https://example.org/wp-json/wp/v2/comments')]):answer=wordpress(post,None)
+        self.assertEqual(answer['rows'][0]['text'],'Hello');self.assertEqual(answer['rows'][0]['parent_id'],'1')
+    def test_child_failure_does_not_drop_next_job(self):
+        self.c.sync([{**self.post,'id':'p2','platform':'max'}])
+        with patch('comments_store.subprocess.Popen',side_effect=OSError('test')):self.c.tick(lambda *a,**k:None)
+        self.assertNotIn('pending',self.c.metrics()['statuses'])
+    def test_publication_is_partitioned_and_unchanged_pages_reused(self):
+        self.c.acknowledge(self.job,self.answer([dict(id=str(i),text='Comment '+str(i)) for i in range(230)]))
+        store=MemoryStore();self.c.publish(store);catalog=store.read_json('comments-catalog.json')
+        self.assertEqual([p['count'] for p in catalog['pages']],[100,100,30])
+        self.now+=61
+        with patch.object(store,'put',wraps=store.put) as put:self.assertFalse(self.c.publish(store));put.assert_not_called()
+
+if __name__=='__main__':unittest.main()

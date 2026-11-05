@@ -80,6 +80,8 @@ def page_rows(source, data, owner_id, name):
                           part.get('url'), part.get('preview_image_url')])
         body = (tweet.get('note_post') or tweet.get('note_tweet') or {}).get('text') or tweet.get('text', '')
         row = post(source, 'x:'+sid, url, body, tweet.get('created_at'), links)
+        from engagement_metrics import counters
+        row['engagement'] = counters(tweet.get('public_metrics') or {})
         if not row['published_at'] or not (body or row['media_urls']):
             count('x_incomplete_post')
             continue
@@ -120,7 +122,7 @@ def collect(source, cursor, bearer, *, max_pages, max_posts, seconds, since=None
             if boundary and instant(boundary)<floor:
                 unavailable = {'from':boundary, 'to':floor.isoformat(), 'reason':'x_search_retention'}
                 saved = {'start_time':floor.strftime('%Y-%m-%dT%H:%M:%SZ')}
-        params = {'max_results':100, 'post.fields':'created_at,attachments,note_post',
+        params = {'max_results':100, 'post.fields':'created_at,attachments,note_post,public_metrics',
                   'expansions':'author_id,attachments.media_keys,referenced_posts', 'media.fields':'url,preview_image_url,variants'}
         if kind == 'search':
             params.update(query=value, sort_order='recency')

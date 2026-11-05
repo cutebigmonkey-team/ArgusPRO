@@ -31,7 +31,8 @@ def changes(posts, snapshot):
               ('outbound_social_links','outbound_social_links'),('identity_aliases','identity_aliases'),
               ('outbound_profile_links','outbound_profile_links'),
               ('instagram_comments','instagram_comments'),('public_comments','public_comments'),
-              ('video_analysis_text','video_analysis_text'))
+              ('video_analysis_text','video_analysis_text'),
+              *((f,f) for f in ('title','category','language','keywords','engagement','likes','views','comments_count','region')))
     def value(row, field):
         result = row.get(field, [] if field in ('media_urls','outbound_social_links','outbound_profile_links') else None)
         return timestamp(result) if field=='published_at' and result else result
@@ -39,7 +40,7 @@ def changes(posts, snapshot):
         old = archived.get(post['canonical_key'])
         if old is None: new += 1
         effective = merge_observations(old, {**post, 'url':post['post_url']})
-        if old is None or any(value(effective,b) != value(old,b) for a,b in fields): changed.append(post)
+        if old is None or any(value(effective,b) != value(old,b) for a,b in fields if a in post or b in effective): changed.append(post)
     return changed, new
 
 

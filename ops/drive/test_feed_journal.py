@@ -90,3 +90,14 @@ class JournalTests(unittest.TestCase):
         self.store.json(HEAD,{'changed':True},mutable=True)
         with self.assertRaisesRegex(ValueError,'conflict'):self.journal.deliver(self.package(1),self.report())
 
+    def test_monitor_reuses_verified_cursors_without_removing_readback(self):
+        package=self.package(1);report=self.report()
+        self.journal.catalog={'sources':[self.source]}
+        with patch.object(self.store,'read_json',wraps=self.store.read_json) as reads:
+            self.journal.deliver(package,report)
+        cursor_reads=[call for call in reads.call_args_list if call.args[0]=='collection-cursors.json']
+        self.assertEqual(len(cursor_reads),2)  # original state + independent write readback
+        self.assertEqual(self.journal.verified_state,self.store.read_json('collection-cursors.json'))
+        self.assertEqual(self.journal.monitor,self.store.read_json('monitor.json'))
+        self.assertEqual(self.journal.monitor['coverage']['registered'],1)
+
