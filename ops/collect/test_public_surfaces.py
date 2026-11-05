@@ -12,9 +12,13 @@ class PublicSurfacesTests(unittest.TestCase):
     def test_ok_topics_does_not_change_catalogue_identity(self):
         source={'id':'tass','platform':'ok','url':'https://ok.ru/group/51773151707254'}
         url,scope=wall_surface(source)
-        self.assertEqual(url,source['url']+'/topics')
+        self.assertEqual(url,'https://ok.ru/tassagency/topics')
         self.assertEqual(scope,source)
         rows=[{'url':'https://ok.ru/tassagency/topic/159558607520630','groupId':'51773151707254','text':'Public post'},
               {'url':'https://ok.ru/other/topic/123','groupId':'999','text':'Foreign'},
               {'url':'https://ok.ru/tassagency/topic/456','groupId':'51773151707254','privateCard':True,'text':'Private'}]
         self.assertEqual(len(normalize_rows(scope,rows,30)),1)
+
+    def test_unverified_group_keeps_its_numeric_path(self):
+        source={'platform':'ok','url':'https://ok.ru/group/123'}
+        self.assertEqual(wall_surface(source),(source['url']+'/topics',source))
