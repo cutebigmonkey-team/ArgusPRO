@@ -1,0 +1,233 @@
+{
+  "checkedAt": "2026-11-05T15:29:33.372397+00:00",
+  "channels": [
+    {
+      "id": "france24",
+      "videoId": "HvZt-nh9sGg",
+      "channelId": "UCQfwfsi5VrQ8yKZ-UWmAEFg",
+      "title": "FRANCE 24 English – LIVE – International Breaking News & Top stories - 24/7 stream",
+      "author": "FRANCE 24 English",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-05-27T10:26:21+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=HvZt-nh9sGg"
+    },
+    {
+      "id": "nhkworld",
+      "videoId": "IimtbuqYIE8",
+      "channelId": "UCSPEjw8F2nQDtmUKPFNF7_A",
+      "title": "LIVE: NHK WORLD-JAPAN News",
+      "author": "NHK WORLD-JAPAN",
+      "officialDomainInDescription": true,
+      "verifiedOwner": false,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-09-02T05:10:50+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=IimtbuqYIE8",
+      "officialLinkedChannelVerified": true,
+      "identityEvidenceUrl": "https://www3.nhk.or.jp/nhkworld/en/live_tv/",
+      "officialLinkedChannelUrl": "https://www.youtube.com/user/NHKWorld"
+    },
+    {
+      "id": "wion",
+      "videoId": "qGReUWWiLok",
+      "channelId": "UC_gUM8rL-Lrg6O3adPW9K1g",
+      "title": "Race to Power LIVE: Rift Within Republicans After Midterm: Did Vance Touch a Wrong Nerve? | WION",
+      "author": "WION",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:29:49+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=qGReUWWiLok"
+    },
+    {
+      "id": "ndtv",
+      "videoId": "_KUivQk0Wyw",
+      "channelId": "UCZFMm1mMw0F81Z37aaEzTUA",
+      "title": "Delhi News LIVE | Delhi Air Pollution | Delhi AQI |  Delhi Air Quality Remains 'Very Poor' | LIVE",
+      "author": "NDTV",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T15:04:04+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=_KUivQk0Wyw"
+    },
+    {
+      "id": "sabc",
+      "videoId": "7ccJxFN4qWA",
+      "channelId": "UC8yH-uI81UUtEMDsowQyx1g",
+      "title": "The National Joint Operational and Intelligence Structure media briefing",
+      "author": "SABC News",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:58:31+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=7ccJxFN4qWA"
+    },
+    {
+      "id": "citizen",
+      "videoId": "wLyUu-aMR7c",
+      "channelId": "UChBQgieUidXV1CmDxSdRm3g",
+      "title": "Citizen TV Live:",
+      "author": "Citizen TV Kenya",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T07:03:02+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=wLyUu-aMR7c"
+    },
+    {
+      "id": "bandnews",
+      "videoId": "7DgazxIT7oM",
+      "channelId": "UCoa-D_VfMkFrCYodrOC9-mA",
+      "title": "AO VIVO: Manhã BandNews",
+      "author": "Band Jornalismo",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": false,
+        "startTimestamp": "2025-06-23T13:07:31+00:00",
+        "endTimestamp": "2025-06-23T14:55:55+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=7DgazxIT7oM"
+    },
+    {
+      "id": "abc",
+      "videoId": "JdXcXB1dVNs",
+      "channelId": "UCBi2mrWuNuyYy4gbM6fU18Q",
+      "title": "LIVE: ABC News Live - Thursday, November 5",
+      "author": "ABC News",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T10:59:11+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=JdXcXB1dVNs"
+    },
+    {
+      "id": "bloomberg",
+      "videoId": "QB5BNdBFujE",
+      "channelId": "UCIALMKvObZNtJ6AmdCLP7Lg",
+      "title": "Bloomberg Business News Live",
+      "author": "Bloomberg Television",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-06-14T10:32:22+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=QB5BNdBFujE"
+    },
+    {
+      "id": "news18",
+      "videoId": "zM3OKrjFbME",
+      "channelId": "UCef1-8eOpJgud7szVPlZQAQ",
+      "title": "LIVE: TEXAS NOT FOR SALE! James Talarico Defeats Ken Paxton | Democrats Sweep Texas | N18G",
+      "author": "CNN-News18",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:55:10+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=zM3OKrjFbME"
+    },
+    {
+      "id": "24tv",
+      "videoId": "mWkb-BLcGAY",
+      "channelId": "UCja992VI_u2e52c9FHQXw5A",
+      "title": "🔴24 Канал онлайн / Новини онлайн / Новини України і світу / Прямий ефір 24 Каналу",
+      "author": "24 Канал онлайн",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-07-09T11:52:01+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=mWkb-BLcGAY"
+    },
+    {
+      "id": "record",
+      "videoId": null,
+      "channelId": null,
+      "title": null,
+      "author": null,
+      "officialDomainInDescription": false,
+      "verifiedOwner": false,
+      "live": {},
+      "status": "LOGIN_REQUIRED",
+      "url": "https://www.youtube.com/watch?v=Wpq6VRLWtM8"
+    },
+    {
+      "id": "5kanal",
+      "videoId": "TVHq-FvqH8E",
+      "channelId": "UCkyrSWEcjZKpIwMxiPfOcgg",
+      "title": "5 канал онлайн | Новини прямий ефір | 5 канал 24/7",
+      "author": "5 канал",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": false,
+        "startTimestamp": "2026-07-11T07:25:45+00:00",
+        "endTimestamp": "2026-08-12T09:29:53+00:00"
+      },
+      "status": "UNPLAYABLE",
+      "url": "https://www.youtube.com/watch?v=TVHq-FvqH8E"
+    },
+    {
+      "id": "priamyi",
+      "videoId": "5CES7S66feM",
+      "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
+      "title": "🔴 ПРЯМИЙ ЕФІР — 5 листопада. Підписуйтесь на Прямий! Усі новини ТУТ",
+      "author": "Телеканал Прямий",
+      "officialDomainInDescription": true,
+      "verifiedOwner": true,
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T08:12:50+00:00"
+      },
+      "status": "OK",
+      "url": "https://www.youtube.com/watch?v=5CES7S66feM"
+    },
+    {
+      "id": "freedom",
+      "videoId": "TWRYPwFAuio",
+      "channelId": "UCt3igz3aIXfS108KV_jZsMA",
+      "author": "FREEДOM",
+      "title": "FREEДОМ. Говорит Украина. 1716-й день войны. Прямой эфир",
+      "live": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T05:59:21+00:00"
+      },
+      "status": "OK",
+      "officialLinkedChannelVerified": true,
+      "identityEvidenceUrl": "https://uatv.ua/en/new-satellite-reception-parameters-for-freedom-via-t-rksat/",
+      "officialLinkedChannelUrl": "https://www.youtube.com/@FREEDOM_TV/featured",
+      "url": "https://www.youtube.com/watch?v=TWRYPwFAuio"
+    }
+  ]
+}

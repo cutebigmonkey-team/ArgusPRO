@@ -18,7 +18,7 @@ function environment(t){
  const instances=[];
  class YouTube {
   constructor(iframe,{events}){this.iframe=iframe;this.events=events;this.data={isLive:true,video_id:'abcdefghijk'};this.muted=true;this.time=0;instances.push(this);}
-  getVideoData(){return this.data;}getCurrentTime(){return this.time;}setVolume(v){this.volume=v;}mute(){this.muted=true;}unMute(){this.muted=false;}isMuted(){return this.muted;}
+  getVideoData(){return this.data;}getPlayerState(){return this.state??-1;}getCurrentTime(){return this.time;}setVolume(v){this.volume=v;}mute(){this.muted=true;}unMute(){this.muted=false;}isMuted(){return this.muted;}
   playVideo(){this.played=true;}pauseVideo(){this.paused=true;}destroy(){this.destroyed=true;}
  }
  globalThis.document={createElement:tag=>new Element(tag)};globalThis.window={YT:{Player:YouTube}};globalThis.YT=window.YT;globalThis.location={origin:'https://argus.example'};
@@ -28,6 +28,16 @@ function environment(t){
 const source={id:'official',type:'youtube',channelId:'UCabcdefghijklmnopqrstuv'};
 const channel={id:'news',name:'News',sources:[source]};
 function player(t,overrides={}){const states=[];const p=new TVPlayer({host:new Element('div'),channel:structuredClone(channel),onState:s=>states.push(s),...overrides});t.after(()=>p.destroy());return {p,states};}
+test('autoplay already running before API readiness still confirms LIVE',async t=>{
+ const instances=environment(t),{states}=player(t);await flush();instances[0].state=1;instances[0].events.onReady();
+ assert.equal(states.at(-1).status,'LIVE');
+});
+test('explicit source choice cancels pending recovery and connects the selected source',async t=>{
+ const instances=environment(t),{p}=player(t,{channel:{...channel,sources:[source,{...source,id:'candidate',candidateVideoId:'abcdefghijk'}]}});await flush();
+ instances[0].events.onError({data:5});p.selectSource('candidate');await flush();
+ assert.match(instances[1].iframe.src,/embed\/abcdefghijk/);assert.equal(instances[0].destroyed,true);
+ t.mock.timers.tick(4000);await flush();assert.equal(instances.length,2);
+});
 test('two wall players are independent; switching one destroys only its own instance',async t=>{
  const instances=environment(t),a=player(t),b=player(t);await flush();assert.equal(instances.length,2);
  instances[0].events.onReady();instances[1].events.onReady();assert.ok(instances.every(i=>i.muted));
