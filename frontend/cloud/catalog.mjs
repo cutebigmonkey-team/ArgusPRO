@@ -3,7 +3,8 @@ export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,2
 export function captureLabel(item) {
   if (item.processing_status === 'metadata_only') return 'Публічне прев’ю недоступне. Збережено метадані.';
   if (item.capture_mode === 'search_preview') return 'Лише пошукове прев’ю. Повний текст не отримано.';
-    return '';
+  if (item.text_may_be_truncated === true) return 'Доступний текст може бути неповним.';
+  return '';
 }
 export function validateCatalog(value) {
   const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
