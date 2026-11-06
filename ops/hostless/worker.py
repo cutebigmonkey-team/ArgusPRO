@@ -358,6 +358,13 @@ def run():
                     pending.stage(package,report)
                     emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
             if batch:pending.recover(store)
+            # Enqueue immediately after verified post publication. Expensive
+            # compaction/analytics must not delay the first discussion request.
+            try:
+                comments.sync(feed.snapshot['items'],catalog['sources'])
+            except Exception as error:
+                emit('comments_sync_failed',error_type=type(error).__name__)
+            service_comments(comments,journal)
             if feed.compact():emit('archive_compacted',posts=len(feed.snapshot['items']))
             try:
                 if feed.publish_analytics():emit('analytics_published',posts=len(feed.analytics.rows),sequence=(feed.head or {}).get('last',0))
@@ -367,7 +374,6 @@ def run():
                 emit('analytics_publish_failed',error_type=type(error).__name__)
             try:
                 journal.check_session()
-                comments.sync(feed.snapshot['items'],catalog['sources'])
                 comments.tick(emit)
                 comment_analysis.run_due(comments,store,journal,emit)
                 journal.check_session()

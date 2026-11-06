@@ -56,6 +56,7 @@ class XTests(unittest.TestCase):
 
     def test_types_media_and_empty_page_with_continuation(self):
         data=page([44,43,42,41])
+        data['data'][1]['conversation_id']='2'
         for t,kind in zip(data['data'],['retweeted','replied_to','quoted']):
             t['referenced_posts']=[{'type':kind,'id':'2'}]
         data['data'][-1].update(text='',attachments={'media_keys':['v']})
@@ -63,6 +64,8 @@ class XTests(unittest.TestCase):
                                      'variants':[{'url':'https://video.twimg.com/v','content_type':'video/mp4'}]}]}
         rows,status,attempts,_=self.batch(self.profile,{},Mock(side_effect=[self.user,page([],'abc'),data]))
         self.assertEqual((len(rows),status,attempts[0]['pages']),(4,'ok',2))
+        self.assertEqual(rows[1]['conversation_id'],'2')
+        self.assertEqual(rows[1]['platform_post_id'],'43')
         self.assertEqual([r['x_references'] for r in rows[:3]],[[{'type':k,'id':'2'}] for k in ('retweeted','replied_to','quoted')])
         self.assertEqual(rows[-1]['media_urls'],['https://video.twimg.com/v','https://pbs.twimg.com/a'])
 

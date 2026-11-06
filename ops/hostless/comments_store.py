@@ -15,6 +15,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from drive_store import encoded
+from comment_schedule import delay, retry_seconds
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
 PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit','x','vk','ok','max')
@@ -26,7 +27,9 @@ def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
 def timestamp(value):
     try:
         if isinstance(value,(int,float)):return iso(value)
-        return datetime.fromisoformat(value.replace('Z','+00:00')).astimezone(timezone.utc).isoformat() if value else None
+        if not value:return None
+        parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+        return parsed.astimezone(timezone.utc).isoformat() if parsed.tzinfo else None
     except (ValueError,AttributeError,OverflowError,OSError):return None
 
 
@@ -76,6 +79,10 @@ class Comments:
         self.sql('''CREATE TABLE IF NOT EXISTS comment_circuits (
             platform TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL)''')
         self.sql('CREATE TABLE IF NOT EXISTS comment_turns (platform TEXT PRIMARY KEY, reserved DOUBLE PRECISION NOT NULL)')
+        self.sql('''CREATE TABLE IF NOT EXISTS comment_activity (
+            id TEXT PRIMARY KEY, last_new DOUBLE PRECISION NOT NULL DEFAULT 0,
+            quiet_scans INTEGER NOT NULL DEFAULT 0, new_count INTEGER NOT NULL DEFAULT 0)''')
+        self.sql('CREATE TABLE IF NOT EXISTS comment_lane_turns (platform TEXT PRIMARY KEY, turns INTEGER NOT NULL)')
         # One-time upgrade of jobs previously excluded before any public request.
         for platform,reason in [('telegram','telegram_user_session_required'),*[(p,'comment_adapter_not_available') for p in ('threads','x','vk','ok','max')]]:
             self.sql("UPDATE comment_jobs SET status='pending',reason='',checked=0,due=? WHERE reason=? AND post LIKE ?",
@@ -122,7 +129,7 @@ class Comments:
             for post in posts:
                 if post.get('sample') or not post.get('id') or not post.get('url'):continue
                 enabled=int(active is None or post.get('source_id') in active)
-                fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments')
+                fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments','platform_post_id','conversation_id')
                 value={k:post[k] for k in fields if k in post}
                 value['text']=str(value.get('text',''))[:600]
                 fingerprint=hashlib.sha256(encoded([value,enabled])).hexdigest()
@@ -133,6 +140,7 @@ class Comments:
                     previous_url=json.loads(old['post']).get('url') if old else None
                 if previous_url and previous_url!=post['url']:
                     self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
+                    self.sql('DELETE FROM comment_activity WHERE id=?',(post['id'],))
                 status,reason='pending',''
                 platform=post['platform']
                 if platform not in PLATFORMS:
@@ -153,12 +161,21 @@ class Comments:
     def due(self,limit=4):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
         platforms=sorted(PLATFORMS,key=lambda p:turns.get(p,0))
-        date="json_extract(post,'$.published_at')" if self.sqlite else "post::jsonb->>'published_at'"
-        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
+        date="json_extract(j.post,'$.published_at')" if self.sqlite else "j.post::jsonb->>'published_at'"
+        platform_expr="json_extract(j.post,'$.platform')" if self.sqlite else "j.post::jsonb->>'platform'"
+        lanes={r['platform']:r['turns'] for r in self.sql('SELECT * FROM comment_lane_turns').fetchall()}
         found=[]
         for platform in platforms:
-            rows=self.sql('SELECT * FROM comment_jobs WHERE enabled=1 AND due<=? AND '+platform_expr+'=? ORDER BY checked,'+date+' DESC NULLS LAST,due,id LIMIT ?',
-                (self.clock(),platform,limit)).fetchall()
+            # Reserve turns for new posts, unfinished pages, active discussions,
+            # and oldest overdue work. An endless backfill cannot starve live work.
+            lane=lanes.get(platform,0)%4
+            preference=("j.checked=0", "j.cursor IS NOT NULL", "a.last_new>"+str(self.clock()-3600), "1=1")[lane]
+            order=(date+' DESC NULLS LAST,j.due,j.id') if lane==0 else 'j.due,j.checked,j.id'
+            rows=self.sql(f'''SELECT j.* FROM comment_jobs j LEFT JOIN comment_activity a ON a.id=j.id
+                LEFT JOIN comment_circuits c ON c.platform={platform_expr}
+                WHERE j.enabled=1 AND j.due<=? AND {platform_expr}=? AND (c.until_at IS NULL OR c.until_at<=?)
+                ORDER BY CASE WHEN {preference} THEN 0 ELSE 1 END,{order} LIMIT ?''',
+                (self.clock(),platform,self.clock(),limit)).fetchall()
             if rows:found.append(rows)
         # One turn per platform before additional jobs from the same platform.
         return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]
@@ -166,25 +183,39 @@ class Comments:
     def acknowledge(self,job,answer):
         now=self.clock();post=json.loads(job['post']);status=answer.get('status','failed')
         if status not in STATUSES:raise ValueError('invalid_comment_status')
-        failures=job['failures']+1 if status in ('failed','rate_limited') else 0
         published=timestamp(post.get('published_at'))
         age=now-datetime.fromisoformat(published).timestamp() if published else 86400*8
-        delay=300 if age<7200 else 1800 if age<86400 else 21600 if age<604800 else 86400
-        if status in ('auth_required','forbidden','unsupported'):delay=86400
-        if failures:delay=min(86400,60*2**min(failures,10))+random.uniform(0,30)
-        delay=max(delay,float(answer.get('retry_after',0) or 0))
         cursor=answer.get('cursor')
-        if cursor and status in ('success','partial'):delay=30
+        if cursor and job['cursor'] and cursor==json.loads(job['cursor']) and status in ('success','partial'):
+            answer={**answer,'status':'failed','reason':'pagination_stalled'};status='failed'
+        failures=job['failures']+1 if status in ('failed','rate_limited') else 0
         with self.transaction():
+            current=self.sql('SELECT * FROM comment_jobs WHERE id=?',(job['id'],)).fetchone()
+            # Ignore delayed results for a changed URL, cursor, or disabled source.
+            if not current or not current['enabled'] or any(current[k]!=job[k] for k in ('post','cursor','checked','status')):return 0
+            before=self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE post_id=?',(post['id'],)).fetchone()['n']
             changed=self.upsert(post,answer.get('rows',[]),now,status)
+            after=self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE post_id=?',(post['id'],)).fetchone()['n']
+            previous=self.sql('SELECT * FROM comment_activity WHERE id=?',(post['id'],)).fetchone()
+            activity=dict(previous) if previous else dict(last_new=0,quiet_scans=0,new_count=0)
+            activity['new_count']=after-before
+            if after>before:activity.update(last_new=now,quiet_scans=0)
+            elif status in ('success','partial') and not cursor:activity['quiet_scans']+=1
+            self.sql('''INSERT INTO comment_activity VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                last_new=excluded.last_new,quiet_scans=excluded.quiet_scans,new_count=excluded.new_count''',
+                (post['id'],activity['last_new'],activity['quiet_scans'],activity['new_count']))
+            wait=delay(age,activity,now,status,failures,cursor,answer.get('retry_after'))
+            if failures:wait+=random.uniform(0,30)
             # Access errors preserve continuation; successful full scans reset it.
             next_cursor=json.dumps(cursor) if cursor else None
             if status not in ('success','partial'):next_cursor=job['cursor']
             self.sql('UPDATE comment_jobs SET cursor=?,status=?,reason=?,due=?,checked=?,failures=? WHERE id=?',
-                (next_cursor,status,str(answer.get('reason',''))[:160],now+delay,now,failures,job['id']))
-            if status=='rate_limited' or (status=='auth_required' and answer.get('reason')!='public_comments_not_exposed'):
-                self.sql('''INSERT INTO comment_circuits VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET until_at=excluded.until_at''',
-                    (post['platform'],now+delay))
+                (next_cursor,status,str(answer.get('reason',''))[:160],now+wait,now,failures,job['id']))
+            if status=='rate_limited' or retry_seconds(answer.get('retry_after')) or (status=='auth_required' and answer.get('reason')!='public_comments_not_exposed'):
+                self.sql('''INSERT INTO comment_circuits VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET
+                    until_at=CASE WHEN comment_circuits.until_at>excluded.until_at THEN comment_circuits.until_at ELSE excluded.until_at END''',
+                    (post['platform'],now+wait))
+            self.sql('INSERT INTO comment_lane_turns VALUES(?,1) ON CONFLICT(platform) DO UPDATE SET turns=comment_lane_turns.turns+1',(post['platform'],))
         return changed
 
     def tick(self,emit):
@@ -198,6 +229,8 @@ class Comments:
                 proc.communicate();output.seek(0);out=output.read(4*1024**2+1)
                 try:answer=json.loads(out) if proc.returncode==0 and len(out)<4*1024**2 else dict(status='failed',reason='adapter_process_failed')
                 except ValueError:answer=dict(status='failed',reason='invalid_adapter_output')
+            if not isinstance(answer,dict) or answer.get('status') not in STATUSES or not isinstance(answer.get('rows',[]),list):
+                answer=dict(status='failed',reason='invalid_adapter_output')
             output.close();self.running=None
             changed=self.acknowledge(job,answer)
             emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),reason=answer.get('reason'),platform=json.loads(job['post'])['platform'])
@@ -215,6 +248,8 @@ class Comments:
             else:
                 allowed={'PATH','HOME','LANG','SSL_CERT_FILE','ARGUS_YOUTUBE_API_KEY','YOUTUBE_API_KEY',
                     'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'}
+                from comment_official import ENVIRONMENT
+                allowed.update(ENVIRONMENT)
                 env={k:v for k,v in os.environ.items() if k in allowed}
                 try:
                     output=tempfile.TemporaryFile()
@@ -240,7 +275,20 @@ class Comments:
         counts={r['status']:r['n'] for r in self.sql('SELECT status,COUNT(*) AS n FROM comment_jobs GROUP BY status').fetchall()}
         total=self.sql('SELECT COUNT(*) AS n FROM collected_comments').fetchone()['n']
         recent={str(seconds):self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE collected_at>=?',(iso(self.clock()-seconds),)).fetchone()['n'] for seconds in (300,3600,86400)}
-        return dict(comments=total,jobs=sum(counts.values()),statuses=counts,recent=recent)
+        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
+        health={}
+        for row in self.sql(f'''SELECT {platform_expr} AS platform,status,COUNT(*) AS n,
+                MIN(due) AS earliest,MAX(checked) AS checked FROM comment_jobs WHERE enabled=1
+                GROUP BY {platform_expr},status''').fetchall():
+            item=health.setdefault(row['platform'],dict(statuses={},last_checked=0,oldest_due=None))
+            item['statuses'][row['status']]=row['n']
+            item['last_checked']=max(item['last_checked'],row['checked'])
+            item['oldest_due']=min(item['oldest_due'] or row['earliest'],row['earliest'])
+        for row in self.sql('SELECT * FROM comment_circuits WHERE until_at>?',(self.clock(),)).fetchall():
+            health.setdefault(row['platform'],{})['paused_until']=row['until_at']
+        overdue=self.sql('SELECT COUNT(*) AS n,MIN(due) AS oldest FROM comment_jobs WHERE enabled=1 AND due<=?',(self.clock(),)).fetchone()
+        return dict(comments=total,jobs=sum(counts.values()),statuses=counts,recent=recent,
+            platforms=health,overdue=overdue['n'],oldest_overdue_seconds=max(0,self.clock()-(overdue['oldest'] or self.clock())))
 
     def publish(self,store):
         # This is a read model: PostgreSQL remains the transactional authority.
