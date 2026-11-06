@@ -4,6 +4,13 @@ import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
 
+test('saved personal feed keyword filters feeds without hiding archive analytics',()=>{
+  const snapshot={items:[item('match',{text:'ПОВІНЬ у громаді'}),item('other',{text:'Інша новина'})]};
+  const response=createWorkspaceData(snapshot,null,[],null,{feedKeyword:'повінь'});
+  assert.deepEqual(read(response,'/api/posts').body.posts.map(p=>p.id),['match']);
+  assert.equal(read(response,'/api/analytics/summary').body.totalPosts,2);
+});
+
 test('post counters distinguish missing values from real zero and preserve shares',()=>{
   const unknown=toPost(item('missing'));
   assert.equal(unknown.likesKnown,false);assert.equal(unknown.viewsKnown,false);assert.equal(unknown.commentsKnown,false);assert.equal(unknown.sharesKnown,false);

@@ -1,9 +1,18 @@
 import * as drive from './drive.mjs';
+import {defaults,formatDate} from './preferences.mjs';
+let preferences=defaults();
+function applyPreferences() {
+  const html=document.documentElement;
+  html.lang=preferences.language;
+  html.dataset.theme=preferences.theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preferences.theme;
+  html.dataset.density=preferences.density;html.style.fontSize=preferences.fontSize+'px';html.style.setProperty('--accent',preferences.accent);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyPreferences);
 import {coverageView,monitorHeadline} from './coverage.mjs';
 import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
-const stamp=value=>value ? new Date(value).toLocaleString('uk-UA') : '—';
+const stamp=value=>value ? formatDate(value,preferences) : '—';
 const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+' МіБ':n>=1024?(n/1024).toFixed(1)+' КіБ':n+' Б';
 let archive={items:[],packages:[]}, offset=0, timer, session=0, view=0, loading=false;
 $('archive-link').href='../archive/'; $('monitor-link').href='../monitor/';
@@ -12,6 +21,7 @@ $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХ
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
 drive.prepareSignIn().then(()=>{$('signin').disabled=false;}).catch(e=>{$('login-error').textContent=e.message;});
 function login(message='') {
+  preferences=defaults();applyPreferences();
   document.body.classList.add('login-view');
   drive.clearSession(); session++; view++; loading=false; clearInterval(timer);
   archive={items:[],packages:[]}; $('content').replaceChildren(); $('stats').replaceChildren(); $('charts').replaceChildren();
@@ -31,7 +41,7 @@ function card(item) {
   el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.discovered_at || item.observed_at),'meta'));
   if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
   if(item.source_match==='search_query_only') el.append(node('p','Авторство не підтверджено: знайдено за пошуковим запитом.','meta'));
-  el.append(node('p',item.text.slice(0,2500),'text'));
+  const text=node('p',item.text.slice(0,2500),'text');text.hidden=!preferences.previews;el.append(text);
   if(Array.isArray(item.search_evidence) && item.search_evidence.length) {
     const evidence=node('details','');evidence.append(node('summary','Як знайдено'));
     for(const entry of item.search_evidence.slice(0,10)) {
@@ -39,7 +49,7 @@ function card(item) {
     }
     el.append(evidence);
   }
-  if(item.text.length>2500) {const more=node('button','Читати повністю');more.onclick=()=>{el.querySelector('.text').textContent=item.text;more.remove();};el.append(more);}
+  if(item.text.length>2500||!preferences.previews) {const more=node('button','Читати повністю');more.onclick=()=>{text.textContent=item.text;text.hidden=false;more.remove();};el.append(more);}
   const original=sourceLink(item.url,'Відкрити оригінал ↗');if(original) el.append(original);
   if(item.tool==='sherlock') el.append(node('p','Збіги username — лише кандидати. Особу не підтверджено.','meta'));
   const list=node('ul','','files'), error=node('p','','card-error'), current=session, currentView=view;
@@ -73,7 +83,7 @@ function card(item) {
     }
     download.onclick=()=>load(false,download);
     if(file.size>100*1024*1024) {const link=sourceLink('https://drive.google.com/file/d/'+file.drive_id+'/view','Відкрити у Drive ↗');row.append(link);}
-    if(/\.(png|jpe?g|mp4)$/i.test(label)) {const preview=node('button','Переглянути');preview.onclick=()=>load(true,preview);row.prepend(preview);}
+    if((preferences.images&&/\.(png|jpe?g)$/i.test(label))||(preferences.videos&&/\.mp4$/i.test(label))) {const preview=node('button','Переглянути');preview.onclick=()=>load(true,preview);row.prepend(preview);}
     list.append(row);
   }
   if(item.files.length) {const details=node('details','');details.append(node('summary',`Вкладення · ${item.files.length}`),list);el.append(details);}
@@ -95,10 +105,10 @@ function render() {
   if(offset>=items.length) offset=0;
   const summary=summarize(items);
   $('stats').replaceChildren(stat('Матеріалів',summary.posts),stat('Платформ',summary.sources),stat('Медіафайлів',summary.media),stat('Обсяг медіа',bytes(summary.bytes)));
-  charts(summary);$('content').replaceChildren(...items.slice(offset,offset+24).map(card));
+  charts(summary);$('content').replaceChildren(...items.slice(offset,offset+preferences.pageSize).map(card));
   if(!items.length) $('content').append(node('div',archive.items.length?'За цими фільтрами матеріалів немає.':'Архів поки порожній. Матеріали з’являться після успішного запису з GitHub.','empty'));
-  $('previous').disabled=offset===0; $('next').disabled=offset+24>=items.length;
-  $('page-label').textContent=items.length?`${offset+1}–${Math.min(offset+24,items.length)} із ${items.length}`:'0 матеріалів';
+  $('previous').disabled=offset===0; $('next').disabled=offset+preferences.pageSize>=items.length;
+  $('page-label').textContent=items.length?`${offset+1}–${Math.min(offset+preferences.pageSize,items.length)} із ${items.length}`:'0 матеріалів';
 }
 function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
@@ -167,6 +177,7 @@ $('signin').onclick=async()=>{
     await drive.signIn(); if(current!==session)return;
     // Verify actual folder access before displaying the workspace.
     archive=await drive.readArchive();if(current!==session)return;
+    preferences=(await drive.readPreferences()).value;if(current!==session)return;applyPreferences();
     document.body.classList.remove('login-view');
     $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
     await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
@@ -175,5 +186,5 @@ $('signin').onclick=async()=>{
 };
 $('logout').onclick=()=>login();$('refresh').onclick=refresh;
 for(const id of ['search','platform','sample']) $(id).addEventListener(id==='search'?'input':'change',()=>{offset=0;render();});
-$('previous').onclick=()=>{offset=Math.max(0,offset-24);render();};$('next').onclick=()=>{offset+=24;render();};
+$('previous').onclick=()=>{offset=Math.max(0,offset-preferences.pageSize);render();};$('next').onclick=()=>{offset+=preferences.pageSize;render();};
 window.addEventListener('pagehide',()=>login());

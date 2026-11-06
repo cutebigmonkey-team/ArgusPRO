@@ -25,7 +25,7 @@ namespace argus::pages::HomePage {
 
 namespace {
 
-constexpr int kPageSize = 20;
+int pageSize() { return deployment::cloud ? val::global("ArgusCloud")["control"].call<val>("preferences")["pageSize"].as<int>() : 20; }
 constexpr double kAutoRefreshIntervalMs = 60000.0;
 
 struct AutoRefreshContext
@@ -226,7 +226,7 @@ void render()
         return;
     }
 
-    const size_t showCount = std::min(filtered.size(), static_cast<size_t>(g_pageCount) * kPageSize);
+    const size_t showCount = std::min(filtered.size(), static_cast<size_t>(g_pageCount) * pageSize());
     val list = dom::createEl("div", "post-list");
     for (size_t i = 0; i < showCount; ++i)
     {
