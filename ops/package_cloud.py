@@ -1,6 +1,7 @@
 """Package main Argus, /archive/ and /monitor/. No private data or fixtures."""
 import json
 import hashlib
+import base64
 import os
 from pathlib import Path
 import re
@@ -36,6 +37,7 @@ def copy(src,relative):
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
+copy(source/'argus-ai.mjs','argus-ai.mjs')
 for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css'): copy(source/name,name)
 for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv-catalog.json','tv-hls.js','tv-shaka.js'): copy(source/name,name)
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
@@ -50,6 +52,9 @@ for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
 bundle='assets/'+digest.hexdigest()[:24]+'/'
 html=(out/'index.html').read_text(encoding='utf-8')
+html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com")
+ai_integrity=base64.b64encode(hashlib.sha256((out/'argus-ai.mjs').read_bytes()).digest()).decode()
+html=html.replace('</head>', '<script src="./argus-ai.mjs" type="module" integrity="sha256-'+ai_integrity+'" crossorigin="anonymous"></script></head>')
 if ai_url:
     import html as html_module
     origin=html_module.escape(ai_url.rstrip('/'),quote=True)
