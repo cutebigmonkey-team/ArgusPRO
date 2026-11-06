@@ -36,7 +36,7 @@ function redraw() {
   if(location.hash==='#/argus-ai') return;
   if(location.hash==='#/tv') return;
   if(['#/settings','#/personalization','#/profile','#/help','#/notifications'].includes(location.hash))return;
-  if(location.hash==='#/comments') {void comments.refresh();return;}
+  if(location.hash==='#/comments') {void comments.refresh().catch(e=>{status.textContent=e.message;});return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
   const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
   if(analytics) {analytics.dispatchEvent(new Event('argus-live-analytics'));return;}
