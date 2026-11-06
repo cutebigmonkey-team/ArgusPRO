@@ -221,7 +221,15 @@ function createDirectAI(drive,{fetcher=fetch}={}) {
     const inferx=providerName==='InferX';
     let response;try{response=await fetcher(inferx?inferxEndpoint:endpoint,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal,
       headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:inferx?'deepseek-v4.1-flash-1017-basic':'deepseek-flash',messages,stream,max_tokens:stream?4096:600,...(inferx?{}:{thinking:{type:'disabled'}}),...(stream?{}:{response_format:{type:'json_object'}})})});}catch(error){check(signal);throw new Error(inferx?'Не вдалося з’єднатися з хмарним шлюзом InferX. Перевірте його розгортання та підключення до мережі.':'Не вдалося з’єднатися з DeepSeek API. Перевірте підключення до мережі.');}
-    if(!response.ok)throw new Error(({401:providerName+' відхилив ключ. Перевірте його в налаштуваннях AI.',402:'Недостатньо коштів на балансі '+providerName+'.',429:providerName+' обмежив частоту запитів. Повторіть пізніше.',503:providerName+' тимчасово перевантажений: немає вільних потужностей. Повторіть пізніше.',504:providerName+' не відповів вчасно. Повторіть пізніше.'})[response.status]||'Помилка '+providerName+' API ('+response.status+').');
+    if(!response.ok){
+      let message=({401:providerName+' відхилив ключ. Перевірте його в налаштуваннях AI.',402:'Недостатньо коштів на балансі '+providerName+'.',429:providerName+' відхилив запит через обмеження API (429).',503:providerName+' тимчасово перевантажений: немає вільних потужностей. Повторіть пізніше.',504:providerName+' не відповів вчасно. Повторіть пізніше.'})[response.status]||'Помилка '+providerName+' API ('+response.status+').';
+      if(inferx){try{
+        const info=(await response.json()).error;
+        if(typeof info?.detail==='string'&&info.detail)message+=' Причина: '+info.detail.replaceAll(key,'[redacted]').replace(/(?:ix_|sk-)[A-Za-z0-9._-]+/g,'[redacted]').slice(0,600);
+        if(Number.isFinite(info?.retry_after)&&info.retry_after>0&&info.retry_after<=86400)message+=' Повторіть через '+Math.ceil(info.retry_after)+' с.';
+      }catch{}}
+      throw new Error(message);
+    }
     return response;
   }
   async function plan(question,mode,messages,signal) {
