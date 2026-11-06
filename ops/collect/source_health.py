@@ -136,7 +136,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         score -= min(1,attempt.get('max_process_rss_kib',0)/(512*1024))
         engines[tool] = {'runs':prior.get('runs',0)+1, 'successes':prior.get('successes',0)+int(ok),
                          'errors':prior.get('errors',0)+int(not ok), 'new_posts':prior.get('new_posts',0)+fresh,
-                         'last_status':attempt['status'], 'last_checked_at':when, 'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
+                         'last_status':attempt['status'], 'last_error_type':attempt.get('error_type'), 'last_checked_at':when, 'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
                          'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
     if status in LIMITED:

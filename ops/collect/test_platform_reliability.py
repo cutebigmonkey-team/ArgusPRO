@@ -10,7 +10,8 @@ from source_health import update, instant
 class PlatformReliability(unittest.TestCase):
     def test_threads_retains_only_owned_original_public_posts(self):
         source={'id':'th','platform':'threads','url':'https://www.threads.net/@owner','origin':'general'}
-        own={'code':'ABC','user':{'username':'owner'},'caption':{'text':'Public post'},'taken_at':1793940000,'like_count':4}
+        own={'code':'ABC','user':{'username':'owner'},'caption':{'text':'Public post'},'taken_at':1793940000,'like_count':4,
+             'video_versions':None,'carousel_media':None,'image_versions2':{'candidates':None}}
         foreign={**own,'code':'OTHER','user':{'username':'someone'}}
         reply={**own,'code':'REPLY','text_post_app_info':{'reply_to_id':'123'}}
         body=('<script type="application/json">'+json.dumps([own,foreign,reply,own])+'</script>').encode()
