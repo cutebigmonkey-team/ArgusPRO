@@ -73,6 +73,27 @@ test('refresh is single flight and a late read cannot repopulate after logout',a
   controller.clear();release({...catalog,revision:'2',pages:[descriptor('new')]});await first;
   assert.equal(main.querySelectorAll('.comment-row').length,0);
 });
+
+test('new replies on unread old pages appear before unchanged backlog and drain across polls',async t=>{
+  const main=dom(t);const initial=Array.from({length:20},(_,i)=>descriptor('old'+i));
+  let catalog={revision:'1',pages:initial,metrics:{comments:20},sources:{}};
+  const reads=[];let failOnce=true;
+  const controller=createComments({readCommentsCatalog:async()=>catalog,readCommentsPage:async p=>{
+    if(p.id==='new3'&&failOnce){failOnce=false;throw new Error('temporary read failure');}
+    reads.push(p.id);return [{...row,id:p.id}];
+  }});
+  await controller.mount(main);await settle();const section=main.children[0];
+  const changed=Array.from({length:4},(_,i)=>({...descriptor('new'+i),last:'2025-01-01T00:00:00Z'}));
+  catalog={...catalog,revision:'2',pages:[...initial.slice(0,16),...changed]};
+  await controller.refresh();
+  assert.deepEqual(reads,['old0','old1','old2','new0','new1','new2']);
+  await controller.refresh(); // Failed fourth page stays pending even without a catalog revision.
+  await controller.refresh();
+  assert.deepEqual(reads,['old0','old1','old2','new0','new1','new2','new3']);
+  await controller.refresh();assert.equal(reads.length,7);
+  assert.equal(main.children[0],section);
+  assert.equal(main.querySelectorAll('.comment-row').length,7);
+});
 test('page metadata prunes platform source post and date without downloading bodies',()=>{
   const p={id:'page',platforms:['telegram'],sources:['s'],posts:['p1'],first:row.published_at,last:row.published_at};
   const catalog={pages:[p,{...p,id:'other',platforms:['youtube']}]};

@@ -221,7 +221,8 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null,
         el('pre',JSON.stringify(state.platforms,null,2)),el('p',t('Увімкнений адаптер не гарантує доступу до кожного джерела. Дивіться статус конкретного джерела.','An enabled adapter does not guarantee access to every source. Inspect individual source status.')));main.append(adapters);
       const ai=el('section','','settings-card');ai.append(el('h2','AI · TypeSafe'),el('p',(state.ai.model||t('Модель не вказана','Model not specified'))+' · '+t('Ключ налаштований: ','Key configured: ')+state.ai.configured));main.append(ai);
       const aiGrid=el('div','','control-grid');ai.append(aiGrid);
-      const model=state.ai.available_models?.length?field(aiGrid,t('Модель аналітики й довідок','Analytics and report model'),state.ai.model,state.ai.available_models):null;
+      const model=state.ai.available_models?.length?field(aiGrid,t('Модель аналітики й довідок','Analytics and report model'),state.ai.model,[...new Set([state.ai.model,...state.ai.available_models].filter(Boolean))]):null;
+      if(model)ai.append(el('p',t('Поточна версія зберігається, доки ви не виберете іншу. jev-latest і jev-preview — псевдоніми, які провайдер може оновлювати.','The current version is kept until you select another. jev-latest and jev-preview are aliases the provider may update.')));
       if(!model)ai.append(el('p',t('Натисніть «Перевірити API», а потім оновіть діагностику, щоб вибрати модель із підтвердженого списку провайдера.','Test the API, then refresh diagnostics to select a model from the verified provider list.')));
       const aiEnabled=field(aiGrid,t('Автоматична аналітика','Automatic analytics'),state.ai.enabled,null,'checkbox');
       const concurrent=field(aiGrid,t('Одночасних запитів','Concurrent requests'),state.ai.concurrency,[1,2]);
@@ -229,7 +230,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null,
       const aiInterval=field(aiGrid,t('Інтервал AI, секунд','AI interval, seconds'),state.ai.interval,null,'number');aiInterval.min=300;aiInterval.max=86400;
       ai.append(el('p',t('TypeSafe обслуговує аналітику й оцінки для довідок. Генеративні параметри, чат, DeepSeek, локальні та резервні моделі не підключені до цього worker.','TypeSafe supplies analytics and report assessments. Generation parameters, chat, DeepSeek, local and fallback models are not connected to this worker.')));
       const aiStatus=el('p','','control-status');aiStatus.setAttribute('aria-live','polite');
-      const saveAI=button(t('Застосувати AI','Apply AI settings'),()=>{if(count.reportValidity()&&aiInterval.reportValidity())void command('update',{ai:{enabled:aiEnabled.checked,concurrency:Number(concurrent.value),max_posts:Number(count.value),interval:Number(aiInterval.value),...(model?{model:model.value}:{})}},aiStatus,saveAI);});
+      const saveAI=button(t('Застосувати AI','Apply AI settings'),()=>{if(count.reportValidity()&&aiInterval.reportValidity())void command('update',{ai:{enabled:aiEnabled.checked,concurrency:Number(concurrent.value),max_posts:Number(count.value),interval:Number(aiInterval.value),...(model&&model.value!==state.ai.model?{model:model.value}:{})}},aiStatus,saveAI);});
       const testAI=button(t('Перевірити API','Test API'),()=>command('test_ai',null,aiStatus,testAI));ai.append(saveAI,testAI,aiStatus);
       const audit=el('details');audit.append(el('summary',t('Журнал адміністративних змін','Administrative audit log')),el('pre',JSON.stringify(state.audit,null,2)));main.append(audit);
       diag.hidden=true;sourceCard.hidden=section==='ai';adapters.hidden=section==='ai';ai.hidden=section!=='ai';
