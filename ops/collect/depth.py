@@ -7,6 +7,7 @@ CONFIG = json.loads(Path(__file__).with_name('depth.json').read_bytes())
 mode = ContextVar('depth_mode', default='live')
 browser_progress = ContextVar('browser_progress',default=None)
 bounded_poll = ContextVar('bounded_poll',default=False)
+attempt_trace = ContextVar('attempt_trace',default=None)
 
 
 def policy(platform):

@@ -291,6 +291,8 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
 async def collect_existing(browser,source,limit,media_fallback=False):
     import depth
     items=[];status='ok';attempts=[]
+    trace=depth.attempt_trace.get()
+    if trace is not None:trace['attempts']=attempts
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
     remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
@@ -837,6 +839,8 @@ async def run(args):
                 request_metrics.set(transport)
                 hints=[]
                 retry_hints.set(hints)
+                trace={'attempts':[]}
+                depth.attempt_trace.set(trace)
                 try:
                     async with semaphore:
                         if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
@@ -849,7 +853,8 @@ async def run(args):
                     if status=='http_429' or (status=='http_503' and hints):
                         paused_platforms.add(platform)
                     skipped(source,status)
-                    results[-1].update(checked_at=now())
+                    results[-1].update(checked_at=now(),attempts=trace['attempts']+[
+                        {'tool':'source_deadline','status':status,'posts':0,'error_type':type(exc).__name__}])
                     if source['id'] in started_at:
                         results[-1]['started_at']=started_at[source['id']]
                         results[-1]['seconds']=round((instant(results[-1]['checked_at'])-instant(started_at[source['id']])).total_seconds(),3)
