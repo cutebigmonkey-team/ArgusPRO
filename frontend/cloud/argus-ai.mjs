@@ -217,8 +217,8 @@ function createDirectAI(drive,{fetcher=fetch}={}) {
   async function provider(messages,signal,stream=false) {
     check(signal);if(!key)throw new Error('Підключіть персональний DeepSeek API-ключ.');
     const inferx=providerName==='InferX';
-    const response=await fetcher(inferx?inferxEndpoint:endpoint,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal,
-      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:inferx?'deepseek-v4.1-flash-1017-basic':'deepseek-flash',messages,stream,max_tokens:stream?4096:600,...(inferx?{}:{thinking:{type:'disabled'}}),...(stream?{}:{response_format:{type:'json_object'}})})});
+    let response;try{response=await fetcher(inferx?inferxEndpoint:endpoint,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal,
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:inferx?'deepseek-v4.1-flash-1017-basic':'deepseek-flash',messages,stream,max_tokens:stream?4096:600,...(inferx?{}:{thinking:{type:'disabled'}}),...(stream?{}:{response_format:{type:'json_object'}})})});}catch(error){check(signal);throw new Error(inferx?'Не вдалося з’єднатися з хмарним шлюзом InferX. Перевірте його розгортання та підключення до мережі.':'Не вдалося з’єднатися з DeepSeek API. Перевірте підключення до мережі.');}
     if(!response.ok)throw new Error(({401:providerName+' відхилив ключ. Перевірте його в налаштуваннях AI.',402:'Недостатньо коштів на балансі '+providerName+'.',429:providerName+' обмежив частоту запитів. Повторіть пізніше.',503:providerName+' тимчасово перевантажений: немає вільних потужностей. Повторіть пізніше.',504:providerName+' не відповів вчасно. Повторіть пізніше.'})[response.status]||'Помилка '+providerName+' API ('+response.status+').');
     return response;
   }
@@ -276,7 +276,7 @@ function createDirectAI(drive,{fetcher=fetch}={}) {
         if(body.replace_from!=null){if(!Number.isInteger(body.replace_from)||convo.messages[body.replace_from]?.role!=='user')throw new Error('Невірне повідомлення для редагування.');convo={...convo,messages:convo.messages.slice(0,body.replace_from)};}
         if(convo.messages.length>=100)throw new Error('Досягнуто 100 повідомлень. Створіть нову розмову.');
         check(controller.signal);if(!convo.id)convo=await store.save(convo);turn.id=convo.id;
-        send({type:'status',stage:'searching',conversation_id:convo.id});
+        send({type:'status',stage:'searching',conversation_id:convo.id,revision:convo.revision});
         let content='',result={sources:[],basis:'general'},finish='stop',stopped=false;
         try{
           const strategy=await plan(body.message,body.mode,convo.messages,controller.signal);
@@ -517,7 +517,7 @@ function createRagChat(request,settings={}) {
       if(!response.ok)throw new Error('Сервер відхилив запит. Повторіть після перевірки підключення.');
       await readEvents(response.body,event=>{
         if(!alive(epoch))return;
-        if(event.conversation_id){conversation=event.conversation_id;if(stopPending&&event.type==='status')void stopGeneration();}
+        if(event.conversation_id){conversation=event.conversation_id;if(Number.isSafeInteger(event.revision))revision=event.revision;if(stopPending&&event.type==='status')void stopGeneration();}
         if(event.type==='status')status(({searching:'Шукаю в доступному архіві…',generating:'DeepSeek аналізує відібрані матеріали…',generating_general:'DeepSeek відповідає…'})[event.stage]||'Опрацьовую запит…');
         if(event.type==='retrieval'){status(`Знайдено ${event.matched_count} матеріалів · опрацьовано ${event.examined_count}`);showContext(event);}
         if(event.type==='delta'){content+=event.text;markdown(reply.body,content);}
@@ -530,7 +530,7 @@ function createRagChat(request,settings={}) {
     }catch(error){
       if(alive(epoch)){
         status(error.name==='AbortError'?'З’єднання зупинено. Перевірте історію перед повторним запитом.':error.message);
-        reply.body.textContent=content||'Відповідь не завершено.';reply.card.append(el('p','Цей результат може бути незбереженим.','rag-error'));
+        reply.body.textContent=content||'Не вдалося отримати відповідь.';reply.card.append(el('p',error.message,'rag-error'));if(content)reply.card.append(el('p','Часткова відповідь може бути незбереженою.','rag-muted'));
         messages=previous;field.value=question;editing=replaceFrom;
       }
     }finally{if(alive(epoch)){busy=false;stream=null;controls();await refreshHistory();}}
