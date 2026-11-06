@@ -290,7 +290,8 @@ def vk_html(post,body):
         if not re.fullmatch(r'-?\d+_\d+|\d+',identity) or not text:continue
         # The discussion's own root container is mandatory; neighbouring walls are excluded.
         rid=identity.rsplit('_',1)[-1]
-        rows[identity]=dict(id=identity,text=text.get_text(' ',strip=True),author=author.get_text(' ',strip=True) if author else None,
+        canonical=target.split('_')[0]+'_'+rid
+        rows[canonical]=dict(id=canonical,text=text.get_text(' ',strip=True),author=author.get_text(' ',strip=True) if author else None,
             url=post['url']+'?reply='+rid,published_at=None)
         if len(rows)>=100:break
     return list(rows.values())

@@ -163,11 +163,21 @@ def wordpress(post,cursor):
         link=soup.find('link',attrs={'rel':'alternate','type':'application/json'})
         endpoint=urljoin(final,link.get('href','')) if link else ''
         m=re.search(r'/wp-json/wp/v2/posts/(\d+)(?:\?|$)',endpoint)
-        if not m or urlsplit(endpoint).netloc!=u.netloc:return result(status='unsupported',reason='wordpress_post_endpoint_not_found')
+        if not m or urlsplit(endpoint).netloc!=u.netloc:
+            from comment_public import payloads,structured_comments
+            rows=structured_comments(post,list(payloads(raw.decode('utf-8','replace'))))
+            return result(rows,'partial','public_page_excerpt') if rows else result(status='unsupported',reason='public_comment_endpoint_not_found')
         state={'endpoint':origin+'/wp-json/wp/v2/comments','post':m[1],'page':1}
     if urlsplit(state['endpoint']).netloc!=u.netloc:return result(status='failed',reason='invalid_cursor')
-    url=state['endpoint']+'?'+urlencode({'post':state['post'],'page':state['page'],'per_page':100,'order':'desc','orderby':'date','context':'view'})
-    raw,_=crawl.read(url);data=json.loads(raw)
+    # Ascending order avoids shifting older pages whenever a new comment arrives.
+    url=state['endpoint']+'?'+urlencode({'post':state['post'],'page':state['page'],'per_page':100,'order':'asc','orderby':'date','context':'view'})
+    try:raw,_=crawl.read(url);data=json.loads(raw)
+    except urllib.error.HTTPError as error:
+        if error.code==400 and state['page']>1 and error.fp:
+            try:code=json.loads(error.read(65536)).get('code')
+            except (ValueError,AttributeError):code=None
+            if code=='rest_comment_invalid_page_number':return result(reason='end_of_available_pages')
+        raise
     if not isinstance(data,list):return result(status='failed',reason='unexpected_response')
     rows=[dict(id=str(r['id']),parent_id=str(r['parent']) if r.get('parent') else None,
         text=BeautifulSoup(r.get('content',{}).get('rendered',''),'html.parser').get_text(' ',strip=True),
@@ -284,23 +294,48 @@ def social_public(post,cursor):
         rows=post.get('public_comments') or post.get('instagram_comments') or [],reason='public_comments_not_exposed')
 
 
-ADAPTERS.update(facebook=social_public,instagram=social_public,tiktok=social_public)
-from comment_public import threads_public,remaining_public
-ADAPTERS.update(threads=threads_public,x=remaining_public,vk=remaining_public,ok=remaining_public,max=remaining_public)
+from comment_public import remaining_public
+from comment_official import facebook,instagram,tiktok,threads,x,vk,ok
+ADAPTERS.update(facebook=facebook,instagram=instagram,tiktok=tiktok,threads=threads,x=x,vk=vk,ok=ok,max=remaining_public)
 
 
 def collect(post,cursor=None):
     platform=post.get('platform')
     adapter=ADAPTERS.get(platform)
     if not adapter:return result(status='unsupported',reason='comment_adapter_not_available')
-    try:return adapter(post,cursor)
+    try:
+        if cursor is not None and not isinstance(cursor,dict):return result(status='failed',reason='invalid_cursor')
+        if platform in ('facebook','instagram','tiktok','threads','x','vk','ok'):
+            from run import HOSTS
+            u=urlsplit(post['url'])
+            if u.scheme!='https' or u.hostname not in HOSTS[platform] or u.username or u.password or u.port:
+                return result(status='unsupported',reason='invalid_social_url')
+        return adapter(post,cursor)
     except urllib.error.HTTPError as e:
         retry=0
-        try:retry=float(e.headers.get('Retry-After',0))
-        except ValueError:
-            try:retry=max(0,parsedate_to_datetime(e.headers['Retry-After']).timestamp()-time.time())
+        headers=e.headers or {}
+        try:retry=float(headers.get('Retry-After',0))
+        except (ValueError,TypeError):
+            try:retry=max(0,parsedate_to_datetime(headers['Retry-After']).timestamp()-time.time())
             except Exception:pass
+        if e.code==429:
+            try:retry=max(retry,float(headers.get('x-rate-limit-reset',0))-time.time())
+            except (ValueError,TypeError):pass
         status={401:'auth_required',403:'forbidden',429:'rate_limited'}.get(e.code,'failed')
+        if e.fp and platform in ('facebook','instagram','threads','youtube','tiktok','vk'):
+            try:
+                data=json.loads(e.read(65536))
+                if platform=='youtube':
+                    reasons={r.get('reason') for r in data.get('error',{}).get('errors',[])}
+                    if 'commentsDisabled' in reasons:return result(reason='comments_disabled')
+                    if reasons & {'quotaExceeded','dailyLimitExceeded','rateLimitExceeded','userRateLimitExceeded'}:
+                        return result(status='rate_limited',reason='youtube_api_quota',retry_after=max(3600,retry))
+                from comment_official import error_result
+                failure=error_result(data)
+                if failure:
+                    failure['retry_after']=retry
+                    return failure
+            except (ValueError,TypeError,AttributeError):pass
         return result(status=status,reason='http_'+str(e.code),retry_after=retry)
     except ValueError as e:
         reason=str(e)

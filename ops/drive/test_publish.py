@@ -32,6 +32,13 @@ class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.package=self.root/'package.zip';create(self.package);self.store=MemoryStore()
+    def test_comment_api_identity_survives_archive_normalization(self):
+        with validate_package(self.package,self.root) as (_,posts,extracted):
+            for p in posts:p.update(platform_post_id='12_34',conversation_id='34')
+            source=self.root/'posts.jsonl';source.write_text(''.join(json.dumps(p)+'\n' for p in posts))
+            package=self.root/'native.zip';pack(source,extracted/'media',package,sample=True)
+        publish(self.store,package,True)
+        self.assertTrue(all(p.get('platform_post_id')=='12_34' and p.get('conversation_id')=='34' for p in load_snapshot(self.store)['items']))
     def test_replay_and_media_dedup_without_database(self):
         with patch('storage.psql',side_effect=AssertionError('No local DB allowed')):
             self.assertEqual(publish(self.store,self.package,True)['status'],'imported')

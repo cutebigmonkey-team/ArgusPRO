@@ -25,7 +25,7 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(self.c.metrics()['comments'],2)
         row=json.loads(self.db.execute('SELECT payload FROM collected_comments WHERE id=?',(key('facebook','p1','b'),)).fetchone()[0])
         self.assertEqual(row['parent_id'],key('facebook','p1','a'))
-        self.c.acknowledge(self.job,self.answer([dict(id='a',text='Edited')]))
+        self.c.acknowledge(self.db.execute('SELECT * FROM comment_jobs').fetchone(),self.answer([dict(id='a',text='Edited')]))
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],3)
     def test_old_post_new_reply_restart_and_cursor(self):
         self.c.acknowledge(self.job,dict(rows=[dict(id='a',text='One')],status='partial',cursor={'page':'next'}))
@@ -44,7 +44,7 @@ class CommentTests(unittest.TestCase):
     def test_failed_publish_retains_pointer_then_recovers(self):
         store=MemoryStore();self.c.acknowledge(self.job,self.answer([dict(id='a',text='One')]))
         self.c.publish(store);old=store.read_json('comments-catalog.json')
-        self.now+=61;self.c.acknowledge(self.job,self.answer([dict(id='b',text='Two')]))
+        self.now+=61;self.c.acknowledge(self.db.execute('SELECT * FROM comment_jobs').fetchone(),self.answer([dict(id='b',text='Two')]))
         store.fail='comments-'
         with self.assertRaises(RuntimeError):self.c.publish(store)
         self.assertEqual(store.read_json('comments-catalog.json'),old)
@@ -75,12 +75,12 @@ class CommentTests(unittest.TestCase):
         plans=[]
         original=self.c.sql
         def explain(query,args=()):
-            if query.startswith('SELECT * FROM comment_jobs WHERE'):
+            if query.startswith('SELECT j.* FROM comment_jobs j'):
                 plans.extend(row['detail'] for row in self.db.execute('EXPLAIN QUERY PLAN '+query,args))
             return original(query,args)
         with patch.object(self.c,'sql',side_effect=explain):self.c.due()
         self.assertTrue(any('comment_platform_turn' in plan for plan in plans),plans)
-        self.assertFalse(any('SCAN comment_jobs' in plan for plan in plans),plans)
+        self.assertFalse(any('SCAN comment_jobs' in plan or 'SCAN j' in plan for plan in plans),plans)
     def test_missing_public_excerpt_does_not_pause_other_posts(self):
         self.c.acknowledge(self.job,dict(status='auth_required',reason='public_comments_not_exposed'))
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_circuits').fetchone()[0],0)
