@@ -265,6 +265,10 @@ class ScheduleStore:
             elif record['status'] not in SKIPPED and record.get('checked_at'):
                 source=json.loads(old['source'])
                 health=update(health,record,target_seconds=source.get('control_interval',300),headroom_seconds=0 if 'control_interval' in source else 30)
+                # An explicit owner interval is a setting, not the adaptive
+                # scheduler's freshness ceiling. Never shorten server cooldowns.
+                if not health.get('consecutive_errors') and 'control_interval' in source:
+                    health['next_check_at']=iso(max(stamp(record['checked_at'])+source['control_interval'],stamp(record.get('retry_after'))))
                 if health.get('consecutive_errors') and 'control_retry_delay' in source:
                     health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+source['control_retry_delay']))
             completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
