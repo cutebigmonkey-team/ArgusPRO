@@ -25,6 +25,10 @@ def summarize(catalog,state,items,now):
         eligible+=int(available)
         p=platforms.setdefault(source['platform'],Counter())
         p['registered']+=1;p['active']+=int(enabled)
+        status=h.get('collector_status','never_checked')
+        p.setdefault('latest_statuses',Counter())[status]+=1
+        if h.get('last_success_at') and (not p.get('last_success_at') or instant(h['last_success_at'])>instant(p['last_success_at'])):
+            p['last_success_at']=h['last_success_at']
         events=[r for r in h.get('recent_checks',[]) if now-timedelta(hours=1)<instant(r['at'])<=now]
         successful=lambda r:r.get('successful',r.get('status') in EMPTY|{'ok'})
         success5=any(successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
@@ -41,6 +45,9 @@ def summarize(catalog,state,items,now):
         limited+=int(enabled and h.get('collector_status') in LIMITED)
         p['successful_sources_5m']+=int(enabled and success5)
         p['attempts_1h']+=len(events);p['errors_1h']+=sum(not successful(r) for r in events)
+        p['checked_sources_1h']+=int(bool(events))
+        p['successful_sources_1h']+=int(any(successful(r) for r in events))
+        p.setdefault('_delivery',[]).extend(v for e in events for v in e.get('delivery_seconds',[]))
         for event in events:
             if event.get('seconds') is not None:collection.append(event['seconds'])
             delivery.extend(event.get('delivery_seconds',[]))
@@ -59,7 +66,12 @@ def summarize(catalog,state,items,now):
             if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
         if 0<=age<60:new_minute+=1
         if 0<=age<3600:platforms.setdefault(item['platform'],Counter())['new_posts_1h']+=1
-    for p in platforms.values():p['error_rate_1h']=p['errors_1h']/p['attempts_1h'] if p['attempts_1h'] else None
+    for p in platforms.values():
+        p['error_rate_1h']=p['errors_1h']/p['attempts_1h'] if p['attempts_1h'] else None
+        p['delivery_seconds_1h']=percentiles(p.pop('_delivery',[]))
+        p['coverage_5m_percent']=100*p['successful_sources_5m']/p['active'] if p['active'] else None
+        p['collection_state']=('delivering' if p['new_posts_1h'] else 'checked_no_new_posts' if p['successful_sources_1h']
+                               else 'collection_errors' if p['attempts_1h'] else 'not_checked_recently')
     return {'at':now.isoformat(),'registered':total,'active':active,'eligible':eligible,
         'successful_sources_5m':checked5,'successful_sources_15m':checked15,'attempted_sources_5m':attempted5,
         'failed_sources_5m':failed5,'new_posts':new_windows,'last_publication_at':last_publication,

@@ -156,8 +156,16 @@ class CommentTests(unittest.TestCase):
     def test_publication_is_partitioned_and_unchanged_pages_reused(self):
         self.c.acknowledge(self.job,self.answer([dict(id=str(i),text='Comment '+str(i)) for i in range(230)]))
         store=MemoryStore();self.c.publish(store);catalog=store.read_json('comments-catalog.json')
-        self.assertEqual([p['count'] for p in catalog['pages']],[100,100,30])
+        self.assertEqual(sum(p['count'] for p in catalog['pages']),230)
+        self.assertTrue(all(p['count']<=100 for p in catalog['pages']))
         self.now+=61
         with patch.object(store,'put',wraps=store.put) as put:self.assertFalse(self.c.publish(store));put.assert_not_called()
+        old={p['sha256'] for p in catalog['pages']}
+        self.c.upsert(self.post,[dict(id='new',text='New comment')],self.now)
+        self.now+=61
+        self.c.publish(store)
+        updated=store.read_json('comments-catalog.json')
+        self.assertEqual(sum(p['count'] for p in updated['pages']),231)
+        self.assertEqual(len({p['sha256'] for p in updated['pages']}-old),1)
 
 if __name__=='__main__':unittest.main()

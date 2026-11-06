@@ -179,8 +179,16 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45,reuse_chann
     try:
         live_uploads = atom_status=='http_404' and not backfill
         first_page = None
-        if live_uploads:
+        # Draining an acknowledged pending page must make progress even when
+        # resolving the upload head consumes the complete live time budget.
+        # Recheck the public Atom head above every poll; refresh the missing-Atom
+        # playlist head at most once per five minutes while pending details drain.
+        last_head = previous.get('uploads_head_checked_at')
+        try:head_recent = last_head and 0 <= (datetime.now(timezone.utc)-instant(last_head)).total_seconds() < 300
+        except (ValueError,TypeError):head_recent = False
+        if live_uploads and not (state.get('pending') and head_recent):
             first_page=uploads(channel,1)
+            state['uploads_head_checked_at']=now()
             known=set(previous.get('uploads_head',[]))
             additions=[video for video in first_page if video and video not in known]
             pending=state.get('pending',[])

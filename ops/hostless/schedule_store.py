@@ -278,7 +278,16 @@ class ScheduleStore:
     def metrics(self, now):
         rows=self.execute('SELECT * FROM runtime_schedule').fetchall()
         pending=self.execute('SELECT COUNT(*) AS n,MIN(created_at) AS oldest FROM runtime_results').fetchone()
+        pending_ids={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results').fetchall()}
+        platforms={}
+        for row in rows:
+            p=platforms.setdefault(json.loads(row['source'])['platform'],dict(registered=0,active=0,due=0,leased=0,pending_results=0))
+            p['registered']+=1;p['active']+=row['enabled']
+            p['due']+=int(bool(row['enabled']) and row['next_check_at']<=now)
+            p['leased']+=int(row['lease_until']>now)
+            p['pending_results']+=int(row['id'] in pending_ids)
         return {'registered':len(rows),'active':sum(r['enabled'] for r in rows),
+                'platform_queues':platforms,
                 'dead_letters':self.execute('SELECT COUNT(*) AS n FROM runtime_dead_letters').fetchone()['n'],
                 'pending_results':pending['n'],'pending_bytes':self.spool_bytes(),
                 'oldest_pending_seconds':max(0,now-pending['oldest']) if pending['oldest'] else 0,

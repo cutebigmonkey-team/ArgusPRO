@@ -4,6 +4,7 @@ Uses the supervisor's existing PostgreSQL session lock. SQLite is test-only.
 Comment and cursor updates are one transaction; publication retries independently.
 """
 import hashlib
+from itertools import groupby, islice
 import json
 import os
 import random
@@ -245,10 +246,14 @@ class Comments:
         # This is a read model: PostgreSQL remains the transactional authority.
         now=self.clock()
         if now-self.last_publish<60:return False
-        pages=[];sources={};cursor=self.sql('SELECT payload FROM collected_comments ORDER BY platform,COALESCE(published_at,collected_at) DESC,id')
-        while True:
-            records=cursor.fetchmany(100)
-            if not records:break
+        # Chronological pagination shifted every following page on each insert,
+        # uploading and reading back the entire discussion archive each cycle.
+        # Stable hash partitions confine that work to the affected partition.
+        pages=[];sources={};cursor=self.sql('SELECT payload,substr(id,1,1) AS bucket FROM collected_comments ORDER BY substr(id,1,1),id')
+        def partitions():
+            for _, group in groupby(cursor, key=lambda row:row['bucket']):
+                while records:=list(islice(group,100)):yield records
+        for records in partitions():
             rows=[json.loads(r['payload']) for r in records];raw=encoded({'format':'argus-comments-page-v1','items':rows})
             sources.update({r['source_id']:r.get('source_name') or r['source_id'] for r in rows if r.get('source_id')})
             digest=hashlib.sha256(raw).hexdigest();name='comments-'+digest+'.json'

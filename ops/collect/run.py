@@ -294,6 +294,15 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
     remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
+    if platform == 'threads' and os.getenv('ARGUS_SOCIAL_COLLECTION') != '1':
+        from threads_public import collect as public_threads
+        try:
+            items, attempt = await asyncio.wait_for(asyncio.to_thread(public_threads, source, limit), timeout=12)
+        except Exception as error:
+            items, attempt = [], {'tool':'threads_public_json','status':error_code(error),'posts':0}
+        attempts.append(attempt)
+        if items or attempt['status'] in {'http_401','http_403','http_429','login_required','challenge_required'} or attempt['status'].startswith('robots_'):
+            return items, attempt['status'], attempts
     if platform == 'facebook':
         from source_health import preferred
         from facebook_feed import collect as collect_feed, BLOCKS

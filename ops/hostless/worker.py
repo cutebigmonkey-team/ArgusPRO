@@ -43,6 +43,14 @@ def emit(event, **fields):
     print(json.dumps({'event':event,'at':datetime.now(timezone.utc).isoformat(),**fields}),flush=True)
 
 
+def collection_fingerprint():
+    digest=hashlib.sha256()
+    for path in sorted((OPS/'collect').glob('*.py')):
+        if path.name.startswith('test_'):continue
+        digest.update(path.name.encode()+b'\0'+path.read_bytes())
+    return digest.hexdigest()
+
+
 def before_archive_readback():
     emit('memory_reclaimed',phase='before_readback',**release_memory())
 
@@ -378,6 +386,7 @@ def run():
                                 'archive_write_seconds':feed.last_write_seconds,'delivery_mode':'verified_drive_journal',
                                 'last_successful_delivery':pending.last_delivery,'archive_write_failures_this_session':pending.write_failures,
                                 'worker_started_at':STARTED_AT,'deployment_sha':release_sha(),'drive_sync':'verified',
+                                'collection_sha256':collection_fingerprint(),
                                 'drive_transfer':{k:round(v-transfer_before[k],3) for k,v in store.telemetry.items()},
                                 **utilization.sample(),'cycle_seconds':round(time.monotonic()-cycle_started,3)}
             store.json('monitor.json',monitor,mutable=True)
@@ -395,6 +404,7 @@ def run():
 if __name__=='__main__':
     socket.setdefaulttimeout(30)
     emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'),
+         collection_sha256=collection_fingerprint(),
          code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
          scheduler_sha256=hashlib.sha256(Path(__file__).with_name('schedule_store.py').read_bytes()).hexdigest())
     while True:
