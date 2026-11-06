@@ -2,7 +2,7 @@ import {safeUrl} from './workspace-data.mjs';
 
 const names={telegram:'Telegram',youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',reddit:'Reddit',rss:'Сайти',wordpress:'WordPress',x:'X',threads:'Threads',tiktok:'TikTok',vk:'VK',ok:'OK',max:'MAX',disqus:'Disqus'};
 const fold=v=>String(v||'').toLocaleLowerCase('uk-UA');
-const day=v=>v?new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Kyiv'}).format(new Date(v)):'';
+const day=v=>v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Kyiv'}).format(new Date(v)):'';
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;}
 function link(label,url){const n=el('a','comment-link',label);const valid=safeUrl(url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
 export function matches(row,f){
@@ -27,16 +27,21 @@ export function threadOrder(rows){
   const byId=new Map(rows.map(r=>[r.id,r])),children=new Map(),seen=new Set(),out=[];
   for(const row of rows){const parent=byId.has(row.parent_id)&&row.parent_id!==row.id?row.parent_id:null;
     if(!children.has(parent))children.set(parent,[]);children.get(parent).push(row);}
-  function visit(row,depth){if(seen.has(row.id))return;seen.add(row.id);out.push({row,depth:Math.min(depth,4)});
-    for(const child of children.get(row.id)||[])visit(child,depth+1);}
-  for(const row of children.get(null)||[])visit(row,0);
-  for(const row of rows)visit(row,0); // Defensive cycle handling; never lose a comment.
+  function visit(start){const stack=[{row:start,depth:0}];while(stack.length){
+    const {row,depth}=stack.pop();if(seen.has(row.id))continue;seen.add(row.id);out.push({row,depth:Math.min(depth,4)});
+    const nested=children.get(row.id)||[];for(let i=nested.length-1;i>=0;i--)stack.push({row:nested[i],depth:depth+1});}}
+  for(const row of children.get(null)||[])visit(row);
+  for(const row of rows)visit(row); // Defensive cycle handling; never lose a comment.
   return out;
 }
 
+export function sameCommentPages(a,b){
+  return a.length===b.length&&a.every((p,i)=>p.sha256===b[i].sha256);
+}
+
 export function createComments(drive){
-  let main=null,catalog=null,epoch=0,loading=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
-  const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map();
+  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
+  const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
     const node=el('div','comment-row'+(depth?' comment-row--reply':''));node.id='comment-'+row.id;
@@ -68,28 +73,43 @@ export function createComments(drive){
     if(!filters.post){const focus=el('button','comments-load-more','Відкрити все обговорення');focus.onclick=()=>{filters={post:row.post_id};render();};node.append(focus);}
     return node;
   }
-  function draw(){list.replaceChildren(...groupComments(selectedRows.values()).map(card));}
+  function draw(){
+    // Preserve the reader's visible comment when prepending or updating a page.
+    const anchor=[...list.querySelectorAll('.comment-row')].find(n=>n.getBoundingClientRect().top>=0);
+    const top=anchor?.getBoundingClientRect().top;
+    list.replaceChildren(...groupComments(selectedRows.values()).map(card));
+    if(anchor){const replacement=document.getElementById(anchor.id);if(replacement){
+      const delta=replacement.getBoundingClientRect().top-top;
+      const scroller=main.closest('.dashboard-shell__wrapper');
+      if(scroller)scroller.scrollTop+=delta;else window.scrollBy(0,delta);
+    }}
+  }
   async function next(){
     if(loading||!alive())return;loading=true;more.disabled=true;const current=epoch;let scanned=0;
     try{
       // Bound each interaction to three server-generated pages, never the archive.
       while(offset<pages.length&&scanned<3){
         const descriptor=pages[offset];let rows=cache.get(descriptor.sha256);
-        if(!rows){rows=await drive.readCommentsPage(descriptor);cache.set(descriptor.sha256,rows);if(cache.size>12)cache.delete(cache.keys().next().value);}
+        if(loadedPages.has(descriptor.sha256)){offset++;continue;}
+        if(!rows){rows=await drive.readCommentsPage(descriptor);if(current!==epoch||!alive())return;
+          cache.set(descriptor.sha256,rows);if(cache.size>12)cache.delete(cache.keys().next().value);}
         if(current!==epoch||!alive())return;
-        offset++;scanned++;const selected=rows.filter(r=>matches(r,filters));
-        for(const row of selected)selectedRows.set(row.id,row);shown=selectedRows.size;
+        offset++;scanned++;loadedPages.add(descriptor.sha256);
+        for(const row of rows){if(matches(row,filters))selectedRows.set(row.id,row);else selectedRows.delete(row.id);}
+        // A rolling browser window; the durable archive remains fully pageable.
+        while(selectedRows.size>1500)selectedRows.delete(selectedRows.keys().next().value);
+        shown=selectedRows.size;
       }
       draw();
       summary.textContent='Коментарів: '+shown+' · Дописів: '+groupComments(selectedRows.values()).length+
-        (offset<pages.length?' · Є ще коментарі':'');
+        (offset<pages.length?' · Є ще коментарі':'')+(shown>=1500?' · Вікно: до 1500 коментарів':'');
       more.hidden=offset>=pages.length;
       if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли.'));
     }catch(e){if(current===epoch){summary.textContent='Не вдалося прочитати коментарі: '+e.message;more.hidden=false;}}
     finally{if(current===epoch){loading=false;more.disabled=false;}}
   }
   function render(){
-    if(!alive())return;epoch++;loading=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();
+    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();
     const section=el('section','cloud-comments');section.append(el('h1','page-header__title','Коментарі'));
     const controls=el('div','filter-row');
     function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
@@ -110,8 +130,19 @@ export function createComments(drive){
     async mount(target){main=target;const current=++epoch;main.replaceChildren(el('p','query-state','Завантаження коментарів…'));
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;catalog=value;render();}
       catch(e){if(current===epoch)main.replaceChildren(el('p','query-state','Коментарі тимчасово недоступні: '+e.message));}},
-    async refresh(){if(!alive()||loading)return;const current=epoch;const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;
-      if(value?.revision!==catalog?.revision){catalog=value;render();}},
-    clear(){epoch++;main=null;catalog=null;cache.clear();filters={};loading=false;}
+    async refresh(){if(!alive()||loading||refreshing)return;refreshing=true;const current=epoch;
+      try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive()||loading)return;
+        if(value?.revision!==catalog?.revision){
+          const previous=catalog;catalog=value;
+          if(!previous||!value){render();return;}
+          const updated=candidatePages(catalog,filters);
+          if(!sameCommentPages(pages,updated)){
+            pages=updated;offset=0;
+            const retained=new Set(pages.map(p=>p.sha256));for(const hash of loadedPages)if(!retained.has(hash))loadedPages.delete(hash);
+            await next();
+          }
+        }
+      }finally{if(current===epoch)refreshing=false;}},
+    clear(){epoch++;main=null;catalog=null;cache.clear();loadedPages.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
   };
 }
