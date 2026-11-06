@@ -29,7 +29,10 @@ for name in ('app.js','app.wasm'):
 expected={'.nojekyll'}
 def copy(src,relative):
     target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(src,target);expected.add(relative)
+    raw=Path(src).read_bytes()
+    if Path(relative).suffix in ('.js','.mjs','.css','.json','.html','.svg','.txt'):
+        raw=raw.replace(b'\r\n',b'\n')
+    target.write_bytes(raw);expected.add(relative)
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
