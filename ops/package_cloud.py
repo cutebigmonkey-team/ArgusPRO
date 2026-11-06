@@ -41,7 +41,7 @@ for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
 for name in ('preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
-(out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
+(out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
 # Give the loader, its relative app.wasm and the ES module graph one release URL.
 assets=sorted(name for name in expected if '/' not in name and name.endswith(('.js','.wasm','.mjs','.css','.json')))
@@ -62,11 +62,11 @@ for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
     for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs'):
         copy(source/name,relative+'/'+name)
-    (target/'config.js').write_text(config,encoding='utf-8')
+    (target/'config.js').write_bytes(config.encode('utf-8'))
     expected.add(relative+'/config.js')
 (out/'.nojekyll').touch()
 (out/'release.json').write_text(json.dumps({'source_commit':build_sha,'bundle':bundle,
-    'files':{name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in assets}},indent=2),encoding='utf-8')
+    'files':{name:hashlib.sha256((out/bundle/name).read_bytes()).hexdigest() for name in assets}},indent=2),encoding='utf-8')
 expected.add('release.json')
 # Reject stale files if this output directory was reused for another kind of build.
 if {p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file()}!=expected: raise ValueError('Unexpected file in Pages output')
