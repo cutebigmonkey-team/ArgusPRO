@@ -18,6 +18,12 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(result['eligible'],3)
         self.assertEqual(result['coverage_5m_all_percent'],50)
         self.assertIsNone(result['delivery_seconds_1h']['mean'])
+        platform=result['platforms']['rss']
+        self.assertEqual(platform['checked_sources_1h'],4)
+        self.assertEqual(platform['successful_sources_1h'],2)
+        self.assertEqual(platform['collection_state'],'checked_no_new_posts')
+        self.assertEqual(platform['latest_statuses']['timeout'],1)
+        self.assertEqual(platform['coverage_5m_percent'],50)
 
     def test_stale_or_future_receipts_do_not_count(self):
         now=datetime(2026,11,5,tzinfo=timezone.utc)

@@ -73,7 +73,10 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
     if success and target_seconds is not None:
-        interval = (target_seconds-headroom_seconds) / 60
+        # The scheduler target is a ceiling, not a replacement for adaptive
+        # freshness. Preserve Telegram's existing cloud interval.
+        interval = ((target_seconds-headroom_seconds) / 60 if platform=='telegram'
+                    else min(interval, (target_seconds-headroom_seconds) / 60))
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
@@ -92,6 +95,11 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
+    if (platform=='youtube' and status=='partial_results' and record.get('remaining_ranges')
+            and any(a.get('tool')=='youtube_uploads' and a.get('status')=='ok' for a in record['attempts'])):
+        # A verified playlist with deferred details is unfinished work, not an
+        # origin outage. Do not strand its durable queue in exponential backoff.
+        interval=1
     next_check=checked+timedelta(minutes=interval)
     host_until=None
     if record.get('retry_after'):
