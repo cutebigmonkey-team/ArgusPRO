@@ -12,7 +12,7 @@ export function monitorHeadline(report,now=Date.now()) {
   return {at,stats:[['Worker Hostless',fresh?'Телеметрія актуальна':'Телеметрія застаріла або відсутня'],
     ['Успішно за 5 хв',number(c?.successful_sources_5m)],
     ['Остання доставка',date(r?.last_successful_delivery)],
-    ['Версія worker',r?.deployment_sha?.slice(0,7)||'—']]};
+    [r?.collection_sha256?'Код колекторів (SHA-256)':'Версія worker (заявлена)',(r?.collection_sha256||r?.deployment_sha)?.slice(0,7)||'—']]};
 }
 
 export function coverageView(report,now=Date.now()) {
@@ -32,7 +32,7 @@ export function coverageView(report,now=Date.now()) {
     `Черга результатів: ${number(r?.pending_results)} · Найстаріший результат: ${number(r?.oldest_pending_seconds)} с · Помилки доставки результатів: ${number(r?.dead_letters)}`,
     `Зарезервовано: ${number(r?.leased)} · CPU: ${number(r?.cpu_percent)}% · RAM: ${number(r?.memory_bytes==null?null:r.memory_bytes/1048576)} МіБ`,
     `Остання підтверджена доставка: ${date(r?.last_successful_delivery)} · Синхронізація Drive: ${r?.drive_sync||'невідомо'} · Помилок запису в поточній сесії: ${number(r?.archive_write_failures_this_session)}`,
-    `Остання дата публікації: ${date(c.last_publication_at)} · Версія worker: ${r?.deployment_sha||'невідомо'} · Старт процесу: ${date(r?.worker_started_at)}`,
+    `Остання дата публікації: ${date(c.last_publication_at)} · SHA-256 виконуваних колекторів: ${r?.collection_sha256||'не виміряно'} · Задекларований deployment: ${r?.deployment_sha||'невідомо'} · Старт процесу: ${date(r?.worker_started_at)}`,
     `Запис приросту: ${number(r?.archive_write_seconds)} с · Drive за цикл, отримано / передано: ${number(r?.drive_transfer?.download_bytes)} / ${number(r?.drive_transfer?.upload_bytes)} байтів`,
     'Успішна порожня відповідь враховується як перевірка. Авторизація, robots і непідтримувані джерела виключені лише зі знаменника «доступних»; вони залишаються в загальній статистиці.',
     'Затримка доставки закінчується перевіркою архіву; час появи на екрані користувача не виміряний.'
