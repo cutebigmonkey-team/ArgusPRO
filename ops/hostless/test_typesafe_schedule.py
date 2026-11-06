@@ -13,6 +13,20 @@ ENV = {'ARGUS_TYPESAFE_ENABLED': 'true', 'ARGUS_ARCHIVE_WRITER_OWNER': 'hostless
 
 
 class ScheduleTests(unittest.TestCase):
+    def test_admin_settings_reach_actual_worker_and_interval(self):
+        seen=[]
+        class Worker:
+            def __init__(self,store,client,config,guard):seen.append(config)
+            async def run(self,*args,**kwargs):return {}
+        schedule=TypeSafeSchedule(Mock(),clock=lambda:100)
+        schedule.settings={'enabled':True,'concurrency':1,'max_posts':2,'interval':900,'model':'jev-1.13.0'}
+        with patch.dict(os.environ,ENV,clear=True),patch('typesafe_schedule.worker_class',return_value=(Worker,Mock())):
+            schedule.run_due(Mock(),Mock(),Mock())
+        self.assertEqual(seen[0]['concurrency'],1)
+        self.assertEqual(seen[0]['max_posts'],2)
+        self.assertEqual(seen[0]['model'],'jev-1.13.0')
+        self.assertEqual(schedule.next_run,1000)
+
     def test_real_module_load_does_not_import_hostless_worker_as_ai(self):
         Worker, Client = worker_class()
         self.assertEqual(Worker.__module__, 'argus_typesafe_worker')

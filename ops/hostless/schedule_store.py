@@ -91,14 +91,18 @@ class ScheduleStore:
                 current = health.get(source['id'], {})
                 if current.get('url') != source['url']: current = {}
                 active = int(source.get('enabled', True) and source['platform'] in enabled)
+                if old and old['failures'] > source.get('control_retry_limit',1000000):active=0
                 if old is None:
-                    self.execute('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at) VALUES(?,?,?,?,?,?)',
-                                 (source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at'))))
+                    self.execute('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',
+                                 (source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),source.get('priority',0)))
                 else:
                     # A changed URL must never inherit the previous URL's cursor/health.
                     changed = json.loads(old['source'])['url'] != source['url']
                     self.execute('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',
                                  (json.dumps(source),active,max(-10,min(10,int(source.get('priority',0)))),source['id']))
+                    if not old['failures'] and not old['lease_token'] and json.loads(old['source']).get('control_interval') != source.get('control_interval'):
+                        self.execute('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',
+                                     (old['last_completed_at']+source.get('control_interval',300),source['id']))
                     pending = self.execute('SELECT source_id FROM runtime_results WHERE source_id=?',(source['id'],)).fetchone()
                     if not pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
                         self.execute('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',
@@ -115,7 +119,7 @@ class ScheduleStore:
         rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1
             AND (next_check_at<=? OR source LIKE ?)
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
-            ORDER BY last_reserved_at, next_check_at, priority DESC, id''',
+            ORDER BY priority DESC, last_reserved_at, next_check_at, id''',
             (now,'%"repaired_timeout_retry"%',now)).fetchall()
         rows=[row for row in rows if row['next_check_at']<=now or repaired_timeout_retry(row,now)]
         # Requests reorder only eligible work. Leases, retry deadlines, shared
@@ -259,7 +263,14 @@ class ScheduleStore:
             changed=json.loads(old['source'])['url']!=record['url']
             if changed:health={}
             elif record['status'] not in SKIPPED and record.get('checked_at'):
-                health=update(health,record,target_seconds=300,headroom_seconds=30)
+                source=json.loads(old['source'])
+                health=update(health,record,target_seconds=source.get('control_interval',300),headroom_seconds=0 if 'control_interval' in source else 30)
+                # An explicit owner interval is a setting, not the adaptive
+                # scheduler's freshness ceiling. Never shorten server cooldowns.
+                if not health.get('consecutive_errors') and 'control_interval' in source:
+                    health['next_check_at']=iso(max(stamp(record['checked_at'])+source['control_interval'],stamp(record.get('retry_after'))))
+                if health.get('consecutive_errors') and 'control_retry_delay' in source:
+                    health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+source['control_retry_delay']))
             completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
             self.execute('''UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
                 lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?''',

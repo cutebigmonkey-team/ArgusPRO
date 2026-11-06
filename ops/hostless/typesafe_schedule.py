@@ -31,13 +31,14 @@ class TypeSafeSchedule:
     def __init__(self, emit, clock=time.monotonic):
         self.emit, self.clock = emit, clock
         self.next_run = 0
+        self.settings = {}
 
     def run_due(self, store, feed, journal):
         now = self.clock()
         if now < self.next_run:
             return
         self.next_run = now + 300
-        if os.getenv('ARGUS_TYPESAFE_ENABLED') != 'true':
+        if not self.settings.get('enabled', os.getenv('ARGUS_TYPESAFE_ENABLED') == 'true'):
             return
         if os.getenv('ARGUS_ARCHIVE_WRITER_OWNER') != 'hostless':
             raise RuntimeError('typesafe_writer_not_owned')
@@ -51,6 +52,9 @@ class TypeSafeSchedule:
             # Give collection its next slot promptly. Never raise existing limits.
             config['max_posts'] = min(4, int(config.get('max_posts', 50)))
             config['concurrency'] = min(2, int(config.get('concurrency', 2)))
+            for key in ('concurrency','max_posts'):
+                if key in self.settings:config[key]=min(config[key],self.settings[key])
+            if 'model' in self.settings:config['model']=self.settings['model']
             Worker, Client = worker_class()
             self.emit('typesafe_started', sequence=(feed.head or {}).get('last', 0))
             result = asyncio.run(Worker(store, Client(), config, guard=journal.check_session).run(
@@ -62,4 +66,4 @@ class TypeSafeSchedule:
             journal.check_session()
             self.emit('typesafe_failed', error_type=type(error).__name__)
         finally:
-            self.next_run = self.clock() + 300
+            self.next_run = self.clock() + self.settings.get('interval',300)
