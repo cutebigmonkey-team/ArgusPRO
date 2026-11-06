@@ -1,6 +1,9 @@
 {
-  "source_commit": "366f67cf1430e35118801d159fe3832b9ecdd8a1",
-  "bundle": "assets/9860f916cca559b3f85afe87/",
+  "source_commit": "3a524df8e838cb2e0005f07edb46b03f124aa07f",
+  "validated_comments_commit": "3a524df8e838cb2e0005f07edb46b03f124aa07f",
+  "previous_pages_commit": "98a7fef97907151572626db13263328651e2b5c4",
+  "bundle": "assets/8f9e2d0bb5e814c02811a3c9/",
+  "previous_bundle": "assets/9860f916cca559b3f85afe87/",
   "files": {
     "analysis.mjs": "d278f7d67ec3832e4aa0482b444916d37e0aa06c49422d155bbc1f4bb5264a54",
     "analytics-date.mjs": "4702216a91bc3fc35a1e2bfdc79e2275826d8e7211b45d0c760d974320dd7529",
@@ -9,7 +12,7 @@
     "archive-report.mjs": "2e39c14665137e59288e981dcd7cd92f54eef904c3792d3f2b0c8f64400eea6a",
     "archive.css": "37127407ab2bd2436c73f55088626a9fe051fb2e002d28881a2197d8f53fdc1a",
     "catalog.mjs": "33fc9eb67d625ba7cd849d2ea841847ffe086d3311fed654f1dde0a3a7807b25",
-    "comments.mjs": "3ec19cb05d2bcad6a18f6a29d8d6b53c5bd784c50cf2527371370e1847940571",
+    "comments.mjs": "d539b0ee6a057ce0239560dd77c5e79f751aaa11340ef348ba4396e4f8b89915",
     "config.js": "ea9e4adc4612f48bd3cdb066ce1e340ebc308b3609df8b813a580bee5baeaa34",
     "control-center.css": "a6055b67d15e12fd91cb080fb182faab7ae62deba8df335add7aee42f3e21286",
     "control-center.mjs": "316ce7db9560c0bff88cdb9415c4dd186e62111351df917337c69b69cbeac8a5",
