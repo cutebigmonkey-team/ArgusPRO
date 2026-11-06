@@ -1,0 +1,83 @@
+{
+  "provenance": "Read-only sample of existing production sources.json, 2026-11-06; never imported as a registry",
+  "sources": [
+    {
+      "id": "profile-1b379af247d51958e4f79fc3",
+      "url": "https://www.facebook.com/hromadskeua",
+      "platform": "facebook",
+      "name": "hromadske"
+    },
+    {
+      "id": "profile-aef46a678fe6d5e7c40a9e98",
+      "url": "https://www.facebook.com/kyivindependent",
+      "platform": "facebook",
+      "name": "The Kyiv Independent"
+    },
+    {
+      "id": "profile-ce749e31a34a726be2fad7ef",
+      "url": "https://www.instagram.com/24tvua",
+      "platform": "instagram",
+      "name": "24 Канал"
+    },
+    {
+      "id": "profile-025cb0b5243ede68b79a8d6d",
+      "url": "https://www.instagram.com/babel.ua",
+      "platform": "instagram",
+      "name": "Бабель"
+    },
+    {
+      "id": "profile-629f36c04e271f376c386113",
+      "url": "https://www.threads.com/@hromadske.ua",
+      "platform": "threads",
+      "name": "hromadske"
+    },
+    {
+      "id": "profile-9e89244059b85d14906b7638",
+      "url": "https://www.threads.com/@kyivindependent_official",
+      "platform": "threads",
+      "name": "The Kyiv Independent"
+    },
+    {
+      "id": "sheet-c2f853b3f593f748bbc8e3e8",
+      "url": "https://vk.com/mchs__russia",
+      "platform": "vk",
+      "name": "mchs__russia"
+    },
+    {
+      "id": "sheet-5c4b5821791b13deb2792dcc",
+      "url": "https://vk.com/rt_russian",
+      "platform": "vk",
+      "name": "rt_russian"
+    },
+    {
+      "id": "profile-f0d6e92b533ede81e51b109f",
+      "url": "https://x.com/24tvua",
+      "platform": "x",
+      "name": "24 Канал"
+    },
+    {
+      "id": "profile-61cb13a1b4bd7533896982ab",
+      "url": "https://x.com/hromadskeua",
+      "platform": "x",
+      "name": "hromadske"
+    },
+    {
+      "id": "profile-ccf6214dfb4f2483387e3c5b",
+      "url": "https://x.com/kyivindependent",
+      "platform": "x",
+      "name": "The Kyiv Independent"
+    },
+    {
+      "id": "public-ok-tass-51773151707254",
+      "url": "https://ok.ru/group/51773151707254",
+      "platform": "ok",
+      "name": "ТАСС"
+    },
+    {
+      "id": "public-ok-mchs-53584201908342",
+      "url": "https://ok.ru/group/53584201908342",
+      "platform": "ok",
+      "name": "МЧС России"
+    }
+  ]
+}

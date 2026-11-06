@@ -1,0 +1,29 @@
+name: Six registered social platforms - read-only audit
+on:
+  push:
+    branches: [codex/six-collectors-recovery]
+    paths: ['ops/collect/six_platform_probe.py', 'ops/collect/six-probe-sources.json', '.github/workflows/six-collectors-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  production-readers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install beautifulsoup4==4.14.3 feedparser==6.0.12 requests==2.32.5 urllib3==2.8.0 playwright==1.55.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python ops/collect/six_platform_probe.py ops/collect/six-probe-sources.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: six-platform-production-readers
+          path: collection/six-platform-probe/
+          retention-days: 7
+          if-no-files-found: error
