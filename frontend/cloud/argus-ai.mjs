@@ -94,6 +94,8 @@ return {safeLink,dateFilters,readEvents,markdown};
 const {createAIHistory}=(()=>{
 const files='https://www.googleapis.com/drive/v3/files';
 const upload='https://www.googleapis.com/upload/drive/v3/files';
+const versionFiles='https://www.googleapis.com/drive/v2/files';
+const versionUpload='https://www.googleapis.com/upload/drive/v2/files';
 const fields='id,name,version,trashed,owners(me),appProperties';
 const MAX=2*1024*1024;
 const validId=id=>typeof id==='string'&&/^[\w-]{10,200}$/.test(id);
@@ -110,10 +112,20 @@ function createAIHistory(transport,scope) {
   }
   async function metadata(id) {
     if(!validId(id))throw new Error('Невідома розмова.');
-    const response=await transport(files+'/'+id+'?fields='+encodeURIComponent(fields));
-    const meta=await read(response);
-    if(meta.trashed||!meta.owners?.some(o=>o.me)||meta.appProperties?.argusAI!==tags.argusAI||meta.appProperties?.argusArchive!==scope)throw new Error('Ця розмова не належить вашому простору ARGUS.');
-    return {...meta,etag:response.headers.get('etag')};
+    for(let attempt=0;attempt<3;attempt++){
+      const response=await transport(files+'/'+id+'?fields='+encodeURIComponent(fields));
+      const meta=await read(response);
+      if(meta.trashed||!meta.owners?.some(o=>o.me)||meta.appProperties?.argusAI!==tags.argusAI||meta.appProperties?.argusArchive!==scope)throw new Error('Ця розмова не належить вашому простору ARGUS.');
+      const etag=response.headers.get('etag');
+      if(etag)return {...meta,etag,etagApi:'v3'};
+      // v3 may omit/exclude the HTTP ETag from CORS. v2 exposes the same file's
+      // version token in JSON; pair it with v2 conditional writes, never an unconditional update.
+      const token=await read(await transport(versionFiles+'/'+id+'?fields=etag,version'));
+      if(token.version!==meta.version)continue;
+      if(typeof token.etag!=='string'||!token.etag)throw new Error('Google Drive не повернув версію розмови для безпечного збереження.');
+      return {...meta,etag:token.etag,etagApi:'v2'};
+    }
+    throw new Error('Розмова змінюється під час синхронізації Google Drive. Повторіть запит.');
   }
   function validate(data) {
     if(data?.format!=='argus-chat-v1'||!Array.isArray(data.messages)||data.messages.length>100||typeof data.title!=='string'||data.title.length>120||!Number.isSafeInteger(data.revision)||data.revision<0)throw new Error('Пошкоджений файл розмови.');
@@ -124,7 +136,7 @@ function createAIHistory(transport,scope) {
       const before=await metadata(id);
       const data=validate(await read(await transport(files+'/'+id+'?alt=media')));
       const after=await metadata(id);
-      if(before.version===after.version)return {...data,id,etag:after.etag};
+      if(before.version===after.version)return {...data,id,etag:after.etag,etagApi:after.etagApi};
     }
     throw new Error('Розмова змінюється під час читання. Повторіть запит після завершення синхронізації Google Drive.');
   }
@@ -136,13 +148,13 @@ function createAIHistory(transport,scope) {
   }
   async function save(data) {
     validate(data);
-    const {id,etag,...body}=data,content=JSON.stringify(body);
+    const {id,etag,etagApi,...body}=data,content=JSON.stringify(body);
     if(new TextEncoder().encode(content).length>MAX)throw new Error('Розмова перевищує 2 МБ. Створіть нову.');
     let response;
     if(id){
       const current=await metadata(id);
       if(!etag||current.etag!==etag)throw new Error('Розмову змінено або неможливо перевірити її версію. Відкрийте її повторно.');
-      response=await transport(upload+'/'+id+'?uploadType=media&fields=id',{method:'PATCH',headers:{'Content-Type':'application/json','If-Match':etag},body:content});
+      response=await transport((current.etagApi==='v2'?versionUpload:upload)+'/'+id+'?uploadType=media&fields=id',{method:current.etagApi==='v2'?'PUT':'PATCH',headers:{'Content-Type':'application/json','If-Match':etag},body:content});
     }else{
       const boundary='argus_'+crypto.randomUUID().replaceAll('-','');
       const meta={name:'ARGUS AI — '+data.title+'.json',mimeType:'application/json',appProperties:tags};
@@ -155,7 +167,8 @@ function createAIHistory(transport,scope) {
   async function remove(id) {
     const meta=await metadata(id);
     if(!meta.etag)throw new Error('Неможливо перевірити версію розмови.');
-    await read(await transport(files+'/'+id+'?fields=id,trashed',{method:'PATCH',headers:{'Content-Type':'application/json','If-Match':meta.etag},body:JSON.stringify({trashed:true})}));
+    const legacy=meta.etagApi==='v2';
+    await read(await transport((legacy?versionFiles:files)+'/'+id+'?fields=id',{method:'PATCH',headers:{'Content-Type':'application/json','If-Match':meta.etag},body:JSON.stringify(legacy?{labels:{trashed:true}}:{trashed:true})}));
   }
   return {get,list,save,remove};
 }
@@ -681,7 +694,7 @@ function authorizeAIHistory(){
 }
 async function aiHistoryTransport(url,options={}){
   const u=new URL(url);
-  if(u.origin!=='https://www.googleapis.com'||!/^\/(?:upload\/)?drive\/v3\/files(?:\/[\w-]+)?$/.test(u.pathname))throw new Error('Неприпустима адреса історії.');
+  if(u.origin!=='https://www.googleapis.com'||!/^\/(?:upload\/)?drive\/v[23]\/files(?:\/[\w-]+)?$/.test(u.pathname))throw new Error('Неприпустима адреса історії.');
   if(!historyToken||Date.now()>=historyExpires)throw new Error('Підключіть Google Drive для історії повторно.');
   const current=session;
   const response=await fetch(u,{...options,signal:AbortSignal.any([AbortSignal.timeout(45000),...(options.signal?[options.signal]:[])]),headers:{...options.headers,Authorization:'Bearer '+historyToken},credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
