@@ -278,6 +278,13 @@ def error_code(error):
     return 'collection_failed'
 
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None):
+    from platform_adapters import validate_result
+    rows,status,attempts=await _collect_source(browser,source,limit,media_fallback,
+        actor_token=actor_token,primary_result=primary_result)
+    return validate_result(source.get('platform'),rows,status,attempts)
+
+
+async def _collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None):
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads

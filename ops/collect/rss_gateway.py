@@ -75,7 +75,12 @@ def collect(source,limit):
         time.sleep(max(0,5-(time.monotonic()-_last_finished)))
         try:
             body,_=fetch(url,timeout=25)
-            return parse(body,source,limit)
+            rows=parse(body,source,limit)
+            if not rows:
+                # An HTML error page, mismatched owner or rejected entries used
+                # to be reported as a successful empty Instagram feed.
+                raise ValueError('unverified_posts')
+            return rows
         except urllib.error.HTTPError as error:
             if error.code==429:_limited=True
             raise

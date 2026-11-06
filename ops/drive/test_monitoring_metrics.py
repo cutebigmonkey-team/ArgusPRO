@@ -4,6 +4,22 @@ from monitoring_metrics import summarize
 
 
 class CoverageTests(unittest.TestCase):
+    def test_six_platform_receipts_preserve_unknown_counts_and_disabled_scope(self):
+        now=datetime(2026,11,6,12,tzinfo=timezone.utc);stamp=now.isoformat()
+        sources=[{'id':str(i),'platform':'instagram','url':f'https://www.instagram.com/p{i}','enabled':i!=2} for i in range(3)]
+        state={'incremental_polling':{s['id']:{'url':s['url'],'collector_status':'ok' if i==0 else 'http_403',
+            'last_checked_at':stamp,'pipeline':{'archive_verified_keys':2 if i==0 else 0},
+            'recent_checks':[{'at':stamp,'status':'ok' if i==0 else 'http_403',
+                **({'records_received':3,'records_normalized':2,'records_persisted':2} if i==0 else {})}]}
+            for i,s in enumerate(sources)}}
+        p=summarize({'sources':sources},state,[],now)['platforms']['instagram']
+        self.assertEqual(p['health'],'DEGRADED')
+        self.assertEqual(p['checked_sources_15m'],2)
+        self.assertEqual(p['errors_15m'],1)
+        self.assertEqual(p['records_received_15m'],3)
+        self.assertEqual(p['records_persisted_15m'],2)
+        self.assertEqual(p['records_received_receipts_15m'],1)
+
     def test_attempts_not_successes_and_inaccessible_remain_in_total(self):
         now=datetime(2026,11,5,tzinfo=timezone.utc);stamp=now.isoformat()
         catalog={'sources':[{'id':str(i),'url':f'https://example.com/{i}','platform':'rss'} for i in range(4)]}

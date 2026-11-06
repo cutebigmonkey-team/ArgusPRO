@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import timedelta
 from math import ceil
 from source_health import instant,EMPTY,LIMITED
+from platform_adapters import health as adapter_health, REGISTRY
 
 UNAVAILABLE={'login_required','http_401','http_403','robots_denied','challenge_required',
              'robots_challenge_required','verified_post_identity_unavailable','unsupported'}
@@ -47,6 +48,18 @@ def summarize(catalog,state,items,now):
         p['attempts_1h']+=len(events);p['errors_1h']+=sum(not successful(r) for r in events)
         p['checked_sources_1h']+=int(bool(events))
         p['successful_sources_1h']+=int(any(successful(r) for r in events))
+        recent15=[r for r in events if now-timedelta(minutes=15)<instant(r['at'])<=now]
+        p['checked_sources_15m']+=int(enabled and bool(recent15))
+        p['errors_15m']+=sum(not successful(r) for r in recent15) if enabled else 0
+        for field in ('records_received','records_normalized','records_persisted'):
+            observed=[e[field] for e in recent15 if type(e.get(field)) is int]
+            if observed:p[field+'_15m']=p.get(field+'_15m',0)+sum(observed)
+            p[field+'_receipts_15m']+=len(observed)
+        verified=bool((h.get('pipeline') or {}).get('archive_verified_keys'))
+        state_label=adapter_health(status,verified=verified)
+        if state_label=='WORKING' and (not h.get('last_checked_at') or now-instant(h['last_checked_at'])>timedelta(hours=1)):
+            state_label='UNVERIFIED'
+        if enabled:p.setdefault('_health',Counter())[state_label]+=1
         p.setdefault('_delivery',[]).extend(v for e in events for v in e.get('delivery_seconds',[]))
         for event in events:
             if event.get('seconds') is not None:collection.append(event['seconds'])
@@ -55,7 +68,10 @@ def summarize(catalog,state,items,now):
         sources[source['id']]={'last_attempt_at':h.get('last_attempt_at') or h.get('last_checked_at'),
             'last_completed_at':h.get('last_completed_at') or h.get('last_checked_at'),
             'last_success_at':h.get('last_success_at'),'next_check_at':h.get('next_check_at'),
-            'status':h.get('collector_status','never_checked')}
+            'status':h.get('collector_status','never_checked'),
+            'health':state_label,'platform':source['platform'],'source_id':source['id'],'profile_url':source['url'],
+            'collector_adapter':h.get('collector_name'),'failure_reason':None if state_label=='WORKING' else status,
+            'last_published_post':h.get('last_post_published_at'),'adapters':h.get('adapter_registry',{})}
     new_minute=0;new_windows={'5m':0,'1h':0,'24h':0};last_publication=None
     for item in items:
         if item.get('sample') or not item.get('first_archived_at'):continue
@@ -64,9 +80,21 @@ def summarize(catalog,state,items,now):
             new_windows[label]+=int(0<=age<seconds)
         if item.get('published_at') and not item.get('published_at_is_estimated'):
             if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
+            p=platforms.setdefault(item['platform'],Counter())
+            if not p.get('latest_publication_at') or instant(item['published_at'])>instant(p['latest_publication_at']):
+                p['latest_publication_at']=item['published_at']
+        if 0<=age<900:platforms.setdefault(item['platform'],Counter())['new_posts_15m']+=1
         if 0<=age<60:new_minute+=1
         if 0<=age<3600:platforms.setdefault(item['platform'],Counter())['new_posts_1h']+=1
-    for p in platforms.values():
+    for platform,p in platforms.items():
+        states=p.pop('_health',{})
+        p['health_counts']=dict(states)
+        p['health']=('WORKING' if states and set(states)=={'WORKING'} else
+            'DEGRADED' if states.get('WORKING') else 'BLOCKED' if states and set(states)=={'BLOCKED'} else
+            'FAILED' if states.get('FAILED') else 'UNVERIFIED')
+        if platform in REGISTRY:p['adapter_policy']=REGISTRY[platform]
+        for field in ('records_received','records_normalized','records_persisted'):
+            if not p[field+'_receipts_15m']:p[field+'_15m']=None
         p['error_rate_1h']=p['errors_1h']/p['attempts_1h'] if p['attempts_1h'] else None
         p['delivery_seconds_1h']=percentiles(p.pop('_delivery',[]))
         p['coverage_5m_percent']=100*p['successful_sources_5m']/p['active'] if p['active'] else None

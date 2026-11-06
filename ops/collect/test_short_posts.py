@@ -25,5 +25,5 @@ class CatalogToolsTests(unittest.TestCase):
                 patch('remaining_social.adapter', AsyncMock(return_value=([], attempt))), \
                 patch('run.social', new_callable=AsyncMock) as browser:
             posts, status, attempts = asyncio.run(collect_source(object(), source, 5))
-        self.assertEqual((posts, status, attempts), ([], 'http_403', [attempt]))
+        self.assertEqual((posts, status, attempts), ([], 'http_403', [{**attempt,'adapter_health':'BLOCKED'}]))
         browser.assert_not_awaited()

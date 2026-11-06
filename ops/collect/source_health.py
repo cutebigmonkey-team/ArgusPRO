@@ -168,9 +168,14 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                      if checked-timedelta(hours=1) < instant(event['at']) <= checked]
     recent_checks.append({'at':when,'status':status,'verified':bool(record.get('delivery',{}).get('saved_ids')),
                           'successful':success,'new_posts':len(new),'seconds':record.get('seconds'),
+                          'records_received':record.get('parser_inputs'),
+                          'records_normalized':record.get('collector_rows'),
+                          'records_persisted':len(set(record.get('canonical_keys',[]))),
                           'pooled_http':record.get('pooled_http'),
                           'delivery_seconds':(record.get('collection_latency') or {}).get('discovery_to_archive_readback',[])})
+    from platform_adapters import receipt
     return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
+            **({'adapter_registry':receipt(platform,record,previous)} if platform in ('instagram','facebook','threads','vk','ok','x') else {}),
             'last_attempt_at':record.get('started_at') or when,'last_completed_at':when,
             'consecutive_failures':failures,
             'last_success_at':when if success else previous.get('last_success_at'),

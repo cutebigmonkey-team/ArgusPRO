@@ -32,7 +32,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
     && rm -rf /var/lib/apt/lists/*
 RUN sh /app/ops/hostless/check_comments_build.sh
 
+# Read-only upstream checks use the existing cloud builder. Candidate binaries
+# and credentials are never copied into the production worker.
+FROM maven:3.9.11-eclipse-temurin-17 AS six-skraper-build
+WORKDIR /src
+ADD https://github.com/sokomishalov/skraper/archive/3b59ba631f1bfe1dec73f311397bcfa444c12379.tar.gz /tmp/skraper.tar.gz
+RUN tar -xzf /tmp/skraper.tar.gz --strip-components=1 -C /src
+COPY ops/collect/ArgusOffline.kt /src/cli/src/main/kotlin/ru/sokomishalov/skraper/cli/ArgusOffline.kt
+RUN sed -i 's/charset = WIN_1251_ENCODING/charset = Charsets.UTF_8/' skrapers/src/main/kotlin/ru/sokomishalov/skraper/provider/vk/VkSkraper.kt \
+    && mvn -B -q -pl cli -am package -DskipTests=true
+
+FROM worker-source AS six-cloud-check
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir instaloader==4.16 gallery-dl==1.32.19
+COPY --from=six-skraper-build /src/cli/target/cli.jar /probe-tools/skraper/cli/target/cli.jar
+RUN PYTHONPATH=ops/collect:ops/drive:ops/local-storage python -m unittest discover -s ops/collect -p test_platform_adapters.py \
+    && PYTHONPATH=ops/drive:ops/collect:ops/local-storage python -m unittest discover -s ops/drive -p test_monitoring_metrics.py
+RUN python ops/collect/six_platform_probe.py ops/collect/six-probe-sources.json --libraries
+
 FROM worker-source AS production
+COPY --from=six-cloud-check /app/collection/six-platform-probe/result.json /app/six-platform-build-evidence.json
 COPY --from=comments-backend-check /comments-backend-verified.json /app/comments-backend-verified.json
 COPY --from=comments-ui-check /comments-ui-verified.json /app/comments-ui-verified.json
 CMD ["python","/app/ops/hostless/worker.py"]

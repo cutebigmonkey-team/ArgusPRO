@@ -24,7 +24,7 @@ class SourceAdapterTests(unittest.TestCase):
             items, status, attempts = asyncio.run(collect_source(None, profile, 2))
         self.assertEqual(items, [old, rows[1]])
         self.assertEqual(status, 'ok')
-        self.assertEqual(attempts, [first, {**attempt, 'added_posts':1}])
+        self.assertEqual(attempts, [{**first,'adapter_health':'WORKING'}, {**attempt, 'added_posts':1,'adapter_health':'WORKING'}])
 
     def test_supplement_honors_walls_limits_permalinks_and_previous_attempts(self):
         profile = {**self.threads, 'url':'https://www.threads.com/@example'}

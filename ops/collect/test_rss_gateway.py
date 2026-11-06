@@ -59,7 +59,11 @@ class GatewayTests(unittest.TestCase):
         with patch.object(gateway,'collect',return_value=[]),patch('run.social',browser):
             items,status,attempts=asyncio.run(run.collect_source(None,SOURCE,5))
         browser.assert_awaited_once()
-        self.assertEqual(status,'no_public_posts')
+        self.assertEqual(status,'unverified_posts')
+
+    def test_html_error_is_not_a_successful_empty_feed(self):
+        with patch.object(gateway,'_limited',False),patch.object(gateway,'_last_finished',0),patch('run.fetch',return_value=(b'<html>Login required</html>',gateway.GATEWAY)):
+            with self.assertRaisesRegex(ValueError,'unverified_posts'):gateway.collect(SOURCE,5)
 
 
 if __name__=='__main__':unittest.main()
