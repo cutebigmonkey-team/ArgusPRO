@@ -2,6 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {coverageView,monitorHeadline} from './coverage.mjs';
 test('no fabricated coverage without measurements',()=>assert.equal(coverageView({}),null));
+test('platform health requires current evidence and unknown counts stay unknown',()=>{
+  const report={coverage:{at:'2026-11-06T13:00:00Z',platforms:{instagram:{health:'DEGRADED',active:628,checked_sources_15m:7,
+    records_received_15m:null,records_normalized_15m:5,records_persisted_15m:4,new_posts_15m:2,errors_15m:3}}}};
+  const view=coverageView(report,Date.parse('2026-11-06T13:01:00Z'));
+  assert.match(view.platforms[0],/instagram: DEGRADED/);
+  assert.match(view.platforms[0],/підтверджено за 15 хв — \/ 5 \/ 4/);
+  assert.match(coverageView(report,Date.parse('2026-11-06T14:00:00Z')).platforms[0],/instagram: UNVERIFIED/);
+});
 test('current Hostless headline does not reuse an older GitHub run',()=>{
   const r={updated_at:'2026-11-02T10:00:00Z',state:'passed',coverage:{at:'2026-11-05T12:00:00Z',successful_sources_5m:0},
     runtime:{at:'2026-11-05T12:00:03Z',deployment_sha:'17f8f60abcdef',last_successful_delivery:'2026-11-05T11:59:50Z'}};
