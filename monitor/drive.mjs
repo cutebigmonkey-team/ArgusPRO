@@ -1,4 +1,5 @@
 import {createJournal} from './journal.mjs';
+import {validatePreferences,defaults} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
@@ -9,8 +10,21 @@ const api='https://www.googleapis.com/drive/v3/';
 let token='', expires=0, generation=0, oauth, cached=null;
 let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
+let analysisCache=null;
+let descriptiveCache=null;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
+export async function aiRequest(path,options={}) {
+  if(!token || Date.now()>=expires)throw new Error('Увійдіть у ARGUS повторно.');
+  let base;
+  try {base=new URL(config.aiBaseUrl);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw new Error();}
+  catch {throw new Error('AI-сервер ще не підключено. Надсилання повідомлень стане доступним після його запуску.');}
+  if(!/^\/api\/ai\/(?:status|conversations(?:\?id=[a-f0-9]{32})?|chat)$/.test(path))throw new Error('Неприпустимий AI-запит.');
+  const response=await fetch(new URL(path,base),{...options,credentials:'omit',redirect:'error',cache:'no-store',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(!response.ok)throw new Error(response.status===403?'Немає доступу до архіву чи діалогу. Увійдіть повторно.':response.status===429?'Ліміт запитів вичерпано. Спробуйте пізніше.':'AI-сервер тимчасово недоступний.');
+  return response;
+}
 export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
 export const secure = window.isSecureContext && (location.protocol==='https:' || ['localhost','127.0.0.1'].includes(location.hostname));
 export function prepareSignIn() {
@@ -26,6 +40,8 @@ export function prepareSignIn() {
   });
 }
 export function clearSession() {
+  analysisCache=null;
+  descriptiveCache=null;
   token=''; expires=0; generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
@@ -118,6 +134,27 @@ export async function readArchive() {
     if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
     return JSON.parse(new TextDecoder().decode(bytes));
   });
+}
+export async function readCommentsCatalog() {
+  const file=await named('comments-catalog.json');
+  if(!file)return null;
+  const value=await json('files/'+file.id+'?alt=media');
+  if(value.format!=='argus-comments-catalog-v1' || !Array.isArray(value.pages) || value.pages.length>100000)
+    throw new Error('Непідтримуваний індекс коментарів.');
+  for(const p of value.pages) if(!fileId(p.id) || !/^[a-f0-9]{64}$/.test(p.sha256) ||
+    !Number.isInteger(p.size) || p.size<1 || p.size>4*1024*1024 || !Array.isArray(p.platforms) ||
+    !Array.isArray(p.sources) || !Array.isArray(p.posts)) throw new Error('Пошкоджений індекс коментарів.');
+  return value;
+}
+export async function readCommentsPage(page) {
+  if(!fileId(page.id) || !/^[a-f0-9]{64}$/.test(page.sha256) || !Number.isInteger(page.size) || page.size>4*1024*1024)
+    throw new Error('Пошкоджене посилання на коментарі.');
+  const bytes=await fetchBytes('files/'+page.id+'?alt=media',page.size);
+  if(bytes.length!==page.size || await checksum(bytes)!==page.sha256)throw new Error('Контрольна сума коментарів не збігається.');
+  const value=JSON.parse(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-comments-page-v1' || !Array.isArray(value.items) || value.items.length!==page.count)
+    throw new Error('Пошкоджена сторінка коментарів.');
+  return value.items;
 }
 export function sourceAddress(value) {
   let u;
@@ -257,23 +294,136 @@ export async function readMonitor() {
   if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
   return {...report,live};
 }
+// TV metadata stays in the existing private archive. Media never passes through Drive.
+export async function readTvHealth() {
+  const file=await named('tv-health.json');
+  return file?JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',1024*1024))):null;
+}
+export async function readTvIntelligence() {
+  const file=await named('tv-intelligence.json');if(!file)return [];
+  const data=JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',2*1024*1024)));
+  if(data.format!=='argus-tv-intelligence-v1'||!Array.isArray(data.items))throw new Error('Невірний індекс TV Intelligence');
+  return data.items.slice(0,500).filter(r=>typeof r.text==='string'&&r.text.length<=4000&&typeof r.channelId==='string'&&Number.isFinite(Date.parse(r.timestamp)));
+}
+async function tvPreferenceFile(auth) {
+  // Per-user root file: never put personal walls in the shared archive folder.
+  const params=new URLSearchParams({q:"trashed=false and 'me' in owners and appProperties has { key='argusTV' and value='v1' }",
+    pageSize:'2',fields:'files(id,description),nextPageToken'});
+  const page=JSON.parse(new TextDecoder().decode(await fetchBytes('files?'+params,32768,auth)));
+  if(page.nextPageToken||page.files?.length>1)throw new Error('У Drive є дублікати налаштувань TV; узгодьте їх перед збереженням.');
+  return page.files?.[0]||null;
+}
+export async function loadTvPreferences() {
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  return file?.description?JSON.parse(file.description):null;
+}
+export async function saveTvPreferences(preferences) {
+  const description=JSON.stringify(preferences);if(description.length>12000)throw new Error('Забагато збережених конфігурацій TV.');
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  const metadata=file?{description}:{name:'ARGUS TV settings.json',mimeType:'application/json',description,appProperties:{argusTV:'v1'}};
+  const path=(file?'files/'+file.id:'files')+'?fields=id,description';
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes(path,32768,auth,metadata,file?'PATCH':'POST')));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Не вдалося підтвердити збереження TV.');
+  return preferences;
+}
+
+// Personal documents live in the signed-in user's My Drive, never the shared archive.
+const personalName='argus-user-settings-v1.json';
+export async function readIdentity() {
+  const [about,folder]=await Promise.all([json('about?fields=user(permissionId,displayName,emailAddress,photoLink)'),
+    json('files/'+config.folderId+'?fields=owners(permissionId),capabilities(canAddChildren),trashed')]);
+  if(!about.user?.permissionId||folder.trashed)throw new Error('Не вдалося підтвердити обліковий запис.');
+  return {...about.user,role:folder.owners?.some(o=>o.permissionId===about.user.permissionId)?'owner':folder.capabilities?.canAddChildren?'editor':'reader'};
+}
+async function personalFile() {
+  const q=new URLSearchParams({q:`'me' in owners and trashed=false and name='${personalName}'`,
+    fields:'files(id,description,ownedByMe,shared,version),nextPageToken',pageSize:'2'});
+  const r=await json('files?'+q);
+  if(r.nextPageToken||r.files?.length>1)throw new Error('Знайдено дублікати особистих налаштувань у Drive.');
+  const f=r.files?.[0];
+  if(f&&(!f.ownedByMe||f.shared))throw new Error('Особистий файл має бути приватним і належати вам.');
+  return f;
+}
+export async function readPreferences() {
+  const f=await personalFile();
+  return {value:f?validatePreferences(JSON.parse(f.description)):defaults(),version:f?.version||null};
+}
+export async function savePreferences(value,version) {
+  value=validatePreferences(value);
+  const auth=await authorizeWrite();
+  const f=await personalFile();
+  if((f?.version||null)!==version)throw new Error('Налаштування змінені в іншій вкладці. Оновіть сторінку.');
+  const description=JSON.stringify(value);
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes('files'+(f?'/'+f.id:'')+'?fields=id,version',4096,auth,
+    f?{description}:{name:personalName,mimeType:'application/json',description},f?'PATCH':'POST')));
+  const saved=await personalFile();
+  if(saved?.id!==result.id||saved.description!==description)throw new Error('Запис не підтверджено. Оновіть налаштування.');
+  return {value,version:saved.version};
+}
+export async function readControlState() {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Потрібні права власника архіву.'),{status:403});
+  const file=await named('control-locator.json');
+  if(!file)return null;
+  const locator=await json('files/'+file.id+'?alt=media');
+  if(locator.format!=='argus-control-locator-v1'||!fileId(locator.id))throw new Error('Непідтримуваний покажчик керування.');
+  const metadata=await json('files/'+locator.id+'?fields=ownedByMe,shared,trashed');
+  if(!metadata.ownedByMe||metadata.shared||metadata.trashed)throw new Error('Стан керування має бути приватним файлом власника.');
+  const value=await json('files/'+locator.id+'?alt=media');
+  if(value.format!=='argus-control-state-v1')throw new Error('Непідтримуваний стан керування.');
+  return value;
+}
+export async function submitControl(command) {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Лише власник архіву може змінювати системні параметри.'),{status:403});
+  const auth=await authorizeWrite();
+  const description=JSON.stringify({format:'argus-control-command-v1',...command});
+  if(description.length>16000)throw new Error('Команда завелика.');
+  const bytes=await fetchBytes('files?fields=id,description',20000,auth,{name:'argus-control-command-v1.json',
+    mimeType:'application/json',parents:[config.folderId],description});
+  const result=JSON.parse(new TextDecoder().decode(bytes));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Передавання команди не підтверджено.');
+  // Receipt is NOT application: the UI must wait for the worker's durable result.
+  return result.id;
+}
 export async function readAnalysis(snapshot=cached?.value) {
-  const archive=cached;
-  if(!archive || archive.value!==snapshot) return null;
+  const current=generation;
+  if(!snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
   if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
     throw new Error('Пошкоджений індекс аналітики.');
-  if(archive.analysisDigest===pointer.sha256) return archive.analysis;
-  const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
-  if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
-  const result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  let result=analysisCache?.digest===pointer.sha256?analysisCache.raw:null;
+  if(!result) {
+    const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+    if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
+    result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
+  }
   if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
+  if(analysisCache?.digest===pointer.sha256 && analysisCache.snapshot===snapshot) return analysisCache.value;
   const analysis=await analysisForArchive(result,snapshot,checksum);
-  archive.analysisDigest=pointer.sha256;
-  archive.analysis=analysis;
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
   return analysis;
+}
+export async function readPublishedAnalytics(snapshot) {
+  const current=generation;
+  const file=await named('analytics-catalog.json');
+  if(!file)return null;
+  const pointer=await json('files/'+file.id+'?alt=media');
+  if(pointer.format!=='argus-analytics-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
+    throw new Error('Пошкоджений snapshot статистики.');
+  if(pointer.base_sha256!==snapshot.snapshot_sha256 || pointer.live_sequence!==(snapshot.liveSequence||snapshot.live_checkpoint?.last||0) ||
+     pointer.live_sha256!==(snapshot.live_sha256||snapshot.live_checkpoint?.sha||null))return null;
+  if(descriptiveCache?.digest===pointer.sha256)return descriptiveCache.value;
+  const bytes=await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+  if(await checksum(bytes)!==pointer.sha256)throw new Error('Не збігається контрольна сума статистики.');
+  const value=JSON.parse(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-analytics-v1' || !value.summaries || value.base_sha256!==pointer.base_sha256 || value.live_sequence!==pointer.live_sequence || value.live_sha256!==pointer.live_sha256)
+    throw new Error('Неповний snapshot статистики.');
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  descriptiveCache={digest:pointer.sha256,value};return value;
 }
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
