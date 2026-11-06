@@ -16,3 +16,11 @@ test('stale data and unknown utilization remain explicit',()=>{
   assert.equal(v.stale,true);assert.match(v.lines.join('\n'),/Дані застарілі/);
   assert.match(v.lines.join('\n'),/CPU: —/);assert.match(v.platforms[0],/0\/31/);
 });
+test('empty successful checks never claim new delivery and queues remain visible',()=>{
+  const view=coverageView({coverage:{at:'2026-11-06T08:00:00Z',platforms:{threads:{registered:9,active:9,
+    successful_sources_5m:2,checked_sources_1h:3,collection_state:'checked_no_new_posts',new_posts_1h:0,
+    latest_statuses:{timeout:1,login_required:2}}}},runtime:{platform_queues:{threads:{due:4,leased:1,pending_results:2}}}},Date.parse('2026-11-06T08:01:00Z'));
+  assert.match(view.platforms[0],/Перевірено, нових постів немає/);
+  assert.match(view.platforms[0],/очікують 4, у роботі 1, результатів до запису 2/);
+  assert.match(view.platforms[0],/Потрібна авторизація: 2/);
+});

@@ -57,7 +57,7 @@ for name in assets:
 (out/'index.html').write_text(html,encoding='utf-8')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','preferences.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs'):
         copy(source/name,relative+'/'+name)
     (target/'config.js').write_text(config,encoding='utf-8')
     expected.add(relative+'/config.js')
