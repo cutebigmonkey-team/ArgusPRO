@@ -52,7 +52,7 @@ for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
 bundle='assets/'+digest.hexdigest()[:24]+'/'
 html=(out/'index.html').read_text(encoding='utf-8')
-html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com")
+html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com https://argus-inferx-gateway.pages.dev")
 ai_integrity=base64.b64encode(hashlib.sha256((out/'argus-ai.mjs').read_bytes()).digest()).decode()
 html=html.replace('</head>', '<script src="./argus-ai.mjs" type="module" integrity="sha256-'+ai_integrity+'" crossorigin="anonymous"></script></head>')
 if ai_url:
