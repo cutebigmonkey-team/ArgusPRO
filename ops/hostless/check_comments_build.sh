@@ -5,7 +5,7 @@ pg_bin="$(pg_config --bindir)"
 pg_test_root="$(mktemp -d /tmp/argus-comments-check.XXXXXX)"
 chown postgres:postgres "$pg_test_root"
 trap 'runuser -u postgres -- "$pg_bin/pg_ctl" -D "$pg_test_root/data" -m immediate stop >/dev/null 2>&1 || true' EXIT
-runuser -u postgres -- "$pg_bin/initdb" -D "$pg_test_root/data" -A trust --no-locale >/dev/null
+runuser -u postgres -- "$pg_bin/initdb" -D "$pg_test_root/data" -A trust --no-locale --encoding=UTF8 >/dev/null
 runuser -u postgres -- "$pg_bin/pg_ctl" -D "$pg_test_root/data" -o "-k $pg_test_root -h '' -F" -w start >/dev/null
 runuser -u postgres -- "$pg_bin/createdb" -h "$pg_test_root" argus_comments_test
 export ARGUS_COMMENTS_TEST_DSN="postgresql:///argus_comments_test?user=postgres&host=$pg_test_root"
