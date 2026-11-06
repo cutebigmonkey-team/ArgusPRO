@@ -41,7 +41,7 @@ export function sameCommentPages(a,b){
 
 export function createComments(drive){
   let main=null,catalog=null,epoch=0,loading=false,refreshing=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
-  const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set();
+  const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
     const node=el('div','comment-row'+(depth?' comment-row--reply':''));node.id='comment-'+row.id;
@@ -84,17 +84,18 @@ export function createComments(drive){
       if(scroller)scroller.scrollTop+=delta;else window.scrollBy(0,delta);
     }}
   }
-  async function next(){
+  async function next({live=false}={}){
     if(loading||!alive())return;loading=true;more.disabled=true;const current=epoch;let scanned=0;
     try{
       // Bound each interaction to three server-generated pages, never the archive.
       while(offset<pages.length&&scanned<3){
         const descriptor=pages[offset];let rows=cache.get(descriptor.sha256);
-        if(loadedPages.has(descriptor.sha256)){offset++;continue;}
+        if(live&&!pendingRefresh.has(descriptor.sha256))break;
+        if(loadedPages.has(descriptor.sha256)){pendingRefresh.delete(descriptor.sha256);offset++;continue;}
         if(!rows){rows=await drive.readCommentsPage(descriptor);if(current!==epoch||!alive())return;
           cache.set(descriptor.sha256,rows);if(cache.size>12)cache.delete(cache.keys().next().value);}
         if(current!==epoch||!alive())return;
-        offset++;scanned++;loadedPages.add(descriptor.sha256);
+        offset++;scanned++;loadedPages.add(descriptor.sha256);pendingRefresh.delete(descriptor.sha256);
         for(const row of rows){if(matches(row,filters))selectedRows.set(row.id,row);else selectedRows.delete(row.id);}
         // A rolling browser window; the durable archive remains fully pageable.
         while(selectedRows.size>1500)selectedRows.delete(selectedRows.keys().next().value);
@@ -109,7 +110,7 @@ export function createComments(drive){
     finally{if(current===epoch){loading=false;more.disabled=false;}}
   }
   function render(){
-    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();
+    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
     const section=el('section','cloud-comments');section.append(el('h1','page-header__title','Коментарі'));
     const controls=el('div','filter-row');
     function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
@@ -136,13 +137,18 @@ export function createComments(drive){
           const previous=catalog;catalog=value;
           if(!previous||!value){render();return;}
           const updated=candidatePages(catalog,filters);
-          if(!sameCommentPages(pages,updated)){
-            pages=updated;offset=0;
-            const retained=new Set(pages.map(p=>p.sha256));for(const hash of loadedPages)if(!retained.has(hash))loadedPages.delete(hash);
-            await next();
+          if(!sameCommentPages(previous.pages,value.pages)){
+            const previousHashes=new Set(previous.pages.map(p=>p.sha256)),retained=new Set(updated.map(p=>p.sha256));
+            for(const hash of pendingRefresh)if(!retained.has(hash))pendingRefresh.delete(hash);
+            for(const p of updated)if(!previousHashes.has(p.sha256))pendingRefresh.add(p.sha256);
+            // A newly collected reply can be on an old post or an unread shard.
+            // Drain those changed pages first, including on later unchanged polls.
+            pages=[...updated.filter(p=>pendingRefresh.has(p.sha256)),...updated.filter(p=>!pendingRefresh.has(p.sha256))];offset=0;
+            for(const hash of loadedPages)if(!retained.has(hash))loadedPages.delete(hash);
           }
         }
+        if(pendingRefresh.size)await next({live:true});
       }finally{if(current===epoch)refreshing=false;}},
-    clear(){epoch++;main=null;catalog=null;cache.clear();loadedPages.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
+    clear(){epoch++;main=null;catalog=null;cache.clear();loadedPages.clear();pendingRefresh.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
   };
 }
