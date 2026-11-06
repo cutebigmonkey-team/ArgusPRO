@@ -57,7 +57,7 @@ export function toPost(item) {
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
 }
-export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null) {
+export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
     const time = Date.parse(value);
     return Number.isFinite(time) ? time : -Infinity;
@@ -102,7 +102,9 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     let body;
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
-        body = {posts: q.get('sort') === 'discovered_at' ? match.sort(newest('discoveredAt')) : match}; break;
+        const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
+        const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
+        body = {posts: q.get('sort') === 'discovered_at' ? filtered.sort(newest('discoveredAt')) : filtered}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;

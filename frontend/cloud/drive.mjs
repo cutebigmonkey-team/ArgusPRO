@@ -1,4 +1,5 @@
 import {createJournal} from './journal.mjs';
+import {validatePreferences,defaults} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
@@ -324,6 +325,66 @@ export async function saveTvPreferences(preferences) {
   const result=JSON.parse(new TextDecoder().decode(await fetchBytes(path,32768,auth,metadata,file?'PATCH':'POST')));
   if(!fileId(result.id)||result.description!==description)throw new Error('Не вдалося підтвердити збереження TV.');
   return preferences;
+}
+
+// Personal documents live in the signed-in user's My Drive, never the shared archive.
+const personalName='argus-user-settings-v1.json';
+export async function readIdentity() {
+  const [about,folder]=await Promise.all([json('about?fields=user(permissionId,displayName,emailAddress,photoLink)'),
+    json('files/'+config.folderId+'?fields=owners(permissionId),capabilities(canAddChildren),trashed')]);
+  if(!about.user?.permissionId||folder.trashed)throw new Error('Не вдалося підтвердити обліковий запис.');
+  return {...about.user,role:folder.owners?.some(o=>o.permissionId===about.user.permissionId)?'owner':folder.capabilities?.canAddChildren?'editor':'reader'};
+}
+async function personalFile() {
+  const q=new URLSearchParams({q:`'me' in owners and trashed=false and name='${personalName}'`,
+    fields:'files(id,description,ownedByMe,shared,version),nextPageToken',pageSize:'2'});
+  const r=await json('files?'+q);
+  if(r.nextPageToken||r.files?.length>1)throw new Error('Знайдено дублікати особистих налаштувань у Drive.');
+  const f=r.files?.[0];
+  if(f&&(!f.ownedByMe||f.shared))throw new Error('Особистий файл має бути приватним і належати вам.');
+  return f;
+}
+export async function readPreferences() {
+  const f=await personalFile();
+  return {value:f?validatePreferences(JSON.parse(f.description)):defaults(),version:f?.version||null};
+}
+export async function savePreferences(value,version) {
+  value=validatePreferences(value);
+  const auth=await authorizeWrite();
+  const f=await personalFile();
+  if((f?.version||null)!==version)throw new Error('Налаштування змінені в іншій вкладці. Оновіть сторінку.');
+  const description=JSON.stringify(value);
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes('files'+(f?'/'+f.id:'')+'?fields=id,version',4096,auth,
+    f?{description}:{name:personalName,mimeType:'application/json',description},f?'PATCH':'POST')));
+  const saved=await personalFile();
+  if(saved?.id!==result.id||saved.description!==description)throw new Error('Запис не підтверджено. Оновіть налаштування.');
+  return {value,version:saved.version};
+}
+export async function readControlState() {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Потрібні права власника архіву.'),{status:403});
+  const file=await named('control-locator.json');
+  if(!file)return null;
+  const locator=await json('files/'+file.id+'?alt=media');
+  if(locator.format!=='argus-control-locator-v1'||!fileId(locator.id))throw new Error('Непідтримуваний покажчик керування.');
+  const metadata=await json('files/'+locator.id+'?fields=ownedByMe,shared,trashed');
+  if(!metadata.ownedByMe||metadata.shared||metadata.trashed)throw new Error('Стан керування має бути приватним файлом власника.');
+  const value=await json('files/'+locator.id+'?alt=media');
+  if(value.format!=='argus-control-state-v1')throw new Error('Непідтримуваний стан керування.');
+  return value;
+}
+export async function submitControl(command) {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Лише власник архіву може змінювати системні параметри.'),{status:403});
+  const auth=await authorizeWrite();
+  const description=JSON.stringify({format:'argus-control-command-v1',...command});
+  if(description.length>16000)throw new Error('Команда завелика.');
+  const bytes=await fetchBytes('files?fields=id,description',20000,auth,{name:'argus-control-command-v1.json',
+    mimeType:'application/json',parents:[config.folderId],description});
+  const result=JSON.parse(new TextDecoder().decode(bytes));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Передавання команди не підтверджено.');
+  // Receipt is NOT application: the UI must wait for the worker's durable result.
+  return result.id;
 }
 export async function readAnalysis(snapshot=cached?.value) {
   const current=generation;

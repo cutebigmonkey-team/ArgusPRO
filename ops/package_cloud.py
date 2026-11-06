@@ -20,22 +20,28 @@ if ai_url:
     parsed=urlsplit(ai_url)
     if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
         raise ValueError('ARGUS_AI_BASE_URL must be the verified HTTPS service origin')
-config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder,'aiBaseUrl':ai_url})+';\n'
+import subprocess
+build_sha=os.environ.get('GITHUB_SHA') or subprocess.check_output(['git','-c','safe.directory=*','rev-parse','HEAD'],cwd=root,text=True).strip()
+config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder,'aiBaseUrl':ai_url,'buildSha':build_sha})+';\n'
 web=root/'frontend/web'
 for name in ('app.js','app.wasm'):
     if not (web/name).is_file(): raise ValueError('Compile ARGUS_CLOUD_APP=ON first: '+name)
 expected={'.nojekyll'}
 def copy(src,relative):
     target=out/relative;target.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(src,target);expected.add(relative)
+    raw=Path(src).read_bytes()
+    if Path(relative).suffix in ('.js','.mjs','.css','.json','.html','.svg','.txt'):
+        raw=raw.replace(b'\r\n',b'\n')
+    target.write_bytes(raw);expected.add(relative)
 for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css'): copy(source/name,name)
 for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv-catalog.json','tv-hls.js','tv-shaka.js'): copy(source/name,name)
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
+for name in ('preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
-(out/'config.js').write_text(config,encoding='utf-8');expected.add('config.js')
+(out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
 # Give the loader, its relative app.wasm and the ES module graph one release URL.
 assets=sorted(name for name in expected if '/' not in name and name.endswith(('.js','.wasm','.mjs','.css','.json')))
@@ -54,11 +60,14 @@ for name in assets:
 (out/'index.html').write_text(html,encoding='utf-8')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs'):
         copy(source/name,relative+'/'+name)
-    (target/'config.js').write_text(config,encoding='utf-8')
+    (target/'config.js').write_bytes(config.encode('utf-8'))
     expected.add(relative+'/config.js')
 (out/'.nojekyll').touch()
+(out/'release.json').write_text(json.dumps({'source_commit':build_sha,'bundle':bundle,
+    'files':{name:hashlib.sha256((out/bundle/name).read_bytes()).hexdigest() for name in assets}},indent=2),encoding='utf-8')
+expected.add('release.json')
 # Reject stale files if this output directory was reused for another kind of build.
 if {p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file()}!=expected: raise ValueError('Unexpected file in Pages output')
 print('Main Argus: /, archive: /archive/, monitor: /monitor/. No private data or fixtures included.')
