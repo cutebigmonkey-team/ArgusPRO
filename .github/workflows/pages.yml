@@ -53,6 +53,8 @@ jobs:
           node --test frontend/cloud/analysis.test.mjs
           node --test frontend/cloud/analytics-recovery.test.mjs
           node --test frontend/cloud/rag-chat.test.mjs
+          node --test frontend/cloud/preferences.test.mjs
+          node --test frontend/cloud/tv-core.test.mjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |
@@ -106,19 +108,36 @@ jobs:
           path: _site
 
   deploy:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/frontend_argusPRO' }}
+    if: ${{ github.ref == 'refs/heads/frontend_argusPRO' && (github.event_name == 'push' || (inputs.deploy && inputs.edition == 'cloud')) }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: write
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check Pages configuration
-        uses: actions/configure-pages@v5
-      - name: Publish
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: publication
+      - uses: actions/download-artifact@v4
+        with:
+          name: argus-cloud-shell
+          path: bundle
+      - name: Publish through the configured gh-pages deployment
+        run: |
+          cp -R bundle/. publication/
+          cd publication
+          printf 'argusnews.online\n' > CNAME
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish frontend $GITHUB_SHA"
+            git push origin HEAD:gh-pages
+          fi
+      - name: Request the configured Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/$GH_REPO/pages/builds"

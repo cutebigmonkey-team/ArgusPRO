@@ -1,4 +1,5 @@
 #include "DateUtil.h"
+#include "Deployment.h"
 
 #include <cstdio>
 #include <emscripten/val.h>
@@ -17,6 +18,7 @@ double parseMillis(const std::string &iso)
 
 std::string relativeFromNow(const std::string &isoDateTime)
 {
+    if (deployment::cloud) return val::global("ArgusCloud")["control"].call<std::string>("formatDate", isoDateTime, false);
     if (isoDateTime.empty()) return "";
     const double then = parseMillis(isoDateTime);
     const double now = val::global("Date").new_().call<double>("getTime");
@@ -35,6 +37,7 @@ std::string relativeFromNow(const std::string &isoDateTime)
 
 std::string formatDateTime(const std::string &isoDateTime)
 {
+    if (deployment::cloud) return val::global("ArgusCloud")["control"].call<std::string>("formatDate", isoDateTime, false);
     if (isoDateTime.size() < 16) return isoDateTime;
     // "YYYY-MM-DDTHH:MM:.." -> "DD.MM.YYYY HH:MM"
     const std::string y = isoDateTime.substr(0, 4);
@@ -47,6 +50,7 @@ std::string formatDateTime(const std::string &isoDateTime)
 
 std::string dateOnly(const std::string &isoDateTime)
 {
+    if (deployment::cloud) return val::global("ArgusCloud")["control"].call<std::string>("formatDate", isoDateTime, true);
     if (isoDateTime.size() < 10) return isoDateTime;
     const std::string y = isoDateTime.substr(0, 4);
     const std::string mo = isoDateTime.substr(5, 2);

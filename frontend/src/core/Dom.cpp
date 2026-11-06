@@ -1,6 +1,7 @@
 #include "Dom.h"
 
 #include "EventBridge.h"
+#include "Deployment.h"
 #include "IconPaths.h"
 
 #include <emscripten/val.h>
@@ -79,6 +80,10 @@ val appendText(val parent, const std::string &text)
 
 void setText(val el, const std::string &text)
 {
+    if (deployment::cloud) {
+        el.set("textContent", val::global("ArgusCloud")["control"].call<std::string>("translate", text));
+        return;
+    }
     el.set("textContent", text);
 }
 
@@ -89,6 +94,10 @@ void setHtml(val el, const std::string &html)
 
 void setAttr(val el, const std::string &name, const std::string &value)
 {
+    if (deployment::cloud && (name == "placeholder" || name == "aria-label" || name == "title")) {
+        el.call<void>("setAttribute", name, val::global("ArgusCloud")["control"].call<std::string>("translate", value));
+        return;
+    }
     el.call<void>("setAttribute", name, value);
 }
 
