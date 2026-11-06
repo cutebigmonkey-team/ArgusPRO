@@ -52,8 +52,8 @@ def parse(source, body, limit, documents=None):
                 if not isinstance(content, dict):continue
                 images = content.get('image_versions2') or {}
                 if isinstance(images, dict):
-                    media.extend(r.get('url') for r in images.get('candidates', []) if isinstance(r, dict))
-                media.extend(r.get('url') for r in content.get('video_versions', []) if isinstance(r, dict))
+                    media.extend(r.get('url') for r in (images.get('candidates') or []) if isinstance(r, dict))
+                media.extend(r.get('url') for r in (content.get('video_versions') or []) if isinstance(r, dict))
             if not isinstance(text, str) or not text.strip() and not media:continue
             item = post(source, 'threads:'+code, 'https://www.threads.com/@'+owner+'/post/'+code,
                         text, timestamp(node.get('taken_at')), media)

@@ -301,7 +301,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         try:
             items, attempt = await asyncio.wait_for(asyncio.to_thread(public_threads, source, limit), timeout=12)
         except Exception as error:
-            items, attempt = [], {'tool':'threads_public_json','status':error_code(error),'posts':0}
+            items, attempt = [], {'tool':'threads_public_json','status':error_code(error),'posts':0,'error_type':type(error).__name__}
         attempts.append(attempt)
         if items or attempt['status'] in {'http_401','http_403','http_429','login_required','challenge_required'} or attempt['status'].startswith('robots_'):
             return items, attempt['status'], attempts
