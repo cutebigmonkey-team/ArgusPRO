@@ -1,8 +1,22 @@
 import * as drive from './drive.mjs';
 import {coverageView,monitorHeadline} from './coverage.mjs';
+import {checkPublication} from './publication-check.mjs';
 import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
+if(monitor) {
+  const panel=node('section','','card'),label=node('label','Контрольний URL публікації'),input=node('input'),button=node('button','Перевірити в архіві'),result=node('p');
+  input.type='url';input.id='control-publication-url';input.placeholder='https://…';label.htmlFor=input.id;result.id='control-publication-result';result.setAttribute('role','status');
+  panel.append(label,input,button,result);$('content').before(panel);
+  button.onclick=async()=>{
+    const current=session;
+    button.disabled=true;result.textContent='Звіряю з поточним архівом…';
+    try {const [snapshot,catalog,report]=await Promise.all([drive.readArchive(),drive.readSources(),drive.readMonitor()]);
+      if(current===session)result.textContent=checkPublication(snapshot.items,input.value,catalog.sources||catalog,report?.coverage);
+    } catch(error){if(current===session)result.textContent='Перевірку не завершено: '+error.message;}
+    finally {button.disabled=false;}
+  };
+}
 const stamp=value=>value ? new Date(value).toLocaleString('uk-UA') : '—';
 const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+' МіБ':n>=1024?(n/1024).toFixed(1)+' КіБ':n+' Б';
 let archive={items:[],packages:[]}, offset=0, timer, session=0, view=0, loading=false;
@@ -15,6 +29,7 @@ function login(message='') {
   document.body.classList.add('login-view');
   drive.clearSession(); session++; view++; loading=false; clearInterval(timer);
   archive={items:[],packages:[]}; $('content').replaceChildren(); $('stats').replaceChildren(); $('charts').replaceChildren();
+  if($('control-publication-result')){$('control-publication-result').textContent='';$('control-publication-url').value='';}
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
   $('sample').value='all'; $('workspace').hidden=true; $('login').hidden=false; $('logout').hidden=true;
   $('signin').disabled=!drive.secure || !drive.ready; $('login-error').textContent=message;

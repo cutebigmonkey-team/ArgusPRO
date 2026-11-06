@@ -1,5 +1,7 @@
 const number=value=>Number.isFinite(value)?value.toLocaleString('uk-UA',{maximumFractionDigits:2}):'—';
 const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('uk-UA'):'—';
+const states={delivering:'Нові публікації збережено',checked_no_new_posts:'Перевірено, нових постів немає',collection_errors:'Помилки збору',not_checked_recently:'За годину не перевірено'};
+const reasons={login_required:'Потрібна авторизація',robots_denied:'Доступ заборонено robots',robots_challenge_required:'Перевірка доступу robots',challenge_required:'CAPTCHA / перевірка доступу',http_429:'Обмеження частоти',timeout:'Час очікування вичерпано',never_checked:'Ще не перевірено',partial_results:'Неповний результат',verified_post_identity_unavailable:'Немає підтверджених ідентичностей постів'};
 
 export function monitorHeadline(report,now=Date.now()) {
   if(!report?.runtime && !report?.coverage)return null;
@@ -34,6 +36,10 @@ export function coverageView(report,now=Date.now()) {
     `Запис приросту: ${number(r?.archive_write_seconds)} с · Drive за цикл, отримано / передано: ${number(r?.drive_transfer?.download_bytes)} / ${number(r?.drive_transfer?.upload_bytes)} байтів`,
     'Успішна порожня відповідь враховується як перевірка. Авторизація, robots і непідтримувані джерела виключені лише зі знаменника «доступних»; вони залишаються в загальній статистиці.',
     'Затримка доставки закінчується перевіркою архіву; час появи на екрані користувача не виміряний.'
-  ],platforms:Object.entries(c.platforms||{}).map(([name,p])=>`${name}: успішно за 5 хв ${number(p.successful_sources_5m)}/${number(p.registered)} · нових за годину ${number(p.new_posts_1h??0)} · помилок ${p.error_rate_1h==null?'—':number(100*p.error_rate_1h)+'%'}`),
+  ],platforms:Object.entries(c.platforms||{}).map(([name,p])=>{
+    const q=r?.platform_queues?.[name];
+    const blocked=Object.entries(p.latest_statuses||{}).filter(([s])=>!['ok','no_new_posts','no_public_posts'].includes(s)).map(([s,n])=>`${reasons[s]||s}: ${number(n)}`).join('; ');
+    return `${name}: ${stale?'Поточний стан не підтверджено':states[p.collection_state]||'Стан не визначено'} · успішно за 5 хв ${number(p.successful_sources_5m)}/${number(p.registered)} · перевірено за годину ${number(p.checked_sources_1h)} · нових за годину ${number(p.new_posts_1h??0)} · помилок ${number(p.errors_1h)} (${p.error_rate_1h==null?'—':number(100*p.error_rate_1h)+'%'}) · затримка до архіву ${number(p.delivery_seconds_1h?.mean)} с · останній успіх ${date(p.last_success_at)} · очікують ${number(q?.due)}, у роботі ${number(q?.leased)}, результатів до запису ${number(q?.pending_results)}${blocked?' · Обмеження: '+blocked:''}`;
+  }),
   sources:Object.entries(c.sources||{}).map(([id,s])=>`${id} · ${s.status} · успіх: ${date(s.last_success_at)} · остання спроба: ${date(s.last_attempt_at)} · наступна перевірка: ${date(s.next_check_at)}`)};
 }
