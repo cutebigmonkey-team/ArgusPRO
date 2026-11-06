@@ -1,5 +1,5 @@
 # ArgusPRO — frontend_argusPRO
-
+ 
 **Головний інтерфейс:** `/`; **архів:** `/archive/`; **моніторинг:** `/monitor/`.
 Актуальна збірка та межі хмарних розділів: [cloud-workspace.md](docs/cloud-workspace.md).
 
