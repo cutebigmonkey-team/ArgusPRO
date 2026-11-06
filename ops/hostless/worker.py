@@ -299,6 +299,8 @@ def run():
         utilization=Utilization();utilization.sample()
         from typesafe_schedule import TypeSafeSchedule
         typesafe_schedule=TypeSafeSchedule(emit)
+        from control import Control, apply_catalog
+        control=Control(schedule)
         shipped=json.loads((OPS/'collect/sources.json').read_bytes())
         while True:
             cycle_started=time.monotonic()
@@ -311,6 +313,14 @@ def run():
                 refreshed=time.monotonic()
             remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             catalog=merge_catalog(shipped,remote)
+            try:
+                _, control_config=control.sync(store,catalog)
+            except Exception as error:
+                journal.check_session()
+                emit('control_sync_failed',error_type=type(error).__name__)
+                _, control_config=control.current()
+            catalog=apply_catalog(catalog,control_config)
+            typesafe_schedule.settings=control_config.get('ai',{})
             state=feed.verified_state if feed.verified_state is not None else store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
             feed.catalog=catalog
             # Start and reap comment work while the news subprocess is active,
@@ -371,6 +381,10 @@ def run():
                                 'drive_transfer':{k:round(v-transfer_before[k],3) for k,v in store.telemetry.items()},
                                 **utilization.sample(),'cycle_seconds':round(time.monotonic()-cycle_started,3)}
             store.json('monitor.json',monitor,mutable=True)
+            try:control.publish(store,schedule,registry)
+            except Exception as error:
+                journal.check_session()
+                emit('control_publish_failed',error_type=type(error).__name__)
             emit('cycle_completed',**monitor['runtime'])
             time.sleep(2 if sources else 15)
     finally:
