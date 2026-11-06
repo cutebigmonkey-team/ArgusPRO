@@ -58,7 +58,7 @@ class PublicReaders(unittest.TestCase):
                     rows, {'tool':'facebook-cli','status':'ok','posts':2})):
             items,status,attempts=asyncio.run(collect_source(object(), self.fb, 3))
         self.assertEqual([r['canonical_key'] for r in items], ['facebook:12345','facebook:12346'])
-        self.assertEqual(status,'ok')
+        self.assertEqual(status,'unverified_metadata')  # fixture has no publication dates
         self.assertEqual([a['posts'] for a in attempts],[1,2])
 
     def test_enrichment_preserves_existing_post_on_failure_and_other_feed_items(self):
