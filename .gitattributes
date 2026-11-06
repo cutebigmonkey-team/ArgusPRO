@@ -1,0 +1,4 @@
+# Content-addressed assets must retain their exact verified bytes.
+assets/** -text
+index.html text eol=lf
+release.json text eol=lf
