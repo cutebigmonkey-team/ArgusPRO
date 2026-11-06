@@ -1,7 +1,6 @@
 """Pin the exact frontend code tested by the existing Hostless build service."""
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +17,8 @@ for path in paths:
     relative = path.relative_to(source).as_posix()
     output = target/relative
     output.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(path,output)
+    # Hash canonical committed bytes, independent of checkout line endings.
+    output.write_bytes(subprocess.check_output(['git','show',revision+':'+relative],cwd=source))
     manifest['files'][relative] = hashlib.sha256(output.read_bytes()).hexdigest()
 (target/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
 print('Pinned frontend validation snapshot: '+revision)
