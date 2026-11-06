@@ -1,0 +1,2 @@
+ops/hostless/*.sh text eol=lf
+ops/validation/comments-ui/** -text

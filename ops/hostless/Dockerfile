@@ -1,4 +1,11 @@
-FROM python:3.12-slim-bookworm
+FROM node:24-bookworm-slim AS comments-ui-check
+WORKDIR /checks
+COPY ops/validation/comments-ui /checks
+RUN node verify.mjs && node --test frontend/cloud/*.test.mjs \
+    && node --check frontend/cloud/workspace.mjs \
+    && cp manifest.json /comments-ui-verified.json
+
+FROM python:3.12-slim-bookworm AS worker-source
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostless PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
@@ -16,4 +23,16 @@ COPY backend/src/platforms/*Adapter.cpp /app/backend/src/platforms/
 RUN python /app/ops/hostless/check_image.py
 RUN python /app/ops/hostless/memory.py
 USER 10001:10001
+
+# A failed check prevents creation of the final worker image. PostgreSQL exists
+# only in this disposable build stage and never connects to the production DB.
+FROM worker-source AS comments-backend-check
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
+    && rm -rf /var/lib/apt/lists/*
+RUN sh /app/ops/hostless/check_comments_build.sh
+
+FROM worker-source AS production
+COPY --from=comments-backend-check /comments-backend-verified.json /app/comments-backend-verified.json
+COPY --from=comments-ui-check /comments-ui-verified.json /app/comments-ui-verified.json
 CMD ["python","/app/ops/hostless/worker.py"]

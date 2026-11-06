@@ -131,6 +131,7 @@ def story_post(source, story, required_key=None):
     row = post(source, found['canonical_key'], found['url'], text if isinstance(text, str) else '', published, media)
     row.update(capture_mode='facebook_public_story', text_may_be_truncated=not full,
                facebook_text_source='story_message' if full else 'unverified', facebook_story_id=post_id)
+    if owner['ownerId'].isdigit():row['platform_post_id']=owner['ownerId']+'_'+post_id
     if published:
         row['facebook_date_source'] = 'story_creation_time'
     comments = []
@@ -175,6 +176,8 @@ def combine(items, incoming):
             old['facebook_date_source'] = row.get('facebook_date_source', 'card_timestamp')
         if row.get('facebook_story_id'):
             old['facebook_story_id'] = row['facebook_story_id']
+        if row.get('platform_post_id'):
+            old['platform_post_id'] = row['platform_post_id']
         old['media_urls'] = list(dict.fromkeys(old['media_urls'] + row['media_urls']))[:12]
         if row.get('public_comments'):
             old['public_comments'] = list({c['id']:c for c in old.get('public_comments',[])+row['public_comments']}.values())[:20]

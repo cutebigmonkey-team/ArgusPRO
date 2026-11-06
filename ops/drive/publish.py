@@ -116,6 +116,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                 for field in ('source_match','capture_mode','publisher_embed_url'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
+                # Keep verified API identities across archive normalization and
+                # subsequent observations which omit optional metadata.
+                for field in ('platform_post_id','conversation_id'):
+                    value=post.get(field) or (old or {}).get(field)
+                    if isinstance(value,str) and re.fullmatch(r'\d{1,30}(?:_\d{1,30})?',value):
+                        items[archive_id][field]=value
                 if post['platform']=='x' and 'x_references' in post:
                     items[archive_id]['x_references'] = post['x_references']
                 if post['platform']=='youtube' and isinstance(post.get('public_date_evidence'),dict):

@@ -51,6 +51,7 @@ class FacebookPublicTests(unittest.IsolatedAsyncioTestCase):
         nodes,flags=extract(feed)
         self.assertEqual((len(nodes),flags),(1,[False]))
         item=story_post(source,nodes[0])
+        self.assertEqual(item['platform_post_id'],'55_123')
         self.assertEqual(item['text'],'Повний текст допису')
         self.assertFalse(item['text_may_be_truncated'])
         self.assertTrue(item['published_at'].startswith('2026-11-02'))
