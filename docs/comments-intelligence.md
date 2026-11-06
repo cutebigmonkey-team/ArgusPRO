@@ -207,3 +207,25 @@ parent identities, access/rate limits, page publication failure/recovery, YouTub
 reply pagination, WordPress extraction and UI filtering. A successful deployment
 is not proof of platform access: check `comments_checked`, `comments_published`
 and verify private page hashes/counts before reporting real collection.
+
+## Release checks without GitHub Actions
+
+The Hostless Docker build is the release gate. Its disposable backend-check
+stage starts PostgreSQL on a private Unix socket and runs adapter, durable queue,
+rollback/restart, supervisor and publication tests. It never receives the
+production database URL. The PostgreSQL server and packages are absent from the
+final worker image. A separate Node 24 stage runs all cloud UI tests against a
+byte-verified snapshot from the frontend component branch.
+
+Refresh that snapshot with `python ops/hostless/snapshot_comments_ui.py
+../frontend-checkout` after committing frontend changes. The manifest records
+the frontend commit and SHA-256 of each file. Publish those exact UI bytes only
+after the cloud build passes. Both stages must produce their verification
+receipts before Docker can assemble the final production image; a test failure
+therefore stops the deployment before the new worker starts.
+
+This uses the existing Hostless build service, with no additional persistent
+service or paid CI. Build availability and time limits still apply. The initial
+GitHub Actions attempts on 2026-11-06 were blocked before any test step by account
+billing limits; they are not passing-test evidence. At the owner's request the
+new Actions workflows were removed, and release commits use `[skip ci]`.
