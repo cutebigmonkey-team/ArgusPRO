@@ -120,11 +120,13 @@ function createAIHistory(transport,scope) {
     return data;
   }
   async function get(id) {
-    const before=await metadata(id);
-    const data=validate(await read(await transport(files+'/'+id+'?alt=media')));
-    const after=await metadata(id);
-    if(before.version!==after.version)throw new Error('Розмова змінилася під час читання. Відкрийте її повторно.');
-    return {...data,id,etag:after.etag};
+    for(let attempt=0;attempt<3;attempt++){
+      const before=await metadata(id);
+      const data=validate(await read(await transport(files+'/'+id+'?alt=media')));
+      const after=await metadata(id);
+      if(before.version===after.version)return {...data,id,etag:after.etag};
+    }
+    throw new Error('Розмова змінюється під час читання. Повторіть запит після завершення синхронізації Google Drive.');
   }
   async function list() {
     const params=new URLSearchParams({q:`trashed=false and 'me' in owners and appProperties has { key='argusAI' and value='conversation-v1' } and appProperties has { key='argusArchive' and value='${scope}' }`,fields:'nextPageToken,files(id)',pageSize:'100',orderBy:'modifiedTime desc'});
