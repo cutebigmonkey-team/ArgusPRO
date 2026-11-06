@@ -186,9 +186,14 @@ def collect(source, previous, *, backfill=False,details=4,seconds=45,reuse_chann
         last_head = previous.get('uploads_head_checked_at')
         try:head_recent = last_head and 0 <= (datetime.now(timezone.utc)-instant(last_head)).total_seconds() < 300
         except (ValueError,TypeError):head_recent = False
-        if live_uploads and not (state.get('pending') and head_recent):
+        drain_turn = bool(state.get('pending') and previous.get('drain_pending_next'))
+        state['drain_pending_next'] = False
+        if live_uploads and not (state.get('pending') and (head_recent or drain_turn)):
             first_page=uploads(channel,1)
             state['uploads_head_checked_at']=now()
+            # Guarantee a details-only turn even if the scheduler returns after
+            # the head freshness window (or after a worker restart).
+            state['drain_pending_next']=True
             known=set(previous.get('uploads_head',[]))
             additions=[video for video in first_page if video and video not in known]
             pending=state.get('pending',[])

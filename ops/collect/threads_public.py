@@ -1,17 +1,41 @@
 """Read owned Threads posts from the public page's embedded JSON, without a session."""
 import re
+import json
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
-from bs4 import BeautifulSoup
-from comment_public import payloads, walk
+from comment_public import walk
 from cloud_social import threads_target
 from public_embeds import timestamp
 
 
-def parse(source, body, limit):
+def page_data(body):
+    class Reader(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.hidden=False;self.json_script=False;self.documents=[];self.visible=[];self.script=[]
+        def handle_starttag(self,tag,attrs):
+            if tag in ('script','style'):
+                self.hidden=True
+                self.json_script=tag=='script' and dict(attrs).get('type') in ('application/json','application/ld+json')
+                self.script=[]
+        def handle_data(self,data):
+            if self.json_script:self.script.append(data)
+            elif not self.hidden and len(self.visible)<1000:self.visible.append(data[:1000])
+        def handle_endtag(self,tag):
+            if tag in ('script','style'):
+                if self.json_script:
+                    try:self.documents.append(json.loads(''.join(self.script)))
+                    except (ValueError,RecursionError):pass
+                self.hidden=False;self.json_script=False;self.script=[]
+    reader=Reader();reader.feed(body.decode('utf-8',errors='replace'))
+    return reader.documents,' '.join(reader.visible)[:65536]
+
+
+def parse(source, body, limit, documents=None):
     from run import post
     owner, requested = threads_target(source)
     items = {}
-    for document in payloads(body):
+    for document in page_data(body)[0] if documents is None else documents:
         for node in walk(document):
             user = node.get('user')
             code = node.get('code')
@@ -49,8 +73,9 @@ def collect(source, limit):
     body, final = fetch(url, timeout=8)
     if urlsplit(final).hostname not in ('www.threads.com','threads.com','www.threads.net','threads.net'):
         raise ValueError('unexpected_destination')
-    failure = page_error(final, BeautifulSoup(body, 'html.parser').get_text(' ',strip=True))
+    documents, visible = page_data(body)
+    failure = page_error(final, visible)
     if failure:raise ValueError(failure)
     if threads_target({**source,'url':final}) != (owner, requested):raise ValueError('unexpected_destination')
-    rows = parse(source, body, limit)
+    rows = parse(source, body, limit, documents)
     return rows, {'tool':'threads_public_json','status':'ok' if rows else 'unverified_markup','posts':len(rows)}
