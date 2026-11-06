@@ -338,6 +338,13 @@ def run():
             service_comments(comments,journal)
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
             schedule.sync(catalog,state,enabled)
+            # Publish committed owner commands before a potentially long collection
+            # cycle. Retry a failed publication without reapplying the command.
+            if control.unpublished:
+                try:control.publish(store,schedule,registry)
+                except Exception as error:
+                    journal.check_session()
+                    emit('control_publish_failed',error_type=type(error).__name__)
             sources=schedule.claim(time.time(),limit=64)
             chosen={**catalog,'sources':sources,'live_lane':'all','live_order':[s['id'] for s in sources]}
             emit('schedule_status',target_seconds=300,**schedule.metrics(time.time()))

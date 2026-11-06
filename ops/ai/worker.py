@@ -74,7 +74,7 @@ class Worker:
         self.public_dsns_consent = self.config.get('public_dsns_consent') is True
         self.public_archive_consent = self.config.get('public_archive_consent') is True
         self.channels = official_channels() if self.public_dsns_consent else frozenset()
-        if self.model not in ('jev-1.14.0', 'jev-1.13.0'): raise ValueError('Pin a documented versioned model')
+        if self.model not in ('jev-1.14.0', 'jev-1.13.0', 'jev-latest', 'jev-preview'): raise ValueError('Select a documented TypeSafe model')
         self.batch_size = min(4, max(1, int(self.config.get('concurrency', 2))))
         self.max_posts = min(500, max(1, int(self.config.get('max_posts', 50))))
         self.max_bytes = int(self.config.get('max_request_bytes', 24000))

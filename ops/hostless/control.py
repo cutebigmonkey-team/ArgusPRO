@@ -43,7 +43,7 @@ def validate_patch(patch, sources):
             raise ValueError('unsupported_ai_option')
         for key, value in ai.items():
             if key == 'model':
-                if value not in ('jev-1.14.0','jev-1.13.0'):raise ValueError('unsupported_model')
+                if value not in ('jev-1.14.0','jev-1.13.0','jev-latest','jev-preview'):raise ValueError('unsupported_model')
             elif key == 'enabled':
                 if type(value) is not bool: raise ValueError('invalid_enabled')
             else:
@@ -54,6 +54,7 @@ def validate_patch(patch, sources):
 class Control:
     def __init__(self, schedule):
         self.sql, self.transaction = schedule.execute, schedule.transaction
+        self.unpublished = True
         self.sql('CREATE TABLE IF NOT EXISTS runtime_control (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)')
         self.sql('''CREATE TABLE IF NOT EXISTS runtime_control_audit (
             id TEXT PRIMARY KEY, actor TEXT NOT NULL, at DOUBLE PRECISION NOT NULL,
@@ -112,6 +113,7 @@ class Control:
                 self.sql('UPDATE runtime_control SET revision=?,value=? WHERE id=1', (revision,json.dumps(config)))
             self.sql('INSERT INTO runtime_control_audit VALUES(?,?,?,?,?,?,?)',
                      (file['id'],actor,time.time(),status,detail,revision,json.dumps(patch)))
+        self.unpublished = True
 
     def sync(self, store, catalog):
         files = store.service.files()
@@ -141,7 +143,7 @@ class Control:
         if not isinstance(result, (list,dict)):raise RuntimeError('invalid_models_response')
         rows=result if isinstance(result,list) else result.get('models',[])
         if not isinstance(rows,list):raise RuntimeError('invalid_models_response')
-        return [name for r in rows if (name:=(r if isinstance(r,str) else r.get('id',r.get('name',r.get('model'))) if isinstance(r,dict) else None)) in ('jev-1.14.0','jev-1.13.0')]
+        return [name for r in rows if (name:=(r if isinstance(r,str) else r.get('name',r.get('id',r.get('model'))) if isinstance(r,dict) else None)) in ('jev-1.14.0','jev-1.13.0','jev-latest','jev-preview')]
 
     def publish(self, store, schedule, registry):
         # Diagnostics/audit are an owner-only document, not an object inheriting
@@ -189,6 +191,7 @@ class Control:
             with self.transaction():self.sql('INSERT INTO runtime_control_files VALUES(1,?)',(saved['id'],))
         if saved.get('md5Checksum')!=hashlib.md5(raw,usedforsecurity=False).hexdigest():raise ValueError('control_state_checksum')
         store.json('control-locator.json',{'format':'argus-control-locator-v1','id':saved['id']},mutable=True)
+        self.unpublished = False
         return state
 
 

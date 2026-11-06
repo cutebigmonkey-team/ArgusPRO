@@ -1,7 +1,7 @@
 import json
 import sqlite3
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from test_schedule_store import source,payload,acknowledge
 from schedule_store import ScheduleStore
 from control import Control,validate_patch,apply_catalog
@@ -78,5 +78,18 @@ class ControlTests(unittest.TestCase):
         self.command({'sources':{'2':{'priority':10}}})
         self.schedule.sync(apply_catalog(self.catalog,self.control.current()[1]),{},{'rss'})
         self.assertEqual(self.schedule.claim(1000,limit=1)[0]['id'],'2')
+
+    def test_provider_names_and_aliases_are_preserved(self):
+        client=Mock();client.return_value.call.return_value={'models':[{'id':'opaque','name':'jev-latest'},{'name':'jev-preview'},{'name':'jev-1.14.0'},{'name':'unknown'}]}
+        with patch('typesafe_schedule.worker_class',return_value=(None,client)):
+            self.assertEqual(Control.probe(),['jev-latest','jev-preview','jev-1.14.0'])
+
+    def test_new_receipt_requires_publication_but_replay_does_not(self):
+        self.control.unpublished=False
+        self.command({'ai':{'interval':300}})
+        self.assertTrue(self.control.unpublished)
+        self.control.unpublished=False
+        self.command({'ai':{'interval':300}})
+        self.assertFalse(self.control.unpublished)
 
 if __name__=='__main__':unittest.main()
