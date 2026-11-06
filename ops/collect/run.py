@@ -388,6 +388,8 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+        if gateway_status in {'http_401','http_403','http_429','gateway_rate_limited','login_required','challenge_required'}:
+            return [],gateway_status,attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from embed_social import collect as embed_collect, STOP
         items, extra_attempts = await embed_collect(source,min(limit,100))

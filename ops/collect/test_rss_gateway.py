@@ -49,6 +49,13 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(ValueError):gateway.collect({**SOURCE,'url':'https://www.instagram.com/accounts/login/'},5)
             fetch.assert_not_called()
 
+    def test_gateway_429_does_not_trigger_another_collector(self):
+        import run
+        with patch.object(gateway,'collect',side_effect=ValueError('http_429')),patch('run.social',new_callable=AsyncMock) as browser:
+            rows,status,attempts=asyncio.run(run.collect_source(None,SOURCE,5))
+        browser.assert_not_called()
+        self.assertEqual(status,'http_429')
+
     def test_collector_prefers_gateway_and_falls_back_on_empty_feed(self):
         import run
         browser=AsyncMock(return_value=[])

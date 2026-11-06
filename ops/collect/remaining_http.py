@@ -42,6 +42,10 @@ class PublicHTTP:
                 with session.request(method, url, headers=clean, data=data, timeout=(8, 12),
                                      allow_redirects=False, stream=True) as response:
                     if response.status_code in (401, 403, 429):
+                        if response.status_code==429:
+                            from datetime import datetime, timezone
+                            from source_health import note_retry_after
+                            note_retry_after(response.headers.get('Retry-After'),datetime.now(timezone.utc))
                         raise StopCollection('http_' + str(response.status_code))
                     if response.status_code in (301, 302, 303, 307, 308):
                         url = urljoin(url, response.headers.get('Location', ''))

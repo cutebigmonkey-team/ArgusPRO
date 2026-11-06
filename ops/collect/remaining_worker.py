@@ -125,6 +125,11 @@ def skraper(source, tools, http, work, diagnostics=None, limit=5):
         soup = BeautifulSoup(body, 'html.parser')
         diagnostics.update(response_bytes=len(body.encode('utf-8')), raw_posts=len(parsed), verified_posts=len(verified),
                            post_links=sum(bool(re.search(IDENTITIES[source['platform']],a['href'])) for a in soup.select('a[href]')))
+        if source['platform']=='ok':
+            diagnostics['date_markup']=[{'feed_id':c.get('data-feed-id'),
+                'dates':[{'tag':e.name,'attrs':{k:v for k,v in e.attrs.items() if k in ('datetime','data-time','data-timestamp','title','class')},
+                          'text':e.get_text(' ',strip=True)[:100]} for e in c.select('time, [datetime], [data-time], [data-timestamp], .feed_date, .feed-date')][:6]}
+                for c in soup.select('[data-feed-id]')[:3]]
     if parsed and not verified:
         raise StopCollection('unverified_posts')
     return verified

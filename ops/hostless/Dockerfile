@@ -46,7 +46,8 @@ FROM worker-source AS six-cloud-check
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir instaloader==4.16 gallery-dl==1.32.19
+    && pip install --no-cache-dir instaloader==4.16 gallery-dl==1.32.19 \
+       'https://github.com/bsho5/fbgql/archive/28e03ae84012be44d37a67014fcfcfcc420c9ee9.tar.gz'
 COPY --from=six-skraper-build /src/cli/target/cli.jar /probe-tools/skraper/cli/target/cli.jar
 RUN PYTHONPATH=ops/collect:ops/drive:ops/local-storage python -m unittest discover -s ops/collect -p test_platform_adapters.py \
     && PYTHONPATH=ops/drive:ops/collect:ops/local-storage python -m unittest discover -s ops/drive -p test_monitoring_metrics.py

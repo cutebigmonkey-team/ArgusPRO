@@ -31,4 +31,11 @@ class AdapterEvidenceTests(unittest.TestCase):
     def test_rate_limit_never_reports_success(self):
         self.assertEqual(health('http_429',verified=True),'BLOCKED')
 
+    def test_undated_public_card_cannot_prove_freshness(self):
+        rows,status,attempts=validate_result('vk',[{'canonical_key':'vk:1','published_at':None,'text':''}],
+            'ok',[{'tool':'playwright','status':'ok','posts':1}])
+        self.assertEqual(status,'unverified_metadata')
+        self.assertEqual(attempts[0]['adapter_health'],'UNVERIFIED')
+        self.assertEqual(len(rows),1)
+
 if __name__=='__main__':unittest.main()

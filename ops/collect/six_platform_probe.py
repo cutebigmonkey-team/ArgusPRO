@@ -41,13 +41,15 @@ async def main():
         await browser.close()
     if '--libraries' in sys.argv:
         from python_social_worker import instagram, classify
-        from remaining_worker import skraper
+        from remaining_worker import skraper, fbgql
         from remaining_social import normalize
         from remaining_http import PublicHTTP, StopCollection
         result['candidates']=[]
+        rate_limited=set()
         for source in catalog['sources']:
             platform=source['platform']
             if platform not in {'instagram','facebook','vk','ok'}:continue
+            if platform in rate_limited:continue
             if platform=='instagram':
                 # Each independent candidate has a single attempt; no cookies,
                 # account login, proxy, retries or media file downloads.
@@ -57,10 +59,10 @@ async def main():
                         if tool=='instaloader':
                             command=[sys.executable,str(Path(__file__).with_name('six_library_probe.py')),source['url'],str(output)]
                         else:
-                            command=[sys.executable,'-m','gallery_dl','--dump-json','--range','1-5','--retries','0','--timeout','12',source['url']]
+                            command=[sys.executable,'-m','gallery_dl','--dump-json','--range','1-5','--retries','0','-o','timeout=12',source['url']]
                         try:
                             p=await asyncio.to_thread(subprocess.run,command,capture_output=True,text=True,timeout=35)
-                            data=json.loads(output.read_text()) if output.exists() else {'status':classify(RuntimeError(p.stderr)) if p.returncode else 'unverified_posts','rows':[]}
+                            data=json.loads(output.read_text()) if output.exists() else {'status':('invalid_cli_arguments' if p.returncode==2 else classify(RuntimeError(p.stderr))) if p.returncode else 'unverified_posts','exit_code':p.returncode,'rows':[]}
                             if tool=='gallery-dl' and p.returncode==0:
                                 # Preserve raw metadata for review, without claiming
                                 # output messages are normalized profile posts.
@@ -69,6 +71,24 @@ async def main():
                         entry={'tool':tool,'source_id':source['id'],'url':source['url'],**data}
                         result['candidates'].append(entry)
                         print('SIX_CANDIDATE '+json.dumps(entry,ensure_ascii=True),flush=True)
+                        if entry['status']=='http_429':
+                            rate_limited.add(platform)
+                            break
+            if platform in rate_limited:continue
+            if platform=='facebook':
+                detail={}
+                try:
+                    raw=await asyncio.to_thread(fbgql,source,PublicHTTP(platform,budget=3),5,detail)
+                    rows=normalize(source,raw,5,'fbgql')
+                    data={'status':'ok' if rows else 'unverified_posts','rows':rows,'details':detail}
+                except StopCollection as exc:data={'status':exc.status,'rows':[],'details':detail}
+                except Exception as exc:data={'status':error_code(exc),'error_type':type(exc).__name__,'rows':[],'details':detail}
+                entry={'tool':'fbgql','source_id':source['id'],'url':source['url'],**data}
+                result['candidates'].append(entry)
+                print('SIX_CANDIDATE '+json.dumps(entry,ensure_ascii=True),flush=True)
+                if entry['status']=='http_429':
+                    rate_limited.add(platform)
+                    continue
             with tempfile.TemporaryDirectory() as temp:
                 detail={}
                 try:
@@ -80,6 +100,7 @@ async def main():
                 entry={'tool':'skraper','source_id':source['id'],'url':source['url'],**data}
                 result['candidates'].append(entry)
                 print('SIX_CANDIDATE '+json.dumps(entry,ensure_ascii=True),flush=True)
+                if entry['status']=='http_429':rate_limited.add(platform)
         (OUT/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
     return result
 

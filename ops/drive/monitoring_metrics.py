@@ -48,7 +48,7 @@ def summarize(catalog,state,items,now):
         p['attempts_1h']+=len(events);p['errors_1h']+=sum(not successful(r) for r in events)
         p['checked_sources_1h']+=int(bool(events))
         p['successful_sources_1h']+=int(any(successful(r) for r in events))
-        recent15=[r for r in events if now-timedelta(minutes=15)<instant(r['at'])<=now]
+        recent15=[r for r in events if enabled and now-timedelta(minutes=15)<instant(r['at'])<=now]
         p['checked_sources_15m']+=int(enabled and bool(recent15))
         p['errors_15m']+=sum(not successful(r) for r in recent15) if enabled else 0
         for field in ('records_received','records_normalized','records_persisted'):

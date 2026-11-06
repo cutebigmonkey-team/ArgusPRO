@@ -22,7 +22,7 @@ def health(status, *, verified=False):
     if status in {'ok'} | EMPTY:
         return 'WORKING' if verified else 'UNVERIFIED'
     if status in {'never_checked','not_due','deferred_budget','disabled_by_registry',
-                  'unverified_markup','unverified_posts','stale_feed_only','requires_auth'}:
+                  'unverified_markup','unverified_posts','unverified_metadata','stale_feed_only','requires_auth'}:
         return 'UNVERIFIED'
     return 'FAILED'
 
@@ -30,6 +30,11 @@ def validate_result(platform, rows, status, attempts):
     if platform not in PLATFORMS:
         return rows,status,attempts
     attempts=[dict(a) for a in attempts]
+    # A dated post is needed to prove freshness. Keep useful partial observations
+    # for enrichment, but never label undated cards a verified successful fetch.
+    if rows and all('published_at' in r and not r.get('published_at') for r in rows):
+        if status in {'ok'} | EMPTY:status='unverified_metadata'
+        attempts=[{**a,'status':'unverified_metadata'} if a.get('posts') and a.get('status') in {'ok'} | EMPTY else a for a in attempts]
     # A library's empty list cannot prove that a public profile has no posts.
     if not rows and status in {'ok'} | EMPTY and not any(
             a.get('verified_empty') is True and a.get('status') in {'ok'} | EMPTY for a in attempts):
