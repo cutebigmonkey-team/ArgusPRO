@@ -5,3 +5,4 @@ html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!i
 .post-card__text,.post-card__title,.dsns-res-card__text,.control-field,.sidebar__item-label{font-size:var(--argus-font-size,14px)!important}
 
 .control-center{font-family:ui-sans-serif,system-ui,sans-serif}.control-field input[type=color]{height:44px;padding:4px}.control-center h1:focus:not(:focus-visible){outline:none}
+.control-center{width:100%;align-content:start}.control-center nav{align-items:center}.control-grid{align-items:start}.control-center nav[aria-label] {margin-bottom:12px}
