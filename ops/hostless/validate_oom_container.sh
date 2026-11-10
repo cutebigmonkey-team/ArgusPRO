@@ -11,7 +11,9 @@ cd "$(dirname "$0")/../.."
 "$container_tool" build -f ops/hostless/Dockerfile --target comments-backend-check -t argus-oom-validation:local .
 "$container_tool" run --rm --network=none --memory=768m --memory-swap=768m --cpus=0.25 \
   --user root --entrypoint sh argus-oom-validation:local -c '
+    set -eu
     test "$(cat /sys/fs/cgroup/memory.max)" = 805306368
+    test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
     sh /app/ops/hostless/check_comments_build.sh
     export PYTHONPATH=/app/ops/hostless:/app/ops/drive:/app/ops/collect:/app/ops/local-storage
     python -m unittest test_schedule_store test_feed_journal test_analytics_snapshot test_publish

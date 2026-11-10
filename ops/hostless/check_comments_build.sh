@@ -15,6 +15,9 @@ python -m unittest discover -s ops/collect -p 'test_comment*.py' -v
 python -m unittest discover -s ops/hostless -p 'test_comment*.py' -v
 python -m unittest discover -s ops/hostless -p test_worker.py -v
 python -m unittest discover -s ops/drive -p test_publish.py -v
+python -m unittest discover -s ops/drive -p test_stream_json.py -v
+python -m unittest discover -s ops/drive -p test_feed_journal.py -v
+python -m unittest discover -s ops/drive -p test_analytics_snapshot.py -v
 python -m unittest discover -s ops/collect -p test_x_api.py -v
 python -m unittest discover -s ops/collect -p test_facebook_public.py -v
 python -m unittest discover -s ops/collect -p test_platform_reliability.py -v
