@@ -460,7 +460,7 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     return items,status,attempts
 
 async def run(args):
-    from playwright.async_api import async_playwright
+    from worker_runtime import optional_browser, prepare_batch
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise RuntimeError('Collection requires a GitHub-hosted runner')
     from tinyfish_fetch import TinyFetch
@@ -523,9 +523,7 @@ async def run(args):
     x_reads = {}
     head_cache={}
     head_errors={}
-    async with async_playwright() as playwright:
-        import shutil
-        browser=await playwright.chromium.launch(headless=True, executable_path=shutil.which('google-chrome') if incremental or backfill else None)
+    async with optional_browser(system_chrome=incremental or backfill) as browser:
         def health(source):
             previous=polling.get(source['id'],{})
             return previous if previous.get('url')==source['url'] else {}
@@ -817,7 +815,7 @@ async def run(args):
         async def collect_x_batch(group):
             from source_adapters import prime_x_sources
             async with semaphore:
-                prepared, throttled = await prime_x_sources(group, args.posts, paced['x'])
+                prepared, throttled = await prepare_batch(prime_x_sources, group, args.posts, paced['x'])
             x_reads.update(prepared)
             if prepared:
                 last_finished['x'] = time.monotonic()
@@ -832,7 +830,6 @@ async def run(args):
         if x_group:
             jobs.append(collect_x_batch(x_group))
         await asyncio.gather(*jobs)
-        await browser.close()
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]
         summary['posts']=sum(r['posts'] for r in records)
@@ -842,7 +839,7 @@ async def run(args):
             'updated_at':now(),'wall_seconds':round(time.monotonic()-start,2),'media_mode':'links_only',
             'catalog_provenance':catalog.get('provenance','unknown'),'catalog_sha256':hashlib.sha256(Path(args.sources).read_bytes()).hexdigest(),
             'shard_index':args.shard_index,'shard_count':args.shard_count,'platforms':summaries,'sources':results,'registry_sha256':registry_hash,
-            'state_updates':state_updates,'public_page_mode':bool(getattr(args,'public_page',False))}
+            'state_updates':state_updates,'browser_available':browser is not None,'public_page_mode':bool(getattr(args,'public_page',False))}
     revision=os.environ.get('ARGUS_COLLECTOR_REVISION','')
     if re.fullmatch('[0-9a-f]{40}',revision):report['collector_revision']=revision
     if incremental:
