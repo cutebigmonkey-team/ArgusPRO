@@ -13,6 +13,35 @@ from test_publish import MemoryStore
 
 
 class CommentTests(unittest.TestCase):
+    def test_bounded_sync_restart_preserves_cursor_and_url_change_resets_only_changed_job(self):
+        posts=[{**self.post,'id':str(i),'url':self.post['url']+'/'+str(i)} for i in range(300)]
+        self.c.sync(posts)
+        self.db.execute("UPDATE comment_jobs SET cursor='saved',checked=123,status='partial' WHERE id='150'")
+        self.db.commit()
+        queries=[];self.db.set_trace_callback(queries.append)
+        resumed=Comments(self.db,sqlite=True,clock=lambda:self.now)
+        resumed.sync(iter(posts))
+        row=self.db.execute("SELECT * FROM comment_jobs WHERE id='150'").fetchone()
+        self.assertEqual((row['cursor'],row['checked'],row['status']),('saved',123,'partial'))
+        reads=[q for q in queries if q.startswith('SELECT id,post FROM comment_jobs')]
+        self.assertEqual(len(reads),3)
+        self.assertTrue(all('WHERE id IN (' in q for q in reads))
+        resumed.sync([{**posts[150],'url':'https://example.com/changed'}])
+        row=self.db.execute("SELECT * FROM comment_jobs WHERE id='150'").fetchone()
+        self.assertIsNone(row['cursor'])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],301)
+
+    def test_later_chunk_failure_rolls_back_all_jobs_and_cache(self):
+        posts=[{**self.post,'id':str(i)} for i in range(300)]
+        self.db.execute("CREATE TRIGGER fail_chunk BEFORE INSERT ON comment_jobs WHEN NEW.id='200' BEGIN SELECT RAISE(ABORT,'injected'); END")
+        self.db.commit();before=dict(self.c.synced)
+        with self.assertRaises(sqlite3.IntegrityError):self.c.sync(posts)
+        self.assertEqual(self.c.synced,before)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],1)
+        self.db.execute('DROP TRIGGER fail_chunk');self.db.commit()
+        self.c.sync(posts)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],301)
+
     def setUp(self):
         self.db=sqlite3.connect(':memory:');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
         self.now=1793880000;self.c=Comments(self.db,sqlite=True,clock=lambda:self.now)

@@ -3,6 +3,20 @@ import ctypes
 import gc
 from pathlib import Path
 import sys
+import resource
+
+
+def measurement():
+    """Payload-free process and container readings, including child memory."""
+    result={'rss_bytes':resident_bytes(),
+            'process_peak_bytes':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=='darwin' else 1024)}
+    for field,filename in [('container_bytes','memory.current'),
+                           ('container_peak_bytes','memory.peak'),('container_limit_bytes','memory.max')]:
+        try:
+            value=(Path('/sys/fs/cgroup')/filename).read_text().strip()
+            result[field]=int(value) if value!='max' else None
+        except (OSError,ValueError):result[field]=None
+    return result
 
 
 def resident_bytes():
