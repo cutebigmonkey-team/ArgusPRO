@@ -69,6 +69,10 @@ def update(previous, record):
     # Keep the existing platform base interval for a verified populated wall.
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
+    if success:
+        # Quiet publishers still need a fresh head check on the next five-minute tick.
+        # Failure backoff and explicit Retry-After remain authoritative below.
+        interval = min(interval, 5)
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
     if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
@@ -169,7 +173,7 @@ def update(previous, record):
                               'saved_new':len(new), 'already_archived':len(set(record.get('canonical_keys',[]))-new), 'verified':len(set(record.get('canonical_keys',[]))),
                               'skipped_by_reason':record.get('parser_exclusions',{}),
                               'unavailable_ranges':[a['unavailable_range'] for a in record['attempts'] if a.get('unavailable_range')]}} if platform=='x' else {}),
-            'delivery_target_seconds':300 if platform in ('telegram','rss') else 1800,
+            'delivery_target_seconds':300,
             'collection_latency':record.get('collection_latency'),
             'last_content_verified_at':when if record.get('delivery',{}).get('saved_ids') else previous.get('last_content_verified_at'),
             'delivery':record.get('delivery'),

@@ -56,7 +56,7 @@ jobs:
   # The existing main-branch watchdog checks this job for a confirmed publication.
   publish:
     needs: [feeds, platforms]
-    if: ${{ always() && !cancelled() && needs.platforms.result == 'success' && (needs.feeds.result == 'success' || needs.feeds.result == 'skipped') && (needs.platforms.outputs.published == 'true' || needs.feeds.outputs.published == 'true') }}
+    if: ${{ always() && !cancelled() && ((needs.platforms.result == 'success' && needs.platforms.outputs.published == 'true') || (needs.feeds.result == 'success' && needs.feeds.outputs.published == 'true')) }}
     runs-on: ubuntu-24.04
     steps:
       - run: echo "Verified archive publication"

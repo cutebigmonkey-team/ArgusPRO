@@ -89,7 +89,7 @@ class ReliabilityTests(unittest.TestCase):
         record=dict(platform='ok',url='https://ok.ru/group/7',checked_at='2026-11-03T12:00:00Z',
                     new_keys=[],status='no_new_posts',attempts=[],seconds=1,delivery={'saved_ids':10})
         prior={'url':record['url'],'quiet_checks':4}
-        self.assertEqual(instant(update(prior,record)['next_check_at']),instant('2026-11-03T12:10:00Z'))
+        self.assertEqual(instant(update(prior,record)['next_check_at']),instant('2026-11-03T12:05:00Z'))
         wall=update(prior,{**record,'status':'login_required'})
         self.assertGreaterEqual(instant(wall['next_check_at']),instant('2026-11-04T12:00:00Z'))
 
