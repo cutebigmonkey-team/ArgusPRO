@@ -75,23 +75,48 @@ def reuse_snapshot_parts(store, raw, previous_raw, descriptors):
     return parts
 
 
-def read_parts(store, parts, expected_sha):
+def read_parts(store, parts, expected_sha, *, item_consumer=None):
+    import tempfile
+    from stream_json import load
     if not isinstance(parts,list) or not 1 <= len(parts) <= MAX_PARTS:
         raise ValueError('Invalid archive parts')
-    raw = bytearray()
-    for part in parts:
-        if (not isinstance(part,dict) or not isinstance(part.get('sha256'),str)
-                or not re.fullmatch(r'[0-9a-f]{64}',part['sha256'])
-                or type(part.get('size')) is not int or not 1 <= part['size'] <= PART_BYTES):
-            raise ValueError('Invalid archive part descriptor')
-        valid_id(part.get('id'))
-        chunk = store.read_bytes('part-'+part['sha256']+'.bin', part['size'])
-        if chunk is None or len(chunk)!=part['size'] or hashlib.sha256(chunk).hexdigest()!=part['sha256']:
-            raise ValueError('Archive part integrity check failed')
-        raw.extend(chunk)
-    if hashlib.sha256(raw).hexdigest()!=expected_sha:
-        raise ValueError('Stored snapshot integrity check failed')
-    return json.loads(raw)
+    digest=hashlib.sha256()
+    # Verify all immutable bytes before decoding any record. Scratch space is
+    # disposable; Drive remains the sole authoritative archive.
+    with tempfile.TemporaryFile(mode='w+b') as spool:
+        for part in parts:
+            if (not isinstance(part,dict) or not isinstance(part.get('sha256'),str)
+                    or not re.fullmatch(r'[0-9a-f]{64}',part['sha256'])
+                    or type(part.get('size')) is not int or not 1 <= part['size'] <= PART_BYTES):
+                raise ValueError('Invalid archive part descriptor')
+            valid_id(part.get('id'))
+            chunk=store.read_bytes('part-'+part['sha256']+'.bin',part['size'])
+            if chunk is None or len(chunk)!=part['size'] or hashlib.sha256(chunk).hexdigest()!=part['sha256']:
+                raise ValueError('Archive part integrity check failed')
+            digest.update(chunk);spool.write(chunk)
+        if digest.hexdigest()!=expected_sha:raise ValueError('Stored snapshot integrity check failed')
+        del chunk
+        spool.seek(0)
+        with io.TextIOWrapper(spool,encoding='utf-8') as text:
+            return load(text,item_consumer=item_consumer)
+
+
+def encoded_file(value,stream):
+    """Canonical existing wire format, bounded by an individual JSON token."""
+    encoder=json.JSONEncoder(ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
+    digest=hashlib.sha256();size=0
+    for token in encoder.iterencode(value):
+        block=token.encode('utf-8');stream.write(block);digest.update(block);size+=len(block)
+    return digest.hexdigest(),size
+
+
+def write_file_parts(store,stream,size):
+    if not 0<size<=PART_BYTES*MAX_PARTS:raise ValueError('Partitioned archive exceeds the supported size')
+    stream.seek(0);parts=[]
+    while chunk:=stream.read(PART_BYTES):
+        sha=hashlib.sha256(chunk).hexdigest();file_id=store.put('part-'+sha+'.bin',chunk)
+        parts.append({'id':file_id,'sha256':sha,'size':len(chunk)})
+    return parts
 
 def service_from_info(info):
     from google.oauth2.credentials import Credentials

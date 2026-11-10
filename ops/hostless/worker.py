@@ -313,6 +313,7 @@ def run():
         memory_phase('pending_recovery_after')
         recover_drive(store,journal)
         memory_phase('drive_recovery_after')
+        emit('memory_reclaimed',phase='after_pending_recovery',**release_memory())
         from feed_journal import FeedJournal
         feed=FeedJournal(store,observe=memory_phase)
         pending.feed=feed
