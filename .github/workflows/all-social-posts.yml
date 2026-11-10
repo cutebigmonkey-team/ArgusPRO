@@ -3,6 +3,7 @@ on:
   schedule:
     - cron: '31 3 * * *'
     - cron: '2-59/5 * * * *'
+    - cron: '4-59/5 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -24,29 +25,22 @@ jobs:
       ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
       ARGUS_JSONBIN_KEY: ${{ secrets.ARGUS_JSONBIN_KEY }}
   watchdog:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule' && vars.ARGUS_INCREMENTAL_ENABLED == 'true'
+    if: (github.event.schedule == '4-59/5 * * * *' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'schedule')) && vars.ARGUS_INCREMENTAL_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
       actions: read
+      contents: read
     outputs:
       overdue: ${{ steps.check.outputs.overdue }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          since=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/all-social-posts.yml/runs" -f "created=>=$since" -f per_page=50 --jq '.workflow_runs[].id')
-          for id in $runs; do
-            [ "$id" != "$GITHUB_RUN_ID" ] || continue
-            completed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select((.name == "incremental / publish" or .name == "catch_up / publish") and .conclusion == "success")] | length')
-            if [ "$completed" -gt 0 ]; then
-              echo 'overdue=false' >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo 'overdue=true' >> "$GITHUB_OUTPUT"
+        run: python ops/collection_watchdog.py
   catch_up:
     needs: watchdog
     if: needs.watchdog.outputs.overdue == 'true'
