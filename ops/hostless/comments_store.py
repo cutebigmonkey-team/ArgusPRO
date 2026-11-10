@@ -123,39 +123,46 @@ class Comments:
 
     def sync(self,posts,sources=None):
         now=self.clock();active=None if sources is None else {s['id'] for s in sources if s.get('enabled',True)}
-        existing={r['id']:json.loads(r['post']).get('url') for r in self.sql('SELECT id,post FROM comment_jobs').fetchall()} if not self.synced else None
-        pending=[];fingerprints={};embedded=[]
+        fingerprints={}
+        iterator=iter(posts)
+        # Bound both libpq's result buffer and serialized upsert payloads. Keep
+        # the transaction and cache acknowledgement at their original boundary.
         with self.transaction():
-            for post in posts:
-                if post.get('sample') or not post.get('id') or not post.get('url'):continue
-                enabled=int(active is None or post.get('source_id') in active)
-                fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments','platform_post_id','conversation_id')
-                value={k:post[k] for k in fields if k in post}
-                value['text']=str(value.get('text',''))[:600]
-                fingerprint=hashlib.sha256(encoded([value,enabled])).hexdigest()
-                if self.synced.get(post['id'])==fingerprint:continue
-                if existing is not None:previous_url=existing.get(post['id'])
-                else:
-                    old=self.sql('SELECT post FROM comment_jobs WHERE id=?',(post['id'],)).fetchone()
-                    previous_url=json.loads(old['post']).get('url') if old else None
-                if previous_url and previous_url!=post['url']:
-                    self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
-                    self.sql('DELETE FROM comment_activity WHERE id=?',(post['id'],))
-                status,reason='pending',''
-                platform=post['platform']
-                if platform not in PLATFORMS:
-                    status,reason='unsupported','comment_adapter_not_available'
-                pending.append((post['id'],encoded(value).decode(),status,reason,now if status=='pending' else now+86400,enabled,0 if status=='pending' else now))
-                for field in ('public_comments','instagram_comments'):
-                    if value.get(field):embedded.append((value,value[field]))
-                fingerprints[post['id']]=fingerprint
-            query='''INSERT INTO comment_jobs(id,post,status,reason,due,enabled,checked) VALUES(?,?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET post=excluded.post,enabled=excluded.enabled'''
-            if pending:
-                cursor=self.db.cursor()
-                cursor.executemany(query if self.sqlite else query.replace('?','%s'),pending)
-                cursor.close()
-            for value,rows in embedded:self.upsert(value,rows,now)
+            while batch := list(islice(iterator,128)):
+                ids=[post['id'] for post in batch if post.get('id')]
+                existing={}
+                if ids:
+                    marks=','.join('?' for _ in ids)
+                    existing={r['id']:json.loads(r['post']).get('url') for r in
+                        self.sql(f'SELECT id,post FROM comment_jobs WHERE id IN ({marks})',ids).fetchall()}
+                pending=[];embedded=[]
+                for post in batch:
+                    if post.get('sample') or not post.get('id') or not post.get('url'):continue
+                    enabled=int(active is None or post.get('source_id') in active)
+                    fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments','platform_post_id','conversation_id')
+                    value={k:post[k] for k in fields if k in post}
+                    value['text']=str(value.get('text',''))[:600]
+                    fingerprint=hashlib.sha256(encoded([value,enabled])).hexdigest()
+                    if self.synced.get(post['id'])==fingerprint:continue
+                    previous_url=existing.get(post['id'])
+                    if previous_url and previous_url!=post['url']:
+                        self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
+                        self.sql('DELETE FROM comment_activity WHERE id=?',(post['id'],))
+                    status,reason='pending',''
+                    platform=post['platform']
+                    if platform not in PLATFORMS:
+                        status,reason='unsupported','comment_adapter_not_available'
+                    pending.append((post['id'],encoded(value).decode(),status,reason,now if status=='pending' else now+86400,enabled,0 if status=='pending' else now))
+                    for field in ('public_comments','instagram_comments'):
+                        if value.get(field):embedded.append((value,value[field]))
+                    fingerprints[post['id']]=fingerprint
+                query='''INSERT INTO comment_jobs(id,post,status,reason,due,enabled,checked) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET post=excluded.post,enabled=excluded.enabled'''
+                if pending:
+                    cursor=self.db.cursor()
+                    try:cursor.executemany(query if self.sqlite else query.replace('?','%s'),pending)
+                    finally:cursor.close()
+                for value,rows in embedded:self.upsert(value,rows,now)
         self.synced.update(fingerprints)
 
     def due(self,limit=4):

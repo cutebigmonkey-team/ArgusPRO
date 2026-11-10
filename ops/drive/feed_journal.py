@@ -68,10 +68,12 @@ def replay(store,base,head=None):
 
 
 class FeedJournal:
-    def __init__(self,store):
+    def __init__(self,store,*,observe=lambda phase:None):
         from publish import load_snapshot
         self.store=store
+        observe('feed_load_before')
         self.snapshot=load_snapshot(store)
+        observe('feed_load_after')
         self.head=store.read_json(HEAD)
         if self.snapshot.get(CHECKPOINT)!=self.head:raise ValueError('feed_changed_during_startup')
         self.base=store.read_json('catalog.json')
@@ -80,7 +82,9 @@ class FeedJournal:
         self.last_write_seconds=None
         self.verified_state=None;self.monitor=None;self.catalog=None
         from analytics_snapshot import AnalyticsIndex
+        observe('analytics_init_before')
         self.analytics=AnalyticsIndex(self.snapshot['items'],(store.read_json('sources.json') or {}).get('sources',[]))
+        observe('analytics_init_after')
 
     def verify_head(self):
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')

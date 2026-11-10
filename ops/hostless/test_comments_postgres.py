@@ -47,5 +47,26 @@ class PostgreSQLComments(unittest.TestCase):
         self.assertEqual(self.comments.due()[0]['status'],'pending')
         self.assertEqual(self.db.execute('SELECT COUNT(*) AS n FROM comment_versions').fetchone()['n'],0)
 
+    def test_chunked_sync_preserves_checkpoint_on_restart(self):
+        posts=[{**self.post,'id':str(i),'url':self.post['url']+'/'+str(i)} for i in range(300)]
+        self.comments.sync(posts)
+        self.db.execute("UPDATE comment_jobs SET cursor='saved',checked=123,status='partial' WHERE id='150'")
+        resumed=Comments(self.db,clock=lambda:self.now)
+        resumed.sync(iter(posts))
+        row=self.db.execute("SELECT * FROM comment_jobs WHERE id='150'").fetchone()
+        self.assertEqual((row['cursor'],row['checked'],row['status']),('saved',123,'partial'))
+        self.assertEqual(self.db.execute('SELECT COUNT(*) AS n FROM comment_jobs').fetchone()['n'],301)
+
+    def test_later_chunk_failure_rolls_back_all_chunks_and_cache(self):
+        self.db.execute("ALTER TABLE comment_jobs ADD CONSTRAINT reject_chunk CHECK(id <> '200')")
+        posts=[{**self.post,'id':str(i)} for i in range(300)]
+        before=dict(self.comments.synced)
+        with self.assertRaises(Exception):self.comments.sync(posts)
+        self.assertEqual(self.comments.synced,before)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) AS n FROM comment_jobs').fetchone()['n'],1)
+        self.db.execute('ALTER TABLE comment_jobs DROP CONSTRAINT reject_chunk')
+        self.comments.sync(posts)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) AS n FROM comment_jobs').fetchone()['n'],301)
+
 
 if __name__=='__main__':unittest.main()
