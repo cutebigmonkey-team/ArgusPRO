@@ -32,7 +32,23 @@ def normalize(item, source=None):
                    if isinstance(item.get('keywords'),list) else [],
         'language':item.get('language') or ''}
 
-def contribution(item, now):
+FIELDS=('origin','platform','category','region','day','source','views','comments','interactions','interactionsComplete')
+FIELD_INDEX={field:i for i,field in enumerate(FIELDS)}
+
+class Contribution(tuple):
+    """Compact immutable analytics projection; never retain an archive body."""
+    __slots__=()
+    def __getitem__(self,key):
+        return tuple.__getitem__(self,FIELD_INDEX[key] if isinstance(key,str) else key)
+
+from functools import lru_cache
+
+@lru_cache(maxsize=4096)
+def dimension(value):
+    return value
+
+
+def contribution(item, now, source=None):
     if item.get('sample'):return None
     stamp=item.get('published_at');day=''
     if stamp:
@@ -42,18 +58,17 @@ def contribution(item, now):
             elif time.timestamp()>now:return None
             else:day=time.astimezone(ZoneInfo('Europe/Kyiv')).date().isoformat()
         except (ValueError,TypeError):stamp=None
-    p=normalize(item); e=p['engagement']
+    p=normalize(item,source); e=p['engagement']
     source=p['source_id'] or p.get('source_url') or p['source_name']
     if not source and p['platform'] in ('rss','web','website'):
         from urllib.parse import urlsplit
         source=urlsplit(p.get('url','')).hostname or ''
-    return {'origin':p.get('origin') if p.get('origin') in ('general','dsns') else 'unknown',
-        'platform':p['platform'],'category':p['category'],'region':p['region'],'day':day,
-        'source':p['platform']+':'+source if source else '',
-        'views':e['views'],'comments':e['comments'],
-        'interactions':sum(v for v in (e['likes'],e['comments']) if v is not None)
-                       if e['likes'] is not None or e['comments'] is not None else None,
-        'interactionsComplete':e['likes'] is not None and e['comments'] is not None}
+    return Contribution((p.get('origin') if p.get('origin') in ('general','dsns') else 'unknown',
+        p['platform'],p['category'],p['region'],dimension(day),
+        dimension(p['platform']+':'+source) if source else '',e['views'],e['comments'],
+        sum(v for v in (e['likes'],e['comments']) if v is not None)
+            if e['likes'] is not None or e['comments'] is not None else None,
+        e['likes'] is not None and e['comments'] is not None))
 
 def keys(row):
     return itertools.product(*[("",row[k]) if row[k] else ("",) for k in ('origin','platform','region','category')])
@@ -66,7 +81,10 @@ class AnalyticsIndex:
 
     def adjust(self,row,sign):
         for key in keys(row):
-            group=self.groups.setdefault(key,{'counts':Counter(),'sources':Counter(),'days':Counter(),'platforms':Counter(),'regions':Counter()})
+            group=self.groups.get(key)
+            if group is None:
+                group={'counts':Counter(),'sources':Counter(),'days':Counter(),'platforms':Counter(),'regions':Counter()}
+                self.groups[key]=group
             c=group['counts'];c['posts']+=sign;c['undated']+=sign*int(not row['day'])
             for metric in ('views','comments','interactions'):
                 value=row[metric]
@@ -82,7 +100,7 @@ class AnalyticsIndex:
         changed=0;self.now=datetime.now(timezone.utc).timestamp()
         incoming={**self.future,**{p['id']:p for p in items}}
         for item in incoming.values():
-            row=contribution(normalize(item,self.sources.get((item['platform'],item.get('source_id')))),self.now);old=self.rows.get(item['id'])
+            row=contribution(item,self.now,self.sources.get((item['platform'],item.get('source_id'))));old=self.rows.get(item['id'])
             if row is None and not item.get('sample'):self.future[item['id']]=item
             else:self.future.pop(item['id'],None)
             if old==row:continue

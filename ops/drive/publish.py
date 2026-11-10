@@ -28,22 +28,46 @@ def load_snapshot(store, catalog=None):
     return replay(store,load_base_snapshot(store,catalog))
 
 
-def load_base_snapshot(store, catalog=None):
+def load_base_snapshot(store, catalog=None, *, item_consumer=None):
     if catalog is None:
         catalog = store.read_json('catalog.json')
     if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
     if catalog.get('format') == PARTITIONED_FORMAT:
-        snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'])
-        if len(snapshot['items'])!=catalog['posts'] or len(snapshot['packages'])!=catalog['packages']:
+        count=0
+        def consume(item):
+            nonlocal count
+            count+=1;item_consumer(item)
+        snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'],
+                            item_consumer=consume if item_consumer is not None else None)
+        if (count if item_consumer is not None else len(snapshot['items']))!=catalog['posts'] or len(snapshot['packages'])!=catalog['packages']:
             raise ValueError('Archive catalog count mismatch')
         return snapshot
     if catalog.get('format') != FORMAT: raise ValueError('Unsupported cloud catalog')
-    snapshot = store.read_json(catalog['snapshot_name'])
-    if snapshot is None or hashlib.sha256(encoded(snapshot)).hexdigest() != catalog['snapshot_sha256']:
+    import io
+    from stream_json import load
+    raw=store.read_bytes(catalog['snapshot_name'],MAX_JSON)
+    if raw is None or hashlib.sha256(raw).hexdigest()!=catalog['snapshot_sha256']:
         raise ValueError('Stored snapshot integrity check failed')
-    return snapshot
+    with io.TextIOWrapper(io.BytesIO(raw),encoding='utf-8') as text:
+        return load(text,item_consumer=item_consumer)
 
-def commit_snapshot(store, snapshot, raw, *, base=None, previous=None):
+
+def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None):
+    if raw is None:
+        from drive_store import encoded_file,write_file_parts
+        with tempfile.TemporaryFile(mode='w+b') as spool:
+            sha,size=encoded_file(snapshot,spool)
+            catalog={'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
+                     'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
+            if size>MAX_JSON:
+                catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_file_parts(store,spool,size))
+            else:
+                spool.seek(0);name='snapshot-'+sha+'.json'
+                catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,spool.read()))
+            if base is not None and store.read_json('catalog.json')!=base:
+                raise ValueError('Archive changed during import; retry collected package')
+            store.json('catalog.json',catalog,mutable=True)
+        return
     sha = hashlib.sha256(raw).hexdigest()
     catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
                'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
@@ -194,7 +218,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
             if commit_callback:commit_callback(snapshot,previous,base)
-            else:commit_snapshot(store, snapshot, encoded(snapshot), base=base, previous=previous)
+            else:commit_snapshot(store, snapshot, base=base, previous=previous)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):

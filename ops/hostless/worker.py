@@ -23,6 +23,7 @@ for directory in ('collect','drive','local-storage'):
 
 from planning import plan
 from memory import release as release_memory
+from memory import measurement
 from drive_store import encoded, from_environment
 from publish import load_snapshot
 from publish_incremental import drain, deliver, PENDING
@@ -41,6 +42,10 @@ def release_sha():
 
 def emit(event, **fields):
     print(json.dumps({'event':event,'at':datetime.now(timezone.utc).isoformat(),**fields}),flush=True)
+
+
+def memory_phase(phase):
+    emit('memory_phase',phase=phase,**measurement())
 
 
 def collection_fingerprint():
@@ -111,7 +116,9 @@ class Pending:
 
     def recover(self,store):
         self.journal.check_session()
+        memory_phase('pending_fetch_before')
         row=self.db.execute('SELECT * FROM runtime_pending WHERE slot=1').fetchone()
+        memory_phase('pending_fetch_after')
         if row is None:return False
         blob=bytes(row['package'])
         if hashlib.sha256(blob).hexdigest()!=row['digest']:raise ValueError('pending_checksum')
@@ -121,8 +128,10 @@ class Pending:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
             self.journal.check_session()
             try:
+                memory_phase('pending_publish_before')
                 if self.feed:drain(store,package,report,journal=self.feed)
                 else:drain(store,package,report,before_readback=before_archive_readback)
+                memory_phase('pending_publish_after')
             except Exception:
                 self.write_failures+=1
                 emit('archive_write_failed',run_id=report['run_id'],failures=self.write_failures)
@@ -200,9 +209,11 @@ def collect(catalog,state,registry,output,schedule=None,progress=None):
                         schedule.quarantine(source,'invalid_or_oversized_result',time.time())
                         emit('source_result_quarantined',platform=source['platform'])
                     path.unlink()  # only after durable database INSERT
-            next_progress=0
+            next_progress=0;next_memory=0
             while proc.poll() is None:
                 harvest()
+                if time.monotonic()>=next_memory:
+                    memory_phase('collection_active');next_memory=time.monotonic()+15
                 if progress and time.monotonic()>=next_progress:
                     progress();next_progress=time.monotonic()+2
                 if time.monotonic()>deadline:raise TimeoutError('batch_deadline')
@@ -211,6 +222,7 @@ def collect(catalog,state,registry,output,schedule=None,progress=None):
             # Completed source results survive a later child failure. Unfinished
             # leases are released only after that process group is gone.
             code=proc.returncode
+            memory_phase('collection_exit')
         else:code=proc.wait(timeout=600)
     except BaseException:
         if proc.poll() is None:
@@ -272,14 +284,18 @@ def run():
     pointer=store.read_json('catalog.json')
     if not pointer:raise ValueError('existing_archive_required')
     emit('archive_snapshot_loading',expected_posts=pointer.get('posts'))
+    memory_phase('archive_load_before')
     snapshot=load_snapshot(store,pointer)
+    memory_phase('archive_load_after')
     emit('archive_read_verified',posts=len(snapshot['items']),updated_at=snapshot.get('updated_at'))
     del snapshot
     emit('memory_reclaimed',phase='startup',**release_memory())
     from argus_collectors.postgres import PostgresJournal
     schema='argus_drive_'+hashlib.sha256(store.root.encode()).hexdigest()[:24]
     emit('state_connecting')
+    memory_phase('database_connect_before')
     journal=PostgresJournal(os.environ['DATABASE_URL'],schema=schema)
+    memory_phase('database_connect_after')
     try:
         from schedule_store import ScheduleStore
         schedule=ScheduleStore(journal.db.connection)
@@ -292,13 +308,19 @@ def run():
         if os.getenv('ARGUS_ARCHIVE_WRITER_OWNER')!='hostless':
             raise RuntimeError('archive_writer_cutover_not_confirmed')
         # One worker replica; old GitHub writers must be paused before this flag.
+        memory_phase('pending_recovery_before')
         pending.recover(store)
+        memory_phase('pending_recovery_after')
         recover_drive(store,journal)
+        memory_phase('drive_recovery_after')
+        emit('memory_reclaimed',phase='after_pending_recovery',**release_memory())
         from feed_journal import FeedJournal
-        feed=FeedJournal(store)
+        feed=FeedJournal(store,observe=memory_phase)
         pending.feed=feed
         from comments_store import Comments
+        memory_phase('comments_init_before')
         comments=Comments(journal.db.connection)
+        memory_phase('comments_init_after')
         from comments_ai import CommentAnalysis
         comment_analysis=CommentAnalysis()
         schedule.release_abandoned()
@@ -333,8 +355,11 @@ def run():
             feed.catalog=catalog
             # Start and reap comment work while the news subprocess is active,
             # rather than retaining completed results through long AI/Drive work.
+            memory_phase('comments_sync_before')
             try:comments.sync(feed.snapshot['items'],catalog['sources'])
             except Exception as error:emit('comments_sync_failed',error_type=type(error).__name__)
+            memory_phase('comments_sync_after')
+            emit('memory_reclaimed',phase='after_comments_sync',**release_memory())
             service_comments(comments,journal)
             enabled={r['platform'] for r in registry['collectors'] if r['enabled']}
             schedule.sync(catalog,state,enabled)
@@ -359,7 +384,9 @@ def run():
                         schedule.release_abandoned()
             else:emit('no_due_sources',lane='all')
             with tempfile.TemporaryDirectory(prefix='argus-merge-') as temporary:
+                memory_phase('assemble_before')
                 batch=assemble(schedule,Path(temporary))
+                memory_phase('assemble_after')
                 if batch:
                     package,report=batch
                     pending.stage(package,report)
