@@ -82,6 +82,16 @@ def collector_environment(run_id):
     allowed={'PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH',
              'ARGUS_X_BEARER_TOKEN','ARGUS_MAX_BOT_TOKEN','ARGUS_VK_TOKEN'}
     env={k:v for k,v in os.environ.items() if k in allowed}
+    # Forward only explicitly configured, noncredential reader switches. Do not
+    # enable adapters implicitly or grant child processes archive access.
+    flags={'ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
+           'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
+           'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
+           'ARGUS_ENHANCED_COLLECTION'}
+    for name in flags:
+        if os.environ.get(name) in ('0','1'):env[name]=os.environ[name]
+    if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') in ('true','false'):
+        env['ARGUS_FACEBOOK_BROWSER_ONLY']=os.environ['ARGUS_FACEBOOK_BROWSER_ONLY']
     env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_RUN_ID=run_id,
                PYTHONUNBUFFERED='1',PYTHONDONTWRITEBYTECODE='1')
     return env

@@ -122,6 +122,11 @@ class ScheduleStore:
             ORDER BY priority DESC, last_reserved_at, next_check_at, id''',
             (now,'%"repaired_timeout_retry"%',now)).fetchall()
         rows=[row for row in rows if row['next_check_at']<=now or repaired_timeout_retry(row,now)]
+        # Priority grants a bounded head start, never permanent precedence over
+        # an older eligible reservation. Stored Retry-After/circuits still gate
+        # eligibility above/below; no deadline is shortened by this ordering.
+        rows.sort(key=lambda row: (max(row['last_reserved_at'],row['next_check_at'])
+                                   - 30*max(-10,min(10,row['priority'])),row['id']))
         # Requests reorder only eligible work. Leases, retry deadlines, shared
         # circuits and acknowledgement remain authoritative, including retries.
         rows = sorted(rows, key=lambda row: not collection_requested(row, now))

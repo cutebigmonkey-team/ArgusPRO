@@ -48,6 +48,19 @@ class WorkerSafety(unittest.TestCase):
         self.assertNotIn('GITHUB_ACTIONS',env)
         self.assertNotIn('TYPESAFE_API_KEY',env)
 
+    def test_configured_readers_reach_child_without_enabling_other_adapters(self):
+        settings={'ARGUS_SOCIAL_COLLECTION':'1','ARGUS_SOURCE_ADAPTERS':'0',
+                  'ARGUS_FACEBOOK_GRAPH':'invalid','ARGUS_FACEBOOK_BROWSER_ONLY':'true',
+                  'ARGUS_DRIVE_FOLDER_ID':'private','ARGUS_SOURCE_ACTOR_TOKEN':'private'}
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('test')
+        self.assertEqual(env['ARGUS_SOCIAL_COLLECTION'],'1')
+        self.assertEqual(env['ARGUS_SOURCE_ADAPTERS'],'0')
+        self.assertEqual(env['ARGUS_FACEBOOK_BROWSER_ONLY'],'true')
+        for name in ('ARGUS_FACEBOOK_GRAPH','ARGUS_ENHANCED_COLLECTION',
+                     'ARGUS_DRIVE_FOLDER_ID','ARGUS_SOURCE_ACTOR_TOKEN'):
+            self.assertNotIn(name,env)
+
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}
         merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'enabled':False}]})

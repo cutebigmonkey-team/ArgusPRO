@@ -80,6 +80,25 @@ class DurableSchedule(unittest.TestCase):
     def tearDown(self):
         self.db.close();self.temp.cleanup()
 
+    def test_priority_has_bounded_advantage_over_overdue_sources(self):
+        self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+        high={**source('high','rss'),'priority':10}
+        low={**source('low','rss'),'priority':-10}
+        self.queue.sync({'sources':[high,low]}, {}, {'rss'})
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1000,last_reserved_at=1000 WHERE id=?',('low',))
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1700,last_reserved_at=1700 WHERE id=?',('high',))
+        self.db.commit()
+        self.assertEqual(self.queue.claim(1701,limit=1)[0]['id'],'low')
+
+    def test_old_platform_gets_turn_despite_fresh_high_priority_platform(self):
+        self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+        self.queue.sync({'sources':[{**source('rss','rss'),'priority':10},
+                                    {**source('tg','telegram'),'priority':0}]}, {}, {'rss','telegram'})
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1000,last_reserved_at=1000 WHERE id=?',('tg',))
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1400,last_reserved_at=1400 WHERE id=?',('rss',))
+        self.db.commit()
+        self.assertEqual(self.queue.claim(1401,limit=1)[0]['platform'],'telegram')
+
     def test_two_connections_cannot_claim_same_source(self):
         first=self.queue.claim(1000,limit=10)
         other=self.open()

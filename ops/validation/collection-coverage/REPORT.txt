@@ -1,0 +1,37 @@
+ARGUS coverage investigation — 2026-11-11
+
+PRODUCTION ACCESS: Hostless connector removed from session; plugin search found no replacement. Current deployment, private source registry, DB job state, Drive receipts and authenticated feed are UNVERIFIED. GitHub deployment records list Pages deployments only. Do not use Nov10 CrashLoop evidence as current health. Public frontend HTTP200 proves shell availability only.
+
+Reproducible fixes on top of exact memory recovery6b4ae96:
+- Preserve explicitly configured allowlisted public collector switches in child environment; no implicit adapter enablement or archive credential inheritance.
+- Replace unlimited strict-priority precedence with bounded priority advantage in scheduler eligible ordering; deadlines/circuits/leases/pending protection retained.
+- Enrich existing monitoring schema with per-platform attempts/checks/failures/overdue, actual first-archive5/15/60-minute counts, verification time, history/error state. Disabled sources no longer inflate hourly coverage. Unknown availability/latest-public comparisons remain unknown.
+- Read-only DB/Drive audit command exports every source and checkpoint, pending status, runtime enablement and registry configuration without starting collectors or acquiring writer locks.
+
+TABLE: counts below are ENABLED SHIPPED CATALOG ONLY, not private production registry. Checked-in5m, newly archived and overdue in production are unknown for every row. One public-source sample/platform collected2026-11-11T05:34–05:36Z; no production ingestion or display verification.
+Platform | shipped sources | production checked5m | production new archives | production overdue | public sample result
+facebook | 269 | unknown | unknown | unknown | ok, 3 fetched
+instagram | 628 | unknown | unknown | unknown | ok, 2 fetched
+mailru | 3 | unknown | unknown | unknown | timeout, 0 fetched
+ok | 4 | unknown | unknown | unknown | timeout, 0 fetched
+rss | 66 | unknown | unknown | unknown | timeout, 0 fetched
+rutube | 4 | unknown | unknown | unknown | timeout, 0 fetched
+telegram | 57 | unknown | unknown | unknown | timeout, 0 fetched
+threads | 9 | unknown | unknown | unknown | ok, 2 fetched
+tiktok | 35 | unknown | unknown | unknown | unverified_markup, 0 fetched
+vk | 12 | unknown | unknown | unknown | timeout, 0 fetched
+whatsapp | 3 | unknown | unknown | unknown | verified_post_identity_unavailable, 0 fetched
+x | 31 | unknown | unknown | unknown | robots_denied, 0 fetched
+youtube | 74 | unknown | unknown | unknown | partial_results, 0 fetched
+
+Public sample:7 unique posts (Facebook3, Instagram2, Threads2). Instagram dates unavailable; latest dated sample Facebook2026-11-06, Threads2026-10-17. These do not establish current news freshness or latest-public completeness. YouTube retained28 unfinished ranges. X robots_denied is respected, not bypassed. WhatsApp identity unavailable and TikTok unverified_markup remain explicit limitations. RSS/Telegram/VK/OK/etc. timeouts are sample observations, not proof of global platform outage. Probe container exited0/OOMKilled=false. Browser emitted a detached-frame future warning; complete cleanup/resource-peak evidence for this network sample was not captured, so do not claim full browser/memory acceptance for it.
+
+Memory: existing archive/journal allocation changes untouched. Targeted monitor benchmark on50,924 rows/1,317 sources allocated peak644,614 additional Python bytes, retained643,646; isolated container peak30,289,920 bytes under805,306,368, swap0, memory.events max/oom/oom_kill0. This is NOT the full worker/browser peak; enabling previously suppressed configured readers needs representative workload acceptance before rollout.
+
+Freshness and archive throughput: unknown without fresh production receipts;7 fetched public records are not7 new archived records. No production checkpoints, comments, pending results, PostgreSQL, Drive, collector enablement or Render settings changed.
+
+Next execution: reconnect read-only Hostless worker/deployment/log/metric access and an authorized DB/Drive reader. Verify actual deployedSHA and compare collection fingerprint with6b4ae96 and updated collectors before selecting production changes. Run audit_collection.py --schema ACTUAL_EXISTING_SCHEMA --output PRIVATE_NEW_FILE using existing authorized environment; never paste credentials. Audit initializes no schema and obtains no writer lock.
+
+Rollout only after actual causes and data are correlated: review PR; validate effective enabled adapter set under768MiB/no swap; preserve config/data; owner-approved single-writer deployment;>=30min stable plus3 durable fresh-publication cycles; correlate canonical IDs to Drive and rendered ARGUS feed, source cursors and backlog; stop on failed acceptance without silent old-image fallback. No merge/deploy/restart/Render activation authorized or executed.
+
+Final targeted gate:55 tests passed in the isolated Python3.12 production image; see local /tmp/argus-coverage-evidence/final-tests.log.
