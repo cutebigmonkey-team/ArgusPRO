@@ -138,7 +138,7 @@ class ScheduleStore:
         for row in rows:
             platform=json.loads(row['source'])['platform']
             groups.setdefault(platform,[]).append(row)
-        first=[]
+        first=[];live_remainder=[]
         for candidates in groups.values():
             live=[]
             for row in candidates:
@@ -150,9 +150,22 @@ class ScheduleStore:
                         health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
                     live.append(row)
             requested=[row for row in candidates if collection_requested(row, now)]
-            first.append((requested or live or candidates)[0])
+            overdue=[row for row in candidates
+                     if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
+            # When a platform can afford only one reader, alternate an aged
+            # source with its fresh publisher. Persistent reservation times
+            # survive restart; admitting a live peer must not consume every
+            # turn while older eligible work waits forever.
+            last_turn=max(row['last_reserved_at'] for row in candidates)
+            last_live=max((row['last_reserved_at'] for row in live),default=-1)
+            aged=overdue if live and last_live>=last_turn else []
+            picked=(requested or aged or live or candidates)[0]
+            first.append(picked)
+            if live and picked['id']!=live[0]['id']:
+                live_remainder.append(live[0])
         reserved={row['id'] for row in first}
-        rest=[row for row in rows if row['id'] not in reserved]
+        live_ids={row['id'] for row in live_remainder}
+        rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
         probed=set()

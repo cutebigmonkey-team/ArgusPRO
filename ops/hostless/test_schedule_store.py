@@ -252,6 +252,38 @@ class DurableSchedule(unittest.TestCase):
         self.assertIn('rss',{s['id'] for s in selected})
         self.assertEqual(sum(s['id'].startswith('a') for s in selected),2)
 
+    def test_overdue_source_gets_turn_when_live_peer_exhausts_platform_budget(self):
+        live=source('z','instagram');old=source('old','instagram')
+        health={'url':live['url'],'last_checked_at':iso(1900),'last_success_at':iso(1900),
+                'last_post_published_at':iso(1900),'collector_status':'ok','next_check_at':iso(1990)}
+        self.queue.sync({'sources':[old,live]}, {'incremental_polling':{'z':health}}, {'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=60')
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=1900 WHERE id=?',('z',))
+        self.db.commit()
+        self.assertIn('old',{s['id'] for s in self.queue.claim(2000,limit=64)})
+
+    def test_aged_turn_does_not_starve_live_news_or_discard_history_after_restart(self):
+        live=source('z','instagram');old=source('old','instagram')
+        health={'url':live['url'],'last_checked_at':iso(1900),'last_success_at':iso(1900),
+                'last_post_published_at':iso(1900),'collector_status':'ok','next_check_at':iso(1990)}
+        self.queue.sync({'sources':[old,live]}, {'incremental_polling':{'z':health,
+                        'old':{'url':old['url'],'remaining_ranges':7,'next_check_at':iso(1000)}}}, {'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=60')
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=1900 WHERE id=?',('z',))
+        self.db.commit()
+        first=self.queue.claim(2000,limit=64)
+        self.assertEqual([s['id'] for s in first],['old'])
+        # A restart releases the old lease under the existing writer lock;
+        # the reservation timestamp, pending data and source health survive.
+        self.queue.release_abandoned();self.db.commit()
+        restarted=ScheduleStore(self.db,sqlite=True)
+        self.assertEqual([s['id'] for s in restarted.claim(2001,limit=64)],['z'])
+        row=self.queue.execute('SELECT health FROM runtime_schedule WHERE id=?',('z',)).fetchone()
+        self.assertEqual(json.loads(row['health'])['last_post_published_at'],iso(1900))
+
+        old_row=self.queue.execute('SELECT health FROM runtime_schedule WHERE id=?',('old',)).fetchone()
+        self.assertEqual(json.loads(old_row['health'])['remaining_ranges'],7)
+
     def test_live_preference_never_bypasses_retry_after(self):
         live=source('z','instagram')
         health={'url':live['url'],'last_checked_at':iso(900),'last_success_at':iso(900),

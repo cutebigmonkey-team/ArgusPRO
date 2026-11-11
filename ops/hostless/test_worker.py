@@ -61,6 +61,21 @@ class WorkerSafety(unittest.TestCase):
                      'ARGUS_DRIVE_FOLDER_ID','ARGUS_SOURCE_ACTOR_TOKEN'):
             self.assertNotIn(name,env)
 
+    def test_every_supported_public_reader_switch_preserves_explicit_on_and_off(self):
+        names=('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
+               'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
+               'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
+               'ARGUS_ENHANCED_COLLECTION')
+        for value in ('0','1'):
+            with self.subTest(value=value),patch.dict(os.environ,{k:value for k in names},clear=True):
+                env=worker.collector_environment('flags')
+                self.assertEqual({k:env[k] for k in names},{k:value for k in names})
+        for value in ('true','false'):
+            with patch.dict(os.environ,{'ARGUS_FACEBOOK_BROWSER_ONLY':value},clear=True):
+                self.assertEqual(worker.collector_environment('flags')['ARGUS_FACEBOOK_BROWSER_ONLY'],value)
+        with patch.dict(os.environ,{},clear=True):
+            self.assertFalse(set(names)&set(worker.collector_environment('flags')))
+
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}
         merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'enabled':False}]})
