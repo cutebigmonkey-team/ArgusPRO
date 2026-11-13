@@ -101,3 +101,52 @@ class IndexedJournalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'feed_item_too_large'):self.feed.deliver(package,self.report())
         self.assertIsNone(self.store.read_json(HEAD))
         self.assertIsNone(self.store.read_json('collection-cursors.json'))
+
+    def test_bootstrap_fetches_each_verified_page_once(self):
+        from collections import Counter
+        for n in range(1,4):self.feed.deliver(self.package(n),self.report())
+        read=self.store.read_bytes;calls=Counter()
+        def count(name,limit):
+            if name.startswith('live-'):calls[name]+=1
+            return read(name,limit)
+        with patch.object(self.store,'read_bytes',side_effect=count):
+            restored=IndexedFeedJournal(self.store)
+            try:self.assertEqual(restored.index.count(),4)
+            finally:restored.close()
+        self.assertEqual(len(calls),3);self.assertTrue(all(n==1 for n in calls.values()))
+
+    def test_ambiguous_head_retry_never_reloads_full_archive(self):
+        package=self.package(1);report=self.report();write=self.store.json;lost=[False]
+        def lose(name,value,mutable=False):
+            answer=write(name,value,mutable)
+            if name==HEAD and not lost[0]:lost[0]=True;raise TimeoutError('lost acknowledgement')
+            return answer
+        with patch.object(self.store,'json',side_effect=lose):
+            with self.assertRaises(TimeoutError):self.feed.deliver(package,report)
+        with patch('indexed_journal.load_base_snapshot',side_effect=AssertionError('unnecessary archive reload')):
+            self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),2)
+        self.assertTrue(self.feed.reconciled)  # recovered edits/posts require a bounded comments resweep
+        self.assertEqual(report['new_to_archive'],1)
+
+    def test_failed_local_index_after_remote_commit_reconciles_tail(self):
+        package=self.package(1);report=self.report()
+        with patch.object(self.feed.index,'put',side_effect=OSError('local transaction interrupted')):
+            with self.assertRaises(OSError):self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),1)
+        with patch('indexed_journal.load_base_snapshot',side_effect=AssertionError('unnecessary archive reload')):
+            self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),2)
+        self.assertEqual(report['new_to_archive'],1)
+
+    def test_corrupted_recovery_page_is_never_skipped(self):
+        package=self.package(1);report=self.report();write=self.store.json
+        def lose(name,value,mutable=False):
+            answer=write(name,value,mutable)
+            if name==HEAD:raise TimeoutError('lost acknowledgement')
+            return answer
+        with patch.object(self.store,'json',side_effect=lose):
+            with self.assertRaises(TimeoutError):self.feed.deliver(package,report)
+        head=self.store.read_json(HEAD);self.store.files['live-'+head['sha']+'.json']=b'corrupt'
+        with self.assertRaisesRegex(ValueError,'checksum'):self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),1)

@@ -11,10 +11,11 @@ from archive_index import ArchiveIndex,Rows
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
+from verified_replay import VerifiedReplay
 
 
 class IndexedFeedJournal(FeedJournal):
-    def __init__(self,store,*,observe=lambda phase:None):
+    def __init__(self,store,*,observe=lambda phase:None,restore_cursors=True):
         self.store=store
         self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
         self.index=None
@@ -23,18 +24,17 @@ class IndexedFeedJournal(FeedJournal):
             observe('index_bootstrap_before')
             self.base=store.read_json('catalog.json')
             self.head=store.read_json(HEAD)
-            with self.index.db:
+            with self.index.db,VerifiedReplay(MAX_REPLAY_PAGES) as pages:
                 meta=load_base_snapshot(store,self.base,item_consumer=lambda row:self.index.put(row,initial=True))
-                floor=sequence(meta.get(CHECKPOINT));cursor=self.head;pages=[]
+                floor=sequence(meta.get(CHECKPOINT));cursor=self.head
                 # Only descriptors remain in memory; each decoded page is discarded.
                 while sequence(cursor)>floor:
                     if len(pages)>=MAX_REPLAY_PAGES:raise ValueError('feed_compaction_required')
                     page=read_page(store,cursor)
                     if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
-                    pages.append(cursor);cursor=page.get('previous')
+                    pages.append(page);cursor=page.get('previous')
                 if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
-                for descriptor in reversed(pages):
-                    page=read_page(store,descriptor)
+                for page in pages:
                     for row in page['items']:self.index.put(row)
                     package=page.get('package_id')
                     if package and package not in meta['packages']:meta['packages'].append(package)
@@ -43,18 +43,22 @@ class IndexedFeedJournal(FeedJournal):
                     del page
             meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
+            self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
             self.verify_head()
             self.compacted=time.monotonic();self.pages=len(pages);self.bytes=0
             self.last_write_seconds=None;self.verified_state=None;self.monitor=None;self.catalog=None
-            from cursor_journal import CursorJournal
-            self.cursor=CursorJournal(store)
-            self.verified_state=self.cursor.state
+            self.cursor=None
+            if restore_cursors:self.restore_cursors()
             from analytics_snapshot import AnalyticsIndex
             self.analytics=AnalyticsIndex(self.index.rows(),(store.read_json('sources.json') or {}).get('sources',[]))
-            self.changed=[]
+            self.changed=[];self.reconciled=False
             observe('index_bootstrap_after')
         except BaseException:
             self.close();raise
+
+    def restore_cursors(self):
+        from cursor_journal import CursorJournal
+        self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
 
     def commit(self,snapshot,previous,base):
         # Existing upload, page integrity, fencing and final HEAD readback protocol.
@@ -63,15 +67,48 @@ class IndexedFeedJournal(FeedJournal):
             for item in snapshot['items']:self.index.put(item)
         self.changed=snapshot['items']
         self.snapshot={**self.snapshot,'items':Rows(self.index)}
+        self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
 
     def deliver(self,package,report):
         if getattr(self,'invalid',False):
-            store=self.store;catalog=self.catalog;self.close();self.__init__(store);self.catalog=catalog
+            self.reconcile()
         try:return self._deliver(package,report)
         except BaseException:
             # A lost HEAD acknowledgement is ambiguous: rebuild from Drive
             # before retry, never advance SQL or guess that the upload failed.
             self.invalid=True;raise
+
+    def reconcile(self):
+        # Failed upload/readback does not imply the remote write failed. Reconcile
+        # only the verified tail since our last committed local index checkpoint.
+        if self.store.read_json('catalog.json')!=self.base:
+            # A genuinely different compacted base requires full verification.
+            store=self.store;catalog=self.catalog;self.close();self.__init__(store);self.catalog=catalog
+            self.invalid=False;self.reconciled=True;return
+        head=self.store.read_json(HEAD);cursor=head;meta=dict(self.index_snapshot)
+        with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+            while sequence(cursor)>sequence(self.index_head):
+                page=read_page(self.store,cursor);pages.append(page);cursor=page.get('previous')
+            if cursor!=self.index_head:raise ValueError('feed_recovery_checkpoint_mismatch')
+            with self.index.db:
+                for page in pages:
+                    for row in page['items']:self.index.put(row)
+                    package=page.get('package_id')
+                    if package and package not in meta['packages']:meta['packages']=[*meta['packages'],package]
+                    if package:meta['collection_deltas']={**meta.get('collection_deltas',{}),package:page.get('new_keys',[])}
+                    meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+                if self.store.read_json(HEAD)!=head or self.store.read_json('catalog.json')!=self.base:
+                    raise ValueError('feed_changed_during_recovery')
+            self.pages+=len(pages);self.bytes+=pages.size
+        meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
+        self.head=head;self.index_head=head
+        self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:head}
+        self.index_snapshot=dict(self.snapshot)
+        from cursor_journal import CursorJournal
+        self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
+        from analytics_snapshot import AnalyticsIndex
+        self.analytics=AnalyticsIndex(self.index.rows(),(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[]))
+        self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 
     def _deliver(self,package,report):
         from collection_state import commit

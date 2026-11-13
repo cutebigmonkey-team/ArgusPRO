@@ -97,27 +97,38 @@ class ScheduleStore:
         health = state.get('incremental_polling', {})
         with self.transaction():
             self.execute('UPDATE runtime_schedule SET enabled=0')
-            for source in catalog['sources']:
-                old = self.execute('SELECT * FROM runtime_schedule WHERE id=?', (source['id'],)).fetchone()
-                current = health.get(source['id'], {})
-                if current.get('url') != source['url']: current = {}
-                active = int(source.get('enabled', True) and source['platform'] in enabled)
-                if old and old['failures'] > source.get('control_retry_limit',1000000):active=0
-                if old is None:
-                    self.execute('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',
-                                 (source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),source.get('priority',0)))
-                else:
-                    # A changed URL must never inherit the previous URL's cursor/health.
-                    changed = json.loads(old['source'])['url'] != source['url']
-                    self.execute('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',
-                                 (json.dumps(source),active,max(-10,min(10,int(source.get('priority',0)))),source['id']))
-                    if not old['failures'] and not old['lease_token'] and json.loads(old['source']).get('control_interval') != source.get('control_interval'):
-                        self.execute('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',
-                                     (old['last_completed_at']+source.get('control_interval',300),source['id']))
-                    pending = self.execute('SELECT source_id FROM runtime_results WHERE source_id=?',(source['id'],)).fetchone()
-                    if not pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
-                        self.execute('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',
-                                     (json.dumps(current),stamp(current.get('next_check_at')),stamp(current.get('last_checked_at')),stamp(current.get('last_checked_at')),source['id']))
+            sources=catalog['sources']
+            for offset in range(0,len(sources),128):
+                batch=sources[offset:offset+128];ids=[s['id'] for s in batch]
+                marks=','.join('?' for _ in ids)
+                existing={r['id']:r for r in self.execute('SELECT * FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
+                pending={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results WHERE source_id IN ('+marks+')',ids).fetchall()}
+                inserts=[];updates=[];intervals=[];restored=[]
+                for source in batch:
+                    old=existing.get(source['id']);current=health.get(source['id'],{})
+                    if current.get('url')!=source['url']:current={}
+                    active=int(source.get('enabled',True) and source['platform'] in enabled)
+                    if old and old['failures']>source.get('control_retry_limit',1000000):active=0
+                    priority=max(-10,min(10,int(source.get('priority',0))))
+                    if old is None:
+                        inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
+                        continue
+                    previous=json.loads(old['source']);changed=previous['url']!=source['url']
+                    updates.append((json.dumps(source),active,priority,source['id']))
+                    if not old['failures'] and not old['lease_token'] and previous.get('control_interval')!=source.get('control_interval'):
+                        intervals.append((old['last_completed_at']+source.get('control_interval',300),source['id']))
+                    if source['id'] not in pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
+                        restored.append((json.dumps(current),stamp(current.get('next_check_at')),stamp(current.get('last_checked_at')),stamp(current.get('last_checked_at')),source['id']))
+                operations=[
+                    ('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',inserts),
+                    ('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',updates),
+                    ('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',intervals),
+                    ('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',restored)]
+                cursor=self.db.cursor()
+                try:
+                    for query,values in operations:
+                        if values:cursor.executemany(query if self.sqlite else query.replace('?','%s'),values)
+                finally:cursor.close()
 
     def release_abandoned(self):
         # Called only after acquiring the archive-wide session lock: the prior

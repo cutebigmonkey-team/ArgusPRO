@@ -198,6 +198,31 @@ class ContinuousTests(unittest.TestCase):
         with patch('continuous.time.time',return_value=now+2):loop.tick()
         self.assertEqual({job.sources[0]['id'] for job in loop.jobs.values()},{'tg-one','tg-two','slow'})
 
+    def test_wrong_package_ack_never_deletes_source_results(self):
+        source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
+        self.stage(1024**2);item=self.pending.prepare()
+        self.db.commit()  # emulate the production autocommit durable pending boundary
+        self.pending.publish(self.store,item)
+        item['digest']='wrong'
+        with self.assertRaisesRegex(ValueError,'pending_ack_conflict'):self.pending.acknowledge(item)
+        self.assertEqual(len(self.schedule.pending()),1)
+        self.assertIsNotNone(self.pending.prepare())
+
+    def test_comment_sql_failure_does_not_stop_verified_post_delivery(self):
+        from contextlib import nullcontext
+        from comment_maintenance import CommentMaintenance
+        comments=CommentMaintenance(SimpleNamespace(transaction=nullcontext),self.feed,Mock(),lambda:None)
+        loop=self.loop();loop.maintenance=lambda:comments.step(self.catalog['sources']);loop.next_maintenance=0
+        with patch('comments_store.Comments',side_effect=RuntimeError('comment SQL unavailable')):
+            deadline=time.monotonic()+5
+            while self.feed.index.count()==0:
+                loop.tick()
+                if time.monotonic()>deadline:self.fail('comment failure blocked post delivery')
+                time.sleep(.005)
+            self.finish(loop)
+        self.assertEqual(comments.status,'degraded')
+        self.assertGreater(self.feed.index.count(),0)
+
     def test_memory_pressure_stops_admission_but_not_delivery(self):
         source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
         loop=self.loop();loop.can_admit=lambda:False

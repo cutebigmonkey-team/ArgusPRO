@@ -94,6 +94,7 @@ class WorkerSafety(unittest.TestCase):
         journal.db.connection.execute.return_value.fetchone.return_value={
             'package':blob,'digest':hashlib.sha256(blob).hexdigest(),
             'report':json.dumps({'run_id':'one','sources':[]})}
+        journal.db.connection.execute.return_value.rowcount=1
         journal.db.connection.execute.reset_mock()
         return pending,journal
 
@@ -105,8 +106,11 @@ class WorkerSafety(unittest.TestCase):
 
     def test_pending_removed_only_after_successful_archive_ack(self):
         pending,journal=self.pending()
-        with patch.object(worker,'drain') as drain, patch.object(worker,'emit'):
+        with patch.object(worker,'drain') as drain, patch.object(worker,'emit') as emit:
             self.assertTrue(pending.recover(Mock()))
+        names=[call.args[0] for call in emit.call_args_list]
+        self.assertLess(names.index('drive_delivery_verified'),names.index('pending_acknowledged'))
+        self.assertLess(names.index('pending_acknowledged'),names.index('temporary_package_cleaned'))
         drain.assert_called_once()
         self.assertIn('DELETE',journal.db.connection.execute.call_args.args[0])
 

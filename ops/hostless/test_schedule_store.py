@@ -305,5 +305,17 @@ class DurableSchedule(unittest.TestCase):
                         {'incremental_polling':{'z':health}},{'instagram'})
         self.assertEqual([s['id'] for s in self.queue.claim(1000,limit=1)],['a'])
 
+    def test_registry_reconciliation_prefetches_bounded_chunks_and_preserves_leases(self):
+        sources=[source(str(i),'rss') for i in range(1000)]
+        self.queue.sync({'sources':sources},{},{'rss'})
+        leased=self.queue.claim(1000,limit=1)[0]
+        statements=[];self.db.set_trace_callback(statements.append)
+        self.queue.sync({'sources':sources},{},{'rss'})
+        self.db.set_trace_callback(None)
+        selects=[q for q in statements if q.startswith('SELECT')]
+        self.assertEqual(len(selects),16)  # two prefetches for each 128-source chunk
+        row=self.queue.execute('SELECT lease_token FROM runtime_schedule WHERE id=?',(leased['id'],)).fetchone()
+        self.assertEqual(row['lease_token'],leased['_lease_token'])
+
 
 if __name__=='__main__':unittest.main()

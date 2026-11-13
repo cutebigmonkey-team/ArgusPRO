@@ -171,7 +171,7 @@ class StartupTests(unittest.TestCase):
 
     def test_session_change_after_index_read_still_prevents_startup_writes(self):
         self.journal.check_session.side_effect=[None,RuntimeError('database_session_changed_use_session_pooling')]
-        self.failed('runtime_state_initialization','database_session_changed')
+        self.failed('journal_verification','database_session_changed')
         self.journal.close.assert_called_once()
 
     def test_index_failure_releases_session_without_touching_archive(self):
@@ -189,14 +189,16 @@ class StartupTests(unittest.TestCase):
         with patch.object(worker,'with_submissions',side_effect=RuntimeError(SECRET)):
             self.failed('source_configuration','source_configuration_failed')
 
-    def test_late_state_failure_rolls_back_scheduler_and_comments(self):
-        original=Comments.sync
-        def fail(comments,*args,**kwargs):
-            original(comments,*args,**kwargs)
-            comments.sql('UPDATE runtime_schedule SET priority=99')
+    def test_late_registry_failure_rolls_back_scheduler(self):
+        original=ScheduleStore.sync
+        def fail(schedule,*args,**kwargs):
+            original(schedule,*args,**kwargs)
+            schedule.execute('UPDATE runtime_schedule SET priority=99')
             raise RuntimeError(SECRET)
-        with patch.object(Comments,'sync',new=fail):
-            self.failed('runtime_state_initialization','runtime_state_initialization_failed')
+        with patch.object(ScheduleStore,'sync',new=fail):
+            with self.assertRaises(StartupFailure) as caught:runtime.run(worker)
+        self.assertEqual(caught.exception.phase,'source_registry_reconciliation')
+        self.unchanged()
 
     def test_executor_initialization_failure_rolls_back_sql(self):
         with patch.object(runtime,'Loop',side_effect=RuntimeError(SECRET)):
@@ -212,7 +214,7 @@ class StartupTests(unittest.TestCase):
         self.journal.close.assert_called_once();self.loop.close.assert_called_once()
         started=[e['phase'] for e in self.events if e['event']=='startup_phase_started']
         completed=[e['phase'] for e in self.events if e['event']=='startup_phase_completed']
-        self.assertEqual(set(started),set(PHASES)-{'preflight_archive_read','runtime_import'})
+        self.assertEqual(set(started),set(PHASES)-{'preflight_archive_read','runtime_import','comments_initialization','comments_synchronization'})
         self.assertEqual(set(started),set(completed))
 
     def test_preflight_does_not_acquire_writer_or_mutate(self):
@@ -230,7 +232,7 @@ class StartupTests(unittest.TestCase):
         self.recover.side_effect=RuntimeError(SECRET)
         with self.assertRaises(RuntimeError):runtime.run(worker)
         self.assertIn('startup_completed',[e['event'] for e in self.events])
-        self.assertNotIn('startup_phase_failed',[e['event'] for e in self.events])
+        self.assertEqual([e['phase'] for e in self.events if e['event']=='startup_phase_failed'],['pending_recovery'])
         self.assertEqual(next(e['error_code'] for e in self.events if e['event']=='runtime_recovery_failed'),'pending_recovery_failed')
         self.assertEqual(self.store.files,self.before_drive)
         self.assertEqual(self.db.execute('SELECT package FROM runtime_pending').fetchone()['package'],b'pending-bytes')

@@ -40,6 +40,11 @@ class ArchiveIndex:
         for key in identity_keys(item):
             self.db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO NOTHING',(key,sid))
 
+    def after(self,cursor=None,limit=128):
+        for row in self.db.execute('SELECT id,payload FROM posts WHERE id>? ORDER BY id LIMIT ?',
+                                   (cursor or '',limit)):
+            yield row[0],json.loads(row[1])
+
     def __contains__(self,key): return self.resolve(key) is not None
     def resolve(self,key):
         row=self.db.execute('SELECT id FROM aliases WHERE key=?',(key,)).fetchone()

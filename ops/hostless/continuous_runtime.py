@@ -12,13 +12,14 @@ from indexed_journal import IndexedFeedJournal
 from schedule_store import ScheduleStore
 from serialized_db import Connection
 from control import Control,apply_catalog
+from comment_maintenance import CommentMaintenance
 from startup import Startup,StartupCheckFailed,error_type,known_code
 
 
-def open_journal(dsn,schema):
+def open_journal(dsn,schema,*,emit=lambda *args,**kwargs:None,stop=None):
     # Keep the pinned session-lock implementation; never reconnect or steal locks.
-    from argus_collectors.postgres import PostgresJournal
-    return PostgresJournal(dsn,schema=schema)
+    from session_store import open_session
+    return open_session(dsn,schema,emit,stop.wait if stop is not None else time.sleep)
 
 
 def run(w):
@@ -59,12 +60,17 @@ def run(w):
             w.emit('preflight_ok',mode='preflight',base_posts=count,tls='verify-full');return
         with phases.phase('database_session'):
             schema='argus_drive_'+hashlib.sha256(store.root.encode()).hexdigest()[:24]
-            journal=open_journal(os.environ['DATABASE_URL'],schema)
+            journal=open_journal(os.getenv('ARGUS_DATABASE_SESSION_URL') or os.environ['DATABASE_URL'],schema,
+                                 emit=w.emit,stop=w.STOP_REQUESTED)
             guard()
         fenced=FencedStore(store,guard,lock)
         with phases.phase('archive_index_initialization'):
             # Constructor reads verified Drive data into disposable local files only.
-            feed=IndexedFeedJournal(fenced,observe=w.memory_phase)
+            feed=IndexedFeedJournal(fenced,observe=w.memory_phase,restore_cursors=False)
+        with phases.phase('cursor_restoration'):
+            feed.restore_cursors()
+        with phases.phase('journal_verification'):
+            guard();feed.verify_head();feed.cursor.verify()
         with phases.phase('source_configuration'):
             shipped=json.loads((w.OPS/'collect/sources.json').read_bytes())
             remote=w.with_submissions(store,store.read_json('sources.json') or {'sources':[]})
@@ -75,7 +81,8 @@ def run(w):
         # fails. No archive compaction, command processing or pending recovery here.
         with phases.phase('runtime_state_initialization'), db.transaction():
             guard()
-            schedule=ScheduleStore(db)
+            with phases.phase('scheduler_initialization'):
+                schedule=ScheduleStore(db)
             pending=w.Pending(journal,schedule,feed)
             prior_delivery=prior_monitor.get('runtime',{}).get('last_successful_delivery')
             if prior_delivery:
@@ -83,16 +90,15 @@ def run(w):
                     if w.datetime.fromisoformat(prior_delivery.replace('Z','+00:00'))<=w.datetime.now(w.timezone.utc):
                         pending.last_delivery=prior_delivery
                 except (ValueError,TypeError,AttributeError):pass
-            from comments_store import Comments
-            comments=Comments(db)
+            comments=CommentMaintenance(db,feed,w.emit,guard)
             control=Control(schedule)
             _,settings=control.current()
             catalog=apply_catalog(merged,settings)
             state=feed.verified_state
             enabled={row['platform'] for row in registry['collectors'] if row['enabled']}
-            schedule.sync(catalog,state,enabled)
+            with phases.phase('source_registry_reconciliation'):
+                schedule.sync(catalog,state,enabled)
             feed.catalog=catalog
-            comments.sync(feed.index.rows(),catalog['sources'])
             last_report={'run_id':'startup','updated_at':w.datetime.now(w.timezone.utc).isoformat(),
                          'sources':[],'new_to_archive':0,'incremental':True}
             shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False}
@@ -109,20 +115,15 @@ def run(w):
 
             def delivery(item):
                 pending.publish(fenced,item)
-                # Comments are bounded to this package's touched rows; historic jobs
-                # and comments remain untouched. SQL uses the same serialized session.
-                try:
-                    comments.sync(feed.changed,shared['catalog']['sources'])
-                    guard();comments.tick(w.emit)
-                except Exception as error:
-                    guard();shared['comments_retry']=True
-                    w.emit('comments_sync_failed',error_type=type(error).__name__)
                 return item['report']
 
             def on_delivery():
                 nonlocal last_report
                 shared['state']=copy.deepcopy(feed.verified_state or shared['state'])
                 last_report=copy.deepcopy(loop.item['report'])
+                comments.dirty(row['id'] for row in feed.changed)
+                if feed.reconciled:
+                    comments.rescan();feed.reconciled=False
 
             def maintenance():
                 nonlocal last_report
@@ -141,17 +142,18 @@ def run(w):
                     control.sync(fenced,merged)
                     _,settings=control.current()
                     updated=apply_catalog(merged,settings)
+                    if updated!=shared['catalog']:comments.rescan()
                     shared['catalog']=updated;shared['registry']=fresh_registry;feed.catalog=updated
                     shared['refresh']=True
                     control.publish(fenced,schedule,fresh_registry)
                 except Exception as error:
                     guard();w.emit('control_sync_failed',error_type=type(error).__name__)
-                try:
-                    if shared.pop('comments_retry',False):comments.sync(feed.index.rows(),shared['catalog']['sources'])
-                    guard();comments.tick(w.emit);comments.publish(fenced)
-                except Exception as error:
-                    guard();shared['comments_retry']=True
-                    w.emit('comments_cycle_failed',error_type=type(error).__name__)
+                comments.step(shared['catalog']['sources'])
+                if comments.comments is not None and comments.status!='degraded':
+                    try:
+                        guard();comments.comments.tick(w.emit);comments.comments.publish(fenced)
+                    except Exception as error:
+                        guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 return True
 
             with phases.phase('pipeline_initialization'):
@@ -167,12 +169,14 @@ def run(w):
         # Failure leaves its existing retry package intact and does not bypass fencing.
         w.emit('runtime_recovery_started')
         try:
-            w.recover_drive(fenced,journal,feed)
+            from pending_recovery import recover
+            if not recover(w,fenced,journal,feed):
+                w.emit('worker_shutdown',pending_preserved=True);return
             schedule.release_abandoned()
             shared['state']=copy.deepcopy(feed.verified_state)
             if shared['state']!=state:
                 schedule.sync(catalog,shared['state'],enabled)
-            comments.sync(feed.changed,catalog['sources'])
+            comments.dirty(row['id'] for row in feed.changed)
         except Exception as error:
             w.emit('runtime_recovery_failed',error_code=known_code(error) or 'pending_recovery_failed',
                    error_type=error_type(error))
@@ -181,7 +185,11 @@ def run(w):
         next_metrics=0
         while True:
             if w.STOP_REQUESTED.is_set():loop.stop()
-            if not loop.tick():break
+            if next_metrics==0:
+                with phases.phase('pipeline_admission'):
+                    admitted=loop.tick()
+                if not admitted:break
+            elif not loop.tick():break
             with lock:
                 if shared['refresh']:
                     schedule.sync(shared['catalog'],shared['state'],
@@ -190,9 +198,17 @@ def run(w):
                 now=time.monotonic()
                 if now>=next_metrics:
                     from check_metrics import summarize
+                    package_row=schedule.execute('SELECT report FROM runtime_pending WHERE slot=1').fetchone()
+                    package_age=None
+                    if package_row:
+                        try:
+                            staged=w.datetime.fromisoformat(json.loads(package_row['report'])['pending_staged_at'])
+                            package_age=max(0,(w.datetime.now(w.timezone.utc)-staged).total_seconds())
+                        except (KeyError,ValueError,TypeError):pass
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
-                        'pending_delivery_package_age_seconds':None,
+                        'pending_delivery_package_age_seconds':package_age,
+                        'comments_synchronization_status':comments.status,
                         'at':w.datetime.now(w.timezone.utc).isoformat(),
                         'worker_started_at':w.STARTED_AT,'deployment_sha':w.release_sha(),
                         'last_successful_delivery':pending.last_delivery,

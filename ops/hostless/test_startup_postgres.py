@@ -14,7 +14,7 @@ OPS=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(OPS/p) for p in ('hostless','drive','collect','local-storage')]
 import worker
 import continuous_runtime as runtime
-from startup import Startup,StartupFailure
+from startup import Startup,StartupFailure,StartupCheckFailed
 from test_publish import MemoryStore
 from comments_store import Comments
 from schedule_store import ScheduleStore
@@ -61,6 +61,42 @@ class StartupPostgresTests(unittest.TestCase):
         self.owner.check_session();self.assertEqual(self.snapshot(),self.before)
         self.assertEqual(self.store.files,self.before_drive)
 
+    def test_same_pid_without_owned_lock_is_rejected(self):
+        key=int.from_bytes(hashlib.sha256(self.schema.encode()).digest()[:8],'big',signed=True)
+        self.db.execute('SELECT pg_advisory_unlock(%s)',(key,))
+        with self.assertRaises(StartupCheckFailed) as caught:self.owner.check_session()
+        self.assertEqual(str(caught.exception),'database_writer_lock_lost')
+        self.assertEqual(self.snapshot(),self.before)
+
+    def test_real_backend_switch_is_rejected_before_archive_write(self):
+        import psycopg
+        other=psycopg.connect(self.dsn,autocommit=True,row_factory=__import__('psycopg.rows',fromlist=['dict_row']).dict_row)
+        original=self.owner.db.connection
+        try:
+            self.owner.db.connection=other
+            with self.assertRaises(StartupCheckFailed) as caught:self.owner.check_session()
+            self.assertEqual(str(caught.exception),'database_session_changed')
+        finally:
+            self.owner.db.connection=original;other.close()
+        self.owner.check_session();self.assertEqual(self.snapshot(),self.before)
+
+    def test_real_connection_limit_is_distinct_from_writer_contention(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+        from session_store import failure_code
+        role='argus_limit_'+uuid.uuid4().hex
+        self.admin.execute('CREATE ROLE '+role+' LOGIN CONNECTION LIMIT 1')
+        first=None
+        try:
+            first=psycopg.connect(make_conninfo(self.dsn,user=role),autocommit=True)
+            with self.assertRaises(psycopg.Error) as caught:
+                psycopg.connect(make_conninfo(self.dsn,user=role),autocommit=True)
+            self.assertEqual(failure_code(caught.exception),'database_connection_limit')
+            self.owner.check_session();self.assertEqual(self.snapshot(),self.before)
+        finally:
+            if first is not None:first.close()
+            self.admin.execute('DROP ROLE '+role)
+
     def fail_runtime(self,phase):
         events=[];stack=ExitStack()
         with stack:
@@ -76,7 +112,7 @@ class StartupPostgresTests(unittest.TestCase):
             if phase=='archive_index_initialization':
                 stack.enter_context(patch.object(runtime,'IndexedFeedJournal',side_effect=RuntimeError('fixture')))
             else:
-                feed=SimpleNamespace(index=SimpleNamespace(rows=lambda:iter([])),verified_state={'sources':{}},close=Mock())
+                feed=SimpleNamespace(index=SimpleNamespace(rows=lambda:iter([])),verified_state={'sources':{}},close=Mock(),restore_cursors=Mock(),verify_head=Mock(),cursor=SimpleNamespace(verify=Mock()))
                 stack.enter_context(patch.object(runtime,'IndexedFeedJournal',return_value=feed))
                 stack.enter_context(patch.object(worker,'with_submissions',return_value={'sources':[]}))
                 stack.enter_context(patch.object(worker,'merge_catalog',return_value={'sources':[]}))

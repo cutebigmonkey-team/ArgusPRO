@@ -9,6 +9,7 @@ import json
 import time
 from drive_store import encoded,MAX_JSON
 from feed_journal import sequence
+from verified_replay import VerifiedReplay
 
 BASE='collection-cursors.json'
 HEAD='live-cursors.json'
@@ -59,15 +60,15 @@ class CursorJournal:
         self.head=store.read_json(HEAD);cursor=self.head
         checkpoint=self.state.get(CHECKPOINT);floor=sequence(checkpoint)
         if sequence(cursor)<floor:raise ValueError('cursor_head_rollback')
-        pages=[]
-        while sequence(cursor)>floor:
-            if len(pages)>=MAX_PAGES:raise ValueError('cursor_compaction_required')
-            page=self.read(cursor)
-            if cursor['first']<=floor:raise ValueError('cursor_checkpoint_inside_page')
-            pages.append(cursor);cursor=page['previous']
-        if cursor!=checkpoint:raise ValueError('cursor_checkpoint_mismatch')
-        for descriptor in reversed(pages):self.state=apply(self.state,self.read(descriptor)['delta'])
-        self.pages=len(pages);self.bytes=0;self.compacted=time.monotonic()
+        with VerifiedReplay(MAX_PAGES) as pages:
+            while sequence(cursor)>floor:
+                page=self.read(cursor)
+                if cursor['first']<=floor:raise ValueError('cursor_checkpoint_inside_page')
+                pages.append(page);cursor=page['previous']
+            if cursor!=checkpoint:raise ValueError('cursor_checkpoint_mismatch')
+            for page in pages:self.state=apply(self.state,page['delta'])
+            self.pages=len(pages)
+        self.bytes=0;self.compacted=time.monotonic()
         self.verify()
 
     def identity(self):

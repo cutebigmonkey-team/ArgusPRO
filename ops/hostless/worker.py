@@ -78,7 +78,7 @@ def error_category(error):
     if known:return known
     message=str(error).lower()
     if isinstance(error,ValueError) and message in {'source_result_too_large','invalid_source_posts',
-        'spool_source_mismatch','source_post_manifest_mismatch','expired_source_lease','result_spool_full'}:return message
+        'spool_source_mismatch','source_post_manifest_mismatch','expired_source_lease','result_spool_full','pending_ack_conflict'}:return message
     for category,markers in (
         ('tls_certificate',('certificate verify failed','root certificate','certificate validation')),
         ('tls_hostname',('does not match host name','hostname mismatch')),
@@ -136,6 +136,7 @@ class Pending:
         self.journal.check_session()
         blob=package.read_bytes()
         if not 0<len(blob)<=MAX_BATCH_BYTES: raise ValueError('batch_size_exceeded')
+        report.setdefault('pending_staged_at',datetime.now(timezone.utc).isoformat())
         self.db.execute('INSERT INTO runtime_pending VALUES (1,%s,%s,%s)',
                         (hashlib.sha256(blob).hexdigest(),blob,encoded(report).decode()))
 
@@ -177,6 +178,7 @@ class Pending:
                 self.write_failures+=1
                 emit('archive_write_failed',run_id=report['run_id'],failures=self.write_failures)
                 raise
+        emit('drive_delivery_verified',verified=True,delivery_kind='journal' if self.feed else 'snapshot')
         return report
 
     def acknowledge(self,item):
@@ -191,8 +193,11 @@ class Pending:
                     for sid,archived_at in rows.items():
                         if archived_at:self.schedule.execute('''INSERT INTO runtime_inserted_posts VALUES(?,?,?)
                             ON CONFLICT(id) DO NOTHING''',(sid,platform,stamp(archived_at)))
-            self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(item['digest'],))
+            deleted=self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(item['digest'],))
+            if deleted.rowcount!=1:raise ValueError('pending_ack_conflict')
         self.last_delivery=datetime.now(timezone.utc).isoformat()
+        emit('pending_acknowledged',scope='sql_pending',verified=True)
+        emit('temporary_package_cleaned',scope='sql_pending',verified=True)
         emit('archive_verified',run_id=report['run_id'],selected=len(report['sources']),
              new_posts=report.get('new_to_archive'),
              verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
