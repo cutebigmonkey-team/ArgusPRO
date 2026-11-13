@@ -11,13 +11,18 @@ from source_health import update
 from url_identity import archive_identities
 
 
-def commit(store,report,*,snapshot=None,return_state=False):
-    state=store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
+def commit(store,report,*,snapshot=None,return_state=False,identities=None,news_items=None,
+           previous_state=None,persist=None,commit_key=None):
+    from cursor_journal import clone
+    state=clone(previous_state) if previous_state is not None else store.read_json('collection-cursors.json') or {'schema':'argus-collection-cursors-v1','sources':{}}
     items=(snapshot if snapshot is not None else load_snapshot(store))['items']
-    archived=archive_identities(items)
+    archived=archive_identities(items) if identities is None else identities
     for source in report['sources']:
         for key in source.get('canonical_keys',[]):
             if key not in archived: raise ValueError('cursor_before_archive')
+    if commit_key and commit_key in state.get('cursor_ack_packages',[]):
+        if return_state:return state
+        return {'telegram_sources_with_cursor':len(state['sources'])}
     incremental = report.get('incremental') is True
     history=report.get('backfill') is True
     cursors = state.setdefault('history_sources',{}) if history else state.setdefault('incremental_sources', {}) if incremental else state['sources']
@@ -65,7 +70,7 @@ def commit(store,report,*,snapshot=None,return_state=False):
     from datetime import datetime,timezone
     from news_order import pending_news
     if incremental and report.get('sources') and not report.get('permalink_backfill'):
-        state['last_live_commit_at']=datetime.now(timezone.utc).isoformat()
+        state['last_live_commit_at']=report.get('archive_attempt_at') or datetime.now(timezone.utc).isoformat()
         if report.get('live_planned_at'):
             from source_health import instant
             planned=instant(report['live_planned_at'])
@@ -77,11 +82,18 @@ def commit(store,report,*,snapshot=None,return_state=False):
             previous=state.get('last_live_planned_at')
             if planned<=instant(state['last_live_commit_at']) and (not previous or planned>instant(previous)):
                 state['last_live_planned_at']=planned.isoformat()
-    state['first_news']=pending_news(items,state.get('incremental_polling',{}),datetime.now(timezone.utc))
+    as_of=datetime.fromisoformat(report['archive_attempt_at'].replace('Z','+00:00')) if report.get('archive_attempt_at') else datetime.now(timezone.utc)
+    state['first_news']=pending_news(items if news_items is None else news_items,state.get('incremental_polling',{}),as_of)
     state['news_snapshot_sha']=(store.read_json('catalog.json') or {}).get('snapshot_sha256')
-    state['run_id']=report['run_id']; store.json('collection-cursors.json',state,mutable=True)
-    verified=store.read_json('collection-cursors.json')
-    if verified!=state: raise ValueError('cursor_readback_mismatch')
+    state['run_id']=report['run_id']
+    if commit_key:state['cursor_ack_packages']=(state.get('cursor_ack_packages',[])+[commit_key])[-8:]
+    if persist is not None:verified=persist(state)
+    else:
+        store.json('collection-cursors.json',state,mutable=True)
+        verified=store.read_json('collection-cursors.json')
+    if verified!=state and (persist is None or
+            {k:v for k,v in verified.items() if k!='cursor_checkpoint'}!={k:v for k,v in state.items() if k!='cursor_checkpoint'}):
+        raise ValueError('cursor_readback_mismatch')
     if return_state:return verified
     return {'telegram_sources_with_cursor':len(state['sources']),
             'public_history_exhausted':sum(bool(s.get('exhausted')) for s in state['sources'].values())}

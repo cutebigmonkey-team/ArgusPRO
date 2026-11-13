@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import uuid
+import threading
 
 OPS=Path(__file__).resolve().parents[1]
 for directory in ('collect','drive','local-storage'):
@@ -32,6 +33,7 @@ from site_sources import with_submissions
 
 MAX_BATCH_BYTES=32*1024**2
 STARTED_AT=datetime.now(timezone.utc).isoformat()
+STOP_REQUESTED=threading.Event()
 
 
 def release_sha():
@@ -56,6 +58,15 @@ def collection_fingerprint():
     return digest.hexdigest()
 
 
+def runtime_fingerprint():
+    digest=hashlib.sha256()
+    for directory in ('hostless','drive','collect','local-storage'):
+        for path in sorted((OPS/directory).glob('*.py')):
+            if path.name.startswith(('test_','benchmark_')):continue
+            digest.update(str(path.relative_to(OPS)).encode()+b'\0'+path.read_bytes())
+    return digest.hexdigest()
+
+
 def before_archive_readback():
     emit('memory_reclaimed',phase='before_readback',**release_memory())
 
@@ -63,6 +74,8 @@ def before_archive_readback():
 def error_category(error):
     """Return only constant classifications; driver text can contain secrets."""
     message=str(error).lower()
+    if isinstance(error,ValueError) and message in {'source_result_too_large','invalid_source_posts',
+        'spool_source_mismatch','source_post_manifest_mismatch','expired_source_lease','result_spool_full'}:return message
     for category,markers in (
         ('tls_certificate',('certificate verify failed','root certificate','certificate validation')),
         ('tls_hostname',('does not match host name','hostname mismatch')),
@@ -79,10 +92,19 @@ def error_category(error):
 
 
 def collector_environment(run_id):
-    allowed={'PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH',
-             'ARGUS_X_BEARER_TOKEN','ARGUS_MAX_BOT_TOKEN','ARGUS_VK_TOKEN'}
+    allowed={'PATH','HOME','LANG','LD_LIBRARY_PATH','PLAYWRIGHT_BROWSERS_PATH','SSL_CERT_FILE'}
     env={k:v for k,v in os.environ.items() if k in allowed}
-    env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_RUN_ID=run_id,
+    # Forward only explicitly configured, noncredential reader switches. Do not
+    # enable adapters implicitly or grant child processes archive access.
+    flags={'ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
+           'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
+           'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
+           'ARGUS_ENHANCED_COLLECTION'}
+    for name in flags:
+        if os.environ.get(name) in ('0','1'):env[name]=os.environ[name]
+    if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') in ('true','false'):
+        env['ARGUS_FACEBOOK_BROWSER_ONLY']=os.environ['ARGUS_FACEBOOK_BROWSER_ONLY']
+    env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1',ARGUS_RUN_ID=run_id,
                PYTHONUNBUFFERED='1',PYTHONDONTWRITEBYTECODE='1')
     return env
 
@@ -115,18 +137,34 @@ class Pending:
                         (hashlib.sha256(blob).hexdigest(),blob,encoded(report).decode()))
 
     def recover(self,store):
+        item=self.prepare()
+        if item is None:return False
+        self.publish(store,item)
+        return self.acknowledge(item)
+
+    def prepare(self):
         self.journal.check_session()
-        memory_phase('pending_fetch_before')
         row=self.db.execute('SELECT * FROM runtime_pending WHERE slot=1').fetchone()
-        memory_phase('pending_fetch_after')
-        if row is None:return False
+        if row is None:return None
+        memory_phase('pending_loaded')
         blob=bytes(row['package'])
         if hashlib.sha256(blob).hexdigest()!=row['digest']:raise ValueError('pending_checksum')
         report=json.loads(row['report'])
+        if 'archive_attempt_at' not in report:
+            # Persist deterministic normalization time before any upload. Retries
+            # reuse immutable page names instead of accumulating orphan versions.
+            report['archive_attempt_at']=datetime.now(timezone.utc).isoformat()
+            self.db.execute('UPDATE runtime_pending SET report=%s WHERE slot=1 AND digest=%s',
+                            (encoded(report).decode(),row['digest']))
+        return {'digest':row['digest'],'blob':blob,'report':report}
+
+    def publish(self,store,item):
+        # Delivery lane: no SQL access, no cursor/queue deletion. The supervisor
+        # alone owns the PostgreSQL session and acknowledges on Future completion.
+        blob=item['blob'];report=item['report']
         emit('archive_write_started',run_id=report['run_id'],selected=len(report['sources']))
         with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
-            self.journal.check_session()
             try:
                 memory_phase('pending_publish_before')
                 if self.feed:drain(store,package,report,journal=self.feed)
@@ -136,11 +174,21 @@ class Pending:
                 self.write_failures+=1
                 emit('archive_write_failed',run_id=report['run_id'],failures=self.write_failures)
                 raise
+        return report
+
+    def acknowledge(self,item):
+        report=item['report']
         # drain returns only after identity and checkpoint read-back succeeded.
         self.journal.check_session()
         with self.db.transaction():
-            if self.schedule:self.schedule.acknowledge(report)
-            self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(row['digest'],))
+            if self.schedule:
+                self.schedule.acknowledge(report)
+                from schedule_store import stamp
+                for platform,rows in report.get('platform_insertions',{}).items():
+                    for sid,archived_at in rows.items():
+                        if archived_at:self.schedule.execute('''INSERT INTO runtime_inserted_posts VALUES(?,?,?)
+                            ON CONFLICT(id) DO NOTHING''',(sid,platform,stamp(archived_at)))
+            self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(item['digest'],))
         self.last_delivery=datetime.now(timezone.utc).isoformat()
         emit('archive_verified',run_id=report['run_id'],selected=len(report['sources']),
              new_posts=report.get('new_to_archive'),
@@ -149,13 +197,13 @@ class Pending:
         for platform in sorted({row['platform'] for row in report['sources']}):
             rows=[row for row in report['sources'] if row['platform']==platform]
             emit('platform_verified',platform=platform,selected=len(rows),
-                 new_posts=sum(len(row.get('new_keys',[])) for row in rows),
+                 new_posts=len(report['platform_insertions'].get(platform,{})) if 'platform_insertions' in report else None,
                  verified_posts=sum(row.get('archived_posts',0) for row in rows),
                  statuses=dict(Counter(row['status'] for row in rows)))
         return True
 
 
-def recover_drive(store,journal):
+def recover_drive(store,journal,feed=None):
     import base64
     staged=store.read_json(PENDING) or {}
     if staged.get('state')!='pending':return
@@ -164,7 +212,8 @@ def recover_drive(store,journal):
     with tempfile.TemporaryDirectory(prefix='argus-drive-recovery-') as temporary:
         path=Path(temporary)/'package.zip';path.write_bytes(blob)
         journal.check_session()
-        deliver(store,path,staged['report'],before_readback=before_archive_readback)
+        if feed:drain(store,path,staged['report'],journal=feed)
+        else:deliver(store,path,staged['report'],before_readback=before_archive_readback)
     store.json(PENDING,{'state':'acknowledged','sha256':staged['sha256'],
                        'run_id':staged['report']['run_id']},mutable=True)
     emit('previous_drive_batch_recovered')
@@ -240,14 +289,14 @@ def collect(catalog,state,registry,output,schedule=None,progress=None):
     return result/'package.zip',report
 
 
-def assemble(schedule,output):
+def assemble(schedule,output,max_bytes=2*1024**2):
     """Amortize full archive publication across bounded durable source results."""
     from storage import pack
     from record_quality import merge_observations
     posts={};rows=[];updates={};tokens={};size=0
-    for payload in schedule.pending():
+    for payload in schedule.pending(max_bytes=max_bytes):
         encoded_size=len(encoded(payload))
-        if rows and size+encoded_size>16*1024**2:break
+        if rows and size+encoded_size>max_bytes:break
         size+=encoded_size
         row=payload['record'];sid=row['source_id']
         rows.append(row);tokens[sid]=payload['token']
@@ -267,7 +316,7 @@ def assemble(schedule,output):
     return package,report
 
 
-def run():
+def legacy_run():
     from runtime_policy import require_cloud
     require_cloud()
     mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
@@ -441,19 +490,27 @@ def run():
         journal.close()
 
 
+def run():
+    from continuous_runtime import run as continuous_run
+    return continuous_run(sys.modules[__name__])
+
+
 if __name__=='__main__':
+    for sig in (signal.SIGTERM,signal.SIGINT):
+        signal.signal(sig,lambda *_:STOP_REQUESTED.set())
     socket.setdefaulttimeout(30)
     emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'),
+         runtime_sha256=runtime_fingerprint(),
          collection_sha256=collection_fingerprint(),
          code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
          scheduler_sha256=hashlib.sha256(Path(__file__).with_name('schedule_store.py').read_bytes()).hexdigest())
-    while True:
+    while not STOP_REQUESTED.is_set():
         try:
             run()
             if os.getenv('ARGUS_RUNTIME_MODE','preflight')=='preflight':
-                while True:time.sleep(60)  # No repeated JSONBin reads in preflight.
-            time.sleep(60)
+                while not STOP_REQUESTED.wait(60):pass
+            STOP_REQUESTED.wait(60)
         except Exception as error:
             emit('worker_error',error_type=type(error).__name__,category=error_category(error),
                  sqlstate=getattr(error,'sqlstate',None))
-            time.sleep(60)
+            STOP_REQUESTED.wait(60)

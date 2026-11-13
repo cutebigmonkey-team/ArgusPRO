@@ -26,11 +26,11 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
-from source_health import instant, reader_history, platform_status
+from source_health import instant, reader_history, platform_status, effective_status
 import candidate_audit
 from url_identity import url_ok
 
-PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
+PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp','gdelt')
 HOSTS = {
     'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
     'x': ('x.com','www.x.com','twitter.com','www.twitter.com'),
@@ -41,6 +41,7 @@ HOSTS = {
     'ok': ('ok.ru','www.ok.ru','m.ok.ru'), 'max': ('max.ru','web.max.ru','www.max.ru'),
     'reddit': ('reddit.com','www.reddit.com','old.reddit.com'),
     'rutube': ('rutube.ru','www.rutube.ru'), 'whatsapp': ('whatsapp.com','www.whatsapp.com'),
+    'gdelt': ('api.gdeltproject.org',),
 }
 IDENTITIES = {
     'facebook': r'(?:/(?:posts|permalink|videos|reel|reels)/|[?&](?:story_fbid|fbid)=)([A-Za-z0-9_-]+)',
@@ -207,6 +208,9 @@ def feeds(source, limit):
         match=re.search(r'/r/([A-Za-z0-9_]+)',url)
         if not match: raise ValueError('invalid_subreddit')
         url='https://www.reddit.com/r/'+match[1]+'/new/.rss'
+        if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
+            from gdelt_public import permitted
+            permitted(url,fetch)
     body,final=fetch(url); items=feed_posts(source,body,limit,base_url=final)
     if not items and platform in ('rss','mailru'):
         soup=BeautifulSoup(body,'html.parser')
@@ -253,6 +257,9 @@ async def social(browser, source, limit):
 def source_valid(source):
     platform=source.get('platform'); url=source.get('url','')
     if platform not in PLATFORMS or not url_ok(url): return False
+    if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1' and any(key.lower() in {
+        'token','access_token','api_key','apikey','session','sessionid','auth','cookie','csrf','password','oauth_token'}
+        for key,_ in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)):return False
     host=urllib.parse.urlsplit(url).hostname
     if platform=='instagram' and urllib.parse.urlsplit(url).path.strip('/').split('/')[0] in ('accounts','explore','direct'):return False
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
@@ -295,6 +302,15 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if trace is not None:trace['attempts']=attempts
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if platform in {'max','whatsapp'} and os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
+        return [],'unsupported',[{'tool':'anonymous_policy','status':'unsupported','posts':0,
+                                 'reason':'no_verified_permitted_anonymous_message_reader'}]
+    if platform=='gdelt':
+        from gdelt_public import collect as collect_gdelt
+        try:
+            items,status=await asyncio.to_thread(collect_gdelt,source,limit,fetch)
+        except Exception as error:items,status=[],error_code(error)
+        return items,status,[{'tool':'gdelt_public_json','status':status,'posts':len(items)}]
     remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
     if platform == 'threads' and os.getenv('ARGUS_SOCIAL_COLLECTION') != '1':
         from threads_public import collect as public_threads
@@ -556,7 +572,8 @@ async def run(args):
     x_reads = {}
     head_cache={}
     head_errors={}
-    async with async_playwright() as playwright:
+    from browser_pool import LazyRuntime
+    async with LazyRuntime(async_playwright) as playwright:
         import shutil
         from browser_pool import LazyBrowser
         browser=LazyBrowser(playwright.chromium,executable_path=shutil.which('google-chrome') if incremental or backfill else None,
@@ -820,6 +837,7 @@ async def run(args):
             if use_x_api:
                 record['coverage'] = 'x_api_v2'
                 record['remaining_ranges'] = int(bool((checkpoint or cursor).get('x_api',{}).get('next_token')))
+            record['status']=effective_status(record)
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
@@ -846,6 +864,7 @@ async def run(args):
                         if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
                         timeout=source_time_budget(args,source['platform'])
+                        depth.source_deadline.set(time.monotonic()+timeout)
                         await asyncio.wait_for(collect_one(source),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
@@ -932,11 +951,17 @@ async def run(args):
 
         batch_x = not (x_bearer and (incremental or backfill)) and 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
         x_group = [s for s in ready if batch_x and s['platform'] == 'x']
-        jobs = [one(s) for s in ready if not batch_x or s['platform'] != 'x']
+        from platform_workers import run_workers
+        jobs = [run_workers([s for s in ready if not batch_x or s['platform'] != 'x'],one,
+            {'telegram':2,'youtube':2,'rss':concurrency,'mailru':min(2,concurrency)})]
         if x_group:
             jobs.append(collect_x_batch(x_group))
-        await asyncio.gather(*jobs)
-        await browser.close()
+        try:
+            outcomes=await asyncio.gather(*jobs,return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome,BaseException):raise outcome
+        finally:
+            await browser.close()
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]
         summary['posts']=sum(r['posts'] for r in records)

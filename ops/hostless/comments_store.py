@@ -4,10 +4,11 @@ Uses the supervisor's existing PostgreSQL session lock. SQLite is test-only.
 Comment and cursor updates are one transaction; publication retries independently.
 """
 import hashlib
-from itertools import groupby, islice
+from itertools import islice
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
 import time
@@ -22,6 +23,13 @@ PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss',
 
 
 def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
+
+
+def terminate(proc):
+    if os.name=='posix':
+        try:os.killpg(proc.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+    else:proc.kill()
 
 
 def timestamp(value):
@@ -164,6 +172,7 @@ class Comments:
                     finally:cursor.close()
                 for value,rows in embedded:self.upsert(value,rows,now)
         self.synced.update(fingerprints)
+        while len(self.synced)>4096:self.synced.pop(next(iter(self.synced)))
 
     def due(self,limit=4):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
@@ -231,7 +240,7 @@ class Comments:
             proc,job,started,output=self.running
             if proc.poll() is None and time.monotonic()-started<45:return
             if proc.poll() is None:
-                proc.kill();proc.communicate();answer=dict(status='failed',reason='adapter_timeout')
+                terminate(proc);proc.communicate();answer=dict(status='failed',reason='adapter_timeout')
             else:
                 proc.communicate();output.seek(0);out=output.read(4*1024**2+1)
                 try:answer=json.loads(out) if proc.returncode==0 and len(out)<4*1024**2 else dict(status='failed',reason='adapter_process_failed')
@@ -257,11 +266,13 @@ class Comments:
                     'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'}
                 from comment_official import ENVIRONMENT
                 allowed.update(ENVIRONMENT)
+                if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
+                    allowed={'PATH','HOME','LANG','SSL_CERT_FILE'}
                 env={k:v for k,v in os.environ.items() if k in allowed}
                 try:
                     output=tempfile.TemporaryFile()
                     proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve().parents[1]/'collect/comment_adapters.py')],
-                        stdin=subprocess.PIPE,stdout=output,stderr=subprocess.DEVNULL,env=env)
+                        stdin=subprocess.PIPE,stdout=output,stderr=subprocess.DEVNULL,env=env,start_new_session=True)
                     proc.stdin.write(encoded({'post':post,'cursor':json.loads(job['cursor']) if job['cursor'] else None}))
                     proc.stdin.close();proc.stdin=None
                     self.running=(proc,job,time.monotonic(),output)
@@ -275,7 +286,7 @@ class Comments:
     def close(self):
         if self.running:
             proc,_,_,output=self.running
-            if proc.poll() is None:proc.kill()
+            if proc.poll() is None:terminate(proc)
             proc.communicate();output.close();self.running=None
 
     def metrics(self):
@@ -304,10 +315,15 @@ class Comments:
         # Chronological pagination shifted every following page on each insert,
         # uploading and reading back the entire discussion archive each cycle.
         # Stable hash partitions confine that work to the affected partition.
-        pages=[];sources={};cursor=self.sql('SELECT payload,substr(id,1,1) AS bucket FROM collected_comments ORDER BY substr(id,1,1),id')
+        pages=[];sources={}
         def partitions():
-            for _, group in groupby(cursor, key=lambda row:row['bucket']):
-                while records:=list(islice(group,100)):yield records
+            buckets=self.sql('SELECT DISTINCT substr(id,1,1) AS bucket FROM collected_comments ORDER BY bucket').fetchall()
+            for bucket in buckets:
+                last=''
+                while records:=self.sql('''SELECT id,payload FROM collected_comments
+                    WHERE substr(id,1,1)=? AND id>? ORDER BY id LIMIT 100''',(bucket['bucket'],last)).fetchall():
+                    yield records
+                    last=records[-1]['id']
         for records in partitions():
             rows=[json.loads(r['payload']) for r in records];raw=encoded({'format':'argus-comments-page-v1','items':rows})
             sources.update({r['source_id']:r.get('source_name') or r['source_id'] for r in rows if r.get('source_id')})
@@ -320,8 +336,17 @@ class Comments:
             dates=[r['published_at'] or r['collected_at'] for r in rows]
             pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(rows),platforms=sorted({r['platform'] for r in rows}),
                 sources=sorted({r['source_id'] for r in rows}),posts=sorted({r['post_id'] for r in rows}),first=min(dates),last=max(dates)))
+        live_hashes={page['sha256'] for page in pages}
+        self.page_cache={sha:file for sha,file in self.page_cache.items() if sha in live_hashes}
         platforms=[]
-        for row in self.sql('SELECT post,status,reason,checked,due FROM comment_jobs WHERE checked>0 ORDER BY checked DESC').fetchall():
+        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
+        # One newest status per platform, rather than fetching tens of thousands
+        # of serialized post bodies merely to discard their duplicate platforms.
+        query=f'''SELECT post,status,reason,checked,due FROM (
+            SELECT post,status,reason,checked,due,
+              ROW_NUMBER() OVER (PARTITION BY {platform_expr} ORDER BY checked DESC,id) AS rank
+            FROM comment_jobs WHERE checked>0) ranked WHERE rank=1'''
+        for row in self.sql(query).fetchall():
             p=json.loads(row['post'])['platform']
             if p not in {r['platform'] for r in platforms}:platforms.append(dict(platform=p,status=row['status'],reason=row['reason'],checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
         value=dict(format='argus-comments-catalog-v1',pages=pages,metrics=self.metrics(),platforms=platforms,sources=sources)

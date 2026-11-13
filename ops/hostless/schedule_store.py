@@ -17,6 +17,14 @@ MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
 
 
+def scheduling_class(source):
+    value=source.get('scheduling_class')
+    if value in {'fast','regular','browser'}:return value
+    if source['platform'] in {'telegram','youtube','rss','reddit','gdelt','mailru','rutube'}:return 'fast'
+    if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:return 'browser'
+    return 'regular'
+
+
 def stamp(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp() if value else 0.0
 
@@ -75,6 +83,9 @@ class ScheduleStore:
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_circuits (
             group_key TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL,
             failures INTEGER NOT NULL, updated_at DOUBLE PRECISION NOT NULL)''')
+        from check_metrics import initialize
+        initialize(self.execute,time.time())
+        self.execute('CREATE TABLE IF NOT EXISTS runtime_reader_pacing (group_key TEXT PRIMARY KEY,finished_at DOUBLE PRECISION NOT NULL,reserved_at DOUBLE PRECISION NOT NULL DEFAULT 0)')
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -114,14 +125,41 @@ class ScheduleStore:
         self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0
             WHERE id NOT IN (SELECT source_id FROM runtime_results)''')
 
-    def claim(self, now, *, limit=32, lease_seconds=600):
-        if self.spool_bytes() >= MAX_SPOOL - MAX_RESULT: return []
+    def release_sources(self,sources):
+        # A finished child must never release a sibling lane's live lease.
+        with self.transaction():
+            for source in sources:
+                self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0
+                    WHERE id=? AND lease_token=? AND id NOT IN (SELECT source_id FROM runtime_results)''',
+                    (source['id'],source['_lease_token']))
+
+    def renew_sources(self,sources,until):
+        with self.transaction():
+            for source in sources:
+                self.execute('''UPDATE runtime_schedule SET lease_until=? WHERE id=? AND lease_token=?''',
+                             (until,source['id'],source['_lease_token']))
+
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False):
+        # Reserve the worst-case result size BEFORE starting a source. A Drive
+        # outage cannot overfill SQL while an admitted child finishes its work.
+        reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
+            AND id NOT IN (SELECT source_id FROM runtime_results)''',(now,)).fetchone()['n']
+        limit=min(limit,max(0,(MAX_SPOOL-self.spool_bytes())//MAX_RESULT-reserved))
+        if not limit:return []
         rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1
             AND (next_check_at<=? OR source LIKE ?)
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
             ORDER BY priority DESC, last_reserved_at, next_check_at, id''',
             (now,'%"repaired_timeout_retry"%',now)).fetchall()
-        rows=[row for row in rows if row['next_check_at']<=now or repaired_timeout_retry(row,now)]
+        rows=[row for row in rows if (row['next_check_at']<=now or repaired_timeout_retry(row,now))
+              and (classes is None or scheduling_class(json.loads(row['source'])) in classes)
+              and (platforms is None or json.loads(row['source'])['platform'] in platforms)
+              and json.loads(row['source'])['platform'] not in exclude_platforms]
+        # Priority grants a bounded head start, never permanent precedence over
+        # an older eligible reservation. Stored Retry-After/circuits still gate
+        # eligibility above/below; no deadline is shortened by this ordering.
+        rows.sort(key=lambda row: (max(row['last_reserved_at'],row['next_check_at'])
+                                   - 30*max(-10,min(10,row['priority'])),row['id']))
         # Requests reorder only eligible work. Leases, retry deadlines, shared
         # circuits and acknowledgement remain authoritative, including retries.
         rows = sorted(rows, key=lambda row: not collection_requested(row, now))
@@ -133,7 +171,7 @@ class ScheduleStore:
         for row in rows:
             platform=json.loads(row['source'])['platform']
             groups.setdefault(platform,[]).append(row)
-        first=[]
+        first=[];live_remainder=[]
         for candidates in groups.values():
             live=[]
             for row in candidates:
@@ -145,14 +183,36 @@ class ScheduleStore:
                         health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
                     live.append(row)
             requested=[row for row in candidates if collection_requested(row, now)]
-            first.append((requested or live or candidates)[0])
+            overdue=[row for row in candidates
+                     if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
+            # When a platform can afford only one reader, alternate an aged
+            # source with its fresh publisher. Persistent reservation times
+            # survive restart; admitting a live peer must not consume every
+            # turn while older eligible work waits forever.
+            last_turn=max(row['last_reserved_at'] for row in candidates)
+            last_live=max((row['last_reserved_at'] for row in live),default=-1)
+            aged=overdue if live and last_live>=last_turn else []
+            picked=(requested or aged or live or candidates)[0]
+            first.append(picked)
+            if live and picked['id']!=live[0]['id']:
+                live_remainder.append(live[0])
+        platform_reserved={}
+        for row in self.execute('SELECT source,last_reserved_at FROM runtime_schedule WHERE enabled=1').fetchall():
+            platform=json.loads(row['source'])['platform']
+            platform_reserved[platform]=max(platform_reserved.get(platform,0),row['last_reserved_at'])
+        first.sort(key=lambda row:(not collection_requested(row,now),
+            platform_reserved.get(json.loads(row['source'])['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
         reserved={row['id'] for row in first}
-        rest=[row for row in rows if row['id'] not in reserved]
+        live_ids={row['id'] for row in live_remainder}
+        rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
         probed=set()
         for row in first+rest:
             source=json.loads(row['source'])
+            spacing={'instagram':5,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':3,'vk':2,'ok':2,'x':3}.get(source['platform'],0)
+            last=self.execute('SELECT * FROM runtime_reader_pacing WHERE group_key=?',(source['platform'],)).fetchone() if spacing else None
+            if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+5)):continue
             group_key=request_group(source)
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
@@ -180,6 +240,9 @@ class ScheduleStore:
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
                 chosen.append({**source,'_lease_token':token})
+                if spacing:
+                    self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
+                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(source['platform'],now))
                 estimated+=cost;browser_count+=int(browser)
                 platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
                 probed.add(group_key)
@@ -197,16 +260,21 @@ class ScheduleStore:
         size=len(raw.encode())
         if size>MAX_RESULT: raise ValueError('source_result_too_large')
         with self.transaction():
-            existing=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
+            existing=self.execute('SELECT token,payload FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
             if existing:
-                if existing['token']==token:return
+                if existing['token']==token and existing['payload']==raw:return
                 raise ValueError('source_result_conflict')
             source=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
-            if not source or source['lease_token']!=token:raise ValueError('expired_source_lease')
+            if not source or source['lease_token']!=token or source['lease_until']<=now:raise ValueError('expired_source_lease')
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
             self.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',(sid,token,raw,size,now))
+            from check_metrics import record as record_check
+            record_check(self.execute,row,token,stamp(row.get('checked_at')) or now)
             self.observe_circuit(json.loads(source['source']),row,now)
+            if row['platform']=='instagram' and row['status'] not in SKIPPED:
+                self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at) VALUES(?,?) ON CONFLICT(group_key)
+                    DO UPDATE SET finished_at=excluded.finished_at''',('instagram',now))
             if row.get('started_at'):
                 self.execute('UPDATE runtime_schedule SET last_attempt_at=? WHERE id=?',(stamp(row['started_at']),sid))
 
@@ -241,11 +309,21 @@ class ScheduleStore:
         # A bounded failure ledger (one row/source), never a successful cursor.
         # Retrying from the last archive checkpoint is safe after partial loss.
         with self.transaction():
+            from source_health import update
+            old=self.execute('SELECT health FROM runtime_schedule WHERE id=?',(source['id'],)).fetchone()
+            previous=json.loads(old['health']) if old else {}
+            rejected={'source_id':source['id'],'platform':source['platform'],'url':source['url'],
+                'status':category,'checked_at':iso(now),'new_keys':[],'canonical_keys':[],
+                'attempts':[{'tool':'result_transport','status':category,'posts':0}],'seconds':0,
+                'remaining_ranges':previous.get('remaining_ranges')}
+            health=update(previous,rejected,target_seconds=300)
+            next_check=max(now+3600,stamp(health.get('next_check_at')))
+            health['next_check_at']=iso(next_check)
             self.execute('''INSERT INTO runtime_dead_letters VALUES(?,?,1,?) ON CONFLICT(source_id)
                 DO UPDATE SET category=excluded.category, failures=runtime_dead_letters.failures+1,
                 last_failed_at=excluded.last_failed_at''',(source['id'],category,now))
-            self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0,next_check_at=?,failures=failures+1
-                WHERE id=? AND lease_token=?''',(now+3600,source['id'],source['_lease_token']))
+            self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0,next_check_at=?,failures=failures+1,health=?
+                WHERE id=? AND lease_token=?''',(next_check,json.dumps(health),source['id'],source['_lease_token']))
 
     def spool_bytes(self):
         return self.execute('SELECT COALESCE(SUM(bytes),0) AS n FROM runtime_results').fetchone()['n']
@@ -277,6 +355,8 @@ class ScheduleStore:
                 (json.dumps(health),stamp(health.get('next_check_at')),completed,
                  .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
             self.execute('DELETE FROM runtime_results WHERE source_id=? AND token=?',(sid,token))
+            from check_metrics import record as record_check
+            record_check(self.execute,record,token,completed)
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
 
     def metrics(self, now):

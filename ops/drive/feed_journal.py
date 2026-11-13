@@ -139,6 +139,8 @@ class FeedJournal:
             batch.append(item);batch_bytes+=item_bytes
         if batch:
             previous_head,size=upload(batch,previous_head);written+=size;count+=1
+        if self.pages+count>MAX_REPLAY_PAGES:
+            raise ValueError('feed_compaction_required')
         # No intermediate HEAD is exposed: all bounded immutable pages have
         # independent readback before one atomic visibility/acknowledgement point.
         self.verify_head()

@@ -98,10 +98,13 @@ class AnalyticsIndex:
 
     def update(self,items):
         changed=0;self.now=datetime.now(timezone.utc).timestamp()
-        incoming={**self.future,**{p['id']:p for p in items}}
-        for item in incoming.values():
+        # Disk-backed archive iterators must not be materialized into a dict.
+        for item in itertools.chain(tuple(self.future.values()),items):
             row=contribution(item,self.now,self.sources.get((item['platform'],item.get('source_id'))));old=self.rows.get(item['id'])
-            if row is None and not item.get('sample'):self.future[item['id']]=item
+            if row is None and not item.get('sample'):
+                self.future[item['id']]={k:v for k,v in item.items() if k in
+                    ('id','platform','origin','source_id','source_url','source_name','category','region',
+                     'published_at','url','engagement','likes','views','comments_count')}
             else:self.future.pop(item['id'],None)
             if old==row:continue
             if old:self.adjust(old,-1)
