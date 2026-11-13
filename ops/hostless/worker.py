@@ -30,6 +30,7 @@ from publish import load_snapshot
 from publish_incremental import drain, deliver, PENDING
 from registry import fetch_registry
 from site_sources import with_submissions
+from startup import Startup,known_code,error_type as safe_error_type,sqlstate as safe_sqlstate
 
 MAX_BATCH_BYTES=32*1024**2
 STARTED_AT=datetime.now(timezone.utc).isoformat()
@@ -73,6 +74,8 @@ def before_archive_readback():
 
 def error_category(error):
     """Return only constant classifications; driver text can contain secrets."""
+    known=known_code(error)
+    if known:return known
     message=str(error).lower()
     if isinstance(error,ValueError) and message in {'source_result_too_large','invalid_source_posts',
         'spool_source_mismatch','source_post_manifest_mismatch','expired_source_lease','result_spool_full'}:return message
@@ -491,7 +494,8 @@ def legacy_run():
 
 
 def run():
-    from continuous_runtime import run as continuous_run
+    with Startup(emit).phase('runtime_import'):
+        from continuous_runtime import run as continuous_run
     return continuous_run(sys.modules[__name__])
 
 
@@ -499,7 +503,8 @@ if __name__=='__main__':
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,lambda *_:STOP_REQUESTED.set())
     socket.setdefaulttimeout(30)
-    emit('worker_started',mode=os.getenv('ARGUS_RUNTIME_MODE','preflight'),
+    mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
+    emit('worker_started',mode=mode if mode in ('preflight','collect') else 'invalid',
          runtime_sha256=runtime_fingerprint(),
          collection_sha256=collection_fingerprint(),
          code_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -511,6 +516,6 @@ if __name__=='__main__':
                 while not STOP_REQUESTED.wait(60):pass
             STOP_REQUESTED.wait(60)
         except Exception as error:
-            emit('worker_error',error_type=type(error).__name__,category=error_category(error),
-                 sqlstate=getattr(error,'sqlstate',None))
+            emit('worker_error',error_type=safe_error_type(error),category=error_category(error),
+                 sqlstate=safe_sqlstate(error))
             STOP_REQUESTED.wait(60)

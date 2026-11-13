@@ -15,6 +15,7 @@ python -m unittest discover -s ops/collect -p 'test_comment*.py' -v
 python -m unittest discover -s ops/hostless -p 'test_comment*.py' -v
 python -m unittest discover -s ops/hostless -p test_worker.py -v
 python -m unittest discover -s ops/hostless -p 'test_continuous*.py' -v
+python -m unittest discover -s ops/hostless -p 'test_startup*.py' -v
 python -m unittest discover -s ops/drive -p test_indexed_journal.py -v
 python -m unittest discover -s ops/drive -p test_cursor_journal.py -v
 python -m unittest discover -s ops/drive -p test_retry_after.py -v
