@@ -57,7 +57,7 @@ class StartupPostgresTests(unittest.TestCase):
         with self.assertRaises(StartupFailure) as caught:
             with Startup(lambda e,**k:events.append((e,k))).phase('database_session'):
                 runtime.open_journal(self.dsn,self.schema)
-        self.assertEqual(caught.exception.code,'database_session_conflict')
+        self.assertEqual(caught.exception.code,'database_writer_lock_occupied')
         self.owner.check_session();self.assertEqual(self.snapshot(),self.before)
         self.assertEqual(self.store.files,self.before_drive)
 
