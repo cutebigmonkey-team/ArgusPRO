@@ -17,11 +17,11 @@ PHASES = {
     'pipeline_initialization': 'pipeline_initialization_failed',
     'preflight_archive_read': 'archive_read_verification_failed',
 }
-CODES = frozenset(PHASES.values()) | {'configuration_missing', 'database_session_conflict'}
+CODES = frozenset(PHASES.values()) | {'configuration_missing', 'database_session_conflict', 'database_writer_lock_occupied', 'database_session_changed'}
 KNOWN = {
     'archive_writer_cutover_not_confirmed': 'archive_writer_cutover_not_confirmed',
-    'collector_writer_already_running': 'database_session_conflict',
-    'database_session_changed_use_session_pooling': 'database_session_conflict',
+    'collector_writer_already_running': 'database_writer_lock_occupied',
+    'database_session_changed_use_session_pooling': 'database_session_changed',
 }
 
 

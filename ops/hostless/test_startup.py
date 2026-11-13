@@ -157,12 +157,12 @@ class StartupTests(unittest.TestCase):
 
     def test_existing_database_writer_is_never_replaced(self):
         self.open.side_effect=RuntimeError('collector_writer_already_running')
-        self.failed('database_session','database_session_conflict')
+        self.failed('database_session','database_writer_lock_occupied')
         self.journal.close.assert_not_called()
 
     def test_session_pool_change_stops_and_closes_only_own_session(self):
         self.journal.check_session.side_effect=RuntimeError('database_session_changed_use_session_pooling')
-        self.failed('database_session','database_session_conflict')
+        self.failed('database_session','database_session_changed')
         self.journal.close.assert_called_once()
 
     def test_database_connection_failure(self):
@@ -171,7 +171,7 @@ class StartupTests(unittest.TestCase):
 
     def test_session_change_after_index_read_still_prevents_startup_writes(self):
         self.journal.check_session.side_effect=[None,RuntimeError('database_session_changed_use_session_pooling')]
-        self.failed('runtime_state_initialization','database_session_conflict')
+        self.failed('runtime_state_initialization','database_session_changed')
         self.journal.close.assert_called_once()
 
     def test_index_failure_releases_session_without_touching_archive(self):
