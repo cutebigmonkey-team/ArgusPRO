@@ -2,6 +2,8 @@ import * as drive from './drive.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
+import {refreshInterval} from './refresh-settings.mjs';
+import {createVisibility} from './client-visibility.mjs';
 const reports = createReportsController(async()=>{
   try {
     const snapshot=await drive.readArchive();
@@ -20,6 +22,16 @@ let generation = 0, booted = false, refreshTimer, response = null, snapshotDate,
 let sources=[], sourceRevision=0, currentAnalysis=null;
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false;
+const visibility=createVisibility({renderSupported:typeof IntersectionObserver==='function'});
+const renderObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+  for(const entry of entries) if(entry.isIntersecting && ArgusCloud.authenticated)
+    visibility.rendered(entry.target.dataset.argusPostId);
+}):null;
+new MutationObserver(()=>{
+  if(!renderObserver || !ArgusCloud.authenticated) return;
+  renderObserver.disconnect();
+  for(const card of root.querySelectorAll('[data-argus-post-id]')) renderObserver.observe(card);
+}).observe(root,{childList:true,subtree:true});
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function redraw() {
   if(location.hash === '#/keywords' || reports.isMounted()) return;
@@ -30,6 +42,7 @@ function redraw() {
 badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   authenticated:false,
+  recentDiscovery:true,
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
     if(!this.authenticated || submit.disabled) return;
@@ -48,9 +61,16 @@ window.ArgusCloud = {
     } finally {submit.disabled=false;}
   },
   mountReports(main) {reports.mount(main);},
-  response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
+  response(path) {
+    if(!response || !this.authenticated) return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
+    const result=response(path),data=JSON.parse(result);
+    if(new URL(path,'https://argus.invalid').pathname==='/api/posts' && Array.isArray(data.body?.posts)) visibility.api(data.body.posts);
+    return result;
+  },
+  visibilityMetrics() {return visibility.snapshot();},
   logout(message = '') {
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
+    visibility.reset();renderObserver?.disconnect();
     this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
@@ -131,13 +151,17 @@ button.onclick = async () => {
     if (!booted) { await window.ArgusModule(); booted = true; }
     else window.dispatchEvent(new PopStateEvent('popstate'));
     if (current !== generation) {root.replaceChildren(); return;}
-    refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, 7000);
+    refreshTimer = setInterval(() => {if (!document.hidden) refresh();}, refreshInterval(window.ARGUS_CLOUD_CONFIG));
     await refreshAnalysis(snapshot,current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {button.disabled = !drive.secure || !drive.ready;}
 };
 document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
 document.getElementById('cloud-refresh').onclick = refresh;
+document.getElementById('cloud-feed-order').onchange = event => {
+  ArgusCloud.recentDiscovery=event.target.value==='discovery';
+  if(booted) redraw();
+};
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const menu = document.getElementById('cloud-menu');
 menu.onclick = () => menu.setAttribute('aria-expanded', String(document.body.classList.toggle('cloud-menu-open')));

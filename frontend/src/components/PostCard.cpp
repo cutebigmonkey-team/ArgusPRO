@@ -55,6 +55,7 @@ std::string formatCount(long n)
 val postCard(const models::Post &post)
 {
     val card = dom::createEl("div", "post-card");
+    dom::setAttr(card, "data-argus-post-id", post.id);
 
     if (!post.imageUrl.empty())
     {

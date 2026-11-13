@@ -31,6 +31,7 @@ export function toPost(item) {
     sourceName: name || item.platform, region: string(item.region),
     publishedAt: string(item.published_at),
     discoveredAt: string(item.discovered_at) || string(item.observed_at),
+    discoveryDay: publicationDay(item.discovered_at || item.observed_at),
     publicationAt: string(item.published_at),
     publicationDay: publicationDay(item.published_at),
     text, title: string(item.title), url, imageUrl: '', mentionTone: '',
@@ -72,7 +73,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = []) 
       (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
       (!q.get('region') || p.region === q.get('region')) &&
       ((!isAnalytics && !q.has('from') && !q.has('to')) ||
-       withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now)));
+       withinPublicationRange(!isAnalytics && q.get('time_basis')==='discovered_at' ? p.discoveredAt : p.publicationAt,q.get('from'),q.get('to'),now)));
     let body;
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {

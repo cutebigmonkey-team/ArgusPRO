@@ -1,0 +1,27 @@
+ARGUS PRO — frontend candidate, 13.11.2026
+Status: IMPLEMENTED / TESTED (Node), NO_GO for deployment.
+Base: cached a4ab7c0; actual deployed frontend SHA NOT_VERIFIED.
+
+Checkpoint-aware FeedJournal reader validates the whole page chain before advancing
+local state, avoids replay of compacted pages, and releases the previous overlay.
+Discovery/publication time selection preserves unknown published_at. All Posts
+includes unknown origin; DSNS uses confirmed source classification. Analytics
+continues to use publication time. Refresh defaults to 7 seconds, configurable
+1–60 seconds, and pauses in hidden tabs. No new backend service is introduced.
+
+Session-only visibility ledger distinguishes API-returned IDs from viewport cards
+observed through IntersectionObserver. It sends no telemetry and claims no
+production rendering verification. Post IDs are exposed on actual card elements.
+
+30 Node assertions passed. Cross-language synthetic SQL→Drive fixture→actual
+frontend journal/API modules passes for old/unknown publication dates and origins.
+No real Drive/archive was written. Actual browser/WASM rendering NOT_VERIFIED:
+emcmake is unavailable and the sandbox blocks container user namespaces.
+
+Companion backend branch: implementation/continuous-hostless-20261113.
+Build JS and C++/WASM together before release. Deploy only after read-only baseline,
+pinned image/browser/resource gates, and explicit user authorization. Deploy the
+checkpoint-aware frontend before the faster backend writer. A reader unaware of
+snapshot checkpoints is not a safe rollback target. Do not roll back archived data.
+
+No push, merge, deployment or production mutation performed.

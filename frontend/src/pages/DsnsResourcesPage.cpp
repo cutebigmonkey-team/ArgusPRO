@@ -133,6 +133,7 @@ std::string lower(const std::string &s)
 
 std::vector<const Post *> filteredPosts()
 {
+    const bool discovery = deployment::cloud && val::global("ArgusCloud")["recentDiscovery"].as<bool>();
     std::vector<const Post *> out;
     const std::string q = lower(g_search);
     const std::string fromDate = g_dateFrom;
@@ -144,7 +145,8 @@ std::vector<const Post *> filteredPosts()
         if (g_region != "all" && p.region != g_region) continue;
         if (!fromDate.empty())
         {
-            if (p.publicationDay < fromDate || (!toDate.empty() && p.publicationDay > toDate)) continue;
+            const std::string &day = discovery ? p.discoveryDay : p.publicationDay;
+            if (day < fromDate || (!toDate.empty() && day > toDate)) continue;
         }
         if (!q.empty())
         {
@@ -156,7 +158,8 @@ std::vector<const Post *> filteredPosts()
         out.push_back(&p);
     }
     std::stable_sort(out.begin(), out.end(),
-                      [](const Post *a, const Post *b) {
+                      [discovery](const Post *a, const Post *b) {
+                          if (discovery) return dateutil::epochMillis(a->discoveredAt) > dateutil::epochMillis(b->discoveredAt);
                           if (a->publishedAt.empty() || b->publishedAt.empty())
                               return !a->publishedAt.empty() && b->publishedAt.empty();
                           return dateutil::epochMillis(a->publishedAt) > dateutil::epochMillis(b->publishedAt);
@@ -485,6 +488,8 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
     std::string url = "/api/posts?limit=1000&origin=dsns";
+    if (deployment::cloud && val::global("ArgusCloud")["recentDiscovery"].as<bool>())
+        url += "&sort=discovered_at&time_basis=discovered_at";
     if (g_platform != "all") url += "&platform=" + g_platform;
     fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading,
                          onFinished = std::move(onFinished)](bool ok, nlohmann::json body, int) mutable {

@@ -65,6 +65,7 @@ std::string nowHms()
 
 std::vector<Post> filteredPosts()
 {
+    const bool discovery = deployment::cloud && val::global("ArgusCloud")["recentDiscovery"].as<bool>();
     const std::string query = lower(layout::Topbar::currentQuery());
     const std::string from = layout::Topbar::currentDateFrom();
     const std::string to = layout::Topbar::currentDateTo();
@@ -82,7 +83,7 @@ std::vector<Post> filteredPosts()
         }
         if (!from.empty())
         {
-            const std::string &day = p.publicationDay;
+            const std::string &day = discovery ? p.discoveryDay : p.publicationDay;
             if (day < from) continue;
             if (!to.empty() && day > to) continue;
         }
@@ -264,6 +265,10 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     // backend balances platforms so high-volume RSS/Telegram sources do not
     // crowd the smaller networks out of the first 1,000 results.
     std::string url = "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
+    if (deployment::cloud)
+        url = val::global("ArgusCloud")["recentDiscovery"].as<bool>()
+            ? "/api/posts?origin=all&sort=discovered_at&time_basis=discovered_at"
+            : "/api/posts?origin=all&time_basis=published_at";
     if (g_selectedPlatform != "all") url += "&platform=" + g_selectedPlatform;
     if (deployment::cloud)
     {
