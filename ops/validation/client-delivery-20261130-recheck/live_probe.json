@@ -1,0 +1,89 @@
+{
+  "at": "2026-11-30T21:24:03.943606+00:00",
+  "results": [
+    {
+      "platform": "telegram",
+      "url": "https://t.me/chernihivchm",
+      "status": "ok",
+      "error": null,
+      "seconds": 0.864,
+      "posts": 5,
+      "ages_s": [
+        52694,
+        49421,
+        37313,
+        36845,
+        24626
+      ],
+      "sample": [
+        {
+          "canonical_key": "telegram:chernihivchm/4156",
+          "age_s": 52694,
+          "text": "📌\nПрогноз погоди на 30 листопада по Чернігову\nМінлива хмарність, без опадів\n🌥\n.\nВітер змінних напрям"
+        },
+        {
+          "canonical_key": "telegram:chernihivchm/4157",
+          "age_s": 49421,
+          "text": "🌊\nОгляд гідрологічного режиму водних об’єктів Чернігівської області станом на 08 год 30 листопада\n🌊\n"
+        },
+        {
+          "canonical_key": "telegram:chernihivchm/4158",
+          "age_s": 37313,
+          "text": "📌\nПрогноз погоди на 1 грудня по Чернігівщині\nМінлива хмарність, без опадів\n🌥\n. На дорогах місцями ож"
+        },
+        {
+          "canonical_key": "telegram:chernihivchm/4159",
+          "age_s": 36845,
+          "text": "🌡\nДобові екстремальні показники температури повітря у Чернігові (\n☝🏻\nпочинаючи з 1944 року):\n30\nЛИСТ"
+        },
+        {
+          "canonical_key": "telegram:chernihivchm/4160",
+          "age_s": 24626,
+          "text": "🌡\nОрієнтовний прогноз температурного режиму у період з 1 по 9 грудня на території Чернігівської обла"
+        }
+      ]
+    },
+    {
+      "platform": "rss",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "status": "ok",
+      "error": null,
+      "seconds": 0.116,
+      "posts": 5,
+      "ages_s": [
+        20240,
+        7259,
+        9743,
+        6414,
+        20517
+      ],
+      "sample": [
+        {
+          "canonical_key": "rss:df94b34a4f57cbb95a7b444897fb5517c1f9a9275602ede66db72a04b5df2ddf",
+          "age_s": 20240,
+          "text": "Spain's right wing seeks coalition as PM resigns as party leader over election loss\n\nAlberto Núñez F"
+        },
+        {
+          "canonical_key": "rss:4fc12a77f8d14e1bbd2fa3cab10cffb4a14e7ebd9f979cee88ba9c58fda9051f",
+          "age_s": 7259,
+          "text": "What Spain's election means for Europe\n\nSpain's is one of a series of elections that could reshape t"
+        },
+        {
+          "canonical_key": "rss:7643c67b0895d7ce97d005f4f201ac2a1cbb31bb5c561384f89e5dd9f5f7cb5c",
+          "age_s": 9743,
+          "text": "New Israeli government is opportunity for reset, Unrwa chief tells BBC\n\nChristian Saunders also says"
+        },
+        {
+          "canonical_key": "rss:707f68e8f347778e4b421da5daebfb04597797d1500412955203c5b6d7fcb8a7",
+          "age_s": 6414,
+          "text": "Lebanon arrests Syrian ex-general wanted in connection with chemical weapons attacks\n\nBassam al-Hass"
+        },
+        {
+          "canonical_key": "rss:5705bfa9dfb6552e5f603e59b86199138cbeee3e0f311c433490dd562a3eafc9",
+          "age_s": 20517,
+          "text": "Court rejects Sarkozy appeal in Libya campaign financing case\n\nThe former French president was convi"
+        }
+      ]
+    }
+  ]
+}
