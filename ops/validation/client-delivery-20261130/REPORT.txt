@@ -1,0 +1,102 @@
+ARGUS PRO — client delivery diagnosis, 2026-11-30 (Europe/Kyiv)
+
+Status: CODE FIX READY / PRODUCTION NO-GO until Hostless redeploy + Pages restore.
+Active Hostless source branch/SHA (documented): codex/comments-continuous @
+4e0e00c44226aac6fbaba3e9d4baeb4e5d1b38ca.
+This branch tip: recovery head with continuous OOM/archive bounds (see SHA in PR).
+
+1. Branch vs active Hostless deploy
+-----------------------------------
+Documented active worker image tracks 4e0e00c (codex/comments-continuous).
+Recovery candidate includes that ancestor plus streaming archive verification,
+bounded journal pages, continuous runtime, anonymous-only collector children,
+and aged/live admission fairness. Live Hostless MCP is NOT available in this
+agent session, so the running replica/restart counters were NOT re-probed today.
+Last authorized Hostless read-only evidence (2026-11-10, PR #61): worker
+argus-collectors-v2 stayed on old deployment 6aed975964c49357d1a160bb in
+CrashLoopBackOff / exit 137; registry PUT blob finalize returned HTTP 404 for
+three later image uploads.
+
+2. Why a fresh priority public post never appeared in ARGUS
+-----------------------------------------------------------
+Traced path: scheduler → collector → deduplication → Google Drive → feed.
+
+- Scheduler (public Actions heartbeat + 5-minute collection): HEALTHY on
+  ArgusPRO-Public main @ 27dc370. Fast lane 2026-11-30 10:32 Kyiv collected
+  Telegram/YouTube/etc. posts (run 46382654745). Extended lane also collected
+  Instagram/OK/Facebook. These jobs are explicitly read-only: no production
+  Drive write.
+- Hostless scheduler/worker: BROKEN. Archive reconstruction on the active
+  4e0e00c image OOMs under 768 MiB, so the continuous loop never completes
+  durable publication. Without a live writer, pending results cannot become
+  verified Drive pages or feed sequence advances.
+- Collector (public readers): CAPABLE. Public adapters return posts without
+  social accounts/cookies when ARGUS_ANONYMOUS_ONLY=1. Freshness in the
+  sampled Actions run: telegram/mailru had some posts within 60m; fresh_5m
+  samples were mostly 0 for that shard — collectors work, but Hostless never
+  archives them for the client feed.
+- Deduplication: NOT the primary break. Unit/regression coverage on this tree
+  requires duplicate-free replay after acknowledgement. Live Drive receipt
+  comparison was blocked (no Drive OAuth in this session).
+- Google Drive → ARGUS feed: BLOCKED by Hostless writer failure. Client URL
+  https://argusnews.online returns HTTP 404 (GitHub Pages/CNAME present on
+  gh-pages @ d36a2b7 but site not serving). Feed visibility therefore cannot
+  be confirmed end-to-end.
+
+Confirmed root cause for missing client posts: Hostless worker memory/
+startup failure on the active deployment prevents the Drive publication step.
+Public collection alone cannot fill the client feed under the Hostless →
+Drive → ARGUS scheme.
+
+Exact blockers this session
+---------------------------
+1. Hostless MCP / OAuth / CLI: absent — cannot re-confirm CrashLoop or deploy.
+2. ARGUS_DRIVE_OAUTH / folder credentials: absent — cannot show a live Drive
+   object or feed receipt.
+3. Hostless registry blob-finalization HTTP 404 (historical): blocks publishing
+   a replacement image until the provider path is repaired or explicitly
+   authorized for another supported publish method.
+4. Client Pages URL 404: https://argusnews.online not serving despite gh-pages
+   content; Pages workflow recent runs failed (2026-11-06).
+
+3. Fix carried on this branch
+-----------------------------
+Keep Hostless → Google Drive → ARGUS. Collectors stay public/anonymous-only
+(ARGUS_ANONYMOUS_ONLY=1; no social session/cookie env forwarded to children).
+Streaming archive verification and size-bounded journal pages prevent the
+768 MiB OOM during reconstruct/publish. Continuous runtime admits bounded
+source lanes and delivers verified pages before SQL acknowledgement.
+No secrets, private catalogs, or production credentials are committed.
+
+4. Live two-cycle Hostless verification
+---------------------------------------
+NOT EXECUTED. Requires restored Hostless access, registry repair or approved
+image publish, single-writer cutover of argus-collectors-v2 to this SHA, then
+two automatic cycles with Drive readback and feed visibility.
+
+5. Promised client features (code vs live)
+-----------------------------------------
+- Comments: code present (comments_store / public adapters / UI). Live: blocked
+  by Hostless+Drive+Pages.
+- Map: cloud help states geographic map is NOT connected; regional filters only.
+- Notifications: UI/preferences present; needs signed-in open ARGUS + working
+  Drive feed. Background Web Push after close is not connected.
+- AI briefing (RAG/analysis): frontend modules present; live blocked by Pages
+  404 and missing Drive/archive freshness.
+
+Do not merge/deploy without explicit owner approval after Hostless registry
+and Pages blockers are cleared.
+
+6. Offline regression (this session)
+------------------------------------
+PYTHONPATH=ops/collect:ops/drive:ops/local-storage:ops/hostless
+python3 -m unittest ops.hostless.test_worker ops.hostless.test_schedule_store
+  ops.hostless.test_continuous ops.hostless.test_startup
+  ops.hostless.test_pending_recovery ops.drive.test_publish
+  ops.drive.test_feed_journal ops.drive.test_incremental_recovery
+  ops.drive.test_collection_state ops.collect.test_source_kind
+Result: Ran 109 tests — OK (2026-11-30 ~20:44 Europe/Kyiv).
+Covered: anonymous-only collector env, aged/live claim fairness, streaming
+startup guards, size-bounded journal pages, duplicate-free checkpoint/replay,
+interrupted Drive delivery recovery. No production credentials used.
+Frontend offline: preferences + rag-chat node tests — pass (notifications/AI UI units).

@@ -8,6 +8,9 @@ import hashlib
 import json
 import re
 import time
+import io
+import tempfile
+from stream_json import load as stream_load
 from drive_store import encoded, MAX_JSON, valid_id
 
 HEAD = 'live-feed.json'
@@ -30,7 +33,8 @@ def read_page(store,head):
     raw=store.read_bytes('live-'+head['sha']+'.json',MAX_JSON)
     if raw is None or hashlib.sha256(raw).hexdigest()!=head['sha']:
         raise ValueError('feed_page_checksum')
-    page=json.loads(raw)
+    with io.TextIOWrapper(io.BytesIO(raw),encoding='utf-8') as text:
+        page=stream_load(text)
     items=page.get('items')
     if (not isinstance(items,list) or len(items)!=head['last']-head['first']+1 or
             any(not isinstance(r,dict) or not isinstance(r.get('id'),str) or not r['id'] for r in items)):
@@ -44,34 +48,44 @@ def replay(store,base,head=None):
     checkpoint=base.get(CHECKPOINT)
     floor=sequence(checkpoint); end=sequence(head)
     if end<floor:raise ValueError('feed_head_rollback')
-    pages=[]; cursor=head
-    while sequence(cursor)>floor:
-        if len(pages)>=MAX_REPLAY_PAGES:raise ValueError('feed_compaction_required')
-        page=read_page(store,cursor)
-        if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
-        pages.append(page);cursor=page.get('previous')
-    if cursor!=checkpoint:raise ValueError('feed_checkpoint_mismatch')
-    if not pages:return base
-    items={p['id']:p for p in base['items']}
-    if len(items)!=len(base['items']):raise ValueError('duplicate_base_id')
-    packages=list(base['packages']);deltas=dict(base.get('collection_deltas',{}))
-    updated=base.get('updated_at')
-    for page in reversed(pages):
-        for item in page['items']:items[item['id']]=item
-        package=page.get('package_id')
-        if package and package not in packages:packages.append(package)
-        if package:deltas[package]=page.get('new_keys',[])
-        updated=page.get('updated_at',updated)
-    recent={p:deltas[p] for p in packages if p in deltas}
-    return {**base,'items':list(items.values()),'packages':packages,'updated_at':updated,
-            'collection_deltas':dict(list(recent.items())[-8:]),CHECKPOINT:head}
+    # Keep verified pages on disposable disk while walking backwards. Retaining
+    # 512 decoded pages alongside the reconstructed archive defeats the cap.
+    with tempfile.TemporaryFile(mode='w+b') as spool:
+        pages=[];cursor=head
+        while sequence(cursor)>floor:
+            if len(pages)>=MAX_REPLAY_PAGES:raise ValueError('feed_compaction_required')
+            page=read_page(store,cursor)
+            if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+            raw=encoded(page);offset=spool.tell();spool.write(raw)
+            pages.append((offset,len(raw)));cursor=page.get('previous')
+            del page,raw
+        if cursor!=checkpoint:raise ValueError('feed_checkpoint_mismatch')
+        if not pages:return base
+        items={p['id']:p for p in base['items']}
+        if len(items)!=len(base['items']):raise ValueError('duplicate_base_id')
+        packages=list(base['packages']);deltas=dict(base.get('collection_deltas',{}))
+        updated=base.get('updated_at')
+        for offset,size in reversed(pages):
+            spool.seek(offset)
+            with io.TextIOWrapper(io.BytesIO(spool.read(size)),encoding='utf-8') as text:
+                page=stream_load(text,item_consumer=lambda item:items.__setitem__(item['id'],item))
+            package=page.get('package_id')
+            if package and package not in packages:packages.append(package)
+            if package:deltas[package]=page.get('new_keys',[])
+            updated=page.get('updated_at',updated)
+        recent={p:deltas[p] for p in packages if p in deltas}
+        return {**base,'items':list(items.values()),'packages':packages,'updated_at':updated,
+                'collection_deltas':dict(list(recent.items())[-8:]),CHECKPOINT:head}
+
 
 
 class FeedJournal:
-    def __init__(self,store):
+    def __init__(self,store,*,observe=lambda phase:None):
         from publish import load_snapshot
         self.store=store
+        observe('feed_load_before')
         self.snapshot=load_snapshot(store)
+        observe('feed_load_after')
         self.head=store.read_json(HEAD)
         if self.snapshot.get(CHECKPOINT)!=self.head:raise ValueError('feed_changed_during_startup')
         self.base=store.read_json('catalog.json')
@@ -80,7 +94,9 @@ class FeedJournal:
         self.last_write_seconds=None
         self.verified_state=None;self.monitor=None;self.catalog=None
         from analytics_snapshot import AnalyticsIndex
+        observe('analytics_init_before')
         self.analytics=AnalyticsIndex(self.snapshot['items'],(store.read_json('sources.json') or {}).get('sources',[]))
+        observe('analytics_init_after')
 
     def verify_head(self):
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')
@@ -97,24 +113,43 @@ class FeedJournal:
         if not changed:raise ValueError('empty_feed_commit')
         changed.sort(key=lambda p:(p.get('published_at') or '',p['id']),reverse=True)
         package=snapshot['packages'][-1]
-        page={'previous':self.head,'items':changed,'package_id':package,
-              'new_keys':snapshot.get('collection_deltas',{}).get(package,[]),
-              'updated_at':snapshot['updated_at']}
-        raw=encoded(page)
-        if len(raw)>MAX_JSON:raise ValueError('feed_page_too_large')
-        sha=hashlib.sha256(raw).hexdigest()
-        file=self.store.put('live-'+sha+'.json',raw)
-        new={'id':file,'sha':sha,'first':sequence(self.head)+1,'last':sequence(self.head)+len(changed)}
-        # Verify the immutable object before making it visible to clients.
-        checked=read_page(self.store,new)
-        if checked!=page:raise ValueError('feed_page_readback')
+        metadata={'package_id':package,
+                  'new_keys':snapshot.get('collection_deltas',{}).get(package,[]),
+                  'updated_at':snapshot['updated_at']}
+        previous_head=self.head;count=0;written=0;batch=[];batch_bytes=0
+        def upload(rows,previous):
+            page={**metadata,'previous':previous,'items':rows}
+            raw=encoded(page)
+            if len(raw)>MAX_JSON:raise ValueError('feed_item_too_large')
+            sha=hashlib.sha256(raw).hexdigest()
+            file=self.store.put('live-'+sha+'.json',raw)
+            new={'id':file,'sha':sha,'first':sequence(previous)+1,'last':sequence(previous)+len(rows)}
+            if read_page(self.store,new)!=page:raise ValueError('feed_page_readback')
+            return new,len(raw)
+        # Budget the actual canonical normalized bytes, including envelope,
+        # previous-head descriptor and commas. No raw-input expansion estimate.
+        for item in changed:
+            item_bytes=len(encoded(item))
+            envelope=len(encoded({**metadata,'previous':previous_head,'items':[]}))
+            if batch and envelope+batch_bytes+item_bytes+len(batch)>MAX_JSON:
+                previous_head,size=upload(batch,previous_head)
+                written+=size;count+=1;batch=[];batch_bytes=0
+                envelope=len(encoded({**metadata,'previous':previous_head,'items':[]}))
+            if envelope+item_bytes>MAX_JSON:raise ValueError('feed_item_too_large')
+            batch.append(item);batch_bytes+=item_bytes
+        if batch:
+            previous_head,size=upload(batch,previous_head);written+=size;count+=1
+        if self.pages+count>MAX_REPLAY_PAGES:
+            raise ValueError('feed_compaction_required')
+        # No intermediate HEAD is exposed: all bounded immutable pages have
+        # independent readback before one atomic visibility/acknowledgement point.
         self.verify_head()
-        self.store.json(HEAD,new,mutable=True)
-        if self.store.read_json(HEAD)!=new:raise ValueError('feed_head_readback')
-        # Replay only the independently verified new page over the previous
-        # acknowledged state. Recovery replays it from Drive after a lost ack.
-        self.snapshot=replay(self.store,previous,new)
-        self.head=new;self.pages+=1;self.bytes+=len(raw)
+        self.store.json(HEAD,previous_head,mutable=True)
+        if self.store.read_json(HEAD)!=previous_head:raise ValueError('feed_head_readback')
+        # Every changed value was compared with independently decoded remote
+        # bytes. Reuse those equal values instead of decoding the entire archive.
+        self.snapshot={**snapshot,CHECKPOINT:previous_head}
+        self.head=previous_head;self.pages+=count;self.bytes+=written
         self.analytics.update(changed)
         self.last_write_seconds=round(time.monotonic()-started,3)
 
@@ -142,11 +177,16 @@ class FeedJournal:
         self.verify_head()
         # The old immutable pages remain available for in-flight clients. No
         # archive deletion is needed for a checkpointed compact snapshot.
-        raw=encoded(self.snapshot)
-        commit_snapshot(self.store,self.snapshot,raw,base=self.base)
+        commit_snapshot(self.store,self.snapshot,base=self.base)
         base=self.store.read_json('catalog.json')
-        checked=load_base_snapshot(self.store,base)
-        if checked!=self.snapshot:raise ValueError('compaction_readback')
-        self.snapshot=checked;self.base=base
+        expected=iter(self.snapshot['items']);count=0
+        def compare(item):
+            nonlocal count
+            if item!=next(expected,None):raise ValueError('compaction_readback')
+            count+=1
+        checked=load_base_snapshot(self.store,base,item_consumer=compare)
+        if count!=len(self.snapshot['items']) or {k:v for k,v in checked.items() if k!='items'}!={k:v for k,v in self.snapshot.items() if k!='items'}:
+            raise ValueError('compaction_readback')
+        self.base=base
         self.compacted=time.monotonic();self.pages=0;self.bytes=0
         return True

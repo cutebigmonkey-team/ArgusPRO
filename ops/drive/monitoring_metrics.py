@@ -25,11 +25,17 @@ def summarize(catalog,state,items,now):
         eligible+=int(available)
         p=platforms.setdefault(source['platform'],Counter())
         p['registered']+=1;p['active']+=int(enabled)
+        p['overdue']+=int(enabled and (not h.get('next_check_at') or instant(h['next_check_at'])<=now))
+        p['pending_history_sources']+=int(enabled and bool(h.get('remaining_ranges')))
+        p['blocked_sources']+=int(enabled and h.get('collector_status') in UNAVAILABLE)
         status=h.get('collector_status','never_checked')
+        verified=h.get('last_content_verified_at')
+        if verified and instant(verified)<=now and (not p.get('last_archive_verified_at') or instant(verified)>instant(p['last_archive_verified_at'])):
+            p['last_archive_verified_at']=verified
         p.setdefault('latest_statuses',Counter())[status]+=1
         if h.get('last_success_at') and (not p.get('last_success_at') or instant(h['last_success_at'])>instant(p['last_success_at'])):
             p['last_success_at']=h['last_success_at']
-        events=[r for r in h.get('recent_checks',[]) if now-timedelta(hours=1)<instant(r['at'])<=now]
+        events=[r for r in h.get('recent_checks',[]) if enabled and now-timedelta(hours=1)<instant(r['at'])<=now]
         successful=lambda r:r.get('successful',r.get('status') in EMPTY|{'ok'})
         success5=any(successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
         success15=any(successful(r) and now-timedelta(seconds=900)<instant(r['at'])<=now for r in events)
@@ -38,15 +44,23 @@ def summarize(catalog,state,items,now):
             age=(now-instant(h['last_success_at'])).total_seconds()
             success5|=0<=age<300;success15|=0<=age<900
         attempted=any(now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
+        if h.get('last_checked_at'):
+            attempted|=timedelta(0)<=now-instant(h['last_checked_at'])<timedelta(seconds=300)
+        failed=any(not successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
+        p['checked_sources_5m']+=int(enabled and attempted)
+        p['failed_sources_5m']+=int(enabled and failed)
+        p['successful_checks_5m']+=sum(enabled and successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
+        p['failed_checks_5m']+=sum(enabled and not successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events)
+        p.setdefault('error_categories_1h',Counter()).update(r.get('status','unknown') for r in events if enabled and not successful(r))
         failed5+=int(enabled and any(not successful(r) and now-timedelta(seconds=300)<instant(r['at'])<=now for r in events))
         checked5+=int(enabled and success5);checked15+=int(enabled and success15)
         attempted5+=int(enabled and attempted);eligible_checked+=int(available and success5)
         overdue+=int(enabled and (not h.get('next_check_at') or instant(h['next_check_at'])<=now))
         limited+=int(enabled and h.get('collector_status') in LIMITED)
         p['successful_sources_5m']+=int(enabled and success5)
-        p['attempts_1h']+=len(events);p['errors_1h']+=sum(not successful(r) for r in events)
-        p['checked_sources_1h']+=int(bool(events))
-        p['successful_sources_1h']+=int(any(successful(r) for r in events))
+        p['attempts_1h']+=len(events) if enabled else 0;p['errors_1h']+=sum(not successful(r) for r in events) if enabled else 0
+        p['checked_sources_1h']+=int(enabled and bool(events))
+        p['successful_sources_1h']+=int(enabled and any(successful(r) for r in events))
         p.setdefault('_delivery',[]).extend(v for e in events for v in e.get('delivery_seconds',[]))
         for event in events:
             if event.get('seconds') is not None:collection.append(event['seconds'])
@@ -55,18 +69,38 @@ def summarize(catalog,state,items,now):
         sources[source['id']]={'last_attempt_at':h.get('last_attempt_at') or h.get('last_checked_at'),
             'last_completed_at':h.get('last_completed_at') or h.get('last_checked_at'),
             'last_success_at':h.get('last_success_at'),'next_check_at':h.get('next_check_at'),
-            'status':h.get('collector_status','never_checked')}
-    new_minute=0;new_windows={'5m':0,'1h':0,'24h':0};last_publication=None
+            'status':h.get('collector_status','never_checked'),
+            'platform':source['platform'],'enabled':enabled,
+            'last_new_archived_at':h.get('last_new_post_at'),
+            'pending_history_ranges':h.get('remaining_ranges'),
+            'consecutive_errors':h.get('consecutive_errors',0),
+            'latest_public_post_archived':None,
+            'public_comparison_status':'not_measured'}
+    new_minute=0;new_windows={'5m':0,'15m':0,'1h':0,'24h':0};last_publication=None
     for item in items:
         if item.get('sample') or not item.get('first_archived_at'):continue
         age=(now-instant(item['first_archived_at'])).total_seconds()
-        for label,seconds in (('5m',300),('1h',3600),('24h',86400)):
+        for label,seconds in (('5m',300),('15m',900),('1h',3600),('24h',86400)):
             new_windows[label]+=int(0<=age<seconds)
         if item.get('published_at') and not item.get('published_at_is_estimated'):
             if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
+        p=platforms.setdefault(item['platform'],Counter())
+        for label,seconds in (('5m',300),('15m',900),('1h',3600)):
+            p['new_posts_'+label]+=int(0<=age<seconds)
+        if age>=0 and (not p.get('last_archive_insert_at') or instant(item['first_archived_at'])>instant(p['last_archive_insert_at'])):
+            p['last_archive_insert_at']=item['first_archived_at']
         if 0<=age<60:new_minute+=1
-        if 0<=age<3600:platforms.setdefault(item['platform'],Counter())['new_posts_1h']+=1
     for p in platforms.values():
+        for field in ('active','registered','checked_sources_5m','failed_sources_5m',
+                      'successful_checks_5m','failed_checks_5m','successful_sources_5m',
+                      'overdue','pending_history_sources','blocked_sources',
+                      'new_posts_5m','new_posts_15m','new_posts_1h'):
+            p.setdefault(field,0)
+        p.setdefault('last_archive_insert_at',None)
+        p.setdefault('last_archive_verified_at',None)
+        p['check_counts_scope']='retained recent_checks; older receipts may lack event counts'
+        p['pending_history_scope']='reported remaining_ranges; absence does not prove complete backfill'
+        p['collector_availability']='unknown'  # configuration alone does not attest executable/runtime health
         p['error_rate_1h']=p['errors_1h']/p['attempts_1h'] if p['attempts_1h'] else None
         p['delivery_seconds_1h']=percentiles(p.pop('_delivery',[]))
         p['coverage_5m_percent']=100*p['successful_sources_5m']/p['active'] if p['active'] else None

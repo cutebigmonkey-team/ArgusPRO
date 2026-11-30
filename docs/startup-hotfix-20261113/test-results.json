@@ -1,0 +1,50 @@
+{
+  "at_kyiv": "2026-11-13T20:12:59.520307+02:00",
+  "base_commit": "87248fcff7b419a13ce13579b5e9e030034db8b1",
+  "production_modified": false,
+  "production_root_cause": "NOT_VERIFIED: supplied RuntimeError/unclassified has no phase",
+  "hostless": {
+    "total": 139,
+    "passed": 129,
+    "skipped": 10
+  },
+  "new_startup": {
+    "passed": 22,
+    "postgres_skipped": 3
+  },
+  "archive_available": {
+    "total": 91,
+    "passed": 91
+  },
+  "archive_full": {
+    "total": 92,
+    "errors": 1,
+    "reason": "dependency_playwright_missing"
+  },
+  "real_postgres": "BLOCKED: disposable PostgreSQL unavailable",
+  "pinned_image": "BLOCKED: sandbox read-only /run prevents Podman startup",
+  "rollout": "NOT_AUTHORIZED_NOT_PERFORMED",
+  "release_gate": "NOT_FULLY_VALIDATED",
+  "logs": {
+    "hostless": {
+      "local_path": "/tmp/argus-hotfix-hostless.log",
+      "sha256": "6c404fcf6a7722434694b59ae3fbf4bc05acc04c076fd8a68c05ebbae15b8839"
+    },
+    "archive_available": {
+      "local_path": "/tmp/argus-hotfix-archive.log",
+      "sha256": "f93550b2c5905c6957f5ccaddc24b90deaa5a63b950f0eccbe082646f8084e21"
+    },
+    "archive_full": {
+      "local_path": "/tmp/argus-hotfix-full-archive.log",
+      "sha256": "e616f6a1713995a3423002caf85aa1bd1da58210bd0f5b0313ec880e325141d5"
+    }
+  },
+  "commands": [
+    "PYTHONPATH=/tmp/argus-validation-deps:ops/hostless:ops/drive:ops/collect:ops/local-storage python -m unittest discover -s ops/hostless",
+    "PYTHONPATH=/tmp/argus-validation-deps:ops/hostless:ops/drive:ops/collect:ops/local-storage python -m unittest discover -s ops/drive",
+    "Archive available subset: unittest loadTestsFromNames of ops/drive/test_*.py excluding test_x_delivery",
+    "python -m py_compile changed Python files",
+    "sh -n ops/hostless/check_comments_build.sh",
+    "git diff --check"
+  ]
+}

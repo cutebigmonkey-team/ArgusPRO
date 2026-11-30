@@ -1,0 +1,208 @@
+{
+  "code_commit": "b980eefcf193254dae8e729b84303ed48e5f1f98",
+  "overall_decision": "NO-GO: Hostless registry upload commit 404 unresolved",
+  "source_validation": "PASS acceptance criteria 1-7 in isolated synthetic full-scale tests",
+  "cases": {
+    "large_content": {
+      "summary": {
+        "event": "full_cycle_resource_summary",
+        "at": "2026-11-10T15:53:23.240099+00:00",
+        "python": "3.12.16",
+        "container_peak_bytes": 652263424,
+        "headroom_bytes": 153042944,
+        "memory_events_before": {
+          "low": "0",
+          "high": "0",
+          "max": "0",
+          "oom": "0",
+          "oom_kill": "0",
+          "oom_group_kill": "0",
+          "sock_throttled": "0"
+        },
+        "memory_events_after": {
+          "low": "0",
+          "high": "0",
+          "max": "0",
+          "oom": "0",
+          "oom_kill": "0",
+          "oom_group_kill": "0",
+          "sock_throttled": "0"
+        },
+        "cpu_max": "25000 100000",
+        "browser_processes": [],
+        "browser_cleanup_records": [
+          {
+            "closed": true,
+            "contexts": 0
+          }
+        ],
+        "synthetic": true,
+        "network": "none",
+        "production_credentials": false
+      },
+      "journal": {
+        "event": "journal_size_verified",
+        "at": "2026-11-10T15:53:23.238642+00:00",
+        "page_sizes": [
+          8521908
+        ],
+        "max_page_bytes": 8521908,
+        "large_publication": false
+      },
+      "final": {
+        "event": "full_cycle_passed",
+        "at": "2026-11-10T15:53:23.240367+00:00",
+        "seed_posts": 50924,
+        "sources": 1317,
+        "text_repeats": 5,
+        "article_repeats": 400
+      },
+      "collection": {
+        "event": "collection_results",
+        "at": "2026-11-10T15:50:19.223044+00:00",
+        "rows": [
+          {
+            "id": "fixture-1",
+            "status": "ok",
+            "posts": 100,
+            "bytes": 2160042
+          },
+          {
+            "id": "fixture-0",
+            "status": "ok",
+            "posts": 100,
+            "bytes": 2160042
+          }
+        ]
+      },
+      "verified_replay": {
+        "event": "verified_recovery_replay",
+        "at": "2026-11-10T15:52:59.481481+00:00",
+        "archive_posts": 51124,
+        "new_posts": 200,
+        "feed_sequence": 200,
+        "checkpoint_sources": 2,
+        "pending": 0,
+        "duplicate_ids": 0,
+        "rss_bytes": 263966720,
+        "process_peak_bytes": 264646656,
+        "container_bytes": 564338688,
+        "container_peak_bytes": 652263424,
+        "container_limit_bytes": 805306368
+      }
+    },
+    "large_publication": {
+      "summary": {
+        "event": "full_cycle_resource_summary",
+        "at": "2026-11-10T16:05:58.752198+00:00",
+        "python": "3.12.16",
+        "container_peak_bytes": 614752256,
+        "headroom_bytes": 190554112,
+        "memory_events_before": {
+          "low": "0",
+          "high": "0",
+          "max": "0",
+          "oom": "0",
+          "oom_kill": "0",
+          "oom_group_kill": "0",
+          "sock_throttled": "0"
+        },
+        "memory_events_after": {
+          "low": "0",
+          "high": "0",
+          "max": "0",
+          "oom": "0",
+          "oom_kill": "0",
+          "oom_group_kill": "0",
+          "sock_throttled": "0"
+        },
+        "cpu_max": "25000 100000",
+        "browser_processes": [],
+        "browser_cleanup_records": [
+          {
+            "closed": true,
+            "contexts": 0
+          }
+        ],
+        "synthetic": true,
+        "network": "none",
+        "production_credentials": false
+      },
+      "journal": {
+        "event": "journal_size_verified",
+        "at": "2026-11-10T16:05:58.751023+00:00",
+        "page_sizes": [
+          20860966,
+          2207478
+        ],
+        "max_page_bytes": 20860966,
+        "large_publication": true
+      },
+      "final": {
+        "event": "full_cycle_passed",
+        "at": "2026-11-10T16:05:58.752292+00:00",
+        "seed_posts": 50924,
+        "sources": 1317,
+        "text_repeats": 1,
+        "article_repeats": 1100
+      },
+      "collection": {
+        "event": "collection_results",
+        "at": "2026-11-10T16:01:56.889889+00:00",
+        "rows": [
+          {
+            "id": "fixture-1",
+            "status": "ok",
+            "posts": 100,
+            "bytes": 5793042
+          },
+          {
+            "id": "fixture-0",
+            "status": "ok",
+            "posts": 100,
+            "bytes": 5793042
+          }
+        ]
+      },
+      "verified_replay": {
+        "event": "verified_recovery_replay",
+        "at": "2026-11-10T16:05:26.857373+00:00",
+        "archive_posts": 51124,
+        "new_posts": 200,
+        "feed_sequence": 200,
+        "checkpoint_sources": 2,
+        "pending": 0,
+        "duplicate_ids": 0,
+        "rss_bytes": 259874816,
+        "process_peak_bytes": 260923392,
+        "container_bytes": 531156992,
+        "container_peak_bytes": 614752256,
+        "container_limit_bytes": 805306368
+      }
+    }
+  },
+  "application_sha256": {
+    "ops/drive/analytics_snapshot.py": "5135582e35d2b61a9409be73f1096ff4bbcf39f53775862a81bc35b5de73a236",
+    "ops/drive/drive_store.py": "4432171d36547d87242c994bec81170a26397b290e78309c4f4d527a7860260a",
+    "ops/drive/feed_journal.py": "6a4744b4621f1f7d0b8d864ca62c58f90c794e36080ed71be56a27d64370f4e7",
+    "ops/drive/publish.py": "7c305ce9331e2f40d697cc5a550dcb5bfb027eee3cdba6bfb54e83959a4772ce",
+    "ops/drive/stream_json.py": "e505ecf62dabe045d852ad51331005728efa394df69d926f8ffeb063c0837d84",
+    "ops/hostless/worker.py": "70d4f79d1f3bdae21b4f76cd82310e52bd135db103bf1664df62bdd45f307188"
+  },
+  "evidence_directory": "/tmp/argus-archive-scale-recovery",
+  "evidence_sha256": {
+    "remote-content.log": "4ee05e38bc8e09c869e80b0f85fa449f98b50bbd4067f7aa1f876aaa947fd57b",
+    "publication-accepted.log": "5ab9393b6eb71969023e08e8f65b79c7d8dda2ba83fb60c94579019218f9aca3",
+    "content-evidence.jsonl": "874a75eb56941f068e74674700f5682f73469ce9274c42335a904563d5abd890",
+    "accepted-publication-evidence.jsonl": "82b47e7b37a6d76644522626a208309ec94b8a92f37dea4c819e9216a8113ede",
+    "content-collector.log": "74f4d38b4edeaa63a1954d50d64b14626cdff6d6bccdd539a1cba895cc31c86f",
+    "accepted-publication-collector.log": "6aab0746cc2380ca13b563647b41be396a456c4d0ef2e54b1cb2a2a7dee5b87c",
+    "accepted-containers.json": "d2b715f966357f781ed7cf27e45a05124c75ef3a7f2c328c2b095ae43642d389",
+    "final-drive-worker-tests.log": "67c5180510335d2779b484d76165a284a1855943dfb09110cfa72caf03723062",
+    "hostless-diagnostics.json": "841cd763262684f40ecedcbd8b9d61c4ae4a4f16e5727e2719f4412e0eef4c55",
+    "container-inventory.json": "9dd8528172aed8e77034a5d774b8906ba2baa077d56dacc0731b9bfe5e0471f7"
+  },
+  "frozen_application_source": "/tmp/argus-remote-store-source",
+  "content_test_driver": "/tmp/argus-remote-store-source/validation",
+  "publication_test_driver": "/tmp/argus-publication-retest"
+}

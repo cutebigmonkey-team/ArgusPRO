@@ -1,0 +1,46 @@
+NOT EXECUTED. NO_GO until mandatory validation passes and explicit authorization.
+Target only the EXISTING argus-collectors-v2. Do not touch argus-archive-worker.
+
+1. Independently fetch recovery/hostless-minimal-oom and the deployed image SHA.
+   Reconcile this local candidate with unseen production commits without force push.
+   Verify the existing project/worker association, one writer, source registry,
+   archive/cursor heads and pending metadata read-only. No env reveal/pull.
+2. Run the exact ops/hostless/Dockerfile production build. Existing build-only
+   PostgreSQL must run all mandatory session/contention/rollback tests. Strict
+   release_tests.py rejects skipped cases. Resolve optional parser dependencies
+   needed by full regression. Run existing validate_continuous.sh for CPU/memory,
+   Chromium and paired frontend JS/WASM checks. Record exact image digest.
+3. Only after all mandatory gates pass: publish one reviewed integration commit to
+   GitHub via the existing production-branch review process. No new worker/runner.
+   Verify compatible frontend release; do not infer deployment from repository SHA.
+4. Present validated commit/digest and baseline for explicit deployment authorization.
+
+Prepared command syntax (checked against installed hostless deploy --help and
+https://docs.hostless.cloud/cli, 13.11.2026):
+
+hostless deploy --project "$ARGUS_HOSTLESS_PROJECT" --worker argus-collectors-v2 --commit "$ARGUS_RELEASE_SHA" --wait --timeout 1800 --json
+
+ARGUS_HOSTLESS_PROJECT must be the verified EXISTING project. ARGUS_RELEASE_SHA
+must be the exact validated and published commit reachable from the worker's
+tracked production branch. Project association is currently NOT_VERIFIED, so no
+unverified project ID is invented. The CLI can otherwise choose another branch's
+latest commit; always use --commit. This text does not authorize executing it.
+
+After authorized release, observe actual receipts:
+startup_completed; database_session_owned; pipeline_admission; collection_started;
+package_staged; drive_delivery_verified; pending_acknowledged;
+temporary_package_cleaned; archive_verified; pending counts/oldest age and memory.
+Do not treat startup_completed or Running as health. Validate actual public posts
+against archive, API and visible DOM by canonical ID; publication/discovery times
+stay separate. Track 5, 30 and 60 minute windows only after sufficient observation.
+No new posts during a source observation window means insufficient freshness
+proof unless independently visible public posts are missing.
+
+Rollback: stop new admission and let the existing writer finish/abort safely before
+another compatible writer obtains its session lock. Preserve DB, pending packages,
+Drive journals, source cursors, comments and archive. Never terminate unknown DB
+sessions, clear a lock, reset data, reactivate the scaled-down archive worker or
+start a second replica. Use a verified compatible streaming image; latest ef14d34
+has reported startup failures and is not declared a healthy rollback target.
+Do not switch to legacy cursor readers without verified cursor compaction/cutover.
+No data-format migration is introduced by this integration candidate.

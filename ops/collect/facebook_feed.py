@@ -203,6 +203,10 @@ async def collect(browser, source, limit):
     started = time.monotonic()
     # Leave time to return verified cards before the supervisor's source timeout.
     deadline = started + (min(80, depth.policy('browser')[2]) if depth.bounded_poll.get() else 80)
+    if depth.bounded_poll.get() and depth.source_deadline.get() is not None:
+        # Browser launch and earlier readers consumed part of the outer budget.
+        # Stop extraction in time to return already verified cards and close it.
+        deadline=min(deadline,depth.source_deadline.get()-2)
     diagnostics = {'scrolls':0, 'feed_responses':0, 'permalinks_read':0, 'raw_rows':0}
     from collections import Counter
     exclusions=Counter()

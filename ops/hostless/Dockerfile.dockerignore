@@ -10,6 +10,9 @@
 !ops/hostless/**
 !ops/ai/
 !ops/ai/**
+!ops/validation/
+!ops/validation/comments-ui/
+!ops/validation/comments-ui/**
 !backend/
 !backend/src/
 !backend/src/platforms/

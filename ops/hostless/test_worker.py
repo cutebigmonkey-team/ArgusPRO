@@ -44,9 +44,38 @@ class WorkerSafety(unittest.TestCase):
                 'ARGUS_JSONBIN_KEY':'private','TYPESAFE_API_KEY':'private','PATH':'bin','ARGUS_X_BEARER_TOKEN':'api'},clear=True):
             env=worker.collector_environment('cloud-test')
         self.assertEqual(set(env)&{'DATABASE_URL','ARGUS_DRIVE_OAUTH','ARGUS_JSONBIN_KEY'},set())
-        self.assertEqual(env['ARGUS_X_BEARER_TOKEN'],'api')
+        self.assertNotIn('ARGUS_X_BEARER_TOKEN',env)
+        self.assertEqual(env['ARGUS_ANONYMOUS_ONLY'],'1')
         self.assertNotIn('GITHUB_ACTIONS',env)
         self.assertNotIn('TYPESAFE_API_KEY',env)
+
+    def test_configured_readers_reach_child_without_enabling_other_adapters(self):
+        settings={'ARGUS_SOCIAL_COLLECTION':'1','ARGUS_SOURCE_ADAPTERS':'0',
+                  'ARGUS_FACEBOOK_GRAPH':'invalid','ARGUS_FACEBOOK_BROWSER_ONLY':'true',
+                  'ARGUS_DRIVE_FOLDER_ID':'private','ARGUS_SOURCE_ACTOR_TOKEN':'private'}
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('test')
+        self.assertEqual(env['ARGUS_SOCIAL_COLLECTION'],'1')
+        self.assertEqual(env['ARGUS_SOURCE_ADAPTERS'],'0')
+        self.assertEqual(env['ARGUS_FACEBOOK_BROWSER_ONLY'],'true')
+        for name in ('ARGUS_FACEBOOK_GRAPH','ARGUS_ENHANCED_COLLECTION',
+                     'ARGUS_DRIVE_FOLDER_ID','ARGUS_SOURCE_ACTOR_TOKEN'):
+            self.assertNotIn(name,env)
+
+    def test_every_supported_public_reader_switch_preserves_explicit_on_and_off(self):
+        names=('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
+               'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
+               'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
+               'ARGUS_ENHANCED_COLLECTION')
+        for value in ('0','1'):
+            with self.subTest(value=value),patch.dict(os.environ,{k:value for k in names},clear=True):
+                env=worker.collector_environment('flags')
+                self.assertEqual({k:env[k] for k in names},{k:value for k in names})
+        for value in ('true','false'):
+            with patch.dict(os.environ,{'ARGUS_FACEBOOK_BROWSER_ONLY':value},clear=True):
+                self.assertEqual(worker.collector_environment('flags')['ARGUS_FACEBOOK_BROWSER_ONLY'],value)
+        with patch.dict(os.environ,{},clear=True):
+            self.assertFalse(set(names)&set(worker.collector_environment('flags')))
 
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}
@@ -65,6 +94,7 @@ class WorkerSafety(unittest.TestCase):
         journal.db.connection.execute.return_value.fetchone.return_value={
             'package':blob,'digest':hashlib.sha256(blob).hexdigest(),
             'report':json.dumps({'run_id':'one','sources':[]})}
+        journal.db.connection.execute.return_value.rowcount=1
         journal.db.connection.execute.reset_mock()
         return pending,journal
 
@@ -76,8 +106,11 @@ class WorkerSafety(unittest.TestCase):
 
     def test_pending_removed_only_after_successful_archive_ack(self):
         pending,journal=self.pending()
-        with patch.object(worker,'drain') as drain, patch.object(worker,'emit'):
+        with patch.object(worker,'drain') as drain, patch.object(worker,'emit') as emit:
             self.assertTrue(pending.recover(Mock()))
+        names=[call.args[0] for call in emit.call_args_list]
+        self.assertLess(names.index('drive_delivery_verified'),names.index('pending_acknowledged'))
+        self.assertLess(names.index('pending_acknowledged'),names.index('temporary_package_cleaned'))
         drain.assert_called_once()
         self.assertIn('DELETE',journal.db.connection.execute.call_args.args[0])
 

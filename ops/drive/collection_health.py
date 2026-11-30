@@ -73,6 +73,7 @@ def summarize(catalog,state,items,when):
         verified=[r['last_content_verified_at'] for r in checks if r.get('last_content_verified_at')]
         rows[sid]={'last_content_verified_at':max(verified,key=instant,default=None),'name':source.get('name'),'platform':source.get('platform'),'status':label,'last_result':status,
                    'last_attempt':last.get('last_checked_at'),'next_check_at':last.get('next_check_at'),
+                   'actual_interval_seconds':last.get('actual_interval_seconds'),
                    'last_success':max((r['last_success_at'] for r in checks if r.get('last_success_at')),key=instant,default=None),
                    'last_pipeline':last.get('pipeline'), 'remaining_ranges':last.get('remaining_ranges'),
                    'latest_publication':recent[sid].isoformat() if sid in recent else None,'new_1h':hours[sid],'new_24h':days[sid]}
@@ -82,6 +83,9 @@ def summarize(catalog,state,items,when):
                          discovery_latency_seconds_24h=percentiles(per_source[sid]),
                          successful_checks=sum(r.get('successful_checks',0) for r in checks),
                          failed_checks=sum(r.get('failed_checks',0) for r in checks))
+        from source_kind import kind
+        rows[sid]['monitoring_kind']=kind(source)
+        rows[sid]['monitors_new_publications']=(None if kind(source)=='unresolved_short_link' else kind(source)=='publisher')
         if source.get('platform')=='x':
             engines={}
             for check in sorted(checks,key=lambda r:instant(r['last_checked_at'])):

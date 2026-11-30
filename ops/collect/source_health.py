@@ -11,6 +11,14 @@ BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robo
 EMPTY = {'no_public_posts', 'no_new_posts'}
 
 
+def effective_status(record):
+    status=record['status']
+    if status in EMPTY|{'ok'} and (record.get('fetch_complete') is False or
+            (record.get('remaining_ranges') and not record.get('canonical_keys'))):
+        return 'partial_results'
+    return status
+
+
 def platform_status(configured, statuses, posts):
     if not configured:
         return 'no_sources'
@@ -18,6 +26,10 @@ def platform_status(configured, statuses, posts):
     attempted = statuses - SKIPPED
     if not attempted:
         return 'disabled' if statuses <= {'disabled_by_registry'} else 'partial'
+    if statuses.intersection(SKIPPED - {'disabled_by_registry'}):
+        return 'partial'
+    if 'partial_results' in attempted:
+        return 'partial'
     if attempted - EMPTY - {'ok'}:
         return 'partial' if posts or attempted.intersection(EMPTY | {'ok'}) else 'failed'
     return 'collected' if posts else 'no_posts'
@@ -52,7 +64,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         previous = {}
     if previous.get('last_checked_at') and instant(previous['last_checked_at']) >= instant(when):
         return previous
-    status = record['status']
+    status = effective_status(record)
     if status in SKIPPED:
         return previous
     checked = instant(when)
@@ -95,6 +107,10 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
+    if status=='partial_results' and record.get('remaining_ranges'):
+        # A retained continuation is unfinished collection, not source silence.
+        # Server retry deadlines below remain authoritative.
+        interval=1
     if (platform=='youtube' and status=='partial_results' and record.get('remaining_ranges')
             and any(a.get('tool')=='youtube_uploads' and a.get('status')=='ok' for a in record['attempts'])):
         # A verified playlist with deferred details is unfinished work, not an
@@ -143,7 +159,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):
         label = 'Login Required'
-    elif status in ('stale_feed_only','publisher_only') or record.get('remaining_ranges') or any(
+    elif status in ('stale_feed_only','publisher_only','partial_results') or record.get('remaining_ranges') or any(
             surface.get('stop') in {'time_budget','snapshot_limit','login_prompt','login_required','http_429'}
             for attempt in record['attempts'] for surface in attempt.get('surfaces',[]) if record.get('posts')):
         label = 'Partial Results'
@@ -171,6 +187,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                           'pooled_http':record.get('pooled_http'),
                           'delivery_seconds':(record.get('collection_latency') or {}).get('discovery_to_archive_readback',[])})
     return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
+            'actual_interval_seconds':(checked-instant(previous['last_checked_at'])).total_seconds() if previous.get('last_checked_at') else None,
             'last_attempt_at':record.get('started_at') or when,'last_completed_at':when,
             'consecutive_failures':failures,
             'last_success_at':when if success else previous.get('last_success_at'),
@@ -182,7 +199,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                 if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
             'last_post_id':last_id, 'last_post_published_at':latest_date,
-            'remaining_ranges':record.get('remaining_ranges',0),
+            'remaining_ranges':record.get('remaining_ranges'),
             **({'x_pipeline':{'found':record.get('parser_inputs'), 'processed':record.get('collector_rows'),
                               'saved_new':len(new), 'already_archived':len(set(record.get('canonical_keys',[]))-new), 'verified':len(set(record.get('canonical_keys',[]))),
                               'skipped_by_reason':record.get('parser_exclusions',{}),

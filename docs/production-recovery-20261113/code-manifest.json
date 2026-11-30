@@ -1,0 +1,28 @@
+{
+  "scope": "candidate changed runtime/tests; production image NOT_VERIFIED",
+  "files": {
+    "ops/drive/archive_index.py": "55d837968925bb5dc27a891a2c3941941bd4199fcdfb6d7f84c2c97da3a058e1",
+    "ops/drive/cursor_journal.py": "bc5d5e37aebf60ba6475b6cb1b90102dea247456167d4ca9778ee273401a9723",
+    "ops/drive/indexed_journal.py": "0e6d42808ae14d50891c50fddd472eb688dbaffc582facb8678ef24d653d3b29",
+    "ops/drive/test_indexed_journal.py": "7853ad26ba674792bd36dbe3d27cc0a5f3a9c60f9477614874bdd959f1416c18",
+    "ops/drive/test_verified_replay.py": "1e6a77ad936e1f8ada6ec2a414c70be0482091bab5508a808623c2ac8b61cb9c",
+    "ops/drive/verified_replay.py": "19c4b5b949fda94653d6adfe47034eaf86c3b9da956db116058a695b5c082c80",
+    "ops/hostless/check_comments_build.sh": "59ba235e562f857263d141343cca9a49abd865bc68aaf0a79eee4cb933ca254d",
+    "ops/hostless/comment_maintenance.py": "98408818167b21081c11832832e24c442d5c3bd60b27bfaeb162b335ecfd7ce0",
+    "ops/hostless/continuous_runtime.py": "ddaf7f6ebaa3c77c783899217984b7efda7ff45a4785f4ad0f651225ebf6c1e9",
+    "ops/hostless/pending_recovery.py": "ecc2cc4602bd041e907eed3f18442226530f50e522e354506ee0d6d776666265",
+    "ops/hostless/release_tests.py": "f81680d1fa953645af1edd46f692f9a8ef46f89862a93513e595f4329174d9df",
+    "ops/hostless/schedule_store.py": "2c783cc154bcf26c547642ab62355856a418c5c1fdff3df2af7bc9d0130cd076",
+    "ops/hostless/session_store.py": "e050f4e927cb3db90c56d6d991d4c962810a92dd5818f83afb8814c3f2252a83",
+    "ops/hostless/startup.py": "f1ca1a2f91a73b49cddeb117ca02d6ea105db5ba821042e3c417a0bb4aa3afce",
+    "ops/hostless/test_comment_maintenance.py": "d959bdc25bedb923a9361ae1b457ceae569eae51364ab987401096af9fbe1222",
+    "ops/hostless/test_continuous.py": "94e0a6637ca492a10981c5555776a5538e2c4717ae2d4c0e33352c9f740a88dc",
+    "ops/hostless/test_pending_recovery.py": "a7ce80266888278e3a40a4b9ab484e737bcf295cdf517f9078e65913ea39f27e",
+    "ops/hostless/test_schedule_store.py": "3c7fa847a4164415f4185c6e4750e973a6e7b2d2a48f851ff7996c21779a8703",
+    "ops/hostless/test_session_store.py": "d2f283e34bc2c942cf7fc8802b82cf0fcae4c47e507613e8571f64699d1a3149",
+    "ops/hostless/test_startup.py": "7e23b219576542cd9cf4cd549867b515f1054f69d5512a92b66b31e037c5836a",
+    "ops/hostless/test_startup_postgres.py": "7fe0e6ee0bf558d07fba7a6d46c64b360560b441d734eaa61626fdf5c4c74303",
+    "ops/hostless/test_worker.py": "0ec3d83b48f22d8f236b1aea294e458303198666e1b4aee8cb0df8cd01004793",
+    "ops/hostless/worker.py": "269016e03f98629c68a101b048d3ee1c35498569348e8d49c45a61de8755fc92"
+  }
+}
