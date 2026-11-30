@@ -1,0 +1,20 @@
+ok 12 - retry enables chat only after the API becomes reachable
+  ---
+  duration_ms: 20.540394
+  type: 'test'
+  ...
+# Subtest: leaving the AI route aborts a pending check and ignores its late response
+ok 13 - leaving the AI route aborts a pending check and ignores its late response
+  ---
+  duration_ms: 0.788422
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 87.792371
