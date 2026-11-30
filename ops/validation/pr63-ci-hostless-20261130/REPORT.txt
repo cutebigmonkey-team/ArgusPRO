@@ -1,0 +1,62 @@
+PR #63 CI + Hostless deploy gate — 2026-11-30 23:45 UTC+02:00 (Europe/Kyiv)
+
+Exact SHA under test: b518986822642a71d48829e69af6aef89c325cfd
+Branch tip: cursor/hostless-oom-client-ready-a7e7
+
+1. GitHub CI for exact SHA
+--------------------------
+Check suites created at push time 2026-11-30 20:44 Europe/Kyiv
+(2026-11-30T18:44:26Z):
+- hostless-app suite 125739202937 — status=queued, latest_check_runs_count=0
+- cursor suite 125739203697 — status=queued, latest_check_runs_count=0
+No check_runs ever appeared. Combined commit status remains empty/pending.
+workflow_dispatch (drive-verify) from this agent: HTTP 403 (integration cannot
+create dispatches). Rerequest check suite: HTTP 403.
+
+Verdict: GitHub Actions/Hostless App CI did NOT complete for b518986.
+
+2. Local CI-equivalent (this agent, exact tree)
+----------------------------------------------
+Python (PYTHONPATH=ops/collect:ops/drive:ops/local-storage:ops/hostless):
+  unittest hostless worker/schedule/continuous/startup/pending_recovery +
+  drive publish/feed_journal/incremental_recovery/collection_state +
+  collect source_kind
+  Result: Ran 109 tests — OK (wall ~7.6s), started 2026-11-30 23:42:24 Europe/Kyiv
+  (UTC 21:42:24Z).
+
+Node:
+  node --test ops/validation/comments-ui/frontend/cloud/preferences.test.mjs
+                 ops/validation/comments-ui/frontend/cloud/rag-chat.test.mjs
+  Result: 13/13 pass (~0.09s).
+
+3. Hostless authorization attempt
+---------------------------------
+CLI installed: hostless 0.1.5 → /usr/local/bin/hostless
+auth status: exit 2 — Not logged in; HOSTLESS_TOKEN unset in environment.
+OAuth login started with local callback 127.0.0.1 (browser approval pending /
+or credentials missing). Authenticated MCP https://mcp.hostless.app/mcp
+blocked from this agent by Cloudflare Error 1010 (browser signature banned).
+API without token: GET /v1/projects → 401 Unauthorized.
+
+Therefore active deployment SHA, live logs, and Drive env binding names could
+NOT be read from Hostless in this session.
+
+4. Deploy / cycles / client URL
+-------------------------------
+Deploy of b518986 to argus-collectors-v2: NOT STARTED (no Hostless auth).
+Two automatic cycles + Drive/feed post trace: NOT EXECUTED.
+Client URL https://argusnews.online: still HTTP 404 GitHub Pages "Site not found".
+
+Documented production SHA remains 4e0e00c until an authorized Hostless deploy
+proves otherwise. Rollback target remains prior deployment
+6aed975964c49357d1a160bb if still pullable after registry repair.
+
+Prepared deploy (DO NOT RUN without auth + owner gate):
+  hostless deploy --project "$ARGUS_HOSTLESS_PROJECT" --worker argus-collectors-v2 \
+    --commit b518986822642a71d48829e69af6aef89c325cfd --wait --timeout 1800 --json
+
+Prepared readbacks after auth (values must stay hidden):
+  hostless info worker argus-collectors-v2 --project "$ARGUS_HOSTLESS_PROJECT" --json
+  hostless logs --worker argus-collectors-v2 --project "$ARGUS_HOSTLESS_PROJECT" --limit 200 --json
+  hostless env list --worker argus-collectors-v2 --project "$ARGUS_HOSTLESS_PROJECT" --json
+  (confirm ARGUS_DRIVE_OAUTH / ARGUS_DRIVE_FOLDER_ID names present; do not print values)
