@@ -1,0 +1,98 @@
+ARGUS PRO — client delivery recheck, 2026-11-30 (machine UTC; user zone Europe/Kyiv = UTC+2)
+
+Status: PRODUCTION NO-GO. Code path for Hostless OOM recovery remains ready on
+PR #63 (b518986); live client delivery is blocked by missing Hostless deploy
+access, missing Drive writer credentials, missing VPS/SSH for NewsFeed fallback,
+and client URL 404.
+
+1. Active release vs recovery candidate
+---------------------------------------
+Documented active Hostless worker source: codex/comments-continuous @
+4e0e00c44226aac6fbaba3e9d4baeb4e5d1b38ca (argus-collectors-v2; last authorized
+Hostless probe 2026-11-10: CrashLoopBackOff / exit 137 on deployment
+6aed975964c49357d1a160bb; registry blob-finalize HTTP 404 for later uploads).
+Recovery candidate PR #63 head: b518986822642a71d48829e69af6aef89c325cfd on
+cursor/hostless-oom-client-ready-a7e7 (open, mergeable, base
+codex/comments-continuous). CI for that SHA: no check runs / no workflow runs
+observed (combined status empty/pending). Live Hostless logs were NOT
+re-probed: Hostless MCP/CLI token absent in this session; hostless.cloud is
+reachable but unauthenticated.
+
+2. Client URL
+-------------
+https://argusnews.online → DNS CNAME cutebigmonkey-team.github.io /
+A 185.199.108–111.153 (GitHub Pages). HTTP 404 body: "Site not found · GitHub
+Pages". Same 404 for https://cutebigmonkey-team.github.io/ArgusPRO/.
+gh-pages tip d36a2b7 still contains index.html + CNAME=argusnews.online and
+public Drive reader config (clientId + folderId present in archive/config.js);
+Pages site itself is not serving. Recent pages.yml runs (through 2026-11-06)
+failed. https://argus.pages.dev is an unrelated New Year greeting page, not
+ARGUS PRO. No verified private client URL is reachable from this agent.
+
+3. Hostless → Google Drive → ARGUS
+----------------------------------
+Blocked before deploy:
+- No Hostless OAuth/MCP/API token / ARGUS_HOSTLESS_PROJECT in environment.
+- No ARGUS_DRIVE_OAUTH (Drive folder ID is public in Pages config:
+  1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn; unauthenticated Drive API returns 403).
+- Historical registry PUT blob finalize HTTP 404 still unrepaired per prior
+  authorized evidence; cannot confirm current CrashLoop without Hostless access.
+- Cannot execute two automatic Hostless publish cycles or Drive readback.
+
+4. Fallback NewsFeed + VPS
+--------------------------
+https://github.com/cipriangheorghite/newsfeed-public clones OK and ships
+docker-compose (Postgres + Fastify + Next.js). This Cloud Agent VM has no
+docker binary, no SSH keys, no VPS host secret, and no Cursor self-hosted
+workers connected. NewsFeed README also states no login by default — client
+auth would need extra work before public URL cutover. Fallback NOT started.
+
+5. Available live proofs this session (Europe/Kyiv times = UTC+2)
+----------------------------------------------------------------
+A) Offline regression on PR #63 tree (disposable fixtures, no production
+   credentials): 109 unittest cases OK (~7.6s wall). Includes streaming
+   archive/startup guards, journal pages, duplicate-free pending recovery,
+   drive_delivery_verified events on fixture journal store.
+
+B) Anonymous public collectors (no social accounts/cookies/sessions), run on
+   this VM at ~2026-11-30 23:24 Europe/Kyiv:
+   - telegram https://t.me/chernihivchm → status=ok, 5 posts, 0.864s
+     newest sample age ~24626s (~6.8h); keys telegram:chernihivchm/4156–4160
+   - rss https://feeds.bbci.co.uk/news/world/rss.xml → status=ok, 5 posts,
+     0.116s; newest sample age ~6414s (~1.8h)
+   Collect latency is sub-second; these sources did NOT have a <5-minute
+   published item at probe time. 5-minute SLO therefore NOT confirmed as
+   end-to-end freshness for client posts (admission/cadence still undeployed
+   on Hostless; public Actions collectors are read-only and do not write Drive).
+
+C) ArgusPRO-Public scheduler still healthy earlier today: run 46382654745
+   (2026-11-30 10:32 Europe/Kyiv) collected telegram/youtube/threads/tiktok/
+   rutube posts (fast lane total_posts up to 21 across shards). Explicitly
+   read-only — no production Drive write. workflow_dispatch from this agent
+   returned HTTP 403 (integration cannot create dispatch events).
+
+6. Promised client features
+---------------------------
+- Sources / anonymous collection: live OK for Telegram + RSS (above); broader
+  platforms OK in public Actions earlier today; not archived to Drive.
+- Comments / map / notifications / AI briefing: code present on recovery tree;
+  live UI blocked by Pages 404 + missing Drive feed freshness. Geographic map
+  still documented as not connected. Web Push after close not connected.
+
+7. Exact blockers for client handoff
+------------------------------------
+1. Hostless access + registry repair + single-writer deploy of b518986 to
+   argus-collectors-v2 (or approved alternate publish path).
+2. ARGUS_DRIVE_OAUTH (+ folder for test then production) available to the
+   writer and verifiable from this agent.
+3. Client URL restore: GitHub Pages for private repo or DNS cutover back to
+   Cloudflare tunnel/Worker with working login origin for Google OAuth.
+4. If Hostless remains blocked: VPS SSH (or self-hosted Cursor worker) +
+   Docker to run NewsFeed + ARGUS-Collectors + Drive adapter; client auth
+   before opening URL; stop old writer before production folder cutover.
+
+Working client URL: NONE (argusnews.online = 404).
+Active production SHA (documented): 4e0e00c.
+Recovery SHA ready, not deployed: b518986.
+Fresh Drive post proof: NOT AVAILABLE.
+Fresh feed post proof: NOT AVAILABLE.
