@@ -1,0 +1,70 @@
+JSONBin registry_load_failed diagnosis gate — 2026-11-30 23:59 UTC+02:00
+
+Context from operator: Hostless CLI authorized on Bazzite; worker
+argus-collectors-v2 RUNNING on fingerprint/commit 24aaacb; logs loop
+registry_load_failed. This Cloud Agent still has NO Hostless token.
+
+1. What registry_load_failed means in code
+-----------------------------------------
+Startup phase `registry_load` catches ANY exception from fetch_registry and
+emits only the fixed code `registry_load_failed` (no HTTP body, no key, no
+exception text). See ops/hostless/startup.py + continuous_runtime.py /
+legacy worker.py. So repeating that event alone cannot distinguish causes.
+
+fetch_registry (ops/collect/registry.py) can fail as:
+- invalid_registry_credentials (bin_id not [a-f0-9]{24}, empty key, bad key_type)
+- JSONBin HTTP NNN (401/403 auth, 404 missing bin, etc.)
+- JSONBin connection failed (egress/DNS/TLS to api.jsonbin.io)
+- registry_response_too_large (>60000 bytes)
+- registry_must_be_private (metadata.private !== true)
+- registry validate ValueError (schema/storage/collectors shape)
+
+2. Independent probe from this agent (no credentials)
+----------------------------------------------------
+Documented private bin id 6ae35fd2ac6210605a5c3f15:
+  GET /v3/b/<bin>/latest without key → HTTP 401
+  message: need X-Master-Key or X-Access-Key to read a private bin
+Conclusion: bin endpoint is REACHABLE and NOT anonymously readable. Failure
+on the worker is therefore almost certainly credential/key-type/schema on
+the Hostless env bindings, not JSONBin total outage or public-bin misconfig.
+Exact HTTP class still requires authenticated read with the worker's key.
+
+3. Exact next action required (Bazzite)
+--------------------------------------
+Paste ONLY the classifier JSON (no secrets) after:
+
+  hostless env list --worker argus-collectors-v2 --json   # names only
+  # load ARGUS_JSONBIN_* into a private local env (never paste values)
+  PYTHONPATH=ops/collect:ops/drive:ops/local-storage:ops/hostless \
+    python3 ops/hostless/classify_jsonbin_registry.py
+
+Fix map:
+- HTTP 401/403 → rotate Access Key (bins.read); set ARGUS_JSONBIN_KEY;
+  ARGUS_JSONBIN_KEY_TYPE=access (or master iff using master key)
+- HTTP 404 → restore bin 6ae35fd2ac6210605a5c3f15 or update BIN_ID
+- connection failed → allow worker egress to api.jsonbin.io
+- validate_* → restore argus-collector-registry-v1 / storage=google_drive
+
+Also add HOSTLESS_TOKEN + ARGUS_HOSTLESS_PROJECT to this Cloud Agent secrets
+so deploy/log follow-up can continue here. Optional: on Bazzite run
+`agent worker start` so Cursor can use that machine.
+
+4. After registry reads OK
+--------------------------
+Worker is still on 24aaacb (pre-OOM-recovery). Do NOT expect durable Drive
+publish until single-writer deploy of b518986 (PR #63) after registry healthy.
+Then prove two automatic cycles and one public post → Drive → feed.
+
+5. Client URL / features / 5-minute window (continued checks)
+-------------------------------------------------------------
+https://argusnews.online and github.io/ArgusPRO → still HTTP 404 Pages.
+No verified backup client login URL from this agent.
+Public collectors (ArgusPRO-Public run 46519061998, 23:39 Europe/Kyiv):
+  collected telegram/youtube/threads/tiktok/rss/mailru posts (read-only).
+  FRESHNESS fresh_5m=0 on all sampled platforms in that run.
+  One RSS shard had latest_source_age_s_median=331s (~5.5 min) and fresh_15m=1 —
+  close to, but not inside, a strict 5-minute publish window.
+Live anonymous collect from this VM (~23:57 Europe/Kyiv): telegram/rss OK
+sub-second; min ages still hours — no <5m item on those sources at probe time.
+Agreed UI features (comments/map/notifications/AI): still blocked by Pages 404
++ missing Drive feed freshness. Map geographic layer still not connected.
