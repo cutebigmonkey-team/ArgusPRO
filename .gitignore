@@ -32,6 +32,11 @@ uploads/
 !.env.production.example
 secrets/
 .secrets/
+
+# Password-auth Next.js / npm artifacts
+/ops/password-auth/node_modules/
+/ops/password-auth/.next/
+/ops/password-auth/out/
 collector-cookies/
 *.cookies.json
 *.pem

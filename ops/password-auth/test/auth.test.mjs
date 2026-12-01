@@ -128,5 +128,31 @@ test('bootstrap form endpoint stores hash without registration', async () => {
   });
   assert.equal(saved.status, 200);
   assert.equal(store.user('Franchuk').must_change, true);
+  assert.equal(await store.isBootstrapConsumed(), true);
+
+  const again = await call(handle, 'POST', '/api/auth/bootstrap-temp-password', {
+    body: {token: 'boot', username: 'Franchuk', password: TEMP},
+  });
+  assert.equal(again.status, 410);
+  assert.equal(again.data.error, 'setup_used');
+
+  const usedPage = await call(handle, 'GET', '/setup');
+  assert.equal(usedPage.status, 410);
+  await rm(dir, {recursive: true, force: true});
+});
+
+test('file store temp password and account survive reload', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'argus-auth-'));
+  const file = path.join(dir, 'users.json');
+  const first = await new AuthStore(file).load();
+  await first.setTempPassword('Franchuk', TEMP);
+  const expires = first.user('Franchuk').temp_expires;
+  const second = await new AuthStore(file).load();
+  const user = second.user('Franchuk');
+  assert.equal(user.must_change, true);
+  assert.equal(user.temp_expires, expires);
+  assert.ok(user.hash);
+  const identity = await second.authenticate('Franchuk', TEMP);
+  assert.equal(identity.must_change, true);
   await rm(dir, {recursive: true, force: true});
 });
