@@ -61,6 +61,48 @@ def fetch_registry(bin_id,key,key_type='access'):
     if envelope.get('metadata',{}).get('private') is not True:raise ValueError('Registry must be private')
     return validate(envelope['record'])
 
+def load_registry_file(path):
+    """Validate a local JSON registry. Never treat a source catalog as a registry."""
+    raw=Path(path).read_bytes()
+    if len(raw)>MAX_BYTES:raise ValueError('Registry response too large')
+    return validate(json.loads(raw))
+
+def load_registry(source=None,*,bin_id=None,key=None,key_type=None,path=None):
+    """Load the collector registry without requiring JSONBin when source is builtin/file.
+
+    Sources:
+    - jsonbin (default): private JSONBin bin via fetch_registry
+    - builtin: schema-locked default_registry() from this repository
+    - file: ARGUS_REGISTRY_PATH / path, validated with the current schema
+
+    The authorized source *catalog* remains ops/collect/sources.json (and Drive
+    sources.json merge). That catalog is not a registry document.
+    """
+    source=(source if source is not None else os.environ.get('ARGUS_REGISTRY_SOURCE','jsonbin')).strip().lower()
+    if source in ('','jsonbin'):
+        return fetch_registry(
+            bin_id if bin_id is not None else os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
+            key if key is not None else os.environ.get('ARGUS_JSONBIN_KEY',''),
+            key_type if key_type is not None else os.environ.get('ARGUS_JSONBIN_KEY_TYPE','access'),
+        )
+    if source=='builtin':
+        return validate(default_registry())
+    if source=='file':
+        registry_path=path if path is not None else os.environ.get('ARGUS_REGISTRY_PATH','')
+        if not registry_path:raise ValueError('Invalid registry credentials')
+        return load_registry_file(registry_path)
+    raise ValueError('Invalid registry credentials')
+
+def required_registry_env(source=None):
+    source=(source if source is not None else os.environ.get('ARGUS_REGISTRY_SOURCE','jsonbin')).strip().lower() or 'jsonbin'
+    if source=='jsonbin':
+        return ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID')
+    if source=='file':
+        return ('ARGUS_REGISTRY_PATH',)
+    if source=='builtin':
+        return ()
+    return ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID')
+
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':raise RuntimeError('Registry fetch requires GitHub-hosted Actions')
     p=argparse.ArgumentParser();p.add_argument('--output',required=True);args=p.parse_args()
