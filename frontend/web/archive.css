@@ -19,7 +19,10 @@
 .login-toggle { border: 0; padding: 0 12px; font: inherit; font-size: 11px; color: #536883; background: transparent; cursor: pointer; }
 .login-submit { width: 100%; padding: 16px 20px; margin-top: 24px; display: flex; justify-content: space-between; color: #fff; background: #245bc3; border: 0; border-radius: 10px; font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; }
 .login-submit:hover:not(:disabled) { background: #184aa7; }
+.login-submit--secondary { margin-top: 12px; justify-content: center; color: #173358; background: #fff; border: 1px solid #ccd6e6; }
+.login-submit--secondary:hover:not(:disabled) { background: #edf3ff; border-color: #688bd1; }
 .login-form button:disabled { opacity: .5; cursor: default; }
+.login-form > p { color: #65738b; font-size: 14px; line-height: 1.5; margin: 0 0 20px; }
 .login-error { min-height: 22px; font-size: 13px; line-height: 1.6; color: #b32935; margin: 14px 0; }
 .login-screen button:focus-visible, .login-screen a:focus-visible { outline: 2px solid #3c71d8; outline-offset: 4px; }
 @media (max-width: 800px) {

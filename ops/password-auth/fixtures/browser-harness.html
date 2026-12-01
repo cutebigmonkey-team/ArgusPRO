@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<title>Argus password-auth harness</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 16px;color:#14213a}
+button,input{font:inherit;padding:10px 12px;margin:6px 4px 6px 0}pre{background:#f4f7fb;padding:12px;overflow:auto;min-height:180px}
+label{display:block;margin-top:8px}h2{margin-top:28px;font-size:18px}</style></head>
+<body>
+<h1>Увійти за логіном · перевірка</h1>
+<p>Локальний сервер авторизації + фікстура архіву Drive (токен Drive лише на сервері).</p>
+<label>Auth origin <input id="origin" value="http://127.0.0.1:8788" size="36"></label>
+<label>Логін <input id="user" value="Franchuk"></label>
+<label>Пароль / поточний <input id="pass" type="password" autocomplete="current-password"></label>
+<label>Новий пароль <input id="next" type="password" autocomplete="new-password"></label>
+<p>
+<button id="login">Увійти за логіном</button>
+<button id="change">Створити новий пароль</button>
+<button id="feed">Відкрити стрічку</button>
+<button id="logout">Вийти</button>
+<button id="anon">API без сесії</button>
+</p>
+<pre id="out"></pre>
+<script>
+let token='';
+const out=document.getElementById('out');
+const log=(m,ok=true)=>{out.textContent+=(ok?'✓ ':'✗ ')+m+'\n';};
+const base=()=>document.getElementById('origin').value.replace(/\/$/,'');
+async function api(path,opts={}){
+  const headers={...(opts.body?{'Content-Type':'application/json'}:{}),...(opts.headers||{})};
+  if(token) headers.Authorization='Bearer '+token;
+  const r=await fetch(base()+path,{method:opts.method||'GET',body:opts.body,headers,credentials:'include',cache:'no-store'});
+  const text=await r.text();
+  let data; try{data=JSON.parse(text);}catch{data=text;}
+  return {r,data};
+}
+document.getElementById('login').onclick=async()=>{
+  out.textContent='';
+  const {r,data}=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:user.value,password:pass.value})});
+  if(!r.ok) return log('Вхід: '+(data.error||r.status), false);
+  token=data.session_token;
+  log('Вхід OK · must_change_password='+data.must_change_password+' · role='+data.role);
+};
+document.getElementById('change').onclick=async()=>{
+  const {r,data}=await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({current_password:pass.value,new_password:next.value})});
+  if(!r.ok) return log('Зміна пароля: '+(data.error||r.status), false);
+  token=data.session_token;
+  log('Новий пароль збережено; попередню сесію анульовано');
+  pass.value=''; next.value='';
+};
+document.getElementById('feed').onclick=async()=>{
+  const named=await api('/api/drive/named/catalog.json');
+  if(!named.r.ok) return log('Стрічка: '+(named.data.error||named.r.status), false);
+  const catRes=await api('/api/drive/file/'+named.data.file.id+'/media?limit=1048576');
+  if(!catRes.r.ok) return log('catalog media failed', false);
+  const snapRes=await api('/api/drive/file/'+catRes.data.snapshot_id+'/media?limit=1048576');
+  if(!snapRes.r.ok) return log('snapshot failed', false);
+  const items=snapRes.data.items||[];
+  log('Стрічка з Drive (сервер): '+items.length+' пост(ів)');
+  if(items[0]) log(items[0].text);
+};
+document.getElementById('logout').onclick=async()=>{
+  await api('/api/auth/logout',{method:'POST',body:'{}'});
+  token=''; log('Вихід виконано');
+};
+document.getElementById('anon').onclick=async()=>{
+  const saved=token; token='';
+  const {r,data}=await api('/api/drive/named/catalog.json');
+  token=saved;
+  log('Без сесії: HTTP '+r.status+' · '+JSON.stringify(data), r.status===401);
+};
+</script>
+</body></html>

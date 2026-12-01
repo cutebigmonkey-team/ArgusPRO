@@ -9,7 +9,37 @@
 <body>
 <main id="cloud-login" class="login-screen">
   <section class="login-story" aria-label="ARGUS"><a class="login-brand" href="./">A<span>ARGUS</span></a><div class="login-intro"><p class="login-kicker">ВАШ ПРОСТІР МОНІТОРИНГУ</p><h1>Інформація.<br>Контекст.<br><span>Під вашим контролем.</span></h1></div></section>
-  <section class="login-panel"><div class="login-form"><h2>Вхід до Argus</h2><p>Увійдіть із дозволеною Google-поштою.</p><button id="signin" class="login-submit" disabled>Увійти через Google</button><p id="login-error" class="login-error" role="alert"></p></div></section>
+  <section class="login-panel">
+    <div id="login-google" class="login-form">
+      <h2>Вхід до Argus</h2>
+      <p>Увійдіть із дозволеною Google-поштою або за логіном власника.</p>
+      <button id="signin" class="login-submit" disabled>Увійти через Google</button>
+      <button id="signin-password" type="button" class="login-submit login-submit--secondary" hidden>Увійти за логіном</button>
+      <p id="login-error" class="login-error" role="alert"></p>
+    </div>
+    <form id="login-password" class="login-form" hidden>
+      <h2>Вхід за логіном</h2>
+      <p>Без прив’язки до пошти. Google-вхід залишається для інших користувачів.</p>
+      <label for="login-username">Логін</label>
+      <div class="login-input-wrap login-username"><input id="login-username" name="username" autocomplete="username" maxlength="64" required></div>
+      <label for="login-password-input">Пароль</label>
+      <div class="login-input-wrap"><input id="login-password-input" name="password" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input">Показати</button></div>
+      <button type="submit" class="login-submit">Увійти</button>
+      <button type="button" id="login-password-back" class="login-submit login-submit--secondary">Назад</button>
+      <p id="password-login-error" class="login-error" role="alert"></p>
+    </form>
+    <form id="login-change-password" class="login-form" hidden>
+      <h2>Створіть новий пароль</h2>
+      <p>Тимчасовий пароль діє лише до зміни. До зміни доступні лише новий пароль і вихід.</p>
+      <label for="change-current">Поточний пароль</label>
+      <div class="login-input-wrap login-username"><input id="change-current" type="password" autocomplete="current-password" maxlength="128" required></div>
+      <label for="change-new">Новий пароль</label>
+      <div class="login-input-wrap"><input id="change-new" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="change-new">Показати</button></div>
+      <button type="submit" class="login-submit">Зберегти пароль</button>
+      <button type="button" id="change-password-logout" class="login-submit login-submit--secondary">Вийти</button>
+      <p id="change-password-error" class="login-error" role="alert"></p>
+    </form>
+  </section>
 </main>
 <header id="cloud-toolbar" hidden><button id="cloud-menu" aria-label="Меню розділів" aria-expanded="false">☰</button><a href="./#/">ARGUS</a><span id="cloud-status" role="status"></span><button id="cloud-new" hidden></button><button id="cloud-alerts" hidden></button><button id="cloud-refresh">Оновити</button><button id="cloud-logout">Вийти</button></header>
 <div id="app-root" hidden></div><noscript>Для входу увімкніть JavaScript.</noscript>

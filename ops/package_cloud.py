@@ -21,9 +21,16 @@ if ai_url:
     parsed=urlsplit(ai_url)
     if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
         raise ValueError('ARGUS_AI_BASE_URL must be the verified HTTPS service origin')
+auth_url=os.environ.get('ARGUS_AUTH_BASE_URL','')
+if auth_url:
+    parsed=urlsplit(auth_url)
+    if parsed.scheme not in ('https','http') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
+        raise ValueError('ARGUS_AUTH_BASE_URL must be the password-auth service origin')
+    if parsed.scheme=='http' and parsed.hostname not in ('localhost','127.0.0.1'):
+        raise ValueError('ARGUS_AUTH_BASE_URL http is only allowed for localhost')
 import subprocess
 build_sha=os.environ.get('GITHUB_SHA') or subprocess.check_output(['git','-c','safe.directory=*','rev-parse','HEAD'],cwd=root,text=True).strip()
-config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder,'aiBaseUrl':ai_url,'buildSha':build_sha})+';\n'
+config='window.ARGUS_CLOUD_CONFIG = '+json.dumps({'clientId':client,'folderId':folder,'aiBaseUrl':ai_url,'authBaseUrl':auth_url,'buildSha':build_sha})+';\n'
 web=root/'frontend/web'
 for name in ('app.js','app.wasm'):
     if not (web/name).is_file(): raise ValueError('Compile ARGUS_CLOUD_APP=ON first: '+name)
@@ -55,9 +62,12 @@ html=(out/'index.html').read_text(encoding='utf-8')
 html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com https://argus-inferx-gateway.pages.dev")
 ai_integrity=base64.b64encode(hashlib.sha256((out/'argus-ai.mjs').read_bytes()).digest()).decode()
 html=html.replace('</head>', '<script src="./argus-ai.mjs" type="module" integrity="sha256-'+ai_integrity+'" crossorigin="anonymous"></script></head>')
+import html as html_module
 if ai_url:
-    import html as html_module
     origin=html_module.escape(ai_url.rstrip('/'),quote=True)
+    html=html.replace("connect-src 'self'", "connect-src 'self' "+origin)
+if auth_url:
+    origin=html_module.escape(auth_url.rstrip('/'),quote=True)
     html=html.replace("connect-src 'self'", "connect-src 'self' "+origin)
 for name in assets:
     copy(out/name,bundle+name)
@@ -67,6 +77,11 @@ for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
     for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs'):
         copy(source/name,relative+'/'+name)
+    if auth_url:
+        sub=html_module.escape(auth_url.rstrip('/'),quote=True)
+        page=(target/'index.html').read_text(encoding='utf-8')
+        page=page.replace('connect-src https://www.googleapis.com', 'connect-src '+sub+' https://www.googleapis.com')
+        (target/'index.html').write_text(page,encoding='utf-8')
     (target/'config.js').write_bytes(config.encode('utf-8'))
     expected.add(relative+'/config.js')
 (out/'.nojekyll').touch()

@@ -1,0 +1,1 @@
+{"items":[{"id":"fixture-post-1","platform":"rss","text":"Тестова публікація архіву для password-login.","url":"https://example.com/post/1","published_at":"2026-11-30T12:00:00Z","observed_at":"2026-11-30T12:01:00Z","files":[],"sample":false,"source_name":"Fixture"}],"packages":[{"package_id":"pkg-fixture","imported_at":"2026-11-30T12:01:00Z"}],"updated_at":"2026-11-30T12:01:00Z"}
