@@ -31,6 +31,25 @@ def main() -> int:
         out['error'] = 'invalid_registry_credentials'
         print(json.dumps(out, sort_keys=True))
         return 2
+    # HTTP headers must be latin-1. A Cyrillic placeholder like ВСТАВТЕ_ACCESS_KEY
+    # must not be mistaken for a registry.validate failure.
+    try:
+        key.encode('latin-1')
+    except UnicodeEncodeError:
+        out['error'] = 'invalid_registry_credentials'
+        out['detail'] = 'key_not_latin1_replace_placeholder'
+        print(json.dumps(out, sort_keys=True))
+        return 2
+    if key in (
+        'ВСТАВТЕ_ACCESS_KEY',
+        'INSERT_ACCESS_KEY',
+        '<Access Key with bins.read>',
+        'YOUR_ACCESS_KEY',
+    ) or key.startswith('<') or key.startswith('ВСТАВТЕ'):
+        out['error'] = 'invalid_registry_credentials'
+        out['detail'] = 'placeholder_key_not_replaced'
+        print(json.dumps(out, sort_keys=True))
+        return 2
     header = 'X-Access-Key' if key_type == 'access' else 'X-Master-Key'
     req = urllib.request.Request(
         'https://api.jsonbin.io/v3/b/' + bin_id + '/latest',

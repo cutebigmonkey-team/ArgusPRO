@@ -78,8 +78,9 @@ else
   echo "    mkdir -p ~/.config/argus && cat > ~/.config/argus/jsonbin.env <<'EOF'" >&2
   echo "    ARGUS_JSONBIN_BIN_ID=6ae35fd2ac6210605a5c3f15" >&2
   echo "    ARGUS_JSONBIN_KEY_TYPE=access" >&2
-  echo "    ARGUS_JSONBIN_KEY=<Access Key with bins.read>" >&2
+  echo "    ARGUS_JSONBIN_KEY=PASTE_REAL_JSONBIN_ACCESS_KEY_HERE" >&2
   echo "    EOF" >&2
+  echo "  Replace PASTE_REAL_... with the real Access Key from jsonbin.io (ASCII only)." >&2
   echo "  Then re-run this script. Or reconnect Hostless with secrets:read." >&2
   exit 1
 fi
