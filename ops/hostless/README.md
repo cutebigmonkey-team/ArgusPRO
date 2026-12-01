@@ -12,7 +12,14 @@ free limits before deployment. This configuration's throughput across all source
 must be measured; no promise of the old GitHub runner's throughput is implied.
 
 Environment: DATABASE_URL, ARGUS_DRIVE_OAUTH, ARGUS_DRIVE_FOLDER_ID,
+and a registry source. Default `ARGUS_REGISTRY_SOURCE=jsonbin` still needs
 ARGUS_JSONBIN_BIN_ID, ARGUS_JSONBIN_KEY, ARGUS_JSONBIN_KEY_TYPE (access or master).
+For emergency runs without a JSONBin key set `ARGUS_REGISTRY_SOURCE=builtin`
+(schema-locked `default_registry()` from this repository) or
+`ARGUS_REGISTRY_SOURCE=file` with `ARGUS_REGISTRY_PATH` pointing at a validated
+local `argus-collector-registry-v1` JSON. The authorized source catalog remains
+`ops/collect/sources.json` (merged with Drive `sources.json`); that catalog is
+not a registry document, and no private JSONBin snapshot is committed.
 Default ARGUS_RUNTIME_MODE=preflight reads the existing private archive and
 registry, checks the state DB, then stays idle. It does not publish posts.
 

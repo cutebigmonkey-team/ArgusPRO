@@ -108,6 +108,7 @@ class StartupPostgresTests(unittest.TestCase):
             stack.enter_context(patch.object(worker,'emit',side_effect=lambda e,**k:events.append((e,k))))
             stack.enter_context(patch.object(worker,'from_environment',return_value=self.store))
             stack.enter_context(patch.object(worker,'fetch_registry',return_value={'collectors':[]}))
+            stack.enter_context(patch.object(worker,'load_registry',return_value={'collectors':[]}))
             stack.enter_context(patch.object(runtime,'open_journal',return_value=self.owner))
             if phase=='archive_index_initialization':
                 stack.enter_context(patch.object(runtime,'IndexedFeedJournal',side_effect=RuntimeError('fixture')))
