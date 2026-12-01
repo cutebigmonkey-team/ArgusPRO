@@ -13,13 +13,21 @@ def failure_code(error):
     known=known_code(error)
     if known:return known
     code=getattr(error,'sqlstate',None)
+    if code is None:
+        diag=getattr(error,'diag',None)
+        code=getattr(diag,'sqlstate',None) if diag is not None else None
     if code=='53300':return 'database_connection_limit'
     if code in ('28000','28P01'):return 'database_authentication_failed'
     if type(code) is str and code.startswith('08'):return 'database_connection_failed'
     if code in ('40001','40P01'):return 'database_initialization_retryable'
-    # Driver TLS errors often have no SQLSTATE. Text is examined locally only;
-    # never returned, logged, chained or attached to the safe replacement error.
+    # Driver TLS / pre-session FATAL errors often have no SQLSTATE. Text is
+    # examined locally only; never returned, logged, chained or attached to the
+    # safe replacement error.
     text=str(error).lower()
+    # psycopg leaves sqlstate unset on connection FATAL before a session exists;
+    # PostgreSQL still reports SQLSTATE 53300 as "too many connections …".
+    if 'too many connections' in text or 'remaining connection slots are reserved' in text:
+        return 'database_connection_limit'
     if isinstance(error,ssl.SSLError) or any(marker in text for marker in (
         'certificate verify failed','certificate validation','root certificate',
         'sslrootcert','hostname mismatch','does not match host name',

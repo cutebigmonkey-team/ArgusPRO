@@ -85,7 +85,8 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(facebook_permalink('https://evil.test/42','42','7'), 'https://evil.test/42')
 
     def test_cloud_guard(self):
-        with patch.dict(os.environ, {'GITHUB_ACTIONS':'false'}):
+        # Clear Hostless runtime so the access guard is exercised, not bypassed.
+        with patch.dict(os.environ, {'GITHUB_ACTIONS':'false','ARGUS_COLLECTOR_RUNTIME':''}):
             with self.assertRaises(RuntimeError):
                 asyncio.run(social.collect(source('vk'), 5))
 
