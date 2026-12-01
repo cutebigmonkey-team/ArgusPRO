@@ -168,11 +168,13 @@ class Loop:
             self.future=None;self.item=None;self.kind=None
             if delivered:self.on_cleanup()
         if self.future is None and now>=self.retry_at:
+            # Always try to drain source results into a delivery package before
+            # spending the sole Drive executor on maintenance/comments.
             self.item=self.pending.prepare()
-            maintenance_due=self.item is None and not self.stopping and now>=self.next_maintenance
-            if self.item is None and not self.stopping and not maintenance_due:
+            if self.item is None and not self.stopping:
                 self.assemble(self.limits.delivery_bytes)
                 self.item=self.pending.prepare()
+            maintenance_due=self.item is None and not self.stopping and now>=self.next_maintenance
             if self.item is not None:
                 self.kind='delivery';self.future=self.executor.submit(self.deliver,self.item)
             elif maintenance_due:
