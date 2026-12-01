@@ -347,7 +347,10 @@ def legacy_run():
     require_cloud()
     mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
     if mode not in ('preflight','collect'):raise ValueError('invalid_runtime_mode')
-    required=['ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL',*required_registry_env()]
+    # Match continuous Hostless: builtin registry, no JSONBin requirement.
+    from continuous_runtime import HOSTLESS_REGISTRY_SOURCE,load_hostless_registry
+    required=['ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL',
+              *required_registry_env(HOSTLESS_REGISTRY_SOURCE)]
     missing=[key for key in required if not os.getenv(key)]
     if missing:
         emit('configuration_missing',names=missing)
@@ -374,10 +377,9 @@ def legacy_run():
         from schedule_store import ScheduleStore
         schedule=ScheduleStore(journal.db.connection)
         pending=Pending(journal,schedule)
-        emit('registry_loading')
-        registry=load_registry()
+        registry=load_hostless_registry(sys.modules[__name__])
         emit('preflight_ok',tls='verify-full',database_session='locked',mode=mode,
-             registry_source=os.getenv('ARGUS_REGISTRY_SOURCE','jsonbin'))
+             registry_source=HOSTLESS_REGISTRY_SOURCE)
         if mode=='preflight':return
         if os.getenv('ARGUS_ARCHIVE_WRITER_OWNER')!='hostless':
             raise RuntimeError('archive_writer_cutover_not_confirmed')
@@ -412,7 +414,7 @@ def legacy_run():
             journal.check_session()
             if pending.recover(store):continue
             if time.monotonic()-refreshed>=21600:
-                registry=load_registry()
+                registry=load_hostless_registry(sys.modules[__name__])
                 refreshed=time.monotonic()
             remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             catalog=merge_catalog(shipped,remote)

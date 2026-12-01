@@ -15,6 +15,31 @@ from control import Control,apply_catalog
 from comment_maintenance import CommentMaintenance
 from startup import Startup,StartupCheckFailed,error_type,known_code
 
+# Hostless always uses the in-repo schema-locked registry. Do not depend on
+# ARGUS_REGISTRY_SOURCE / JSONBin being present in the Hostless Environment.
+HOSTLESS_REGISTRY_SOURCE='builtin'
+
+
+def load_hostless_registry(w):
+    """Load the Hostless collector registry with an explicit builtin source."""
+    source=HOSTLESS_REGISTRY_SOURCE
+    w.emit('registry_loading',registry_source=source)
+    try:
+        load=getattr(w,'load_registry',None)
+        if callable(load):
+            registry=load(source=source)
+        else:
+            from registry import load_registry as load_fn
+            registry=load_fn(source=source)
+    except Exception as error:
+        # Safe identifiers only: never emit credential, URL or driver text.
+        w.emit('registry_load_failed',registry_source=source,
+               error_code='registry_load_failed',error_type=error_type(error))
+        raise
+    w.emit('registry_loaded',registry_source=source,
+           collectors=len(registry.get('collectors',[])))
+    return registry
+
 
 def open_journal(dsn,schema,*,emit=lambda *args,**kwargs:None,stop=None):
     # Keep the pinned session-lock implementation; never reconnect or steal locks.
@@ -31,7 +56,7 @@ def run(w):
         mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
         if mode not in ('preflight','collect'):raise ValueError('invalid_runtime_mode')
         from registry import required_registry_env
-        required=('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL')+required_registry_env()
+        required=('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL')+required_registry_env(HOSTLESS_REGISTRY_SOURCE)
         if any(not os.getenv(key) for key in required):raise StartupCheckFailed('configuration_missing')
         limits=Limits.environment()
     if mode=='collect':
@@ -47,13 +72,7 @@ def run(w):
         with phases.phase('archive_access'):
             store=w.from_environment();store.assert_private()
         with phases.phase('registry_load'):
-            # Prefer load_registry (builtin/file/jsonbin). Keep fetch_registry
-            # monkeypatch compatibility for existing startup tests.
-            load=getattr(w,'load_registry',None)
-            registry=load() if callable(load) else w.fetch_registry(
-                os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
-                os.environ.get('ARGUS_JSONBIN_KEY',''),
-                os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+            registry=load_hostless_registry(w)
         # Preflight is genuinely read-only: the journal constructor itself does DDL.
         if mode=='preflight':
             with phases.phase('preflight_archive_read'):
@@ -63,8 +82,10 @@ def run(w):
                     nonlocal count
                     count+=1
                 load_base_snapshot(store,item_consumer=consume)
-            w.emit('startup_completed',mode='preflight',database_session='not_acquired')
-            w.emit('preflight_ok',mode='preflight',base_posts=count,tls='verify-full');return
+            w.emit('startup_completed',mode='preflight',database_session='not_acquired',
+                   registry_source=HOSTLESS_REGISTRY_SOURCE)
+            w.emit('preflight_ok',mode='preflight',base_posts=count,tls='verify-full',
+                   registry_source=HOSTLESS_REGISTRY_SOURCE);return
         with phases.phase('database_session'):
             schema='argus_drive_'+hashlib.sha256(store.root.encode()).hexdigest()[:24]
             journal=open_journal(os.getenv('ARGUS_DATABASE_SESSION_URL') or os.environ['DATABASE_URL'],schema,
@@ -144,11 +165,7 @@ def run(w):
                     fenced.json('monitor.json',feed.monitor,mutable=True)
                 try:
                     remote=w.with_submissions(fenced,fenced.read_json('sources.json') or {'sources':[]})
-                    load=getattr(w,'load_registry',None)
-                    fresh_registry=load() if callable(load) else w.fetch_registry(
-                        os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
-                        os.environ.get('ARGUS_JSONBIN_KEY',''),
-                        os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+                    fresh_registry=load_hostless_registry(w)
                     merged=w.merge_catalog(shipped,remote)
                     control.sync(fenced,merged)
                     _,settings=control.current()
@@ -173,9 +190,11 @@ def run(w):
                           on_delivery=on_delivery,limits=limits,sql_lock=lock,
                           can_admit=__import__('memory').can_admit,
                           on_cleanup=lambda:w.emit('memory_reclaimed',phase='after_verified_delivery',**w.release_memory()))
-        w.emit('startup_completed',mode='collect',pipeline='continuous')
+        w.emit('startup_completed',mode='collect',pipeline='continuous',
+               registry_source=HOSTLESS_REGISTRY_SOURCE)
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),
-               source_count=len(catalog['sources']),pipeline='continuous')
+               source_count=len(catalog['sources']),pipeline='continuous',
+               registry_source=HOSTLESS_REGISTRY_SOURCE)
         # Recovery is a durable runtime operation, not an initialization check.
         # Failure leaves its existing retry package intact and does not bypass fencing.
         w.emit('runtime_recovery_started')
