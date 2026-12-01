@@ -26,15 +26,15 @@ for line in sys.stdin:
         print(json.dumps({"ts":o.get("timestamp") or o.get("at"), "msg":msg[:240]}, ensure_ascii=False))
 '
 
-# Hostless CLI has no `env pull`. Use audited --reveal (never paste values into chat).
+# Prefer audited --reveal. If the API key lacks secrets:read, fall back to a
+# local private file (never paste its contents into chat).
+LOCAL_JSONBIN_ENV="${ARGUS_JSONBIN_ENV_FILE:-$HOME/.config/argus/jsonbin.env}"
 REVEAL_JSON=$(mktemp)
 ENV_FILE=$(mktemp)
 trap 'rm -f "$REVEAL_JSON" "$ENV_FILE"' EXIT
-if ! hostless env list --worker "$WORKER" --project "$PROJECT" --reveal --json >"$REVEAL_JSON"; then
-  echo "ERROR: hostless env list --reveal failed (API key needs secrets:read)." >&2
-  exit 1
-fi
-python3 - "$REVEAL_JSON" "$ENV_FILE" <<'PY'
+LOADED_FROM=""
+if hostless env list --worker "$WORKER" --project "$PROJECT" --reveal --json >"$REVEAL_JSON" 2>/tmp/hostless-reveal.err; then
+  python3 - "$REVEAL_JSON" "$ENV_FILE" <<'PY'
 import json, shlex, sys
 src, dest = sys.argv[1], sys.argv[2]
 raw = json.load(open(src, encoding='utf-8'))
@@ -63,10 +63,34 @@ with open(dest, 'w', encoding='utf-8') as fh:
         fh.write(f'{name}={shlex.quote(value)}\n')
 print('loaded_jsonbin_vars', len(found))
 PY
-set -a
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-set +a
+  LOADED_FROM="hostless-reveal"
+elif [[ -f "$LOCAL_JSONBIN_ENV" ]]; then
+  echo "NOTE: --reveal unavailable; using $LOCAL_JSONBIN_ENV" >&2
+  cp "$LOCAL_JSONBIN_ENV" "$ENV_FILE"
+  LOADED_FROM="local-file"
+elif [[ -n "${ARGUS_JSONBIN_KEY:-}" && -n "${ARGUS_JSONBIN_BIN_ID:-}" ]]; then
+  echo "NOTE: --reveal unavailable; using already-exported ARGUS_JSONBIN_* in this shell" >&2
+  LOADED_FROM="shell-env"
+else
+  echo "ERROR: cannot classify JSONBin credentials." >&2
+  echo "  Hostless token lacks secrets:read (see /tmp/hostless-reveal.err)." >&2
+  echo "  Create a private local file (chmod 600), never paste into chat:" >&2
+  echo "    mkdir -p ~/.config/argus && cat > ~/.config/argus/jsonbin.env <<'EOF'" >&2
+  echo "    ARGUS_JSONBIN_BIN_ID=6ae35fd2ac6210605a5c3f15" >&2
+  echo "    ARGUS_JSONBIN_KEY_TYPE=access" >&2
+  echo "    ARGUS_JSONBIN_KEY=<Access Key with bins.read>" >&2
+  echo "    EOF" >&2
+  echo "  Then re-run this script. Or reconnect Hostless with secrets:read." >&2
+  exit 1
+fi
+
+if [[ "$LOADED_FROM" != "shell-env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+echo "jsonbin_cred_source=$LOADED_FROM"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export PYTHONPATH="$ROOT/ops/collect:$ROOT/ops/drive:$ROOT/ops/local-storage:$ROOT/ops/hostless"
@@ -74,12 +98,13 @@ echo "== JSONBin classifier =="
 python3 "$ROOT/ops/hostless/classify_jsonbin_registry.py"
 
 echo
-echo "If classifier http=401|403: rotate JSONBin Access Key (bins.read), then set worker env."
-echo "  Note: this CLI rejects env set --worker; use Hostless dashboard → worker Environment, or:"
-echo "  hostless update && hostless env set --project $PROJECT --worker $WORKER \\"
-echo "    ARGUS_JSONBIN_KEY='…' ARGUS_JSONBIN_KEY_TYPE=access"
-echo "Confirm BIN_ID is 6ae35fd2ac6210605a5c3f15 unless you intentionally moved the registry."
-echo "After key fix, redeploy OOM tip if needed:"
+echo "If classifier ok=true: put the SAME key on the Hostless worker (dashboard → Environment),"
+echo "  because this CLI token often lacks workers:write / rejects env set --worker:"
+echo "    ARGUS_JSONBIN_BIN_ID=6ae35fd2ac6210605a5c3f15"
+echo "    ARGUS_JSONBIN_KEY_TYPE=access"
+echo "    ARGUS_JSONBIN_KEY=<same Access Key>"
+echo "Optional: hostless auth logout && hostless auth login  # allow secrets:read + workers:write"
+echo "After worker env update, wait ~60s for registry_load completed, or redeploy:"
 echo "  hostless deploy --project $PROJECT --worker $WORKER --commit $TARGET_SHA --wait --timeout 1800 --json"
 echo "Rollback fingerprint if needed: $ROLLBACK_SHA (only if still pullable)."
 echo "Keep ONE writer: do not start a second replica; pause GitHub Drive writers first."
