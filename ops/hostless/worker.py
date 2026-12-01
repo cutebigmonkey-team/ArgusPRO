@@ -28,7 +28,7 @@ from memory import measurement
 from drive_store import encoded, from_environment
 from publish import load_snapshot
 from publish_incremental import drain, deliver, PENDING
-from registry import fetch_registry
+from registry import fetch_registry, load_registry, required_registry_env
 from site_sources import with_submissions
 from startup import Startup,known_code,error_type as safe_error_type,sqlstate as safe_sqlstate
 
@@ -329,8 +329,7 @@ def legacy_run():
     require_cloud()
     mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
     if mode not in ('preflight','collect'):raise ValueError('invalid_runtime_mode')
-    required=['ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','ARGUS_JSONBIN_KEY',
-              'ARGUS_JSONBIN_BIN_ID','DATABASE_URL']
+    required=['ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL',*required_registry_env()]
     missing=[key for key in required if not os.getenv(key)]
     if missing:
         emit('configuration_missing',names=missing)
@@ -358,9 +357,9 @@ def legacy_run():
         schedule=ScheduleStore(journal.db.connection)
         pending=Pending(journal,schedule)
         emit('registry_loading')
-        registry=fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],
-                                os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
-        emit('preflight_ok',tls='verify-full',database_session='locked',mode=mode)
+        registry=load_registry()
+        emit('preflight_ok',tls='verify-full',database_session='locked',mode=mode,
+             registry_source=os.getenv('ARGUS_REGISTRY_SOURCE','jsonbin'))
         if mode=='preflight':return
         if os.getenv('ARGUS_ARCHIVE_WRITER_OWNER')!='hostless':
             raise RuntimeError('archive_writer_cutover_not_confirmed')
@@ -395,8 +394,7 @@ def legacy_run():
             journal.check_session()
             if pending.recover(store):continue
             if time.monotonic()-refreshed>=21600:
-                registry=fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],
-                                        os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+                registry=load_registry()
                 refreshed=time.monotonic()
             remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             catalog=merge_catalog(shipped,remote)

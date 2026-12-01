@@ -1,6 +1,10 @@
-import copy,io,json,unittest,urllib.error
+import copy,io,json,os,tempfile,unittest,urllib.error
+from pathlib import Path
 from unittest.mock import patch
-from registry import default_registry,validate,fetch_registry,NoRedirect
+from registry import (
+    default_registry,validate,fetch_registry,NoRedirect,
+    load_registry,load_registry_file,required_registry_env,encode,
+)
 
 class RegistryTests(unittest.TestCase):
     def test_remote_registry_cannot_add_commands_secrets_or_activate_accounts(self):
@@ -23,3 +27,27 @@ class RegistryTests(unittest.TestCase):
         with patch('urllib.request.OpenerDirector.open',side_effect=error):
             with self.assertRaisesRegex(RuntimeError,'^JSONBin HTTP 403$'):fetch_registry('a'*24,'not-real-key')
         with self.assertRaisesRegex(ValueError,'redirect'):NoRedirect().redirect_request(None,None,302,None,None,'https://elsewhere.test')
+
+    def test_builtin_and_file_registry_skip_jsonbin(self):
+        self.assertEqual(required_registry_env('builtin'),())
+        self.assertEqual(required_registry_env('file'),('ARGUS_REGISTRY_PATH',))
+        self.assertEqual(required_registry_env('jsonbin'),('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID'))
+        with patch.dict(os.environ,{'ARGUS_REGISTRY_SOURCE':'builtin'},clear=False):
+            value=load_registry()
+        self.assertEqual(value['schema'],'argus-collector-registry-v1')
+        self.assertEqual(len(value['collectors']),15)
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'registry.json'
+            path.write_bytes(encode(default_registry()))
+            loaded=load_registry_file(path)
+            self.assertEqual(loaded,default_registry())
+            with patch.dict(os.environ,{
+                'ARGUS_REGISTRY_SOURCE':'file','ARGUS_REGISTRY_PATH':str(path),
+                'ARGUS_JSONBIN_KEY':'','ARGUS_JSONBIN_BIN_ID':'',
+            },clear=False):
+                self.assertEqual(load_registry(),default_registry())
+        # Source catalogs are not registry documents.
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/'sources.json'
+            path.write_text(json.dumps({'sources':[{'id':'x','platform':'rss','url':'https://example.test'}]}))
+            with self.assertRaises(ValueError):load_registry_file(path)
