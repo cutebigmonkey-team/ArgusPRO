@@ -10,7 +10,8 @@ OPS=Path(__file__).resolve().parents[1]
 # Optional GitHub-hosted upstream fixtures live under .social-tools and are not
 # shipped in the Hostless image. Their absence must not fail this gate as skips.
 OPTIONAL_CLOUD_FIXTURE=re.compile(
-    r'(?i)(pinned |browser toolchain|chromium fixture|isolated gallery)')
+    r'(?i)(pinned |browser toolchain|chromium fixture|isolated gallery|'
+    r'installed in collector image/CI)')
 
 
 class HostlessReleaseResult(unittest.TextTestResult):

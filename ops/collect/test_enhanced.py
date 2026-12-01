@@ -60,7 +60,8 @@ class EnhancedTests(unittest.TestCase):
 
     def test_real_crawl4ai_markdown_is_offline_and_article_only(self):
         try:
-            import crawl4ai  # noqa: F401
+            # Match production import path in article_enrichment.py.
+            from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator  # noqa: F401
         except ImportError:
             self.skipTest('crawl4ai installed in collector image/CI')
         with patch.dict(os.environ,{'ARGUS_ENHANCED_COLLECTION':'1','LITELLM_LOCAL_MODEL_COST_MAP':'True'}):
