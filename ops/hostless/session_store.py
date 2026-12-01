@@ -61,13 +61,17 @@ def journal_class():
 
 
 def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
+    from pg_ssl import postgres_verify_full_connect, sslrootcert_path
     factory=journal_class()
     retryable={'database_writer_lock_occupied','database_connection_limit',
                'database_connection_failed','database_initialization_retryable'}
     for attempt in range(1,attempts+1):
         try:
-            journal=factory(dsn,schema=schema)
-            try:emit('database_session_owned',ownership_verified=True)
+            with postgres_verify_full_connect() as ca:
+                journal=factory(dsn,schema=schema)
+            try:
+                if ca:emit('database_tls_root',sslmode='verify-full',sslrootcert='supabase_ca_bundle')
+                emit('database_session_owned',ownership_verified=True)
             except BaseException:
                 journal.close();raise
             return journal

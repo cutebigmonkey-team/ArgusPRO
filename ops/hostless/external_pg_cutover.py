@@ -43,20 +43,24 @@ def emit(event, **fields):
 def probe_session(dsn: str, folder_id: str | None):
     import psycopg
     from psycopg.rows import dict_row
+    from pg_ssl import postgres_verify_full_connect, sslrootcert_path
 
     schema = 'argus_drive_probe'
     if folder_id:
         schema = 'argus_drive_' + hashlib.sha256(folder_id.encode()).hexdigest()[:24]
-    # Match pinned ARGUS-Collectors PostgresJournal TLS defaults.
-    conn = psycopg.connect(
-        dsn,
-        autocommit=True,
-        connect_timeout=20,
-        prepare_threshold=None,
-        row_factory=dict_row,
-        sslmode='verify-full',
-        sslrootcert='system',
-    )
+    ca = sslrootcert_path()
+    # Match pinned ARGUS-Collectors defaults, then swap system root for the
+    # official Supabase CA when present (required for *.pooler.supabase.com).
+    with postgres_verify_full_connect():
+        conn = psycopg.connect(
+            dsn,
+            autocommit=True,
+            connect_timeout=20,
+            prepare_threshold=None,
+            row_factory=dict_row,
+            sslmode='verify-full',
+            sslrootcert='system',
+        )
     try:
         lock = int.from_bytes(hashlib.sha256(schema.encode()).digest()[:8], 'big', signed=True)
         locked = conn.execute('SELECT pg_try_advisory_lock(%s) AS locked', (lock,)).fetchone()['locked']
@@ -82,6 +86,7 @@ def probe_session(dsn: str, folder_id: str | None):
             ssl=ssl_on,
             server_version=str(version_text).split(' ')[0],
             tls_mode='verify-full',
+            sslrootcert='supabase_ca_bundle' if ca else 'system',
             pooling_requirement='direct_or_session',
         )
         return 0

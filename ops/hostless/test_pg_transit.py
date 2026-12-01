@@ -133,6 +133,34 @@ class ExternalPgCutoverTests(unittest.TestCase):
         }, clear=False):
             self.assertEqual(cutover.main(['--probe']), 2)
 
+    def test_pg_ssl_uses_supabase_ca_without_changing_https_bundle(self):
+        import pg_ssl
+        import types
+        import sys
+        ca = Path(__file__).resolve().parent / 'certs' / 'supabase-prod-ca-2021.pem'
+        self.assertTrue(ca.is_file())
+        self.assertEqual(pg_ssl.SUPABASE_CA_SHA256,
+                         __import__('hashlib').sha256(ca.read_bytes()).hexdigest())
+        seen = {}
+
+        def fake(conninfo='', **kwargs):
+            seen.update(kwargs)
+            raise RuntimeError('stop_after_kwargs')
+
+        fake_mod = types.ModuleType('psycopg')
+        fake_mod.connect = fake
+        with unittest.mock.patch.dict(sys.modules, {'psycopg': fake_mod}):
+            with unittest.mock.patch.dict(os.environ, {
+                'ARGUS_PG_SSLROOTCERT': str(ca),
+                'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt',
+            }, clear=False):
+                with pg_ssl.postgres_verify_full_connect():
+                    with self.assertRaises(RuntimeError):
+                        fake_mod.connect('postgresql://example', sslmode='verify-full', sslrootcert='system')
+                self.assertEqual(seen.get('sslmode'), 'verify-full')
+                self.assertEqual(seen.get('sslrootcert'), str(ca))
+                self.assertEqual(os.environ.get('SSL_CERT_FILE'), '/etc/ssl/certs/ca-certificates.crt')
+
 
 class PgSpaceTests(unittest.TestCase):
     def test_capacity_default_is_free_tier(self):
