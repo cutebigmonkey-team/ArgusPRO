@@ -431,6 +431,19 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             items=[];attempt={'tool':'instaloader' if platform=='instagram' else 'facebook-scraper','status':error_code(error),'posts':0}
         attempts.append(attempt)
         if items or attempt['status'] in STOP:return items,attempt['status'],attempts
+    if platform=='tiktok' and urllib.parse.urlsplit(source['url']).hostname in {'vt.tiktok.com','vm.tiktok.com'}:
+        # Short links never expose an @handle; resolve once to the public profile URL.
+        try:
+            _, final = await asyncio.wait_for(asyncio.to_thread(fetch, source['url']), timeout=12)
+            handle = re.fullmatch(r'/@([A-Za-z0-9_.-]+)/?', urllib.parse.urlsplit(final).path)
+            if handle:
+                source = {**source, 'url': 'https://www.tiktok.com/@' + handle[1]}
+                profile_path = urllib.parse.urlsplit(source['url']).path
+                attempts.append({'tool':'tiktok_short_link','status':'ok','posts':0,'resolved_url':source['url']})
+            else:
+                attempts.append({'tool':'tiktok_short_link','status':'unresolved_short_link','posts':0})
+        except Exception as error:
+            attempts.append({'tool':'tiktok_short_link','status':error_code(error),'posts':0})
     if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and x_profile(source)):
         from public_embeds import collect as embed
         try:
@@ -512,8 +525,8 @@ def source_time_budget(args, platform):
     timeout=getattr(args,'source_timeout',165)
     if getattr(args,'stream_results',False):
         timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
-                             'tiktok':40,'youtube':45,'facebook':40,'threads':40,
-                             'vk':35,'ok':35,'whatsapp':20,'x':35,'rutube':65}.get(platform,65))
+                             'tiktok':40,'youtube':45,'facebook':55,'threads':40,
+                             'vk':45,'ok':45,'whatsapp':20,'x':35,'rutube':65}.get(platform,65))
     return timeout
 
 

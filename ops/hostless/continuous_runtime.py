@@ -243,6 +243,17 @@ def run(w):
         w.emit('startup_completed',mode='collect',pipeline='continuous',
                registry_source=HOSTLESS_REGISTRY_SOURCE,catchup_active=catchup_active(),
                prior_hostless_db_paused=prior_paused)
+        # Secret-free readiness for the seven-platform cloud fallback chain.
+        try:
+            from cloud_provider_chain import enabled as cloud_enabled, crawlee_base, actor_id, apify_budget
+            crawlee=bool(crawlee_base() and os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN'))
+            apify=bool(os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN'))
+            actors={p:bool(actor_id(p)) for p in ('facebook','tiktok','x','vk','ok')}
+            w.emit('cloud_providers_status',enabled=cloud_enabled(),crawlee_configured=crawlee,
+                   apify_configured=apify,daily_apify_run_budget=apify_budget() if apify else 0,
+                   actors_configured=actors)
+        except Exception as error:
+            w.emit('cloud_providers_status',enabled=False,error_type=type(error).__name__)
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),
                source_count=len(catalog['sources']),pipeline='continuous',
                registry_source=HOSTLESS_REGISTRY_SOURCE)

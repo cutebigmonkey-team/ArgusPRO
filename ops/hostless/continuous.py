@@ -27,6 +27,7 @@ class Limits:
     fast_sources:int=1
     telegram_sources:int=2
     other_sources:int=1
+    browser_sources:int=1
     delivery_bytes:int=2*1024**2
     maintenance_seconds:int=60
     shutdown_seconds:int=30
@@ -35,7 +36,7 @@ class Limits:
     def environment(cls):
         values={}
         for field,(low,high) in {'fast_sources':(1,2),'telegram_sources':(1,2),'other_sources':(1,2),
-                'delivery_bytes':(64*1024,8*1024**2),'maintenance_seconds':(30,3600),
+                'browser_sources':(1,2),'delivery_bytes':(64*1024,8*1024**2),'maintenance_seconds':(30,3600),
                 'shutdown_seconds':(5,120)}.items():
             raw=os.getenv('ARGUS_CONTINUOUS_'+field.upper())
             if raw is not None:
@@ -179,11 +180,13 @@ class Loop:
                 self.future=self.executor.submit(self.maintenance)
         legacy_recovery=self.item is not None and len(self.item.get('blob',b''))>8*1024**2
         if not self.stopping and not legacy_recovery:
-            # Fast lane always has a reserved process slot. A slow browser can
-            # neither consume that slot nor wait on the same source semaphore.
+            # Fast lane always has a reserved process slot. Browser social
+            # (facebook/vk/ok/threads) keeps its own slot so X/TikTok regular
+            # polls are not starved by a single slow Facebook render.
             lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(self.limits.telegram_sources)]
             lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(self.limits.fast_sources))
-            lanes.append(('other',{'regular','browser'},self.limits.other_sources,None,()))
+            lanes.extend(('browser-'+str(i),{'browser'},1,None,()) for i in range(self.limits.browser_sources))
+            lanes.append(('other',{'regular'},self.limits.other_sources,None,()))
             for lane,classes,limit,platforms,excluded in lanes:
                 if lane in self.jobs:continue
                 if not self.can_admit():break
