@@ -36,7 +36,7 @@ function showLoginPanel(mode='google') {
   changePanel.hidden = mode !== 'change';
   if (mode === 'password') {
     passwordError.textContent = '';
-    document.getElementById('login-username').value = 'Franchuk';
+    document.getElementById('login-username').value = '';
     document.getElementById('login-password-input').value = '';
   }
   if (mode === 'change') {
