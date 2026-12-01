@@ -9,19 +9,44 @@ import ssl
 from startup import CODES, StartupCheckFailed, known_code
 
 
+_SAFE_FAULT_WORDS = frozenset("""
+    connection failed server host port fatal error multiple attempts all failures were
+    is the running on that and accepting tcp ip connections timeout timed expired
+    ssl certificate password authentication authenticate user database role tenant
+    identifier provided external sni hostname required refused reset closed peer
+    unexpected eof syscall negotiation scram sasl channel binding permission denied
+    does not exist too many clients slots reserved max soft limit unreachable
+    known translate name resolution advisory lock already_running wrong version
+    operational canceling statement idle pool checkout session transaction
+    remaining starttls verify full root self signed chain mismatch
+""".split())
+
+
 def fault_flags(error):
     """Coarse, secret-free markers derived from driver text. Never emitted raw."""
-    text=str(error).lower()
-    flags=[]
+    parts = [str(error)]
+    cause = getattr(error, '__cause__', None)
+    if cause is not None:
+        parts.append(str(cause))
+    diag = getattr(error, 'diag', None)
+    if diag is not None:
+        for name in ('message_primary', 'message_detail', 'message_hint', 'severity'):
+            value = getattr(diag, name, None)
+            if value:
+                parts.append(str(value))
+    text = ' '.join(parts).lower()
+    flags = []
     for name, marker in (
         ('password', 'password'),
-        ('auth_failed', 'authentication failed'),
+        ('authentication', 'authentication'),
         ('tenant', 'tenant'),
         ('enoidentifier', 'enoidentifier'),
+        ('sni', 'sni'),
         ('certificate', 'certificate'),
         ('ssl', 'ssl'),
         ('eof', 'eof'),
         ('timeout', 'timeout'),
+        ('timed', 'timed'),
         ('refused', 'refused'),
         ('reset', 'reset'),
         ('closed', 'closed'),
@@ -36,13 +61,36 @@ def fault_flags(error):
         ('nxdomain', 'not known'),
         ('unreachable', 'unreachable'),
         ('wrong_version', 'wrong version'),
-        ('negotiation', 'ssl negotiation'),
+        ('negotiation', 'negotiation'),
         ('advisory', 'advisory'),
         ('already_running', 'already_running'),
+        ('pool', 'pool'),
+        ('checkout', 'checkout'),
+        ('canceling', 'canceling'),
+        ('failed', 'failed'),
+        ('fatal', 'fatal'),
     ):
         if marker in text:
             flags.append(name)
-    return tuple(flags[:10])
+    return tuple(flags[:12])
+
+
+def fault_safe_words(error):
+    """Allowlisted vocabulary from driver text only; never hosts, users, or secrets."""
+    import re
+    text = ' '.join([str(error), str(getattr(error, '__cause__', '') or '')]).lower()
+    words = re.findall(r'[a-z_]{3,}', text)
+    safe = [word for word in words if word in _SAFE_FAULT_WORDS]
+    # Preserve order, drop duplicates, bound length.
+    out = []
+    seen = set()
+    for word in safe:
+        if word not in seen:
+            seen.add(word)
+            out.append(word)
+        if len(out) >= 24:
+            break
+    return tuple(out)
 
 
 def failure_code(error):
@@ -72,7 +120,7 @@ def failure_code(error):
         'unexpected eof','ssl syscall')):
         return 'database_tls_verification_failed'
     if any(marker in text for marker in (
-        'password authentication failed','authentication failed',
+        'password authentication failed','authentication failed','authentication error',
         'no tenant identifier','tenant or user not found','enoidentifier',
         'invalid authentication','sasl','scram','channel binding')):
         return 'database_authentication_failed'
@@ -163,13 +211,16 @@ def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
         except Exception as error:
             code=failure_code(error)
             flags=','.join(fault_flags(error))
+            words=','.join(fault_safe_words(error))
             emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=0,
                  fault_flags=flags or 'none',
+                 fault_words=words or 'none',
+                 fault_len=len(str(error)),
                  error_type=type(error).__name__,
                  sqlstate=(getattr(error,'sqlstate',None) or 'none'))
             if code not in retryable or attempt==attempts:
                 _raise(code)
             delay=min(30,2**(attempt-1))+jitter(0,1)
             emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=round(delay,3),
-                 fault_flags=flags or 'none')
+                 fault_flags=flags or 'none', fault_words=words or 'none')
             if wait(delay):_raise('database_startup_cancelled')
