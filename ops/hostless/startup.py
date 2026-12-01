@@ -27,7 +27,8 @@ PHASES = {
 }
 DATABASE_CODES={'database_session_conflict','database_writer_lock_occupied','database_session_changed',
     'database_writer_lock_lost','database_connection_limit','database_connection_failed',
-    'database_tls_verification_failed','database_authentication_failed',
+    'database_tls_verification_failed','database_authentication_failed','database_tls_ca_missing',
+    'database_pooler_tenant_required','database_transaction_pool_unsupported',
     'database_initialization_failed','database_initialization_retryable','database_startup_cancelled'}
 CODES = frozenset(PHASES.values()) | {'configuration_missing'} | DATABASE_CODES
 KNOWN = {

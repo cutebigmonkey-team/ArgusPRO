@@ -5,6 +5,10 @@ catalogs, logs and credentials private. The public ARGUS-Collectors dependency
 is pinned to commit 54af59c; it supplies the verified-TLS PostgreSQL session lock.
 The binary libpq/OpenSSL package needs `SSL_CERT_FILE` pointing at Debian's
 public CA bundle. The image sets it explicitly; keep `verify-full` enabled.
+Postgres Session Pooler TLS uses a separate `ARGUS_PG_SSLROOTCERT` (official
+Supabase Root 2021 CA) so Drive/HTTPS trust is not replaced. For Supabase
+Session Pooler (`*.pooler.supabase.com:5432`) the username must be
+`postgres.<project_ref>`; port `6543` (transaction mode) is rejected.
 
 Use one worker replica, 0.25 vCPU / 512 MB RAM, no local volume. PostgreSQL must
 use session pooling; combined database+worker consumption must fit the account's

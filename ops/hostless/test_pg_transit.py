@@ -161,6 +161,28 @@ class ExternalPgCutoverTests(unittest.TestCase):
                 self.assertEqual(seen.get('sslrootcert'), str(ca))
                 self.assertEqual(os.environ.get('SSL_CERT_FILE'), '/etc/ssl/certs/ca-certificates.crt')
 
+    def test_endpoint_shape_classifies_supabase_session_pooler(self):
+        import pg_ssl
+        shape = pg_ssl.endpoint_shape(
+            'postgresql://postgres.abc123:secret@aws-1-eu-west-1.pooler.supabase.com:5432/postgres')
+        self.assertEqual(shape['host_class'], 'supabase_pooler')
+        self.assertEqual(shape['user_shape'], 'postgres.project_ref')
+        self.assertEqual(shape['port'], 5432)
+        self.assertTrue(shape['has_password'])
+        self.assertNotIn('secret', str(shape))
+        self.assertEqual(
+            pg_ssl.pooler_endpoint_code(
+                pg_ssl.endpoint_shape(
+                    'postgresql://postgres:x@aws-1-eu-west-1.pooler.supabase.com:5432/postgres'),
+                '/ca.crt'),
+            'database_pooler_tenant_required')
+        self.assertEqual(
+            pg_ssl.pooler_endpoint_code(
+                pg_ssl.endpoint_shape(
+                    'postgresql://postgres.abc:x@aws-1-eu-west-1.pooler.supabase.com:6543/postgres'),
+                '/ca.crt'),
+            'database_transaction_pool_unsupported')
+
 
 class PgSpaceTests(unittest.TestCase):
     def test_capacity_default_is_free_tier(self):

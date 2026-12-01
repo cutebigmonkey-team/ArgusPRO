@@ -12,8 +12,11 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostles
 # the Supabase-only CA — that would break Google certificate verification.
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 # Postgres verify-full root for Supabase Session Pooler (*.pooler.supabase.com).
+# Do not point SSL_CERT_FILE here — Drive/HTTPS must keep the public CA bundle.
 ENV ARGUS_PG_SSLROOTCERT=/app/certs/supabase-prod-ca-2021.crt
 COPY ops/drive/requirements.txt /app/drive-requirements.txt
+# Optional bundled pin for offline equality check; image CA always comes from the
+# official URL below so root *.pem dockerignores cannot drop Postgres trust.
 COPY ops/hostless/certs/supabase-prod-ca-2021.pem /tmp/supabase-prod-ca-2021.pem
 # Enhanced collectors (crawlee/crawl4ai/Scrapy) are required by release_tests;
 # install pins directly so collect/requirements.txt cannot downgrade psycopg.
@@ -23,9 +26,12 @@ RUN pip install --no-cache-dir -r drive-requirements.txt tzdata==2025.2 beautifu
     && python -m playwright install --with-deps chromium \
     && useradd --uid 10001 --create-home collector \
     && mkdir -p /app/certs \
-    && python -c "from pathlib import Path; import hashlib,urllib.request; url='https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'; expected='700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7'; bundled=Path('/tmp/supabase-prod-ca-2021.pem').read_bytes();\
-data=urllib.request.urlopen(url, timeout=30).read(); digest=hashlib.sha256(data).hexdigest(); assert digest==expected, digest; assert data==bundled; dest=Path('/app/certs/supabase-prod-ca-2021.crt'); dest.write_bytes(data); dest.chmod(0o644)" \
-    && rm -f /tmp/supabase-prod-ca-2021.pem
+    && python -c "from pathlib import Path; import hashlib,urllib.request; url='https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'; expected='700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7'; \
+bundled_path=Path('/tmp/supabase-prod-ca-2021.pem'); data=urllib.request.urlopen(url, timeout=30).read(); digest=hashlib.sha256(data).hexdigest(); assert digest==expected, digest; \
+bundled=bundled_path.read_bytes() if bundled_path.is_file() else None; assert bundled is None or bundled==data; dest=Path('/app/certs/supabase-prod-ca-2021.crt'); dest.write_bytes(data); dest.chmod(0o644); \
+assert dest.is_file() and dest.stat().st_size>100" \
+    && rm -f /tmp/supabase-prod-ca-2021.pem \
+    && test -r /app/certs/supabase-prod-ca-2021.crt
 COPY ops/collect /app/ops/collect
 COPY ops/drive /app/ops/drive
 COPY ops/local-storage /app/ops/local-storage

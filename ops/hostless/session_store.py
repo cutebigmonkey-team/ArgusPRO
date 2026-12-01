@@ -33,6 +33,11 @@ def failure_code(error):
         'sslrootcert','hostname mismatch','does not match host name',
         'server does not support ssl','ssl is not enabled')):
         return 'database_tls_verification_failed'
+    if any(marker in text for marker in (
+        'password authentication failed','authentication failed',
+        'no tenant identifier','tenant or user not found','enoidentifier',
+        'invalid authentication')):
+        return 'database_authentication_failed'
     if isinstance(error,(ConnectionError,TimeoutError)) or any(marker in text for marker in (
         'connection refused','connection timed out','timeout expired','could not translate host name',
         'name or service not known','connection reset','server closed the connection')):
@@ -61,10 +66,19 @@ def journal_class():
 
 
 def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
-    from pg_ssl import postgres_verify_full_connect, sslrootcert_path
-    factory=journal_class()
+    from pg_ssl import (
+        endpoint_shape, pooler_endpoint_code, postgres_verify_full_connect, sslrootcert_path,
+    )
     retryable={'database_writer_lock_occupied','database_connection_limit',
                'database_connection_failed','database_initialization_retryable'}
+    ca_path=sslrootcert_path()
+    shape=endpoint_shape(dsn)
+    emit('database_endpoint', **shape, sslmode='verify-full',
+         sslrootcert=('supabase_ca_bundle' if ca_path else 'missing'))
+    blocked=pooler_endpoint_code(shape, ca_path)
+    if blocked:
+        raise StartupCheckFailed(blocked)
+    factory=journal_class()
     for attempt in range(1,attempts+1):
         try:
             with postgres_verify_full_connect() as ca:

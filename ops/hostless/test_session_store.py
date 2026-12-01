@@ -23,29 +23,60 @@ class SessionStoreTests(unittest.TestCase):
         self.assertEqual(failure_code(RuntimeError(
             'connection failed: FATAL:  too many connections for role "argus_limit"')),
             'database_connection_limit')
+        self.assertEqual(failure_code(RuntimeError(
+            'connection failed: FATAL:  (ENOIDENTIFIER) no tenant identifier provided')),
+            'database_authentication_failed')
+        self.assertEqual(failure_code(RuntimeError(
+            'connection failed: password authentication failed for user "postgres"')),
+            'database_authentication_failed')
+
+    def test_open_session_rejects_pooler_without_tenant_username(self):
+        emit=Mock()
+        dsn='postgresql://postgres:secret@aws-1-eu-west-1.pooler.supabase.com:5432/postgres'
+        with patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
+             patch('session_store.journal_class') as factory, \
+             self.assertRaises(StartupCheckFailed) as caught:
+            open_session(dsn,'schema',emit,Mock())
+        factory.assert_not_called()
+        self.assertEqual(str(caught.exception),'database_pooler_tenant_required')
+        self.assertEqual(emit.call_args_list[0].args[0],'database_endpoint')
+        self.assertEqual(emit.call_args_list[0].kwargs['user_shape'],'postgres')
+        self.assertEqual(emit.call_args_list[0].kwargs['host_class'],'supabase_pooler')
+        self.assertNotIn('secret',str(emit.call_args_list))
 
     def test_transient_startup_recovers_boundedly_without_reinitializing_archive(self):
         journal=Mock();factory=Mock(side_effect=[ConnectionError('secret'),journal]);emit=Mock();wait=Mock(return_value=False)
-        with patch('session_store.journal_class',return_value=factory):
-            self.assertIs(open_session('private','schema',emit,wait,jitter=lambda a,b:0),journal)
+        with patch('session_store.journal_class',return_value=factory), \
+             patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'):
+            self.assertIs(open_session('postgresql://u:p@db.example:5432/postgres','schema',emit,wait,jitter=lambda a,b:0),journal)
         self.assertEqual(factory.call_count,2);wait.assert_called_once_with(1)
-        self.assertEqual(emit.call_args_list[0].kwargs['error_code'],'database_connection_failed')
-        self.assertNotIn('private',str(emit.call_args_list))
+        events=[call.args[0] for call in emit.call_args_list]
+        self.assertEqual(events[0],'database_endpoint')
+        self.assertIn('database_session_retry',events)
+        retry=next(c for c in emit.call_args_list if c.args[0]=='database_session_retry')
+        self.assertEqual(retry.kwargs['error_code'],'database_connection_failed')
+        self.assertNotIn('postgresql://u:p@',str(emit.call_args_list))
 
     def test_retry_exhaustion_and_stop_do_not_steal_existing_lock(self):
         factory=Mock(side_effect=RuntimeError('collector_writer_already_running'))
-        with patch('session_store.journal_class',return_value=factory),self.assertRaises(StartupCheckFailed) as caught:
-            open_session('private','schema',Mock(),Mock(return_value=False),jitter=lambda a,b:0)
+        with patch('session_store.journal_class',return_value=factory), \
+             patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
+             self.assertRaises(StartupCheckFailed) as caught:
+            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=False),jitter=lambda a,b:0)
         self.assertEqual(factory.call_count,4);self.assertEqual(str(caught.exception),'database_writer_lock_occupied')
-        with patch('session_store.journal_class',return_value=factory),self.assertRaises(StartupCheckFailed) as caught:
-            open_session('private','schema',Mock(),Mock(return_value=True))
+        with patch('session_store.journal_class',return_value=factory), \
+             patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
+             self.assertRaises(StartupCheckFailed) as caught:
+            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=True))
         self.assertEqual(str(caught.exception),'database_startup_cancelled')
 
     def test_tls_and_changed_session_are_terminal_without_reconnect(self):
         for error in (ssl.SSLError('private'),RuntimeError('database_session_changed_use_session_pooling')):
             factory=Mock(side_effect=error);wait=Mock()
-            with patch('session_store.journal_class',return_value=factory),self.assertRaises(StartupCheckFailed):
-                open_session('private','schema',Mock(),wait)
+            with patch('session_store.journal_class',return_value=factory), \
+                 patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
+                 self.assertRaises(StartupCheckFailed):
+                open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),wait)
             factory.assert_called_once();wait.assert_not_called()
 
     def test_session_proof_checks_pid_and_held_lock_in_one_query(self):

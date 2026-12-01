@@ -8,8 +8,10 @@ verify-full can trust the private Supabase Root 2021 CA that signs
 from __future__ import annotations
 
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import unquote, urlparse, parse_qs
 
 DEFAULT_SUPABASE_CA = Path(__file__).resolve().parent / 'certs' / 'supabase-prod-ca-2021.pem'
 # Image path used by ops/hostless/Dockerfile.
@@ -28,6 +30,77 @@ def sslrootcert_path():
     for path in candidates:
         if path.is_file():
             return str(path)
+    return None
+
+
+def endpoint_shape(dsn):
+    """Return non-secret connection shape fields for startup telemetry.
+
+    Never includes password, user local-part beyond a coarse class, or query
+    values other than sslmode.
+    """
+    if not dsn or not isinstance(dsn, str):
+        return {
+            'scheme': None,
+            'user_shape': 'missing',
+            'host_class': 'missing',
+            'port': None,
+            'db_shape': 'missing',
+            'sslmode_in_url': None,
+            'has_password': False,
+        }
+    parsed = urlparse(dsn.strip())
+    user = unquote(parsed.username or '')
+    host = (parsed.hostname or '').lower()
+    db = (parsed.path or '/').lstrip('/')
+    query = parse_qs(parsed.query)
+    if user == 'postgres':
+        user_shape = 'postgres'
+    elif re.fullmatch(r'postgres\.[A-Za-z0-9]+', user or ''):
+        user_shape = 'postgres.project_ref'
+    elif user.startswith('postgres.'):
+        user_shape = 'postgres.prefixed'
+    elif not user:
+        user_shape = 'missing'
+    else:
+        user_shape = 'other'
+    if host.endswith('pooler.supabase.com'):
+        host_class = 'supabase_pooler'
+    elif host.endswith('.supabase.co') or host.endswith('.supabase.com'):
+        host_class = 'supabase_direct'
+    elif host in ('127.0.0.1', 'localhost', '::1'):
+        host_class = 'localhost'
+    elif not host:
+        host_class = 'missing'
+    else:
+        host_class = 'other'
+    if db == 'postgres':
+        db_shape = 'postgres'
+    elif not db:
+        db_shape = 'missing'
+    else:
+        db_shape = 'named'
+    sslmode = (query.get('sslmode') or [None])[0]
+    return {
+        'scheme': parsed.scheme or None,
+        'user_shape': user_shape,
+        'host_class': host_class,
+        'port': parsed.port,
+        'db_shape': db_shape,
+        'sslmode_in_url': sslmode,
+        'has_password': bool(parsed.password),
+    }
+
+
+def pooler_endpoint_code(shape, ca_path):
+    """Return a terminal startup code for incompatible Session Pooler DSNs."""
+    if shape.get('host_class') == 'supabase_pooler' and shape.get('port') == 6543:
+        return 'database_transaction_pool_unsupported'
+    if shape.get('host_class') == 'supabase_pooler' and shape.get('user_shape') == 'postgres':
+        # Supavisor Session Pooler requires postgres.<project_ref> (tenant).
+        return 'database_pooler_tenant_required'
+    if shape.get('host_class') in ('supabase_pooler', 'supabase_direct') and not ca_path:
+        return 'database_tls_ca_missing'
     return None
 
 
