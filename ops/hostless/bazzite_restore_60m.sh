@@ -26,9 +26,43 @@ for line in sys.stdin:
         print(json.dumps({"ts":o.get("timestamp") or o.get("at"), "msg":msg[:240]}, ensure_ascii=False))
 '
 
+# Hostless CLI has no `env pull`. Use audited --reveal (never paste values into chat).
+REVEAL_JSON=$(mktemp)
 ENV_FILE=$(mktemp)
-trap 'rm -f "$ENV_FILE"' EXIT
-hostless env pull --worker "$WORKER" --project "$PROJECT" --output "$ENV_FILE"
+trap 'rm -f "$REVEAL_JSON" "$ENV_FILE"' EXIT
+if ! hostless env list --worker "$WORKER" --project "$PROJECT" --reveal --json >"$REVEAL_JSON"; then
+  echo "ERROR: hostless env list --reveal failed (API key needs secrets:read)." >&2
+  exit 1
+fi
+python3 - "$REVEAL_JSON" "$ENV_FILE" <<'PY'
+import json, shlex, sys
+src, dest = sys.argv[1], sys.argv[2]
+raw = json.load(open(src, encoding='utf-8'))
+items = raw if isinstance(raw, list) else raw.get('variables') or raw.get('env') or raw.get('items') or []
+wanted = {
+    'ARGUS_JSONBIN_BIN_ID',
+    'ARGUS_JSONBIN_KEY',
+    'ARGUS_JSONBIN_KEY_TYPE',
+}
+found = {}
+for item in items:
+    if not isinstance(item, dict):
+        continue
+    name = item.get('name') or item.get('key')
+    if name not in wanted:
+        continue
+    value = item.get('value')
+    if value in (None, '', '(hidden)', '(write-only)'):
+        continue
+    found[name] = str(value)
+missing = sorted(wanted - set(found))
+if missing:
+    raise SystemExit('reveal missing usable values for: ' + ','.join(missing))
+with open(dest, 'w', encoding='utf-8') as fh:
+    for name, value in sorted(found.items()):
+        fh.write(f'{name}={shlex.quote(value)}\n')
+print('loaded_jsonbin_vars', len(found))
+PY
 set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
@@ -40,8 +74,12 @@ echo "== JSONBin classifier =="
 python3 "$ROOT/ops/hostless/classify_jsonbin_registry.py"
 
 echo
-echo "If classifier ok=true: deploy recovery tip $TARGET_SHA (contains OOM fix; bound branch recovery/hostless-minimal-oom)."
-echo "Confirm branch contains SHA, then:"
+echo "If classifier http=401|403: rotate JSONBin Access Key (bins.read), then set worker env."
+echo "  Note: this CLI rejects env set --worker; use Hostless dashboard → worker Environment, or:"
+echo "  hostless update && hostless env set --project $PROJECT --worker $WORKER \\"
+echo "    ARGUS_JSONBIN_KEY='…' ARGUS_JSONBIN_KEY_TYPE=access"
+echo "Confirm BIN_ID is 6ae35fd2ac6210605a5c3f15 unless you intentionally moved the registry."
+echo "After key fix, redeploy OOM tip if needed:"
 echo "  hostless deploy --project $PROJECT --worker $WORKER --commit $TARGET_SHA --wait --timeout 1800 --json"
 echo "Rollback fingerprint if needed: $ROLLBACK_SHA (only if still pullable)."
 echo "Keep ONE writer: do not start a second replica; pause GitHub Drive writers first."
