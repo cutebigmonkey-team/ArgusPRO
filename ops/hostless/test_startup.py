@@ -86,7 +86,9 @@ class StartupTests(unittest.TestCase):
         self.stack.enter_context(patch.dict(os.environ,ENV,clear=True))
         self.stack.enter_context(patch.object(worker,'emit',side_effect=lambda e,**k:self.events.append({'event':e,**k})))
         self.access=self.stack.enter_context(patch.object(worker,'from_environment',return_value=self.store))
-        self.stack.enter_context(patch.object(worker,'fetch_registry',return_value={'collectors':[{'platform':'rss','enabled':True}]}))
+        self.registry={'collectors':[{'platform':'rss','enabled':True}]}
+        self.stack.enter_context(patch.object(worker,'fetch_registry',return_value=self.registry))
+        self.stack.enter_context(patch.object(worker,'load_registry',return_value=self.registry))
         self.stack.enter_context(patch.object(worker,'with_submissions',side_effect=lambda s,c:c))
         self.stack.enter_context(patch.object(worker,'merge_catalog',return_value=self.catalog))
         self.recover=self.stack.enter_context(patch.object(worker,'recover_drive'))
@@ -151,9 +153,19 @@ class StartupTests(unittest.TestCase):
 
     def test_registry_runtime_error_is_classified_without_text(self):
         for error in (RuntimeError('JSONBin HTTP 403'),RuntimeError('JSONBin connection failed'),RuntimeError(SECRET)):
-            with self.subTest(error_type=type(error).__name__),patch.object(worker,'fetch_registry',side_effect=error):
+            with self.subTest(error_type=type(error).__name__),patch.object(worker,'load_registry',side_effect=error):
                 self.events.clear();self.failed('registry_load','registry_load_failed')
         self.open.assert_not_called()
+
+    def test_builtin_registry_skips_jsonbin_keys(self):
+        os.environ['ARGUS_REGISTRY_SOURCE']='builtin'
+        for key in ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID'):
+            os.environ.pop(key,None)
+        # Reach past configuration: missing JSONBin must not fail configuration.
+        self.access.reset_mock();self.events.clear()
+        self.open.side_effect=RuntimeError('collector_writer_already_running')
+        self.failed('database_session','database_writer_lock_occupied')
+        self.access.assert_called()
 
     def test_existing_database_writer_is_never_replaced(self):
         self.open.side_effect=RuntimeError('collector_writer_already_running')

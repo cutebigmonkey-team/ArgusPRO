@@ -30,7 +30,8 @@ def run(w):
     with phases.phase('configuration'):
         mode=os.getenv('ARGUS_RUNTIME_MODE','preflight')
         if mode not in ('preflight','collect'):raise ValueError('invalid_runtime_mode')
-        required=('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID','DATABASE_URL')
+        from registry import required_registry_env
+        required=('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL')+required_registry_env()
         if any(not os.getenv(key) for key in required):raise StartupCheckFailed('configuration_missing')
         limits=Limits.environment()
     if mode=='collect':
@@ -46,7 +47,13 @@ def run(w):
         with phases.phase('archive_access'):
             store=w.from_environment();store.assert_private()
         with phases.phase('registry_load'):
-            registry=w.fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+            # Prefer load_registry (builtin/file/jsonbin). Keep fetch_registry
+            # monkeypatch compatibility for existing startup tests.
+            load=getattr(w,'load_registry',None)
+            registry=load() if callable(load) else w.fetch_registry(
+                os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
+                os.environ.get('ARGUS_JSONBIN_KEY',''),
+                os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
         # Preflight is genuinely read-only: the journal constructor itself does DDL.
         if mode=='preflight':
             with phases.phase('preflight_archive_read'):
@@ -137,7 +144,11 @@ def run(w):
                     fenced.json('monitor.json',feed.monitor,mutable=True)
                 try:
                     remote=w.with_submissions(fenced,fenced.read_json('sources.json') or {'sources':[]})
-                    fresh_registry=w.fetch_registry(os.environ['ARGUS_JSONBIN_BIN_ID'],os.environ['ARGUS_JSONBIN_KEY'],os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
+                    load=getattr(w,'load_registry',None)
+                    fresh_registry=load() if callable(load) else w.fetch_registry(
+                        os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
+                        os.environ.get('ARGUS_JSONBIN_KEY',''),
+                        os.getenv('ARGUS_JSONBIN_KEY_TYPE','access'))
                     merged=w.merge_catalog(shipped,remote)
                     control.sync(fenced,merged)
                     _,settings=control.current()
