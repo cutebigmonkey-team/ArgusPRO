@@ -55,8 +55,11 @@ class SessionStoreTests(unittest.TestCase):
         self.assertEqual(events[0],'database_session_retry')
         self.assertEqual(emit.call_args_list[0].kwargs['error_code'],'database_endpoint_probe')
         retry=next(c for c in emit.call_args_list
-                   if c.args[0]=='database_session_retry' and c.kwargs.get('error_code')=='database_connection_failed')
+                   if c.args[0]=='database_session_retry'
+                   and c.kwargs.get('error_code')=='database_connection_failed'
+                   and c.kwargs.get('attempt')==1)
         self.assertEqual(retry.kwargs['error_code'],'database_connection_failed')
+        self.assertIn('fault_flags', retry.kwargs)
         self.assertNotIn('postgresql://u:p@',str(emit.call_args_list))
 
     def test_retry_exhaustion_and_stop_do_not_steal_existing_lock(self):

@@ -9,6 +9,42 @@ import ssl
 from startup import CODES, StartupCheckFailed, known_code
 
 
+def fault_flags(error):
+    """Coarse, secret-free markers derived from driver text. Never emitted raw."""
+    text=str(error).lower()
+    flags=[]
+    for name, marker in (
+        ('password', 'password'),
+        ('auth_failed', 'authentication failed'),
+        ('tenant', 'tenant'),
+        ('enoidentifier', 'enoidentifier'),
+        ('certificate', 'certificate'),
+        ('ssl', 'ssl'),
+        ('eof', 'eof'),
+        ('timeout', 'timeout'),
+        ('refused', 'refused'),
+        ('reset', 'reset'),
+        ('closed', 'closed'),
+        ('permission', 'permission'),
+        ('does_not_exist', 'does not exist'),
+        ('too_many', 'too many'),
+        ('max_client', 'max client'),
+        ('soft_limit', 'soft limit'),
+        ('scram', 'scram'),
+        ('sasl', 'sasl'),
+        ('channel_binding', 'channel binding'),
+        ('nxdomain', 'not known'),
+        ('unreachable', 'unreachable'),
+        ('wrong_version', 'wrong version'),
+        ('negotiation', 'ssl negotiation'),
+        ('advisory', 'advisory'),
+        ('already_running', 'already_running'),
+    ):
+        if marker in text:
+            flags.append(name)
+    return tuple(flags[:10])
+
+
 def failure_code(error):
     known=known_code(error)
     if known:return known
@@ -26,21 +62,24 @@ def failure_code(error):
     text=str(error).lower()
     # psycopg leaves sqlstate unset on connection FATAL before a session exists;
     # PostgreSQL still reports SQLSTATE 53300 as "too many connections …".
-    if 'too many connections' in text or 'remaining connection slots are reserved' in text:
+    if 'too many connections' in text or 'remaining connection slots are reserved' in text \
+            or 'max client connections' in text or 'soft limit for connections' in text:
         return 'database_connection_limit'
     if isinstance(error,ssl.SSLError) or any(marker in text for marker in (
         'certificate verify failed','certificate validation','root certificate',
         'sslrootcert','hostname mismatch','does not match host name',
-        'server does not support ssl','ssl is not enabled')):
+        'server does not support ssl','ssl is not enabled','ssl negotiation',
+        'unexpected eof','ssl syscall')):
         return 'database_tls_verification_failed'
     if any(marker in text for marker in (
         'password authentication failed','authentication failed',
         'no tenant identifier','tenant or user not found','enoidentifier',
-        'invalid authentication')):
+        'invalid authentication','sasl','scram','channel binding')):
         return 'database_authentication_failed'
     if isinstance(error,(ConnectionError,TimeoutError)) or any(marker in text for marker in (
         'connection refused','connection timed out','timeout expired','could not translate host name',
-        'name or service not known','connection reset','server closed the connection')):
+        'name or service not known','connection reset','server closed the connection',
+        'network is unreachable')):
         return 'database_connection_failed'
     if isinstance(error,ValueError):
         message=str(error)
@@ -123,8 +162,14 @@ def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
             return journal
         except Exception as error:
             code=failure_code(error)
+            flags=','.join(fault_flags(error))
+            emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=0,
+                 fault_flags=flags or 'none',
+                 error_type=type(error).__name__,
+                 sqlstate=(getattr(error,'sqlstate',None) or 'none'))
             if code not in retryable or attempt==attempts:
                 _raise(code)
             delay=min(30,2**(attempt-1))+jitter(0,1)
-            emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=round(delay,3))
+            emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=round(delay,3),
+                 fault_flags=flags or 'none')
             if wait(delay):_raise('database_startup_cancelled')

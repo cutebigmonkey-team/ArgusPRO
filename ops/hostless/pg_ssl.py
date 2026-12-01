@@ -160,7 +160,8 @@ def postgres_verify_full_connect():
 
     def connect(conninfo='', **kwargs):
         # Pinned ARGUS-Collectors passes sslmode=verify-full and sslrootcert=system.
-        if kwargs.get('sslmode') == 'verify-full' and kwargs.get('sslrootcert') in (None, 'system'):
+        # Always pin the Supabase CA file for verify-full; never touch SSL_CERT_FILE.
+        if kwargs.get('sslmode') == 'verify-full':
             kwargs = dict(kwargs, sslrootcert=ca)
         return original(conninfo, **kwargs)
 
