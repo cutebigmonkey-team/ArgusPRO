@@ -9,13 +9,13 @@ function mapUser(row) {
   return {
     username: row.username,
     display: row.display,
-    enabled: row.enabled,
+    enabled: !!row.enabled,
     version: row.version,
     role: row.role,
     salt: row.salt,
     hash: row.hash,
-    must_change: row.must_change,
-    temp_expires: row.temp_expires,
+    must_change: !!row.must_change,
+    temp_expires: row.temp_expires == null ? null : Number(row.temp_expires),
     created_at: Number(row.created_at),
   };
 }
@@ -26,7 +26,7 @@ export class PgAuthStore {
     if (!existing.length) {
       await sql(
         `insert into auth_users (username, display, enabled, version, role, salt, hash, must_change, temp_expires, created_at)
-         values ($1, $2, true, 1, 'reader', null, null, false, null, $3)`,
+         values ($1, $2, 1, 1, 'reader', null, null, 0, null, $3)`,
         [ACCOUNT, 'Franchuk', Math.floor(Date.now() / 1000)],
       );
     }
@@ -67,8 +67,8 @@ export class PgAuthStore {
     const tempExpires = Math.floor(Date.now() / 1000) + TEMP_SECONDS;
     const rows = await sql(
       `update auth_users
-       set salt = $2, hash = $3, must_change = true, temp_expires = $4,
-           version = version + 1, enabled = true
+       set salt = $2, hash = $3, must_change = 1, temp_expires = $4,
+           version = version + 1, enabled = 1
        where username = $1
        returning username, temp_expires, must_change`,
       [username, salt.toString('base64'), hash.toString('base64'), tempExpires],
@@ -86,7 +86,7 @@ export class PgAuthStore {
     const {salt, hash} = await hashPassword(nextPassword);
     const rows = await sql(
       `update auth_users
-       set salt = $2, hash = $3, must_change = false, temp_expires = null, version = version + 1
+       set salt = $2, hash = $3, must_change = 0, temp_expires = null, version = version + 1
        where username = $1
        returning username, version, must_change`,
       [row.username, salt.toString('base64'), hash.toString('base64')],
@@ -135,7 +135,7 @@ export class PgAuthStore {
          role = excluded.role,
          must_change = excluded.must_change,
          expires = excluded.expires`,
-      [id, record.username, record.display, record.version, record.role, !!record.must_change, record.expires],
+      [id, record.username, record.display, record.version, record.role, record.must_change ? 1 : 0, record.expires],
     );
   }
 

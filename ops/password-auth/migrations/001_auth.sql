@@ -1,15 +1,16 @@
 -- Durable Franchuk credentials and sessions. Passwords are hash+salt only.
+-- Compatible with Postgres and Cloudflare D1.
 create table if not exists auth_users (
   username text primary key,
   display text not null,
-  enabled boolean not null default true,
+  enabled integer not null default 1,
   version integer not null default 1,
   role text not null default 'reader',
   salt text,
   hash text,
-  must_change boolean not null default false,
-  temp_expires bigint,
-  created_at bigint not null
+  must_change integer not null default 0,
+  temp_expires integer,
+  created_at integer not null
 );
 
 create table if not exists auth_sessions (
@@ -18,8 +19,8 @@ create table if not exists auth_sessions (
   display text not null,
   version integer not null,
   role text not null,
-  must_change boolean not null default false,
-  expires bigint not null
+  must_change integer not null default 0,
+  expires integer not null
 );
 
 create index if not exists auth_sessions_username_idx on auth_sessions (username);
