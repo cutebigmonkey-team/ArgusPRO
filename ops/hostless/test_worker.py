@@ -68,6 +68,7 @@ class WorkerSafety(unittest.TestCase):
             'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://crawlee.example/v2',
             'ARGUS_CRAWLEE_CLOUD_TOKEN':'cc-token',
             'ARGUS_SOURCE_ACTOR_TOKEN':'apify-token',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET':'83',
             'ARGUS_CLOUD_ACTOR_THREADS':'team~threads',
             'ARGUS_X_BEARER_TOKEN':'social-secret',
             'ARGUS_VK_TOKEN':'social-secret',
@@ -78,6 +79,7 @@ class WorkerSafety(unittest.TestCase):
         self.assertEqual(env['ARGUS_CLOUD_PROVIDERS'],'1')
         self.assertEqual(env['ARGUS_CRAWLEE_CLOUD_TOKEN'],'cc-token')
         self.assertEqual(env['ARGUS_SOURCE_ACTOR_TOKEN'],'apify-token')
+        self.assertEqual(env['ARGUS_APIFY_MONTHLY_USD_BUDGET'],'83')
         self.assertEqual(env['ARGUS_CLOUD_ACTOR_THREADS'],'team~threads')
         for name in ('ARGUS_X_BEARER_TOKEN','ARGUS_VK_TOKEN','DATABASE_URL'):
             self.assertNotIn(name,env)

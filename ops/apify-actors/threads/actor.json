@@ -1,0 +1,19 @@
+{
+  "actorSpecification": 1,
+  "name": "argus-threads-public",
+  "title": "ARGUS Threads public posts",
+  "description": "Anonymous public Threads profile/post collection for ARGUS. No login/cookies.",
+  "version": "1.0",
+  "meta": {
+    "readme": "README.md"
+  },
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": {
+      "actorSpecification": 1,
+      "title": "Public posts",
+      "views": {}
+    }
+  },
+  "dockerfile": "./Dockerfile"
+}

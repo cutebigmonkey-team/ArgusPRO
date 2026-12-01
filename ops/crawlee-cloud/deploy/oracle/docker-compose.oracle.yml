@@ -1,0 +1,232 @@
+# Production Crawlee Cloud on Oracle Always Free Ampere A1 (ARM64).
+# Target host: VM.Standard.A1.Flex 2 OCPU / 12 GB, Ubuntu 24.04 aarch64.
+# Actors must be Cheerio-only (no Playwright Chrome) — see ops/crawlee-cloud/actors.
+#
+# Usage on the Oracle VM (after bootstrap.sh):
+#   cd /opt/crawlee-cloud && docker compose -f docker-compose.oracle.yml --env-file .env.prod up -d --build
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      - DOMAIN=${DOMAIN}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - dashboard
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging:
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - S3_ENDPOINT=http://minio:9000
+      - S3_ACCESS_KEY=${S3_ACCESS_KEY}
+      - S3_SECRET_KEY=${S3_SECRET_KEY}
+      - S3_BUCKET=crawlee-cloud
+      - S3_REGION=us-east-1
+      - S3_FORCE_PATH_STYLE=true
+      - API_SECRET=${API_SECRET}
+      - PROXY_ENCRYPTION_KEY=${PROXY_ENCRYPTION_KEY}
+      - CORS_ORIGINS=https://${DOMAIN},https://dashboard.${DOMAIN}
+      - RATE_LIMIT_MAX=100
+      - LOG_LEVEL=info
+      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    logging:
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+  runner:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.runner
+    environment:
+      - NODE_ENV=production
+      - API_BASE_URL=http://api:3000
+      - API_TOKEN=${API_SECRET}
+      - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379
+      - DOCKER_SOCKET=/var/run/docker.sock
+      - DOCKER_NETWORK=crawlee-oracle-network
+      - PROXY_ENCRYPTION_KEY=${PROXY_ENCRYPTION_KEY}
+      # Keep low on 12 GB Always Free; Cheerio actors are light.
+      - MAX_CONCURRENT_RUNS=${MAX_CONCURRENT_RUNS:-2}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - api
+      - redis
+      - postgres
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+    logging:
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dashboard
+      args:
+        - NEXT_PUBLIC_API_URL=https://${DOMAIN}
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+    depends_on:
+      - api
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    logging:
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER}']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    logging:
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD} --maxmemory 384mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD}', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+      MINIO_DEFAULT_BUCKETS: crawlee-cloud
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -f http://localhost:9000/minio/health/live && test -d /bitnami/minio/data/crawlee-cloud',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 8
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  # Periodic storage cleanup for Always Free disk pressure.
+  janitor:
+    image: docker:27-cli
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        while true; do
+          docker container prune -f --filter 'until=24h' || true
+          docker image prune -f || true
+          sleep 21600
+        done
+    networks:
+      - crawlee-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+networks:
+  crawlee-network:
+    name: crawlee-oracle-network
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  caddy_data:
+  caddy_config:

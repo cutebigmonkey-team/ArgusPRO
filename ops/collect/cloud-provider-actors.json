@@ -3,37 +3,54 @@
   "actors": {
     "facebook": {
       "id": "",
-      "notes": "Deploy a public-profile Actor on Crawlee Cloud; set ARGUS_CLOUD_ACTOR_FACEBOOK"
+      "crawlee_name": "argus-facebook-public",
+      "apify_secondary": "apify/facebook-posts-scraper",
+      "notes": "Deploy ops/crawlee-cloud/actors/facebook on Crawlee Cloud first. Apify secondary needs ARGUS_CLOUD_ACTOR_FACEBOOK=apify~facebook-posts-scraper and burns PPE credits."
     },
     "instagram": {
-      "id": "ZOChpvBhFGxNLydzz",
-      "notes": "Apify socialdataapi single-reels Actor; also usable for reel permalinks on Crawlee Cloud if mirrored"
+      "id": "",
+      "crawlee_name": "argus-instagram-public",
+      "apify_secondary": "apify/instagram-scraper",
+      "notes": "Previous pin ZOChpvBhFGxNLydzz is gone (record-or-token-not-found). Deploy Crawlee Actor or set ARGUS_CLOUD_ACTOR_INSTAGRAM to a verified Apify Actor id."
     },
     "threads": {
       "id": "logiover~threads-scraper",
-      "notes": "Apify logiover Threads scraper; mirror on Crawlee Cloud for primary path"
+      "crawlee_name": "argus-threads-public",
+      "apify_secondary": "logiover/threads-scraper",
+      "notes": "Verified public Apify Actor aJ3YkjI9lFva5zbFe; mirror as argus-threads-public on Crawlee Cloud for primary path."
     },
     "tiktok": {
       "id": "",
-      "notes": "Deploy a public-profile Actor; set ARGUS_CLOUD_ACTOR_TIKTOK"
+      "crawlee_name": "argus-tiktok-public",
+      "apify_secondary": "clockworks/free-tiktok-scraper",
+      "notes": "Deploy Crawlee Actor; Apify secondary is PPE and schema-sensitive."
     },
     "x": {
       "id": "",
-      "notes": "Deploy a public-profile Actor; set ARGUS_CLOUD_ACTOR_X"
+      "crawlee_name": "argus-x-public",
+      "apify_secondary": "apidojo/tweet-scraper",
+      "notes": "Deploy Crawlee Actor; Apify secondary expects search/startUrls shapes."
     },
     "vk": {
       "id": "",
-      "notes": "Deploy a public wall Actor; set ARGUS_CLOUD_ACTOR_VK"
+      "crawlee_name": "argus-vk-public",
+      "apify_secondary": "piotrv1001/vk-posts-scraper",
+      "notes": "Deploy Crawlee Actor; Apify secondary supports includeComments without VK login."
     },
     "ok": {
       "id": "",
-      "notes": "Deploy a public group Actor; set ARGUS_CLOUD_ACTOR_OK"
+      "crawlee_name": "argus-ok-public",
+      "apify_secondary": "codenest/ok-ru-post-scraper",
+      "notes": "Deploy Crawlee Actor; Apify OK scrapers are expensive PPE (~$0.02/post on FREE)."
     }
   },
   "apify_base": "https://api.apify.com/v2",
   "defaults": {
     "max_posts": 5,
     "timeout_seconds": 60,
-    "daily_apify_run_budget": 80
+    "daily_apify_run_budget": 80,
+    "monthly_apify_usd_budget": 83,
+    "reserve_usd_per_run": 0.05,
+    "batch_size": 12
   }
 }
