@@ -7,6 +7,7 @@ printing connection strings or secret values.
 from __future__ import annotations
 
 import os
+import re
 
 # Free-tier capacity used for pressure math when the provider does not expose it.
 DEFAULT_CAPACITY_BYTES = 512 * 1024**2
@@ -31,6 +32,8 @@ TRANSIT_TABLES = (
     'metrics',
 )
 
+_IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+
 
 def capacity_bytes():
     raw = os.getenv('ARGUS_PG_CAPACITY_BYTES')
@@ -51,6 +54,21 @@ def _scalar(db, sql, args=()):
     return int(row[0] or 0)
 
 
+def relation_exists(db, name):
+    """True when the relation is visible. Never raises for a missing name."""
+    if not _IDENT.fullmatch(name or ''):
+        return False
+    try:
+        row = db.execute('SELECT to_regclass(%s) AS rel', ('public.' + name,)).fetchone()
+    except Exception:
+        return False
+    if row is None:
+        return False
+    if isinstance(row, dict):
+        return bool(row.get('rel'))
+    return bool(row[0])
+
+
 def database_bytes(db):
     """Filesystem-ish size of the current database (PostgreSQL only)."""
     try:
@@ -60,8 +78,13 @@ def database_bytes(db):
 
 
 def relation_bytes(db, name):
+    # Probe with to_regclass first. A bare pg_total_relation_size() on a missing
+    # name raises 42P01 and aborts an open PostgreSQL transaction — that used to
+    # roll back all runtime_* DDL created earlier in the same init transaction.
+    if not relation_exists(db, name):
+        return 0
     try:
-        return _scalar(db, 'SELECT pg_total_relation_size(%s)', (name,))
+        return _scalar(db, 'SELECT pg_total_relation_size(%s::regclass)', ('public.' + name,))
     except Exception:
         return 0
 
@@ -99,8 +122,8 @@ def inventory(db):
 def configure_autovacuum(db):
     """Tighten autovacuum on transit tables that churn after Drive ack/purge.
 
-    Settings are relation-local and do not require superuser. Failures are
-    ignored so disposable SQLite tests and restricted roles still work.
+    Settings are relation-local and do not require superuser. Missing relations
+    are skipped without raising so an open init transaction stays healthy.
     """
     targets = (
         'runtime_results',
@@ -111,6 +134,8 @@ def configure_autovacuum(db):
         'comment_versions',
     )
     for name in targets:
+        if not relation_exists(db, name):
+            continue
         try:
             db.execute(
                 f"ALTER TABLE {name} SET (autovacuum_vacuum_scale_factor=0.05, "

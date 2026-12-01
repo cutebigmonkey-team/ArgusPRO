@@ -15,17 +15,30 @@ from verified_replay import VerifiedReplay
 
 
 class IndexedFeedJournal(FeedJournal):
-    def __init__(self,store,*,observe=lambda phase:None,restore_cursors=True):
+    def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True):
         self.store=store
         self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
         self.index=None
+        self._analytics=None
+        self._analytics_sources=None
         try:
             self.index=ArchiveIndex(str(Path(self.directory.name)/'archive.sqlite'))
             observe('index_bootstrap_before')
             self.base=store.read_json('catalog.json')
             self.head=store.read_json(HEAD)
+            rows_put=0
+            last_beat=time.monotonic()
+            def consume(row,*,initial=False):
+                nonlocal rows_put,last_beat
+                self.index.put(row,initial=initial)
+                rows_put+=1
+                now=time.monotonic()
+                # Heartbeat every 2500 rows or 15s so Hostless logs show progress.
+                if rows_put%2500==0 or now-last_beat>=15:
+                    observe('index_bootstrap_progress',rows=rows_put,pages=0)
+                    last_beat=now
             with self.index.db,VerifiedReplay(MAX_REPLAY_PAGES) as pages:
-                meta=load_base_snapshot(store,self.base,item_consumer=lambda row:self.index.put(row,initial=True))
+                meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
                 floor=sequence(meta.get(CHECKPOINT));cursor=self.head
                 # Only descriptors remain in memory; each decoded page is discarded.
                 while sequence(cursor)>floor:
@@ -33,9 +46,10 @@ class IndexedFeedJournal(FeedJournal):
                     page=read_page(store,cursor)
                     if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
                     pages.append(page);cursor=page.get('previous')
+                    observe('index_bootstrap_progress',rows=rows_put,pages=len(pages))
                 if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
                 for page in pages:
-                    for row in page['items']:self.index.put(row)
+                    for row in page['items']:consume(row)
                     package=page.get('package_id')
                     if package and package not in meta['packages']:meta['packages'].append(package)
                     if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
@@ -49,12 +63,25 @@ class IndexedFeedJournal(FeedJournal):
             self.last_write_seconds=None;self.verified_state=None;self.monitor=None;self.catalog=None
             self.cursor=None
             if restore_cursors:self.restore_cursors()
-            from analytics_snapshot import AnalyticsIndex
-            self.analytics=AnalyticsIndex(self.index.rows(),(store.read_json('sources.json') or {}).get('sources',[]))
+            # Analytics is deferred until first maintenance publish — startup only
+            # needs the dedup identity index for safe fresh collection.
+            self._analytics_sources=(store.read_json('sources.json') or {}).get('sources',[])
             self.changed=[];self.reconciled=False
-            observe('index_bootstrap_after')
+            observe('index_bootstrap_after',rows=rows_put,pages=self.pages)
         except BaseException:
             self.close();raise
+
+    @property
+    def analytics(self):
+        if self._analytics is None:
+            from analytics_snapshot import AnalyticsIndex
+            sources=self.catalog.get('sources') if isinstance(self.catalog,dict) else None
+            self._analytics=AnalyticsIndex(self.index.rows(),sources or self._analytics_sources or [])
+        return self._analytics
+
+    @analytics.setter
+    def analytics(self,value):
+        self._analytics=value
 
     def restore_cursors(self):
         from cursor_journal import CursorJournal
@@ -68,6 +95,7 @@ class IndexedFeedJournal(FeedJournal):
         self.changed=snapshot['items']
         self.snapshot={**self.snapshot,'items':Rows(self.index)}
         self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
+        self._analytics=None
 
     def deliver(self,package,report):
         if getattr(self,'invalid',False):
@@ -106,8 +134,8 @@ class IndexedFeedJournal(FeedJournal):
         self.index_snapshot=dict(self.snapshot)
         from cursor_journal import CursorJournal
         self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
-        from analytics_snapshot import AnalyticsIndex
-        self.analytics=AnalyticsIndex(self.index.rows(),(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[]))
+        self._analytics=None
+        self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
         self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 
     def _deliver(self,package,report):

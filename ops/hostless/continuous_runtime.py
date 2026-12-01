@@ -94,7 +94,18 @@ def run(w):
         fenced=FencedStore(store,guard,lock)
         with phases.phase('archive_index_initialization'):
             # Constructor reads verified Drive data into disposable local files only.
-            feed=IndexedFeedJournal(fenced,observe=w.memory_phase,restore_cursors=False)
+            # Heartbeat progress so long Drive→SQLite bootstrap is not silent.
+            boot={'t0':time.monotonic(),'rows':0}
+            def index_observe(phase,**fields):
+                elapsed=round((time.monotonic()-boot['t0'])*1000)
+                if phase=='index_bootstrap_progress':
+                    boot['rows']=int(fields.get('rows') or boot['rows'])
+                    w.emit('index_bootstrap_progress',elapsed_ms=elapsed,
+                           rows=boot['rows'],pages=int(fields.get('pages') or 0))
+                    return
+                w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,
+                       rows=boot['rows'],**w.measurement())
+            feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False)
         with phases.phase('cursor_restoration'):
             feed.restore_cursors()
         with phases.phase('journal_verification'):
@@ -192,16 +203,11 @@ def run(w):
                         guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 return True
 
-            from pg_space import configure_autovacuum, inventory as pg_inventory
-            configure_autovacuum(db)
-            shared['pg']=pg_inventory(db)
-            w.emit('pg_space_status',**{k:shared['pg'][k] for k in
-                   ('used_bytes','capacity_bytes','utilization','level','admit_collectors')})
-
             def can_admit():
                 if not __import__('memory').can_admit():
                     return False
                 try:
+                    from pg_space import inventory as pg_inventory
                     shared['pg']=pg_inventory(db)
                 except Exception as error:
                     w.emit('pg_space_probe_failed',error_type=error_type(error))
@@ -218,6 +224,14 @@ def run(w):
                           on_delivery=on_delivery,limits=limits,sql_lock=lock,
                           can_admit=can_admit,
                           on_cleanup=lambda:w.emit('memory_reclaimed',phase='after_verified_delivery',**w.release_memory()))
+        # Disk probes must run AFTER the init transaction commits. A missing
+        # comment table probe that raised 42P01 used to abort the open txn and
+        # silently roll back all runtime_* DDL, then crash recovery with 42P01.
+        from pg_space import configure_autovacuum, inventory as pg_inventory
+        configure_autovacuum(db)
+        shared['pg']=pg_inventory(db)
+        w.emit('pg_space_status',**{k:shared['pg'][k] for k in
+               ('used_bytes','capacity_bytes','utilization','level','admit_collectors')})
         from catchup import catchup_active
         prior_paused=os.getenv('ARGUS_PRIOR_HOSTLESS_DB_PAUSED','')=='1'
         if prior_paused:

@@ -195,6 +195,42 @@ class PgSpaceTests(unittest.TestCase):
         self.assertEqual(capacity_bytes(), 512 * 1024**2)
         self.assertLess(WARN_RATIO, 0.85)
 
+    def test_missing_relation_probes_do_not_abort_open_transaction(self):
+        """Regression: bare pg_total_relation_size/ALTER on missing comment tables
+        used to raise 42P01 inside runtime init and roll back runtime_* DDL."""
+        from pg_space import configure_autovacuum, inventory, relation_exists
+
+        class Result:
+            def __init__(self, row):
+                self._row = row
+
+            def fetchone(self):
+                return self._row
+
+        class TxDB:
+            def __init__(self):
+                self.created = set()
+                self.raised_undefined = 0
+
+            def execute(self, sql, args=()):
+                text = ' '.join(sql.split()).lower()
+                if text.startswith('select to_regclass'):
+                    name = (args[0] or '').split('.')[-1]
+                    return Result({'rel': name if name in self.created else None})
+                if 'pg_total_relation_size' in text or text.startswith('alter table'):
+                    self.raised_undefined += 1
+                    raise RuntimeError('42P01 undefined_table')
+                if 'pg_database_size' in text:
+                    return Result({'n': 123})
+                return Result(None)
+
+        db = TxDB()
+        self.assertFalse(relation_exists(db, 'collected_comments'))
+        configure_autovacuum(db)
+        inv = inventory(db)
+        self.assertEqual(db.raised_undefined, 0)
+        self.assertEqual(inv['used_bytes'], 123)
+        self.assertEqual(inv['tables'], [])
     def test_reclaim_space_issues_vacuum_then_analyze(self):
         from pg_space import reclaim_space
         calls = []
