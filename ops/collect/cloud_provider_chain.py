@@ -28,6 +28,9 @@ _APIFY_LOCK = threading.Lock()
 _APIFY_DAY = ''
 _APIFY_USED = 0
 _APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
+_APIFY_USD_RESERVED = 0.0
+_BATCH_LOCK = asyncio.Lock()
+_BATCH_WAITERS = {}  # platform -> {'sources': [...], 'event': Event, 'result': ...}
 
 
 def enabled():
@@ -81,6 +84,22 @@ def apify_monthly_usd_budget():
     return float(raw)
 
 
+def apify_reserve_usd():
+    raw = os.getenv('ARGUS_APIFY_RESERVE_USD_PER_RUN')
+    if raw is None:
+        return float(PINS.get('defaults', {}).get('reserve_usd_per_run', 0.05))
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', raw or ''):
+        return 0.0
+    return float(raw)
+
+
+def batch_size():
+    raw = os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
+    if raw is None:
+        return int(PINS.get('defaults', {}).get('batch_size', 12))
+    return int(raw) if re.fullmatch(r'[0-9]{1,3}', raw or '') else 12
+
+
 def _unwrap(payload):
     if isinstance(payload, dict) and isinstance(payload.get('data'), (dict, list)):
         return payload['data']
@@ -122,75 +141,169 @@ def _monthly_usage_usd(token):
         return None, message
 
 
-def _apify_consume(token):
-    """Creator Plan guards: daily run count AND live monthly USD spend."""
-    global _APIFY_DAY, _APIFY_USED
+def _seconds_left_utc_day():
+    now = time.gmtime()
+    return max(1, (23 - now.tm_hour) * 3600 + (59 - now.tm_min) * 60 + (60 - now.tm_sec))
+
+
+def _apify_selective_ok(used, budget):
+    """Keep Apify spend on pace with the five-minute cycle day (selective fallback)."""
+    if used >= budget:
+        return False
+    # Fair share so far today + one-run burst; prevents burning all 80 runs early.
+    elapsed_fraction = 1.0 - (_seconds_left_utc_day() / 86400.0)
+    return used < (budget * elapsed_fraction) + 1.0
+
+
+def _apify_reserve(token):
+    """Atomically reserve one daily run slot and USD headroom for an in-flight Actor call."""
+    global _APIFY_DAY, _APIFY_USED, _APIFY_USD_RESERVED
     budget = apify_budget()
     usd_budget = apify_monthly_usd_budget()
-    if budget <= 0 or usd_budget <= 0:
-        return False, 'budget_exhausted'
+    reserve = apify_reserve_usd()
+    if budget <= 0 or usd_budget <= 0 or reserve <= 0:
+        return False, 'budget_exhausted', 0.0
     spent, usage_error = _monthly_usage_usd(token)
     if spent is None:
-        return False, 'usage_unavailable' if usage_error else 'budget_exhausted'
-    if spent >= usd_budget:
-        return False, 'usd_budget_exhausted'
+        return False, 'usage_unavailable' if usage_error else 'budget_exhausted', 0.0
     day = time.strftime('%Y-%m-%d', time.gmtime())
     with _APIFY_LOCK:
         if _APIFY_DAY != day:
-            _APIFY_DAY, _APIFY_USED = day, 0
+            _APIFY_DAY, _APIFY_USED, _APIFY_USD_RESERVED = day, 0, 0.0
+        if not _apify_selective_ok(_APIFY_USED, budget):
+            return False, 'budget_exhausted', 0.0
         if _APIFY_USED >= budget:
-            return False, 'budget_exhausted'
+            return False, 'budget_exhausted', 0.0
+        if spent + _APIFY_USD_RESERVED + reserve > usd_budget:
+            return False, 'usd_budget_exhausted', 0.0
         _APIFY_USED += 1
-        return True, ''
+        _APIFY_USD_RESERVED += reserve
+        return True, '', reserve
+
+
+def _apify_release(reserve_usd, *, committed_usd=None):
+    """Release an in-flight USD reservation; optionally record committed spend locally."""
+    global _APIFY_USD_RESERVED
+    with _APIFY_LOCK:
+        _APIFY_USD_RESERVED = max(0.0, _APIFY_USD_RESERVED - float(reserve_usd or 0.0))
+        if committed_usd is not None and _APIFY_USD_CACHE['spent'] is not None:
+            _APIFY_USD_CACHE['spent'] = float(_APIFY_USD_CACHE['spent']) + float(committed_usd)
+        # Force refresh soon so concurrent workers see billing truth.
+        _APIFY_USD_CACHE['fetched_at'] = 0.0
 
 
 def actor_input(platform, source, limit):
-    url = source['url']
-    path = urlsplit(url).path
+    return actor_input_many(platform, [source], limit)
+
+
+def actor_input_many(platform, sources, limit):
+    """Build one Actor input covering many catalog sources (batched incremental)."""
+    if not sources:
+        raise ValueError('invalid_source')
+    urls = []
+    usernames = []
+    handles = []
+    for source in sources:
+        url = source['url']
+        path = urlsplit(url).path
+        if platform == 'threads':
+            from cloud_social import threads_target
+            owner, code = threads_target(source)
+            if code:
+                urls.append(f'https://www.threads.com/@{owner}/post/{code}')
+            elif owner:
+                usernames.append(owner)
+            continue
+        if platform == 'instagram':
+            from social_links import identity
+            found = identity(url)
+            urls.append(found['url'] if found else url)
+            continue
+        if platform == 'x':
+            match = re.fullmatch(r'/([A-Za-z0-9_]{1,15})(?:/status/(\d{1,22}))?/?', path)
+            if not match:
+                continue
+            if match[2]:
+                urls.append(f'https://x.com/{match[1]}/status/{match[2]}')
+            else:
+                handles.append(match[1])
+            continue
+        urls.append(url)
     if platform == 'threads':
-        from cloud_social import threads_target
-        owner, code = threads_target(source)
-        body = {'postUrls': [f'https://www.threads.com/@{owner}/post/{code}']} if code else {'usernames': [owner]}
-        # Public replies only when the Actor exposes them; never requires login.
+        body = {}
+        if urls:
+            body['postUrls'] = urls
+        if usernames:
+            body['usernames'] = usernames
+        if not body:
+            raise ValueError('invalid_source')
         body.update(
-            maxResults=limit, includeReplies=True, maxRepliesPerPost=5,
+            maxResults=limit * max(1, len(sources)), includeReplies=True, maxRepliesPerPost=5,
             expandFromProfiles=False, expandFromSearch=False,
         )
         return body
     if platform == 'instagram':
-        from social_links import identity
-        found = identity(url)
-        if found and '/reel/' in found['url']:
-            return {'urls': [found['url']], 'includeComments': True, 'maxComments': 20}
-        return {'startUrls': [{'url': url}], 'resultsLimit': limit, 'includeComments': True}
+        reels = [u for u in urls if '/reel/' in u]
+        if reels and len(reels) == len(urls):
+            return {'urls': reels, 'includeComments': True, 'maxComments': 20}
+        return {
+            'startUrls': [{'url': u} for u in urls],
+            'resultsLimit': limit * max(1, len(sources)),
+            'includeComments': True,
+        }
     if platform == 'x':
-        match = re.fullmatch(r'/([A-Za-z0-9_]{1,15})(?:/status/(\d{1,22}))?/?', path)
-        if not match:
+        body = {'maxItems': limit * max(1, len(sources)), 'includeComments': True}
+        if urls:
+            body['startUrls'] = [{'url': u} for u in urls]
+        if handles:
+            body['handles'] = handles
+        if not urls and not handles:
             raise ValueError('invalid_source')
-        if match[2]:
-            return {
-                'startUrls': [{'url': f'https://x.com/{match[1]}/status/{match[2]}'}],
-                'maxItems': limit, 'includeComments': True,
-            }
-        return {'handles': [match[1]], 'maxItems': limit, 'includeComments': True}
+        return body
     if platform == 'tiktok':
         return {
-            'startUrls': [{'url': url}], 'resultsPerPage': limit,
+            'startUrls': [{'url': u} for u in urls],
+            'resultsPerPage': limit,
             'shouldDownloadVideos': False, 'includeComments': True,
         }
     if platform == 'facebook':
         return {
-            'startUrls': [{'url': url}], 'resultsLimit': limit,
+            'startUrls': [{'url': u} for u in urls],
+            'resultsLimit': limit * max(1, len(sources)),
             'captionText': True, 'includeComments': True,
         }
     if platform == 'vk':
         return {
-            'startUrls': [{'url': url}], 'targets': [url], 'maxPosts': limit,
+            'startUrls': [{'url': u} for u in urls],
+            'targets': urls,
+            'maxPosts': limit * max(1, len(sources)),
             'includeComments': True, 'maxCommentsPerPost': 20,
         }
     if platform == 'ok':
-        return {'startUrls': [{'url': url}], 'maxPosts': limit, 'includeComments': True}
+        return {
+            'startUrls': [{'url': u} for u in urls],
+            'maxPosts': limit * max(1, len(sources)),
+            'includeComments': True,
+        }
     raise ValueError('unsupported_platform')
+
+
+def _row_matches_source(platform, source, raw):
+    url = (raw.get('url') or raw.get('postUrl') or raw.get('permalink') or raw.get('link') or '')
+    if not isinstance(url, str) or not url:
+        return False
+    source_host = urlsplit(source['url']).netloc.lower().removeprefix('www.')
+    row_host = urlsplit(url).netloc.lower().removeprefix('www.')
+    if source_host and row_host and source_host != row_host:
+        return False
+    source_path = urlsplit(source['url']).path.rstrip('/').lower()
+    row_path = urlsplit(url).path.rstrip('/').lower()
+    if platform == 'x':
+        owner = source_path.strip('/').split('/')[0]
+        return owner and f'/{owner.lower()}' in f'/{row_path.strip("/")}'
+    if not source_path or source_path == '/':
+        return True
+    return source_path in row_path or row_path in source_path or source_path.split('/')[-1] in row_path
 
 
 def extract_public_comments(raw):
@@ -360,53 +473,139 @@ def run_actor(base, token, actor, body, limit):
     return _dataset_items(items_payload if not isinstance(items_payload, list) else items_payload)
 
 
-async def try_provider(name, base, token, source, limit):
-    platform = source['platform']
+async def try_provider(name, base, token, sources, limit):
+    if isinstance(sources, dict):
+        sources = [sources]
+    platform = sources[0]['platform']
     actor = actor_id(platform)
-    attempt = {'tool': name, 'provider': name, 'posts': 0, 'comments': 0, 'platform': platform}
+    attempt = {
+        'tool': name, 'provider': name, 'posts': 0, 'comments': 0,
+        'platform': platform, 'batch_size': len(sources),
+    }
     if not base or not token:
         attempt['status'] = 'not_configured'
-        return [], attempt
+        return {s['id']: [] for s in sources}, attempt
     if not actor:
         attempt['status'] = 'actor_not_configured'
-        return [], attempt
+        return {s['id']: [] for s in sources}, attempt
+    reserve = 0.0
     if name == 'apify':
-        allowed, reason = _apify_consume(token)
+        allowed, reason, reserve = _apify_reserve(token)
         if not allowed:
             attempt['status'] = reason or 'budget_exhausted'
-            return [], attempt
+            return {s['id']: [] for s in sources}, attempt
     attempt['actor_id'] = actor
+    by_source = {s['id']: [] for s in sources}
     try:
-        body = actor_input(platform, source, limit)
-        data = await asyncio.to_thread(run_actor, base, token, actor, body, limit)
-        items = normalize_rows(platform, source, data, limit, name, actor)
-        comments = sum(len(item.get('public_comments') or []) for item in items)
+        body = actor_input_many(platform, sources, limit)
+        data = await asyncio.to_thread(
+            run_actor, base, token, actor, body, limit * max(1, len(sources)))
+        for source in sources:
+            matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
+            if not matched and len(sources) == 1:
+                matched = [row for row in data if isinstance(row, dict)]
+            items = normalize_rows(platform, source, matched, limit, name, actor)
+            by_source[source['id']] = items
+        posts = sum(len(v) for v in by_source.values())
+        comments = sum(len(item.get('public_comments') or []) for rows in by_source.values() for item in rows)
         attempt.update(
-            posts=len(items), comments=comments,
-            status='ok' if items else 'no_public_posts',
+            posts=posts, comments=comments,
+            status='ok' if posts else 'no_public_posts',
         )
-        return items, attempt
+        if name == 'apify':
+            _apify_release(reserve, committed_usd=reserve if posts else 0.0)
+        return by_source, attempt
     except Exception as error:
+        if name == 'apify':
+            _apify_release(reserve)
         attempt['status'] = error_code(error)
-        return [], attempt
+        return by_source, attempt
 
 
-async def collect(source, limit, *, crawlee_token=None, apify_token=None):
-    """Return (items, status, attempts). Empty items means fall through to ARGUS."""
-    attempts = []
-    if not applies(source):
-        return [], 'skipped', attempts
+async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None):
+    """Collect many same-platform sources in one Actor run when possible."""
+    sources = [s for s in sources if applies(s)]
+    if not sources:
+        return {}, 'skipped', []
+    platform = sources[0]['platform']
+    if any(s.get('platform') != platform for s in sources):
+        raise ValueError('mixed_platforms')
     limit = max_posts(limit)
     crawlee_token = crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or ''
     apify_token = apify_token or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
-
+    attempts = []
+    by_source = {s['id']: [] for s in sources}
     for name, base, token in (
         ('crawlee_cloud', crawlee_base(), crawlee_token),
         ('apify', apify_base(), apify_token),
     ):
-        items, attempt = await try_provider(name, base, token, source, limit)
+        chunk_map, attempt = await try_provider(name, base, token, sources, limit)
         attempts.append(attempt)
-        if items or attempt['status'] in WALL or attempt['status'].startswith('robots_'):
-            return items, attempt['status'], attempts
+        for sid, items in chunk_map.items():
+            if items:
+                by_source[sid] = items
+        if any(by_source.values()) or attempt['status'] in WALL or attempt['status'].startswith('robots_'):
+            status = 'ok' if any(by_source.values()) else attempt['status']
+            return by_source, status, attempts
     status = attempts[-1]['status'] if attempts else 'not_configured'
-    return [], status, attempts
+    return by_source, status, attempts
+
+
+async def collect(source, limit, *, crawlee_token=None, apify_token=None):
+    """Return (items, status, attempts). Empty items means fall through to ARGUS.
+
+    Concurrent callers for the same platform coalesce into batched Actor runs so
+    988 sources can pace against ~80 Apify runs/day and the five-minute target.
+    """
+    if not applies(source):
+        return [], 'skipped', []
+    size = max(1, batch_size())
+    if size <= 1:
+        by_source, status, attempts = await collect_batch([source], limit,
+                                                          crawlee_token=crawlee_token, apify_token=apify_token)
+        return by_source.get(source['id'], []), status, attempts
+
+    loop = asyncio.get_running_loop()
+    platform = source['platform']
+    async with _BATCH_LOCK:
+        gate = _BATCH_WAITERS.get(platform)
+        if gate is None or gate.get('closed'):
+            gate = {
+                'sources': [],
+                'futures': {},
+                'event': asyncio.Event(),
+                'closed': False,
+                'leader': True,
+            }
+            _BATCH_WAITERS[platform] = gate
+            is_leader = True
+        else:
+            is_leader = False
+        future = loop.create_future()
+        gate['sources'].append(source)
+        gate['futures'][source['id']] = future
+        ready = len(gate['sources']) >= size
+        if ready:
+            gate['event'].set()
+
+    if is_leader:
+        if not ready:
+            try:
+                await asyncio.wait_for(gate['event'].wait(), timeout=0.35)
+            except asyncio.TimeoutError:
+                pass
+        async with _BATCH_LOCK:
+            batch_sources = list(gate['sources'])
+            futures = dict(gate['futures'])
+            gate['closed'] = True
+            _BATCH_WAITERS.pop(platform, None)
+        gate['event'].set()
+        by_source, status, attempts = await collect_batch(
+            batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
+        for sid, fut in futures.items():
+            if not fut.done():
+                fut.set_result((by_source.get(sid, []), status, attempts))
+        return by_source.get(source['id'], []), status, attempts
+
+    items, status, attempts = await future
+    return items, status, attempts

@@ -1,0 +1,19 @@
+{
+  "actorSpecification": 1,
+  "name": "argus-ok-public",
+  "title": "ARGUS OK public posts",
+  "description": "Anonymous public Odnoklassniki group posts for ARGUS. No login/cookies.",
+  "version": "1.0",
+  "meta": {
+    "readme": "README.md"
+  },
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": {
+      "actorSpecification": 1,
+      "title": "Public posts",
+      "views": {}
+    }
+  },
+  "dockerfile": "./Dockerfile"
+}

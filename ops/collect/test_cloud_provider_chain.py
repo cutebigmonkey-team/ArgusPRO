@@ -15,7 +15,9 @@ class CloudProviderChainTests(unittest.TestCase):
     def setUp(self):
         chain._APIFY_DAY = ''
         chain._APIFY_USED = 0
+        chain._APIFY_USD_RESERVED = 0.0
         chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
+        chain._BATCH_WAITERS = {}
 
     def test_non_target_platforms_never_apply(self):
         for platform in ('telegram', 'youtube', 'rss', 'mailru', 'rutube', 'gdelt', 'reddit'):
@@ -176,6 +178,67 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertNotIn('password', blob.lower())
             self.assertNotIn('session', blob.lower())
             self.assertTrue(body.get('includeComments') is True or 'includeComments' not in body)
+
+    def test_batch_input_merges_urls(self):
+        sources = [
+            {'platform': 'facebook', 'id': 'a', 'url': 'https://www.facebook.com/pagea'},
+            {'platform': 'facebook', 'id': 'b', 'url': 'https://www.facebook.com/pageb'},
+        ]
+        body = chain.actor_input_many('facebook', sources, 2)
+        self.assertEqual(len(body['startUrls']), 2)
+
+    def test_usd_reservation_is_atomic_across_threads(self):
+        env = {
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '80',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '0.08',
+            'ARGUS_APIFY_RESERVE_USD_PER_RUN': '0.05',
+        }
+        results = []
+
+        def worker():
+            with patch.dict(os.environ, env, clear=False), \
+                    patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')):
+                results.append(chain._apify_reserve('tok'))
+
+        import threading
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        ok = [row for row in results if row[0]]
+        blocked = [row for row in results if not row[0]]
+        self.assertEqual(len(ok), 1)
+        self.assertTrue(all(row[1] == 'usd_budget_exhausted' for row in blocked))
+        self.assertAlmostEqual(chain._APIFY_USD_RESERVED, 0.05)
+
+    def test_collect_batch_uses_one_actor_call(self):
+        sources = [
+            {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'},
+            {'platform': 'ok', 'id': 'ok2', 'url': 'https://ok.ru/group/2'},
+        ]
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
+        }
+
+        def fake_run(base, token, actor, body, limit):
+            self.assertEqual(len(body['startUrls']), 2)
+            return [
+                {'id': '1', 'url': 'https://ok.ru/group/1/topic/1', 'text': 'a'},
+                {'id': '2', 'url': 'https://ok.ru/group/2/topic/2', 'text': 'b'},
+            ]
+
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor', side_effect=fake_run) as run_actor:
+            by_source, status, attempts = asyncio.run(
+                chain.collect_batch(sources, 2, crawlee_token='cc'))
+        self.assertEqual(status, 'ok')
+        self.assertEqual(run_actor.call_count, 1)
+        self.assertEqual(by_source['ok1'][0]['canonical_key'], 'ok:1')
+        self.assertEqual(by_source['ok2'][0]['canonical_key'], 'ok:2')
+        self.assertEqual(attempts[0]['batch_size'], 2)
 
 
 if __name__ == '__main__':

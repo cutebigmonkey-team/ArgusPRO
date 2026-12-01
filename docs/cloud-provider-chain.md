@@ -20,11 +20,22 @@ Only Actor-platform API tokens (Crawlee Cloud / Apify) are accepted.
 | --- | --- |
 | Upstream repo | https://github.com/crawlee-cloud/crawlee-cloud |
 | License | MIT |
+| Preferred zero-cost host | Oracle Always Free Ampere A1 (2 OCPU / 12 GB ARM64) |
 | Hostless as runtime | **Incompatible** (needs Docker runner + PG/Redis/MinIO) |
 | Hostless as API client | Compatible via forwarded tokens when flag is on |
 | `run-sync-get-dataset-items` | Not implemented upstream; ARGUS uses run+dataset fallback |
+| ARM64 Actors | Cheerio-only packages (Playwright Chrome images are amd64-only) |
 
-Actor sources: `ops/crawlee-cloud/actors/`. Deploy notes: `ops/crawlee-cloud/deploy/README.md`.
+Oracle deploy: `ops/crawlee-cloud/deploy/oracle/` (`CREATE_INSTANCE.txt`, `bootstrap.sh`).
+Actor sources: `ops/crawlee-cloud/actors/` and Apify Creator mirrors in `ops/apify-actors/`.
+
+## 988 sources × 5-minute target × 80 Apify runs
+
+Target catalog size is **988** (FB/IG/Threads/TikTok/X/VK/OK). Collection coalesces
+same-platform sources into Actor batches (`ARGUS_CLOUD_ACTOR_BATCH_SIZE`, default 12).
+Crawlee Cloud is primary. Apify is selective: daily run budget is paced across the UTC
+day so early cycles cannot burn all 80 runs; each Apify call also reserves
+`ARGUS_APIFY_RESERVE_USD_PER_RUN` against the $83 monthly cap before launch.
 
 ## Enable on Hostless (after live validation + release approval)
 

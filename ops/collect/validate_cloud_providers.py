@@ -162,6 +162,8 @@ def print_matrix(rows):
 
 def main():
     os.environ.setdefault('ARGUS_CLOUD_PROVIDERS', '1')
+    # Live probes should not wait for batch mates.
+    os.environ.setdefault('ARGUS_CLOUD_ACTOR_BATCH_SIZE', '1')
     counts, catalog_samples = catalog_counts()
     samples = {
         'threads': os.getenv('ARGUS_VALIDATE_THREADS_URL', catalog_samples.get('threads') or 'https://www.threads.com/@zuck'),

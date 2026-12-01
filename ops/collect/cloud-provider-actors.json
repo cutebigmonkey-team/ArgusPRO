@@ -49,6 +49,8 @@
     "max_posts": 5,
     "timeout_seconds": 60,
     "daily_apify_run_budget": 80,
-    "monthly_apify_usd_budget": 83
+    "monthly_apify_usd_budget": 83,
+    "reserve_usd_per_run": 0.05,
+    "batch_size": 12
   }
 }
