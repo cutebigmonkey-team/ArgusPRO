@@ -1,0 +1,39 @@
+{
+  "platforms": ["facebook", "instagram", "threads", "tiktok", "x", "vk", "ok"],
+  "actors": {
+    "facebook": {
+      "id": "",
+      "notes": "Deploy a public-profile Actor on Crawlee Cloud; set ARGUS_CLOUD_ACTOR_FACEBOOK"
+    },
+    "instagram": {
+      "id": "ZOChpvBhFGxNLydzz",
+      "notes": "Apify socialdataapi single-reels Actor; also usable for reel permalinks on Crawlee Cloud if mirrored"
+    },
+    "threads": {
+      "id": "logiover~threads-scraper",
+      "notes": "Apify logiover Threads scraper; mirror on Crawlee Cloud for primary path"
+    },
+    "tiktok": {
+      "id": "",
+      "notes": "Deploy a public-profile Actor; set ARGUS_CLOUD_ACTOR_TIKTOK"
+    },
+    "x": {
+      "id": "",
+      "notes": "Deploy a public-profile Actor; set ARGUS_CLOUD_ACTOR_X"
+    },
+    "vk": {
+      "id": "",
+      "notes": "Deploy a public wall Actor; set ARGUS_CLOUD_ACTOR_VK"
+    },
+    "ok": {
+      "id": "",
+      "notes": "Deploy a public group Actor; set ARGUS_CLOUD_ACTOR_OK"
+    }
+  },
+  "apify_base": "https://api.apify.com/v2",
+  "defaults": {
+    "max_posts": 5,
+    "timeout_seconds": 60,
+    "daily_apify_run_budget": 80
+  }
+}

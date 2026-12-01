@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -17,6 +18,7 @@ import tempfile
 import time
 import uuid
 import threading
+from urllib.parse import urlsplit
 
 OPS=Path(__file__).resolve().parents[1]
 for directory in ('collect','drive','local-storage'):
@@ -102,11 +104,27 @@ def collector_environment(run_id):
     flags={'ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
            'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
            'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
-           'ARGUS_ENHANCED_COLLECTION'}
+           'ARGUS_ENHANCED_COLLECTION','ARGUS_CLOUD_PROVIDERS'}
     for name in flags:
         if os.environ.get(name) in ('0','1'):env[name]=os.environ[name]
     if os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') in ('true','false'):
         env['ARGUS_FACEBOOK_BROWSER_ONLY']=os.environ['ARGUS_FACEBOOK_BROWSER_ONLY']
+    # Actor-platform tokens only (Crawlee Cloud / Apify). Never forward social
+    # logins, cookies, Drive OAuth, database URLs or X/VK bearer credentials.
+    if env.get('ARGUS_CLOUD_PROVIDERS') == '1':
+        base=(os.environ.get('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
+        parts=urlsplit(base)
+        if parts.scheme=='https' and parts.netloc and not parts.username and not parts.password:
+            env['ARGUS_CRAWLEE_CLOUD_BASE_URL']=base.rstrip('/')
+        for name in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN',
+                     'ARGUS_APIFY_DAILY_RUN_BUDGET'):
+            value=os.environ.get(name)
+            if value:env[name]=value
+        for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
+            key='ARGUS_CLOUD_ACTOR_'+platform.upper()
+            value=os.environ.get(key)
+            if value and re.fullmatch(r'[A-Za-z0-9_~./-]{3,120}', value):
+                env[key]=value
     env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1',ARGUS_RUN_ID=run_id,
                PYTHONUNBUFFERED='1',PYTHONDONTWRITEBYTECODE='1')
     return env
