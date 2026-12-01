@@ -170,11 +170,14 @@ class ExternalPgCutoverTests(unittest.TestCase):
         self.assertEqual(shape['port'], 5432)
         self.assertTrue(shape['has_password'])
         self.assertNotIn('secret', str(shape))
+        kv = pg_ssl.endpoint_shape(
+            'host=aws-1-eu-west-1.pooler.supabase.com port=5432 dbname=postgres '
+            'user=postgres password=secret')
+        self.assertEqual(kv['host_class'], 'supabase_pooler')
+        self.assertEqual(kv['user_shape'], 'postgres')
+        self.assertEqual(kv['scheme'], 'libpq')
         self.assertEqual(
-            pg_ssl.pooler_endpoint_code(
-                pg_ssl.endpoint_shape(
-                    'postgresql://postgres:x@aws-1-eu-west-1.pooler.supabase.com:5432/postgres'),
-                '/ca.crt'),
+            pg_ssl.pooler_endpoint_code(kv, '/ca.crt'),
             'database_pooler_tenant_required')
         self.assertEqual(
             pg_ssl.pooler_endpoint_code(

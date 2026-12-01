@@ -33,11 +33,45 @@ def sslrootcert_path():
     return None
 
 
+def _conninfo_fields(dsn):
+    """Parse URI or libpq keyword DSNs without retaining the password value."""
+    text = dsn.strip()
+    try:
+        from psycopg.conninfo import conninfo_to_dict
+        fields = conninfo_to_dict(text)
+        port = fields.get('port')
+        return {
+            'scheme': 'postgresql' if '://' in text else 'libpq',
+            'user': fields.get('user') or '',
+            'host': (fields.get('host') or fields.get('hostaddr') or '').lower(),
+            'port': int(port) if port not in (None, '') else None,
+            'dbname': fields.get('dbname') or '',
+            'sslmode': fields.get('sslmode'),
+            'has_password': 'password' in fields and fields.get('password') is not None,
+        }
+    except Exception:
+        pass
+    try:
+        parsed = urlparse(text)
+        query = parse_qs(parsed.query)
+        return {
+            'scheme': parsed.scheme or None,
+            'user': unquote(parsed.username or ''),
+            'host': (parsed.hostname or '').lower(),
+            'port': parsed.port,
+            'dbname': (parsed.path or '/').lstrip('/'),
+            'sslmode': (query.get('sslmode') or [None])[0],
+            'has_password': bool(parsed.password),
+        }
+    except ValueError:
+        return None
+
+
 def endpoint_shape(dsn):
     """Return non-secret connection shape fields for startup telemetry.
 
-    Never includes password, user local-part beyond a coarse class, or query
-    values other than sslmode.
+    Supports postgresql:// URIs and libpq keyword/value strings. Never includes
+    password, user local-part beyond a coarse class, or raw hostnames.
     """
     missing = {
         'scheme': None,
@@ -50,16 +84,12 @@ def endpoint_shape(dsn):
     }
     if not dsn or not isinstance(dsn, str):
         return missing
-    try:
-        parsed = urlparse(dsn.strip())
-        user = unquote(parsed.username or '')
-        host = (parsed.hostname or '').lower()
-        db = (parsed.path or '/').lstrip('/')
-        query = parse_qs(parsed.query)
-        port = parsed.port
-    except ValueError:
-        # lib/urlparse raises ValueError on non-numeric ports; never surface DSN text.
+    fields = _conninfo_fields(dsn)
+    if not fields:
         return missing
+    user = fields['user']
+    host = fields['host']
+    db = fields['dbname']
     if user == 'postgres':
         user_shape = 'postgres'
     elif re.fullmatch(r'postgres\.[A-Za-z0-9]+', user or ''):
@@ -86,15 +116,14 @@ def endpoint_shape(dsn):
         db_shape = 'missing'
     else:
         db_shape = 'named'
-    sslmode = (query.get('sslmode') or [None])[0]
     return {
-        'scheme': parsed.scheme or None,
+        'scheme': fields['scheme'],
         'user_shape': user_shape,
         'host_class': host_class,
-        'port': port,
+        'port': fields['port'],
         'db_shape': db_shape,
-        'sslmode_in_url': sslmode,
-        'has_password': bool(parsed.password),
+        'sslmode_in_url': fields['sslmode'],
+        'has_password': bool(fields['has_password']),
     }
 
 
