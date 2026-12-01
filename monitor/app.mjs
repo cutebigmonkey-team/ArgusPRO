@@ -212,7 +212,7 @@ $('signin').onclick=async()=>{
 };
 $('signin-password').hidden=!drive.passwordAuthReady;
 $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
-$('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); $('login-username').value=''; };
+$('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); const u=$('login-username'),p=$('login-password-input'); u.value=''; p.value=''; u.setAttribute('autocomplete','off'); p.setAttribute('autocomplete','off'); requestAnimationFrame(()=>{u.value='';p.value='';}); setTimeout(()=>{u.value='';p.value='';},50); };
 $('password-form').onsubmit=async event=>{
   event.preventDefault();$('login-error').textContent='';const current=session;
   try {
