@@ -400,6 +400,19 @@ class Comments:
                     checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
         return platforms
 
+    def _is_publishable_comment(self,row):
+        """Full bodies only. Compact stubs must never enter Drive comment pages."""
+        if not isinstance(row,dict) or row.get('archived'):
+            return False
+        text=row.get('text')
+        return isinstance(text,str) and bool(text.strip()) and row.get('id') and row.get('post_id')
+
+    def _is_publishable_version(self,item):
+        payload=item.get('payload')
+        if not isinstance(payload,dict) or payload.get('archived'):
+            return False
+        return self._is_publishable_comment(payload)
+
     def _purge_delivered(self,comment_refs,version_keys):
         """Replace verified comment bodies with compact stubs; drop archived versions."""
         for comment_id,digest,page_sha,meta in comment_refs:
@@ -410,11 +423,15 @@ class Comments:
 
     def publish(self,store):
         # Drive is the durable archive. PostgreSQL only holds undelivered bodies.
+        # Existing immutable comments-*.json pages are never rewritten; the catalog
+        # only appends newly verified page digests so stubs cannot replace history.
         now=self.clock()
         if now-self.last_publish<60:return False
         existing=store.read_json('comments-catalog.json') or {}
         if existing.get('format')!='argus-comments-catalog-v1':
             existing=dict(format='argus-comments-catalog-v1',pages=[],version_pages=[],metrics={},platforms=[],sources={})
+        prior_pages=list(existing.get('pages') or [])
+        prior_page_shas={page.get('sha256') for page in prior_pages if isinstance(page,dict)}
         live_rows=list(self._iter_live_comments())
         live_versions=list(self._iter_live_versions())
         if not live_rows and not live_versions:
@@ -427,7 +444,8 @@ class Comments:
             rows=[];metas=[]
             for record in records:
                 row=json.loads(record['payload'])
-                if row.get('archived'):continue
+                if not self._is_publishable_comment(row):
+                    continue
                 rows.append(row);metas.append(row)
             if not rows:continue
             raw=encoded({'format':'argus-comments-page-v1','items':rows})
@@ -435,6 +453,8 @@ class Comments:
             digest=hashlib.sha256(raw).hexdigest();name='comments-'+digest+'.json'
             file=self.page_cache.get(digest)
             if file is None:
+                # Immutable page bytes: identical retry is fine; stub content cannot
+                # reuse an historical digest because archived rows are filtered out.
                 file=store.put(name,raw)
                 if store.read_bytes(name,len(raw))!=raw:raise ValueError('comments_page_readback')
                 self.page_cache[digest]=file
@@ -448,7 +468,13 @@ class Comments:
         version_pages=[];version_keys=[]
         for offset in range(0,len(live_versions),PAGE_SIZE):
             records=live_versions[offset:offset+PAGE_SIZE]
-            items=[dict(id=r['id'],sha=r['sha'],observed_at=r['observed_at'],payload=json.loads(r['payload'])) for r in records]
+            items=[]
+            for r in records:
+                item=dict(id=r['id'],sha=r['sha'],observed_at=r['observed_at'],payload=json.loads(r['payload']))
+                if not self._is_publishable_version(item):
+                    continue
+                items.append(item)
+            if not items:continue
             raw=encoded({'format':'argus-comment-versions-page-v1','items':items})
             digest=hashlib.sha256(raw).hexdigest();name='comment-versions-'+digest+'.json'
             file=store.put(name,raw)
@@ -456,8 +482,14 @@ class Comments:
             version_pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(items),
                 first=min(i['observed_at'] for i in items),last=max(i['observed_at'] for i in items)))
             version_keys.extend((item['id'],item['sha']) for item in items)
-        pages=self._merge_pages(existing.get('pages') or [],new_pages)
+        if not new_pages and not version_pages:
+            self.last_publish=now
+            return False
+        pages=self._merge_pages(prior_pages,new_pages)
         merged_versions=self._merge_pages(existing.get('version_pages') or [],version_pages)
+        # Never drop previously verified historical pages from the catalog.
+        if not prior_page_shas.issubset({page.get('sha256') for page in pages}):
+            raise ValueError('comments_catalog_history_lost')
         live_hashes={page['sha256'] for page in pages}|{page['sha256'] for page in merged_versions}
         self.page_cache={sha:file for sha,file in self.page_cache.items() if sha in live_hashes}
         value=dict(format='argus-comments-catalog-v1',pages=pages,version_pages=merged_versions,

@@ -64,7 +64,11 @@ jobs:
                   assert main.is_file(), main
                   text = docker.read_text()
                   assert 'apify/actor-node:' in text
-                  assert 'playwright' not in text.lower()
+                  # Ban runtime deps only. Comments may mention avoided browser stacks.
+                  runtime = '\n'.join(
+                      line for line in text.splitlines() if not line.lstrip().startswith('#')
+                  )
+                  assert 'playwright' not in runtime.lower(), docker
           print('actor packages ok')
           PY
       - name: Oracle compose syntax

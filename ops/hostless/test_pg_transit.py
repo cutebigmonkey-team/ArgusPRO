@@ -63,6 +63,59 @@ class TransitCommentsTests(unittest.TestCase):
             bodies.extend(json.loads(store.read_bytes('comments-' + page['sha256'] + '.json', 4 * 1024**2))['items'])
         self.assertEqual({row['text'] for row in bodies}, {'One', 'Two'})
 
+    def test_stubs_do_not_replace_historical_drive_pages(self):
+        self.c.acknowledge(self.job, dict(rows=[dict(id='a', text='Historical')], status='success'))
+        store = MemoryStore()
+        self.c.publish(store)
+        catalog = store.read_json('comments-catalog.json')
+        page_name = 'comments-' + catalog['pages'][0]['sha256'] + '.json'
+        original = store.files[page_name]
+        # Simulate a buggy/resumed DB that only has stubs, plus a forced republish window.
+        stub = json.loads(self.db.execute('SELECT payload FROM collected_comments').fetchone()[0])
+        self.assertTrue(stub.get('archived'))
+        self.now += 61
+        self.c.published = None
+        self.assertFalse(self.c.publish(store))
+        self.assertEqual(store.files[page_name], original)
+        self.assertEqual(store.read_json('comments-catalog.json')['pages'][0]['sha256'],
+                         catalog['pages'][0]['sha256'])
+        page = json.loads(original)
+        self.assertEqual(page['items'][0]['text'], 'Historical')
+        self.assertNotIn('archived', page['items'][0])
+
+    def test_crash_before_purge_retries_without_losing_drive_history(self):
+        self.c.acknowledge(self.job, dict(rows=[dict(id='a', text='Retry me')], status='success'))
+        store = MemoryStore()
+        real_purge = self.c._purge_delivered
+        self.c._purge_delivered = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('crash_before_purge'))
+        with self.assertRaises(RuntimeError):
+            self.c.publish(store)
+        catalog = store.read_json('comments-catalog.json')
+        self.assertEqual(catalog['pages'][0]['count'], 1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0], 1)
+        live = json.loads(self.db.execute('SELECT payload FROM collected_comments').fetchone()[0])
+        self.assertFalse(live.get('archived'))
+        self.c._purge_delivered = real_purge
+        self.now += 61
+        self.c.published = None
+        self.assertTrue(self.c.publish(store))
+        self.assertTrue(json.loads(self.db.execute('SELECT payload FROM collected_comments').fetchone()[0]).get('archived'))
+        self.assertEqual(store.read_json('comments-catalog.json')['pages'][0]['sha256'],
+                         catalog['pages'][0]['sha256'])
+
+    def test_live_bytes_shrink_after_verified_purge(self):
+        rows = [dict(id=str(i), text=('comment body ' * 20) + str(i)) for i in range(30)]
+        self.c.acknowledge(self.job, dict(rows=rows, status='success'))
+        before = self.c.live_comment_bytes()
+        self.assertGreater(before, 5_000)
+        store = MemoryStore()
+        self.assertTrue(self.c.publish(store))
+        after = self.c.live_comment_bytes()
+        self.assertEqual(after, 0)
+        stubs = [json.loads(r['payload']) for r in self.db.execute('SELECT payload FROM collected_comments')]
+        self.assertTrue(all(row.get('archived') for row in stubs))
+        self.assertLess(sum(len(json.dumps(row)) for row in stubs), before)
+
 
 class CatchupTests(unittest.TestCase):
     def test_catchup_window_defaults(self):
@@ -75,6 +128,26 @@ class PgSpaceTests(unittest.TestCase):
     def test_capacity_default_is_free_tier(self):
         self.assertEqual(capacity_bytes(), 512 * 1024**2)
         self.assertLess(WARN_RATIO, 0.85)
+
+    def test_reclaim_space_issues_vacuum_then_analyze(self):
+        from pg_space import reclaim_space
+        calls = []
+
+        class FakeDB:
+            def execute(self, sql, args=()):
+                calls.append(sql)
+                class Row(dict):
+                    pass
+                class Result:
+                    def fetchone(self):
+                        return Row(n=0)
+                return Result()
+
+        reclaim_space(FakeDB(), full=False)
+        self.assertEqual(calls[0], 'VACUUM')
+        self.assertEqual(calls[1], 'ANALYZE')
+        reclaim_space(FakeDB(), full=True)
+        self.assertTrue(any(sql == 'VACUUM FULL' for sql in calls))
 
 
 if __name__ == '__main__':

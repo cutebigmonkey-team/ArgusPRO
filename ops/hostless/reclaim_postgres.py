@@ -7,7 +7,20 @@ runtime_pending / runtime_results packages.
 Requires an already-resumed database and the existing single-writer session.
 When the provider has PAUSED the DB for storage protection, expand storage in
 the Hostless Dashboard first (storage cannot shrink afterwards), resume, then
-run this under the worker lock.
+run this under the writer lock.
+
+Free-tier recovery note (Hostless, 2026-12):
+- storageResumeReady stays false while utilization is critical; SQL is unavailable.
+- A second free 512 MiB database cannot be created alongside the paused disk
+  without exceeding the account-wide 512 MiB free storage pool.
+- Restoring only compact operational state from Drive therefore cannot unlock the
+  paused instance without either deleting the old database (forbidden here) or
+  expanding storage on the existing database.
+- Hostless storage can only increase (no shrink). Minimum practical unlock is
+  expanding argus-collector-state from 512 MiB to 1 GiB, then Resume, then this
+  reclaim. Billable excess above the 512 MiB free pool is 0.5 GiB at
+  $0.003/GiB-day ≈ $0.045/month while allocated; a payment method is required.
+  Do not create paid resources without explicit owner approval.
 
 Usage (from repo root, with DATABASE_URL and Drive env present):
 
