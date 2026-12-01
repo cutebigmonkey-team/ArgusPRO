@@ -15,6 +15,7 @@ class CloudProviderChainTests(unittest.TestCase):
     def setUp(self):
         chain._APIFY_DAY = ''
         chain._APIFY_USED = 0
+        chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
 
     def test_non_target_platforms_never_apply(self):
         for platform in ('telegram', 'youtube', 'rss', 'mailru', 'rutube', 'gdelt', 'reddit'):
@@ -43,12 +44,14 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_THREADS': 'team~threads',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '10',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
         }
         row = {
             'url': source['url'], 'text': 'Hello', 'author': {'username': 'example'},
             'createdAt': '2026-11-01T10:00:00Z', 'media': [],
         }
         with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(1.25, '')), \
                 patch.object(chain, 'run_actor', side_effect=[
                     ValueError('http_503'),
                     [row],
@@ -70,8 +73,10 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example',
             'ARGUS_CLOUD_ACTOR_VK': 'team~vk',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
         }
         with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
                 patch.object(chain, 'run_actor', return_value=[]), \
                 patch('run.collect_existing', new_callable=AsyncMock) as legacy:
             legacy.return_value = ([{'canonical_key': 'vk:1'}], 'ok', [{'tool': 'skraper', 'status': 'ok'}])
@@ -88,6 +93,7 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '0',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch.object(chain, 'run_actor') as run_actor, \
@@ -100,6 +106,44 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[0]['status'], 'not_configured')
         self.assertEqual(attempts[1]['tool'], 'apify')
         self.assertEqual(attempts[1]['status'], 'budget_exhausted')
+
+    def test_apify_usd_budget_blocks_secondary_provider(self):
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '80',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(83.0, '')), \
+                patch.object(chain, 'run_actor') as run_actor, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([], 'no_public_posts', [{'tool': 'legacy', 'status': 'no_public_posts'}])
+            _, _, attempts = asyncio.run(
+                collect_source(None, source, 2, actor_token='apify', crawlee_token=''))
+        run_actor.assert_not_called()
+        self.assertEqual(attempts[1]['status'], 'usd_budget_exhausted')
+
+    def test_crawlee_fallback_uses_run_then_dataset(self):
+        calls = []
+
+        def fake_http(url, body=None, token=None, params=None, accepted=(200, 201)):
+            calls.append(url)
+            if url.endswith('/run-sync-get-dataset-items'):
+                raise ValueError('http_404')
+            if url.endswith('/runs'):
+                return {'data': {'status': 'SUCCEEDED', 'defaultDatasetId': 'ds1'}}
+            if '/datasets/ds1/items' in url:
+                return [{'url': 'https://ok.ru/group/1/topic/9', 'text': 'hi', 'id': '9'}]
+            raise AssertionError(url)
+
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        with patch('source_adapters.http_json', side_effect=fake_http):
+            rows = chain.run_actor('https://crawlee.example/v2', 'tok', 'team~ok', {'startUrls': []}, 3)
+        self.assertEqual(rows[0]['id'], '9')
+        self.assertTrue(any(url.endswith('/run-sync-get-dataset-items') for url in calls))
+        self.assertTrue(any(url.endswith('/runs') for url in calls))
 
     def test_wall_status_stops_without_argus(self):
         source = {'platform': 'facebook', 'id': 'fb', 'url': 'https://www.facebook.com/example'}
@@ -131,6 +175,7 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertNotIn('cookie', blob.lower())
             self.assertNotIn('password', blob.lower())
             self.assertNotIn('session', blob.lower())
+            self.assertTrue(body.get('includeComments') is True or 'includeComments' not in body)
 
 
 if __name__ == '__main__':

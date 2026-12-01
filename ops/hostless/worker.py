@@ -117,7 +117,7 @@ def collector_environment(run_id):
         if parts.scheme=='https' and parts.netloc and not parts.username and not parts.password:
             env['ARGUS_CRAWLEE_CLOUD_BASE_URL']=base.rstrip('/')
         for name in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN',
-                     'ARGUS_APIFY_DAILY_RUN_BUDGET'):
+                     'ARGUS_APIFY_DAILY_RUN_BUDGET','ARGUS_APIFY_MONTHLY_USD_BUDGET'):
             value=os.environ.get(name)
             if value:env[name]=value
         for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
