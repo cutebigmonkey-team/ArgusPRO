@@ -36,8 +36,15 @@ function showLoginPanel(mode='google') {
   changePanel.hidden = mode !== 'change';
   if (mode === 'password') {
     passwordError.textContent = '';
-    document.getElementById('login-username').value = '';
-    document.getElementById('login-password-input').value = '';
+    const user = document.getElementById('login-username');
+    const pass = document.getElementById('login-password-input');
+    // Clear immediately and again after paint — browsers may autofill after show.
+    user.value = '';
+    pass.value = '';
+    user.setAttribute('autocomplete', 'off');
+    pass.setAttribute('autocomplete', 'off');
+    requestAnimationFrame(() => { user.value = ''; pass.value = ''; });
+    setTimeout(() => { user.value = ''; pass.value = ''; }, 50);
   }
   if (mode === 'change') {
     changeError.textContent = '';

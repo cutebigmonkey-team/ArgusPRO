@@ -17,13 +17,13 @@
       <button id="signin-password" type="button" class="login-submit login-submit--secondary" hidden>Увійти за логіном</button>
       <p id="login-error" class="login-error" role="alert"></p>
     </div>
-    <form id="login-password" class="login-form" hidden>
+    <form id="login-password" class="login-form" hidden autocomplete="off">
       <h2>Вхід за логіном</h2>
       <p>Без прив’язки до пошти. Google-вхід залишається для інших користувачів.</p>
       <label for="login-username">Логін</label>
-      <div class="login-input-wrap login-username"><input id="login-username" name="username" autocomplete="username" maxlength="64" required></div>
+      <div class="login-input-wrap login-username"><input id="login-username" name="argus_login" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" required></div>
       <label for="login-password-input">Пароль</label>
-      <div class="login-input-wrap"><input id="login-password-input" name="password" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input">Показати</button></div>
+      <div class="login-input-wrap"><input id="login-password-input" name="argus_password" type="password" autocomplete="off" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input">Показати</button></div>
       <button type="submit" class="login-submit">Увійти</button>
       <button type="button" id="login-password-back" class="login-submit login-submit--secondary">Назад</button>
       <p id="password-login-error" class="login-error" role="alert"></p>
