@@ -219,8 +219,16 @@ def run(w):
                           can_admit=can_admit,
                           on_cleanup=lambda:w.emit('memory_reclaimed',phase='after_verified_delivery',**w.release_memory()))
         from catchup import catchup_active
+        prior_paused=os.getenv('ARGUS_PRIOR_HOSTLESS_DB_PAUSED','')=='1'
+        if prior_paused:
+            # Old Hostless DB kept PAUSED on purpose; its SQL pending/spool is
+            # unreadable until that instance resumes. Drive cursors + catchup
+            # cover public posts; do not delete the paused database.
+            w.emit('pg_orphan_hostless_pending',known=False,
+                   policy='retain_paused_hostless_db;recover_public_via_drive_and_catchup')
         w.emit('startup_completed',mode='collect',pipeline='continuous',
-               registry_source=HOSTLESS_REGISTRY_SOURCE,catchup_active=catchup_active())
+               registry_source=HOSTLESS_REGISTRY_SOURCE,catchup_active=catchup_active(),
+               prior_hostless_db_paused=prior_paused)
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),
                source_count=len(catalog['sources']),pipeline='continuous',
                registry_source=HOSTLESS_REGISTRY_SOURCE)

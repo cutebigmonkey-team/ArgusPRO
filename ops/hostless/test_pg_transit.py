@@ -124,6 +124,16 @@ class CatchupTests(unittest.TestCase):
             self.assertFalse(catchup_active(now=datetime(2026, 12, 16, tzinfo=timezone.utc)))
 
 
+class ExternalPgCutoverTests(unittest.TestCase):
+    def test_rejects_transaction_pooler_port(self):
+        import external_pg_cutover as cutover
+        with unittest.mock.patch.dict(os.environ, {
+            'DATABASE_URL': 'postgresql://u:p@host:6543/db',
+            'ARGUS_DATABASE_SESSION_URL': '',
+        }, clear=False):
+            self.assertEqual(cutover.main(['--probe']), 2)
+
+
 class PgSpaceTests(unittest.TestCase):
     def test_capacity_default_is_free_tier(self):
         self.assertEqual(capacity_bytes(), 512 * 1024**2)
