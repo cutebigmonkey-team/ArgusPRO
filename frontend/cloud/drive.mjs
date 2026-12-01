@@ -12,9 +12,21 @@ let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
 let analysisCache=null;
 let descriptiveCache=null;
+let authMode='google', sessionToken='', mustChangePassword=false;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
+function authBase() {
+  try {
+    const base=new URL(config.authBaseUrl);
+    if(base.protocol!=='https:' && !(base.protocol==='http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error();
+    if(base.username||base.password||base.search||base.hash||base.pathname!=='/') throw new Error();
+    return base;
+  } catch { return null; }
+}
+export const passwordAuthReady = !!authBase();
+export function requiresPasswordChange() { return mustChangePassword; }
 export async function aiRequest(path,options={}) {
+  if(authMode==='password') throw new Error('AI через логін/пароль ще не підключено.');
   if(!token || Date.now()>=expires)throw new Error('Увійдіть у ARGUS повторно.');
   let base;
   try {base=new URL(config.aiBaseUrl);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw new Error();}
@@ -42,9 +54,17 @@ export function prepareSignIn() {
 export function clearSession() {
   analysisCache=null;
   descriptiveCache=null;
-  token=''; expires=0; generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
+  const previous=sessionToken;
+  token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false;
+  generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
+  if(previous && authBase()) {
+    void fetch(new URL('/api/auth/logout', authBase()), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{Authorization:'Bearer '+previous},
+    }).catch(()=>{});
+  }
 }
 export function signIn() {
   if (!secure) return Promise.reject(new Error('Вхід дозволений лише через HTTPS.'));
@@ -57,14 +77,103 @@ export function signIn() {
       callback:result=>{
         if (current!==generation) return reject(new Error('Вхід скасовано.'));
         if (result.error || !result.access_token || !google.accounts.oauth2.hasGrantedAllScopes(result,scope)) return reject(new Error('Не надано доступ для читання Google Drive.'));
+        authMode='google';
         token=result.access_token;
         expires=Date.now()+Number(result.expires_in || 3600)*1000-30000;
-        resolve();
+        resolve({must_change_password:false});
       },error_callback:()=>reject(new Error('Вхід Google скасовано або вікно заблоковано.'))});
     oauth.requestAccessToken({prompt:'select_account'});
   });
 }
+export async function passwordSignIn(username, password) {
+  if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
+  const base=authBase();
+  if (!base) throw new Error('Сервер логіна ще не підключено власником.');
+  const current=generation;
+  const response=await fetch(new URL('/api/auth/login', base), {
+    method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username, password}),
+  });
+  const data=await response.json().catch(()=>({}));
+  if (!response.ok || !data.session_token) {
+    throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
+  }
+  if (current!==generation) throw new Error('Вхід скасовано.');
+  authMode='password';
+  sessionToken=data.session_token;
+  mustChangePassword=!!data.must_change_password;
+  token='password-session';
+  expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+  return data;
+}
+export async function changePassword(currentPassword, newPassword) {
+  const base=authBase();
+  if (authMode!=='password' || !sessionToken || !base) throw new Error('Сеанс логіна відсутній.');
+  const response=await fetch(new URL('/api/auth/change-password', base), {
+    method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+    headers:{'Content-Type':'application/json', Authorization:'Bearer '+sessionToken},
+    body:JSON.stringify({current_password:currentPassword, new_password:newPassword}),
+  });
+  const data=await response.json().catch(()=>({}));
+  if (!response.ok || !data.session_token) {
+    throw Object.assign(new Error(data.error || 'Не вдалося змінити пароль.'),{status:response.status});
+  }
+  sessionToken=data.session_token;
+  mustChangePassword=false;
+  expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+  return data;
+}
+async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
+  const base=authBase();
+  if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
+  if (mustChangePassword && !path.startsWith('/api/auth/')) {
+    throw Object.assign(new Error('Спочатку змініть тимчасовий пароль.'),{status:403, must_change_password:true});
+  }
+  const controller=new AbortController(), current=generation;
+  controllers.add(controller);
+  const timeout=setTimeout(()=>controller.abort(),90000);
+  try {
+    const response=await fetch(new URL(path, base), {
+      credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+      headers:{Authorization:'Bearer '+sessionToken}, signal:controller.signal,
+    });
+    if (!response.ok) {
+      if (response.status===401) clearSession();
+      const data=await response.json().catch(()=>({}));
+      throw Object.assign(new Error(data.error || 'Не вдалося прочитати архів.'),{status:response.status, must_change_password:data.must_change_password});
+    }
+    if (Number(response.headers.get('Content-Length') || 0)>limit) throw new Error('Файл перевищує ліміт перегляду.');
+    if (!raw) {
+      const data=await response.json();
+      if (current!==generation) throw new Error('Сеанс завершено.');
+      return data;
+    }
+    const reader=response.body.getReader(), chunks=[]; let total=0;
+    while (true) {
+      const {done,value}=await reader.read(); if(done) break;
+      total+=value.length;
+      if(total>limit) { await reader.cancel(); throw new Error('Файл перевищує ліміт перегляду.'); }
+      chunks.push(value);
+    }
+    if (current!==generation) throw new Error('Сеанс завершено.');
+    const bytes=new Uint8Array(total); let offset=0;
+    for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+    return bytes;
+  } finally { clearTimeout(timeout); controllers.delete(controller); }
+}
 async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'POST':'GET') {
+  if (authMode==='password') {
+    if (metadata || method!=='GET') throw Object.assign(new Error('Запис у Drive для входу за логіном недоступний.'),{status:403});
+    const media=path.match(/^files\/([A-Za-z0-9_-]{10,200})\?alt=media$/);
+    if (media) return authFetch('/api/drive/file/'+media[1]+'/media?limit='+limit,{raw:true,limit});
+    const meta=path.match(/^files\/([A-Za-z0-9_-]{10,200})\?(.*)$/);
+    if (meta) {
+      const data=await authFetch('/api/drive/file/'+meta[1]+'?'+meta[2]);
+      return new TextEncoder().encode(JSON.stringify(data));
+    }
+    throw Object.assign(new Error('Непідтримуваний запит архіву.'),{status:400});
+  }
   if (!token || Date.now()>=expires) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   const controller=new AbortController(), current=generation;
   controllers.add(controller);
@@ -95,6 +204,10 @@ async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'P
 }
 const json=async path=>JSON.parse(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
 async function named(name) {
+  if (authMode==='password') {
+    const result=await authFetch('/api/drive/named/'+encodeURIComponent(name));
+    return result.file || null;
+  }
   // Folder and fixed object names only. Do not enumerate the user's other files.
   const params=new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${name}'`,
     pageSize:'2',fields:'files(id,size,version),nextPageToken'});
@@ -103,6 +216,10 @@ async function named(name) {
   return result.files?.[0] || null;
 }
 async function checkFolder() {
+  if (authMode==='password') {
+    await authFetch('/api/drive/folder');
+    return;
+  }
   const root=await json('files/'+config.folderId+'?fields=id,mimeType,trashed');
   if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
 }
@@ -205,10 +322,12 @@ export async function readSources() {
     }
   }
   const pending=[];
-  const params=new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${submissionName}' and mimeType='application/json'`,
-    orderBy:'createdTime',pageSize:'1000',fields:'nextPageToken,files(id,description,createdTime)'});
+  let pageToken='';
   do {
-    const page=await json('files?'+params);
+    const page=authMode==='password'
+      ? await authFetch('/api/drive/list?name='+encodeURIComponent(submissionName)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):''))
+      : await json('files?'+new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${submissionName}' and mimeType='application/json'`,
+        orderBy:'createdTime',pageSize:'1000',fields:'nextPageToken,files(id,description,createdTime)',...(pageToken?{pageToken}:{})}));
     for(const f of page.files||[]) {
       try {
         const r=JSON.parse(f.description), address=sourceAddress(r.url);
@@ -216,13 +335,13 @@ export async function readSources() {
           pending.push({...address,name:r.name,region:r.region,origin:r.origin,id:'web-'+f.id,enabled:true,createdTime:f.createdTime});
       } catch { /* Ignore malformed submissions. */ }
     }
-    if(!page.nextPageToken) break;
-    params.set('pageToken',page.nextPageToken);
-  } while(true);
+    pageToken=page.nextPageToken||'';
+  } while(pageToken);
   if(current!==generation) throw new Error('Сеанс завершено.');
   return uniqueSources([...registered,...pending.sort((a,b)=>a.createdTime.localeCompare(b.createdTime)||a.id.localeCompare(b.id))]);
 }
 function authorizeWrite() {
+  if(authMode==='password') return Promise.reject(Object.assign(new Error('Запис у Drive доступний лише через Google-акаунт редактора.'),{status:403}));
   if(writeToken && Date.now()<writeExpires) return Promise.resolve(writeToken);
   const current=generation;
   return new Promise((resolve,reject)=>{
@@ -255,18 +374,19 @@ export async function submitSource(name,url,region,origin,rows) {
 }
 const keywordFile = 'argus-keyword-v1.json';
 export async function readKeywords() {
-  const params = new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${keywordFile}' and mimeType='application/json'`,
-    fields:'nextPageToken,files(id,description)', pageSize:'1000'});
   const rows = [];
+  let pageToken='';
   do {
-    const page = await json('files?'+params);
-    for (const {id,description} of page.files) {
+    const page = authMode==='password'
+      ? await authFetch('/api/drive/list?name='+encodeURIComponent(keywordFile)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):''))
+      : await json('files?'+new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${keywordFile}' and mimeType='application/json'`,
+        fields:'nextPageToken,files(id,description)', pageSize:'1000',...(pageToken?{pageToken}:{})}));
+    for (const {id,description} of page.files||[]) {
       if (fileId(id) && typeof description === 'string' && description.trim() && description.length <= 120)
         rows.push({id,word:description});
     }
-    if (!page.nextPageToken) break;
-    params.set('pageToken',page.nextPageToken);
-  } while (true);
+    pageToken=page.nextPageToken||'';
+  } while (pageToken);
   return rows;
 }
 // A separate Drive file per word lets unrelated edits proceed independently.

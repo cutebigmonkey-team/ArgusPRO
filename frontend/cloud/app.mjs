@@ -34,6 +34,12 @@ $('title').textContent=monitor?'Моніторинг колекторів':'Ма
 $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХІВ';
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
 drive.prepareSignIn().then(()=>{$('signin').disabled=false;}).catch(e=>{$('login-error').textContent=e.message;});
+function showAuth(mode='google') {
+  $('signin').hidden=mode!=='google';
+  $('signin-password').hidden=mode==='change' || !drive.passwordAuthReady;
+  $('password-form').hidden=mode!=='password';
+  $('change-form').hidden=mode!=='change';
+}
 function login(message='') {
   preferences=defaults();applyPreferences();
   document.body.classList.add('login-view');
@@ -43,6 +49,15 @@ function login(message='') {
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
   $('sample').value='all'; $('workspace').hidden=true; $('login').hidden=false; $('logout').hidden=true;
   $('signin').disabled=!drive.secure || !drive.ready; $('login-error').textContent=message;
+  showAuth('google');
+  $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
+}
+async function openWorkspace(current) {
+  archive=await drive.readArchive();if(current!==session)return;
+  preferences=(await drive.readPreferences()).value;if(current!==session)return;applyPreferences();
+  document.body.classList.remove('login-view');
+  $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
+  await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
 }
 function stat(label,value) {const el=node('div','','stat');el.append(node('span',label),node('strong',String(value)));return el;}
 function sourceLink(url,label) {
@@ -191,14 +206,33 @@ $('signin').onclick=async()=>{
   try {
     await drive.signIn(); if(current!==session)return;
     // Verify actual folder access before displaying the workspace.
-    archive=await drive.readArchive();if(current!==session)return;
-    preferences=(await drive.readPreferences()).value;if(current!==session)return;applyPreferences();
-    document.body.classList.remove('login-view');
-    $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
-    await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
+    await openWorkspace(current);
   } catch(e) {if(current===session) login(e.message);}
   finally {$('signin').disabled=false;}
 };
+$('signin-password').hidden=!drive.passwordAuthReady;
+$('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
+$('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); $('login-username').value='Franchuk'; };
+$('password-form').onsubmit=async event=>{
+  event.preventDefault();$('login-error').textContent='';const current=session;
+  try {
+    const result=await drive.passwordSignIn($('login-username').value,$('login-password-input').value);
+    $('login-password-input').value='';
+    if(current!==session)return;
+    if(result.must_change_password || drive.requiresPasswordChange()) { showAuth('change'); return; }
+    await openWorkspace(current);
+  } catch(e) {if(current===session)$('login-error').textContent=e.message;}
+};
+$('change-form').onsubmit=async event=>{
+  event.preventDefault();$('login-error').textContent='';const current=session;
+  try {
+    await drive.changePassword($('change-current').value,$('change-new').value);
+    $('change-current').value='';$('change-new').value='';
+    if(current!==session)return;
+    await openWorkspace(current);
+  } catch(e) {if(current===session)$('login-error').textContent=e.message;}
+};
+$('change-logout').onclick=()=>login();
 $('logout').onclick=()=>login();$('refresh').onclick=refresh;
 for(const id of ['search','platform','sample']) $(id).addEventListener(id==='search'?'input':'change',()=>{offset=0;render();});
 $('previous').onclick=()=>{offset=Math.max(0,offset-preferences.pageSize);render();};$('next').onclick=()=>{offset+=preferences.pageSize;render();};

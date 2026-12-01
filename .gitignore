@@ -31,6 +31,7 @@ uploads/
 *.env
 !.env.production.example
 secrets/
+.secrets/
 collector-cookies/
 *.cookies.json
 *.pem

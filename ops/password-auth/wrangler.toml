@@ -1,0 +1,15 @@
+name = "argus-password-auth"
+main = "src/worker.mjs"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ARGUS_ALLOWED_ORIGINS = "https://argusnews.online"
+
+# Secrets (wrangler secret put / GitHub Actions):
+# ARGUS_SESSION_SECRET
+# ARGUS_BOOTSTRAP_TOKEN
+# ARGUS_DRIVE_OAUTH
+# ARGUS_DRIVE_FOLDER_ID
+# Optional durable users file is provided by the Node local server;
+# the Worker build uses the same handler with an in-memory/KV adapter later.
