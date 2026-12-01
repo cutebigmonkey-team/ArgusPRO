@@ -1,0 +1,137 @@
+"""Priority chain: Crawlee Cloud → Apify → existing ARGUS for seven platforms only."""
+import asyncio
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import cloud_provider_chain as chain
+from run import collect_source
+
+
+TARGETS = ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok')
+
+
+class CloudProviderChainTests(unittest.TestCase):
+    def setUp(self):
+        chain._APIFY_DAY = ''
+        chain._APIFY_USED = 0
+
+    def test_non_target_platforms_never_apply(self):
+        for platform in ('telegram', 'youtube', 'rss', 'mailru', 'rutube', 'gdelt', 'reddit'):
+            source = {'platform': platform, 'url': 'https://example.test/' + platform, 'id': 's'}
+            with patch.dict(os.environ, {'ARGUS_CLOUD_PROVIDERS': '1'}):
+                self.assertFalse(chain.applies(source))
+
+    def test_disabled_flag_leaves_existing_path_untouched(self):
+        source = {'platform': 'facebook', 'url': 'https://www.facebook.com/example', 'id': 'fb'}
+        with patch.dict(os.environ, {'ARGUS_CLOUD_PROVIDERS': '0'}, clear=False):
+            self.assertFalse(chain.applies(source))
+            with patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
+                    patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+                legacy.return_value = ([], 'no_public_posts', [{'tool': 'legacy', 'status': 'no_public_posts'}])
+                asyncio.run(collect_source(None, source, 3))
+                cloud.assert_not_awaited()
+                legacy.assert_awaited_once()
+
+    def test_priority_crawlee_then_apify_then_argus(self):
+        source = {
+            'platform': 'threads', 'id': 'th',
+            'url': 'https://www.threads.com/@example/post/ABC123',
+        }
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_CLOUD_ACTOR_THREADS': 'team~threads',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '10',
+        }
+        row = {
+            'url': source['url'], 'text': 'Hello', 'author': {'username': 'example'},
+            'createdAt': '2026-11-01T10:00:00Z', 'media': [],
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor', side_effect=[
+                    ValueError('http_503'),
+                    [row],
+                ]) as run_actor, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            items, status, attempts = asyncio.run(
+                collect_source(None, source, 5, actor_token='apify-token', crawlee_token='cc-token'))
+        self.assertEqual(status, 'ok')
+        self.assertEqual(items[0]['canonical_key'], 'threads:ABC123')
+        self.assertEqual([a['tool'] for a in attempts], ['crawlee_cloud', 'apify'])
+        self.assertEqual(run_actor.call_count, 2)
+        self.assertEqual(run_actor.call_args_list[0].args[0], 'https://crawlee.example/v2')
+        self.assertEqual(run_actor.call_args_list[1].args[0], 'https://api.apify.com/v2')
+        legacy.assert_not_awaited()
+
+    def test_falls_through_to_argus_when_cloud_empty(self):
+        source = {'platform': 'vk', 'id': 'vk1', 'url': 'https://vk.com/club1'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example',
+            'ARGUS_CLOUD_ACTOR_VK': 'team~vk',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor', return_value=[]), \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([{'canonical_key': 'vk:1'}], 'ok', [{'tool': 'skraper', 'status': 'ok'}])
+            items, status, attempts = asyncio.run(
+                collect_source(None, source, 3, crawlee_token='cc', actor_token='apify'))
+        self.assertEqual(status, 'ok')
+        self.assertEqual(items[0]['canonical_key'], 'vk:1')
+        self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
+        self.assertEqual(attempts[-1]['tool'], 'skraper')
+
+    def test_apify_budget_blocks_secondary_provider(self):
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '0',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor') as run_actor, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([], 'no_public_posts', [{'tool': 'legacy', 'status': 'no_public_posts'}])
+            _, _, attempts = asyncio.run(
+                collect_source(None, source, 2, actor_token='apify', crawlee_token=''))
+        run_actor.assert_not_called()
+        self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
+        self.assertEqual(attempts[0]['status'], 'not_configured')
+        self.assertEqual(attempts[1]['tool'], 'apify')
+        self.assertEqual(attempts[1]['status'], 'budget_exhausted')
+
+    def test_wall_status_stops_without_argus(self):
+        source = {'platform': 'facebook', 'id': 'fb', 'url': 'https://www.facebook.com/example'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_CLOUD_ACTOR_FACEBOOK': 'team~fb',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor', side_effect=ValueError('http_429')), \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            items, status, attempts = asyncio.run(
+                collect_source(None, source, 2, crawlee_token='cc'))
+        self.assertEqual(status, 'http_429')
+        self.assertEqual(items, [])
+        self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
+        legacy.assert_not_awaited()
+
+    def test_actor_input_is_anonymous_and_url_bound(self):
+        for platform, url in (
+            ('x', 'https://x.com/alice'),
+            ('tiktok', 'https://www.tiktok.com/@alice'),
+            ('facebook', 'https://www.facebook.com/alice'),
+            ('vk', 'https://vk.com/club1'),
+            ('ok', 'https://ok.ru/group/1'),
+        ):
+            body = chain.actor_input(platform, {'platform': platform, 'url': url}, 3)
+            blob = str(body)
+            self.assertNotIn('cookie', blob.lower())
+            self.assertNotIn('password', blob.lower())
+            self.assertNotIn('session', blob.lower())
+
+
+if __name__ == '__main__':
+    unittest.main()

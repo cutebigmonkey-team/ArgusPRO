@@ -284,15 +284,29 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
-async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None):
+async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
+                         crawlee_token=None):
+    # Seven-platform cloud chain only. Other platforms keep their existing collectors.
+    prior = []
+    if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
+        from cloud_provider_chain import applies, collect as cloud_collect, WALL as CLOUD_WALL
+        if applies(source):
+            items, status, prior = await cloud_collect(
+                source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+            if items or status in CLOUD_WALL or status.startswith('robots_'):
+                return items, status, prior
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
-        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, actor_token, primary_result)
+        # Avoid a second billable Apify call after the cloud chain already tried it.
+        token = None if any(a.get('tool') == 'apify' for a in prior) else actor_token
+        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, token, primary_result)
+        attempts = prior + attempts
         if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
             await supplement_threads(source, limit, items, attempts)
         return items, status, attempts
-    return await collect_existing(browser, source, limit, media_fallback)
+    items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
+    return items, status, prior + attempts
 
 
 async def collect_existing(browser,source,limit,media_fallback=False):
@@ -512,7 +526,8 @@ async def run(args):
     from x_api import collect as collect_x_api, target as x_target
     x_bearer = os.environ.pop('ARGUS_X_BEARER_TOKEN', None)
     isolate_platform_tokens()
-    actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None)
+    actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None) or os.environ.pop('ARGUS_APIFY_TOKEN', None)
+    crawlee_token = os.environ.pop('ARGUS_CRAWLEE_CLOUD_TOKEN', None)
     tinyfish = TinyFetch()
     if 'ARGUS_TINYFISH_FREE_URLS_PER_RUN' in os.environ:
         allowance=os.environ['ARGUS_TINYFISH_FREE_URLS_PER_RUN']
@@ -702,7 +717,7 @@ async def run(args):
                     seconds=seconds,reuse_channel=depth.bounded_poll.get())
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
-                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
+                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token)
                 for wall in ('http_401','http_403','http_429','challenge_required','login_required','timeout',
                              'unexpected_destination','http_503','http_502','http_504','collection_failed'):
                     if normalization.get('browser_stop_'+wall):

@@ -62,11 +62,35 @@ class WorkerSafety(unittest.TestCase):
                      'ARGUS_DRIVE_FOLDER_ID','ARGUS_SOURCE_ACTOR_TOKEN'):
             self.assertNotIn(name,env)
 
+    def test_cloud_provider_tokens_forward_only_when_explicitly_enabled(self):
+        settings={
+            'ARGUS_CLOUD_PROVIDERS':'1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://crawlee.example/v2',
+            'ARGUS_CRAWLEE_CLOUD_TOKEN':'cc-token',
+            'ARGUS_SOURCE_ACTOR_TOKEN':'apify-token',
+            'ARGUS_CLOUD_ACTOR_THREADS':'team~threads',
+            'ARGUS_X_BEARER_TOKEN':'social-secret',
+            'ARGUS_VK_TOKEN':'social-secret',
+            'DATABASE_URL':'private',
+        }
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('cloud')
+        self.assertEqual(env['ARGUS_CLOUD_PROVIDERS'],'1')
+        self.assertEqual(env['ARGUS_CRAWLEE_CLOUD_TOKEN'],'cc-token')
+        self.assertEqual(env['ARGUS_SOURCE_ACTOR_TOKEN'],'apify-token')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_THREADS'],'team~threads')
+        for name in ('ARGUS_X_BEARER_TOKEN','ARGUS_VK_TOKEN','DATABASE_URL'):
+            self.assertNotIn(name,env)
+        with patch.dict(os.environ,{**settings,'ARGUS_CLOUD_PROVIDERS':'0'},clear=True):
+            env=worker.collector_environment('off')
+        self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',env)
+        self.assertNotIn('ARGUS_CRAWLEE_CLOUD_TOKEN',env)
+
     def test_every_supported_public_reader_switch_preserves_explicit_on_and_off(self):
         names=('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
                'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
                'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
-               'ARGUS_ENHANCED_COLLECTION')
+               'ARGUS_ENHANCED_COLLECTION','ARGUS_CLOUD_PROVIDERS')
         for value in ('0','1'):
             with self.subTest(value=value),patch.dict(os.environ,{k:value for k in names},clear=True):
                 env=worker.collector_environment('flags')
