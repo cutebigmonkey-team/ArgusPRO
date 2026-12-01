@@ -179,19 +179,48 @@ def run(w):
                 comments.step(shared['catalog']['sources'])
                 if comments.comments is not None and comments.status!='degraded':
                     try:
-                        guard();comments.comments.tick(w.emit);comments.comments.publish(fenced)
+                        guard()
+                        space=pg_inventory(db)
+                        shared['pg']=space
+                        if space['admit_comment_bodies'] or space['prefer_reclaim']:
+                            comments.comments.tick(w.emit)
+                        # Always attempt Drive archival/purge while holding the writer lock.
+                        comments.comments.publish(fenced)
+                        if space['prefer_reclaim']:
+                            w.emit('pg_reclaim_preferred',level=space['level'],utilization=space['utilization'])
                     except Exception as error:
                         guard();w.emit('comments_cycle_failed',error_type=error_type(error))
+                return True
+
+            from pg_space import configure_autovacuum, inventory as pg_inventory
+            configure_autovacuum(db)
+            shared['pg']=pg_inventory(db)
+            w.emit('pg_space_status',**{k:shared['pg'][k] for k in
+                   ('used_bytes','capacity_bytes','utilization','level','admit_collectors')})
+
+            def can_admit():
+                if not __import__('memory').can_admit():
+                    return False
+                try:
+                    shared['pg']=pg_inventory(db)
+                except Exception as error:
+                    w.emit('pg_space_probe_failed',error_type=error_type(error))
+                    return True
+                if not shared['pg']['admit_collectors']:
+                    w.emit('pg_backpressure',level=shared['pg']['level'],
+                           utilization=shared['pg']['utilization'],admit_collectors=False)
+                    return False
                 return True
 
             with phases.phase('pipeline_initialization'):
                 loop=Loop(schedule=schedule,pending=pending,start=start,deliver=delivery,
                           assemble=assemble,guard=guard,emit=w.emit,maintenance=maintenance,
                           on_delivery=on_delivery,limits=limits,sql_lock=lock,
-                          can_admit=__import__('memory').can_admit,
+                          can_admit=can_admit,
                           on_cleanup=lambda:w.emit('memory_reclaimed',phase='after_verified_delivery',**w.release_memory()))
+        from catchup import catchup_active
         w.emit('startup_completed',mode='collect',pipeline='continuous',
-               registry_source=HOSTLESS_REGISTRY_SOURCE)
+               registry_source=HOSTLESS_REGISTRY_SOURCE,catchup_active=catchup_active())
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),
                source_count=len(catalog['sources']),pipeline='continuous',
                registry_source=HOSTLESS_REGISTRY_SOURCE)
@@ -235,6 +264,8 @@ def run(w):
                             staged=w.datetime.fromisoformat(json.loads(package_row['report'])['pending_staged_at'])
                             package_age=max(0,(w.datetime.now(w.timezone.utc)-staged).total_seconds())
                         except (KeyError,ValueError,TypeError):pass
+                    try:shared['pg']=pg_inventory(db)
+                    except Exception:pass
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,
@@ -245,6 +276,9 @@ def run(w):
                         'archive_write_failures_this_session':pending.write_failures,
                         'delivery_active':loop.kind=='delivery','collector_processes':len(loop.jobs),
                         'queue_capacity_bytes':48*1024**2,'delivery_batch_target_bytes':limits.delivery_bytes,
+                        'pg_space':{k:shared.get('pg',{}).get(k) for k in
+                                    ('used_bytes','capacity_bytes','utilization','level','admit_collectors')},
+                        'catchup_active':catchup_active(),
                         'windows':summarize(schedule.execute,time.time()),'provider_restarts':None}
                     shared['runtime']=metrics
                     w.emit('continuous_status',**metrics)

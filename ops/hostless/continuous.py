@@ -59,12 +59,18 @@ class Child:
                            ('cursors',state),('registry',registry)]:
             (self.root/(name+'.json')).write_text(json.dumps(value))
         self.owners={hashlib.sha256(s['id'].encode()).hexdigest():s for s in sources}
+        # window-hours 0 keeps publication-time filtering off so overdue history
+        # (including the 14.11–01.12.2026 gap) can re-enter the Drive archive.
         command=[sys.executable,str(ops/'collect/run.py'),'--incremental','--public-page',
             '--telegram-history','--stream-results','--sources',str(self.root/'sources.json'),
             '--cursors',str(self.root/'cursors.json'),'--registry',str(self.root/'registry.json'),
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','30',
             '--window-hours','0','--concurrency',str(min(6,len(sources))),
             '--batch-seconds','105','--source-timeout','65']
+        from catchup import catchup_active
+        if catchup_active():
+            command.append('--backfill')
+            emit('catchup_collector_started',sources=len(sources),mode='backfill')
         try:
             self.proc=subprocess.Popen(command,env=environment('hostless-'+uuid.uuid4().hex),
                 cwd=ops.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)

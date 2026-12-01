@@ -2,6 +2,11 @@
 
 Uses the supervisor's existing PostgreSQL session lock. SQLite is test-only.
 Comment and cursor updates are one transaction; publication retries independently.
+
+PostgreSQL is a transit buffer only: after Drive page + catalog read-back succeeds,
+full comment bodies and version history are purged locally. The ARGUS UI reads
+historical comments exclusively from Google Drive pages referenced by
+comments-catalog.json.
 """
 import hashlib
 from itertools import islice
@@ -20,6 +25,11 @@ from comment_schedule import delay, retry_seconds
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
 PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit','x','vk','ok','max')
+# Bound in-flight comment bodies retained in PostgreSQL before Drive archival.
+MAX_LIVE_COMMENT_BYTES=32*1024**2
+MAX_PUBLISH_COMMENTS=500
+MAX_PUBLISH_VERSIONS=500
+PAGE_SIZE=100
 
 
 def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
@@ -109,24 +119,66 @@ class Comments:
     def sql(self,query,args=()):return self.db.execute(query if self.sqlite else query.replace('?','%s'),args)
     def transaction(self):return self.db if self.sqlite else self.db.transaction()
 
+    def _archived_payload(self,payload):
+        try:return bool(json.loads(payload).get('archived'))
+        except (TypeError,ValueError):return False
+
+    def _live_filter_sql(self):
+        if self.sqlite:
+            return "(json_extract(payload,'$.archived') IS NULL OR json_extract(payload,'$.archived')!=1)"
+        return "(payload::jsonb->>'archived' IS DISTINCT FROM 'true')"
+
+    def live_comment_bytes(self):
+        if self.sqlite:
+            row=self.sql(f"SELECT COALESCE(SUM(LENGTH(payload)),0) AS n FROM collected_comments WHERE {self._live_filter_sql()}").fetchone()
+        else:
+            row=self.sql(f"SELECT COALESCE(SUM(octet_length(payload)),0) AS n FROM collected_comments WHERE {self._live_filter_sql()}").fetchone()
+        return int(row['n'] if isinstance(row,dict) else row[0] or 0)
+
+    def stub_payload(self,value,digest,page_sha=None):
+        stub=dict(id=value['id'],post_id=value['post_id'],platform=value['platform'],source_id=value.get('source_id',''),
+            published_at=value.get('published_at'),collected_at=value.get('collected_at'),archived=True,
+            content_sha=digest,drive_page_sha=page_sha)
+        return encoded(stub).decode()
+
     def upsert(self,post,rows,now,status='partial'):
         changed=0
+        live_bytes=self.live_comment_bytes()
         for raw in rows:
             value=normalize(post,raw,now)
             if not value:continue
             value['collection_status']='collected' if status=='success' else 'partial'
             old=self.sql('SELECT payload FROM collected_comments WHERE id=?',(value['id'],)).fetchone()
             if old:
-                previous=json.loads(old['payload']);value['collected_at']=previous['collected_at']
-                if all(previous.get(k)==value.get(k) for k in ('text','platform','published_at')) and previous.get('analysis'):
-                    value['analysis']=previous['analysis'];value['sentiment']=previous.get('sentiment','unknown')
-                if value==previous:continue
-            payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
+                previous=json.loads(old['payload'])
+                if previous.get('archived'):
+                    value['collected_at']=previous.get('collected_at') or value['collected_at']
+                    payload=encoded(value).decode()
+                    digest=hashlib.sha256(payload.encode()).hexdigest()
+                    # Same body already durable on Drive — keep the compact stub.
+                    if previous.get('content_sha')==digest:continue
+                else:
+                    value['collected_at']=previous['collected_at']
+                    if all(previous.get(k)==value.get(k) for k in ('text','platform','published_at')) and previous.get('analysis'):
+                        value['analysis']=previous['analysis'];value['sentiment']=previous.get('sentiment','unknown')
+                    if value==previous:continue
+                    payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
+            else:
+                payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
+            if old and self._archived_payload(old['payload']):
+                growth=len(payload)
+            elif old:
+                growth=max(0,len(payload)-len(old['payload']))
+            else:
+                growth=len(payload)
+            if live_bytes+growth>MAX_LIVE_COMMENT_BYTES:
+                # Backpressure: keep undelivered work out of an overflowing transit buffer.
+                break
             self.sql('''INSERT INTO collected_comments VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 published_at=excluded.published_at,payload=excluded.payload''',
                 (value['id'],value['post_id'],value['platform'],value['source_id'],value['published_at'],value['collected_at'],payload))
             self.sql('INSERT INTO comment_versions VALUES(?,?,?,?) ON CONFLICT(id,sha) DO NOTHING',(value['id'],digest,iso(now),payload))
-            changed+=1
+            live_bytes+=growth;changed+=1
         return changed
 
     def sync(self,posts,sources=None):
@@ -308,24 +360,77 @@ class Comments:
         return dict(comments=total,jobs=sum(counts.values()),statuses=counts,recent=recent,
             platforms=health,overdue=overdue['n'],oldest_overdue_seconds=max(0,self.clock()-(overdue['oldest'] or self.clock())))
 
+    def _iter_live_comments(self,limit=MAX_PUBLISH_COMMENTS):
+        live=self._live_filter_sql();last='';emitted=0
+        while emitted<limit:
+            batch=min(PAGE_SIZE,limit-emitted)
+            rows=self.sql(f'''SELECT id,payload FROM collected_comments
+                WHERE {live} AND id>? ORDER BY id LIMIT ?''',(last,batch)).fetchall()
+            if not rows:break
+            yield from rows
+            emitted+=len(rows);last=rows[-1]['id']
+
+    def _iter_live_versions(self,limit=MAX_PUBLISH_VERSIONS):
+        last_id='';last_sha='';emitted=0
+        while emitted<limit:
+            batch=min(PAGE_SIZE,limit-emitted)
+            rows=self.sql('''SELECT id,sha,observed_at,payload FROM comment_versions
+                WHERE (id>? OR (id=? AND sha>?)) ORDER BY id,sha LIMIT ?''',
+                (last_id,last_id,last_sha,batch)).fetchall()
+            if not rows:break
+            yield from rows
+            emitted+=len(rows);last_id=rows[-1]['id'];last_sha=rows[-1]['sha']
+
+    def _merge_pages(self,existing,added):
+        by_sha={page['sha256']:page for page in existing if isinstance(page,dict) and page.get('sha256')}
+        for page in added:by_sha[page['sha256']]=page
+        return sorted(by_sha.values(),key=lambda page:page.get('last') or page.get('first') or '')
+
+    def _platform_status(self):
+        platforms=[]
+        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
+        query=f'''SELECT post,status,reason,checked,due FROM (
+            SELECT post,status,reason,checked,due,
+              ROW_NUMBER() OVER (PARTITION BY {platform_expr} ORDER BY checked DESC,id) AS rank
+            FROM comment_jobs WHERE checked>0) ranked WHERE rank=1'''
+        for row in self.sql(query).fetchall():
+            p=json.loads(row['post'])['platform']
+            if p not in {r['platform'] for r in platforms}:
+                platforms.append(dict(platform=p,status=row['status'],reason=row['reason'],
+                    checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
+        return platforms
+
+    def _purge_delivered(self,comment_refs,version_keys):
+        """Replace verified comment bodies with compact stubs; drop archived versions."""
+        for comment_id,digest,page_sha,meta in comment_refs:
+            stub=self.stub_payload(meta,digest,page_sha)
+            self.sql('UPDATE collected_comments SET payload=? WHERE id=?',(stub,comment_id))
+        for comment_id,sha in version_keys:
+            self.sql('DELETE FROM comment_versions WHERE id=? AND sha=?',(comment_id,sha))
+
     def publish(self,store):
-        # This is a read model: PostgreSQL remains the transactional authority.
+        # Drive is the durable archive. PostgreSQL only holds undelivered bodies.
         now=self.clock()
         if now-self.last_publish<60:return False
-        # Chronological pagination shifted every following page on each insert,
-        # uploading and reading back the entire discussion archive each cycle.
-        # Stable hash partitions confine that work to the affected partition.
-        pages=[];sources={}
-        def partitions():
-            buckets=self.sql('SELECT DISTINCT substr(id,1,1) AS bucket FROM collected_comments ORDER BY bucket').fetchall()
-            for bucket in buckets:
-                last=''
-                while records:=self.sql('''SELECT id,payload FROM collected_comments
-                    WHERE substr(id,1,1)=? AND id>? ORDER BY id LIMIT 100''',(bucket['bucket'],last)).fetchall():
-                    yield records
-                    last=records[-1]['id']
-        for records in partitions():
-            rows=[json.loads(r['payload']) for r in records];raw=encoded({'format':'argus-comments-page-v1','items':rows})
+        existing=store.read_json('comments-catalog.json') or {}
+        if existing.get('format')!='argus-comments-catalog-v1':
+            existing=dict(format='argus-comments-catalog-v1',pages=[],version_pages=[],metrics={},platforms=[],sources={})
+        live_rows=list(self._iter_live_comments())
+        live_versions=list(self._iter_live_versions())
+        if not live_rows and not live_versions:
+            self.last_publish=now
+            return False
+        sources=dict(existing.get('sources') or {})
+        new_pages=[];comment_refs=[]
+        for offset in range(0,len(live_rows),PAGE_SIZE):
+            records=live_rows[offset:offset+PAGE_SIZE]
+            rows=[];metas=[]
+            for record in records:
+                row=json.loads(record['payload'])
+                if row.get('archived'):continue
+                rows.append(row);metas.append(row)
+            if not rows:continue
+            raw=encoded({'format':'argus-comments-page-v1','items':rows})
             sources.update({r['source_id']:r.get('source_name') or r['source_id'] for r in rows if r.get('source_id')})
             digest=hashlib.sha256(raw).hexdigest();name='comments-'+digest+'.json'
             file=self.page_cache.get(digest)
@@ -334,26 +439,37 @@ class Comments:
                 if store.read_bytes(name,len(raw))!=raw:raise ValueError('comments_page_readback')
                 self.page_cache[digest]=file
             dates=[r['published_at'] or r['collected_at'] for r in rows]
-            pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(rows),platforms=sorted({r['platform'] for r in rows}),
-                sources=sorted({r['source_id'] for r in rows}),posts=sorted({r['post_id'] for r in rows}),first=min(dates),last=max(dates)))
-        live_hashes={page['sha256'] for page in pages}
+            new_pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(rows),
+                platforms=sorted({r['platform'] for r in rows}),sources=sorted({r['source_id'] for r in rows}),
+                posts=sorted({r['post_id'] for r in rows}),first=min(dates),last=max(dates)))
+            for row in metas:
+                body=encoded(row).decode()
+                comment_refs.append((row['id'],hashlib.sha256(body.encode()).hexdigest(),digest,row))
+        version_pages=[];version_keys=[]
+        for offset in range(0,len(live_versions),PAGE_SIZE):
+            records=live_versions[offset:offset+PAGE_SIZE]
+            items=[dict(id=r['id'],sha=r['sha'],observed_at=r['observed_at'],payload=json.loads(r['payload'])) for r in records]
+            raw=encoded({'format':'argus-comment-versions-page-v1','items':items})
+            digest=hashlib.sha256(raw).hexdigest();name='comment-versions-'+digest+'.json'
+            file=store.put(name,raw)
+            if store.read_bytes(name,len(raw))!=raw:raise ValueError('comment_versions_page_readback')
+            version_pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(items),
+                first=min(i['observed_at'] for i in items),last=max(i['observed_at'] for i in items)))
+            version_keys.extend((item['id'],item['sha']) for item in items)
+        pages=self._merge_pages(existing.get('pages') or [],new_pages)
+        merged_versions=self._merge_pages(existing.get('version_pages') or [],version_pages)
+        live_hashes={page['sha256'] for page in pages}|{page['sha256'] for page in merged_versions}
         self.page_cache={sha:file for sha,file in self.page_cache.items() if sha in live_hashes}
-        platforms=[]
-        platform_expr="json_extract(post,'$.platform')" if self.sqlite else "post::jsonb->>'platform'"
-        # One newest status per platform, rather than fetching tens of thousands
-        # of serialized post bodies merely to discard their duplicate platforms.
-        query=f'''SELECT post,status,reason,checked,due FROM (
-            SELECT post,status,reason,checked,due,
-              ROW_NUMBER() OVER (PARTITION BY {platform_expr} ORDER BY checked DESC,id) AS rank
-            FROM comment_jobs WHERE checked>0) ranked WHERE rank=1'''
-        for row in self.sql(query).fetchall():
-            p=json.loads(row['post'])['platform']
-            if p not in {r['platform'] for r in platforms}:platforms.append(dict(platform=p,status=row['status'],reason=row['reason'],checked_at=iso(row['checked']),next_check_at=iso(row['due'])))
-        value=dict(format='argus-comments-catalog-v1',pages=pages,metrics=self.metrics(),platforms=platforms,sources=sources)
+        value=dict(format='argus-comments-catalog-v1',pages=pages,version_pages=merged_versions,
+            metrics=self.metrics(),platforms=self._platform_status(),sources=sources,
+            transit=dict(live_comment_bytes=self.live_comment_bytes(),pg_authority='undelivered_only'))
         revision=hashlib.sha256(encoded(value)).hexdigest()
         if revision==self.published:self.last_publish=now;return False
         value.update(updated_at=iso(now),revision=revision)
         store.json('comments-catalog.json',value,mutable=True)
         if store.read_json('comments-catalog.json')!=value:raise ValueError('comments_catalog_readback')
+        # Purge only after catalog + page bytes were verified above.
+        with self.transaction():
+            self._purge_delivered(comment_refs,version_keys)
         self.published=revision;self.last_publish=now
         return True

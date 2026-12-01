@@ -36,9 +36,10 @@ def record(sql,row,token,checked):
 
 def summarize(sql,now):
     since=sql('SELECT since_at FROM runtime_measurement WHERE id=1').fetchone()['since_at']
-    # Bound both retention and storage. Once capped, older windows are explicitly incomplete.
-    threshold=sql('SELECT checked_at FROM runtime_check_events ORDER BY checked_at DESC LIMIT 1 OFFSET 99999').fetchone()
-    post_threshold=sql('SELECT archived_at FROM runtime_inserted_posts ORDER BY archived_at DESC LIMIT 1 OFFSET 99999').fetchone()
+    # Bound both retention and storage on the free-tier transit DB. Once capped,
+    # older windows are explicitly incomplete (null-safe for consumers).
+    threshold=sql('SELECT checked_at FROM runtime_check_events ORDER BY checked_at DESC LIMIT 1 OFFSET 19999').fetchone()
+    post_threshold=sql('SELECT archived_at FROM runtime_inserted_posts ORDER BY archived_at DESC LIMIT 1 OFFSET 19999').fetchone()
     floor=max(now-86400,threshold['checked_at'] if threshold else since,
               post_threshold['archived_at'] if post_threshold else since)
     sql('DELETE FROM runtime_check_events WHERE checked_at<?',(floor,))
