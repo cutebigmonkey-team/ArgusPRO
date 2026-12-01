@@ -19,6 +19,10 @@ class SessionStoreTests(unittest.TestCase):
                            ('08006','database_connection_failed'),('42501','database_initialization_failed')]:
             error=RuntimeError('secret');error.sqlstate=state
             self.assertEqual(failure_code(error),code)
+        # Pre-session FATAL from libpq/psycopg often omits sqlstate; map by text.
+        self.assertEqual(failure_code(RuntimeError(
+            'connection failed: FATAL:  too many connections for role "argus_limit"')),
+            'database_connection_limit')
 
     def test_transient_startup_recovers_boundedly_without_reinitializing_archive(self):
         journal=Mock();factory=Mock(side_effect=[ConnectionError('secret'),journal]);emit=Mock();wait=Mock(return_value=False)

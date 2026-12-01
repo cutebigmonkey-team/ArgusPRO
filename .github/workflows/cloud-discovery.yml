@@ -59,7 +59,7 @@ jobs:
           else
             python -m unittest discover -s ops/collect -p 'test_*discovery.py' -v
           fi
-          python -m unittest discover -s ops/drive -p 'test_discovery.py' -v
+          python -m unittest discover -s ops/drive -p 'test_discovery_publication.py' -v
       - name: Read previously verified discoveries
         if: github.event_name == 'workflow_dispatch' && inputs.import_run != ''
         uses: actions/download-artifact@v4
