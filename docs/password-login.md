@@ -29,8 +29,8 @@ OAuth access token і читає Drive напряму.
 | `ARGUS_AUTH_BASE_URL` | GitHub Actions variable репозиторію | Origin auth-сервісу для Pages (`https://auth.argusnews.online`) |
 | `DATABASE_URL` | Cursor Apps (авто) | Postgres; не оголошувати вручну |
 
-`ops/package_cloud.py` за замовчуванням ставить `authBaseUrl=https://auth.argusnews.online`.
-Щоб вимкнути кнопку логіна: `ARGUS_AUTH_BASE_URL=off`.
+`ops/package_cloud.py` за замовчуванням ставить `authBaseUrl=https://auth.argusnews.online`
+(порожня Actions-змінна теж дає цей дефолт). Щоб вимкнути кнопку логіна: `ARGUS_AUTH_BASE_URL=off`.
 
 ## DNS
 

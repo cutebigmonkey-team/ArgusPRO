@@ -21,9 +21,16 @@ if ai_url:
     parsed=urlsplit(ai_url)
     if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
         raise ValueError('ARGUS_AI_BASE_URL must be the verified HTTPS service origin')
-# Default production auth origin; override with ARGUS_AUTH_BASE_URL or disable with "off".
-_auth_raw=os.environ.get('ARGUS_AUTH_BASE_URL','https://auth.argusnews.online').strip()
-auth_url='' if _auth_raw.lower() in ('','off','none','0','false') else _auth_raw
+# Default production auth origin. Actions injects ARGUS_AUTH_BASE_URL="" when the
+# repo variable is unset — treat blank like missing. Disable explicitly with "off".
+_auth_env=os.environ.get('ARGUS_AUTH_BASE_URL')
+_auth_raw=(_auth_env or '').strip()
+if not _auth_raw:
+    auth_url='https://auth.argusnews.online'
+elif _auth_raw.lower() in ('off','none','0','false'):
+    auth_url=''
+else:
+    auth_url=_auth_raw
 if auth_url:
     parsed=urlsplit(auth_url)
     if parsed.scheme not in ('https','http') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
