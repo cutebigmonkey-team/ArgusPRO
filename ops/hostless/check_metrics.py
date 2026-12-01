@@ -69,6 +69,25 @@ def summarize(sql,now):
             platforms[platform]={'observed':row,'complete_window':complete,
                 'unique_durable_insertions_observed':inserted.get(platform,0),
                 'api_visible':None,'client_rendered':None,'missing_publications':None}
+        # Per-source success for operator audits (bounded to keep Free PG small).
+        source_rows=sql('''SELECT source_id,platform,COUNT(*) AS attempted,
+            SUM(completed) AS completed,SUM(verified) AS content_verified,
+            SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS ok_checks,
+            SUM(CASE WHEN status IN ('robots_denied','login_required','http_401','http_403','challenge_required','unsupported') THEN 1 ELSE 0 END) AS access_restrictions,
+            SUM(CASE WHEN status='timeout' THEN 1 ELSE 0 END) AS timeouts,
+            MAX(checked_at) AS last_checked_at
+            FROM runtime_check_events WHERE checked_at>? AND checked_at<=?
+            GROUP BY source_id,platform ORDER BY attempted DESC, source_id LIMIT 400''',
+            (now-seconds,now)).fetchall()
+        sources=[{
+            'source_id':row['source_id'],'platform':row['platform'],
+            'attempted':row['attempted'],'completed':row['completed'],
+            'content_verified':row['content_verified'],'ok_checks':row['ok_checks'],
+            'access_restrictions':row['access_restrictions'],'timeouts':row['timeouts'],
+            'last_checked_at':row['last_checked_at'],
+            'success_rate':(round(row['ok_checks']/row['attempted'],3) if row['attempted'] else None),
+        } for row in source_rows]
         result[label]={'since':since,'complete_window':complete,'platforms':platforms,
+                       'sources':sources,
                        'scope':'durably staged checks; insertion counts require archive acknowledgement; incomplete windows are not totals'}
     return result

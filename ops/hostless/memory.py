@@ -105,9 +105,13 @@ def can_admit(*, kind='any', budget_bytes=DEFAULT_BUDGET_BYTES, reserve_bytes=No
     """Admit a new collector only when headroom covers the lane reserve.
 
     kind:
-      light   — telegram/rss/youtube HTTP readers
+      light   — telegram/rss/youtube HTTP readers (and embed-first social)
       browser — facebook/vk/ok/threads Chromium lanes
       any     — conservative default (browser-sized reserve)
+
+    Critical pressure still blocks Chromium. One light reader may continue when
+    free RAM still covers LIGHT_RESERVE so Instagram/TikTok/X are not fully
+    starved while delivery reclaims memory.
     """
     if kind == 'light':
         reserve = LIGHT_RESERVE_BYTES if reserve_bytes is None else reserve_bytes
@@ -116,13 +120,17 @@ def can_admit(*, kind='any', budget_bytes=DEFAULT_BUDGET_BYTES, reserve_bytes=No
     else:
         reserve = BROWSER_RESERVE_BYTES if reserve_bytes is None else reserve_bytes
     level, measured = pressure_level(budget_bytes=budget_bytes)
-    if level == 'critical':
+    if level == 'critical' and kind != 'light':
         return False
     if level == 'warn' and kind == 'browser':
         return False
     limit = measured.get('container_limit_bytes')
     ceiling = min(budget_bytes, limit) if limit is not None else budget_bytes
     used = measured.get('container_bytes') if limit is not None else measured.get('process_tree_bytes')
+    free = None if used is None or ceiling is None else max(0, ceiling - used)
+    if level == 'critical' and kind == 'light':
+        # Soft critical: keep a single HTTP/embed lane alive without Chromium.
+        return free is not None and free > LIGHT_RESERVE_BYTES
     # Missing measurements never masquerade as zero memory use.
     return used is not None and used + reserve < ceiling
 

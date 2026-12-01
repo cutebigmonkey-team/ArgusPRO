@@ -38,7 +38,7 @@ class Limits:
         # Selective cloud batching may raise lane caps; native-only stays tight.
         platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
         if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-            platforms={'x','ok'}
+            platforms={'facebook','instagram','tiktok','vk','x','ok'}
         cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
         other_high=4 if cloud and platforms & {'x','tiktok','instagram'} else 2
         browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
@@ -221,28 +221,49 @@ class Loop:
             import memory as memory_mod
             mem_level,_measured=memory_mod.pressure_level()
             # Under critical pressure keep only one light lane so delivery can reclaim RAM.
+            # Soft-critical keeps one light lane; hard Chromium stays gated.
             telegram_n=0 if mem_level=='critical' else (1 if mem_level=='warn' else self.limits.telegram_sources)
-            fast_n=1 if mem_level=='critical' else self.limits.fast_sources
+            fast_n=1
             browser_n=0 if mem_level in {'warn','critical'} else self.limits.browser_sources
-            other_n=0 if mem_level=='critical' else self.limits.other_sources
+            # Regular social (instagram/tiktok/x) keeps a slot under warn/soft-critical
+            # so the Instagram backlog cannot starve forever behind browser denies.
+            try:
+                light_ok=self.can_admit(kind='light')
+            except TypeError:
+                light_ok=mem_level!='critical'
+            other_n=0
+            if light_ok:
+                other_n=self.limits.other_sources if mem_level=='ok' else 1
             lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
             lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
-            # Browser/other claim size expands under cloud providers so X/OK packs
-            # can batch; native Hostless stays at one source per browser child.
+            # Priority platforms for selective cloud (unpaid until token approved).
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'x','ok'}
-            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level=='ok'
+                allow={'facebook','instagram','tiktok','vk','x','ok'}
+            # Cloud Actor batches are light (no local Chromium) — admit under warn.
+            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level in {'ok','warn'}
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
             other_cloud=cloud and bool(allow & {'x','tiktok','instagram'})
             browser_claim=self.limits.cloud_claim_limit(1) if browser_cloud else 1
-            other_claim=self.limits.cloud_claim_limit(other_n) if other_cloud else max(1,other_n)
-            lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
+            other_claim=self.limits.cloud_claim_limit(1) if other_cloud else 1
+            cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
+            if browser_cloud and browser_n==0 and mem_level=='warn' and cloud_browser_plats:
+                # HTTP Actor path for browser-class social without local Playwright.
+                lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
+            else:
+                lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
             if other_n:
-                lanes.append(('other',{'regular'},other_claim,None,()))
+                # Alternate Instagram vs other regulars so 628 IG sources get turns.
+                tick=int(time.time()//30)
+                if tick%2==0:
+                    lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
+                    lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
+                else:
+                    lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
+                    lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
             for lane,classes,limit,platforms,excluded in lanes:
                 if lane in self.jobs:continue
-                kind='browser' if 'browser' in classes else 'light'
+                kind='browser' if ('browser' in classes and not lane.startswith('cloud-')) else 'light'
                 try:
                     admitted=self.can_admit(kind)
                 except TypeError:
@@ -254,8 +275,9 @@ class Loop:
                 # pace=True spaces native readers; selective cloud batches need
                 # several same-platform sources in one claim.
                 use_pace=not ((browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes))
+                claim_platforms=platforms if isinstance(platforms,set) or platforms is None else set(platforms)
                 sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
-                                            platforms=platforms,exclude_platforms=excluded,pace=use_pace)
+                                            platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
                 if sources:
                     from catchup import catchup_for_lane
                     catchup=catchup_for_lane(classes,memory_level=mem_level)

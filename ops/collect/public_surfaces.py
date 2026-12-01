@@ -20,6 +20,8 @@ def wall_surface(source):
         user=re.fullmatch(r'id(\d+)',path)
         if user:
             return ('https://m.vk.com/wall'+user[1],source)
+        # Screen-name walls: keep catalogue URL; browser_public adds m.vk.com fallback.
+        # Do not invent club IDs — anonymous resolve happens via redirect on navigation.
     # VK's readable widget is excluded: its robots policy disallows /widget_*.
     if platform=='ok' and p.hostname in {'ok.ru','www.ok.ru'} and re.fullmatch(r'group/\d+',path):
         public_path=OK_ALIASES.get(path.split('/')[1],path)

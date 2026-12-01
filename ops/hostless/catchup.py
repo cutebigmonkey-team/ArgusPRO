@@ -28,14 +28,27 @@ def catchup_active(*, now=None):
     return False
 
 
-def catchup_for_lane(classes, *, memory_level='ok'):
-    """History backfill is light-lane only and pauses under RAM pressure.
+def catchup_since():
+    """Optional ISO floor for missed publications (default 14.11.2026 outage)."""
+    raw = (os.getenv('ARGUS_CATCHUP_SINCE') or '2026-11-14T00:00:00+00:00').strip()
+    try:
+        value = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value
 
-    Native live polling keeps the five-minute target; Apify intervals are separate.
-    Browser/regular Chromium-adjacent children must not deepen history on Hostless Free.
+
+def catchup_for_lane(classes, *, memory_level='ok'):
+    """History backfill for light + regular social; pauses under RAM pressure.
+
+    Fast lanes recover telegram/rss/youtube. Regular recovers Instagram/TikTok/X
+    via embed-first readers. Browser Chromium children stay live-only on Free.
     """
     if not catchup_active():
         return False
     if memory_level in {'warn', 'critical'}:
         return False
-    return bool(set(classes or ()) & {'fast'})
+    classes = set(classes or ())
+    return bool(classes & {'fast', 'regular'})

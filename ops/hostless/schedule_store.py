@@ -225,9 +225,10 @@ class ScheduleStore:
         probed=set()
         for row in first+rest:
             source=json.loads(row['source'])
-            spacing={'instagram':5,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':3,'vk':2,'ok':2,'x':3}.get(source['platform'],0)
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(source['platform'],0)
             last=self.execute('SELECT * FROM runtime_reader_pacing WHERE group_key=?',(source['platform'],)).fetchone() if spacing else None
-            if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+5)):continue
+            # Instagram finished spacing kept short so 628 due sources rotate.
+            if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
             group_key=request_group(source)
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue

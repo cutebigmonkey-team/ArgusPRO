@@ -427,6 +427,18 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
         if items:return items,'ok',attempts
+        # Embed profile before Chromium: logged-out main IG page is usually a login wall.
+        from public_embeds import collect as embed
+        try:
+            items=await asyncio.wait_for(asyncio.to_thread(embed,source,limit),timeout=18)
+            count=len(items)
+            items=candidate_audit.windowed(items)
+            status='ok' if items else 'stale_feed_only' if count else 'no_public_posts'
+        except Exception as error:
+            status=error_code(error)
+        attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
+        if items or status.startswith('robots_') or status in ('http_401','http_403','http_429','login_required','challenge_required'):
+            return items,status,attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from embed_social import collect as embed_collect, STOP
         items, extra_attempts = await embed_collect(source,min(limit,100))
@@ -586,6 +598,15 @@ async def run(args):
     batch_time=dt.datetime.now(dt.timezone.utc)
     hours=0 if backfill else getattr(args,'window_hours',0)
     since=batch_time-dt.timedelta(hours=hours) if hours and not catalog.get('permalink_backfill') else None
+    # Hostless catch-up after 14.11.2026 outage: floor missed pubs without cookies.
+    if backfill and since is None:
+        raw=(os.getenv('ARGUS_CATCHUP_SINCE') or os.getenv('ARGUS_BACKFILL_SINCE') or '2026-11-14T00:00:00+00:00').strip()
+        try:
+            since=dt.datetime.fromisoformat(raw.replace('Z','+00:00'))
+            if since.tzinfo is None:
+                since=since.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            since=None
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
