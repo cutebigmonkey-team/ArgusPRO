@@ -39,7 +39,8 @@ class SessionStoreTests(unittest.TestCase):
             open_session(dsn,'schema',emit,Mock())
         factory.assert_not_called()
         self.assertEqual(str(caught.exception),'database_pooler_tenant_required')
-        self.assertEqual(emit.call_args_list[0].args[0],'database_endpoint')
+        self.assertEqual(emit.call_args_list[0].args[0],'database_session_retry')
+        self.assertEqual(emit.call_args_list[0].kwargs['error_code'],'database_endpoint_probe')
         self.assertEqual(emit.call_args_list[0].kwargs['user_shape'],'postgres')
         self.assertEqual(emit.call_args_list[0].kwargs['host_class'],'supabase_pooler')
         self.assertNotIn('secret',str(emit.call_args_list))
@@ -51,9 +52,10 @@ class SessionStoreTests(unittest.TestCase):
             self.assertIs(open_session('postgresql://u:p@db.example:5432/postgres','schema',emit,wait,jitter=lambda a,b:0),journal)
         self.assertEqual(factory.call_count,2);wait.assert_called_once_with(1)
         events=[call.args[0] for call in emit.call_args_list]
-        self.assertEqual(events[0],'database_endpoint')
-        self.assertIn('database_session_retry',events)
-        retry=next(c for c in emit.call_args_list if c.args[0]=='database_session_retry')
+        self.assertEqual(events[0],'database_session_retry')
+        self.assertEqual(emit.call_args_list[0].kwargs['error_code'],'database_endpoint_probe')
+        retry=next(c for c in emit.call_args_list
+                   if c.args[0]=='database_session_retry' and c.kwargs.get('error_code')=='database_connection_failed')
         self.assertEqual(retry.kwargs['error_code'],'database_connection_failed')
         self.assertNotIn('postgresql://u:p@',str(emit.call_args_list))
 

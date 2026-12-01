@@ -39,21 +39,27 @@ def endpoint_shape(dsn):
     Never includes password, user local-part beyond a coarse class, or query
     values other than sslmode.
     """
+    missing = {
+        'scheme': None,
+        'user_shape': 'missing',
+        'host_class': 'missing',
+        'port': None,
+        'db_shape': 'missing',
+        'sslmode_in_url': None,
+        'has_password': False,
+    }
     if not dsn or not isinstance(dsn, str):
-        return {
-            'scheme': None,
-            'user_shape': 'missing',
-            'host_class': 'missing',
-            'port': None,
-            'db_shape': 'missing',
-            'sslmode_in_url': None,
-            'has_password': False,
-        }
-    parsed = urlparse(dsn.strip())
-    user = unquote(parsed.username or '')
-    host = (parsed.hostname or '').lower()
-    db = (parsed.path or '/').lstrip('/')
-    query = parse_qs(parsed.query)
+        return missing
+    try:
+        parsed = urlparse(dsn.strip())
+        user = unquote(parsed.username or '')
+        host = (parsed.hostname or '').lower()
+        db = (parsed.path or '/').lstrip('/')
+        query = parse_qs(parsed.query)
+        port = parsed.port
+    except ValueError:
+        # lib/urlparse raises ValueError on non-numeric ports; never surface DSN text.
+        return missing
     if user == 'postgres':
         user_shape = 'postgres'
     elif re.fullmatch(r'postgres\.[A-Za-z0-9]+', user or ''):
@@ -85,7 +91,7 @@ def endpoint_shape(dsn):
         'scheme': parsed.scheme or None,
         'user_shape': user_shape,
         'host_class': host_class,
-        'port': parsed.port,
+        'port': port,
         'db_shape': db_shape,
         'sslmode_in_url': sslmode,
         'has_password': bool(parsed.password),

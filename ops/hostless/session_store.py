@@ -6,7 +6,7 @@ DSN rewriting. Transaction pooling is unsupported: use a direct/session endpoint
 import hashlib
 import random
 import ssl
-from startup import StartupCheckFailed, known_code
+from startup import CODES, StartupCheckFailed, known_code
 
 
 def failure_code(error):
@@ -42,7 +42,27 @@ def failure_code(error):
         'connection refused','connection timed out','timeout expired','could not translate host name',
         'name or service not known','connection reset','server closed the connection')):
         return 'database_connection_failed'
+    if isinstance(error,ValueError):
+        message=str(error)
+        if message=='database_url_required':
+            return 'configuration_missing'
+        if message in {'invalid_journal_schema','invalid_startup_classification'}:
+            return 'database_initialization_failed'
     return 'database_initialization_failed'
+
+
+def _raise(code):
+    # Prefer precise codes when present in this build; otherwise fall back to a
+    # long-standing DATABASE_CODES member so StartupCheckFailed cannot raise
+    # ValueError(invalid_startup_classification) on partial rollouts.
+    if code not in CODES:
+        fallback={
+            'database_pooler_tenant_required':'database_authentication_failed',
+            'database_transaction_pool_unsupported':'database_connection_failed',
+            'database_tls_ca_missing':'database_tls_verification_failed',
+        }.get(code,'database_initialization_failed')
+        code=fallback if fallback in CODES else 'database_initialization_failed'
+    raise StartupCheckFailed(code)
 
 
 def journal_class():
@@ -73,11 +93,23 @@ def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
                'database_connection_failed','database_initialization_retryable'}
     ca_path=sslrootcert_path()
     shape=endpoint_shape(dsn)
-    emit('database_endpoint', **shape, sslmode='verify-full',
-         sslrootcert=('supabase_ca_bundle' if ca_path else 'missing'))
+    # Reuse an existing event name with safe string fields only (no secrets).
+    emit('database_session_retry',
+         error_code='database_endpoint_probe',
+         attempt=0,
+         retry_seconds=0,
+         user_shape=str(shape.get('user_shape') or 'missing'),
+         host_class=str(shape.get('host_class') or 'missing'),
+         port=int(shape['port'] or 0),
+         db_shape=str(shape.get('db_shape') or 'missing'),
+         scheme=str(shape.get('scheme') or 'missing'),
+         sslmode='verify-full',
+         sslrootcert=('supabase_ca_bundle' if ca_path else 'missing'),
+         has_password=bool(shape.get('has_password')),
+         codes_pooler_tenant=('database_pooler_tenant_required' in CODES))
     blocked=pooler_endpoint_code(shape, ca_path)
     if blocked:
-        raise StartupCheckFailed(blocked)
+        _raise(blocked)
     factory=journal_class()
     for attempt in range(1,attempts+1):
         try:
@@ -92,7 +124,7 @@ def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
         except Exception as error:
             code=failure_code(error)
             if code not in retryable or attempt==attempts:
-                raise StartupCheckFailed(code) from None
+                _raise(code)
             delay=min(30,2**(attempt-1))+jitter(0,1)
             emit('database_session_retry',error_code=code,attempt=attempt,retry_seconds=round(delay,3))
-            if wait(delay):raise StartupCheckFailed('database_startup_cancelled') from None
+            if wait(delay):_raise('database_startup_cancelled')
