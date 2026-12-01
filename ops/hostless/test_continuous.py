@@ -116,6 +116,29 @@ class ContinuousTests(unittest.TestCase):
         self.assertIsNone(self.store.read_json('collection-cursors.json'))
         self.assertGreater(loop.retry_at,0)
 
+    def test_maintenance_failure_does_not_block_assemble_or_delivery(self):
+        events=[]
+        loop=self.loop()
+        loop.emit=lambda name,**fields:events.append((name,fields))
+        loop.maintenance=lambda:(_ for _ in ()).throw(ValueError('analytics_snapshot_too_large'))
+        loop.limits=Limits(maintenance_seconds=60)
+        loop.next_maintenance=0
+        loop.tick()
+        deadline=time.monotonic()+2
+        while loop.future is not None and not loop.future.done() and time.monotonic()<deadline:
+            time.sleep(.005)
+        loop.tick()
+        self.assertTrue(any(name=='maintenance_retry' for name,_ in events))
+        self.assertEqual(loop.retry_at,0)
+        source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
+        deadline=time.monotonic()+5
+        while self.feed.index.count()==0:
+            loop.tick()
+            if time.monotonic()>deadline:self.fail('maintenance failure blocked delivery')
+            time.sleep(.005)
+        self.finish(loop)
+        self.assertGreater(self.feed.index.count(),0)
+
     def test_historical_pending_survives_restart_and_replay_ack_is_atomic(self):
         source=self.schedule.claim(time.time(),limit=1)[0]
         job=Job([source]);job.poll(self.schedule);self.stage(2*1024**2)

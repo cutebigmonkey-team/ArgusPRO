@@ -59,15 +59,20 @@ class IndexedFeedJournal(FeedJournal):
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
             self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
             self.verify_head()
-            self.compacted=time.monotonic();self.pages=len(pages);self.bytes=0
+            # Historical live pages are already durable on Drive. Counting them
+            # toward compaction forced a full catalog rewrite before collectors
+            # could deliver and exhausted the single Free-tier archive writer.
+            boot_pages=len(pages)
+            self.compacted=time.monotonic();self.pages=0;self.bytes=0
             self.last_write_seconds=None;self.verified_state=None;self.monitor=None;self.catalog=None
             self.cursor=None
             if restore_cursors:self.restore_cursors()
             # Analytics is deferred until first maintenance publish — startup only
             # needs the dedup identity index for safe fresh collection.
             self._analytics_sources=(store.read_json('sources.json') or {}).get('sources',[])
+            self._analytics_ready=False
             self.changed=[];self.reconciled=False
-            observe('index_bootstrap_after',rows=rows_put,pages=self.pages)
+            observe('index_bootstrap_after',rows=rows_put,pages=boot_pages)
         except BaseException:
             self.close();raise
 
@@ -86,6 +91,8 @@ class IndexedFeedJournal(FeedJournal):
     def restore_cursors(self):
         from cursor_journal import CursorJournal
         self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
+        # Historical cursor pages are durable; compact only growth from this process.
+        self.cursor.pages=0;self.cursor.bytes=0;self.cursor.compacted=time.monotonic()
 
     def commit(self,snapshot,previous,base):
         # Existing upload, page integrity, fencing and final HEAD readback protocol.
@@ -157,17 +164,37 @@ class IndexedFeedJournal(FeedJournal):
             self.verified_state=commit(self.store,report,snapshot=self.snapshot,return_state=True,
                                        identities=self.index,news_items=self.index.news(),
                                        previous_state=self.cursor.state,persist=self.cursor.commit,commit_key=package_id)
+        self._analytics_ready=True
         return {'state':copy.deepcopy(self.verified_state),'changed':self.changed,
                 'archive_posts':self.index.count(),'feed_sequence':sequence(self.head)}
 
     def maintenance(self,report):
         # Throttled separately from microbatch delivery; streams rows from disk.
+        # Compact/analytics must never block the sole archive writer: historical
+        # rebuilds and oversized analytics snapshots are skipped until growth
+        # from this process makes them necessary and safe.
         from publish_incremental import write_monitor
-        self.compact()
-        self.cursor.compact()
-        self.publish_analytics()
+        skipped=[]
+        for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
+            try:action()
+            except ValueError as error:
+                code=str(error) or type(error).__name__
+                if code in {'compaction_readback','feed_compaction_required','cursor_compaction_readback'}:
+                    skipped.append(code);continue
+                raise
+        if self._analytics_ready:
+            try:self.publish_analytics()
+            except ValueError as error:
+                code=str(error) or type(error).__name__
+                if code in {'analytics_snapshot_too_large','analytics_readback_failed',
+                            'analytics_pointer_readback_failed'}:
+                    skipped.append(code)
+                else:raise
+        else:
+            skipped.append('analytics_deferred_until_delivery')
         self.monitor=write_monitor(self.store,report,self.snapshot,
                                    verified_state=self.verified_state,catalog=self.catalog)
+        if skipped:self.monitor={**(self.monitor or {}), 'maintenance_skipped':skipped}
         return self.monitor
 
     def close(self):

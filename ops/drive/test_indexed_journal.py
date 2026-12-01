@@ -111,9 +111,25 @@ class IndexedJournalTests(unittest.TestCase):
             return read(name,limit)
         with patch.object(self.store,'read_bytes',side_effect=count):
             restored=IndexedFeedJournal(self.store)
-            try:self.assertEqual(restored.index.count(),4)
+            try:
+                self.assertEqual(restored.index.count(),4)
+                # Historical pages must not force compact before fresh delivery.
+                self.assertEqual(restored.pages,0)
+                self.assertFalse(restored._analytics_ready)
             finally:restored.close()
         self.assertEqual(len(calls),3);self.assertTrue(all(n==1 for n in calls.values()))
+
+    def test_maintenance_skips_deferred_analytics_before_delivery(self):
+        for n in range(1,3):self.feed.deliver(self.package(n),self.report())
+        restored=IndexedFeedJournal(self.store,restore_cursors=True)
+        try:
+            restored.catalog={'sources':[]}
+            with patch.object(restored,'publish_analytics') as publish,\
+                 patch('publish_incremental.write_monitor',return_value={'format':'argus-monitor-v1'}):
+                monitor=restored.maintenance(self.report())
+            publish.assert_not_called()
+            self.assertIn('analytics_deferred_until_delivery',monitor.get('maintenance_skipped',[]))
+        finally:restored.close()
 
     def test_ambiguous_head_retry_never_reloads_full_archive(self):
         package=self.package(1);report=self.report();write=self.store.json;lost=[False]

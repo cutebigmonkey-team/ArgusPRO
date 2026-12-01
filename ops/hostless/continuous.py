@@ -141,16 +141,25 @@ class Loop:
                 if code:self.emit('collector_batch_interrupted',exit_code=code,lane=lane)
         if self.future is not None and self.future.done():
             delivered=False
+            kind=self.kind
             try:
                 self.future.result()
             except Exception as error:
-                self.failures+=1
-                delay=max(retry_after(error),min(300,2**min(self.failures,8)))
-                self.retry_at=now+delay+random.uniform(0,1)
-                self.emit('delivery_retry' if self.kind=='delivery' else 'maintenance_retry',
-                          error_type=type(error).__name__,retry_seconds=self.retry_at-now)
+                code=str(error) if isinstance(error,ValueError) and str(error).isidentifier() else None
+                if kind=='delivery':
+                    self.failures+=1
+                    delay=max(retry_after(error),min(300,2**min(self.failures,8)))
+                    self.retry_at=now+delay+random.uniform(0,1)
+                    self.emit('delivery_retry',error_type=type(error).__name__,
+                              error_code=code,retry_seconds=self.retry_at-now)
+                else:
+                    # Maintenance shares the sole Drive executor with delivery.
+                    # Never park assemble/deliver behind maintenance backoff.
+                    self.next_maintenance=now+self.limits.maintenance_seconds
+                    self.emit('maintenance_retry',error_type=type(error).__name__,
+                              error_code=code,retry_seconds=0)
             else:
-                if self.kind=='delivery':
+                if kind=='delivery':
                     self.pending.acknowledge(self.item)
                     self.on_delivery()
                     delivered=True
