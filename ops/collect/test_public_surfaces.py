@@ -13,6 +13,8 @@ class PublicSurfacesTests(unittest.TestCase):
     def test_vk_club_uses_public_numeric_wall(self):
         source={'platform':'vk','url':'https://vk.com/club30854744'}
         self.assertEqual(wall_surface(source),('https://m.vk.com/wall-30854744',source))
+        self.assertEqual(wall_surface({'platform':'vk','url':'https://m.vk.ru/club1'}),
+                         ('https://m.vk.com/wall-1',{'platform':'vk','url':'https://m.vk.ru/club1'}))
 
     def test_ok_topics_does_not_change_catalogue_identity(self):
         source={'id':'tass','platform':'ok','url':'https://ok.ru/group/51773151707254'}

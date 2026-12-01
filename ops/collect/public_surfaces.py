@@ -13,7 +13,7 @@ def wall_surface(source):
     path=p.path.strip('/')
     # VK club/public pages often bounce anonymous browser sessions to login.*.
     # The numeric wall feed stays on vk hosts and matches wall_owner().
-    if platform=='vk' and p.hostname in {'vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru'}:
+    if platform=='vk' and p.hostname in {'vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'}:
         club=re.fullmatch(r'(?:club|public)(\d+)',path)
         if club:
             return ('https://m.vk.com/wall-'+club[1],source)

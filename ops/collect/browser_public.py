@@ -225,6 +225,11 @@ async def collect(browser,source,limit):
         # Use the platform's expressly public feed, not a login-dependent wall.
         targets=[surface[0]]
         scope=surface[1]
+        # Mobile VK walls sometimes bounce; keep desktop wall + catalogue URL as
+        # same-owner fallbacks before declaring unexpected_destination.
+        if platform=='vk' and surface[0].startswith('https://m.vk.com/wall'):
+            targets.append('https://vk.com/' + surface[0].split('https://m.vk.com/',1)[1])
+            targets.append(source['url'])
     if platform=='x' and parsed.path.rstrip('/')=='/search':
         from x_api import target as x_target
         if not x_target(source):raise ValueError('x_search_query_required')
@@ -244,8 +249,8 @@ async def collect(browser,source,limit):
                 if page_error(page.url,'') == 'login_required':raise ValueError('login_required')
                 host=urlsplit(page.url).hostname or ''
                 if platform in ('vk','ok') and host not in HOSTS[platform]:
-                    # Anonymous VK often lands on login.*/id.*; report access, not a false destination.
-                    if platform=='vk' and (host.startswith('login.') or host.startswith('id.')):
+                    # Anonymous VK often lands on login.*/id.*/oauth.*; report access, not a false destination.
+                    if platform=='vk' and (host.startswith(('login.','id.','oauth.')) or 'login' in host):
                         raise ValueError('login_required')
                     raise ValueError('unexpected_destination')
                 await page.wait_for_timeout(1200)

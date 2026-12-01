@@ -37,7 +37,7 @@ HOSTS = {
     'facebook': ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'),
     'instagram': ('instagram.com','www.instagram.com'),
     'tiktok': ('tiktok.com','www.tiktok.com','vt.tiktok.com','vm.tiktok.com'), 'threads': ('threads.net','www.threads.net','threads.com','www.threads.com'),
-    'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru'),
+    'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'),
     'ok': ('ok.ru','www.ok.ru','m.ok.ru'), 'max': ('max.ru','web.max.ru','www.max.ru'),
     'reddit': ('reddit.com','www.reddit.com','old.reddit.com'),
     'rutube': ('rutube.ru','www.rutube.ru'), 'whatsapp': ('whatsapp.com','www.whatsapp.com'),
