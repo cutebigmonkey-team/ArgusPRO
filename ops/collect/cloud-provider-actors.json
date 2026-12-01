@@ -2,55 +2,95 @@
   "platforms": ["facebook", "instagram", "threads", "tiktok", "x", "vk", "ok"],
   "actors": {
     "facebook": {
-      "id": "",
+      "id": "apify~facebook-posts-scraper",
+      "actor_id": "KoJrdxJCTtpon81KY",
       "crawlee_name": "argus-facebook-public",
       "apify_secondary": "apify/facebook-posts-scraper",
-      "notes": "Deploy ops/crawlee-cloud/actors/facebook on Crawlee Cloud first. Apify secondary needs ARGUS_CLOUD_ACTOR_FACEBOOK=apify~facebook-posts-scraper and burns PPE credits."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "notes": "Verified public PPE Actor. Native remains primary; Apify only via explicit ARGUS_CLOUD_PLATFORMS allowlist."
     },
     "instagram": {
-      "id": "",
+      "id": "apify~instagram-scraper",
+      "actor_id": "shu8hvrXbJbY3Eb9W",
       "crawlee_name": "argus-instagram-public",
       "apify_secondary": "apify/instagram-scraper",
-      "notes": "Previous pin ZOChpvBhFGxNLydzz is gone (record-or-token-not-found). Deploy Crawlee Actor or set ARGUS_CLOUD_ACTOR_INSTAGRAM to a verified Apify Actor id."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "notes": "Verified public PPE Actor. Not in X/OK pilot allowlist."
     },
     "threads": {
       "id": "logiover~threads-scraper",
+      "actor_id": "aJ3YkjI9lFva5zbFe",
       "crawlee_name": "argus-threads-public",
       "apify_secondary": "logiover/threads-scraper",
-      "notes": "Verified public Apify Actor aJ3YkjI9lFva5zbFe; mirror as argus-threads-public on Crawlee Cloud for primary path."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "notes": "Verified public PPE Actor. Not in X/OK pilot allowlist."
     },
     "tiktok": {
-      "id": "",
+      "id": "clockworks~free-tiktok-scraper",
+      "actor_id": "OtzYfK1ndEGdwWFKQ",
       "crawlee_name": "argus-tiktok-public",
       "apify_secondary": "clockworks/free-tiktok-scraper",
-      "notes": "Deploy Crawlee Actor; Apify secondary is PPE and schema-sensitive."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "notes": "Native TikTok already yields posts; keep off Apify allowlist."
     },
     "x": {
-      "id": "",
+      "id": "apidojo~tweet-scraper",
+      "actor_id": "61RPP7dywgiy0JPD0",
       "crawlee_name": "argus-x-public",
       "apify_secondary": "apidojo/tweet-scraper",
-      "notes": "Deploy Crawlee Actor; Apify secondary expects search/startUrls shapes."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.0004,
+      "max_usd_per_run": 0.01,
+      "notes": "Pilot platform. Anonymous startUrls/twitterHandles only. ~$0.0004/tweet FREE. maxTotalChargeUsd=0.01."
     },
     "vk": {
-      "id": "",
+      "id": "piotrv1001~vk-posts-scraper",
+      "actor_id": "bUcMrU3xeDZXF3JfP",
       "crawlee_name": "argus-vk-public",
       "apify_secondary": "piotrv1001/vk-posts-scraper",
-      "notes": "Deploy Crawlee Actor; Apify secondary supports includeComments without VK login."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "notes": "Native VK currently yields posts; keep off Apify allowlist."
     },
     "ok": {
-      "id": "",
+      "id": "codenest~ok-ru-post-scraper",
+      "actor_id": "Pk58pt7CWSQ4fOcsW",
       "crawlee_name": "argus-ok-public",
       "apify_secondary": "codenest/ok-ru-post-scraper",
-      "notes": "Deploy Crawlee Actor; Apify OK scrapers are expensive PPE (~$0.02/post on FREE)."
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.02,
+      "max_usd_per_run": 0.12,
+      "notes": "Pilot platform. Anonymous URLs only. ~$0.02/post FREE. maxTotalChargeUsd=0.12 for ≤3 posts × batch."
     }
   },
   "apify_base": "https://api.apify.com/v2",
   "defaults": {
-    "max_posts": 5,
+    "mode": "fallback",
+    "max_posts": 3,
     "timeout_seconds": 60,
-    "daily_apify_run_budget": 80,
-    "monthly_apify_usd_budget": 83,
+    "daily_apify_run_budget": 6,
+    "monthly_apify_usd_budget": 1.0,
     "reserve_usd_per_run": 0.05,
-    "batch_size": 12
+    "batch_size": 4,
+    "batch_wait_seconds": 2.0,
+    "min_interval_seconds": 3600,
+    "max_usd_per_run": 0.15,
+    "platforms_allowlist": ["x", "ok"]
+  },
+  "coverage_math": {
+    "note": "Full 351/5min Apify sweeps are rejected. Pilot uses native-first fallback for x,ok only with daily_run_budget=6 and monthly_usd=1.00 pending explicit cost approval."
   }
 }

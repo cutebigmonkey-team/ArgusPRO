@@ -26,3 +26,16 @@ def catchup_active(*, now=None):
             current = current.replace(tzinfo=timezone.utc)
         return current < deadline
     return False
+
+
+def catchup_for_lane(classes, *, memory_level='ok'):
+    """History backfill is light-lane only and pauses under RAM pressure.
+
+    Native live polling keeps the five-minute target; Apify intervals are separate.
+    Browser/regular Chromium-adjacent children must not deepen history on Hostless Free.
+    """
+    if not catchup_active():
+        return False
+    if memory_level in {'warn', 'critical'}:
+        return False
+    return bool(set(classes or ()) & {'fast'})

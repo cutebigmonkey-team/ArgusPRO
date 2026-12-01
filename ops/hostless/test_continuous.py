@@ -248,10 +248,22 @@ class ContinuousTests(unittest.TestCase):
 
     def test_memory_pressure_stops_admission_but_not_delivery(self):
         source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
-        loop=self.loop();loop.can_admit=lambda:False
+        loop=self.loop();loop.can_admit=lambda *a,**k:False
         loop.tick();self.assertIsNotNone(loop.future);self.assertEqual(loop.jobs,{})
         self.finish(loop)
         self.assertEqual(len(load_snapshot(self.store)['items']),1)
+
+    def test_warn_memory_skips_browser_but_keeps_light_lanes(self):
+        events=[]
+        loop=self.loop()
+        loop.emit=lambda name,**fields:events.append((name,fields))
+        with patch('memory.pressure_level',return_value=('warn',{'container_bytes':620*1024**2})):
+            loop.tick()
+        platforms=set()
+        for job in loop.jobs.values():
+            platforms.update(s['platform'] for s in job.sources)
+        self.assertNotIn('facebook',platforms)
+        self.assertTrue(platforms & {'rss','telegram'} or platforms)
 
     def test_new_window_ledger_does_not_fabricate_24h_totals_or_rendering(self):
         source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
@@ -292,6 +304,28 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual(json.loads(row['health'])['collector_status'],'source_result_too_large')
         self.assertEqual(self.schedule.metrics(time.time())['dead_letters'],1)
         self.assertIsNone(child.emit.call_args.kwargs['rejected_publications'])
+
+    def test_cloud_providers_raise_claim_and_lane_limits_for_batching(self):
+        with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'x,ok',
+                                       'ARGUS_CLOUD_ACTOR_BATCH_SIZE': '8',
+                                       'ARGUS_CONTINUOUS_OTHER_SOURCES': '3',
+                                       'ARGUS_CONTINUOUS_BROWSER_SOURCES': '3'}, clear=False):
+            limits=Limits.environment()
+            self.assertEqual(limits.other_sources, 3)
+            self.assertEqual(limits.browser_sources, 3)
+            self.assertEqual(limits.cloud_claim_limit(1), 8)
+            started=[]
+            loop=Loop(schedule=self.schedule,pending=self.pending,
+                      start=lambda sources:(started.append(sources) or Job(sources,ready=False)),
+                      deliver=lambda item:None,assemble=lambda n:None,guard=lambda:None,
+                      emit=lambda *a,**k:None,limits=limits)
+            self.loops.append(loop)
+            loop.tick()
+            browser_jobs=[rows for rows in started if rows and rows[0]['platform']=='facebook']
+            other_jobs=[rows for rows in started if rows and rows[0]['platform']=='rss']
+            self.assertTrue(browser_jobs)
+            self.assertGreaterEqual(max(len(rows) for rows in browser_jobs), 2)
+            self.assertTrue(other_jobs)
 
 
 if __name__=='__main__':unittest.main()

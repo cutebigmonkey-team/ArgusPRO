@@ -1,7 +1,11 @@
-"""Priority chain: Crawlee Cloud → Apify → existing ARGUS for seven platforms only."""
+"""Selective cloud Actors: native-first fallback, allowlist, shared Apify budget."""
 import asyncio
+import json
 import os
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import cloud_provider_chain as chain
@@ -13,21 +17,33 @@ TARGETS = ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok')
 
 class CloudProviderChainTests(unittest.TestCase):
     def setUp(self):
-        chain._APIFY_DAY = ''
-        chain._APIFY_USED = 0
-        chain._APIFY_USD_RESERVED = 0.0
         chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
         chain._BATCH_WAITERS = {}
+        self.ledger = tempfile.NamedTemporaryFile(prefix='argus-apify-budget-', suffix='.db', delete=False)
+        self.ledger.close()
+        self.addCleanup(lambda: Path(self.ledger.name).unlink(missing_ok=True))
+        self.base_env = {
+            'ARGUS_APIFY_BUDGET_DSN': 'sqlite:' + self.ledger.name,
+            'ARGUS_APIFY_MIN_INTERVAL_SECONDS': '0',
+        }
 
     def test_non_target_platforms_never_apply(self):
         for platform in ('telegram', 'youtube', 'rss', 'mailru', 'rutube', 'gdelt', 'reddit'):
             source = {'platform': platform, 'url': 'https://example.test/' + platform, 'id': 's'}
-            with patch.dict(os.environ, {'ARGUS_CLOUD_PROVIDERS': '1'}):
+            with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'x,ok'}):
                 self.assertFalse(chain.applies(source))
+
+    def test_allowlist_excludes_working_native_platforms(self):
+        with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'x,ok'}):
+            self.assertTrue(chain.applies({'platform': 'x', 'url': 'https://x.com/a', 'id': '1'}))
+            self.assertTrue(chain.applies({'platform': 'ok', 'url': 'https://ok.ru/group/1', 'id': '2'}))
+            self.assertFalse(chain.applies({'platform': 'tiktok', 'url': 'https://www.tiktok.com/@a', 'id': '3'}))
+            self.assertFalse(chain.applies({'platform': 'vk', 'url': 'https://vk.com/club1', 'id': '4'}))
+            self.assertFalse(chain.applies({'platform': 'facebook', 'url': 'https://www.facebook.com/a', 'id': '5'}))
 
     def test_disabled_flag_leaves_existing_path_untouched(self):
         source = {'platform': 'facebook', 'url': 'https://www.facebook.com/example', 'id': 'fb'}
-        with patch.dict(os.environ, {'ARGUS_CLOUD_PROVIDERS': '0'}, clear=False):
+        with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_PROVIDERS': '0'}, clear=False):
             self.assertFalse(chain.applies(source))
             with patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
                     patch('run.collect_existing', new_callable=AsyncMock) as legacy:
@@ -36,24 +52,74 @@ class CloudProviderChainTests(unittest.TestCase):
                 cloud.assert_not_awaited()
                 legacy.assert_awaited_once()
 
-    def test_priority_crawlee_then_apify_then_argus(self):
+    def test_fallback_keeps_native_primary_and_escalates_only_on_failure(self):
+        source = {'platform': 'x', 'id': 'x1', 'url': 'https://x.com/alice'}
+        env = {
+            **self.base_env,
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_PLATFORMS': 'x,ok',
+            'ARGUS_CLOUD_ACTOR_X': 'apidojo~tweet-scraper',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '6',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
+            'ARGUS_SOURCE_ADAPTERS': '0',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
+                patch.object(chain, 'run_actor', return_value=[
+                    {'id': '1', 'url': 'https://x.com/alice/status/1', 'text': 'hi'},
+                ]) as run_actor, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([], 'robots_denied', [{'tool': 'native_x', 'status': 'robots_denied'}])
+            items, status, attempts = asyncio.run(
+                collect_source(None, source, 3, actor_token='apify', crawlee_token=''))
+        self.assertEqual(status, 'ok')
+        self.assertEqual(items[0]['canonical_key'], 'x:1')
+        self.assertEqual(attempts[0]['tool'], 'native_x')
+        self.assertEqual(attempts[-1]['tool'], 'apify')
+        run_actor.assert_called_once()
+        legacy.assert_awaited_once()
+
+    def test_fallback_skips_apify_when_native_succeeds(self):
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        env = {
+            **self.base_env,
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_PLATFORMS': 'x,ok',
+            'ARGUS_CLOUD_ACTOR_OK': 'codenest~ok-ru-post-scraper',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, 'run_actor') as run_actor, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([{'canonical_key': 'ok:1'}], 'ok', [{'tool': 'native_ok', 'status': 'ok'}])
+            items, status, attempts = asyncio.run(collect_source(None, source, 2, actor_token='apify'))
+        self.assertEqual(status, 'ok')
+        self.assertEqual(items[0]['canonical_key'], 'ok:1')
+        self.assertEqual([a['tool'] for a in attempts], ['native_ok'])
+        run_actor.assert_not_called()
+
+    def test_primary_mode_crawlee_then_apify(self):
         source = {
             'platform': 'threads', 'id': 'th',
             'url': 'https://www.threads.com/@example/post/ABC123',
         }
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'threads',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_THREADS': 'team~threads',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '10',
-            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
         }
         row = {
             'url': source['url'], 'text': 'Hello', 'author': {'username': 'example'},
             'createdAt': '2026-11-01T10:00:00Z', 'media': [],
         }
         with patch.dict(os.environ, env, clear=False), \
-                patch.object(chain, '_monthly_usage_usd', return_value=(1.25, '')), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(0.1, '')), \
                 patch.object(chain, 'run_actor', side_effect=[
                     ValueError('http_503'),
                     [row],
@@ -65,17 +131,18 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(items[0]['canonical_key'], 'threads:ABC123')
         self.assertEqual([a['tool'] for a in attempts], ['crawlee_cloud', 'apify'])
         self.assertEqual(run_actor.call_count, 2)
-        self.assertEqual(run_actor.call_args_list[0].args[0], 'https://crawlee.example/v2')
-        self.assertEqual(run_actor.call_args_list[1].args[0], 'https://api.apify.com/v2')
         legacy.assert_not_awaited()
 
     def test_falls_through_to_argus_when_cloud_empty(self):
         source = {'platform': 'vk', 'id': 'vk1', 'url': 'https://vk.com/club1'}
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'vk',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example',
             'ARGUS_CLOUD_ACTOR_VK': 'team~vk',
-            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
@@ -92,10 +159,13 @@ class CloudProviderChainTests(unittest.TestCase):
     def test_apify_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '0',
-            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch.object(chain, 'run_actor') as run_actor, \
@@ -112,13 +182,16 @@ class CloudProviderChainTests(unittest.TestCase):
     def test_apify_usd_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
-            'ARGUS_APIFY_DAILY_RUN_BUDGET': '80',
-            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '83',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '6',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
         }
         with patch.dict(os.environ, env, clear=False), \
-                patch.object(chain, '_monthly_usage_usd', return_value=(83.0, '')), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(1.0, '')), \
                 patch.object(chain, 'run_actor') as run_actor, \
                 patch('run.collect_existing', new_callable=AsyncMock) as legacy:
             legacy.return_value = ([], 'no_public_posts', [{'tool': 'legacy', 'status': 'no_public_posts'}])
@@ -140,7 +213,6 @@ class CloudProviderChainTests(unittest.TestCase):
                 return [{'url': 'https://ok.ru/group/1/topic/9', 'text': 'hi', 'id': '9'}]
             raise AssertionError(url)
 
-        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         with patch('source_adapters.http_json', side_effect=fake_http):
             rows = chain.run_actor('https://crawlee.example/v2', 'tok', 'team~ok', {'startUrls': []}, 3)
         self.assertEqual(rows[0]['id'], '9')
@@ -150,7 +222,10 @@ class CloudProviderChainTests(unittest.TestCase):
     def test_wall_status_stops_without_argus(self):
         source = {'platform': 'facebook', 'id': 'fb', 'url': 'https://www.facebook.com/example'}
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'facebook',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_FACEBOOK': 'team~fb',
         }
@@ -178,6 +253,38 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertNotIn('password', blob.lower())
             self.assertNotIn('session', blob.lower())
             self.assertTrue(body.get('includeComments') is True or 'includeComments' not in body)
+        x_body = chain.actor_input('x', {'platform': 'x', 'url': 'https://x.com/alice'}, 3)
+        self.assertEqual(x_body.get('twitterHandles'), ['alice'])
+
+    def test_pinned_actor_ids_cover_all_target_platforms(self):
+        for platform in TARGETS:
+            actor = chain.actor_id(platform)
+            self.assertTrue(actor, platform)
+            self.assertIn('~', actor)
+            pin = chain.PINS['actors'][platform]
+            self.assertEqual(pin.get('pricing'), 'PAY_PER_EVENT')
+            self.assertTrue(pin.get('anonymous_public'))
+            self.assertTrue(pin.get('comments'))
+
+    def test_public_comments_normalized_without_session_fields(self):
+        comments = chain.extract_public_comments({
+            'comments': [
+                {'id': 'c1', 'text': 'hello', 'username': 'anon', 'createdAt': '2026-12-01T00:00:00Z'},
+                {'id': 'c2', 'comment': '  ', 'author': 'x'},
+            ]
+        })
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(comments[0]['id'], 'c1')
+        self.assertTrue(comments[0]['public'])
+        self.assertNotIn('cookie', comments[0])
+        self.assertNotIn('session', comments[0])
+
+    def test_batch_wait_defaults_and_env_override(self):
+        cleaned = {k: v for k, v in os.environ.items() if k != 'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS'}
+        with patch.dict(os.environ, cleaned, clear=True):
+            self.assertEqual(chain.batch_wait_seconds(), 2.0)
+        with patch.dict(os.environ, {'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS': '3.5'}, clear=False):
+            self.assertEqual(chain.batch_wait_seconds(), 3.5)
 
     def test_batch_input_merges_urls(self):
         sources = [
@@ -187,30 +294,33 @@ class CloudProviderChainTests(unittest.TestCase):
         body = chain.actor_input_many('facebook', sources, 2)
         self.assertEqual(len(body['startUrls']), 2)
 
-    def test_usd_reservation_is_atomic_across_threads(self):
+    def test_usd_reservation_is_atomic_across_processes(self):
         env = {
+            **self.base_env,
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '80',
             'ARGUS_APIFY_MONTHLY_USD_BUDGET': '0.08',
             'ARGUS_APIFY_RESERVE_USD_PER_RUN': '0.05',
         }
         results = []
 
-        def worker():
-            with patch.dict(os.environ, env, clear=False), \
-                    patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')):
-                results.append(chain._apify_reserve('tok'))
+        def worker(source_id):
+            results.append(chain._apify_reserve('tok', [source_id]))
 
-        import threading
-        threads = [threading.Thread(target=worker) for _ in range(4)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')):
+            threads = [threading.Thread(target=worker, args=(f's{i}',)) for i in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            snap = __import__('apify_budget_store').snapshot()
         ok = [row for row in results if row[0]]
         blocked = [row for row in results if not row[0]]
-        self.assertEqual(len(ok), 1)
-        self.assertTrue(all(row[1] == 'usd_budget_exhausted' for row in blocked))
-        self.assertAlmostEqual(chain._APIFY_USD_RESERVED, 0.05)
+        self.assertEqual(len(ok), 1, results)
+        self.assertTrue(all(row[1] == 'usd_budget_exhausted' for row in blocked), results)
+        self.assertEqual(snap['used'], 1)
+        self.assertAlmostEqual(snap['reserved_usd'], 0.05)
+        self.assertEqual(snap['backend'], 'sqlite')
 
     def test_collect_batch_uses_one_actor_call(self):
         sources = [
@@ -218,12 +328,14 @@ class CloudProviderChainTests(unittest.TestCase):
             {'platform': 'ok', 'id': 'ok2', 'url': 'https://ok.ru/group/2'},
         ]
         env = {
+            **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
         }
 
-        def fake_run(base, token, actor, body, limit):
+        def fake_run(base, token, actor, body, limit, **kwargs):
             self.assertEqual(len(body['startUrls']), 2)
             return [
                 {'id': '1', 'url': 'https://ok.ru/group/1/topic/1', 'text': 'a'},

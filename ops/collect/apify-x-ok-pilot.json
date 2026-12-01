@@ -1,0 +1,79 @@
+{
+  "name": "argus-apify-x-ok-pilot",
+  "status": "awaiting_explicit_cost_approval",
+  "policy": {
+    "native_primary": true,
+    "native_target_interval_minutes": 5,
+    "apify_fallback_min_interval_seconds": 3600,
+    "cloud_mode": "fallback",
+    "platforms": ["x", "ok"],
+    "apify_only_after_native_failure": true,
+    "persistent_budget_backend": "supabase_postgres",
+    "budget_dsn_env": "ARGUS_APIFY_BUDGET_DSN"
+  },
+  "actors": {
+    "x": {
+      "id": "apidojo~tweet-scraper",
+      "free_tier_usd_per_tweet": 0.0004,
+      "maxTotalChargeUsd": 0.01,
+      "anonymous_public": true
+    },
+    "ok": {
+      "id": "codenest~ok-ru-post-scraper",
+      "free_tier_usd_per_post": 0.02,
+      "maxTotalChargeUsd": 0.12,
+      "anonymous_public": true
+    }
+  },
+  "cost_estimate_usd": {
+    "monthly_hard_cap": 1.0,
+    "daily_run_budget": 6,
+    "reserve_usd_per_run": 0.05,
+    "approval_phrase_required": "approve apify x/ok pilot $1"
+  },
+  "hostless_env": {
+    "ARGUS_CLOUD_PROVIDERS": "1",
+    "ARGUS_CLOUD_MODE": "fallback",
+    "ARGUS_CLOUD_PLATFORMS": "x,ok",
+    "ARGUS_CLOUD_ACTOR_X": "apidojo~tweet-scraper",
+    "ARGUS_CLOUD_ACTOR_OK": "codenest~ok-ru-post-scraper",
+    "ARGUS_APIFY_DAILY_RUN_BUDGET": "6",
+    "ARGUS_APIFY_MONTHLY_USD_BUDGET": "1.00",
+    "ARGUS_APIFY_RESERVE_USD_PER_RUN": "0.05",
+    "ARGUS_APIFY_MAX_USD_PER_RUN_X": "0.01",
+    "ARGUS_APIFY_MAX_USD_PER_RUN_OK": "0.12",
+    "ARGUS_CLOUD_ACTOR_BATCH_SIZE": "4",
+    "ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS": "2",
+    "ARGUS_APIFY_MIN_INTERVAL_SECONDS": "3600",
+    "ARGUS_APIFY_BUDGET_DSN": "<same-as-DATABASE_URL-session-pooler-after-password-rotation>",
+    "ARGUS_APIFY_TOKEN": "<set-only-after-explicit-approval>"
+  },
+  "live_test_checklist": [
+    "Rotate compromised PostgreSQL password; delete DSN-named Hostless env; update DATABASE_URL only",
+    "Deploy code with PG budget ledger + maxTotalChargeUsd",
+    "Set pilot env without ARGUS_APIFY_TOKEN first; confirm native X/OK still attempted and no Actor calls",
+    "After approval phrase: set token; run ≤2 sources (1 x + 1 ok); daily budget 2 for the dry day",
+    "Assert posts: original post_url, published_at/observed_at, public_comments when present",
+    "Assert drive_delivery_verified + platform_verified for x and ok",
+    "Confirm ARGUS UI shows the same canonical keys"
+  ],
+  "free_alternatives": {
+    "x": [
+      "Keep native/public syndication + source_adapters path first",
+      "Optional self-hosted RSSHub twitter routes (operator-owned, robots-respecting)",
+      "Do not rely on random Nitter mirrors (unstable / ToS-risk)",
+      "Official X API only with existing non-login app bearer if already provisioned — not a social user account"
+    ],
+    "ok": [
+      "Keep public ok.ru /topics HTML surfaces (public_surfaces.py)",
+      "Prefer catalog URLs that already expose public topic lists",
+      "No legitimate anonymous OK API found; HTML public pages remain the free path"
+    ]
+  },
+  "pre_activation_blockers": [
+    "PostgreSQL password rotation not completed",
+    "DSN-named Hostless env still present (needs workers:write or UI delete)",
+    "Explicit user approval of $1 pilot spend not given",
+    "Production validation of X/OK Apify posts+comments+Drive not done"
+  ]
+}

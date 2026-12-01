@@ -6,6 +6,7 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 """
 import hashlib
 import json
+import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -86,6 +87,9 @@ class ScheduleStore:
         from check_metrics import initialize
         initialize(self.execute,time.time())
         self.execute('CREATE TABLE IF NOT EXISTS runtime_reader_pacing (group_key TEXT PRIMARY KEY,finished_at DOUBLE PRECISION NOT NULL,reserved_at DOUBLE PRECISION NOT NULL DEFAULT 0)')
+        # Persistent Apify spend ledger (survives Hostless restarts).
+        from apify_budget_store import ensure_schema
+        ensure_schema(self, sqlite=sqlite)
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -228,7 +232,14 @@ class ScheduleStore:
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
-            if browser and browser_count>=3: continue
+            # Native browser contexts stay capped at 3. Cloud Actor batches may
+            # reserve more browser-class sources in one claim without local Playwright.
+            browser_cap=3
+            if os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+                raw=os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
+                try:browser_cap=max(3, min(12, int(raw) if raw is not None else 12))
+                except ValueError:browser_cap=12
+            if browser and browser_count>=browser_cap: continue
             cost=max(1,min(60,row['latency']))
             # Platform admission limits apply even with spare global slots.
             # Reserve their pacing cost before filling a batch; otherwise a

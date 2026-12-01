@@ -41,7 +41,14 @@ class LazyBrowser:
             raise
 
     async def close(self):
-        if self.browser is not None: await self.browser.close()
+        # Drop the shared Chromium process so Hostless Free cannot accumulate
+        # orphaned browser RSS across collector microbatches.
+        browser, self.browser = self.browser, None
+        if browser is not None:
+            try:
+                await browser.close()
+            except Exception:
+                pass
 
 
 class _Context:

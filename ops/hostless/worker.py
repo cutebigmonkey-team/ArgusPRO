@@ -118,9 +118,18 @@ def collector_environment(run_id):
             env['ARGUS_CRAWLEE_CLOUD_BASE_URL']=base.rstrip('/')
         for name in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN',
                      'ARGUS_APIFY_DAILY_RUN_BUDGET','ARGUS_APIFY_MONTHLY_USD_BUDGET',
-                     'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE'):
+                     'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
+                     'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS','ARGUS_CLOUD_MODE',
+                     'ARGUS_CLOUD_PLATFORMS','ARGUS_APIFY_MIN_INTERVAL_SECONDS',
+                     'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_X',
+                     'ARGUS_APIFY_MAX_USD_PER_RUN_OK'):
             value=os.environ.get(name)
             if value:env[name]=value
+        # Budget ledger DSN only (no Drive/JSONBin). Prefer dedicated var; else
+        # reuse DATABASE_URL under a budget-specific name for Supabase persistence.
+        budget_dsn=(os.environ.get('ARGUS_APIFY_BUDGET_DSN') or os.environ.get('DATABASE_URL') or '').strip()
+        if budget_dsn.startswith(('postgres://','postgresql://','sqlite:')):
+            env['ARGUS_APIFY_BUDGET_DSN']=budget_dsn
         for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
             key='ARGUS_CLOUD_ACTOR_'+platform.upper()
             value=os.environ.get(key)

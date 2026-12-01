@@ -142,8 +142,9 @@ def run(w):
                          'sources':[],'new_to_archive':0,'incremental':True}
             shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False}
 
-            def start(sources):
-                return Child(sources,shared['state'],shared['registry'],w.collector_environment,w.OPS,emit=w.emit)
+            def start(sources, catchup=False, concurrency=1, lane='collector'):
+                return Child(sources, shared['state'], shared['registry'], w.collector_environment, w.OPS,
+                             emit=w.emit, catchup=catchup, concurrency=concurrency, lane=lane)
 
             def assemble(max_bytes):
                 with tempfile.TemporaryDirectory(prefix='argus-delivery-package-') as temporary:
@@ -203,18 +204,25 @@ def run(w):
                         guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 return True
 
-            def can_admit():
-                if not __import__('memory').can_admit():
+            def can_admit(kind='any'):
+                memory = __import__('memory')
+                level, measured = memory.pressure_level()
+                shared['memory_level'] = level
+                if not memory.can_admit(kind=kind):
+                    w.emit('memory_admission_denied', kind=kind, memory_level=level,
+                           container_bytes=measured.get('container_bytes'),
+                           container_limit_bytes=measured.get('container_limit_bytes'),
+                           child_processes=measured.get('child_processes'))
                     return False
                 try:
                     from pg_space import inventory as pg_inventory
-                    shared['pg']=pg_inventory(db)
+                    shared['pg'] = pg_inventory(db)
                 except Exception as error:
-                    w.emit('pg_space_probe_failed',error_type=error_type(error))
+                    w.emit('pg_space_probe_failed', error_type=error_type(error))
                     return True
                 if not shared['pg']['admit_collectors']:
-                    w.emit('pg_backpressure',level=shared['pg']['level'],
-                           utilization=shared['pg']['utilization'],admit_collectors=False)
+                    w.emit('pg_backpressure', level=shared['pg']['level'],
+                           utilization=shared['pg']['utilization'], admit_collectors=False)
                     return False
                 return True
 
@@ -299,6 +307,8 @@ def run(w):
                         except (KeyError,ValueError,TypeError):pass
                     try:shared['pg']=pg_inventory(db)
                     except Exception:pass
+                    mem_level, mem = __import__('memory').pressure_level()
+                    windows=summarize(schedule.execute,time.time())
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,
@@ -312,7 +322,11 @@ def run(w):
                         'pg_space':{k:shared.get('pg',{}).get(k) for k in
                                     ('used_bytes','capacity_bytes','utilization','level','admit_collectors')},
                         'catchup_active':catchup_active(),
-                        'windows':summarize(schedule.execute,time.time()),'provider_restarts':None}
+                        'memory_level':mem_level,
+                        'children_rss_bytes':mem.get('children_rss_bytes') or {},
+                        'windows':windows,'provider_restarts':None,
+                        'window_complete':{label:bool(windows.get(label,{}).get('complete_window'))
+                                           for label in ('5m','30m','1h','24h')}}
                     shared['runtime']=metrics
                     w.emit('continuous_status',**metrics)
                     next_metrics=now+30

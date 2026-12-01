@@ -35,8 +35,16 @@ class Limits:
     @classmethod
     def environment(cls):
         values={}
-        for field,(low,high) in {'fast_sources':(1,2),'telegram_sources':(1,2),'other_sources':(1,2),
-                'browser_sources':(1,2),'delivery_bytes':(64*1024,8*1024**2),'maintenance_seconds':(30,3600),
+        # Selective cloud batching may raise lane caps; native-only stays tight.
+        platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
+        if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+            platforms={'x','ok'}
+        cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
+        other_high=4 if cloud and platforms & {'x','tiktok','instagram'} else 2
+        browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
+        for field,(low,high) in {'fast_sources':(1,2),'telegram_sources':(1,2),
+                'other_sources':(1,other_high),'browser_sources':(1,browser_high),
+                'delivery_bytes':(64*1024,8*1024**2),'maintenance_seconds':(30,3600),
                 'shutdown_seconds':(5,120)}.items():
             raw=os.getenv('ARGUS_CONTINUOUS_'+field.upper())
             if raw is not None:
@@ -45,11 +53,24 @@ class Limits:
                 values[field]=value
         return cls(**values)
 
+    def cloud_claim_limit(self, lane_limit):
+        """When cloud providers are on, claim up to Actor batch size so one Child
+        can coalesce many same-platform sources into one paid run."""
+        if os.getenv('ARGUS_CLOUD_PROVIDERS')!='1':
+            return lane_limit
+        raw=os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
+        try:
+            batch=int(raw) if raw is not None else 12
+        except ValueError:
+            batch=12
+        return max(lane_limit, min(12, max(1, batch)))
+
 
 class Child:
-    def __init__(self,sources,state,registry,environment,ops,*,clock=time.monotonic,emit=lambda *a,**k:None):
+    def __init__(self,sources,state,registry,environment,ops,*,clock=time.monotonic,emit=lambda *a,**k:None,
+                 catchup=False,concurrency=1,lane='collector'):
         self.sources=sources;self.clock=clock
-        self.emit=emit
+        self.emit=emit;self.lane=lane
         self.directory=tempfile.TemporaryDirectory(prefix='argus-source-lane-')
         self.root=Path(self.directory.name);self.started=clock()
         ids={source['id'] for source in sources}
@@ -60,22 +81,25 @@ class Child:
                            ('cursors',state),('registry',registry)]:
             (self.root/(name+'.json')).write_text(json.dumps(value))
         self.owners={hashlib.sha256(s['id'].encode()).hexdigest():s for s in sources}
-        # window-hours 0 keeps publication-time filtering off so overdue history
-        # (including the 14.11–01.12.2026 gap) can re-enter the Drive archive.
+        # Hostless Free: per-child concurrency stays 1 (2 only for multi-telegram).
+        workers=max(1,min(int(concurrency),len(sources),2))
         command=[sys.executable,str(ops/'collect/run.py'),'--incremental','--public-page',
             '--telegram-history','--stream-results','--sources',str(self.root/'sources.json'),
             '--cursors',str(self.root/'cursors.json'),'--registry',str(self.root/'registry.json'),
-            '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','30',
-            '--window-hours','0','--concurrency',str(min(6,len(sources))),
+            '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
+            '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
-        from catchup import catchup_active
-        if catchup_active():
+        if catchup:
             command.append('--backfill')
-            emit('catchup_collector_started',sources=len(sources),mode='backfill')
+            emit('catchup_collector_started',sources=len(sources),mode='backfill',lane=lane)
         try:
             self.proc=subprocess.Popen(command,env=environment('hostless-'+uuid.uuid4().hex),
                 cwd=ops.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         except BaseException:self.directory.cleanup();raise
+        from memory import process_rss_bytes
+        emit('collector_process_started',lane=lane,pid=self.proc.pid,selected=len(sources),
+             concurrency=workers,catchup=bool(catchup),rss_bytes=process_rss_bytes(self.proc.pid),
+             platforms=sorted({s['platform'] for s in sources}))
 
     def poll(self,schedule):
         for path in sorted((self.root/'result/spool').glob('*.json')):
@@ -138,7 +162,16 @@ class Loop:
                 # Final atomic spool files may have appeared immediately before exit.
                 job.poll(self.schedule)
                 self.schedule.release_sources(job.sources)
-                code=job.proc.returncode;job.close();del self.jobs[lane]
+                code=job.proc.returncode
+                started=getattr(job,'started',None)
+                elapsed=None if started is None else round(self.clock()-started,2)
+                from memory import process_rss_bytes
+                self.emit('collector_process_finished',lane=lane,pid=getattr(job.proc,'pid',None),
+                          exit_code=code,elapsed_seconds=elapsed,
+                          rss_bytes=process_rss_bytes(getattr(job.proc,'pid',-1)),
+                          platforms=sorted({s['platform'] for s in job.sources}),
+                          selected=len(job.sources))
+                job.close();del self.jobs[lane]
                 if code:self.emit('collector_batch_interrupted',exit_code=code,lane=lane)
         if self.future is not None and self.future.done():
             delivered=False
@@ -185,21 +218,58 @@ class Loop:
             # Fast lane always has a reserved process slot. Browser social
             # (facebook/vk/ok/threads) keeps its own slot so X/TikTok regular
             # polls are not starved by a single slow Facebook render.
-            lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(self.limits.telegram_sources)]
-            lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(self.limits.fast_sources))
-            lanes.extend(('browser-'+str(i),{'browser'},1,None,()) for i in range(self.limits.browser_sources))
-            lanes.append(('other',{'regular'},self.limits.other_sources,None,()))
+            import memory as memory_mod
+            mem_level,_measured=memory_mod.pressure_level()
+            # Under critical pressure keep only one light lane so delivery can reclaim RAM.
+            telegram_n=0 if mem_level=='critical' else (1 if mem_level=='warn' else self.limits.telegram_sources)
+            fast_n=1 if mem_level=='critical' else self.limits.fast_sources
+            browser_n=0 if mem_level in {'warn','critical'} else self.limits.browser_sources
+            other_n=0 if mem_level=='critical' else self.limits.other_sources
+            lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
+            lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
+            # Browser/other claim size expands under cloud providers so X/OK packs
+            # can batch; native Hostless stays at one source per browser child.
+            allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
+            if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+                allow={'x','ok'}
+            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level=='ok'
+            browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
+            other_cloud=cloud and bool(allow & {'x','tiktok','instagram'})
+            browser_claim=self.limits.cloud_claim_limit(1) if browser_cloud else 1
+            other_claim=self.limits.cloud_claim_limit(other_n) if other_cloud else max(1,other_n)
+            lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
+            if other_n:
+                lanes.append(('other',{'regular'},other_claim,None,()))
             for lane,classes,limit,platforms,excluded in lanes:
                 if lane in self.jobs:continue
-                if not self.can_admit():break
+                kind='browser' if 'browser' in classes else 'light'
+                try:
+                    admitted=self.can_admit(kind)
+                except TypeError:
+                    admitted=self.can_admit()
+                if not admitted:
+                    if kind=='browser':
+                        continue
+                    break
+                # pace=True spaces native readers; selective cloud batches need
+                # several same-platform sources in one claim.
+                use_pace=not ((browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes))
                 sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
-                                            platforms=platforms,exclude_platforms=excluded,pace=True)
+                                            platforms=platforms,exclude_platforms=excluded,pace=use_pace)
                 if sources:
-                    try:self.jobs[lane]=self.start(sources)
+                    from catchup import catchup_for_lane
+                    catchup=catchup_for_lane(classes,memory_level=mem_level)
+                    concurrency=2 if platforms=={'telegram'} and len(sources)>1 and mem_level=='ok' else 1
+                    try:
+                        self.jobs[lane]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=lane)
+                    except TypeError:
+                        # Older start() callables (tests) only accept sources.
+                        self.jobs[lane]=self.start(sources)
                     except BaseException:
                         self.schedule.release_sources(sources);raise
                     self.emit('collection_started',lane=lane,selected=len(sources),
-                              platforms=sorted({s['platform'] for s in sources}))
+                              platforms=sorted({s['platform'] for s in sources}),
+                              memory_level=mem_level,catchup=catchup)
         return not self.stopping or bool(self.jobs) or self.future is not None
 
     def close(self):

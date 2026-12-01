@@ -1,9 +1,15 @@
-"""Crawlee Cloud → Apify Creator → ARGUS fallback for seven social platforms only.
+"""Selective cloud Actors for public social sources.
+
+Native ARGUS collectors stay primary. Crawlee Cloud / Apify are optional and
+default to failure-only fallback for an explicit platform allowlist (pilot: x, ok).
 
 No social-media accounts, cookies, or platform logins. Actors are invoked through
 Apify-compatible HTTP APIs. Crawlee Cloud is mostly Apify v2 compatible, but it
 does not implement `run-sync-get-dataset-items`; this module falls back to
 run + waitForFinish + dataset items for that surface.
+
+Apify run/USD budgets are enforced with a persistent PostgreSQL ledger
+(ARGUS_APIFY_BUDGET_DSN → Supabase) so Hostless restarts cannot reset spend caps.
 """
 from __future__ import annotations
 
@@ -17,18 +23,21 @@ import time
 from urllib.parse import urlsplit
 
 from run import error_code, post, source_valid, url_ok
+import apify_budget_store
 
 TARGET_PLATFORMS = frozenset({'facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'})
 WALL = frozenset({
     'http_401', 'http_403', 'http_429', 'login_required', 'challenge_required',
     'unexpected_destination', 'invalid_source', 'deferred_rate_limit', 'disabled_by_registry',
 })
+ESCALATE = frozenset({
+    'no_public_posts', 'robots_denied', 'http_401', 'http_403', 'http_429',
+    'login_required', 'challenge_required', 'unexpected_destination', 'timeout',
+    'unverified_markup', 'deferred_rate_limit', 'unsupported',
+})
 PINS = json.loads(Path(__file__).with_name('cloud-provider-actors.json').read_text(encoding='utf-8'))
 _APIFY_LOCK = threading.Lock()
-_APIFY_DAY = ''
-_APIFY_USED = 0
 _APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
-_APIFY_USD_RESERVED = 0.0
 _BATCH_LOCK = asyncio.Lock()
 _BATCH_WAITERS = {}  # platform -> {'sources': [...], 'event': Event, 'result': ...}
 
@@ -37,8 +46,35 @@ def enabled():
     return os.getenv('ARGUS_CLOUD_PROVIDERS') == '1'
 
 
+def cloud_mode():
+    raw = (os.getenv('ARGUS_CLOUD_MODE') or PINS.get('defaults', {}).get('mode') or 'fallback').strip().lower()
+    return raw if raw in {'fallback', 'primary'} else 'fallback'
+
+
+def selective_platforms():
+    """Explicit allowlist. Empty/missing env → pin default pilot list when cloud on."""
+    raw = os.getenv('ARGUS_CLOUD_PLATFORMS')
+    if raw is None:
+        pinned = PINS.get('defaults', {}).get('platforms_allowlist') or []
+        return frozenset(str(p).strip().lower() for p in pinned if str(p).strip())
+    return frozenset(part.strip().lower() for part in raw.split(',') if part.strip())
+
+
 def applies(source):
-    return enabled() and source_valid(source) and source.get('platform') in TARGET_PLATFORMS
+    return (
+        enabled()
+        and source_valid(source)
+        and source.get('platform') in TARGET_PLATFORMS
+        and source.get('platform') in selective_platforms()
+    )
+
+
+def should_escalate(status, items=None):
+    """Whether native failure warrants a selective Apify/Crawlee attempt."""
+    if items:
+        return False
+    status = status or ''
+    return status in ESCALATE or status.startswith('robots_') or status.startswith('http_5')
 
 
 def actor_id(platform):
@@ -71,14 +107,14 @@ def max_posts(limit):
 def apify_budget():
     raw = os.getenv('ARGUS_APIFY_DAILY_RUN_BUDGET')
     if raw is None:
-        return int(PINS.get('defaults', {}).get('daily_apify_run_budget', 80))
+        return int(PINS.get('defaults', {}).get('daily_apify_run_budget', 6))
     return int(raw) if re.fullmatch(r'[0-9]{1,5}', raw or '') else 0
 
 
 def apify_monthly_usd_budget():
     raw = os.getenv('ARGUS_APIFY_MONTHLY_USD_BUDGET')
     if raw is None:
-        return float(PINS.get('defaults', {}).get('monthly_apify_usd_budget', 83))
+        return float(PINS.get('defaults', {}).get('monthly_apify_usd_budget', 1.0))
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', raw or ''):
         return 0.0
     return float(raw)
@@ -96,8 +132,44 @@ def apify_reserve_usd():
 def batch_size():
     raw = os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
     if raw is None:
-        return int(PINS.get('defaults', {}).get('batch_size', 12))
-    return int(raw) if re.fullmatch(r'[0-9]{1,3}', raw or '') else 12
+        return int(PINS.get('defaults', {}).get('batch_size', 4))
+    return int(raw) if re.fullmatch(r'[0-9]{1,3}', raw or '') else 4
+
+
+def batch_wait_seconds():
+    raw = os.getenv('ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS')
+    if raw is None:
+        return float(PINS.get('defaults', {}).get('batch_wait_seconds', 2.0))
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', raw or ''):
+        return 2.0
+    return min(15.0, max(0.05, float(raw)))
+
+
+def apify_min_interval_seconds():
+    raw = os.getenv('ARGUS_APIFY_MIN_INTERVAL_SECONDS')
+    if raw is None:
+        return int(PINS.get('defaults', {}).get('min_interval_seconds', 3600))
+    return int(raw) if re.fullmatch(r'[0-9]{1,7}', raw or '') else 3600
+
+
+def max_usd_per_run(platform=None):
+    """Hard ceiling forwarded to Apify as maxTotalChargeUsd for one Actor run."""
+    raw = os.getenv('ARGUS_APIFY_MAX_USD_PER_RUN')
+    if raw is not None:
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', raw or ''):
+            return 0.0
+        return float(raw)
+    if platform:
+        key = 'ARGUS_APIFY_MAX_USD_PER_RUN_' + platform.upper()
+        plat = os.getenv(key)
+        if plat is not None:
+            if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', plat or ''):
+                return 0.0
+            return float(plat)
+        pinned = (PINS.get('actors', {}).get(platform) or {}).get('max_usd_per_run')
+        if isinstance(pinned, (int, float)):
+            return float(pinned)
+    return float(PINS.get('defaults', {}).get('max_usd_per_run', 0.15))
 
 
 def _unwrap(payload):
@@ -147,20 +219,19 @@ def _seconds_left_utc_day():
 
 
 def _apify_selective_ok(used, budget):
-    """Keep Apify spend on pace with the five-minute cycle day (selective fallback)."""
+    """Pace selective Apify runs across the UTC day instead of burning the cap early."""
     if used >= budget:
         return False
-    # Fair share so far today + one-run burst; prevents burning all 80 runs early.
     elapsed_fraction = 1.0 - (_seconds_left_utc_day() / 86400.0)
     return used < (budget * elapsed_fraction) + 1.0
 
 
-def _apify_reserve(token):
-    """Atomically reserve one daily run slot and USD headroom for an in-flight Actor call."""
-    global _APIFY_DAY, _APIFY_USED, _APIFY_USD_RESERVED
+def _apify_reserve(token, source_ids=None):
+    """Atomically reserve one daily run slot in the persistent Supabase ledger."""
     budget = apify_budget()
     usd_budget = apify_monthly_usd_budget()
     reserve = apify_reserve_usd()
+    interval = apify_min_interval_seconds()
     if budget <= 0 or usd_budget <= 0 or reserve <= 0:
         return False, 'budget_exhausted', 0.0
     spent, usage_error = _monthly_usage_usd(token)
@@ -168,27 +239,24 @@ def _apify_reserve(token):
         return False, 'usage_unavailable' if usage_error else 'budget_exhausted', 0.0
     day = time.strftime('%Y-%m-%d', time.gmtime())
     with _APIFY_LOCK:
-        if _APIFY_DAY != day:
-            _APIFY_DAY, _APIFY_USED, _APIFY_USD_RESERVED = day, 0, 0.0
-        if not _apify_selective_ok(_APIFY_USED, budget):
-            return False, 'budget_exhausted', 0.0
-        if _APIFY_USED >= budget:
-            return False, 'budget_exhausted', 0.0
-        if spent + _APIFY_USD_RESERVED + reserve > usd_budget:
-            return False, 'usd_budget_exhausted', 0.0
-        _APIFY_USED += 1
-        _APIFY_USD_RESERVED += reserve
-        return True, '', reserve
+        return apify_budget_store.reserve(
+            day=day,
+            budget=budget,
+            spent_usd=spent,
+            usd_budget=usd_budget,
+            reserve_usd=reserve,
+            source_ids=source_ids,
+            interval_seconds=interval,
+            selective_ok=_apify_selective_ok,
+        )
 
 
 def _apify_release(reserve_usd, *, committed_usd=None):
-    """Release an in-flight USD reservation; optionally record committed spend locally."""
-    global _APIFY_USD_RESERVED
+    """Release an in-flight USD reservation in Supabase; refresh usage cache."""
     with _APIFY_LOCK:
-        _APIFY_USD_RESERVED = max(0.0, _APIFY_USD_RESERVED - float(reserve_usd or 0.0))
+        apify_budget_store.release(reserve_usd)
         if committed_usd is not None and _APIFY_USD_CACHE['spent'] is not None:
             _APIFY_USD_CACHE['spent'] = float(_APIFY_USD_CACHE['spent']) + float(committed_usd)
-        # Force refresh soon so concurrent workers see billing truth.
         _APIFY_USD_CACHE['fetched_at'] = 0.0
 
 
@@ -252,11 +320,12 @@ def actor_input_many(platform, sources, limit):
             'includeComments': True,
         }
     if platform == 'x':
-        body = {'maxItems': limit * max(1, len(sources)), 'includeComments': True}
+        body = {'maxItems': limit * max(1, len(sources))}
         if urls:
-            body['startUrls'] = [{'url': u} for u in urls]
+            body['startUrls'] = [u if isinstance(u, str) else u for u in urls]
         if handles:
-            body['handles'] = handles
+            # apidojo~tweet-scraper public schema uses twitterHandles.
+            body['twitterHandles'] = handles
         if not urls and not handles:
             raise ValueError('invalid_source')
         return body
@@ -436,24 +505,32 @@ def _dataset_items(payload):
     raise ValueError('invalid_output')
 
 
-def run_actor(base, token, actor, body, limit):
+def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=None):
     """Prefer Apify sync dataset endpoint; fall back for Crawlee Cloud parity gaps."""
     from source_adapters import http_json
     timeout = int(PINS.get('defaults', {}).get('timeout_seconds', 60))
+    charge = max_charge_usd if max_charge_usd is not None else max_usd_per_run(platform)
+    params = {'timeout': timeout, 'limit': limit}
+    # Apify PPE guard: abort the run once this USD ceiling is hit.
+    if isinstance(charge, (int, float)) and charge > 0 and 'apify.com' in (base or ''):
+        params['maxTotalChargeUsd'] = round(float(charge), 4)
     sync_url = f'{base}/acts/{actor}/run-sync-get-dataset-items'
     try:
-        payload = http_json(sync_url, body=body, token=token, params={'timeout': timeout, 'limit': limit})
+        payload = http_json(sync_url, body=body, token=token, params=params)
         return _dataset_items(payload if not isinstance(payload, list) else payload)
     except ValueError as error:
         code = str(error)
         if code not in {'http_404', 'http_405', 'http_501'}:
             raise
     # Crawlee Cloud: POST /runs?waitForFinish then GET /datasets/:id/items.
+    run_params = {'waitForFinish': min(timeout, 55), 'timeout': timeout}
+    if 'maxTotalChargeUsd' in params:
+        run_params['maxTotalChargeUsd'] = params['maxTotalChargeUsd']
     run_payload = http_json(
         f'{base}/acts/{actor}/runs',
         body=body,
         token=token,
-        params={'waitForFinish': min(timeout, 55), 'timeout': timeout},
+        params=run_params,
         accepted=(200, 201),
     )
     run = _unwrap(run_payload)
@@ -490,7 +567,7 @@ async def try_provider(name, base, token, sources, limit):
         return {s['id']: [] for s in sources}, attempt
     reserve = 0.0
     if name == 'apify':
-        allowed, reason, reserve = _apify_reserve(token)
+        allowed, reason, reserve = _apify_reserve(token, [s.get('id') for s in sources])
         if not allowed:
             attempt['status'] = reason or 'budget_exhausted'
             return {s['id']: [] for s in sources}, attempt
@@ -498,8 +575,10 @@ async def try_provider(name, base, token, sources, limit):
     by_source = {s['id']: [] for s in sources}
     try:
         body = actor_input_many(platform, sources, limit)
+        charge = max_usd_per_run(platform) if name == 'apify' else None
         data = await asyncio.to_thread(
-            run_actor, base, token, actor, body, limit * max(1, len(sources)))
+            run_actor, base, token, actor, body, limit * max(1, len(sources)),
+            platform=platform, max_charge_usd=charge)
         for source in sources:
             matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
             if not matched and len(sources) == 1:
@@ -552,10 +631,10 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
 
 
 async def collect(source, limit, *, crawlee_token=None, apify_token=None):
-    """Return (items, status, attempts). Empty items means fall through to ARGUS.
+    """Return (items, status, attempts). Empty items means keep/return to native.
 
-    Concurrent callers for the same platform coalesce into batched Actor runs so
-    988 sources can pace against ~80 Apify runs/day and the five-minute target.
+    Same-platform callers coalesce into one Actor run. Daily/USD caps and per-source
+    intervals are enforced through the shared ledger — never a full-catalog sweep.
     """
     if not applies(source):
         return [], 'skipped', []
@@ -591,7 +670,7 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     if is_leader:
         if not ready:
             try:
-                await asyncio.wait_for(gate['event'].wait(), timeout=0.35)
+                await asyncio.wait_for(gate['event'].wait(), timeout=batch_wait_seconds())
             except asyncio.TimeoutError:
                 pass
         async with _BATCH_LOCK:

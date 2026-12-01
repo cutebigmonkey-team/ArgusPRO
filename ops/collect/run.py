@@ -286,15 +286,20 @@ def error_code(error):
 
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
                          crawlee_token=None):
-    # Seven-platform cloud chain only. Other platforms keep their existing collectors.
+    # Native collectors stay primary. Cloud Actors are selective allowlist + optional.
     prior = []
+    cloud = None
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
-        from cloud_provider_chain import applies, collect as cloud_collect, WALL as CLOUD_WALL
+        from cloud_provider_chain import (
+            applies, collect as cloud_collect, WALL as CLOUD_WALL, cloud_mode, should_escalate,
+        )
         if applies(source):
-            items, status, prior = await cloud_collect(
-                source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
-            if items or status in CLOUD_WALL or status.startswith('robots_'):
-                return items, status, prior
+            cloud = (cloud_collect, CLOUD_WALL, cloud_mode(), should_escalate)
+            if cloud[2] == 'primary':
+                items, status, prior = await cloud_collect(
+                    source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+                if items or status in CLOUD_WALL or status.startswith('robots_'):
+                    return items, status, prior
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
@@ -304,9 +309,20 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         attempts = prior + attempts
         if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
             await supplement_threads(source, limit, items, attempts)
-        return items, status, attempts
-    items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
-    return items, status, prior + attempts
+    else:
+        items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
+        attempts = prior + attempts
+    if cloud and cloud[2] == 'fallback' and cloud[3](status, items):
+        cloud_collect, CLOUD_WALL, _, _ = cloud
+        # Native already failed/empty; one selective cloud attempt may recover public posts.
+        cloud_items, cloud_status, cloud_attempts = await cloud_collect(
+            source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+        attempts = attempts + cloud_attempts
+        if cloud_items:
+            return cloud_items, cloud_status, attempts
+        if cloud_status in CLOUD_WALL or cloud_status.startswith('robots_'):
+            return [], cloud_status, attempts
+    return items, status, attempts
 
 
 async def collect_existing(browser,source,limit,media_fallback=False):

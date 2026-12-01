@@ -113,6 +113,10 @@ class PostMetricsTests(unittest.TestCase):
         self.assertEqual(youtube_metrics(body,'OtherId1234'),{})
 
     def test_youtube_mobile_escaped_json_after_null_player_initializer(self):
+        try:
+            import yt_dlp  # noqa: F401
+        except ImportError:
+            self.skipTest('yt_dlp installed in collector image/CI')
         video='6z-EZWrHJ7o'
         data={'currentVideoEndpoint':{'watchEndpoint':{'videoId':video}},'contents':{'singleColumnWatchNextResults':{
             'results':{'results':{'contents':[{'slimVideoMetadataSectionRenderer':{'contents':[
@@ -122,7 +126,10 @@ class PostMetricsTests(unittest.TestCase):
         body=("var ytInitialPlayerResponse = null; var ytInitialData = '"+encoded+"';var ytInitialPlayerResponse = "+
               json.dumps({'videoDetails':{'videoId':video,'viewCount':'807'}})+';').encode()
         self.assertEqual(youtube_metrics(body,video),{'views':807,'likes':14})
-        from youtube_history import player_metadata
+        try:
+            from youtube_history import player_metadata
+        except ImportError:
+            self.skipTest('yt_dlp installed in collector image/CI')
         self.assertEqual(player_metadata(body)['videoDetails']['videoId'],video)
 
 if __name__=='__main__':unittest.main()
