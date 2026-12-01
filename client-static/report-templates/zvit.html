@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Моніторинг відкритих джерел МВС</title>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: Arial, sans-serif;
+  background: #c8c8c8;
+  font-size: 11px;
+  color: #111;
+}
+
+/* ── PAGE (A4) ── */
+.page {
+  width: 794px;
+  background: #fff;
+  margin: 18px auto;
+  box-shadow: 0 4px 18px rgba(0,0,0,.4);
+  position: relative;
+}
+
+/* ══════════════════ HEADER ══════════════════ */
+.ph {
+  background: #19243d;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  padding: 10px 14px 10px 10px;
+  gap: 11px;
+  position: relative;
+}
+
+/* emblem */
+.emblem {
+  width: 62px;
+  height: 62px;
+  flex-shrink: 0;
+}
+
+.emblem img { width: 62px; height: 62px; object-fit: contain; }
+
+.ph-text { flex: 1; line-height: 1; }
+
+.ph-dept {
+  font-size: 7px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: rgba(255,255,255,.65);
+  margin-bottom: 3px;
+}
+
+.ph-sub {
+  font-size: 7px;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  color: rgba(255,255,255,.55);
+  margin-bottom: 4px;
+}
+
+.ph-title {
+  font-size: 21px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 3px;
+  line-height: 1;
+}
+
+.ph-date {
+  background: #2f6db5;
+  padding: 6px 14px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ph-num {
+
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1;
+}
+
+/* ══════════════════ BODY ══════════════════ */
+.pb { padding: 12px 14px 16px; }
+
+/* section title */
+.sec {
+  background: #1b3869;
+  color: #fff;
+  text-align: center;
+  padding: 7px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .9px;
+  margin: 10px 0 8px;
+}
+
+/* ══════════════════ METRICS ══════════════════ */
+.metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 18px;
+  margin-bottom: 3px;
+}
+
+.m-col { border: 1px solid #b8cde0; }
+
+.m-row {
+  display: flex;
+  border-bottom: 1px solid #cddbe8;
+}
+.m-row:last-child { border-bottom: none; }
+
+.m-lbl {
+  flex: 1;
+  padding: 5px 9px;
+  background: #e8f0f8;
+  font-size: 10px;
+  border-right: 1px solid #b8cde0;
+}
+
+.m-val {
+  width: 100px;
+  padding: 5px 9px;
+  font-weight: 700;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ad { font-size: 12px; line-height: 1; }
+.ad.d { color: #1e6bb5; }
+.ad.u { color: #c62828; }
+
+.fn { font-size: 8px; color: #666; font-style: italic; margin: 4px 0 8px; }
+
+/* ══════════════════ TWO COLUMN ══════════════════ */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* ══════════════════ NARRATIVE TABLES ══════════════════ */
+.nt-hd {
+  background: #1b3869;
+  color: #fff;
+  text-align: center;
+  padding: 6px 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .7px;
+}
+
+.nt {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9px;
+}
+
+.nt thead th {
+  background: #25508a;
+  color: #fff;
+  padding: 4px 6px;
+  font-size: 8.5px;
+  font-weight: 600;
+  border: 1px solid #1b3869;
+}
+.nt thead th:not(:first-child) { text-align: center; width: 66px; }
+
+.nt tbody td {
+  padding: 4px 6px;
+  border: 1px solid #d4e2f0;
+  vertical-align: middle;
+  line-height: 1.35;
+}
+.nt tbody tr:nth-child(even) td { background: #eef4fb; }
+.nt tbody td:not(:first-child) { text-align: center; font-weight: 700; }
+
+.nt-foot { font-size: 7.5px; color: #555; margin-top: 4px; line-height: 1.3; }
+
+/* ══════════════════ PERSON BLOCK ══════════════════ */
+.person { border: 1px solid #c0cedd; margin-bottom: 9px; }
+
+.p-hd {
+  background: #0d6778;
+  color: #fff;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.p-hd.min  { background: #c89600; color: #111; }
+.p-hd.yel  { background: #c89600; color: #111; }
+.p-hd.none { background: #0d6778; }
+
+.p-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .4px;
+  flex: 1;
+}
+
+.p-stat {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+}
+
+.p-stat .lbl { opacity: .8; }
+
+.p-stat .val {
+  background: rgba(0,0,0,.18);
+  padding: 2px 8px;
+  border-radius: 2px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.p-hd.min .p-stat .val,
+.p-hd.yel .p-stat .val { background: rgba(0,0,0,.12); }
+
+.p-body {
+  padding: 7px 10px;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+.dh { font-weight: 700; font-size: 10px; margin: 6px 0 3px; }
+.dh:first-child { margin-top: 0; }
+
+.bi {
+  padding-left: 12px;
+  position: relative;
+  margin-bottom: 3px;
+}
+.bi::before {
+  content: '•';
+  position: absolute;
+  left: 1px;
+  font-size: 15px;
+  line-height: .85;
+  color: #333;
+}
+
+/* ══════════════════ EVENTS ══════════════════ */
+.ev {
+  display: flex;
+  gap: 9px;
+  margin-bottom: 7px;
+  font-size: 9.5px;
+  line-height: 1.55;
+  align-items: flex-start;
+}
+
+.ev-n {
+  width: 21px;
+  height: 21px;
+  min-width: 21px;
+  background: #1a2744;
+  color: #fff;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 11px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+/* ══════════════════ RISKS ══════════════════ */
+.risk-hd {
+  background: #a81a1a;
+  color: #fff;
+  text-align: center;
+  padding: 7px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .9px;
+  margin: 10px 0 8px;
+}
+
+.ri {
+  padding-left: 14px;
+  position: relative;
+  margin-bottom: 7px;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+.ri::before {
+  content: '•';
+  position: absolute;
+  left: 1px;
+  font-size: 15px;
+  line-height: .85;
+  color: #333;
+}
+
+/* ══════════════════ TV BLOCK ══════════════════ */
+.txt { font-size: 9.5px; line-height: 1.6; margin-bottom: 10px; }
+
+/* ══════════════════ BOX ══════════════════ */
+.box { border: 1px solid #c0cedd; }
+
+.box-hd {
+  padding: 6px 10px;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  text-align: center;
+  letter-spacing: .7px;
+}
+.box-hd.yel { background: #d4a000; color: #111; }
+.box-hd.red { background: #a81a1a; color: #fff; }
+
+.box-bd {
+  padding: 8px 10px;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+</style>
+</head>
+<body>
+
+<!-- ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  СТОРІНКА 1  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ -->
+<div class="page">
+  <div class="ph">
+    <div class="emblem">
+      <img src="dsns-emblem.svg" alt="ДСНС">
+    </div>
+    <div class="ph-text">
+      <div class="ph-dept">Державний центр управління в надзвичайних ситуаціях</div>
+      <div class="ph-sub">Інформаційно-аналітичний матеріал</div>
+      <div class="ph-title">Моніторинг відкритих джерел</div>
+    </div>
+    <div class="ph-date">__ ______ – __ ______ 20__</div>
+    <div class="ph-num">1</div>
+  </div>
+
+  <div class="pb">
+
+    <div class="sec">Ключові показники інформаційної активності</div>
+
+    <div class="metrics">
+      <div class="m-col">
+        <div class="m-row"><div class="m-lbl">Інформприводи</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Публікації</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Залучення</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Частка негативу, %</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+      </div>
+      <div class="m-col">
+        <div class="m-row"><div class="m-lbl">Критика</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Висвітлення негативу</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Дезінформація</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+        <div class="m-row"><div class="m-lbl">Декларування</div><div class="m-val">— <span class="ad d">▼</span></div></div>
+      </div>
+    </div>
+    <div class="fn">*За даними спостереження і системи моніторингу ЗМІ та соцмереж YouScan</div>
+
+    <div class="two" style="margin-bottom:8px;">
+      <!-- ПОЗИТИВНІ -->
+      <div>
+        <div class="nt-hd">Ключові позитивні наративи</div>
+        <table class="nt">
+          <thead>
+            <tr>
+              <th>Наратив</th>
+              <th>Середній показник</th>
+              <th>__.__ – __.__</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+          </tbody>
+        </table>
+        <div class="nt-foot">Дані вказують на загальну кількість виявлених первинних публікацій в інформаційному просторі. Кожна публікація оцінюється за структурою наративного кодування.</div>
+      </div>
+      <!-- ДЕСТРУКТИВНІ -->
+      <div>
+        <div class="nt-hd">Ключові деструктивні наративи</div>
+        <table class="nt">
+          <thead>
+            <tr>
+              <th>Наратив</th>
+              <th>Середній показник</th>
+              <th>__.__ – __.__</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+            <tr><td>&nbsp;</td><td></td><td></td></tr>
+          </tbody>
+        </table>
+        <div class="nt-foot">Дані вказують на загальну кількість виявлених первинних публікацій в інформаційному просторі. Кожна публікація оцінюється за структурою наративного кодування.</div>
+      </div>
+    </div>
+
+    <div class="sec">Інформаційна активність керівництва МВС</div>
+
+    <!-- МІНІСТР -->
+    <div class="person">
+      <div class="p-hd min">
+        <span class="p-name">Міністр [ПІБ]</span>
+        <span class="p-stat"><span class="lbl">Публікації</span><span class="val">— <span class="ad d">▼</span></span></span>
+        <span class="p-stat"><span class="lbl">Охоплення</span><span class="val">— <span class="ad d">▼</span></span></span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  СТОРІНКА 2  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ -->
+<div class="page">
+  <div class="ph">
+    <div class="emblem">
+      <img src="dsns-emblem.svg" alt="ДСНС">
+    </div>
+    <div class="ph-text">
+      <div class="ph-dept">Державний центр управління в надзвичайних ситуаціях</div>
+      <div class="ph-sub">Інформаційно-аналітичний матеріал</div>
+      <div class="ph-title">Моніторинг відкритих джерел</div>
+    </div>
+    <div class="ph-date">__ ______ – __ ______ 20__</div>
+    <div class="ph-num">2</div>
+  </div>
+
+  <div class="pb">
+
+    <div class="person">
+      <div class="p-hd">
+        <span class="p-name">Державний секретар [ПІБ]</span>
+        <span class="p-stat"><span class="lbl">Публікації</span><span class="val">— <span class="ad u">▲</span></span></span>
+        <span class="p-stat"><span class="lbl">Охоплення</span><span class="val">— <span class="ad u">▲</span></span></span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Заступник міністра [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd">
+        <span class="p-name">Заступник міністра [ПІБ]</span>
+        <span class="p-stat"><span class="lbl">Публікації</span><span class="val">— <span class="ad u">▲</span></span></span>
+        <span class="p-stat"><span class="lbl">Охоплення</span><span class="val">— <span class="ad d">▼</span></span></span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd">
+        <span class="p-name">Заступник міністра [ПІБ]</span>
+        <span class="p-stat"><span class="lbl">Публікації</span><span class="val">— <span class="ad u">▲</span></span></span>
+        <span class="p-stat"><span class="lbl">Охоплення</span><span class="val">— <span class="ad d">▼</span></span></span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd">
+        <span class="p-name">Заступник міністра [ПІБ]</span>
+        <span class="p-stat"><span class="lbl">Публікації</span><span class="val">— <span class="ad u">▲</span></span></span>
+        <span class="p-stat"><span class="lbl">Охоплення</span><span class="val">— <span class="ad d">▼</span></span></span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  СТОРІНКА 3  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ -->
+<div class="page">
+  <div class="ph">
+    <div class="emblem">
+      <img src="dsns-emblem.svg" alt="ДСНС">
+    </div>
+    <div class="ph-text">
+      <div class="ph-dept">Державний центр управління в надзвичайних ситуаціях</div>
+      <div class="ph-sub">Інформаційно-аналітичний матеріал</div>
+      <div class="ph-title">Моніторинг відкритих джерел</div>
+    </div>
+    <div class="ph-date">__ ______ – __ ______ 20__</div>
+    <div class="ph-num">3</div>
+  </div>
+
+  <div class="pb">
+
+    <div class="sec">Інформаційна активність керівництва ЦОВВ МВС</div>
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Голова НПУ [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Командувач НГУ [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Голова ДМС України [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Т.В.О. Голови ДПСУ [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  СТОРІНКА 4  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ -->
+<div class="page">
+  <div class="ph">
+    <div class="emblem">
+      <img src="dsns-emblem.svg" alt="ДСНС">
+    </div>
+    <div class="ph-text">
+      <div class="ph-dept">Державний центр управління в надзвичайних ситуаціях</div>
+      <div class="ph-sub">Інформаційно-аналітичний матеріал</div>
+      <div class="ph-title">Моніторинг відкритих джерел</div>
+    </div>
+    <div class="ph-date">__ ______ – __ ______ 20__</div>
+    <div class="ph-num">4</div>
+  </div>
+
+  <div class="pb">
+
+    <div class="person">
+      <div class="p-hd none">
+        <span class="p-name">Голова ДСНС [ПІБ]</span>
+      </div>
+      <div class="p-body">
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+        <div class="dh">__ [місяць]</div>
+        <div class="bi">[опис заходу / події]</div>
+      </div>
+    </div>
+
+    <div class="sec">Головні події тижня</div>
+
+    <div class="ev"><div class="ev-n">1</div><div>[опис події / інциденту тижня]</div></div>
+    <div class="ev"><div class="ev-n">2</div><div>[опис події / інциденту тижня]</div></div>
+    <div class="ev"><div class="ev-n">3</div><div>[опис події / інциденту тижня]</div></div>
+    <div class="ev"><div class="ev-n">4</div><div>[опис події / інциденту тижня]</div></div>
+    <div class="ev"><div class="ev-n">5</div><div>[опис події / інциденту тижня]</div></div>
+
+    <div class="risk-hd">Репутаційні ризики</div>
+
+    <div class="ri">[опис репутаційного ризику — джерела, задіяні актори, характер звинувачень]</div>
+    <div class="ri">[опис репутаційного ризику — джерела, задіяні актори, характер звинувачень]</div>
+    <div class="ri">[опис репутаційного ризику — джерела, задіяні актори, характер звинувачень]</div>
+    <div class="ri">[опис репутаційного ризику — джерела, задіяні актори, характер звинувачень]</div>
+
+  </div>
+</div>
+
+<!-- ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓  СТОРІНКА 5  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ -->
+<div class="page">
+  <div class="ph">
+    <div class="emblem">
+      <img src="dsns-emblem.svg" alt="ДСНС">
+    </div>
+    <div class="ph-text">
+      <div class="ph-dept">Державний центр управління в надзвичайних ситуаціях</div>
+      <div class="ph-sub">Інформаційно-аналітичний матеріал</div>
+      <div class="ph-title">Моніторинг відкритих джерел</div>
+    </div>
+    <div class="ph-date">__ ______ – __ ______ 20__</div>
+    <div class="ph-num">5</div>
+  </div>
+
+  <div class="pb">
+
+    <div class="sec">Телебачення та YouTube</div>
+
+    <div class="txt">
+      [Зведений огляд телеефіру та YouTube за звітний період. Кількість сюжетів і включень. Перелік ключових каналів. Домінуючі позитивні теми висвітлення підрозділів системи МВС.]
+    </div>
+    <div class="txt">
+      [Негативний блок: теми, які отримали критичне висвітлення у теле- та YouTube-сегменті. Наративи, що просувалися окремими каналами та ресурсами.]
+    </div>
+
+    <div class="two" style="margin-top:12px;">
+      <div class="box">
+        <div class="box-hd yel">Тематика листування</div>
+        <div class="box-bd">
+          <div class="bi">[запит / звернення щодо 1]</div>
+          <div class="bi" style="margin-top:6px;">[запит / звернення щодо 2]</div>
+          <div class="bi" style="margin-top:6px;">[запит / звернення щодо 3]</div>
+        </div>
+      </div>
+      <div class="box">
+        <div class="box-hd red">Потребує уваги</div>
+        <div class="box-bd">
+          <div class="bi">[системна проблема або інформаційний тренд, що потребує реагування]</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+</body>
+</html>

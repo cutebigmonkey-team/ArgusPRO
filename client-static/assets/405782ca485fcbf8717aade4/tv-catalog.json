@@ -1,0 +1,1136 @@
+{
+  "format": "argus-tv-catalog-v1",
+  "channels": [
+    {
+      "id": "suspilne",
+      "name": "Суспільне Новини",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://suspilne.media/",
+      "candidateHandle": "SuspilneNews",
+      "sources": [
+        {
+          "id": "suspilne-youtube",
+          "type": "youtube",
+          "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://suspilne.media/",
+          "identityUrl": "https://www.youtube.com/@SuspilneNews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.005440+00:00"
+    },
+    {
+      "id": "24tv",
+      "name": "24 Канал",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://24tv.ua/online/24-kanal",
+      "candidateHandle": "24Channel",
+      "sources": [
+        {
+          "id": "24tv-youtube",
+          "type": "youtube",
+          "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://24tv.ua/online/24-kanal",
+          "identityUrl": "https://www.youtube.com/user/news24"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.005968+00:00"
+    },
+    {
+      "id": "espreso",
+      "name": "Еспресо",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://espreso.tv/",
+      "candidateHandle": "EspresoTv",
+      "sources": [
+        {
+          "id": "espreso-youtube",
+          "type": "youtube",
+          "channelId": "UCMEiyV8N2J93GdPNltPYM6w",
+          "permission": "official-embed",
+          "evidenceUrl": "https://espreso.tv/",
+          "identityUrl": "https://www.youtube.com/c/EspresoTv/featured"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.006461+00:00"
+    },
+    {
+      "id": "5kanal",
+      "name": "5 канал",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://www.5.ua/live",
+      "candidateHandle": "5channel",
+      "sources": [
+        {
+          "id": "5kanal-youtube",
+          "type": "youtube",
+          "channelId": "UCkyrSWEcjZKpIwMxiPfOcgg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.5.ua/live",
+          "identityUrl": "https://www.youtube.com/5channel"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.823730+00:00"
+    },
+    {
+      "id": "kyiv24",
+      "name": "Київ24",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://tv.kyiv24.news/",
+      "candidateHandle": "Kyiv24Live",
+      "sources": [
+        {
+          "id": "kyiv24-youtube",
+          "type": "youtube",
+          "channelId": "UCcjer2fP4gm72s__h8nqYIQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://tv.kyiv24.news/",
+          "identityUrl": "https://www.youtube.com/@kyivchannel"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.861587+00:00"
+    },
+    {
+      "id": "priamyi",
+      "name": "Прямий",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://prm.ua/online/",
+      "candidateHandle": "Priamyi",
+      "sources": [
+        {
+          "id": "priamyi-youtube",
+          "type": "youtube",
+          "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://prm.ua/online/",
+          "identityUrl": "https://www.youtube.com/channel/UCH9H_b9oJtSHBovh94yB5HA?sub_confirmation=1"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:52.917030+00:00"
+    },
+    {
+      "id": "freedom",
+      "name": "FREEДОМ",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://uatv.ua/",
+      "candidateHandle": "FREEDOM_TV",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.559061+00:00"
+    },
+    {
+      "id": "myukraine",
+      "name": "Ми — Україна",
+      "region": "Україна",
+      "country": "Україна",
+      "language": "Українська",
+      "languageCode": "uk",
+      "officialUrl": "https://weukraine.tv/",
+      "candidateHandle": "weukrainetv",
+      "sources": [
+        {
+          "id": "myukraine-youtube",
+          "type": "youtube",
+          "channelId": "UCEduOt4TK8TtOaznB45TrhA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://weukraine.tv/",
+          "identityUrl": "https://www.youtube.com/@weukrainetv"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.559109+00:00"
+    },
+    {
+      "id": "russia24",
+      "name": "Россия 24",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://smotrim.ru/channel/21",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749486+00:00"
+    },
+    {
+      "id": "russia1",
+      "name": "Россия 1",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://smotrim.ru/channel/1",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749499+00:00"
+    },
+    {
+      "id": "1tv",
+      "name": "Первый канал",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://www.1tv.ru/live",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749502+00:00"
+    },
+    {
+      "id": "ntv",
+      "name": "НТВ",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://www.ntv.ru/air/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749506+00:00"
+    },
+    {
+      "id": "rentv",
+      "name": "РЕН ТВ",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://ren.tv/live",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749509+00:00"
+    },
+    {
+      "id": "rbc",
+      "name": "РБК",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://tv.rbc.ru/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749512+00:00"
+    },
+    {
+      "id": "moscow24",
+      "name": "Москва 24",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://www.m24.ru/live",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749514+00:00"
+    },
+    {
+      "id": "rt",
+      "name": "RT",
+      "region": "Росія",
+      "country": "Росія",
+      "language": "Російська",
+      "languageCode": "ru",
+      "officialUrl": "https://www.rt.com/on-air/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749517+00:00"
+    },
+    {
+      "id": "bbc",
+      "name": "BBC News",
+      "region": "Європа",
+      "country": "Велика Британія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.bbc.com/watch-live-news/",
+      "candidateHandle": "BBCNews",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749539+00:00"
+    },
+    {
+      "id": "sky",
+      "name": "Sky News",
+      "region": "Європа",
+      "country": "Велика Британія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://news.sky.com/watch-live",
+      "candidateHandle": "SkyNews",
+      "sources": [
+        {
+          "id": "sky-youtube",
+          "type": "youtube",
+          "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://news.sky.com/watch-live",
+          "identityUrl": "https://www.youtube.com/skynews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.749551+00:00"
+    },
+    {
+      "id": "euronews",
+      "name": "Euronews",
+      "region": "Європа",
+      "country": "Франція",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.euronews.com/live",
+      "candidateHandle": "euronews",
+      "sources": [
+        {
+          "id": "euronews-youtube",
+          "type": "youtube",
+          "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.euronews.com/live",
+          "identityUrl": "https://www.youtube.com/euronews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:53.805967+00:00"
+    },
+    {
+      "id": "dw",
+      "name": "Deutsche Welle",
+      "region": "Європа",
+      "country": "Німеччина",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.dw.com/en/live-tv/channel-english",
+      "candidateHandle": "dwnews",
+      "sources": [
+        {
+          "id": "dw-youtube",
+          "type": "youtube",
+          "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.dw.com/en/live-tv/channel-english",
+          "identityUrl": "https://www.youtube.com/dwnews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.299329+00:00"
+    },
+    {
+      "id": "france24",
+      "name": "France 24",
+      "region": "Європа",
+      "country": "Франція",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.france24.com/en/live",
+      "candidateHandle": "France24_en",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.528641+00:00"
+    },
+    {
+      "id": "bfmtv",
+      "name": "BFMTV",
+      "region": "Європа",
+      "country": "Франція",
+      "language": "Французька",
+      "languageCode": "fr",
+      "officialUrl": "https://www.bfmtv.com/en-direct/",
+      "candidateHandle": "BFMTV",
+      "sources": [
+        {
+          "id": "bfmtv-youtube",
+          "type": "youtube",
+          "channelId": "UCXwDLMDV86ldKoFVc_g8P0g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.bfmtv.com/en-direct/",
+          "identityUrl": "https://www.youtube.com/c/Bfmtv-actu/videos"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.528683+00:00"
+    },
+    {
+      "id": "tvp",
+      "name": "TVP Info",
+      "region": "Європа",
+      "country": "Польща",
+      "language": "Польська",
+      "languageCode": "pl",
+      "officialUrl": "https://www.tvp.info/na-zywo",
+      "candidateHandle": "tvpinfo",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.734040+00:00"
+    },
+    {
+      "id": "rai",
+      "name": "Rai News 24",
+      "region": "Європа",
+      "country": "Італія",
+      "language": "Італійська",
+      "languageCode": "it",
+      "officialUrl": "https://www.rainews.it/notiziari/rainews24",
+      "candidateHandle": "rainews",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.734055+00:00"
+    },
+    {
+      "id": "abc",
+      "name": "ABC News Live",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://abcnews.go.com/Live",
+      "candidateHandle": "ABCNews",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.734059+00:00"
+    },
+    {
+      "id": "cbs",
+      "name": "CBS News 24/7",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.cbsnews.com/live/",
+      "candidateHandle": "CBSNews",
+      "sources": [
+        {
+          "id": "cbs-youtube",
+          "type": "youtube",
+          "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cbsnews.com/live/",
+          "identityUrl": "https://www.youtube.com/CBSNews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:54.734092+00:00"
+    },
+    {
+      "id": "nbc",
+      "name": "NBC News NOW",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.nbcnews.com/now",
+      "candidateHandle": "NBCNews",
+      "sources": [
+        {
+          "id": "nbc-youtube",
+          "type": "youtube",
+          "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.nbcnews.com/now",
+          "identityUrl": "https://www.youtube.com/nbcnews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.015967+00:00"
+    },
+    {
+      "id": "cnn",
+      "name": "CNN",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.cnn.com/live-tv",
+      "candidateHandle": "CNN",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.243848+00:00"
+    },
+    {
+      "id": "bloomberg",
+      "name": "Bloomberg TV",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.bloomberg.com/live",
+      "candidateHandle": "markets",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.243860+00:00"
+    },
+    {
+      "id": "cnbc",
+      "name": "CNBC",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.cnbc.com/live-tv/",
+      "candidateHandle": "CNBC",
+      "sources": [
+        {
+          "id": "cnbc-youtube",
+          "type": "youtube",
+          "channelId": "UCo7a6riBFJ3tkeHjvkXPn1g",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cnbc.com/live-tv/",
+          "identityUrl": "https://www.youtube.com/user/CNBCInternational/"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.243884+00:00"
+    },
+    {
+      "id": "livenow",
+      "name": "LiveNOW from FOX",
+      "region": "США",
+      "country": "США",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.livenowfox.com/live",
+      "candidateHandle": "LiveNOWfromFOX",
+      "sources": [
+        {
+          "id": "livenow-youtube",
+          "type": "youtube",
+          "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.livenowfox.com/live",
+          "identityUrl": "https://www.youtube.com/livenowfox"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.243893+00:00"
+    },
+    {
+      "id": "cgtn",
+      "name": "CGTN",
+      "region": "Китай",
+      "country": "Китай",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.cgtn.com/tv",
+      "candidateHandle": "cgtn",
+      "sources": [
+        {
+          "id": "cgtn-youtube",
+          "type": "youtube",
+          "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cgtn.com/tv",
+          "identityUrl": "https://www.youtube.com/CGTN"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:55.768597+00:00"
+    },
+    {
+      "id": "cctv13",
+      "name": "CCTV-13",
+      "region": "Китай",
+      "country": "Китай",
+      "language": "Китайська",
+      "languageCode": "zh",
+      "officialUrl": "https://tv.cctv.com/live/cctv13/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.023318+00:00"
+    },
+    {
+      "id": "phoenix",
+      "name": "Phoenix TV",
+      "region": "Китай",
+      "country": "Китай",
+      "language": "Китайська",
+      "languageCode": "zh",
+      "officialUrl": "https://phtv.ifeng.com/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.023331+00:00"
+    },
+    {
+      "id": "ndtv",
+      "name": "NDTV",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.ndtv.com/live",
+      "candidateHandle": "NDTV",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.023335+00:00"
+    },
+    {
+      "id": "wion",
+      "name": "WION",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.wionews.com/live-tv",
+      "candidateHandle": "WION",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.023338+00:00"
+    },
+    {
+      "id": "indiatoday",
+      "name": "India Today",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.indiatoday.in/livetv",
+      "candidateHandle": "indiatoday",
+      "sources": [
+        {
+          "id": "indiatoday-youtube",
+          "type": "youtube",
+          "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.indiatoday.in/livetv",
+          "identityUrl": "https://www.youtube.com/@indiatoday"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.023363+00:00"
+    },
+    {
+      "id": "timesnow",
+      "name": "Times Now",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.timesnownews.com/live-tv",
+      "candidateHandle": "TimesNow",
+      "sources": [
+        {
+          "id": "timesnow-youtube",
+          "type": "youtube",
+          "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.timesnownews.com/live-tv",
+          "identityUrl": "https://www.youtube.com/timesnow"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.222306+00:00"
+    },
+    {
+      "id": "news18",
+      "name": "News18",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.news18.com/livetv/",
+      "candidateHandle": "cnnnews18",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.530868+00:00"
+    },
+    {
+      "id": "republic",
+      "name": "Republic TV",
+      "region": "Індія",
+      "country": "Індія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.republicworld.com/livetv",
+      "candidateHandle": "RepublicWorld",
+      "sources": [
+        {
+          "id": "republic-youtube",
+          "type": "youtube",
+          "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.republicworld.com/livetv",
+          "identityUrl": "https://youtube.com/@RepublicWorld"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.530899+00:00"
+    },
+    {
+      "id": "nhkworld",
+      "name": "NHK World-Japan",
+      "region": "Японія",
+      "country": "Японія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www3.nhk.or.jp/nhkworld/en/live/",
+      "candidateHandle": "NHKWORLDJAPAN",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.888019+00:00"
+    },
+    {
+      "id": "nhk",
+      "name": "NHK News",
+      "region": "Японія",
+      "country": "Японія",
+      "language": "Японська",
+      "languageCode": "ja",
+      "officialUrl": "https://www3.nhk.or.jp/news/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.888032+00:00"
+    },
+    {
+      "id": "ntvnews",
+      "name": "NTV News",
+      "region": "Японія",
+      "country": "Японія",
+      "language": "Японська",
+      "languageCode": "ja",
+      "officialUrl": "https://news.ntv.co.jp/",
+      "candidateHandle": "ntv_news",
+      "sources": [
+        {
+          "id": "ntvnews-youtube",
+          "type": "youtube",
+          "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://news.ntv.co.jp/",
+          "identityUrl": "https://www.youtube.com/@ntv_news"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:56.888059+00:00"
+    },
+    {
+      "id": "tbs",
+      "name": "TBS NEWS DIG",
+      "region": "Японія",
+      "country": "Японія",
+      "language": "Японська",
+      "languageCode": "ja",
+      "officialUrl": "https://newsdig.tbs.co.jp/",
+      "candidateHandle": "tbsnewsdig",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.120950+00:00"
+    },
+    {
+      "id": "africanews",
+      "name": "Africanews",
+      "region": "Африка",
+      "country": "Республіка Конго",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.africanews.com/live/",
+      "candidateHandle": "africanews",
+      "sources": [
+        {
+          "id": "africanews-youtube",
+          "type": "youtube",
+          "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.africanews.com/live/",
+          "identityUrl": "https://www.youtube.com/c/africanews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.120975+00:00"
+    },
+    {
+      "id": "sabc",
+      "name": "SABC News",
+      "region": "Африка",
+      "country": "ПАР",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.sabcnews.com/",
+      "candidateHandle": "sabcnews",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.413180+00:00"
+    },
+    {
+      "id": "channels",
+      "name": "Channels Television",
+      "region": "Африка",
+      "country": "Нігерія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.channelstv.com/live/",
+      "candidateHandle": "ChannelsTelevision",
+      "sources": [
+        {
+          "id": "channels-youtube",
+          "type": "youtube",
+          "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.channelstv.com/live/",
+          "identityUrl": "https://www.youtube.com/channelsweb"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.413227+00:00"
+    },
+    {
+      "id": "enca",
+      "name": "eNCA",
+      "region": "Африка",
+      "country": "ПАР",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.enca.com/",
+      "candidateHandle": "encanews",
+      "sources": [
+        {
+          "id": "enca-youtube",
+          "type": "youtube",
+          "channelId": "UCI3RT5PGmdi1KVp9FG_CneA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.enca.com/",
+          "identityUrl": "https://www.youtube.com/user/enewschannel"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.593656+00:00"
+    },
+    {
+      "id": "ntvkenya",
+      "name": "NTV Kenya",
+      "region": "Африка",
+      "country": "Кенія",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://ntvkenya.co.ke/live/",
+      "candidateHandle": "NTVKenya",
+      "sources": [
+        {
+          "id": "ntvkenya-youtube",
+          "type": "youtube",
+          "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://ntvkenya.co.ke/live/",
+          "identityUrl": "https://www.youtube.com/c/NTVKenyaOnline"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:57.691534+00:00"
+    },
+    {
+      "id": "citizen",
+      "name": "Citizen TV",
+      "region": "Африка",
+      "country": "Кенія",
+      "language": "Суахілі / англійська",
+      "languageCode": "sw",
+      "officialUrl": "https://www.citizen.digital/tv",
+      "candidateHandle": "citizentvkenya",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.140791+00:00"
+    },
+    {
+      "id": "globonews",
+      "name": "GloboNews",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://g1.globo.com/globonews/",
+      "candidateHandle": "",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.140804+00:00"
+    },
+    {
+      "id": "cnnbrasil",
+      "name": "CNN Brasil",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://www.cnnbrasil.com.br/ao-vivo/",
+      "candidateHandle": "CNNbrasil",
+      "sources": [
+        {
+          "id": "cnnbrasil-youtube",
+          "type": "youtube",
+          "channelId": "UCvdwhh_fDyWccR42-rReZLw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.cnnbrasil.com.br/ao-vivo/",
+          "identityUrl": "https://www.youtube.com/CNNbrasil"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.140867+00:00"
+    },
+    {
+      "id": "bandnews",
+      "name": "BandNews TV",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://www.band.com.br/bandnews",
+      "candidateHandle": "BandNewsTV",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.322390+00:00"
+    },
+    {
+      "id": "record",
+      "name": "Record News",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://record.r7.com/record-news/",
+      "candidateHandle": "recordnews",
+      "sources": [],
+      "status": "UNKNOWN",
+      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.322402+00:00"
+    },
+    {
+      "id": "jovempan",
+      "name": "Jovem Pan News",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://jovempan.com.br/",
+      "candidateHandle": "jovempannews",
+      "sources": [
+        {
+          "id": "jovempan-youtube",
+          "type": "youtube",
+          "channelId": "UCP391YRAjSOdM_bwievgaZA",
+          "permission": "official-embed",
+          "evidenceUrl": "https://jovempan.com.br/",
+          "identityUrl": "https://www.youtube.com/@jovempannews"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.322431+00:00"
+    },
+    {
+      "id": "tvbrasil",
+      "name": "TV Brasil",
+      "region": "Бразилія",
+      "country": "Бразилія",
+      "language": "Португальська",
+      "languageCode": "pt",
+      "officialUrl": "https://tvbrasil.ebc.com.br/",
+      "candidateHandle": "tvbrasil",
+      "sources": [
+        {
+          "id": "tvbrasil-youtube",
+          "type": "youtube",
+          "channelId": "UCSv9d0kQegylHWpP83jWSQg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://tvbrasil.ebc.com.br/",
+          "identityUrl": "https://www.youtube.com/tvbrasil"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.770318+00:00"
+    },
+    {
+      "id": "aljazeera",
+      "name": "Al Jazeera English",
+      "region": "Міжнародні",
+      "country": "Катар",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.aljazeera.com/video/live",
+      "candidateHandle": "aljazeeraenglish",
+      "sources": [
+        {
+          "id": "aljazeera-youtube",
+          "type": "youtube",
+          "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.aljazeera.com/video/live",
+          "identityUrl": "https://www.youtube.com/aljazeeraenglish"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:58.969863+00:00"
+    },
+    {
+      "id": "trt",
+      "name": "TRT World",
+      "region": "Міжнародні",
+      "country": "Туреччина",
+      "language": "Англійська",
+      "languageCode": "en",
+      "officialUrl": "https://www.trtworld.com/live",
+      "candidateHandle": "trtworld",
+      "sources": [
+        {
+          "id": "trt-youtube",
+          "type": "youtube",
+          "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
+          "permission": "official-embed",
+          "evidenceUrl": "https://www.trtworld.com/live",
+          "identityUrl": "https://www.youtube.com/@TRTWorld"
+        }
+      ],
+      "status": "UNKNOWN",
+      "reason": "Офіційний YouTube-канал підтверджено; LIVE перевіряється під час відтворення",
+      "processingAllowed": false,
+      "checkedAt": "2026-11-05T14:01:59.189715+00:00"
+    }
+  ]
+}

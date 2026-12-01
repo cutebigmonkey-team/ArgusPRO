@@ -1,0 +1,1 @@
+Backup static ARGUS login shell (from private gh-pages). Google OAuth Web client Authorized JavaScript origins must include this published origin before client login works.
