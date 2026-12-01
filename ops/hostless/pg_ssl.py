@@ -40,6 +40,7 @@ def _conninfo_fields(dsn):
         from psycopg.conninfo import conninfo_to_dict
         fields = conninfo_to_dict(text)
         port = fields.get('port')
+        password = fields.get('password')
         return {
             'scheme': 'postgresql' if '://' in text else 'libpq',
             'user': fields.get('user') or '',
@@ -47,13 +48,16 @@ def _conninfo_fields(dsn):
             'port': int(port) if port not in (None, '') else None,
             'dbname': fields.get('dbname') or '',
             'sslmode': fields.get('sslmode'),
-            'has_password': 'password' in fields and fields.get('password') is not None,
+            'has_password': password is not None,
+            'password_len': len(password) if isinstance(password, str) else 0,
+            'dsn_has_fragment': False,
         }
     except Exception:
         pass
     try:
         parsed = urlparse(text)
         query = parse_qs(parsed.query)
+        password = unquote(parsed.password) if parsed.password is not None else None
         return {
             'scheme': parsed.scheme or None,
             'user': unquote(parsed.username or ''),
@@ -61,7 +65,10 @@ def _conninfo_fields(dsn):
             'port': parsed.port,
             'dbname': (parsed.path or '/').lstrip('/'),
             'sslmode': (query.get('sslmode') or [None])[0],
-            'has_password': bool(parsed.password),
+            'has_password': password is not None,
+            'password_len': len(password) if isinstance(password, str) else 0,
+            # '#' in a URI password becomes a fragment and silently truncates auth.
+            'dsn_has_fragment': bool(parsed.fragment),
         }
     except ValueError:
         return None
@@ -81,6 +88,9 @@ def endpoint_shape(dsn):
         'db_shape': 'missing',
         'sslmode_in_url': None,
         'has_password': False,
+        'password_len': 0,
+        'user_ref_len': 0,
+        'dsn_has_fragment': False,
     }
     if not dsn or not isinstance(dsn, str):
         return missing
@@ -92,14 +102,19 @@ def endpoint_shape(dsn):
     db = fields['dbname']
     if user == 'postgres':
         user_shape = 'postgres'
+        user_ref_len = 0
     elif re.fullmatch(r'postgres\.[A-Za-z0-9]+', user or ''):
         user_shape = 'postgres.project_ref'
+        user_ref_len = len(user.split('.', 1)[1])
     elif user.startswith('postgres.'):
         user_shape = 'postgres.prefixed'
+        user_ref_len = len(user.split('.', 1)[1])
     elif not user:
         user_shape = 'missing'
+        user_ref_len = 0
     else:
         user_shape = 'other'
+        user_ref_len = len(user)
     if host.endswith('pooler.supabase.com'):
         host_class = 'supabase_pooler'
     elif host.endswith('.supabase.co') or host.endswith('.supabase.com'):
@@ -124,6 +139,9 @@ def endpoint_shape(dsn):
         'db_shape': db_shape,
         'sslmode_in_url': fields['sslmode'],
         'has_password': bool(fields['has_password']),
+        'password_len': int(fields.get('password_len') or 0),
+        'user_ref_len': user_ref_len,
+        'dsn_has_fragment': bool(fields.get('dsn_has_fragment')),
     }
 
 

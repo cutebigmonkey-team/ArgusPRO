@@ -193,6 +193,9 @@ def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
          sslmode='verify-full',
          sslrootcert=('supabase_ca_bundle' if ca_path else 'missing'),
          has_password=bool(shape.get('has_password')),
+         password_len=int(shape.get('password_len') or 0),
+         user_ref_len=int(shape.get('user_ref_len') or 0),
+         dsn_has_fragment=bool(shape.get('dsn_has_fragment')),
          codes_pooler_tenant=('database_pooler_tenant_required' in CODES))
     blocked=pooler_endpoint_code(shape, ca_path)
     if blocked:

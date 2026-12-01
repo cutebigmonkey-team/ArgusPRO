@@ -169,6 +169,9 @@ class ExternalPgCutoverTests(unittest.TestCase):
         self.assertEqual(shape['user_shape'], 'postgres.project_ref')
         self.assertEqual(shape['port'], 5432)
         self.assertTrue(shape['has_password'])
+        self.assertEqual(shape['password_len'], 6)
+        self.assertEqual(shape['user_ref_len'], 6)
+        self.assertFalse(shape['dsn_has_fragment'])
         self.assertNotIn('secret', str(shape))
         kv = pg_ssl.endpoint_shape(
             'host=aws-1-eu-west-1.pooler.supabase.com port=5432 dbname=postgres '
