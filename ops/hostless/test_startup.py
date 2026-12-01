@@ -130,7 +130,8 @@ class StartupTests(unittest.TestCase):
         self.unchanged();self.access.assert_not_called();self.open.assert_not_called()
 
     def test_missing_each_required_configuration(self):
-        for key in ('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID','DATABASE_URL'):
+        # Hostless builtin registry does not require JSONBin keys.
+        for key in ('ARGUS_DRIVE_OAUTH','ARGUS_DRIVE_FOLDER_ID','DATABASE_URL'):
             with self.subTest(key=key),patch.dict(os.environ,ENV,clear=True):
                 self.events.clear();os.environ.pop(key)
                 self.failed('configuration','configuration_missing')
@@ -158,14 +159,47 @@ class StartupTests(unittest.TestCase):
         self.open.assert_not_called()
 
     def test_builtin_registry_skips_jsonbin_keys(self):
-        os.environ['ARGUS_REGISTRY_SOURCE']='builtin'
-        for key in ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID'):
+        # Hostless hardcodes builtin: no ARGUS_REGISTRY_SOURCE and no JSONBin.
+        for key in ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID','ARGUS_REGISTRY_SOURCE'):
             os.environ.pop(key,None)
         # Reach past configuration: missing JSONBin must not fail configuration.
         self.access.reset_mock();self.events.clear()
         self.open.side_effect=RuntimeError('collector_writer_already_running')
         self.failed('database_session','database_writer_lock_occupied')
         self.access.assert_called()
+        loading=[e for e in self.events if e['event']=='registry_loading']
+        self.assertTrue(loading)
+        self.assertEqual(loading[0]['registry_source'],'builtin')
+
+    def test_hostless_registry_load_uses_explicit_builtin_without_jsonbin(self):
+        for key in ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID','ARGUS_REGISTRY_SOURCE'):
+            os.environ.pop(key,None)
+        calls=[]
+        def capture(source=None,**kwargs):
+            calls.append({'source':source,**kwargs})
+            return self.registry
+        with patch.object(worker,'load_registry',side_effect=capture):
+            self.access.reset_mock();self.events.clear()
+            self.open.side_effect=RuntimeError('collector_writer_already_running')
+            self.failed('database_session','database_writer_lock_occupied')
+        self.assertEqual(calls,[{'source':'builtin'}])
+        loaded=[e for e in self.events if e['event']=='registry_loaded']
+        self.assertEqual(loaded[0]['registry_source'],'builtin')
+        # Real builtin path must not touch JSONBin even with no env override.
+        from registry import load_registry as real_load
+        with patch('registry.fetch_registry') as fetch:
+            value=real_load(source='builtin')
+            self.assertEqual(value['schema'],'argus-collector-registry-v1')
+            fetch.assert_not_called()
+
+    def test_registry_failure_emits_safe_mode_and_code(self):
+        with patch.object(worker,'load_registry',side_effect=RuntimeError('JSONBin HTTP 403')):
+            self.events.clear();self.failed('registry_load','registry_load_failed')
+        failed=[e for e in self.events if e['event']=='registry_load_failed']
+        self.assertEqual(failed[0]['registry_source'],'builtin')
+        self.assertEqual(failed[0]['error_code'],'registry_load_failed')
+        self.assertEqual(failed[0]['error_type'],'RuntimeError')
+        self.assertNotIn(SECRET,json.dumps(failed))
 
     def test_existing_database_writer_is_never_replaced(self):
         self.open.side_effect=RuntimeError('collector_writer_already_running')
