@@ -14,70 +14,60 @@ OAuth access token і читає Drive напряму.
 - Тимчасовий пароль: `must_change=true`, термін 24 години.
 - Після зміни пароля версія користувача зростає, попередні сесії анулюються.
 - Публічної реєстрації немає.
+- Бойове сховище — Postgres (`DATABASE_URL` від Cursor Apps). Обліковий запис і
+  `temp_expires` переживають рестарт.
 
 ## Секрети розгортання (ніколи в git / чат / логи)
 
-| Змінна | Призначення |
-|---|---|
-| `ARGUS_AUTH_DATA_DIR` | Каталог з `users.json` (режим 700/600) |
-| `ARGUS_SESSION_SECRET` | Підпис/секрет сесійного шару |
-| `ARGUS_BOOTSTRAP_TOKEN` | Доступ до `/setup` і bootstrap API |
-| `ARGUS_DRIVE_OAUTH` | JSON refresh-токена Drive **лише на сервері** |
-| `ARGUS_DRIVE_FOLDER_ID` | ID приватної папки архіву |
-| `ARGUS_ALLOWED_ORIGINS` | `https://argusnews.online` (+ localhost для тестів) |
-| `ARGUS_AUTH_BASE_URL` | Origin auth-сервісу для `ops/package_cloud.py` / Pages |
+| Змінна | Де задати | Призначення |
+|---|---|---|
+| `ARGUS_SESSION_SECRET` | Cursor App Secrets для `ops/password-auth` | Секрет сесійного шару |
+| `ARGUS_BOOTSTRAP_TOKEN` | Cursor App Secrets | Одноразовий доступ до `/setup` |
+| `ARGUS_DRIVE_OAUTH` | Cursor App Secrets | JSON refresh-токена Drive **лише на сервері** |
+| `ARGUS_DRIVE_FOLDER_ID` | Cursor App Secrets | ID приватної папки архіву |
+| `ARGUS_ALLOWED_ORIGINS` | Cursor App Secrets / env | `https://argusnews.online` |
+| `ARGUS_AUTH_BASE_URL` | GitHub Actions variable репозиторію | Origin auth-сервісу для Pages (`https://auth.argusnews.online`) |
+| `DATABASE_URL` | Cursor Apps (авто) | Postgres; не оголошувати вручну |
+
+`ops/package_cloud.py` за замовчуванням ставить `authBaseUrl=https://auth.argusnews.online`.
+Щоб вимкнути кнопку логіна: `ARGUS_AUTH_BASE_URL=off`.
+
+## DNS
+
+`auth.argusnews.online` має вказувати на HTTPS origin auth-сервісу (CNAME на
+Cursor App host), а не на GitHub Pages.
 
 ## Задати тимчасовий пароль (ви самі вводите значення)
 
-### Варіант A — команда (рекомендовано)
+Одноразово після деплою:
 
-```sh
-export ARGUS_AUTH_DATA_DIR=/secure/path/argus-auth   # поза репозиторієм
-printf '%s' "$TEMP_PASSWORD" | node ops/password-auth/scripts/set-temp-password.mjs
-```
+1. Відкрийте `https://auth.argusnews.online/setup` (або HTTPS origin auth-сервісу).
+2. Введіть `ARGUS_BOOTSTRAP_TOKEN` і тимчасовий пароль (16–128).
+3. Сервер збереже лише хеш і **назавжди вимкне** `/setup`.
+4. Увійдіть на https://argusnews.online як `Franchuk` → одразу «Створіть новий пароль».
 
-Або інтерактивно (символи не відображаються):
-
-```sh
-ARGUS_AUTH_DATA_DIR=/secure/path/argus-auth node ops/password-auth/scripts/set-temp-password.mjs
-```
-
-### Варіант B — захищена форма на auth-сервері
-
-1. Запустіть сервер з `ARGUS_BOOTSTRAP_TOKEN`.
-2. Відкрийте `https://<auth-host>/setup`.
-3. Введіть токен розгортання і тимчасовий пароль (16–128).
-4. Сервер збереже лише хеш; plaintext не логиться.
-
-## Запуск auth-сервера
+Локальний CLI (не для бою з Postgres):
 
 ```sh
 export ARGUS_AUTH_DATA_DIR=/secure/path/argus-auth
-export ARGUS_SESSION_SECRET=...          # довгий випадковий
-export ARGUS_BOOTSTRAP_TOKEN=...         # для /setup
-export ARGUS_DRIVE_OAUTH='...'           # той самий секрет writer/reader
-export ARGUS_DRIVE_FOLDER_ID=...
-export ARGUS_ALLOWED_ORIGINS=https://argusnews.online
-node ops/password-auth/src/local-server.mjs
+printf '%s' "$TEMP_PASSWORD" | node ops/password-auth/scripts/set-temp-password.mjs
 ```
-
-Потім у Pages workflow задайте `ARGUS_AUTH_BASE_URL=https://<auth-host>/`
-(без шляху) і перепакуйте сайт.
 
 ## API
 
-- `POST /api/auth/login` → HttpOnly cookie + `session_token` у JSON
+- `POST /api/auth/login` → HttpOnly cookie (`SameSite=None; Secure`) + `session_token` у JSON
 - `POST /api/auth/logout`
 - `GET /api/auth/session`
 - `POST /api/auth/change-password`
 - `GET /api/drive/*` — read-only proxy; без сесії 401; до зміни пароля 403
+- `GET|POST /setup` / bootstrap — лише до першого успішного використання
 
 Ліміт входу: 20 спроб / хвилину на IP.
 
 ## Перевірки
 
 ```sh
-node --test ops/password-auth/test/auth.test.mjs
+cd ops/password-auth && npm test
 node --check frontend/cloud/drive.mjs
 node --check frontend/cloud/workspace.mjs
 ```

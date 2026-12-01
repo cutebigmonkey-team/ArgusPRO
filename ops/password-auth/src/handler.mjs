@@ -77,17 +77,17 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
     return false;
   }
 
-  function sessionFrom(request) {
+  async function sessionFrom(request) {
     const bearer = request.headers.get('Authorization');
     const token = (bearer?.startsWith('Bearer ') ? bearer.slice(7) : '') || readCookie(request);
     if (!token) return null;
-    const record = store.getSession(token);
+    const record = await store.getSessionAsync(token);
     if (!record || record.expires <= Math.floor(Date.now() / 1000)) {
-      if (record) store.deleteSession(token);
+      if (record) await store.deleteSessionAsync(token);
       return null;
     }
-    if (!store.active(record)) {
-      store.deleteSession(token);
+    if (!(await store.activeAsync(record))) {
+      await store.deleteSessionAsync(token);
       return null;
     }
     return {token, ...record};
@@ -96,7 +96,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
   async function createSession(identity) {
     const token = randomToken(32);
     const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-    store.putSession(token, {
+    await store.putSessionAsync(token, {
       username: identity.username,
       display: identity.display,
       version: identity.version,
@@ -124,6 +124,12 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
 
       if (request.method === 'GET' && url.pathname === '/setup') {
         if (!bootstrapToken) return json({error: 'setup_disabled'}, 404, headers);
+        if (await store.isBootstrapConsumed()) {
+          return new Response(setupUsedPage(), {
+            status: 410,
+            headers: {...headers, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'},
+          });
+        }
         return new Response(setupPage(), {
           status: 200,
           headers: {...headers, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'},
@@ -132,11 +138,13 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
 
       if (request.method === 'POST' && url.pathname === '/api/auth/bootstrap-temp-password') {
         if (!bootstrapToken) return json({error: 'setup_disabled'}, 404, headers);
+        if (await store.isBootstrapConsumed()) return json({error: 'setup_used'}, 410, headers);
         if (rateLimited('bootstrap:' + clientKey(request))) return json({error: 'rate_limited'}, 429, headers);
         const body = await readJson(request);
         if (body.token !== bootstrapToken) return json({error: 'forbidden'}, 403, headers);
         const result = await store.setTempPassword(body.username || 'Franchuk', body.password);
-        return json({ok: true, username: result.username, must_change: true, temp_expires: result.temp_expires}, 200, headers);
+        await store.consumeBootstrap();
+        return json({ok: true, username: result.username, must_change: true, temp_expires: result.temp_expires, one_time: true}, 200, headers);
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/login') {
@@ -159,9 +167,9 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
-        const session = sessionFrom(request);
+        const session = await sessionFrom(request);
         if (session) {
-          store.deleteSession(session.token);
+          await store.deleteSessionAsync(session.token);
           await store.persistSessions();
         }
         return json({authenticated: false}, 200, {
@@ -171,7 +179,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
       }
 
       if (request.method === 'GET' && url.pathname === '/api/auth/session') {
-        const session = sessionFrom(request);
+        const session = await sessionFrom(request);
         if (!session) return json({authenticated: false}, 401, headers);
         return json({
           authenticated: true,
@@ -182,12 +190,18 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/change-password') {
-        const session = sessionFrom(request);
+        const session = await sessionFrom(request);
         if (!session) return json({error: 'Потрібен вхід.'}, 401, headers);
         const body = await readJson(request);
         try {
           const updated = await store.changePassword(session.username, body.current_password, body.new_password);
-          const next = await createSession({...updated, display: store.user(updated.username)?.display || updated.username, role: 'reader', must_change: false});
+          const profile = await store.userAsync(updated.username);
+          const next = await createSession({
+            ...updated,
+            display: profile?.display || updated.username,
+            role: 'reader',
+            must_change: false,
+          });
           return json({
             authenticated: true,
             username: updated.username,
@@ -211,7 +225,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
 
       // Drive proxy requires a full session without forced password change.
       if (url.pathname.startsWith('/api/drive/')) {
-        const session = sessionFrom(request);
+        const session = await sessionFrom(request);
         if (!session) return json({error: 'Потрібен вхід.'}, 401, headers);
         if (session.must_change) return json({error: 'Спочатку змініть тимчасовий пароль.', must_change_password: true}, 403, headers);
         if (!drive) return json({error: 'Drive ще не підключено на сервері.'}, 503, headers);
@@ -280,7 +294,7 @@ label{display:block;margin:14px 0 6px;font-weight:600}input{width:100%;padding:1
 button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:8px;background:#245bc3;color:#fff;font-weight:600;cursor:pointer}
 p{color:#536883;font-size:13px}#msg{color:#b32935;min-height:1.4em}</style></head>
 <body><h1>Тимчасовий пароль Franchuk</h1>
-<p>Пароль ніколи не зберігається відкритим текстом. Лише хеш на сервері. Термін дії — 24 години; після першого входу потрібна зміна.</p>
+<p>Одноразове налаштування. Пароль ніколи не зберігається відкритим текстом — лише хеш. Термін дії тимчасового пароля — 24 години; після першого входу потрібна зміна.</p>
 <form id="f"><label>Токен розгортання</label><input name="token" type="password" autocomplete="off" required>
 <label>Тимчасовий пароль (16–128)</label><input name="password" type="password" autocomplete="new-password" minlength="16" maxlength="128" required>
 <button type="submit">Зберегти лише хеш</button></form><p id="msg" role="alert"></p>
@@ -288,7 +302,18 @@ p{color:#536883;font-size:13px}#msg{color:#b32935;min-height:1.4em}</style></hea
 document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();const fd=new FormData(e.target);const msg=document.getElementById('msg');msg.textContent='';
 try{const r=await fetch('/api/auth/bootstrap-temp-password',{method:'POST',headers:{'Content-Type':'application/json'},
 body:JSON.stringify({username:'Franchuk',token:fd.get('token'),password:fd.get('password')})});
-const data=await r.json();msg.textContent=r.ok?'Збережено. Увійдіть на argusnews.online за логіном Franchuk.':(data.error||'Помилка');
-if(r.ok)e.target.reset();}catch{msg.textContent='Мережева помилка';}};
+const data=await r.json();
+if(r.ok){msg.textContent='Збережено. Форма більше не прийме повтор. Увійдіть на argusnews.online як Franchuk.';e.target.remove();}
+else{msg.textContent=data.error==='setup_used'?'Це налаштування вже використано.':(data.error||'Помилка');}
+}catch{msg.textContent='Мережева помилка';}};
 </script></body></html>`;
+}
+
+function setupUsedPage() {
+  return `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Argus · setup використано</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:420px;margin:48px auto;padding:0 16px;color:#14213a}p{color:#536883}</style></head>
+<body><h1>Налаштування вже виконано</h1>
+<p>Одноразовий bootstrap для тимчасового пароля Franchuk уже використано. Повторне задання через /setup вимкнено.</p>
+</body></html>`;
 }

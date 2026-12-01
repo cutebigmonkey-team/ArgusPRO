@@ -49,6 +49,35 @@ export class AuthStore {
     catch { return null; }
   }
 
+  async userAsync(name) {
+    return this.user(name);
+  }
+
+  async isBootstrapConsumed() {
+    return !!this.data.bootstrap_consumed_at;
+  }
+
+  async consumeBootstrap() {
+    this.data.bootstrap_consumed_at = Math.floor(Date.now() / 1000);
+    await this.save();
+  }
+
+  async activeAsync(identity) {
+    return this.active(identity);
+  }
+
+  async putSessionAsync(id, record) {
+    this.putSession(id, record);
+  }
+
+  async getSessionAsync(id) {
+    return this.getSession(id);
+  }
+
+  async deleteSessionAsync(id) {
+    this.deleteSession(id);
+  }
+
   async setTempPassword(name, password) {
     const username = normalizeUsername(name);
     if (username !== ACCOUNT) throw new Error('only_franchuk');
