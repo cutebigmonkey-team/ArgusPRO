@@ -37,6 +37,7 @@ secrets/
 /ops/password-auth/node_modules/
 /ops/password-auth/.next/
 /ops/password-auth/out/
+/ops/password-auth/wrangler.deploy.toml
 collector-cookies/
 *.cookies.json
 *.pem

@@ -21,13 +21,18 @@ OAuth access token і читає Drive напряму.
 
 | Змінна | Де задати | Призначення |
 |---|---|---|
-| `ARGUS_SESSION_SECRET` | Cursor App Secrets для `ops/password-auth` | Секрет сесійного шару |
-| `ARGUS_BOOTSTRAP_TOKEN` | Cursor App Secrets | Одноразовий доступ до `/setup` |
-| `ARGUS_DRIVE_OAUTH` | Cursor App Secrets | JSON refresh-токена Drive **лише на сервері** |
-| `ARGUS_DRIVE_FOLDER_ID` | Cursor App Secrets | ID приватної папки архіву |
-| `ARGUS_ALLOWED_ORIGINS` | Cursor App Secrets / env | `https://argusnews.online` |
-| `ARGUS_AUTH_BASE_URL` | GitHub Actions variable репозиторію | Origin auth-сервісу для Pages (`https://auth.argusnews.online`) |
-| `DATABASE_URL` | Cursor Apps (авто) | Postgres; не оголошувати вручну |
+| `CLOUDFLARE_API_TOKEN` | GitHub Actions secrets | Deploy Worker |
+| `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions secrets | Deploy Worker |
+| `ARGUS_SESSION_SECRET` | GitHub Actions secrets → Worker secret | Секрет сесійного шару |
+| `ARGUS_BOOTSTRAP_TOKEN` | GitHub Actions secrets → Worker secret | Одноразовий доступ до `/setup` |
+| `ARGUS_DRIVE_OAUTH` | GitHub Actions secrets → Worker secret | JSON refresh-токена Drive **лише на сервері** |
+| `ARGUS_DRIVE_FOLDER_ID` | wrangler `[vars]` / Pages var | ID приватної папки архіву |
+| `ARGUS_ALLOWED_ORIGINS` | wrangler `[vars]` | `https://argusnews.online` |
+| `ARGUS_AUTH_BASE_URL` | GitHub Actions variable (опційно) | Origin auth-сервісу для Pages |
+
+Бойовий шлях: workflow `Deploy password-auth Worker` (D1 + HTTPS на
+`argus-password-auth.<account>.workers.dev`). CNAME `auth.argusnews.online` на
+цей workers.dev host.
 
 `ops/package_cloud.py` за замовчуванням ставить `authBaseUrl=https://auth.argusnews.online`
 (порожня Actions-змінна теж дає цей дефолт). Щоб вимкнути кнопку логіна: `ARGUS_AUTH_BASE_URL=off`.

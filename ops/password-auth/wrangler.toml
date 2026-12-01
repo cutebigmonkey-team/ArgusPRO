@@ -2,14 +2,20 @@ name = "argus-password-auth"
 main = "src/worker.mjs"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
 
 [vars]
 ARGUS_ALLOWED_ORIGINS = "https://argusnews.online"
+ARGUS_DRIVE_FOLDER_ID = "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn"
+
+# D1 binding id is filled by scripts/cf-prepare.mjs during Actions deploy.
+[[d1_databases]]
+binding = "AUTH_DB"
+database_name = "argus-password-auth"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
 
 # Secrets (wrangler secret put / GitHub Actions):
 # ARGUS_SESSION_SECRET
 # ARGUS_BOOTSTRAP_TOKEN
 # ARGUS_DRIVE_OAUTH
-# ARGUS_DRIVE_FOLDER_ID
-# Optional durable users file is provided by the Node local server;
-# the Worker build uses the same handler with an in-memory/KV adapter later.
