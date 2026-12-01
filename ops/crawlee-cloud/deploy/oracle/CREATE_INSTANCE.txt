@@ -23,7 +23,7 @@ DNS:
 On the VM (from any always-on machine / this agent once SSH works):
   11. ssh ubuntu@PUBLIC_IP
   12. sudo git clone https://github.com/cutebigmonkey-team/ArgusPRO.git /opt/arguspro
-  13. cd /opt/arguspro && sudo git checkout cursor/cloud-providers-live-validation-2e0e
+  13. cd /opt/arguspro && sudo git checkout recovery/hostless-minimal-oom
   14. sudo DOMAIN=api.<your-domain> bash ops/crawlee-cloud/deploy/oracle/bootstrap.sh
   15. Open https://dashboard.<your-domain>, login with ADMIN_EMAIL/ADMIN_PASSWORD from bootstrap output
   16. Create API token

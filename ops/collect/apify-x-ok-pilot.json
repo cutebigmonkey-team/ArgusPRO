@@ -1,6 +1,7 @@
 {
   "name": "argus-apify-x-ok-pilot",
   "status": "awaiting_explicit_cost_approval",
+  "code_deployed_sha": "1dc78e5c4475f653aafaf71aecff4b718e0b09a6",
   "policy": {
     "native_primary": true,
     "native_target_interval_minutes": 5,
@@ -9,7 +10,8 @@
     "platforms": ["x", "ok"],
     "apify_only_after_native_failure": true,
     "persistent_budget_backend": "supabase_postgres",
-    "budget_dsn_env": "ARGUS_APIFY_BUDGET_DSN"
+    "budget_dsn_env": "ARGUS_APIFY_BUDGET_DSN",
+    "no_social_accounts_cookies_or_sessions": true
   },
   "actors": {
     "x": {
@@ -25,13 +27,26 @@
       "anonymous_public": true
     }
   },
+  "selective_expansion_prepared_not_activated": {
+    "platforms": ["facebook", "instagram", "tiktok", "vk"],
+    "mode": "fallback_after_native_failure",
+    "hostless_env_when_approved": {
+      "ARGUS_CLOUD_PLATFORMS": "x,ok,facebook,instagram,tiktok,vk",
+      "ARGUS_CLOUD_ACTOR_FACEBOOK": "apify~facebook-posts-scraper",
+      "ARGUS_CLOUD_ACTOR_INSTAGRAM": "apify~instagram-scraper",
+      "ARGUS_CLOUD_ACTOR_TIKTOK": "clockworks~free-tiktok-scraper",
+      "ARGUS_CLOUD_ACTOR_VK": "apify~vk-scraper"
+    },
+    "approval_phrase_required": "approve apify selective facebook,instagram,tiktok,vk",
+    "note": "Actors already pinned in cloud-provider-actors.json; do not enable until X/OK $1 pilot proves Drive+UI and spend ledger."
+  },
   "cost_estimate_usd": {
     "monthly_hard_cap": 1.0,
     "daily_run_budget": 6,
     "reserve_usd_per_run": 0.05,
     "approval_phrase_required": "approve apify x/ok pilot $1"
   },
-  "hostless_env": {
+  "hostless_env_pilot_standby_no_token": {
     "ARGUS_CLOUD_PROVIDERS": "1",
     "ARGUS_CLOUD_MODE": "fallback",
     "ARGUS_CLOUD_PLATFORMS": "x,ok",
@@ -45,35 +60,33 @@
     "ARGUS_CLOUD_ACTOR_BATCH_SIZE": "4",
     "ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS": "2",
     "ARGUS_APIFY_MIN_INTERVAL_SECONDS": "3600",
-    "ARGUS_APIFY_BUDGET_DSN": "<same-as-DATABASE_URL-session-pooler-after-password-rotation>",
-    "ARGUS_APIFY_TOKEN": "<set-only-after-explicit-approval>"
+    "ARGUS_APIFY_BUDGET_DSN": "<same-as-DATABASE_URL-session-pooler>",
+    "ARGUS_CATCHUP_SINCE": "2026-11-14T00:00:00+00:00"
+  },
+  "hostless_env_after_approval_only": {
+    "ARGUS_APIFY_TOKEN": "<set-only-after-approval-phrase>"
+  },
+  "crawlee_cloud_free_path": {
+    "hostable_on_hostless_worker": false,
+    "recommended_free_infra": "Oracle Always Free Ampere A1 (2 OCPU / 12 GB) — ops/crawlee-cloud/deploy/oracle/",
+    "cheerio_actors_only_on_a1": true,
+    "playwright_chrome_blocked_on_arm64": true,
+    "operator_steps": "ops/crawlee-cloud/deploy/oracle/CREATE_INSTANCE.txt",
+    "then_set_on_hostless": ["ARGUS_CRAWLEE_CLOUD_BASE_URL", "ARGUS_CRAWLEE_CLOUD_TOKEN"],
+    "keep_ARGUS_CLOUD_PROVIDERS": "0_until_validation"
   },
   "live_test_checklist": [
-    "Rotate compromised PostgreSQL password; delete DSN-named Hostless env; update DATABASE_URL only",
-    "Deploy code with PG budget ledger + maxTotalChargeUsd",
-    "Set pilot env without ARGUS_APIFY_TOKEN first; confirm native X/OK still attempted and no Actor calls",
-    "After approval phrase: set token; run ≤2 sources (1 x + 1 ok); daily budget 2 for the dry day",
-    "Assert posts: original post_url, published_at/observed_at, public_comments when present",
-    "Assert drive_delivery_verified + platform_verified for x and ok",
-    "Confirm ARGUS UI shows the same canonical keys"
+    "Reconnect Hostless connector with workers:write (env set currently blocked)",
+    "Set hostless_env_pilot_standby_no_token WITHOUT ARGUS_APIFY_TOKEN; redeploy or restart once",
+    "Confirm cloud_providers_status shows enabled=true, apify_configured=false, no Actor spend",
+    "After approval phrase: set ARGUS_APIFY_TOKEN; dry-run ≤2 sources (1 x + 1 ok); daily budget 2 for that day",
+    "Assert drive_delivery_verified + platform_verified for x and ok; ARGUS UI canonical keys match",
+    "Only then consider selective_expansion_prepared_not_activated"
   ],
-  "free_alternatives": {
-    "x": [
-      "Keep native/public syndication + source_adapters path first",
-      "Optional self-hosted RSSHub twitter routes (operator-owned, robots-respecting)",
-      "Do not rely on random Nitter mirrors (unstable / ToS-risk)",
-      "Official X API only with existing non-login app bearer if already provisioned — not a social user account"
-    ],
-    "ok": [
-      "Keep public ok.ru /topics HTML surfaces (public_surfaces.py)",
-      "Prefer catalog URLs that already expose public topic lists",
-      "No legitimate anonymous OK API found; HTML public pages remain the free path"
-    ]
-  },
   "pre_activation_blockers": [
-    "PostgreSQL password rotation not completed",
-    "DSN-named Hostless env still present (needs workers:write or UI delete)",
+    "Hostless API token lacks workers:write — cannot set pilot env from this agent",
     "Explicit user approval of $1 pilot spend not given",
-    "Production validation of X/OK Apify posts+comments+Drive not done"
+    "Optional: Oracle A1 Crawlee Cloud instance not created yet (free path)",
+    "Production dry-run of X/OK Apify posts+comments+Drive not done"
   ]
 }
