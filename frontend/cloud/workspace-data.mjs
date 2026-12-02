@@ -71,15 +71,16 @@ export function toPost(item) {
   if (capture) text = text ? capture+'\n\n'+text : capture;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   const provider = collectionProvider(item);
+  const published = string(item.published_at)||string(item.publishedAt);
   return {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
-    sourceName: name || item.platform, region: string(item.region),
+    sourceName: name || string(item.sourceName) || item.platform, region: string(item.region),
     category:string(item.category), language:string(item.language), keywords:Array.isArray(item.keywords)?item.keywords:[],
-    publishedAt: string(item.published_at),
-    discoveredAt: string(item.discovered_at) || string(item.observed_at),
-    publicationAt: string(item.published_at),
-    publicationDay: publicationDay(item.published_at),
+    publishedAt: published,
+    discoveredAt: string(item.discovered_at) || string(item.observed_at) || string(item.discoveredAt) || string(item.collectedAt),
+    publicationAt: published,
+    publicationDay: publicationDay(published),
     text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
     provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
