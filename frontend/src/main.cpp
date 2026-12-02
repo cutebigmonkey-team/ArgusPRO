@@ -59,14 +59,17 @@ int main()
         "Ця сторінка запланована на наступний етап розробки ArgusPRO. Загальна навігація, "
         "sidebar, перемикач теми та маршрутизація вже повністю працюють.";
 
-    registerPlaceholder(routes::kMaps, "Медіа карта", note);
     registerPlaceholder(routes::kNotifications, "Сповіщення", note);
     registerPlaceholder(routes::kFilters, "Фільтри", note);
 
     if (deployment::cloud)
     {
-        const std::string unavailable = "Цей розділ ще не підключений до хмарного сховища. "
-            "Стрічка, ДСНС, джерела, аналітика та архів працюють із зібраними матеріалами.";
+        router.addRoute(routes::kMaps, [](val main) {
+            val::global("ArgusCloud").call<void>("mountMaps", main);
+            EventBridge::instance().setPageUnmountHandler([] {
+                val::global("ArgusCloud").call<void>("unmountMaps");
+            });
+        });
         router.addRoute(routes::kTv, [](val main) {
             val::global("ArgusCloud").call<void>("mountTelevision", main);
             EventBridge::instance().setPageUnmountHandler([] {
@@ -89,6 +92,10 @@ int main()
                 val::global("ArgusCloud")["control"].call<void>("mount", main, name);
             });
         }
+    }
+    else
+    {
+        registerPlaceholder(routes::kMaps, "Медіа карта", note);
     }
 
     val root = dom::byId("app-root");
