@@ -5,6 +5,7 @@ export const FRAME_ALLOWLIST = Object.freeze([
   'https://globalmap.io',
   'https://dimap.live',
   'https://mapa.ua',
+  'https://bezsvitla.com.ua',
 ]);
 
 export const IFRAME_PERMISSIONS = 'accelerometer; clipboard-write; encrypted-media; fullscreen; geolocation; gyroscope; picture-in-picture; web-share';
@@ -100,6 +101,19 @@ export const MAPS = Object.freeze([
     attribution: 'globalmap.io',
     noteUk: 'GlobalMap відкривається всередині ARGUS.',
     noteEn: 'GlobalMap opens inside ARGUS.',
+  },
+  {
+    id: 'bezsvitla',
+    group: 'argus',
+    nameUk: 'Без світла',
+    nameEn: 'Bezsvitla',
+    url: 'https://bezsvitla.com.ua/',
+    embedUrl: 'https://bezsvitla.com.ua/',
+    mode: 'iframe',
+    themeSupport: false,
+    attribution: 'bezsvitla.com.ua',
+    noteUk: 'Графіки відключень електроенергії відкриваються всередині ARGUS.',
+    noteEn: 'Power-outage schedules open inside ARGUS.',
   },
   {
     id: 'nahr',

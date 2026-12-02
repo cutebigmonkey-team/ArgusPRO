@@ -1,1 +1,1 @@
-window.ARGUS_CLOUD_CONFIG = {"clientId": "754676339794-6d16n6bvtk9k9je13tsspk4mu6rtq5aj.apps.googleusercontent.com", "folderId": "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn", "aiBaseUrl": "", "authBaseUrl": "https://auth.argusnews.online", "buildSha": "ed9e1b4b019fdd78e14575e107ecf78ad33ab9ca"};
+window.ARGUS_CLOUD_CONFIG = {"clientId": "754676339794-6d16n6bvtk9k9je13tsspk4mu6rtq5aj.apps.googleusercontent.com", "folderId": "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn", "aiBaseUrl": "", "authBaseUrl": "https://auth.argusnews.online", "buildSha": "d04df0333550ad6ad1840dfd446c8d4eb74c8c93"};
