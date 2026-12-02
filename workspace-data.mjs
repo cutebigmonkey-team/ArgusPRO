@@ -35,6 +35,32 @@ function sourceIdentity(item,url,sourceUrl,name) {
   if(['rss','web','website'].includes(item.platform))return u.hostname;
   return '';
 }
+function collectionProvider(item) {
+  const raw = string(item.provider || item.capture_mode || item.tool).toLowerCase();
+  if (raw === 'apify') return 'apify';
+  if (raw === 'oracle' || raw === 'crawlee_cloud') return 'oracle';
+  return 'native';
+}
+function postImage(item) {
+  const files = Array.isArray(item.files) ? item.files : [];
+  for (const file of files) {
+    const href = safeUrl(file?.url || file?.href || '');
+    if (href) return href;
+  }
+  const media = Array.isArray(item.media_urls) ? item.media_urls : [];
+  for (const entry of media) {
+    const href = safeUrl(entry);
+    if (!href) continue;
+    try {
+      const u = new URL(href);
+      if (/\/pixel(?:[/?#]|$)/i.test(u.pathname)) continue;
+      if (/\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(u.pathname) || /(?:fbcdn|cdninstagram|twimg|tiktokcdn|userapi|okcdn|ggpht|ytimg)/i.test(u.hostname)) {
+        return href;
+      }
+    } catch { /* ignore */ }
+  }
+  return safeUrl(item.image_url || item.thumbnail_url || '');
+}
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
@@ -43,6 +69,7 @@ export function toPost(item) {
   const capture=captureLabel(item);
   if (capture) text = text ? capture+'\n\n'+text : capture;
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
+  const provider = collectionProvider(item);
   return {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
@@ -52,7 +79,8 @@ export function toPost(item) {
     discoveredAt: string(item.discovered_at) || string(item.observed_at),
     publicationAt: string(item.published_at),
     publicationDay: publicationDay(item.published_at),
-    text, title: string(item.title), url, imageUrl: '', mentionTone: '',
+    text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
+    provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
@@ -83,10 +111,11 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   }
   for (const p of posts) {
     const key = p.platform + ':' + p.sourceId;
-    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:p.publishedAt, url:''});
+    const freshness = p.publishedAt || p.discoveredAt;
+    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:freshness, url:''});
     const s = sourceMap.get(key); s.postCountTotal++;
-    if(!s.lastPostAt) s.lastPostAt=p.publishedAt;
-    if (Date.now() - Date.parse(p.publishedAt) <= 86400000 && Date.parse(p.publishedAt) <= Date.now()) s.postCount24h++;
+    if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
+    if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
   }
   return function response(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
