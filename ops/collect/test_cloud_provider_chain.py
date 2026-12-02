@@ -405,5 +405,11 @@ class CloudProviderChainTests(unittest.TestCase):
             cloud.assert_awaited()
             self.assertTrue(any(a.get('tool') == 'crawlee_cloud' for a in attempts))
 
+    def test_collection_failed_escalates_to_cloud(self):
+        from cloud_provider_chain import should_escalate
+        self.assertTrue(should_escalate('collection_failed', []))
+        self.assertFalse(should_escalate('ok', [{'canonical_key': 'x:1'}]))
+
+
 if __name__ == '__main__':
     unittest.main()

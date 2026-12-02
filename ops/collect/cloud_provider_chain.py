@@ -33,7 +33,7 @@ WALL = frozenset({
 ESCALATE = frozenset({
     'no_public_posts', 'robots_denied', 'http_401', 'http_403', 'http_429',
     'login_required', 'challenge_required', 'unexpected_destination', 'timeout',
-    'unverified_markup', 'deferred_rate_limit', 'unsupported',
+    'unverified_markup', 'deferred_rate_limit', 'unsupported', 'collection_failed',
 })
 PINS = json.loads(Path(__file__).with_name('cloud-provider-actors.json').read_text(encoding='utf-8'))
 _APIFY_LOCK = threading.Lock()
