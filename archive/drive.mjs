@@ -4,7 +4,7 @@ import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const AUTH_TIMEOUT_MS=12000;
-const DRIVE_TIMEOUT_MS=20000;
+const DRIVE_TIMEOUT_MS=90000;
 const GSI_TIMEOUT_MS=8000;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
