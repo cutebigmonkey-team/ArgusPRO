@@ -19,7 +19,7 @@ Set non-secret vars exactly:
 | --- | --- |
 | `ARGUS_CRAWLEE_CLOUD_BASE_URL` | `https://crawlee.92.6.180.244.sslip.io/v2` |
 | `ARGUS_CLOUD_PROVIDERS` | `1` |
-| `ARGUS_CLOUD_MODE` | `primary` |
+| `ARGUS_CLOUD_MODE` | `fallback` (keep until Oracle returns real publications) |
 | `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` | `1` |
 | `ARGUS_CLOUD_PLATFORMS` | `facebook,instagram,tiktok,vk,x,ok` |
 | `ARGUS_CLOUD_ACTOR_BATCH_SIZE` | `4` |

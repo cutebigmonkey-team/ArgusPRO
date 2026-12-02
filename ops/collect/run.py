@@ -308,28 +308,31 @@ def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
 
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
                          crawlee_token=None):
-    # Native collectors stay primary unless local Chromium is skipped for cloud platforms.
+    # Native HTTP collectors stay first in fallback mode. Local Chromium is skipped when
+    # Crawlee BASE_URL is configured so Hostless Free cannot orphan Playwright children.
+    # Do not force cloud primary until Oracle returns real publications.
     prior = []
     cloud = None
     skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)
+    if skip_browser:
+        browser = None
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, cloud_mode, should_escalate,
         )
         if applies(source):
-            # With remote Crawlee ready, force primary so Playwright never starts.
-            mode = 'primary' if skip_browser else cloud_mode()
+            mode = cloud_mode()
             cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
-                if items or status in CLOUD_WALL or status.startswith('robots_') or skip_browser:
+                if items or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
-    if skip_browser:
-        return [], 'no_public_posts', prior or [{
-            'tool': 'local_browser_skipped', 'status': 'no_public_posts', 'posts': 0,
-            'provider': 'crawlee_cloud',
-        }]
+                if skip_browser:
+                    return items, status, prior or [{
+                        'tool': 'local_browser_skipped', 'status': status or 'no_public_posts',
+                        'posts': 0, 'provider': 'crawlee_cloud',
+                    }]
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads

@@ -355,7 +355,7 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[0]['batch_size'], 2)
 
 
-    def test_skip_local_browser_forces_cloud_primary(self):
+    def test_skip_local_browser_keeps_fallback_native_then_cloud(self):
         source = {'platform': 'x', 'url': 'https://x.com/nasa', 'id': 'x1'}
         env = {
             **self.base_env,
@@ -365,16 +365,20 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_X': 'team~x',
+            'ARGUS_SOURCE_ADAPTERS': '0',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
+                patch('cloud_provider_chain.should_escalate', return_value=True), \
                 patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([], 'no_public_posts', [{'tool': 'x_http', 'status': 'no_public_posts'}])
             cloud.return_value = ([{'canonical_key': 'x:1'}], 'ok', [{'tool': 'crawlee_cloud', 'status': 'ok'}])
-            items, status, attempts = asyncio.run(collect_source(None, source, 3, crawlee_token='tok'))
+            items, status, attempts = asyncio.run(collect_source(object(), source, 3, crawlee_token='tok'))
             self.assertEqual(status, 'ok')
             self.assertTrue(items)
+            legacy.assert_awaited()
+            self.assertIsNone(legacy.await_args.args[0])  # Chromium handle cleared
             cloud.assert_awaited()
-            legacy.assert_not_awaited()
 
     def test_skip_local_browser_without_token_avoids_chromium(self):
         source = {'platform': 'facebook', 'url': 'https://facebook.com/nasa', 'id': 'fb1'}
@@ -386,18 +390,20 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_FACEBOOK': 'team~facebook',
+            'ARGUS_SOURCE_ADAPTERS': '0',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
+                patch('cloud_provider_chain.should_escalate', return_value=True), \
                 patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            legacy.return_value = ([], 'no_public_posts', [{'tool': 'facebook_http', 'status': 'no_public_posts'}])
             cloud.return_value = ([], 'cloud_auth_failed', [{'tool': 'crawlee_cloud', 'status': 'cloud_auth_failed'}])
-            items, status, attempts = asyncio.run(collect_source(None, source, 3))
+            items, status, attempts = asyncio.run(collect_source(object(), source, 3))
             self.assertEqual(items, [])
-            self.assertIn(status, {'cloud_auth_failed', 'no_public_posts'})
+            legacy.assert_awaited()
+            self.assertIsNone(legacy.await_args.args[0])
             cloud.assert_awaited()
-            legacy.assert_not_awaited()
-            self.assertTrue(any(a.get('tool') == 'crawlee_cloud' for a in attempts)
-                            or any(a.get('tool') == 'local_browser_skipped' for a in attempts))
+            self.assertTrue(any(a.get('tool') == 'crawlee_cloud' for a in attempts))
 
 if __name__ == '__main__':
     unittest.main()
