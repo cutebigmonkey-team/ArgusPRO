@@ -21,6 +21,7 @@ const reports = createReportsController(async()=>{
 
 let ragChat=null;
 let television=null;
+let maps=null;
 async function ensureRagChat() {
   if(ragChat) return ragChat;
   const {createRagChat}=await import('./rag-chat.mjs');
@@ -33,6 +34,12 @@ async function ensureTelevision() {
   const {createTelevision}=await import('./television.mjs');
   television=createTelevision(drive);
   return television;
+}
+async function ensureMaps() {
+  if(maps) return maps;
+  const {createMaps}=await import('./maps.mjs');
+  maps=createMaps(drive,{response:(path)=>globalThis.ArgusCloud.response(path)});
+  return maps;
 }
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
@@ -85,6 +92,7 @@ function syncLoginButtons() {
 function redraw() {
   if(location.hash==='#/argus-ai') return;
   if(location.hash==='#/tv') return;
+  if(location.hash==='#/maps') return;
   if(['#/settings','#/personalization','#/profile','#/help','#/notifications'].includes(location.hash))return;
   if(location.hash==='#/comments') {void comments.refresh().catch(e=>{status.textContent=e.message;});return;}
   if(location.hash === '#/keywords' || reports.isMounted()) return;
@@ -121,10 +129,13 @@ window.ArgusCloud = {
   mountComments(main) {void comments.mount(main);},
   async mountTelevision(main) {(await ensureTelevision()).mount(main);},
   unmountTelevision() {television?.clear();},
+  async mountMaps(main) {(await ensureMaps()).mount(main);},
+  unmountMaps() {maps?.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   logout(message = '') {
     ragChat?.clear();
     television?.clear();
+    maps?.clear();
     pendingCritical.clear();
     control.clear();
     comments.clear();

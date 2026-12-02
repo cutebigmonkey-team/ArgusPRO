@@ -3,6 +3,7 @@
 import {assessment,enrichSummary} from './analysis.mjs';
 import {captureLabel} from './catalog.mjs';
 import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
   catch { return ''; }
@@ -138,6 +139,37 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
+      case '/api/maps/geo': {
+        const aggregated = aggregateGeoPosts(match, {maxPoints: Math.min(250, Number(q.get('limit')) || 250)});
+        body = {
+          ...aggregated,
+          generatedAt: snapshot.updated_at || null,
+          totalMatched: match.length,
+          note: 'Лише публікації з підтвердженим регіоном. Невідомі місця не отримують координат.',
+        };
+        break;
+      }
+      case '/api/maps/geo/posts': {
+        const region = String(q.get('region') || '');
+        const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
+        const rows = match.filter((p) => {
+          const sensitive = isSensitiveText(p.title, p.text, p.category);
+          const place = resolvePlace(p.region, {sensitive});
+          return place && place.id === region;
+        }).slice(0, limit).map((p) => ({
+          id: p.id,
+          title: p.title || p.text.slice(0, 160),
+          platform: p.platform,
+          origin: p.origin,
+          category: p.category,
+          region: p.region,
+          publishedAt: p.publishedAt,
+          url: p.url,
+          sourceName: p.sourceName,
+        }));
+        body = {region, posts: rows, total: rows.length};
+        break;
+      }
       case '/api/analytics/summary': {
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
         const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
