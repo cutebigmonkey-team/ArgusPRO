@@ -3,7 +3,7 @@ import {
   isFrameAllowed, mapById,
 } from './maps-catalog.mjs';
 import {
-  catalogGroups, formatCheckedAt, openUrlFor, probeReachability, readPrefs, resolveTheme,
+  catalogGroups, formatCheckedAt, mapModeLabel, openUrlFor, probeReachability, readPrefs, resolveTheme,
   statusLabel, writePrefs,
 } from './maps-core.mjs';
 import {createMediaMap} from './media-map.mjs';
@@ -140,7 +140,7 @@ export function createMaps(drive, {response} = {}) {
     fallbackHost.hidden = true;
     mediaHost.hidden = true;
     frameHost.hidden = false;
-    const url = map.embedUrl || map.url;
+    const url = openUrlFor(map, theme()) || map.embedUrl || map.url;
     if (!isFrameAllowed(url)) {
       showFallback(map, lang() === 'en'
         ? 'This domain is outside the ARGUS frame allowlist.'
@@ -223,7 +223,7 @@ export function createMaps(drive, {response} = {}) {
         const b = button('', () => void selectMap(map.id), 'maps-item');
         b.setAttribute('aria-pressed', String(map.id === prefs.mapId));
         b.append(el('strong', '', lang() === 'en' ? map.nameEn : map.nameUk));
-        b.append(el('small', '', map.mode === 'iframe' ? 'iframe' : map.mode === 'native' ? 'ARGUS' : 'external'));
+        b.append(el('small', '', mapModeLabel(map, lang())));
         nav.append(b);
       }
     }
@@ -302,7 +302,8 @@ export function createMaps(drive, {response} = {}) {
           syncThemeButtons(themeBar);
           const map = entry();
           if (map.mode === 'native') mediaMap?.setTheme?.(theme());
-          else if (map.id === 'mapa-ua' || (map.themeSupport && map.mode === 'external')) showFallback(map);
+          else if (map.mode === 'iframe' && map.themeSupport) void selectMap(map.id, {persist: false});
+          else if (map.mode === 'external' && map.themeSupport) showFallback(map);
         });
         b.dataset.theme = id;
         themeBar.append(b);
@@ -330,8 +331,8 @@ export function createMaps(drive, {response} = {}) {
       shell.append(body);
       shell.append(el('p', 'maps-footnote',
         (lang() === 'en'
-          ? 'External maps remain separate information sources. ARGUS does not bypass provider framing protections. Frame allowlist: '
-          : 'Зовнішні карти залишаються окремими інформаційними ресурсами. ARGUS не обходить захист вбудовування провайдерів. Allowlist iframe: ')
+          ? 'Maps open inside ARGUS when the provider allows embedding. ARGUS does not bypass framing protections. Allowlist: '
+          : 'Карти відкриваються всередині ARGUS, якщо провайдер дозволяє вбудовування. ARGUS не обходить захист iframe. Allowlist: ')
         + FRAME_ALLOWLIST.join(', ')));
 
       main.replaceChildren(shell);
