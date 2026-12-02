@@ -21,7 +21,9 @@ Rollback SHA (pre-recovery): `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
 
 Deployed recovery SHA (needs re-auth to promote harden): `b2d5ed1b9aeec0ea2422194ec0bdbcc27e44d90f`
 
-Pending harden SHA: `9bd339e0a822c1049c8a0500f7760e4ec9c6ee5f`
+Active recovery SHA: `2bfcfee109befc72b4875aeabb2859b2b16be23b` (native-first fallback + Chromium skip)
+
+Prior harden: `9bd339e0a822c1049c8a0500f7760e4ec9c6ee5f`
 
 ## Rollback
 
