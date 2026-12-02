@@ -16,6 +16,10 @@
       <p>Увійдіть із дозволеною Google-поштою або за логіном власника.</p>
       <button id="signin" class="login-submit" disabled>Увійти через Google</button>
       <button id="signin-password" type="button" class="login-submit login-submit--secondary" hidden>Увійти за логіном</button>
+      <div id="login-wait" class="login-wait">
+        <div class="login-wait__track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="login-wait-text"><span id="login-wait-fill"></span></div>
+        <p id="login-wait-text" role="status">Підключення входу…</p>
+      </div>
       <p id="login-error" class="login-error" role="alert"></p>
     </div>
     <form id="login-password" class="login-form" hidden autocomplete="off">

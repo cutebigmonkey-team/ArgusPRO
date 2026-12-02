@@ -24,6 +24,12 @@
 .login-form button:disabled { opacity: .5; cursor: default; }
 .login-form > p { color: #65738b; font-size: 14px; line-height: 1.5; margin: 0 0 20px; }
 .login-error { min-height: 22px; font-size: 13px; line-height: 1.6; color: #b32935; margin: 14px 0; }
+.login-wait { margin-top: 16px; }
+.login-wait__track { height: 4px; overflow: hidden; background: #e4eaf3; border-radius: 999px; }
+.login-wait__track span { display: block; height: 100%; width: 40%; background: #245bc3; border-radius: inherit; animation: login-wait-slide 1.1s ease-in-out infinite; }
+.login-wait--timed .login-wait__track span { width: 0; animation: none; transition: width .25s linear; }
+.login-wait p { margin: 8px 0 0; color: #536883; font-size: 13px; line-height: 1.4; }
+@keyframes login-wait-slide { from { transform: translateX(-120%); } to { transform: translateX(280%); } }
 .login-screen button:focus-visible, .login-screen a:focus-visible { outline: 2px solid #3c71d8; outline-offset: 4px; }
 @media (max-width: 800px) {
   .login-screen { grid-template-columns: 1fr; }
