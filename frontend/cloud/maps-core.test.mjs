@@ -1,28 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FRAME_ALLOWLIST, MAPS, defaultMapId, isFrameAllowed, mapById, themedExternalUrl} from './maps-catalog.mjs';
-import {catalogGroups, openUrlFor, probeReachability, readPrefs, resolveTheme, writePrefs} from './maps-core.mjs';
+import {catalogGroups, mapModeLabel, openUrlFor, probeReachability, readPrefs, resolveTheme, writePrefs} from './maps-core.mjs';
 
-test('catalog covers ARGUS maps plus seven external resources', () => {
+test('catalog is a single ARGUS maps list with seven provider maps plus Media and DiMap', () => {
   assert.equal(MAPS.length, 9);
+  assert.ok(MAPS.every((m) => m.group === 'argus'));
   assert.ok(mapById('media'));
   assert.ok(mapById('dimap'));
   for (const id of ['nahr', 'mapa-ua', 'alerts', 'deepstate', 'ukrdaily', 'ria', 'globalmap']) {
     assert.ok(mapById(id), id);
   }
   assert.equal(defaultMapId(), 'media');
-  assert.deepEqual(catalogGroups().map((g) => g.id), ['argus', 'external']);
+  assert.deepEqual(catalogGroups().map((g) => g.id), ['argus']);
+  assert.equal(catalogGroups()[0].items.length, 9);
 });
 
-test('iframe maps stay inside the allowlist; blocked maps stay external', () => {
-  for (const map of MAPS.filter((m) => m.mode === 'iframe')) {
+test('iframe maps stay inside the allowlist and open inside ARGUS', () => {
+  const embedded = MAPS.filter((m) => m.mode === 'iframe');
+  assert.ok(embedded.length >= 5);
+  for (const map of embedded) {
     assert.ok(isFrameAllowed(map.embedUrl || map.url), map.id);
-  }
-  for (const map of MAPS.filter((m) => m.mode === 'external')) {
-    assert.equal(map.mode, 'external');
+    assert.equal(mapModeLabel(map, 'uk'), 'в ARGUS');
   }
   assert.ok(FRAME_ALLOWLIST.includes('https://dimap.live'));
+  assert.ok(FRAME_ALLOWLIST.includes('https://mapa.ua'));
   assert.equal(isFrameAllowed('https://evil.example/'), false);
+});
+
+test('MAPA UA uses the official embed endpoint', () => {
+  const mapa = mapById('mapa-ua');
+  assert.equal(mapa.mode, 'iframe');
+  assert.match(mapa.embedUrl, /mapa\.ua\/embed/);
+  assert.match(themedExternalUrl(mapa, 'light'), /embed#.*mode=light/);
+  assert.match(openUrlFor(mapa, 'dark'), /mode=dark/);
 });
 
 test('RIA carries a Russian state-media disclaimer and is not marked embeddable', () => {
@@ -47,13 +58,10 @@ test('preferences persist selected map and panel state', () => {
   assert.equal(readPrefs(storage).theme, 'system');
 });
 
-test('theme helpers and MAPA URL mode switching', () => {
+test('theme helpers resolve system preference', () => {
   assert.equal(resolveTheme('dark'), 'dark');
   assert.equal(resolveTheme('light'), 'light');
   assert.equal(resolveTheme('system', () => ({matches: true})), 'dark');
-  const mapa = mapById('mapa-ua');
-  assert.match(themedExternalUrl(mapa, 'light'), /mode=light/);
-  assert.match(openUrlFor(mapa, 'dark'), /mode=dark/);
   assert.equal(openUrlFor(mapById('media'), 'dark'), '');
 });
 
