@@ -17,7 +17,11 @@ hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 
 hostless --project 6aeb0f74d4c8eaf43701029a info worker argus-collectors-v2 --json | jq -r .gitCommitHash
 ```
 
-Current production SHA before this recovery: `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
+Rollback SHA (pre-recovery): `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
+
+Deployed recovery SHA (needs re-auth to promote harden): `b2d5ed1b9aeec0ea2422194ec0bdbcc27e44d90f`
+
+Pending harden SHA: `9bd339e0a822c1049c8a0500f7760e4ec9c6ee5f`
 
 ## Rollback
 
