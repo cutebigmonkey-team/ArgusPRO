@@ -31,7 +31,7 @@ export const MAPS = Object.freeze([
     url: '',
     mode: 'native',
     themeSupport: true,
-    attribution: 'ARGUS Media map · MapLibre GL · © CARTO © OpenStreetMap contributors',
+    attribution: 'ARGUS Media map · MapLibre GL · Tiles © Esri · © OpenStreetMap contributors',
     noteUk: 'Власна медіакарта ARGUS: кластери, теплова карта та фільтри над архівом. Невідомі місця без координат. Не є оперативним військовим трекером.',
     noteEn: 'Native ARGUS media map: clusters, heatmap and archive filters. Unknown places stay unlocated. Not an operational military tracker.',
   },
