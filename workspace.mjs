@@ -352,6 +352,114 @@ document.addEventListener('click', event => {
     document.body.classList.remove('cloud-menu-open'); menu.setAttribute('aria-expanded', 'false');
   }
 });
+const refreshIcon = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+function syncChrome() {
+  if (!ArgusCloud.authenticated) return;
+  const app = document.getElementById('app-root');
+  if (!app) return;
+  const en = control.preferences().language === 'en';
+  const sidebar = app.querySelector('.sidebar');
+  if (sidebar) {
+    let dock = sidebar.querySelector('.argus-dock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.className = 'argus-dock';
+      const row = document.createElement('div');
+      row.className = 'argus-dock__row';
+      const sync = document.createElement('p');
+      sync.className = 'argus-dock__sync';
+      sync.setAttribute('aria-live', 'polite');
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'argus-dock__refresh';
+      refreshBtn.innerHTML = refreshIcon;
+      refreshBtn.onclick = () => document.getElementById('cloud-refresh').click();
+      const alerts = document.createElement('button');
+      alerts.type = 'button';
+      alerts.className = 'argus-dock__alerts';
+      alerts.onclick = () => document.getElementById('cloud-alerts').click();
+      row.append(sync, refreshBtn);
+      dock.append(row, alerts);
+      const user = sidebar.querySelector('.sidebar__user');
+      if (user) sidebar.insertBefore(dock, user);
+      else sidebar.append(dock);
+    }
+    const refreshBtn = dock.querySelector('.argus-dock__refresh');
+    const refreshLabel = en ? 'Refresh data' : 'Оновити дані';
+    if (refreshBtn.getAttribute('aria-label') !== refreshLabel) {
+      refreshBtn.setAttribute('aria-label', refreshLabel);
+      refreshBtn.title = refreshLabel;
+    }
+    const sync = dock.querySelector('.argus-dock__sync');
+    if (sync.textContent !== status.textContent) {
+      sync.textContent = status.textContent;
+      sync.title = status.textContent;
+    }
+    const alerts = dock.querySelector('.argus-dock__alerts');
+    const alertSource = document.getElementById('cloud-alerts');
+    if (alerts.hidden !== alertSource.hidden) alerts.hidden = alertSource.hidden;
+    if (alerts.textContent !== alertSource.textContent) alerts.textContent = alertSource.textContent;
+    if (alerts.title !== alertSource.textContent) alerts.title = alertSource.textContent;
+  }
+  let menuBtn = app.querySelector(':scope > .argus-menu-btn');
+  if (!menuBtn) {
+    menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'argus-menu-btn';
+    menuBtn.innerHTML = menuIcon;
+    menuBtn.onclick = () => {
+      menu.click();
+      menuBtn.setAttribute('aria-expanded', menu.getAttribute('aria-expanded') || 'false');
+    };
+    app.append(menuBtn);
+  }
+  const menuLabel = en ? 'Section menu' : 'Меню розділів';
+  if (menuBtn.getAttribute('aria-label') !== menuLabel) menuBtn.setAttribute('aria-label', menuLabel);
+  const expanded = document.body.classList.contains('cloud-menu-open') ? 'true' : 'false';
+  if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
+  const onFeed = location.hash === '#/' || location.hash === '#/dsns';
+  const header = onFeed ? app.querySelector('.page-header') : null;
+  let chip = app.querySelector('.argus-new-chip');
+  if (header && !badge.hidden) {
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'argus-new-chip';
+      chip.onclick = () => badge.click();
+    }
+    if (chip.textContent !== badge.textContent) chip.textContent = badge.textContent;
+    if (chip.parentElement !== header) header.append(chip);
+  } else if (chip) chip.remove();
+  const postsLink = app.querySelector('.sidebar__nav a[href="#/"]');
+  const count = postsLink?.querySelector('.argus-nav-count') || null;
+  if (postsLink && !onFeed && !badge.hidden) {
+    const mark = count || document.createElement('span');
+    mark.className = 'argus-nav-count';
+    const label = badge.textContent.replace(/^Нові публікації\s*·\s*/, '') || badge.textContent;
+    if (mark.textContent !== label) mark.textContent = label;
+    if (mark.title !== badge.textContent) mark.title = badge.textContent;
+    if (mark.parentElement !== postsLink) postsLink.append(mark);
+  } else if (count) count.remove();
+  const localRefresh = app.querySelector('.topbar__refresh-btn');
+  if (localRefresh && !localRefresh.dataset.argusArchiveRefresh) {
+    localRefresh.dataset.argusArchiveRefresh = '1';
+    localRefresh.setAttribute('aria-label', en ? 'Refresh' : 'Оновити');
+    localRefresh.title = en ? 'Refresh archive' : 'Оновити архів';
+    localRefresh.addEventListener('click', () => document.getElementById('cloud-refresh').click());
+  }
+}
+let chromeScheduled = false;
+function scheduleChrome() {
+  if (chromeScheduled) return;
+  chromeScheduled = true;
+  requestAnimationFrame(() => {
+    chromeScheduled = false;
+    syncChrome();
+  });
+}
+new MutationObserver(scheduleChrome).observe(document.getElementById('app-root'), {childList:true, subtree:true});
+new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));

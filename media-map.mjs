@@ -336,7 +336,10 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
         map.on('load', () => {
           ensureLayers();
           refresh();
+          requestAnimationFrame(() => map.resize());
+          setTimeout(() => map?.resize(), 250);
         });
+        new ResizeObserver(() => map?.resize()).observe(mapNode);
       } catch (error) {
         summary.textContent = 'Не вдалося ініціалізувати MapLibre: ' + error.message;
         const body = api(query('/api/maps/geo?limit=250'));
