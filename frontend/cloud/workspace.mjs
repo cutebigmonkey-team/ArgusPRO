@@ -347,6 +347,12 @@ window.addEventListener('hashchange', () => {
 });
 window.addEventListener('pagehide', () => ArgusCloud.logout());
 syncLoginButtons();
+void drive.probePasswordAuth().then(ok=>{
+  syncLoginButtons();
+  if(!ok && (window.ARGUS_CLOUD_CONFIG||{}).authBaseUrl && !error.textContent) {
+    error.textContent='Логін/пароль тимчасово недоступний (сервер auth). Google Sign-In працює.';
+  }
+}).catch(()=>{syncLoginButtons();});
 drive.prepareSignIn().then(() => {syncLoginButtons();}).catch(e => {
   if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
