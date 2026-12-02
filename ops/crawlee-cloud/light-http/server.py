@@ -175,7 +175,9 @@ _PROFILE_ONLY = re.compile(
     re.I,
 )
 _POST_HINT = re.compile(
-    r'/(posts?|permalink|status|reel|p|video|wall|topic|album)/|/status/\d+|wall-?\d+|topic/\d+',
+    r'/(posts?|permalink|status|reel|p|video|wall|topic|album|videos?)/'
+    r'|/(?:i/)?status/\d+|wall-?\d+|topic/\d+'
+    r'|story\.php|permalink\.php|[?&](?:story_fbid|fbid)=\d+',
     re.I,
 )
 
@@ -246,13 +248,14 @@ def _json_ld_items(raw: str, platform: str, limit: int) -> list[dict]:
                 'url': page_url,
                 'text': text.strip(),
                 'caption': text.strip(),
-                'timestamp': row.get('datePublished') or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'timestamp': row.get('datePublished') or row.get('dateCreated') or '',
                 'mediaUrls': [row['image']] if isinstance(row.get('image'), str) else [],
                 'comments': comments,
                 'public_comments': comments,
                 'platform': platform,
                 'anonymous': True,
                 'engine': 'cheerio-light-jsonld',
+                'provider': 'oracle',
             })
             if len(items) >= limit:
                 return items
@@ -333,27 +336,27 @@ def _parse_feed(raw: str, platform: str, limit: int) -> list[dict]:
     return items[:limit]
 
 
-def _vk_wall_items(raw: str, platform: str, limit: int) -> list[dict]:
+def _vk_wall_items(raw: str, platform: str, limit: int, seed: str = '') -> list[dict]:
     items = []
     seen = set()
-    # (path_or_id, body)
+    # (path_or_id, body, media_hint)
     pairs = []
     for match in re.finditer(
         r'href="((?:https://(?:m\.)?vk\.com)?/wall-?\d+_\d+)"[\s\S]{0,1500}?class="[^"]*(?:wall_post_text|pi_text|post_content|wall_text)[^"]*"[^>]*>(.{12,2000}?)</div>',
         raw, re.I | re.S,
     ):
-        pairs.append((match.group(1), match.group(2)))
+        pairs.append((match.group(1), match.group(2), match.group(0)))
     for match in re.finditer(
         r'data-post-id="(-?\d+_\d+)"[\s\S]{0,1200}?class="[^"]*(?:wall_post_text|wall_text)[^"]*"[^>]*>(.{12,2000}?)</div>',
         raw, re.I | re.S,
     ):
-        pairs.append((match.group(1), match.group(2)))
+        pairs.append((match.group(1), match.group(2), match.group(0)))
     for match in re.finditer(
         r'<div[^>]+class="[^"]*wall_text[^"]*"[^>]*>(.{12,2000}?)</div>[\s\S]{0,200}?href="(/wall-?\d+_\d+)"',
         raw, re.I | re.S,
     ):
-        pairs.append((match.group(2), match.group(1)))
-    for path, body in pairs:
+        pairs.append((match.group(2), match.group(1), match.group(0)))
+    for path, body, chunk in pairs:
         text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
         text = re.sub(r'\s+', ' ', text).strip()
         if path.startswith('http'):
@@ -365,31 +368,64 @@ def _vk_wall_items(raw: str, platform: str, limit: int) -> list[dict]:
         if page_url in seen:
             continue
         seen.add(page_url)
-        if not _is_usable_publication(platform, page_url, text, raw):
+        media = re.findall(r'(?:data-src_big|data-src|src)="(https://[^"]+(?:jpg|jpeg|png|webp|mp4)[^"]*)"', chunk, re.I)
+        # Empty VK shells without confirmed media are not full publications.
+        if len(text) < 12 and not media:
+            continue
+        if not _is_usable_publication(platform, page_url, text or '[media]', raw):
             continue
         comments = _public_comments(raw, 10)
-        items.append(_item(platform, page_url, text, '', 'cheerio-light-vk-wall', comments=comments))
+        items.append(_item(platform, page_url, text or '[media]', '', 'cheerio-light-vk-wall',
+                           media=media[:6], comments=comments, seed=seed))
         if len(items) >= limit:
             break
     return items
 
 
+def _canonical_page_url(platform: str, page_url: str, seed: str = '') -> str:
+    """Prefer stable public hosts/paths so Hostless source matching stays batch-safe."""
+    parsed = urlparse(page_url)
+    seed_path = urlparse(seed).path.strip('/') if seed else ''
+    if platform == 'facebook':
+        host = parsed.netloc.lower().removeprefix('www.')
+        if host in {'mbasic.facebook.com', 'm.facebook.com', 'facebook.com', 'fb.com'}:
+            return parsed._replace(scheme='https', netloc='www.facebook.com').geturl()
+    if platform == 'x':
+        handle = (seed_path.split('/')[0].lstrip('@') if seed_path else '')
+        match = re.search(r'/(?:i/)?status/(\d+)', parsed.path)
+        if handle and match and re.fullmatch(r'[A-Za-z0-9_]{1,15}', handle):
+            return f'https://x.com/{handle}/status/{match.group(1)}'
+        if parsed.netloc.lower().endswith('twitter.com'):
+            return parsed._replace(scheme='https', netloc='x.com').geturl()
+    return page_url
+
+
 def _item(platform: str, page_url: str, text: str, stamp: str, engine: str,
-          media: list | None = None, comments: list | None = None) -> dict:
+          media: list | None = None, comments: list | None = None,
+          seed: str = '') -> dict:
     comments = comments or []
-    return {
+    page_url = _canonical_page_url(platform, page_url, seed)
+    owner = _handle_from_url(seed) if seed else ''
+    # Keep original publication time when known; never invent "now" as published_at.
+    payload = {
         'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
         'url': page_url,
         'text': text,
         'caption': text,
-        'timestamp': stamp or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-        'mediaUrls': media or [],
+        'timestamp': stamp or '',
+        'mediaUrls': [m for m in (media or []) if isinstance(m, str) and m.startswith(('https://', 'http://'))],
         'comments': comments,
         'public_comments': comments,
         'platform': platform,
         'anonymous': True,
         'engine': engine,
+        'inputUrl': seed or '',
+        'provider': 'oracle',
     }
+    if owner:
+        payload['ownerUsername'] = owner
+        payload['username'] = owner
+    return payload
 
 
 def _handle_from_url(url: str) -> str:
@@ -431,7 +467,12 @@ def _tiktok_embed_items(raw: str, platform: str, seed: str, limit: int) -> list[
                 page_url = f'https://www.tiktok.com/@{handle}/video/{vid}' if handle else f'https://www.tiktok.com/video/{vid}'
                 if not text or not _is_usable_publication(platform, page_url, text, raw):
                     continue
-                items.append(_item(platform, page_url, text, '', 'cheerio-light-tiktok-embed'))
+                cover = ''
+                cover_match = re.search(rf'"id"\s*:\s*"{re.escape(vid)}"[\s\S]{{0,400}}?"cover"\s*:\s*"(https:[^"\\]+)"', blob)
+                if cover_match:
+                    cover = _decode_js_string(cover_match.group(1))
+                items.append(_item(platform, page_url, text, '', 'cheerio-light-tiktok-embed',
+                                   media=[cover] if cover else [], seed=seed))
                 if len(items) >= limit:
                     return items
         except (TypeError, ValueError):
@@ -454,17 +495,27 @@ def _tiktok_embed_items(raw: str, platform: str, seed: str, limit: int) -> list[
             vid = str(row.get('id') or '')
             text = str(row.get('desc') or '').strip()
             author = ((row.get('author') or {}).get('uniqueId') or handle or '').lstrip('@')
+            create = row.get('createTime') or row.get('createTimeISO') or ''
+            cover = ((row.get('video') or {}).get('cover') or (row.get('video') or {}).get('originCover') or '')
             if vid and text:
                 page_url = f'https://www.tiktok.com/@{author}/video/{vid}'
                 if _is_usable_publication(platform, page_url, text, raw):
-                    items.append(_item(platform, page_url, text, '', 'cheerio-light-tiktok-uni'))
+                    stamp = ''
+                    if isinstance(create, (int, float)) or (isinstance(create, str) and create.isdigit()):
+                        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(create)))
+                    elif isinstance(create, str):
+                        stamp = create
+                    items.append(_item(platform, page_url, text, stamp, 'cheerio-light-tiktok-uni',
+                                       media=[cover] if isinstance(cover, str) and cover.startswith('http') else [],
+                                       seed=seed))
         except (json.JSONDecodeError, TypeError, AttributeError):
             pass
     return items[:limit]
 
 
-def _x_syndication_items(raw: str, platform: str, limit: int) -> list[dict]:
+def _x_syndication_items(raw: str, platform: str, limit: int, seed: str = '') -> list[dict]:
     items = []
+    handle = _handle_from_url(seed)
     # Current public syndication ships tweets inside __NEXT_DATA__.
     match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', raw, re.S)
     if match:
@@ -475,8 +526,15 @@ def _x_syndication_items(raw: str, platform: str, limit: int) -> list[dict]:
                 if isinstance(node, dict):
                     text = node.get('full_text') or node.get('text')
                     tid = node.get('id_str') or node.get('id')
+                    created = node.get('created_at') or node.get('createdAt')
+                    user = node.get('user') if isinstance(node.get('user'), dict) else {}
+                    media = []
+                    entities = node.get('entities') if isinstance(node.get('entities'), dict) else {}
+                    for entry in entities.get('media') or []:
+                        if isinstance(entry, dict) and isinstance(entry.get('media_url_https'), str):
+                            media.append(entry['media_url_https'])
                     if isinstance(text, str) and tid is not None:
-                        yield str(tid), text
+                        yield str(tid), text, created, user.get('screen_name') or handle, media
                     for value in node.values():
                         yield from walk(value)
                 elif isinstance(node, list):
@@ -484,15 +542,27 @@ def _x_syndication_items(raw: str, platform: str, limit: int) -> list[dict]:
                         yield from walk(value)
 
             seen = set()
-            for tid, text in walk(data):
+            for tid, text, created, author, media in walk(data):
                 if tid in seen:
                     continue
                 seen.add(tid)
                 body = text.strip()
-                page_url = f'https://x.com/i/status/{tid}'
+                author = (author or handle or '').lstrip('@')
+                page_url = f'https://x.com/{author}/status/{tid}' if author else f'https://x.com/i/status/{tid}'
                 if not body or not _is_usable_publication(platform, page_url, body, raw):
                     continue
-                items.append(_item(platform, page_url, body, '', 'cheerio-light-x-next'))
+                stamp = ''
+                if isinstance(created, str) and created.strip():
+                    # Twitter created_at is usually "Wed Oct 10 20:19:24 +0000 2018"
+                    try:
+                        stamp = time.strftime(
+                            '%Y-%m-%dT%H:%M:%SZ',
+                            time.strptime(created, '%a %b %d %H:%M:%S %z %Y'),
+                        )
+                    except ValueError:
+                        stamp = created if 'T' in created else ''
+                items.append(_item(platform, page_url, body, stamp, 'cheerio-light-x-next',
+                                   media=media, seed=seed))
                 if len(items) >= limit:
                     return items
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -505,16 +575,16 @@ def _x_syndication_items(raw: str, platform: str, limit: int) -> list[dict]:
         tid, body = match.group(1), match.group(2)
         text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
         text = re.sub(r'\s+', ' ', text).strip()
-        page_url = f'https://x.com/i/status/{tid}'
+        page_url = f'https://x.com/{handle}/status/{tid}' if handle else f'https://x.com/i/status/{tid}'
         if not _is_usable_publication(platform, page_url, text, raw):
             continue
-        items.append(_item(platform, page_url, text, '', 'cheerio-light-x-syndication'))
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-x-syndication', seed=seed))
         if len(items) >= limit:
             break
     return items
 
 
-def _facebook_mbasic_items(raw: str, platform: str, limit: int) -> list[dict]:
+def _facebook_mbasic_items(raw: str, platform: str, limit: int, seed: str = '') -> list[dict]:
     items = []
     for match in re.finditer(
         r'href="(/story\.php\?[^"]+|[^"]*/posts/[^"]+|/permalink\.php\?[^"]+)"[\s\S]{0,1200}?<p[^>]*>(.{12,1500}?)</p>',
@@ -526,14 +596,17 @@ def _facebook_mbasic_items(raw: str, platform: str, limit: int) -> list[dict]:
         page_url = urljoin('https://mbasic.facebook.com', href)
         if not _is_usable_publication(platform, page_url, text, raw):
             continue
+        chunk = match.group(0)
+        media = re.findall(r'(?:src|data-src)="(https://[^"]+(?:scontent|fbcdn)[^"]+)"', chunk, re.I)
         comments = _public_comments(raw, 8)
-        items.append(_item(platform, page_url, text, '', 'cheerio-light-fb-mbasic', comments=comments))
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-fb-mbasic',
+                           media=media[:4], comments=comments, seed=seed))
         if len(items) >= limit:
             break
     return items
 
 
-def _ok_topic_items(raw: str, platform: str, limit: int) -> list[dict]:
+def _ok_topic_items(raw: str, platform: str, limit: int, seed: str = '') -> list[dict]:
     items = []
     for match in re.finditer(
         r'href="((?:https://ok\.ru)?/[^"]*(?:topic|status)/(\d+))"[\s\S]{0,900}?(?:class="[^"]*(?:media-text|topic-text|collage_text)[^"]*"[^>]*>)(.{12,1500}?)</',
@@ -545,7 +618,7 @@ def _ok_topic_items(raw: str, platform: str, limit: int) -> list[dict]:
         page_url = href if href.startswith('http') else 'https://ok.ru' + href
         if not _is_usable_publication(platform, page_url, text, raw):
             continue
-        items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic'))
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic', seed=seed))
         if len(items) >= limit:
             break
     # Fallback: topic ids alone with nearby text snippets.
@@ -558,7 +631,7 @@ def _ok_topic_items(raw: str, platform: str, limit: int) -> list[dict]:
             text = re.sub(r'\s+', ' ', text).strip()[:400]
             if len(text) < 20 or not _is_usable_publication(platform, page_url, text, raw):
                 continue
-            items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic-id'))
+            items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic-id', seed=seed))
             if len(items) >= limit:
                 break
     return items
@@ -653,15 +726,15 @@ def scrape_platform(platform: str, payload: dict) -> list[dict]:
                     break
             if _add(_json_ld_items(raw, platform, limit - len(items))):
                 break
-            if platform == 'vk' and _add(_vk_wall_items(raw, platform, limit - len(items))):
+            if platform == 'vk' and _add(_vk_wall_items(raw, platform, limit - len(items), seed=seed)):
                 break
             if platform == 'tiktok' and _add(_tiktok_embed_items(raw, platform, seed, limit - len(items))):
                 break
-            if platform == 'x' and _add(_x_syndication_items(raw, platform, limit - len(items))):
+            if platform == 'x' and _add(_x_syndication_items(raw, platform, limit - len(items), seed=seed)):
                 break
-            if platform == 'facebook' and _add(_facebook_mbasic_items(raw, platform, limit - len(items))):
+            if platform == 'facebook' and _add(_facebook_mbasic_items(raw, platform, limit - len(items), seed=seed)):
                 break
-            if platform == 'ok' and _add(_ok_topic_items(raw, platform, limit - len(items))):
+            if platform == 'ok' and _add(_ok_topic_items(raw, platform, limit - len(items), seed=seed)):
                 break
 
             # Public feed discovery from profile/home HTML.
@@ -683,19 +756,11 @@ def scrape_platform(platform: str, payload: dict) -> list[dict]:
             comments = _public_comments(raw, max_comments) if include_comments else []
             if not _is_usable_publication(platform, page_url, text, raw):
                 continue
-            row = {
-                'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
-                'url': page_url,
-                'text': text,
-                'caption': text,
-                'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                'mediaUrls': [image] if image else [],
-                'comments': comments,
-                'public_comments': comments,
-                'platform': platform,
-                'anonymous': True,
-                'engine': 'cheerio-light',
-            }
+            published = _meta(raw, 'article:published_time') or _meta(raw, 'og:updated_time') or ''
+            row = _item(
+                platform, page_url, text, published, 'cheerio-light',
+                media=[image] if image else [], comments=comments, seed=seed,
+            )
             if _add([row]):
                 break
     return items

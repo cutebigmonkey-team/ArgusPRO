@@ -461,6 +461,52 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertTrue(should_escalate('collection_failed', []))
         self.assertFalse(should_escalate('ok', [{'canonical_key': 'x:1'}]))
 
+    def test_row_match_facebook_mbasic_and_x_status(self):
+        fb = {'platform': 'facebook', 'url': 'https://www.facebook.com/nasa', 'id': 'fb'}
+        self.assertTrue(chain._row_matches_source('facebook', fb, {
+            'url': 'https://mbasic.facebook.com/story.php?story_fbid=1&id=2',
+            'text': 'hello', 'ownerUsername': 'nasa',
+        }))
+        x = {'platform': 'x', 'url': 'https://x.com/nasa', 'id': 'x'}
+        self.assertTrue(chain._row_matches_source('x', x, {
+            'url': 'https://x.com/i/status/42', 'text': 'hi', 'ownerUsername': 'nasa',
+        }))
+        self.assertFalse(chain._row_matches_source('x', x, {
+            'url': 'https://x.com/i/status/42', 'text': 'hi', 'ownerUsername': 'other',
+        }))
+
+    def test_row_match_vk_club_to_wall(self):
+        vk = {'platform': 'vk', 'url': 'https://vk.com/club123', 'id': 'vk'}
+        self.assertTrue(chain._row_matches_source('vk', vk, {
+            'url': 'https://vk.com/wall-123_9', 'text': 'public wall post',
+        }))
+
+    def test_generic_post_apify_aliases_and_vk_media_only(self):
+        source = {'platform': 'tiktok', 'url': 'https://www.tiktok.com/@nasa', 'id': 't', 'name': 'n'}
+        item = chain._generic_post('tiktok', source, {
+            'webVideoUrl': 'https://www.tiktok.com/@nasa/video/99',
+            'text': 'tiktok hi', 'id': '99', 'coverUrl': 'https://example.com/a.jpg',
+            'createTime': 1733140800,
+        })
+        self.assertEqual(item['canonical_key'], 'tiktok:99')
+        self.assertEqual(item['media_urls'], ['https://example.com/a.jpg'])
+        self.assertTrue(item['published_at'])
+        vk = {'platform': 'vk', 'url': 'https://vk.com/club1', 'id': 'vk', 'name': 'v'}
+        self.assertIsNone(chain._generic_post('vk', vk, {
+            'url': 'https://vk.com/wall-1_1', 'id': '1_1', 'text': '   ',
+        }))
+        media_only = chain._generic_post('vk', vk, {
+            'url': 'https://vk.com/wall-1_2', 'id': '1_2', 'text': '',
+            'mediaUrls': ['https://example.com/p.jpg'],
+        })
+        self.assertEqual(media_only['canonical_key'], 'vk:1_2')
+        self.assertEqual(media_only['text'], '[media]')
+
+    def test_provider_label_mapping(self):
+        self.assertEqual(chain._provider_label('apify'), 'apify')
+        self.assertEqual(chain._provider_label('crawlee_cloud'), 'oracle')
+        self.assertEqual(chain._provider_label('facebook_public_feed'), 'native')
+
 
 if __name__ == '__main__':
     unittest.main()

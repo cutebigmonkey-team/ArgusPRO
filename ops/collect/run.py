@@ -83,9 +83,19 @@ def fetch(url, timeout=12):
 def plain(value): return BeautifulSoup(str(value),'html.parser').get_text(' ',strip=True)[:100000]
 
 def date(value):
-    if not value: return None
+    if not value and value != 0: return None
+    if isinstance(value,(int,float)):
+        seconds=float(value)
+        if seconds>1e12: seconds/=1000.0
+        if 1e9 < seconds < 1e11:
+            return dt.datetime.fromtimestamp(seconds,tz=dt.timezone.utc).isoformat()
+        return None
+    text=str(value).strip()
+    if not text: return None
+    if text.isdigit():
+        return date(int(text))
     try:
-        parsed=dt.datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        parsed=dt.datetime.fromisoformat(text.replace('Z','+00:00'))
         if parsed.tzinfo is None: return None
         return parsed.astimezone(dt.timezone.utc).isoformat()
     except (ValueError,TypeError): return None
@@ -98,7 +108,8 @@ def post(source, key, url, text, published=None, media=()):
             'discovered_at':observed,'media':[],
             'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
             'origin':source.get('origin') if source.get('origin') in ('general','dsns') else 'unknown',
-            'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
+            'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url'],
+            'provider':'native'}
 
 def social_url(url):
     parsed=urllib.parse.urlsplit(url)
@@ -330,12 +341,9 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
                 if items or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
-                # Budget/empty Apify+Oracle: fall through to native reserve collectors.
-                if skip_browser and status not in BUDGET_STOP and status != 'no_public_posts':
-                    return items, status, prior or [{
-                        'tool': 'local_browser_skipped', 'status': status or 'no_public_posts',
-                        'posts': 0, 'provider': 'crawlee_cloud',
-                    }]
+                # Empty Apify/Oracle (including collection_failed) still falls through to
+                # non-browser native HTTP adapters. Only hard walls stop the lane.
+                # Budget stops are already continued inside cloud_collect.
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
@@ -888,6 +896,13 @@ async def run(args):
             for item in items:
                 engine=item.get('capture_mode') or (producing[0]['tool'] if producing else 'unknown')
                 item.setdefault('tool',engine)
+                if not item.get('provider'):
+                    if engine == 'apify':
+                        item['provider'] = 'apify'
+                    elif engine in ('crawlee_cloud', 'oracle'):
+                        item['provider'] = 'oracle'
+                    else:
+                        item['provider'] = 'native'
                 owner=next((a for a in producing if a['tool'].replace('-','_')==engine.replace('-','_')),None)
                 if owner is None and len(producing)==1:owner=producing[0]
                 if owner is not None:

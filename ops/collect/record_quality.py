@@ -71,8 +71,17 @@ def merge_observations(previous, incoming):
     for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('outbound_profile_links', 100), ('media', 100), ('identity_aliases',100)):
         if field in newer or field in older:
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
-    for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments', 'x_references'):
+    for field in (
+        'source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool',
+        'capture_mode', 'provider', 'actor_id', 'instagram_comments', 'x_references',
+    ):
         if older.get(field) and not newer.get(field):
+            result[field] = older[field]
+    # Prefer a concrete collection provider over a blank/native placeholder when merging.
+    for field in ('provider', 'capture_mode', 'tool', 'actor_id'):
+        if newer.get(field) and (not older.get(field) or older.get(field) == 'native'):
+            result[field] = newer[field]
+        elif older.get(field) and newer.get(field) == 'native' and older.get(field) != 'native':
             result[field] = older[field]
     if (newer.get('platform')=='x' and urlsplit(newer.get('source_url') or '').path.rstrip('/')=='/search'
             and older.get('source_url') and urlsplit(older['source_url']).path.rstrip('/')!='/search'):

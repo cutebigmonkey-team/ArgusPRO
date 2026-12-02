@@ -40,7 +40,7 @@ ESCALATE = frozenset({
 })
 BUDGET_STOP = frozenset({
     'budget_exhausted', 'usd_budget_exhausted', 'usage_unavailable', 'not_configured',
-    'actor_not_configured',
+    'actor_not_configured', 'budget_ledger_unavailable', 'source_interval',
 })
 PINS = json.loads(Path(__file__).with_name('cloud-provider-actors.json').read_text(encoding='utf-8'))
 _APIFY_LOCK = threading.Lock()
@@ -466,19 +466,138 @@ def actor_input_many(platform, sources, limit):
     raise ValueError('unsupported_platform')
 
 
+def _canonical_host(host):
+    host = (host or '').lower().removeprefix('www.')
+    aliases = {
+        'mbasic.facebook.com': 'facebook.com',
+        'm.facebook.com': 'facebook.com',
+        'web.facebook.com': 'facebook.com',
+        'fb.com': 'facebook.com',
+        'mobile.twitter.com': 'x.com',
+        'twitter.com': 'x.com',
+        'www.twitter.com': 'x.com',
+        'mobile.x.com': 'x.com',
+        'm.vk.com': 'vk.com',
+        'm.ok.ru': 'ok.ru',
+        'threads.net': 'threads.com',
+        'www.threads.net': 'threads.com',
+        'vm.tiktok.com': 'tiktok.com',
+        'm.tiktok.com': 'tiktok.com',
+    }
+    return aliases.get(host, host)
+
+
+def _raw_post_url(raw):
+    for key in (
+        'url', 'postUrl', 'permalink', 'link', 'facebookUrl', 'twitterUrl',
+        'webVideoUrl', 'videoWebUrl', 'inputUrl', 'post_url', 'pageUrl',
+    ):
+        value = raw.get(key)
+        if isinstance(value, str) and value.startswith(('https://', 'http://')):
+            return value
+    return ''
+
+
+def _raw_owner_tokens(platform, raw):
+    tokens = set()
+    for key in (
+        'ownerUsername', 'username', 'authorUsername', 'screen_name', 'screenName',
+        'userName', 'ownerId', 'groupId', 'pageId', 'authorId', 'input',
+    ):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            tokens.add(value.strip().lstrip('@').lower())
+        elif isinstance(value, (int, float)):
+            tokens.add(str(int(value)))
+    author = raw.get('author') if isinstance(raw.get('author'), dict) else {}
+    for key in ('username', 'userName', 'screen_name', 'id', 'uniqueId'):
+        value = author.get(key)
+        if isinstance(value, str) and value.strip():
+            tokens.add(value.strip().lstrip('@').lower())
+    user = raw.get('user') if isinstance(raw.get('user'), dict) else {}
+    for key in ('username', 'screen_name', 'id'):
+        value = user.get(key)
+        if isinstance(value, str) and value.strip():
+            tokens.add(value.strip().lstrip('@').lower())
+    if platform == 'vk':
+        for key in ('owner_id', 'from_id', 'source_id'):
+            value = raw.get(key)
+            if isinstance(value, (int, float)):
+                tokens.add(str(abs(int(value))))
+            elif isinstance(value, str) and value.lstrip('-').isdigit():
+                tokens.add(str(abs(int(value))))
+    return tokens
+
+
+def _vk_owner_id(path):
+    path = (path or '').strip('/').lower()
+    for pattern in (
+        r'^(?:club|public|event)(\d+)$',
+        r'^id(\d+)$',
+        r'^wall(-?\d+)(?:_\d+)?$',
+    ):
+        match = re.match(pattern, path)
+        if match:
+            return str(abs(int(match.group(1))))
+    return ''
+
+
 def _row_matches_source(platform, source, raw):
-    url = (raw.get('url') or raw.get('postUrl') or raw.get('permalink') or raw.get('link') or '')
-    if not isinstance(url, str) or not url:
-        return False
-    source_host = urlsplit(source['url']).netloc.lower().removeprefix('www.')
-    row_host = urlsplit(url).netloc.lower().removeprefix('www.')
+    url = _raw_post_url(raw)
+    if not url:
+        # Some Actors return id-only rows; allow single-source ownership via author fields.
+        if _raw_owner_tokens(platform, raw):
+            url = source.get('url') or ''
+        else:
+            return False
+    source_host = _canonical_host(urlsplit(source['url']).netloc)
+    row_host = _canonical_host(urlsplit(url).netloc)
     if source_host and row_host and source_host != row_host:
         return False
     source_path = urlsplit(source['url']).path.rstrip('/').lower()
     row_path = urlsplit(url).path.rstrip('/').lower()
+    owners = _raw_owner_tokens(platform, raw)
     if platform == 'x':
-        owner = source_path.strip('/').split('/')[0]
-        return owner and f'/{owner.lower()}' in f'/{row_path.strip("/")}'
+        owner = source_path.strip('/').split('/')[0].lstrip('@').lower()
+        if not owner:
+            return True
+        if owner in owners:
+            return True
+        if f'/{owner}/' in f'/{row_path.strip("/")}/' or row_path.strip('/') == owner:
+            return True
+        # /i/status/{id} lacks the handle; bind via author fields only (batch-safe).
+        # Single-source fallback in try_provider still accepts unmatched rows.
+        return False
+    if platform == 'vk':
+        source_owner = _vk_owner_id(source_path)
+        row_owner = _vk_owner_id(row_path)
+        if source_owner and (source_owner == row_owner or source_owner in owners):
+            return True
+        slug = source_path.strip('/').split('/')[-1]
+        if slug and (slug in row_path or slug in owners):
+            return True
+        return False
+    if platform == 'facebook':
+        slug = source_path.strip('/').split('/')[0].lower()
+        if slug and (slug in row_path or slug in owners):
+            return True
+        # story.php / permalink.php need owner binding for batch safety.
+        query = urlsplit(url).query.lower()
+        if slug and re.search(r'(story\.php|permalink\.php|/posts/|/reel/|/videos?/)', f'{row_path}?{query}'):
+            return slug in owners
+        if not source_path or source_path == '/':
+            return True
+        return source_path in row_path or row_path in source_path
+    if platform == 'tiktok':
+        handle = source_path.strip('/').lstrip('@').split('/')[0].lower()
+        if handle and (
+            handle in owners
+            or f'/@{handle}/' in f'/{row_path.strip("/")}/'
+            or f'/{handle}/' in f'/{row_path.strip("/")}/'
+        ):
+            return True
+        # video id alone is batch-unsafe without handle; single-source fallback covers it.
+        return False
     if not source_path or source_path == '/':
         return True
     return source_path in row_path or row_path in source_path or source_path.split('/')[-1] in row_path
@@ -543,7 +662,8 @@ def normalize_rows(platform, source, data, limit, tool, actor):
             for index, item in enumerate(rows):
                 item['capture_mode'] = tool
                 item['actor_id'] = actor
-                item['provider'] = tool
+                item['provider'] = _provider_label(tool)
+                item['tool'] = tool
                 if index < len(data) and isinstance(data[index], dict):
                     item['public_comments'] = extract_public_comments(data[index])
             return rows
@@ -569,7 +689,8 @@ def normalize_rows(platform, source, data, limit, tool, actor):
         for index, item in enumerate(items):
             item['capture_mode'] = tool
             item['actor_id'] = actor
-            item['provider'] = tool
+            item['provider'] = _provider_label(tool)
+            item['tool'] = tool
             if index < len(rows):
                 item['public_comments'] = rows[index].get('public_comments') or []
         return items
@@ -581,7 +702,8 @@ def normalize_rows(platform, source, data, limit, tool, actor):
         if item:
             item['capture_mode'] = tool
             item['actor_id'] = actor
-            item['provider'] = tool
+            item['provider'] = _provider_label(tool)
+            item['tool'] = tool
             item['public_comments'] = extract_public_comments(raw)
             items.append(item)
             if len(items) >= limit:
@@ -589,15 +711,53 @@ def normalize_rows(platform, source, data, limit, tool, actor):
     return items
 
 
+def _normalize_stamp(value):
+    if value is None or value == '':
+        return None
+    if isinstance(value, (int, float)):
+        # Apify often returns unix seconds or milliseconds.
+        seconds = float(value)
+        if seconds > 1e12:
+            seconds /= 1000.0
+        if seconds > 1e9:
+            import datetime as _dt
+            return _dt.datetime.fromtimestamp(seconds, tz=_dt.timezone.utc).isoformat()
+        return None
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _provider_label(tool):
+    if tool == 'apify':
+        return 'apify'
+    if tool in {'crawlee_cloud', 'oracle'}:
+        return 'oracle'
+    return 'native'
+
+
 def _generic_post(platform, source, raw):
-    url = raw.get('url') or raw.get('postUrl') or raw.get('permalink') or raw.get('link')
+    url = _raw_post_url(raw)
     text = raw.get('text') or raw.get('caption') or raw.get('message') or raw.get('description') or ''
-    stamp = raw.get('timestamp') or raw.get('createdAt') or raw.get('date') or raw.get('time')
+    stamp = _normalize_stamp(
+        raw.get('timestamp') or raw.get('createdAt') or raw.get('date') or raw.get('time')
+        or raw.get('publishedAt') or raw.get('created_time') or raw.get('createTime')
+    )
     media = []
-    for key in ('mediaUrls', 'media_urls', 'images', 'videoUrl', 'displayUrl', 'image'):
+    for key in (
+        'mediaUrls', 'media_urls', 'images', 'videoUrl', 'displayUrl', 'image',
+        'thumbnailUrl', 'coverUrl', 'photo', 'photos', 'videoUrls', 'imageUrl',
+        'media',
+    ):
         value = raw.get(key)
         if isinstance(value, list):
-            media.extend(v.get('url') if isinstance(v, dict) else v for v in value)
+            for entry in value:
+                if isinstance(entry, dict):
+                    media.append(entry.get('url') or entry.get('src') or entry.get('displayUrl'))
+                else:
+                    media.append(entry)
+        elif isinstance(value, dict):
+            media.append(value.get('url') or value.get('src') or value.get('displayUrl'))
         elif isinstance(value, str):
             media.append(value)
     media = [m for m in media if isinstance(m, str) and url_ok(m)]
@@ -605,20 +765,49 @@ def _generic_post(platform, source, raw):
         # Keep owner binding: only accept rows that still resolve to the catalog URL family.
         if not (text.strip() or media):
             return None
-        url = source['url']
-    key = raw.get('id') or raw.get('postId') or raw.get('shortcode')
+        # Prefer a stable public permalink reconstructed from known ids.
+        key_hint = raw.get('id') or raw.get('postId') or raw.get('shortcode')
+        if platform == 'x' and key_hint:
+            handle = urlsplit(source['url']).path.strip('/').split('/')[0].lstrip('@')
+            url = f'https://x.com/{handle}/status/{key_hint}' if handle else f'https://x.com/i/status/{key_hint}'
+        elif platform == 'facebook' and key_hint:
+            url = f'https://www.facebook.com/{key_hint}' if not str(key_hint).startswith('http') else str(key_hint)
+        else:
+            url = source['url']
+    # Canonicalize facebook mbasic permalinks onto www for archive identity stability.
+    if platform == 'facebook':
+        parts = urlsplit(url)
+        host = _canonical_host(parts.netloc)
+        if host == 'facebook.com':
+            url = parts._replace(netloc='www.facebook.com').geturl()
+    if platform == 'x':
+        parts = urlsplit(url)
+        if _canonical_host(parts.netloc) == 'x.com':
+            handle = urlsplit(source['url']).path.strip('/').split('/')[0].lstrip('@')
+            match = re.search(r'/(?:i/)?status/(\d+)', parts.path)
+            if handle and match:
+                url = f'https://x.com/{handle}/status/{match.group(1)}'
+    key = raw.get('id') or raw.get('postId') or raw.get('shortcode') or raw.get('post_id')
     if not key:
         path = urlsplit(url).path
+        query = urlsplit(url).query
         for pattern in (
             r'/posts/([A-Za-z0-9_-]+)', r'/reel/([A-Za-z0-9_-]+)', r'/p/([A-Za-z0-9_-]+)',
             r'/status/(\d+)', r'/video/(\d+)', r'/wall(-?\d+_\d+)', r'/topic/(\d+)',
+            r'story_fbid=(\d+)', r'fbid=(\d+)', r'[?&]id=(\d+)',
         ):
-            match = re.search(pattern, path)
+            match = re.search(pattern, path + '?' + query)
             if match:
                 key = match.group(1)
                 break
     if not key:
         return None
+    # VK: never promote empty shells without confirmed media as full publications.
+    if platform == 'vk' and not str(text).strip() and not media:
+        return None
+    if platform == 'vk' and not str(text).strip() and media:
+        # Media-only VK wall posts are valid; keep a short marker rather than blank.
+        text = '[media]'
     canonical = f'{platform}:{key}'
     item = post(source, canonical, url, text, stamp, media)
     if not item['text'].strip() and not item['media_urls']:
@@ -714,6 +903,18 @@ async def try_provider(name, base, token, sources, limit):
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge)
+        # Annotate owner from seed when Actor/Oracle omit it (batch-safe matching).
+        if len(sources) == 1:
+            seed = sources[0]
+            seed_path = urlsplit(seed['url']).path.strip('/')
+            seed_owner = seed_path.lstrip('@').split('/')[0]
+            for row in data:
+                if not isinstance(row, dict):
+                    continue
+                row.setdefault('inputUrl', seed['url'])
+                if seed_owner:
+                    row.setdefault('ownerUsername', seed_owner)
+                    row.setdefault('username', seed_owner)
         for source in sources:
             matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
             if not matched and len(sources) == 1:
