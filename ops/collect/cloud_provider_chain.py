@@ -439,13 +439,12 @@ def actor_input_many(platform, sources, limit):
             'commentsPerPost': 10,
         }
     if platform == 'facebook':
+        # Official apify/facebook-posts-scraper: keep input minimal so unknown
+        # comment flags cannot abort Free-tier PPE runs as collection_failed.
         return {
             'startUrls': [{'url': u} for u in urls],
-            'resultsLimit': limit * max(1, len(sources)),
+            'resultsLimit': max(1, min(limit, 5) * max(1, len(sources))),
             'captionText': True,
-            'includeComments': True,
-            'commentsLimit': 15,
-            'onlyPosts': False,
         }
     if platform == 'vk':
         return {
@@ -504,7 +503,8 @@ def _raw_owner_tokens(platform, raw):
     tokens = set()
     for key in (
         'ownerUsername', 'username', 'authorUsername', 'screen_name', 'screenName',
-        'userName', 'ownerId', 'groupId', 'pageId', 'authorId', 'input',
+        'userName', 'ownerId', 'groupId', 'pageId', 'authorId', 'input', 'pageName',
+        'pageUsername', 'profileUsername', 'inputUrl',
     ):
         value = raw.get(key)
         if isinstance(value, str) and value.strip():
@@ -926,6 +926,9 @@ async def try_provider(name, base, token, sources, limit):
     try:
         body = actor_input_many(platform, sources, limit)
         charge = max_usd_per_run(platform) if name == 'apify' else None
+        # Facebook PPE needs headroom for actor-start (~$0.001) + a few posts.
+        if name == 'apify' and platform == 'facebook' and (charge or 0) < 0.02:
+            charge = 0.05
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge)
@@ -959,7 +962,13 @@ async def try_provider(name, base, token, sources, limit):
     except Exception as error:
         if name == 'apify':
             _apify_release(reserve)
-        attempt['status'] = error_code(error)
+        status = error_code(error)
+        # Surface Apify PPE / input failures distinctly for Hostless diagnostics.
+        message = str(error)
+        if status == 'collection_failed' and 'maxTotalChargeUsd' in message:
+            status = 'usd_budget_exhausted'
+        attempt['status'] = status
+        attempt['error_type'] = type(error).__name__
         return by_source, attempt
 
 
