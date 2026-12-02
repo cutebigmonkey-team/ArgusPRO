@@ -4,9 +4,9 @@
 
 | Role | SHA / ID |
 | --- | --- |
-| Active Hostless deploy | `047f13ce87bd89f6b0b3ce209089b747b6dfb2cd` (`6b103051e4378e0c9fa87ed8`) |
-| Prior stable | `c183c99fb6f7ba6f62e44c9ed546390bebb24b2c` / `dc7ba48bf1f2bfbfbff8ee106d3b3197a06f45ce` |
-| Safe rollback SHA | `c183c99` → `dc7ba48` → `641b0bd` → `870adb4` |
+| Active Hostless deploy | `54500a9b04c2e7218d69a494e2a48ee00fe0baf1` (`6b1047dcb6865b65b65e978b`) |
+| Prior stable | `e4bf67207996e01173c84808e7fd5e1c38e99957` / `047f13ce87bd89f6b0b3ce209089b747b6dfb2cd` |
+| Safe rollback SHA | `e4bf672` → `047f13c` → `c183c99` → `dc7ba48` |
 | Prior recovery SHA | `65618d33de1958723fbeaf81a70e8bf260e659dc` |
 | MODE | `fallback` (do not switch all platforms to primary) |
 | Oracle light-http | live; Bearer pinned via `/opt/argus-light/.token` + `env` (TikTok usable>0 verified) |
