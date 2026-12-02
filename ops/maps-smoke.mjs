@@ -36,7 +36,7 @@ const posts = Array.isArray(fixtures) ? fixtures : fixtures.posts || fixtures.it
 fs.writeFileSync(path.join(cloud, 'smoke.html'), `<!doctype html>
 <html lang="uk"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.basemaps.cartocdn.com; img-src 'self' data: blob: https://*.basemaps.cartocdn.com; worker-src 'self' blob:; frame-src 'self' about: https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://services.arcgisonline.com https://*.arcgisonline.com; img-src 'self' data: blob: https://services.arcgisonline.com https://*.arcgisonline.com; worker-src 'self' blob:; frame-src 'self' about: https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live; base-uri 'none'; form-action 'none'; object-src 'none'">
 <link rel="stylesheet" href="./maps.css">
 <title>ARGUS Maps smoke</title>
 <style>html,body,#root{height:100%;margin:0;background:#0d131d}#root{padding:8px}</style>
