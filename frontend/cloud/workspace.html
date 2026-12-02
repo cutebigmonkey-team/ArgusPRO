@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr https://services.arcgisonline.com https://*.arcgisonline.com; frame-src 'self' about: https://accounts.google.com/gsi/ https://www.youtube.com https://www.youtube-nocookie.com https://news24-live.pages.dev https://dyvy.tv https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live https://mapa.ua; img-src 'self' data: blob: https://i.ytimg.com https://*.googleusercontent.com https://services.arcgisonline.com https://*.arcgisonline.com; media-src blob: https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr https://services.arcgisonline.com https://*.arcgisonline.com; frame-src 'self' about: https://accounts.google.com/gsi/ https://www.youtube.com https://www.youtube-nocookie.com https://news24-live.pages.dev https://dyvy.tv https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live https://mapa.ua https://bezsvitla.com.ua; img-src 'self' data: blob: https://i.ytimg.com https://*.googleusercontent.com https://services.arcgisonline.com https://*.arcgisonline.com; media-src blob: https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Вхід · ARGUS</title><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./archive.css"><link rel="stylesheet" href="./workspace.css"><link rel="stylesheet" href="./rag-chat.css">
 <link rel="stylesheet" href="./television.css">
 <link rel="stylesheet" href="./maps.css">
@@ -16,6 +16,10 @@
       <p>Увійдіть із дозволеною Google-поштою або за логіном власника.</p>
       <button id="signin" class="login-submit" disabled>Увійти через Google</button>
       <button id="signin-password" type="button" class="login-submit login-submit--secondary" hidden>Увійти за логіном</button>
+      <div id="login-wait" class="login-wait">
+        <div class="login-wait__track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="login-wait-text"><span id="login-wait-fill"></span></div>
+        <p id="login-wait-text" role="status">Підключення входу…</p>
+      </div>
       <p id="login-error" class="login-error" role="alert"></p>
     </div>
     <form id="login-password" class="login-form" hidden autocomplete="off">

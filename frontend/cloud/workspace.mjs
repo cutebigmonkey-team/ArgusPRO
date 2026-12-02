@@ -84,10 +84,67 @@ let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function canUseGoogle(){return drive.secure && drive.ready;}
 function canUsePassword(){return drive.secure && drive.passwordAuthReady;}
+const loginWait = document.getElementById('login-wait');
+const loginWaitFill = document.getElementById('login-wait-fill');
+const loginWaitText = document.getElementById('login-wait-text');
+const loginWaitTrack = loginWait.querySelector('[role=progressbar]');
+let loginWaitTimer = 0, loginWaitKind = '';
+function startLoginWait(kind, label, budgetMs = 0) {
+  loginWaitKind = kind;
+  const host = !googlePanel.hidden ? googlePanel : !passwordPanel.hidden ? passwordPanel : changePanel;
+  host.append(loginWait);
+  loginWait.hidden = false;
+  loginWait.classList.toggle('login-wait--timed', budgetMs > 0);
+  const started = Date.now();
+  let shown = '';
+  const tick = () => {
+    let next = label;
+    if (budgetMs > 0) {
+      const left = Math.max(0, Math.ceil((budgetMs - (Date.now() - started)) / 1000));
+      const ratio = Math.min(1, (Date.now() - started) / budgetMs);
+      loginWaitFill.style.width = `${Math.round(ratio * 100)}%`;
+      loginWaitTrack.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      next = left > 0 ? `${label} · ще до ${left} с` : `${label} · завершую…`;
+    } else {
+      loginWaitFill.style.width = '';
+      loginWaitTrack.removeAttribute('aria-valuenow');
+    }
+    if (next !== shown) { shown = next; loginWaitText.textContent = next; }
+  };
+  tick();
+  clearInterval(loginWaitTimer);
+  loginWaitTimer = setInterval(tick, 250);
+}
+function stopLoginWait(kind) {
+  if (kind && loginWaitKind !== kind) return;
+  clearInterval(loginWaitTimer);
+  loginWaitTimer = 0;
+  loginWaitKind = '';
+  loginWait.hidden = true;
+  loginWait.classList.remove('login-wait--timed');
+  loginWaitFill.style.width = '0';
+}
+let archiveCountdown = 0;
+function startArchiveCountdown() {
+  const started = Date.now();
+  clearInterval(archiveCountdown);
+  const tick = () => {
+    if (archivePhase !== 'loading') return;
+    const left = Math.max(0, Math.ceil((drive.DRIVE_TIMEOUT_MS - (Date.now() - started)) / 1000));
+    status.textContent = left > 0 ? `Завантаження архіву · ще до ${left} с` : 'Завантаження архіву · завершую…';
+  };
+  tick();
+  archiveCountdown = setInterval(tick, 250);
+}
+function stopArchiveCountdown() {
+  clearInterval(archiveCountdown);
+  archiveCountdown = 0;
+}
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
   passwordButton.hidden = !drive.passwordAuthReady;
   passwordButton.disabled = !canUsePassword();
+  if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
   if(location.hash==='#/argus-ai') return;
@@ -150,6 +207,7 @@ window.ArgusCloud = {
     document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
+    stopArchiveCountdown();
     error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
     showLoginPanel('google');
     syncLoginButtons();
@@ -161,6 +219,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   update(snapshot,null,pendingArchive?'Завантаження архіву…':''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
+  if (pendingArchive) startArchiveCountdown();
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
@@ -186,12 +245,13 @@ async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
   archivePhase='loading'; archiveError='';
-  status.textContent='Сеанс підтверджено. Завантажую архів і джерела…';
+  if (!archiveCountdown) startArchiveCountdown();
   try {
     const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
     if(current!==generation) return;
     sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
     archivePhase='ready'; archiveError='';
+    stopArchiveCountdown();
     update(snapshot,null,'Оцінки звіряються з архівом');
     redraw();
     await refreshAnalysis(snapshot,current);
@@ -202,11 +262,13 @@ async function hydrateWorkspace(current) {
     else {
       archivePhase='error';
       archiveError=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+      stopArchiveCountdown();
       status.textContent=archiveError;
       ArgusCloud.syncAiArchive?.(activeSnapshot);
     }
   } finally {
     hydrating=false;
+    if (archivePhase !== 'loading') stopArchiveCountdown();
   }
 }
 function update(snapshot,analysis,warning='') {
@@ -291,16 +353,17 @@ button.onclick = async () => {
   button.disabled = true; error.textContent = ''; const current = generation;
   try {
     if(!window.google?.accounts?.oauth2) {
-      error.textContent='Підключення Google Sign-In…';
+      startLoginWait('gsi', 'Підключення Google Sign-In', drive.GSI_TIMEOUT_MS);
       await drive.prepareSignIn();
       if(current!==generation) return;
-      error.textContent='';
     }
+    startLoginWait('google', 'Вхід через Google · підтвердіть вікно');
     await drive.signIn();
     if (current !== generation) return;
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
-  finally {syncLoginButtons();}
+  finally {stopLoginWait(); syncLoginButtons();}
 };
 passwordButton.onclick = () => showLoginPanel('password');
 document.getElementById('login-password-back').onclick = () => showLoginPanel('google');
@@ -310,6 +373,7 @@ passwordPanel.addEventListener('submit', async event => {
   const current = generation;
   const submit = passwordPanel.querySelector('button[type=submit]');
   submit.disabled = true; passwordError.textContent = '';
+  startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
   try {
     const result = await drive.passwordSignIn(
       document.getElementById('login-username').value,
@@ -321,16 +385,18 @@ passwordPanel.addEventListener('submit', async event => {
       showLoginPanel('change');
       return;
     }
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) passwordError.textContent = e.message;
-  } finally {submit.disabled = false;}
+  } finally {stopLoginWait(); submit.disabled = false;}
 });
 changePanel.addEventListener('submit', async event => {
   event.preventDefault();
   const current = generation;
   const submit = changePanel.querySelector('button[type=submit]');
   submit.disabled = true; changeError.textContent = '';
+  startLoginWait('password', 'Зміна пароля', drive.AUTH_TIMEOUT_MS);
   try {
     await drive.changePassword(
       document.getElementById('change-current').value,
@@ -339,10 +405,11 @@ changePanel.addEventListener('submit', async event => {
     document.getElementById('change-current').value = '';
     document.getElementById('change-new').value = '';
     if (current !== generation) return;
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) changeError.textContent = e.message;
-  } finally {submit.disabled = false;}
+  } finally {stopLoginWait(); submit.disabled = false;}
 });
 login.addEventListener('click', event => {
   const toggle = event.target.closest('[data-toggle]');
@@ -477,6 +544,7 @@ window.addEventListener('hashchange', () => {
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
 window.addEventListener('pagehide', () => ArgusCloud.logout());
+startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
 void drive.probePasswordAuth().then(ok=>{
   syncLoginButtons();
@@ -484,7 +552,8 @@ void drive.probePasswordAuth().then(ok=>{
     error.textContent='Логін/пароль тимчасово недоступний (сервер auth). Google Sign-In працює.';
   }
 }).catch(()=>{syncLoginButtons();});
-drive.prepareSignIn().then(() => {syncLoginButtons();}).catch(e => {
+drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
+  stopLoginWait('boot');
   if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
   syncLoginButtons();
