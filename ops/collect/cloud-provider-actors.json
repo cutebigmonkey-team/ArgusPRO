@@ -1,16 +1,13 @@
 {
-  "platforms": ["facebook", "instagram", "threads", "tiktok", "x", "vk", "ok"],
+  "platforms": [
+    "facebook",
+    "threads",
+    "tiktok",
+    "x",
+    "vk",
+    "ok"
+  ],
   "actors": {
-    "facebook": {
-      "id": "apify~facebook-posts-scraper",
-      "actor_id": "KoJrdxJCTtpon81KY",
-      "crawlee_name": "argus-facebook-public",
-      "apify_secondary": "apify/facebook-posts-scraper",
-      "pricing": "PAY_PER_EVENT",
-      "anonymous_public": true,
-      "comments": true,
-      "notes": "Verified public PPE Actor. Native remains primary; Apify only via explicit ARGUS_CLOUD_PLATFORMS allowlist."
-    },
     "instagram": {
       "id": "apify~instagram-scraper",
       "actor_id": "shu8hvrXbJbY3Eb9W",
@@ -19,7 +16,20 @@
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
       "comments": true,
-      "notes": "Verified public PPE Actor. Not in X/OK pilot allowlist."
+      "max_usd_per_run": 0.05,
+      "notes": "Retained for optional allowlist use; not in the six-platform Apify primary set."
+    },
+    "facebook": {
+      "id": "apify~facebook-posts-scraper",
+      "actor_id": "KoJrdxJCTtpon81KY",
+      "crawlee_name": "argus-facebook-public",
+      "apify_secondary": "apify/facebook-posts-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.005,
+      "max_usd_per_run": 0.05,
+      "notes": "Official public posts Actor. Apify-first; Oracle/native reserve. Free plan ~$0.005/post."
     },
     "threads": {
       "id": "logiover~threads-scraper",
@@ -29,7 +39,8 @@
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
       "comments": true,
-      "notes": "Verified public PPE Actor. Not in X/OK pilot allowlist."
+      "max_usd_per_run": 0.05,
+      "notes": "Public Threads posts/replies without login. Apify-first after native/Oracle underperform."
     },
     "tiktok": {
       "id": "clockworks~free-tiktok-scraper",
@@ -39,7 +50,8 @@
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
       "comments": true,
-      "notes": "Native TikTok already yields posts; keep off Apify allowlist."
+      "max_usd_per_run": 0.05,
+      "notes": "Native TikTok collector stays primary. Apify/Oracle only escalate on native failure."
     },
     "x": {
       "id": "apidojo~tweet-scraper",
@@ -50,8 +62,8 @@
       "anonymous_public": true,
       "comments": true,
       "free_tier_usd_per_result": 0.0004,
-      "max_usd_per_run": 0.01,
-      "notes": "Pilot platform. Anonymous startUrls/twitterHandles only. ~$0.0004/tweet FREE. maxTotalChargeUsd=0.01."
+      "max_usd_per_run": 0.02,
+      "notes": "Anonymous startUrls/twitterHandles. Free plan may throttle; budget fail-closed to Oracle/native."
     },
     "vk": {
       "id": "piotrv1001~vk-posts-scraper",
@@ -61,7 +73,8 @@
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
       "comments": true,
-      "notes": "Native VK currently yields posts; keep off Apify allowlist."
+      "max_usd_per_run": 0.05,
+      "notes": "Public wall posts/comments. Apify-first; Oracle/native reserve."
     },
     "ok": {
       "id": "codenest~ok-ru-post-scraper",
@@ -73,7 +86,7 @@
       "comments": true,
       "free_tier_usd_per_result": 0.02,
       "max_usd_per_run": 0.12,
-      "notes": "Pilot platform. Anonymous URLs only. ~$0.02/post FREE. maxTotalChargeUsd=0.12 for ≤3 posts × batch."
+      "notes": "Anonymous OK.ru posts. Apify-first within free monthly USD cap."
     }
   },
   "apify_base": "https://api.apify.com/v2",
@@ -81,16 +94,30 @@
     "mode": "fallback",
     "max_posts": 3,
     "timeout_seconds": 60,
-    "daily_apify_run_budget": 6,
-    "monthly_apify_usd_budget": 1.0,
+    "daily_apify_run_budget": 48,
+    "monthly_apify_usd_budget": 4.5,
     "reserve_usd_per_run": 0.05,
     "batch_size": 4,
     "batch_wait_seconds": 2.0,
-    "min_interval_seconds": 3600,
-    "max_usd_per_run": 0.15,
-    "platforms_allowlist": ["x", "ok"]
+    "min_interval_seconds": 900,
+    "max_usd_per_run": 0.08,
+    "platforms_allowlist": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads"
+    ],
+    "apify_primary_platforms": [
+      "facebook",
+      "x",
+      "vk",
+      "ok",
+      "threads"
+    ]
   },
   "coverage_math": {
-    "note": "Full 351/5min Apify sweeps are rejected. Pilot uses native-first fallback for x,ok only with daily_run_budget=6 and monthly_usd=1.00 pending explicit cost approval."
+    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace daily runs. TikTok stays native-first. Exhausted credits fail closed to Oracle then native."
   }
 }

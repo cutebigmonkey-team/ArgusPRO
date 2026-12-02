@@ -1,7 +1,8 @@
 """Selective cloud Actors for public social sources.
 
-Native ARGUS collectors stay primary. Crawlee Cloud / Apify are optional and
-default to failure-only fallback for an explicit platform allowlist (pilot: x, ok).
+Facebook / X / VK / OK / Threads: Apify-first when configured, then Oracle
+(Crawlee light-http), then native. TikTok keeps the native collector primary and
+only escalates to Oracle/Apify on failure.
 
 No social-media accounts, cookies, or platform logins. Actors are invoked through
 Apify-compatible HTTP APIs. Crawlee Cloud is mostly Apify v2 compatible, but it
@@ -10,6 +11,8 @@ run + waitForFinish + dataset items for that surface.
 
 Apify run/USD budgets are enforced with a persistent PostgreSQL ledger
 (ARGUS_APIFY_BUDGET_DSN → Supabase) so Hostless restarts cannot reset spend caps.
+When the free monthly/daily budget is exhausted, providers fail closed to Oracle
+then native — never open a paid Apify plan from this code path.
 """
 from __future__ import annotations
 
@@ -35,6 +38,10 @@ ESCALATE = frozenset({
     'login_required', 'challenge_required', 'unexpected_destination', 'timeout',
     'unverified_markup', 'deferred_rate_limit', 'unsupported', 'collection_failed',
 })
+BUDGET_STOP = frozenset({
+    'budget_exhausted', 'usd_budget_exhausted', 'usage_unavailable', 'not_configured',
+    'actor_not_configured',
+})
 PINS = json.loads(Path(__file__).with_name('cloud-provider-actors.json').read_text(encoding='utf-8'))
 _APIFY_LOCK = threading.Lock()
 _APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
@@ -49,6 +56,41 @@ def enabled():
 def cloud_mode():
     raw = (os.getenv('ARGUS_CLOUD_MODE') or PINS.get('defaults', {}).get('mode') or 'fallback').strip().lower()
     return raw if raw in {'fallback', 'primary'} else 'fallback'
+
+
+def apify_primary_platforms():
+    raw = os.getenv('ARGUS_CLOUD_APIFY_PRIMARY')
+    if raw is not None:
+        return frozenset(part.strip().lower() for part in raw.split(',') if part.strip())
+    pinned = PINS.get('defaults', {}).get('apify_primary_platforms') or []
+    return frozenset(str(p).strip().lower() for p in pinned if str(p).strip())
+
+
+def platform_mode(platform):
+    """Per-platform cloud mode. TikTok stays fallback (native-first)."""
+    platform = (platform or '').lower()
+    env = (os.getenv('ARGUS_CLOUD_MODE_' + platform.upper()) or '').strip().lower()
+    if env in {'fallback', 'primary'}:
+        return env
+    if platform in apify_primary_platforms():
+        return 'primary'
+    row = (PINS.get('actors', {}).get(platform) or {})
+    pinned = (row.get('mode') or '').strip().lower()
+    if pinned in {'fallback', 'primary'}:
+        return pinned
+    return cloud_mode()
+
+
+def provider_order(platform):
+    """Apify before Oracle for Apify-primary platforms; Oracle then Apify otherwise."""
+    crawlee = ('crawlee_cloud', crawlee_base(), os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '')
+    apify = (
+        'apify', apify_base(),
+        os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or '',
+    )
+    if platform_mode(platform) == 'primary' and (platform or '').lower() in apify_primary_platforms():
+        return (apify, crawlee)
+    return (crawlee, apify)
 
 
 def selective_platforms():
@@ -376,33 +418,50 @@ def _row_matches_source(platform, source, raw):
 
 
 def extract_public_comments(raw):
-    """Normalize publicly listed comments from Actor rows. Empty when unavailable."""
+    """Normalize publicly listed comments/replies from Actor rows. Empty when unavailable."""
     comments = []
-    candidates = (
-        raw.get('public_comments')
-        or raw.get('comments')
-        or raw.get('commentsExtracted')
-        or raw.get('replies')
-        or []
-    )
-    if not isinstance(candidates, list):
+    candidates = []
+    for key in ('public_comments', 'comments', 'commentsExtracted', 'replies', 'latestComments'):
+        value = raw.get(key)
+        if isinstance(value, list) and value:
+            candidates = list(value)
+            break
+    if not candidates:
         return comments
     for row in candidates:
         if not isinstance(row, dict):
             continue
-        text = row.get('text') or row.get('comment') or row.get('message') or ''
+        text = row.get('text') or row.get('comment') or row.get('message') or row.get('body') or ''
         if not str(text).strip():
             continue
+        user = row.get('user') if isinstance(row.get('user'), dict) else {}
         comments.append({
             'id': row.get('id') or row.get('commentId') or row.get('cid'),
             'text': str(text).strip()[:4000],
-            'author': row.get('author') or row.get('username') or row.get('ownerUsername'),
-            'timestamp': row.get('timestamp') or row.get('createdAt') or row.get('date'),
+            'author': row.get('author') or row.get('username') or row.get('ownerUsername') or user.get('username'),
+            'timestamp': row.get('timestamp') or row.get('createdAt') or row.get('date') or row.get('publishedAt'),
             'public': True,
         })
+        # Nested public replies when Actors expose them inline.
+        nested = row.get('replies') or row.get('comments') or []
+        if isinstance(nested, list):
+            for child in nested[:10]:
+                if not isinstance(child, dict):
+                    continue
+                child_text = child.get('text') or child.get('comment') or child.get('message') or ''
+                if not str(child_text).strip():
+                    continue
+                comments.append({
+                    'id': child.get('id') or child.get('commentId') or child.get('cid'),
+                    'text': str(child_text).strip()[:4000],
+                    'author': child.get('author') or child.get('username'),
+                    'timestamp': child.get('timestamp') or child.get('createdAt') or child.get('date'),
+                    'public': True,
+                    'reply': True,
+                })
         if len(comments) >= 50:
             break
-    return comments
+    return comments[:50]
 
 
 def normalize_rows(platform, source, data, limit, tool, actor):
@@ -620,18 +679,25 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
     apify_token = apify_token or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
     attempts = []
     by_source = {s['id']: [] for s in sources}
-    for name, base, token in (
-        ('crawlee_cloud', crawlee_base(), crawlee_token),
-        ('apify', apify_base(), apify_token),
-    ):
+    providers = []
+    for name, base, default_token in provider_order(platform):
+        token = apify_token if name == 'apify' else crawlee_token
+        token = token or default_token
+        providers.append((name, base, token))
+    for name, base, token in providers:
         chunk_map, attempt = await try_provider(name, base, token, sources, limit)
         attempts.append(attempt)
         for sid, items in chunk_map.items():
             if items:
                 by_source[sid] = items
-        if any(by_source.values()) or attempt['status'] in WALL or attempt['status'].startswith('robots_'):
-            status = 'ok' if any(by_source.values()) else attempt['status']
-            return by_source, status, attempts
+        # Success or hard wall stops the chain. Budget/empty results continue to
+        # Oracle/native reserves so free-credit exhaustion never blanks a lane.
+        if any(by_source.values()):
+            return by_source, 'ok', attempts
+        if attempt['status'] in WALL or attempt['status'].startswith('robots_'):
+            return by_source, attempt['status'], attempts
+        if attempt['status'] in BUDGET_STOP:
+            continue
     status = attempts[-1]['status'] if attempts else 'not_configured'
     return by_source, status, attempts
 

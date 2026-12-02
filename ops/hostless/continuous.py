@@ -38,9 +38,9 @@ class Limits:
         # Selective cloud batching may raise lane caps; native-only stays tight.
         platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
         if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-            platforms={'facebook','instagram','tiktok','vk','x','ok'}
+            platforms={'facebook','threads','tiktok','vk','x','ok'}
         cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
-        other_high=4 if cloud and platforms & {'x','tiktok','instagram'} else 2
+        other_high=4 if cloud and platforms & {'x','tiktok','threads','instagram'} else 2
         browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
         for field,(low,high) in {'fast_sources':(1,2),'telegram_sources':(1,2),
                 'other_sources':(1,other_high),'browser_sources':(1,browser_high),
@@ -245,18 +245,36 @@ class Loop:
             # Priority platforms for selective cloud (unpaid until token approved).
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'facebook','instagram','tiktok','vk','x','ok','threads'}
+                allow={'facebook','threads','tiktok','vk','x','ok'}
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
             crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
             crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
+            apify_ready=bool((os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or '').strip())
             crawlee_ready=crawlee_base and crawlee_token
-            skip_local_browser=(os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER','1')=='1' and crawlee_base
+            remote_ready=crawlee_ready or apify_ready
+            skip_local_browser=(os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER','1')=='1'
+                                and (crawlee_base or apify_ready)
                                 and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1')
-            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level in {'ok','warn'} and crawlee_ready
+            # Pending spool pressure: prefer Drive drain over admitting more collectors.
+            try:
+                spool=self.schedule.spool_bytes()
+            except Exception:
+                spool=0
+            spool_hot=spool >= MAX_SPOOL // 2
+            spool_critical=spool >= (MAX_SPOOL * 3) // 4
+            if spool_hot:
+                other_n=0 if spool_critical else min(other_n, 1)
+                telegram_n=min(telegram_n, 1)
+                browser_n=0
+                self.emit('pending_spool_backpressure', spool_bytes=spool,
+                          max_spool_bytes=MAX_SPOOL, critical=spool_critical)
+            cloud=(os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow)
+                   and mem_level in {'ok','warn'} and remote_ready and not spool_critical)
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
-            other_cloud=cloud and bool(allow & {'x','tiktok','instagram'})
-            browser_claim=self.limits.cloud_claim_limit(1) if browser_cloud else 1
-            other_claim=self.limits.cloud_claim_limit(1) if other_cloud else 1
+            other_cloud=cloud and bool(allow & {'x','tiktok','threads'})
+            # Adaptive batch size: shrink under memory/spool pressure to cut pending RAM.
+            browser_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if browser_cloud else 1)
+            other_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if other_cloud else 1)
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
             # When Crawlee BASE_URL is configured, never spawn local Chromium for
             # browser social — Playwright orphans drove child_processes~500/OOM.

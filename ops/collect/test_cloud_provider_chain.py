@@ -19,6 +19,7 @@ class CloudProviderChainTests(unittest.TestCase):
     def setUp(self):
         chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
         chain._BATCH_WAITERS = {}
+        chain.PINS = json.loads(Path(chain.__file__).with_name('cloud-provider-actors.json').read_text(encoding='utf-8'))
         self.ledger = tempfile.NamedTemporaryFile(prefix='argus-apify-budget-', suffix='.db', delete=False)
         self.ledger.close()
         self.addCleanup(lambda: Path(self.ledger.name).unlink(missing_ok=True))
@@ -58,6 +59,7 @@ class CloudProviderChainTests(unittest.TestCase):
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_PLATFORMS': 'x,ok',
             'ARGUS_CLOUD_ACTOR_X': 'apidojo~tweet-scraper',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '6',
@@ -86,6 +88,7 @@ class CloudProviderChainTests(unittest.TestCase):
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_PLATFORMS': 'x,ok',
             'ARGUS_CLOUD_ACTOR_OK': 'codenest~ok-ru-post-scraper',
         }
@@ -99,7 +102,7 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual([a['tool'] for a in attempts], ['native_ok'])
         run_actor.assert_not_called()
 
-    def test_primary_mode_crawlee_then_apify(self):
+    def test_apify_primary_then_oracle_reserve(self):
         source = {
             'platform': 'threads', 'id': 'th',
             'url': 'https://www.threads.com/@example/post/ABC123',
@@ -107,7 +110,8 @@ class CloudProviderChainTests(unittest.TestCase):
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
-            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_APIFY_PRIMARY': 'threads',
             'ARGUS_CLOUD_PLATFORMS': 'threads',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_THREADS': 'team~threads',
@@ -129,21 +133,20 @@ class CloudProviderChainTests(unittest.TestCase):
                 collect_source(None, source, 5, actor_token='apify-token', crawlee_token='cc-token'))
         self.assertEqual(status, 'ok')
         self.assertEqual(items[0]['canonical_key'], 'threads:ABC123')
-        self.assertEqual([a['tool'] for a in attempts], ['crawlee_cloud', 'apify'])
+        self.assertEqual([a['tool'] for a in attempts], ['apify', 'crawlee_cloud'])
         self.assertEqual(run_actor.call_count, 2)
         legacy.assert_not_awaited()
 
-    def test_falls_through_to_argus_when_cloud_empty(self):
+    def test_empty_cloud_falls_through_to_native_reserve(self):
         source = {'platform': 'vk', 'id': 'vk1', 'url': 'https://vk.com/club1'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
-            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_APIFY_PRIMARY': 'vk',
             'ARGUS_CLOUD_PLATFORMS': 'vk',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example',
             'ARGUS_CLOUD_ACTOR_VK': 'team~vk',
             'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
-            # Hostless Free: empty Crawlee must NOT reopen local Chromium.
             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
         }
         with patch.dict(os.environ, env, clear=False), \
@@ -153,17 +156,18 @@ class CloudProviderChainTests(unittest.TestCase):
             legacy.return_value = ([{'canonical_key': 'vk:1'}], 'ok', [{'tool': 'skraper', 'status': 'ok'}])
             items, status, attempts = asyncio.run(
                 collect_source(None, source, 3, crawlee_token='cc', actor_token='apify'))
-        self.assertEqual(status, 'no_public_posts')
-        self.assertEqual(items, [])
-        self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
-        legacy.assert_not_awaited()
+        self.assertEqual(status, 'ok')
+        self.assertEqual(items[0]['canonical_key'], 'vk:1')
+        self.assertEqual(attempts[0]['tool'], 'apify')
+        self.assertEqual(attempts[1]['tool'], 'crawlee_cloud')
+        legacy.assert_awaited_once()
 
     def test_apify_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
-            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_APIFY_PRIMARY': 'ok',
             'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '0',
@@ -176,17 +180,17 @@ class CloudProviderChainTests(unittest.TestCase):
             _, _, attempts = asyncio.run(
                 collect_source(None, source, 2, actor_token='apify', crawlee_token=''))
         run_actor.assert_not_called()
-        self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
-        self.assertEqual(attempts[0]['status'], 'not_configured')
-        self.assertEqual(attempts[1]['tool'], 'apify')
-        self.assertEqual(attempts[1]['status'], 'budget_exhausted')
+        self.assertEqual(attempts[0]['tool'], 'apify')
+        self.assertEqual(attempts[0]['status'], 'budget_exhausted')
+        self.assertEqual(attempts[1]['tool'], 'crawlee_cloud')
+        self.assertEqual(attempts[1]['status'], 'not_configured')
 
     def test_apify_usd_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
-            'ARGUS_CLOUD_MODE': 'primary',
+            'ARGUS_CLOUD_APIFY_PRIMARY': 'ok',
             'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
             'ARGUS_APIFY_DAILY_RUN_BUDGET': '6',
@@ -200,7 +204,8 @@ class CloudProviderChainTests(unittest.TestCase):
             _, _, attempts = asyncio.run(
                 collect_source(None, source, 2, actor_token='apify', crawlee_token=''))
         run_actor.assert_not_called()
-        self.assertEqual(attempts[1]['status'], 'usd_budget_exhausted')
+        self.assertEqual(attempts[0]['tool'], 'apify')
+        self.assertEqual(attempts[0]['status'], 'usd_budget_exhausted')
 
     def test_crawlee_fallback_uses_run_then_dataset(self):
         calls = []
@@ -226,6 +231,7 @@ class CloudProviderChainTests(unittest.TestCase):
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_MODE': 'primary',
             'ARGUS_CLOUD_PLATFORMS': 'facebook',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
@@ -341,6 +347,7 @@ class CloudProviderChainTests(unittest.TestCase):
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_PLATFORMS': 'ok',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
             'ARGUS_CLOUD_ACTOR_OK': 'team~ok',
@@ -370,6 +377,7 @@ class CloudProviderChainTests(unittest.TestCase):
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_PLATFORMS': 'x',
             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
@@ -395,6 +403,7 @@ class CloudProviderChainTests(unittest.TestCase):
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
             'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
             'ARGUS_CLOUD_PLATFORMS': 'facebook',
             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',

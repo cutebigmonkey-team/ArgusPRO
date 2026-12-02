@@ -299,11 +299,12 @@ def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
         return False
     if (os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip():
         return True
-    from cloud_provider_chain import cloud_mode
-    return cloud_mode() == 'primary' and bool(
+    from cloud_provider_chain import platform_mode
+    has_remote = bool(
         actor_token or os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN')
         or (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip()
     )
+    return platform_mode(platform) == 'primary' and has_remote
 
 
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
@@ -318,17 +319,19 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         browser = None
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
-            applies, collect as cloud_collect, WALL as CLOUD_WALL, cloud_mode, should_escalate,
+            applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
+            BUDGET_STOP,
         )
         if applies(source):
-            mode = cloud_mode()
+            mode = platform_mode(source.get('platform'))
             cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
                 if items or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
-                if skip_browser:
+                # Budget/empty Apify+Oracle: fall through to native reserve collectors.
+                if skip_browser and status not in BUDGET_STOP and status != 'no_public_posts':
                     return items, status, prior or [{
                         'tool': 'local_browser_skipped', 'status': status or 'no_public_posts',
                         'posts': 0, 'provider': 'crawlee_cloud',
