@@ -47,9 +47,15 @@ export function openUrlFor(entry, theme) {
 
 export function catalogGroups() {
   return [
-    {id: 'argus', labelUk: 'Карти ARGUS', labelEn: 'ARGUS maps', items: MAPS.filter((m) => m.group === 'argus')},
-    {id: 'external', labelUk: 'Зовнішні ресурси', labelEn: 'External resources', items: MAPS.filter((m) => m.group === 'external')},
+    {id: 'argus', labelUk: 'Карти ARGUS', labelEn: 'ARGUS maps', items: [...MAPS]},
   ];
+}
+
+export function mapModeLabel(map, lang = 'uk') {
+  if (!map) return '';
+  if (map.mode === 'native') return 'ARGUS';
+  if (map.mode === 'iframe') return lang === 'en' ? 'in ARGUS' : 'в ARGUS';
+  return lang === 'en' ? 'restricted' : 'обмежено';
 }
 
 export function statusLabel(status, lang = 'uk') {
