@@ -5,9 +5,10 @@
 | | |
 | --- | --- |
 | Active Hostless | `556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a` (`6b10068de4378e0c9fa3ff82`) |
-| Safe rollback | `24aaacbf0073762da973bc4f77cd4f6776b1ab42` |
+| Optimization commit (git) | `870adb406ba4a68e68f23f6e11f6871d94e9c6a7` — promote blocked until `hostless auth login` |
+| Safe rollback | `556b7b3` → deeper `24aaacbf` |
 | MODE | `fallback` |
-| Oracle light-http | оновлено на `crawlee.92.6.180.244.sslip.io` (backup `server.py.bak.*`) |
+| Oracle light-http | live; token pinned; TikTok embed usable=2 verified post-fix |
 | Hostless RAM | ~170–184 MiB process / container peak < 690 MiB з 768 MiB |
 | Children | max 1–2 |
 

@@ -4,11 +4,12 @@
 
 | Role | SHA / ID |
 | --- | --- |
-| Active Hostless deploy | `556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a` |
-| Active deployment id | `6b10068de4378e0c9fa3ff82` |
-| Safe rollback SHA | `24aaacbf0073762da973bc4f77cd4f6776b1ab42` |
+| Active Hostless deploy | `556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a` (`6b10068de4378e0c9fa3ff82`) |
+| Optimization tip (pushed) | `870adb406ba4a68e68f23f6e11f6871d94e9c6a7` — Hostless promote pending `hostless auth login` after API session expiry |
+| Safe rollback SHA | `556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a` (or deeper `24aaacbf0073762da973bc4f77cd4f6776b1ab42`) |
 | Prior recovery SHA | `65618d33de1958723fbeaf81a70e8bf260e659dc` |
 | MODE | `fallback` (do not switch all platforms to primary) |
+| Oracle light-http | live; Bearer pinned via `/opt/argus-light/.token` + `env` (TikTok usable>0 verified) |
 
 Confirm with:
 
