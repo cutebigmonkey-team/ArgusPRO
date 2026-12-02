@@ -788,18 +788,31 @@ def _generic_post(platform, source, raw):
             if handle and match:
                 url = f'https://x.com/{handle}/status/{match.group(1)}'
     key = raw.get('id') or raw.get('postId') or raw.get('shortcode') or raw.get('post_id')
+    # Reject Oracle/Actor ids that are mangled URL fragments; prefer permalink capture groups.
+    if isinstance(key, (int, float)):
+        key = str(int(key))
+    key = str(key).strip() if key is not None else ''
+    path = urlsplit(url).path
+    query = urlsplit(url).query
+    extracted = None
+    for pattern in (
+        r'/posts/([A-Za-z0-9_-]+)', r'/reel/([A-Za-z0-9_-]+)', r'/p/([A-Za-z0-9_-]+)',
+        r'/status/(\d+)', r'/video/(\d+)', r'/wall(-?\d+_\d+)', r'/topic/(\d+)',
+        r'story_fbid=(\d+)', r'fbid=(\d+)', r'[?&]id=(\d+)',
+    ):
+        match = re.search(pattern, path + '?' + query)
+        if match:
+            extracted = match.group(1)
+            break
+    if extracted and (
+        not key
+        or 'http' in key.lower()
+        or len(key) > 64
+        or (platform in {'x', 'tiktok', 'vk', 'ok'} and not re.fullmatch(r'-?\d+(?:_\d+)?', key))
+    ):
+        key = extracted
     if not key:
-        path = urlsplit(url).path
-        query = urlsplit(url).query
-        for pattern in (
-            r'/posts/([A-Za-z0-9_-]+)', r'/reel/([A-Za-z0-9_-]+)', r'/p/([A-Za-z0-9_-]+)',
-            r'/status/(\d+)', r'/video/(\d+)', r'/wall(-?\d+_\d+)', r'/topic/(\d+)',
-            r'story_fbid=(\d+)', r'fbid=(\d+)', r'[?&]id=(\d+)',
-        ):
-            match = re.search(pattern, path + '?' + query)
-            if match:
-                key = match.group(1)
-                break
+        key = extracted
     if not key:
         return None
     # VK: never promote empty shells without confirmed media as full publications.

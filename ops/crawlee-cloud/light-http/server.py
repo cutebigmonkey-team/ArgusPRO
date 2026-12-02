@@ -400,6 +400,20 @@ def _canonical_page_url(platform: str, page_url: str, seed: str = '') -> str:
     return page_url
 
 
+def _stable_post_id(platform: str, page_url: str) -> str:
+    path = urlparse(page_url).path
+    query = urlparse(page_url).query
+    for pattern in (
+        r'/status/(\d+)', r'/video/(\d+)', r'/wall(-?\d+_\d+)', r'/topic/(\d+)',
+        r'/posts/([A-Za-z0-9_-]+)', r'/reel/([A-Za-z0-9_-]+)', r'/p/([A-Za-z0-9_-]+)',
+        r'story_fbid=(\d+)', r'fbid=(\d+)',
+    ):
+        match = re.search(pattern, path + '?' + query)
+        if match:
+            return match.group(1)
+    return secrets.token_hex(8)
+
+
 def _item(platform: str, page_url: str, text: str, stamp: str, engine: str,
           media: list | None = None, comments: list | None = None,
           seed: str = '') -> dict:
@@ -408,7 +422,7 @@ def _item(platform: str, page_url: str, text: str, stamp: str, engine: str,
     owner = _handle_from_url(seed) if seed else ''
     # Keep original publication time when known; never invent "now" as published_at.
     payload = {
-        'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
+        'id': _stable_post_id(platform, page_url),
         'url': page_url,
         'text': text,
         'caption': text,
