@@ -273,10 +273,13 @@ def run(w):
             crawlee=bool(crawlee_base() and os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN'))
             apify=bool((os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or '').strip())
             actors={p:bool(actor_id(p, provider='apify')) for p in ('facebook','tiktok','x','vk','ok','threads')}
+            primary=sorted(p for p in apify_primary_platforms() if p in {
+                'facebook','x','vk','ok','threads','tiktok',
+            })
             w.emit('cloud_providers_status',enabled=cloud_enabled(),crawlee_configured=crawlee,
                    apify_configured=apify,daily_apify_run_budget=apify_budget() if apify else 0,
                    monthly_apify_usd_budget=apify_monthly_usd_budget() if apify else 0,
-                   apify_primary=sorted(apify_primary_platforms()),
+                   apify_primary=primary,
                    actors_configured=actors,
                    instagram_apify=False)
         except Exception as error:

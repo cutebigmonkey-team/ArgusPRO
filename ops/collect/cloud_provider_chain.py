@@ -59,11 +59,37 @@ def cloud_mode():
 
 
 def apify_primary_platforms():
+    """Return Apify-first platforms.
+
+    Hostless Dashboard sometimes receives an API token in ARGUS_CLOUD_APIFY_PRIMARY
+    by mistake. Only known platform slugs are accepted; token-like values fall back
+    to the pinned free-tier list so secrets never become platform names.
+    Explicit empty string disables Apify-primary (all platforms stay mode-driven).
+    """
+    pinned = frozenset(
+        str(p).strip().lower()
+        for p in (
+            PINS.get('defaults', {}).get('apify_primary_platforms')
+            or ['facebook', 'x', 'vk', 'ok', 'threads']
+        )
+        if str(p).strip()
+    )
+    allowed = pinned | {
+        str(p).strip().lower()
+        for p in (list(PINS.get('platforms') or []) + ['facebook', 'x', 'vk', 'ok', 'threads', 'tiktok'])
+        if str(p).strip()
+    }
     raw = os.getenv('ARGUS_CLOUD_APIFY_PRIMARY')
-    if raw is not None:
-        return frozenset(part.strip().lower() for part in raw.split(',') if part.strip())
-    pinned = PINS.get('defaults', {}).get('apify_primary_platforms') or []
-    return frozenset(str(p).strip().lower() for p in pinned if str(p).strip())
+    if raw is None:
+        return pinned
+    parts = [part.strip().lower() for part in raw.split(',') if part.strip()]
+    if not parts:
+        return frozenset()
+    parsed = {
+        part for part in parts
+        if part in allowed and not part.startswith('apify_api_')
+    }
+    return frozenset(parsed) if parsed else pinned
 
 
 def platform_mode(platform):

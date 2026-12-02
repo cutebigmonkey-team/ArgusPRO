@@ -17,7 +17,7 @@ Do **not** upgrade to a paid Apify plan without owner approval. Free monthly usa
 | `ARGUS_CLOUD_PROVIDERS` | `1` |
 | `ARGUS_CLOUD_MODE` | `fallback` (TikTok native-first; FB/X/VK/OK/Threads use Apify-primary via code) |
 | `ARGUS_CLOUD_PLATFORMS` | `facebook,x,tiktok,vk,ok,threads` |
-| `ARGUS_CLOUD_APIFY_PRIMARY` | `facebook,x,vk,ok,threads` |
+| `ARGUS_CLOUD_APIFY_PRIMARY` | `facebook,x,vk,ok,threads` (platform slugs only — never paste the API token here) |
 | `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` | `1` |
 | `ARGUS_CLOUD_ACTOR_BATCH_SIZE` | `4` |
 | `ARGUS_APIFY_DAILY_RUN_BUDGET` | `48` |

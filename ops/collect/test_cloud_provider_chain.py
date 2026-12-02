@@ -285,6 +285,18 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertEqual(chain.actor_id('threads', 'apify'), 'logiover~threads-scraper')
             self.assertEqual(chain.actor_id('threads', 'crawlee_cloud'), 'argus-threads-public')
 
+    def test_token_like_apify_primary_falls_back_to_pins(self):
+        with patch.dict(os.environ, {
+            **self.base_env,
+            'ARGUS_CLOUD_APIFY_PRIMARY': 'apify_api_not_a_platform_list',
+        }, clear=False):
+            primary = chain.apify_primary_platforms()
+        self.assertEqual(primary, frozenset({'facebook', 'x', 'vk', 'ok', 'threads'}))
+        self.assertNotIn('apify_api_not_a_platform_list', primary)
+        with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_APIFY_PRIMARY': ''}, clear=False):
+            self.assertEqual(chain.apify_primary_platforms(), frozenset())
+
+
     def test_instagram_never_uses_apify_provider(self):
         order = chain.provider_order('instagram')
         self.assertEqual([name for name, _, _ in order], ['crawlee_cloud'])
