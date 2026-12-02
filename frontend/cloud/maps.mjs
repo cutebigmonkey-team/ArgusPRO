@@ -126,8 +126,11 @@ export function createMaps(drive, {response} = {}) {
     fallbackHost.hidden = true;
     frameHost.hidden = true;
     mediaHost.hidden = false;
-    mediaMap = createMediaMap({response: response || ((path) => globalThis.ArgusCloud?.response?.(path))});
-    mediaMap.mount(mediaHost);
+    mediaMap = createMediaMap({
+      response: response || ((path) => globalThis.ArgusCloud?.response?.(path)),
+      theme: theme(),
+    });
+    void mediaMap.mount(mediaHost, {theme: theme()});
     attributionEl.textContent = map.attribution;
     setStatus('ready');
   }
@@ -298,7 +301,8 @@ export function createMaps(drive, {response} = {}) {
           shell.dataset.theme = theme();
           syncThemeButtons(themeBar);
           const map = entry();
-          if (map.id === 'mapa-ua' || (map.themeSupport && map.mode === 'external')) showFallback(map);
+          if (map.mode === 'native') mediaMap?.setTheme?.(theme());
+          else if (map.id === 'mapa-ua' || (map.themeSupport && map.mode === 'external')) showFallback(map);
         });
         b.dataset.theme = id;
         themeBar.append(b);

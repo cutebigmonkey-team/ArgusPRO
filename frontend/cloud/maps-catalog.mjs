@@ -31,9 +31,9 @@ export const MAPS = Object.freeze([
     url: '',
     mode: 'native',
     themeSupport: true,
-    attribution: 'ARGUS · OpenStreetMap contributors (region centroids)',
-    noteUk: 'Власна карта ARGUS за регіонами з перевіреного архіву. Не є оперативним військовим трекером.',
-    noteEn: 'Native ARGUS map of archive posts by region. Not an operational military tracker.',
+    attribution: 'ARGUS Media map · MapLibre GL · © CARTO © OpenStreetMap contributors',
+    noteUk: 'Власна медіакарта ARGUS: кластери, теплова карта та фільтри над архівом. Невідомі місця без координат. Не є оперативним військовим трекером.',
+    noteEn: 'Native ARGUS media map: clusters, heatmap and archive filters. Unknown places stay unlocated. Not an operational military tracker.',
   },
   {
     id: 'dimap',

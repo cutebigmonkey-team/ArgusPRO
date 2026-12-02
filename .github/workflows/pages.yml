@@ -56,6 +56,8 @@ jobs:
           node --test frontend/cloud/rag-chat.test.mjs
           node --test frontend/cloud/preferences.test.mjs
           node --test frontend/cloud/tv-core.test.mjs
+          node --test frontend/cloud/maps-core.test.mjs
+          node --test frontend/cloud/maps-geo.test.mjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |
