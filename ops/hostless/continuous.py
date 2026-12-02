@@ -245,7 +245,7 @@ class Loop:
             # Priority platforms for selective cloud (unpaid until token approved).
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'facebook','instagram','tiktok','vk','x','ok'}
+                allow={'facebook','instagram','tiktok','vk','x','ok','threads'}
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
             crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
             crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
@@ -268,14 +268,29 @@ class Loop:
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
             if other_n:
-                # Alternate Instagram vs other regulars so 628 IG sources get turns.
-                tick=int(time.time()//30)
-                if tick%2==0:
+                # Rotate scarce Free-tier slots so IG (628) cannot starve X/OK/TikTok/
+                # Threads/RuTube. Cloud batches still raise claim size when ready.
+                tick=int(time.time()//20)
+                starved={'x','ok','tiktok','threads','rutube'}
+                hard_cloud=allow & starved if cloud else starved
+                if tick%5==0 and hard_cloud:
+                    lanes.append(('priority-social',{'regular'},other_claim,hard_cloud,()))
+                    lanes.append(('instagram',{'regular'},max(1, other_claim//2 or 1),{'instagram'},()))
+                elif tick%5 in {1,3}:
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
-                    lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
+                    lanes.append(('other',{'regular'},other_claim,None,{'instagram'}|starved))
                 else:
                     lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
+                    if hard_cloud:
+                        lanes.append(('priority-social',{'regular'},1,hard_cloud,()))
+            # Periodic coverage signal for 5/30/60m audits (due/overdue by platform).
+            if int(now)//60 != getattr(self,'_coverage_minute',None):
+                self._coverage_minute=int(now)//60
+                try:
+                    self.emit('schedule_coverage',**self.schedule.metrics(time.time()))
+                except Exception as error:
+                    self.emit('schedule_coverage_failed',error_type=type(error).__name__)
             for lane,classes,limit,platforms,excluded in lanes:
                 if lane in self.jobs:continue
                 kind='browser' if ('browser' in classes and not lane.startswith('cloud-')) else 'light'

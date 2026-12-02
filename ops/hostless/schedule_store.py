@@ -387,12 +387,25 @@ class ScheduleStore:
         pending=self.execute('SELECT COUNT(*) AS n,MIN(created_at) AS oldest FROM runtime_results').fetchone()
         pending_ids={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results').fetchall()}
         platforms={}
+        overdue_5=overdue_30=overdue_60=0
         for row in rows:
-            p=platforms.setdefault(json.loads(row['source'])['platform'],dict(registered=0,active=0,due=0,leased=0,pending_results=0))
+            p=platforms.setdefault(json.loads(row['source'])['platform'],dict(
+                registered=0,active=0,due=0,leased=0,pending_results=0,
+                overdue_5m=0,overdue_30m=0,overdue_60m=0,oldest_due_seconds=0))
             p['registered']+=1;p['active']+=row['enabled']
-            p['due']+=int(bool(row['enabled']) and row['next_check_at']<=now)
+            due=bool(row['enabled']) and row['next_check_at']<=now and row['next_check_at']>0
+            lag=max(0,now-row['next_check_at']) if due else 0
+            p['due']+=int(due)
             p['leased']+=int(row['lease_until']>now)
             p['pending_results']+=int(row['id'] in pending_ids)
+            if due:
+                p['oldest_due_seconds']=max(p['oldest_due_seconds'],lag)
+                if lag>=300:
+                    p['overdue_5m']+=1;overdue_5+=1
+                if lag>=1800:
+                    p['overdue_30m']+=1;overdue_30+=1
+                if lag>=3600:
+                    p['overdue_60m']+=1;overdue_60+=1
         return {'registered':len(rows),'active':sum(r['enabled'] for r in rows),
                 'platform_queues':platforms,
                 'dead_letters':self.execute('SELECT COUNT(*) AS n FROM runtime_dead_letters').fetchone()['n'],
@@ -402,4 +415,5 @@ class ScheduleStore:
                 'open_circuits':self.execute('SELECT COUNT(*) AS n FROM runtime_circuits WHERE until_at>?',(now,)).fetchone()['n'],
                 'oldest_due_seconds':max((max(0,now-r['next_check_at']) for r in rows if r['enabled'] and r['next_check_at']>0),default=0),
                 'due':sum(r['enabled'] and r['next_check_at']<=now for r in rows),
+                'overdue_5m':overdue_5,'overdue_30m':overdue_30,'overdue_60m':overdue_60,
                 'last_attempt_at':max((r['last_attempt_at'] for r in rows),default=0)}

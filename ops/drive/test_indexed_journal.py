@@ -117,6 +117,25 @@ class IndexedJournalTests(unittest.TestCase):
             self.addCleanup(restored.close)
             self.assertGreaterEqual(restored.index.count(), 10)
 
+    def test_windowed_bootstrap_preserves_ids_without_duplicates(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 12):
+            package=self.package(n); report=self.report()
+            report['sources'][0]['canonical_keys']=['rss:item'+str(n)]
+            self.feed.deliver(package, report)
+        expected={item['id'] for item in load_snapshot(self.store)['items']}
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512, max_bytes=256*1024**2):
+                super().__init__(max_pages=max_pages, max_bytes=1800)
+        with patch('indexed_journal.VerifiedReplay', Tiny):
+            restored=IndexedFeedJournal(self.store)
+            self.addCleanup(restored.close)
+            got={item['id'] for item in restored.snapshot['items']}
+            self.assertEqual(got, expected)
+            self.assertEqual(restored.index.count(), len(expected))
+            self.assertEqual(restored.head, self.store.read_json(HEAD))
+
     def test_bootstrap_fetches_each_verified_page_once(self):
         from collections import Counter
         for n in range(1,4):self.feed.deliver(self.package(n),self.report())

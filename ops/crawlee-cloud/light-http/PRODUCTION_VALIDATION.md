@@ -21,7 +21,7 @@ Set non-secret vars exactly:
 | `ARGUS_CLOUD_PROVIDERS` | `1` |
 | `ARGUS_CLOUD_MODE` | `fallback` (keep until Oracle returns real publications) |
 | `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` | `1` |
-| `ARGUS_CLOUD_PLATFORMS` | `facebook,instagram,tiktok,vk,x,ok` |
+| `ARGUS_CLOUD_PLATFORMS` | `facebook,instagram,tiktok,vk,x,ok,threads` |
 | `ARGUS_CLOUD_ACTOR_BATCH_SIZE` | `4` |
 | `ARGUS_CLOUD_ACTOR_FACEBOOK` | `argus-facebook-public` |
 | `ARGUS_CLOUD_ACTOR_INSTAGRAM` | `argus-instagram-public` |
@@ -51,4 +51,4 @@ Do **not** change `DATABASE_URL`, `ARGUS_DRIVE_OAUTH`, TLS, or `ARGUS_ARCHIVE_WR
 
 ## Expected quality note
 
-Cheerio-light returns public HTML/OG only when `_is_usable_publication` passes. Login walls, profile blurbs, and empty shells count as **0 usable posts**, not success. Instagram/X/OK often stay at usable=0 without a heavier engine on larger free hardware.
+Cheerio-light returns public HTML/OG only when `_is_usable_publication` passes. Login walls, profile blurbs, and empty shells count as **0 usable posts**, not success. Instagram/Facebook/OK/VK often stay at usable=0 on Free-tier public HTML. TikTok public embed state and X syndication `__NEXT_DATA__` can yield posts when not rate-limited. Never rotate `/opt/argus-light/.token` without updating Hostless `ARGUS_CRAWLEE_CLOUD_TOKEN`.

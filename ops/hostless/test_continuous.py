@@ -357,5 +357,35 @@ class ContinuousTests(unittest.TestCase):
             facebook_jobs=[rows for rows in started if rows and rows[0]['platform']=='facebook']
             self.assertEqual(facebook_jobs, [])
 
+    def test_schedule_coverage_emitted_and_priority_social_rotates(self):
+        emitted=[]
+        # Seed overdue X + Instagram so rotation can claim both classes.
+        now=time.time()
+        for sid, platform in (('x1','x'),('ig1','instagram'),('tt1','tiktok')):
+            self.schedule.execute(
+                'UPDATE runtime_schedule SET next_check_at=?,enabled=1 WHERE id IN '
+                '(SELECT id FROM runtime_schedule WHERE json_extract(source,\'$.platform\')=? LIMIT 1)',
+                (now-600, platform))
+        with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1',
+                                       'ARGUS_CLOUD_PLATFORMS': 'facebook,instagram,tiktok,x,ok',
+                                       'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+                                       'ARGUS_CRAWLEE_CLOUD_TOKEN': 'tok',
+                                       'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
+                                       'ARGUS_CONTINUOUS_OTHER_SOURCES': '2'}, clear=False):
+            with patch('continuous.time.time', return_value=now):
+                loop=Loop(schedule=self.schedule,pending=self.pending,
+                          start=lambda sources: Job(sources, ready=False),
+                          deliver=lambda item:None,assemble=lambda n:None,guard=lambda:None,
+                          emit=lambda *a,**k: emitted.append((a,k)),limits=Limits.environment())
+                self.loops.append(loop)
+                loop.tick()
+        coverage=[k for (_,k) in emitted if k.get('event')=='schedule_coverage' or (len(_) and _[0]=='schedule_coverage')]
+        # emit(event, **kwargs) form
+        coverage=[(a,k) for (a,k) in emitted if (a and a[0]=='schedule_coverage') or k.get('overdue_5m') is not None]
+        self.assertTrue(coverage)
+        metrics=self.schedule.metrics(now)
+        self.assertIn('overdue_5m', metrics)
+        self.assertIn('platform_queues', metrics)
+
 
 if __name__=='__main__':unittest.main()

@@ -7,8 +7,8 @@ Apify v2–compatible subset used by Hostless cloud_provider_chain:
   POST /v2/acts/{actor}/runs?waitForFinish=
   GET  /v2/datasets/{id}/items
 
-Cheerio-equivalent public HTML/OG scrape only. No Chromium, no Docker actors,
-no social logins/cookies/sessions. Single-process, low memory.
+Cheerio-equivalent public HTML / JSON-LD / RSS scrape only. No Chromium, no
+Docker actors, no social logins/cookies/sessions. Single-process, low memory.
 """
 from __future__ import annotations
 
@@ -20,12 +20,29 @@ import secrets
 import threading
 import time
 import uuid
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
-TOKEN = os.environ.get('ARGUS_LIGHT_TOKEN') or secrets.token_urlsafe(32)
+def _load_token() -> str:
+    """Keep Hostless Bearer stable across restarts; never rotate silently."""
+    env = (os.environ.get('ARGUS_LIGHT_TOKEN') or '').strip()
+    if env:
+        return env
+    token_path = os.environ.get('ARGUS_LIGHT_TOKEN_FILE', '/opt/argus-light/.token')
+    try:
+        existing = open(token_path, encoding='utf-8').read().strip()
+        if existing:
+            return existing
+    except OSError:
+        pass
+    return secrets.token_urlsafe(32)
+
+
+TOKEN = _load_token()
 HOST = os.environ.get('ARGUS_LIGHT_HOST', '127.0.0.1')
 PORT = int(os.environ.get('ARGUS_LIGHT_PORT', '8080'))
 MAX_CONCURRENT = max(1, int(os.environ.get('ARGUS_LIGHT_MAX_CONCURRENT', '2')))
@@ -42,7 +59,6 @@ ACTORS = {
     'argus-x-public': 'x',
     'argus-ok-public': 'ok',
     'argus-threads-public': 'threads',
-    # Playwright names map to the same Cheerio path on this micro host.
     'argus-facebook-public-pw': 'facebook',
     'argus-instagram-public-pw': 'instagram',
     'argus-tiktok-public-pw': 'tiktok',
@@ -79,30 +95,46 @@ def _title(raw: str) -> str:
 
 def _public_comments(raw: str, limit: int) -> list:
     comments = []
-    for index, match in enumerate(re.finditer(
-        r'(?:data-testid=["\']reply["\']|class=["\'][^"\']*(?:comment|reply)[^"\']*["\'])[^>]*>(.{3,400}?)(?:</)',
-        raw, re.I | re.S,
-    )):
-        text = html.unescape(re.sub(r'<[^>]+>', ' ', match.group(1)))
-        text = re.sub(r'\s+', ' ', text).strip()
-        if 2 < len(text) < 2000:
-            comments.append({'id': f'public-{index}', 'text': text, 'public': True})
-        if len(comments) >= limit:
-            break
+    patterns = [
+        r'(?:data-testid=["\']reply["\']|class=["\'][^"\']*(?:comment|reply|wall_reply)[^"\']*["\'])[^>]*>(.{3,400}?)(?:</)',
+        r'<div[^>]+class=["\'][^"\']*Comment[^"\']*["\'][^>]*>(.{3,400}?)</div>',
+    ]
+    for pattern in patterns:
+        for index, match in enumerate(re.finditer(pattern, raw, re.I | re.S)):
+            text = html.unescape(re.sub(r'<[^>]+>', ' ', match.group(1)))
+            text = re.sub(r'\s+', ' ', text).strip()
+            if 2 < len(text) < 2000 and not _LOGIN_WALL.search(text):
+                comments.append({'id': f'public-{len(comments)}', 'text': text, 'public': True})
+            if len(comments) >= limit:
+                return comments
     return comments
 
 
 def _fetch(url: str, timeout: int = 18) -> tuple[str, str]:
     req = Request(url, headers={
         'User-Agent': USER_AGENT,
-        'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.8,uk;q=0.7',
+        'Accept': 'text/html,application/xhtml+xml,application/rss+xml,application/atom+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.8,uk;q=0.7,ru;q=0.6',
     })
-    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - operator-controlled public URLs
-        final = resp.geturl()
-        charset = resp.headers.get_content_charset() or 'utf-8'
-        body = resp.read(1_500_000).decode(charset, errors='replace')
-        return body, final
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - operator-controlled public URLs
+                final = resp.geturl()
+                charset = resp.headers.get_content_charset() or 'utf-8'
+                body = resp.read(1_500_000).decode(charset, errors='replace')
+                return body, final
+        except HTTPError as error:
+            if error.code == 429 and attempts < 3:
+                retry = error.headers.get('Retry-After') if error.headers else None
+                try:
+                    delay = min(20, max(2, int(retry or '4')))
+                except ValueError:
+                    delay = 4
+                time.sleep(delay)
+                continue
+            raise
 
 
 def _collect_urls(payload: dict) -> list[str]:
@@ -125,7 +157,6 @@ def _collect_urls(payload: dict) -> list[str]:
     for user in payload.get('usernames') or []:
         if isinstance(user, str) and user.strip():
             urls.append(f'https://www.threads.com/@{user.strip().lstrip("@")}')
-    # de-dupe preserve order
     seen = set()
     out = []
     for url in urls:
@@ -144,7 +175,7 @@ _PROFILE_ONLY = re.compile(
     re.I,
 )
 _POST_HINT = re.compile(
-    r'/(posts?|permalink|status|reel|p|video|wall|topic|album)/|/status/\d+',
+    r'/(posts?|permalink|status|reel|p|video|wall|topic|album)/|/status/\d+|wall-?\d+|topic/\d+',
     re.I,
 )
 
@@ -154,17 +185,423 @@ def _is_usable_publication(platform: str, page_url: str, text: str, raw: str) ->
     body = (text or '').strip()
     if len(body) < 12:
         return False
-    if _LOGIN_WALL.search(body) or _LOGIN_WALL.search(raw[:4000]):
+    if _LOGIN_WALL.search(body):
         return False
-    # Profile/home OG metadata is not a publication unless URL points at a post.
+    # Profile shells often embed the word "login" in chrome; once we already have a
+    # concrete public permalink, only the publication text is decisive.
+    if not _POST_HINT.search(page_url or '') and _LOGIN_WALL.search(raw[:4000]):
+        return False
     if _PROFILE_ONLY.search(body) and not _POST_HINT.search(page_url or ''):
         return False
-    if platform in {'instagram', 'tiktok', 'x', 'facebook', 'ok', 'vk'} and not _POST_HINT.search(page_url or ''):
-        # Allow only when page embeds an obvious public article/post marker.
+    if platform in {'instagram', 'tiktok', 'x', 'facebook', 'ok', 'vk', 'threads'} and not _POST_HINT.search(page_url or ''):
         if 'og:type" content="article' not in raw and "og:type' content='article" not in raw:
             if 'og:type" content="video' not in raw and 'property="article:' not in raw:
-                return False
+                if '"@type":"Article"' not in raw and '"@type": "Article"' not in raw:
+                    if '"@type":"SocialMediaPosting"' not in raw and '"@type": "SocialMediaPosting"' not in raw:
+                        return False
     return True
+
+
+def _json_ld_items(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    for match in re.finditer(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        raw, re.I | re.S,
+    ):
+        blob = match.group(1).strip()
+        try:
+            data = json.loads(blob)
+        except json.JSONDecodeError:
+            continue
+        rows = data if isinstance(data, list) else [data]
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            types = row.get('@type')
+            type_names = types if isinstance(types, list) else [types]
+            type_names = [str(t) for t in type_names if t]
+            if not any(name in {
+                'Article', 'NewsArticle', 'BlogPosting', 'SocialMediaPosting',
+                'VideoObject', 'DiscussionForumPosting',
+            } for name in type_names):
+                continue
+            text = (row.get('articleBody') or row.get('description') or row.get('headline') or row.get('name') or '')
+            page_url = row.get('url') or row.get('mainEntityOfPage') or ''
+            if isinstance(page_url, dict):
+                page_url = page_url.get('@id') or page_url.get('url') or ''
+            if not isinstance(text, str) or not isinstance(page_url, str):
+                continue
+            comments = []
+            raw_comments = row.get('comment')
+            if isinstance(raw_comments, list):
+                for index, comment in enumerate(raw_comments[:20]):
+                    if isinstance(comment, dict):
+                        body = comment.get('text') or comment.get('description') or ''
+                        if isinstance(body, str) and len(body.strip()) > 2:
+                            comments.append({'id': f'ld-{index}', 'text': body.strip(), 'public': True})
+            if not _is_usable_publication(platform, page_url, text, raw):
+                continue
+            items.append({
+                'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
+                'url': page_url,
+                'text': text.strip(),
+                'caption': text.strip(),
+                'timestamp': row.get('datePublished') or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'mediaUrls': [row['image']] if isinstance(row.get('image'), str) else [],
+                'comments': comments,
+                'public_comments': comments,
+                'platform': platform,
+                'anonymous': True,
+                'engine': 'cheerio-light-jsonld',
+            })
+            if len(items) >= limit:
+                return items
+    return items
+
+
+def _rss_links(raw: str, base: str) -> list[str]:
+    links = []
+    for match in re.finditer(
+        r'<link[^>]+type=["\']application/(?:rss|atom)\+xml["\'][^>]*>',
+        raw, re.I,
+    ):
+        tag = match.group(0)
+        href = re.search(r'href=["\']([^"\']+)["\']', tag, re.I)
+        if href:
+            links.append(urljoin(base, href.group(1)))
+    return links
+
+
+def _parse_feed(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return items
+    # RSS 2.0
+    for item in root.findall('.//item')[:limit]:
+        title = (item.findtext('title') or '').strip()
+        description = (item.findtext('description') or '').strip()
+        link = (item.findtext('link') or '').strip()
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', description or title))
+        text = re.sub(r'\s+', ' ', text).strip()
+        pub = item.findtext('pubDate') or ''
+        try:
+            stamp = parsedate_to_datetime(pub).strftime('%Y-%m-%dT%H:%M:%SZ') if pub else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        except (TypeError, ValueError, IndexError):
+            stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        if not _is_usable_publication(platform, link, text, raw):
+            continue
+        items.append({
+            'id': re.sub(r'[^A-Za-z0-9_-]', '', link)[:24] or secrets.token_hex(8),
+            'url': link,
+            'text': text,
+            'caption': text,
+            'timestamp': stamp,
+            'mediaUrls': [],
+            'comments': [],
+            'public_comments': [],
+            'platform': platform,
+            'anonymous': True,
+            'engine': 'cheerio-light-rss',
+        })
+    # Atom
+    ns = {'a': 'http://www.w3.org/2005/Atom'}
+    for entry in root.findall('.//a:entry', ns)[: max(0, limit - len(items))]:
+        title = (entry.findtext('a:title', default='', namespaces=ns) or '').strip()
+        summary = (entry.findtext('a:summary', default='', namespaces=ns)
+                   or entry.findtext('a:content', default='', namespaces=ns) or '').strip()
+        link_el = entry.find('a:link', ns)
+        link = link_el.get('href') if link_el is not None else ''
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', summary or title))
+        text = re.sub(r'\s+', ' ', text).strip()
+        if not _is_usable_publication(platform, link or '', text, raw):
+            continue
+        items.append({
+            'id': re.sub(r'[^A-Za-z0-9_-]', '', link or title)[:24] or secrets.token_hex(8),
+            'url': link or '',
+            'text': text,
+            'caption': text,
+            'timestamp': entry.findtext('a:updated', default='', namespaces=ns) or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'mediaUrls': [],
+            'comments': [],
+            'public_comments': [],
+            'platform': platform,
+            'anonymous': True,
+            'engine': 'cheerio-light-atom',
+        })
+    return items[:limit]
+
+
+def _vk_wall_items(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    seen = set()
+    # (path_or_id, body)
+    pairs = []
+    for match in re.finditer(
+        r'href="((?:https://(?:m\.)?vk\.com)?/wall-?\d+_\d+)"[\s\S]{0,1500}?class="[^"]*(?:wall_post_text|pi_text|post_content|wall_text)[^"]*"[^>]*>(.{12,2000}?)</div>',
+        raw, re.I | re.S,
+    ):
+        pairs.append((match.group(1), match.group(2)))
+    for match in re.finditer(
+        r'data-post-id="(-?\d+_\d+)"[\s\S]{0,1200}?class="[^"]*(?:wall_post_text|wall_text)[^"]*"[^>]*>(.{12,2000}?)</div>',
+        raw, re.I | re.S,
+    ):
+        pairs.append((match.group(1), match.group(2)))
+    for match in re.finditer(
+        r'<div[^>]+class="[^"]*wall_text[^"]*"[^>]*>(.{12,2000}?)</div>[\s\S]{0,200}?href="(/wall-?\d+_\d+)"',
+        raw, re.I | re.S,
+    ):
+        pairs.append((match.group(2), match.group(1)))
+    for path, body in pairs:
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
+        text = re.sub(r'\s+', ' ', text).strip()
+        if path.startswith('http'):
+            page_url = path
+        elif re.fullmatch(r'-?\d+_\d+', path):
+            page_url = f'https://vk.com/wall{path}'
+        else:
+            page_url = 'https://vk.com' + path
+        if page_url in seen:
+            continue
+        seen.add(page_url)
+        if not _is_usable_publication(platform, page_url, text, raw):
+            continue
+        comments = _public_comments(raw, 10)
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-vk-wall', comments=comments))
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _item(platform: str, page_url: str, text: str, stamp: str, engine: str,
+          media: list | None = None, comments: list | None = None) -> dict:
+    comments = comments or []
+    return {
+        'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
+        'url': page_url,
+        'text': text,
+        'caption': text,
+        'timestamp': stamp or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'mediaUrls': media or [],
+        'comments': comments,
+        'public_comments': comments,
+        'platform': platform,
+        'anonymous': True,
+        'engine': engine,
+    }
+
+
+def _handle_from_url(url: str) -> str:
+    path = urlparse(url).path.strip('/').split('/')
+    name = (path[0] if path else '').lstrip('@')
+    return name if re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', name or '') else ''
+
+
+def _decode_js_string(value: str) -> str:
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        return html.unescape(value.encode('utf-8').decode('unicode_escape', errors='ignore'))
+
+
+def _tiktok_embed_items(raw: str, platform: str, seed: str, limit: int) -> list[dict]:
+    items = []
+    handle = _handle_from_url(seed)
+    match = re.search(
+        r'<script[^>]+id=["\']__FRONTITY_CONNECT_STATE__["\'][^>]*>(.*?)</script>',
+        raw, re.I | re.S,
+    )
+    if match:
+        try:
+            blob = match.group(1)
+            # Prefer paired id+desc objects from embed state.
+            pairs = re.findall(
+                r'"id"\s*:\s*"(\d{8,})"\s*,\s*"desc"\s*:\s*"((?:\\.|[^"\\])*)"',
+                blob,
+            )
+            if not pairs:
+                pairs = re.findall(
+                    r'"desc"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"id"\s*:\s*"(\d{8,})"',
+                    blob,
+                )
+                pairs = [(vid, desc) for desc, vid in pairs]
+            for vid, desc in pairs:
+                text = _decode_js_string(desc).strip()
+                page_url = f'https://www.tiktok.com/@{handle}/video/{vid}' if handle else f'https://www.tiktok.com/video/{vid}'
+                if not text or not _is_usable_publication(platform, page_url, text, raw):
+                    continue
+                items.append(_item(platform, page_url, text, '', 'cheerio-light-tiktok-embed'))
+                if len(items) >= limit:
+                    return items
+        except (TypeError, ValueError):
+            pass
+    # Fallback: visible video permalinks + nearby text is unavailable; skip empties.
+    if not items and handle:
+        for vid in re.findall(rf'/@{re.escape(handle)}/video/(\d+)', raw)[:limit]:
+            page_url = f'https://www.tiktok.com/@{handle}/video/{vid}'
+            # Without caption text this is not a usable publication.
+            continue
+    uni = re.search(
+        r'<script[^>]+id=["\']__UNIVERSAL_DATA_FOR_REHYDRATION__["\'][^>]*>(.*?)</script>',
+        raw, re.I | re.S,
+    )
+    if uni and len(items) < limit:
+        try:
+            data = json.loads(uni.group(1))
+            row = (((data.get('__DEFAULT_SCOPE__') or {}).get('webapp.video-detail') or {})
+                   .get('itemInfo') or {}).get('itemStruct') or {}
+            vid = str(row.get('id') or '')
+            text = str(row.get('desc') or '').strip()
+            author = ((row.get('author') or {}).get('uniqueId') or handle or '').lstrip('@')
+            if vid and text:
+                page_url = f'https://www.tiktok.com/@{author}/video/{vid}'
+                if _is_usable_publication(platform, page_url, text, raw):
+                    items.append(_item(platform, page_url, text, '', 'cheerio-light-tiktok-uni'))
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            pass
+    return items[:limit]
+
+
+def _x_syndication_items(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    # Current public syndication ships tweets inside __NEXT_DATA__.
+    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', raw, re.S)
+    if match:
+        try:
+            data = json.loads(match.group(1))
+
+            def walk(node):
+                if isinstance(node, dict):
+                    text = node.get('full_text') or node.get('text')
+                    tid = node.get('id_str') or node.get('id')
+                    if isinstance(text, str) and tid is not None:
+                        yield str(tid), text
+                    for value in node.values():
+                        yield from walk(value)
+                elif isinstance(node, list):
+                    for value in node:
+                        yield from walk(value)
+
+            seen = set()
+            for tid, text in walk(data):
+                if tid in seen:
+                    continue
+                seen.add(tid)
+                body = text.strip()
+                page_url = f'https://x.com/i/status/{tid}'
+                if not body or not _is_usable_publication(platform, page_url, body, raw):
+                    continue
+                items.append(_item(platform, page_url, body, '', 'cheerio-light-x-next'))
+                if len(items) >= limit:
+                    return items
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+    # Legacy HTML timeline cards.
+    for match in re.finditer(
+        r'data-tweet-id=["\'](\d+)["\'][\s\S]{0,800}?class=["\'][^"\']*timeline-Tweet-text[^"\']*["\'][^>]*>(.*?)</p>',
+        raw, re.I,
+    ):
+        tid, body = match.group(1), match.group(2)
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
+        text = re.sub(r'\s+', ' ', text).strip()
+        page_url = f'https://x.com/i/status/{tid}'
+        if not _is_usable_publication(platform, page_url, text, raw):
+            continue
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-x-syndication'))
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _facebook_mbasic_items(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    for match in re.finditer(
+        r'href="(/story\.php\?[^"]+|[^"]*/posts/[^"]+|/permalink\.php\?[^"]+)"[\s\S]{0,1200}?<p[^>]*>(.{12,1500}?)</p>',
+        raw, re.I,
+    ):
+        href, body = html.unescape(match.group(1)), match.group(2)
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
+        text = re.sub(r'\s+', ' ', text).strip()
+        page_url = urljoin('https://mbasic.facebook.com', href)
+        if not _is_usable_publication(platform, page_url, text, raw):
+            continue
+        comments = _public_comments(raw, 8)
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-fb-mbasic', comments=comments))
+        if len(items) >= limit:
+            break
+    return items
+
+
+def _ok_topic_items(raw: str, platform: str, limit: int) -> list[dict]:
+    items = []
+    for match in re.finditer(
+        r'href="((?:https://ok\.ru)?/[^"]*(?:topic|status)/(\d+))"[\s\S]{0,900}?(?:class="[^"]*(?:media-text|topic-text|collage_text)[^"]*"[^>]*>)(.{12,1500}?)</',
+        raw, re.I,
+    ):
+        href, tid, body = match.group(1), match.group(2), match.group(3)
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', body))
+        text = re.sub(r'\s+', ' ', text).strip()
+        page_url = href if href.startswith('http') else 'https://ok.ru' + href
+        if not _is_usable_publication(platform, page_url, text, raw):
+            continue
+        items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic'))
+        if len(items) >= limit:
+            break
+    # Fallback: topic ids alone with nearby text snippets.
+    if not items:
+        for match in re.finditer(r'/topic/(\d+)', raw):
+            tid = match.group(1)
+            page_url = f'https://ok.ru/topic/{tid}'
+            snippet = raw[match.start(): match.start() + 500]
+            text = html.unescape(re.sub(r'<[^>]+>', ' ', snippet))
+            text = re.sub(r'\s+', ' ', text).strip()[:400]
+            if len(text) < 20 or not _is_usable_publication(platform, page_url, text, raw):
+                continue
+            items.append(_item(platform, page_url, text, '', 'cheerio-light-ok-topic-id'))
+            if len(items) >= limit:
+                break
+    return items
+
+
+def _rewrite_public_url(platform: str, url: str) -> list[str]:
+    """Prefer anonymous-friendly public surfaces without inventing private IDs."""
+    parsed = urlparse(url)
+    path = parsed.path.strip('/')
+    out = [url]
+    handle = _handle_from_url(url)
+    if platform == 'vk':
+        club = re.fullmatch(r'(?:club|public)(\d+)', path)
+        if club:
+            # Prefer classic HTML wall endpoints; modern m.vk.com club pages are SPA shells.
+            out.append(f'https://vk.com/wall-{club.group(1)}')
+            out.append(f'https://m.vk.com/wall-{club.group(1)}')
+            out.append(f'https://vk.com/club{club.group(1)}?act=rss')
+        user = re.fullmatch(r'id(\d+)', path)
+        if user:
+            out.append(f'https://vk.com/wall{user.group(1)}')
+            out.append(f'https://m.vk.com/wall{user.group(1)}')
+        if 'm.vk.com' not in parsed.netloc and parsed.netloc.endswith('vk.com'):
+            out.append(url.replace('://www.', '://').replace('://vk.com', '://m.vk.com'))
+    if platform == 'ok' and re.fullmatch(r'group/\d+', path):
+        out.append(f'https://ok.ru/{path}/topics')
+    if platform == 'facebook' and 'facebook.com' in parsed.netloc:
+        out.append(url.replace('www.facebook.com', 'mbasic.facebook.com').replace('facebook.com', 'mbasic.facebook.com'))
+    if platform == 'tiktok' and handle:
+        out.append(f'https://www.tiktok.com/embed/@{handle}')
+    if platform == 'x' and handle:
+        out.append(f'https://syndication.twitter.com/srv/timeline-profile/screen-name/{handle}')
+        out.append(f'https://cdn.syndication.twimg.com/timeline/profile?screen_name={handle}')
+    if platform == 'threads' and handle:
+        out.append(f'https://www.threads.net/@{handle}')
+    # de-dupe
+    seen = set()
+    ordered = []
+    for item in out:
+        if item not in seen:
+            seen.add(item)
+            ordered.append(item)
+    return ordered
 
 
 def scrape_platform(platform: str, payload: dict) -> list[dict]:
@@ -179,214 +616,237 @@ def scrape_platform(platform: str, payload: dict) -> list[dict]:
     limit = max(1, min(limit, 12))
     include_comments = bool(payload.get('includeComments', payload.get('includeReplies', True)))
     max_comments = int(payload.get('maxComments') or payload.get('maxCommentsPerPost') or payload.get('maxRepliesPerPost') or 20)
-    urls = _collect_urls(payload)[: max(1, limit)]
-    if not urls:
+    seed_urls = _collect_urls(payload)[: max(1, limit)]
+    if not seed_urls:
         raise ValueError('No public start URLs provided')
 
-    items = []
-    for url in urls:
-        try:
-            raw, final = _fetch(url)
-        except HTTPError as err:
-            continue
-        except (URLError, TimeoutError, ValueError):
-            continue
+    items: list[dict] = []
+    seen_ids: set[str] = set()
 
-        title = _meta(raw, 'og:title') or _title(raw)
-        text = _meta(raw, 'og:description') or _meta(raw, 'description') or title
-        image = _meta(raw, 'og:image')
-        page_url = _meta(raw, 'og:url') or final or url
-        comments = _public_comments(raw, max_comments) if include_comments else []
-        if not _is_usable_publication(platform, page_url, text, raw):
-            continue
-        items.append({
-            'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
-            'url': page_url,
-            'text': text,
-            'caption': text,
-            'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-            'mediaUrls': [image] if image else [],
-            'comments': comments,
-            'public_comments': comments,
-            'platform': platform,
-            'anonymous': True,
-            'engine': 'cheerio-light',
-        })
+    def _add(rows: list[dict]):
+        for row in rows:
+            key = row.get('url') or row.get('id')
+            if not key or key in seen_ids:
+                continue
+            seen_ids.add(key)
+            items.append(row)
+            if len(items) >= limit:
+                return True
+        return False
+
+    for seed in seed_urls:
         if len(items) >= limit:
             break
+        for url in _rewrite_public_url(platform, seed):
+            if len(items) >= limit:
+                break
+            try:
+                raw, final = _fetch(url)
+            except HTTPError:
+                continue
+            except (URLError, TimeoutError, ValueError):
+                continue
+
+            # Structured data and platform public surfaces first.
+            if raw.lstrip().startswith(('<?xml', '<rss', '<feed')):
+                if _add(_parse_feed(raw, platform, limit - len(items))):
+                    break
+            if _add(_json_ld_items(raw, platform, limit - len(items))):
+                break
+            if platform == 'vk' and _add(_vk_wall_items(raw, platform, limit - len(items))):
+                break
+            if platform == 'tiktok' and _add(_tiktok_embed_items(raw, platform, seed, limit - len(items))):
+                break
+            if platform == 'x' and _add(_x_syndication_items(raw, platform, limit - len(items))):
+                break
+            if platform == 'facebook' and _add(_facebook_mbasic_items(raw, platform, limit - len(items))):
+                break
+            if platform == 'ok' and _add(_ok_topic_items(raw, platform, limit - len(items))):
+                break
+
+            # Public feed discovery from profile/home HTML.
+            for feed_url in _rss_links(raw, final)[:2]:
+                try:
+                    feed_raw, _ = _fetch(feed_url, timeout=12)
+                except Exception:
+                    continue
+                if _add(_parse_feed(feed_raw, platform, limit - len(items))):
+                    break
+            if len(items) >= limit:
+                break
+
+            # Direct page as a last resort (post permalinks only after strict filter).
+            title = _meta(raw, 'og:title') or _title(raw)
+            text = _meta(raw, 'og:description') or _meta(raw, 'description') or title
+            image = _meta(raw, 'og:image')
+            page_url = _meta(raw, 'og:url') or final or url
+            comments = _public_comments(raw, max_comments) if include_comments else []
+            if not _is_usable_publication(platform, page_url, text, raw):
+                continue
+            row = {
+                'id': re.sub(r'[^A-Za-z0-9_-]', '', page_url)[:24] or secrets.token_hex(8),
+                'url': page_url,
+                'text': text,
+                'caption': text,
+                'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'mediaUrls': [image] if image else [],
+                'comments': comments,
+                'public_comments': comments,
+                'platform': platform,
+                'anonymous': True,
+                'engine': 'cheerio-light',
+            }
+            if _add([row]):
+                break
     return items
 
 
 def resolve_actor(actor_path: str) -> str:
     actor = unquote(actor_path)
-    # Accept username~name or bare name.
     if '~' in actor:
         actor = actor.split('~', 1)[1]
     actor = actor.strip('/')
     if actor not in ACTORS:
-        # also accept ARGUS_CLOUD_ACTOR style without prefix
         for key, platform in ACTORS.items():
             if actor.endswith(key) or actor == platform:
-                return platform
+                return key
         raise KeyError(actor)
-    return ACTORS[actor]
-
-
-def run_actor(actor_path: str, payload: dict) -> dict:
-    platform = resolve_actor(actor_path)
-    dataset_id = 'ds_' + uuid.uuid4().hex[:16]
-    run_id = 'run_' + uuid.uuid4().hex[:16]
-    with _SEM:
-        try:
-            items = scrape_platform(platform, payload or {})
-            status = 'SUCCEEDED'
-        except Exception as err:  # noqa: BLE001 - surface to API client
-            items = []
-            status = 'FAILED'
-            with _LOCK:
-                _RUNS[run_id] = {
-                    'id': run_id,
-                    'actId': actor_path,
-                    'status': status,
-                    'statusMessage': str(err)[:300],
-                    'defaultDatasetId': dataset_id,
-                    'finishedAt': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
-                }
-                _DATASETS[dataset_id] = []
-            return _RUNS[run_id]
-    with _LOCK:
-        _DATASETS[dataset_id] = items
-        _RUNS[run_id] = {
-            'id': run_id,
-            'actId': actor_path,
-            'status': status,
-            'defaultDatasetId': dataset_id,
-            'finishedAt': time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
-            'stats': {'items': len(items)},
-        }
-    return _RUNS[run_id]
+    return actor
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'ArgusLightCollector/1.0'
+    protocol_version = 'HTTP/1.1'
 
-    def log_message(self, fmt, *args):
-        print(f'{self.address_string()} - {fmt % args}')
-
-    def _auth_ok(self) -> bool:
-        auth = self.headers.get('Authorization', '')
-        if auth == f'Bearer {TOKEN}':
-            return True
-        # health endpoints remain open
-        return False
-
-    def _send(self, code: int, payload, *, raw: bool = False):
-        body = payload if raw else json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    def _send(self, code: int, payload: dict | list, headers: dict | None = None):
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self) -> dict:
-        length = int(self.headers.get('Content-Length') or 0)
-        if length <= 0:
-            return {}
-        if length > 1_000_000:
-            raise ValueError('body_too_large')
-        return json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+    def _auth(self) -> bool:
+        header = self.headers.get('Authorization') or ''
+        if header.startswith('Bearer ') and header[7:].strip() == TOKEN:
+            return True
+        # Apify-compatible token query
+        query = parse_qs(urlparse(self.path).query)
+        token = (query.get('token') or [None])[0]
+        return bool(token) and token == TOKEN
 
     def do_GET(self):  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path.rstrip('/') or '/'
-        if path in ('/health', '/v2'):
+        if path in {'/health', '/v2'}:
             self._send(200, {
                 'status': 'ok',
                 'service': 'argus-light-http',
                 'engine': 'cheerio-light',
-                'platforms': sorted(set(ACTORS.values())),
+                'platforms': sorted({p for p in ACTORS.values()}),
                 'maxConcurrent': MAX_CONCURRENT,
                 'memoryTargetMiB': 1024,
             })
             return
         if path.startswith('/v2/datasets/') and path.endswith('/items'):
-            if not self._auth_ok():
+            if not self._auth():
                 self._send(401, {'error': 'unauthorized'})
                 return
             dataset_id = path.split('/')[3]
-            qs = parse_qs(parsed.query)
-            limit = int((qs.get('limit') or ['50'])[0])
             with _LOCK:
-                items = list(_DATASETS.get(dataset_id, []))[: max(1, min(limit, 100))]
+                items = list(_DATASETS.get(dataset_id, []))
             self._send(200, items)
-            return
-        if path.startswith('/v2/acts/') and path.endswith('/runs'):
-            if not self._auth_ok():
-                self._send(401, {'error': 'unauthorized'})
-                return
-            self._send(200, {'data': {'items': []}})
             return
         self._send(404, {'error': 'not_found'})
 
     def do_POST(self):  # noqa: N802
         parsed = urlparse(self.path)
-        path = parsed.path.rstrip('/') or '/'
-        if not self._auth_ok():
+        path = parsed.path
+        if not path.startswith('/v2/acts/'):
+            self._send(404, {'error': 'not_found'})
+            return
+        if not self._auth():
             self._send(401, {'error': 'unauthorized'})
             return
+        # /v2/acts/{actor}/runs or .../run-sync-get-dataset-items
+        parts = path.strip('/').split('/')
+        if len(parts) < 4:
+            self._send(404, {'error': 'not_found'})
+            return
+        actor_path = parts[2]
+        action = parts[3]
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b'{}'
         try:
-            payload = self._read_json()
-        except Exception:  # noqa: BLE001
+            payload = json.loads(raw.decode('utf-8') or '{}')
+        except json.JSONDecodeError:
             self._send(400, {'error': 'invalid_json'})
             return
-
-        # /v2/acts/{actor}/run-sync-get-dataset-items
-        if path.startswith('/v2/acts/') and path.endswith('/run-sync-get-dataset-items'):
-            actor = path[len('/v2/acts/'):-len('/run-sync-get-dataset-items')]
-            run = run_actor(actor, payload)
-            items = _DATASETS.get(run['defaultDatasetId'], [])
-            if run['status'] != 'SUCCEEDED':
-                self._send(400, {'error': run.get('statusMessage') or 'actor_failed'})
-                return
+        try:
+            actor = resolve_actor(actor_path)
+        except KeyError:
+            self._send(404, {'error': 'unknown_actor'})
+            return
+        platform = ACTORS[actor]
+        query = parse_qs(parsed.query)
+        wait = int((query.get('waitForFinish') or query.get('timeout') or ['55'])[0])
+        wait = max(1, min(wait, 90))
+        acquired = _SEM.acquire(timeout=wait)
+        if not acquired:
+            self._send(429, {'error': 'busy'})
+            return
+        started = time.time()
+        try:
+            items = scrape_platform(platform, payload if isinstance(payload, dict) else {})
+        except ValueError as error:
+            _SEM.release()
+            self._send(400, {'error': str(error)})
+            return
+        except Exception as error:  # noqa: BLE001 - surface as actor failure
+            _SEM.release()
+            self._send(500, {'error': type(error).__name__})
+            return
+        dataset_id = 'ds_' + uuid.uuid4().hex[:16]
+        run_id = 'run_' + uuid.uuid4().hex[:16]
+        with _LOCK:
+            _DATASETS[dataset_id] = items
+            _RUNS[run_id] = {
+                'id': run_id,
+                'status': 'SUCCEEDED',
+                'defaultDatasetId': dataset_id,
+                'finishedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                'usable': len(items),
+            }
+        _SEM.release()
+        elapsed = time.time() - started
+        # sync convenience endpoint returns items directly
+        if action.startswith('run-sync'):
             self._send(201, items)
             return
-
-        # /v2/acts/{actor}/runs
-        if path.startswith('/v2/acts/') and path.endswith('/runs'):
-            actor = path[len('/v2/acts/'):-len('/runs')]
-            run = run_actor(actor, payload)
-            self._send(201, {'data': run})
-            return
-
-        self._send(404, {'error': 'not_found'})
-
-
-def _load_token():
-    global TOKEN
-    env = (os.environ.get('ARGUS_LIGHT_TOKEN') or '').strip()
-    if env:
-        TOKEN = env
-        return
-    token_file = os.environ.get('ARGUS_LIGHT_TOKEN_FILE', '/opt/argus-light/.token')
-    os.makedirs(os.path.dirname(token_file), exist_ok=True)
-    if os.path.exists(token_file):
-        saved = open(token_file, encoding='utf-8').read().strip()
-        if saved:
-            TOKEN = saved
-            return
-    with open(token_file, 'w', encoding='utf-8') as fh:
-        fh.write(TOKEN)
-    os.chmod(token_file, 0o600)
+        # wait loop already finished inline
+        _ = elapsed
+        self._send(201, {'data': {
+            'id': run_id,
+            'status': 'SUCCEEDED',
+            'defaultDatasetId': dataset_id,
+            'finishedAt': _RUNS[run_id]['finishedAt'],
+        }})
 
 
 def main():
-    _load_token()
-    token_file = os.environ.get('ARGUS_LIGHT_TOKEN_FILE', '/opt/argus-light/.token')
-    print(f'Argus light HTTP collector on {HOST}:{PORT} (max_concurrent={MAX_CONCURRENT})')
-    print(f'Token file: {token_file}')
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-    httpd.serve_forever()
+    token_path = os.environ.get('ARGUS_LIGHT_TOKEN_FILE', '/opt/argus-light/.token')
+    try:
+        os.makedirs(os.path.dirname(token_path), exist_ok=True)
+        with open(token_path, 'w', encoding='utf-8') as handle:
+            handle.write(TOKEN)
+        os.chmod(token_path, 0o600)
+    except OSError:
+        pass
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f'Argus light HTTP collector on {HOST}:{PORT} (max_concurrent={MAX_CONCURRENT})', flush=True)
+    print(f'Token file: {token_path}', flush=True)
+    server.serve_forever()
 
 
 if __name__ == '__main__':

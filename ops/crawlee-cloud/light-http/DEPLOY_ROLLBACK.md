@@ -1,51 +1,63 @@
 # Safe Hostless deploy + rollback
 
-## Deploy (after TOKEN is set in UI)
+## Locked production baseline (2026-12-02)
+
+| Role | SHA / ID |
+| --- | --- |
+| Active Hostless deploy | `556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a` |
+| Active deployment id | `6b10068de4378e0c9fa3ff82` |
+| Safe rollback SHA | `24aaacbf0073762da973bc4f77cd4f6776b1ab42` |
+| Prior recovery SHA | `65618d33de1958723fbeaf81a70e8bf260e659dc` |
+| MODE | `fallback` (do not switch all platforms to primary) |
+
+Confirm with:
 
 ```bash
-# 1. Ensure recovery branch contains the OOM/Crawlee fixes
-git checkout recovery/hostless-minimal-oom
-git merge cursor/pg-transit-buffer-c020   # or cherry-pick the recovery commits
-
-# 2. Push
-git push -u origin recovery/hostless-minimal-oom
-
-# 3. Deploy worker from that commit (deployments:write is enough)
-hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 -y
-
-# 4. Record rollback SHA before deploy
-hostless --project 6aeb0f74d4c8eaf43701029a info worker argus-collectors-v2 --json | jq -r .gitCommitHash
+hostless --project 6aeb0f74d4c8eaf43701029a --worker argus-collectors-v2 \
+  deploy status 6b10068de4378e0c9fa3ff82 --json | jq -r .gitCommitHash
 ```
 
-Rollback SHA (pre-recovery): `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
+`info worker` may show a stale `gitCommitHash`; trust `deploy status` of `activeDeployment`.
 
-Deployed recovery SHA (needs re-auth to promote harden): `b2d5ed1b9aeec0ea2422194ec0bdbcc27e44d90f`
+## Deploy Hostless (only after green tests)
 
-Active recovery SHA: `2bfcfee109befc72b4875aeabb2859b2b16be23b` (native-first fallback + Chromium skip)
+```bash
+git checkout recovery/hostless-minimal-oom
+git push -u origin recovery/hostless-minimal-oom
+# Record rollback SHA first (active deploy commit):
+ROLLBACK=$(hostless --project 6aeb0f74d4c8eaf43701029a --worker argus-collectors-v2 \
+  deploy status "$(hostless --project 6aeb0f74d4c8eaf43701029a info worker argus-collectors-v2 --json | jq -r .activeDeployment)" --json | jq -r .gitCommitHash)
+echo "rollback=$ROLLBACK"
+hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 \
+  --commit "$(git rev-parse HEAD)" --wait --timeout 1800 -y
+```
 
-Prior harden: `9bd339e0a822c1049c8a0500f7760e4ec9c6ee5f`
+Do **not** deploy if unit tests regress Telegram/YouTube/RSS collection, windowed replay, or Chromium-skip gates.
 
 ## Rollback
 
 ```bash
-# Redeploy previous known-good commit on the same branch, or reset branch tip
-# then:
-hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 -y
+hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 \
+  --commit 556b7b3a1aa39e61f6c1de5c5d989c5bb6827d5a --wait --timeout 1800 -y
+# or deeper:
+hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 \
+  --commit 24aaacbf0073762da973bc4f77cd4f6776b1ab42 --wait --timeout 1800 -y
 ```
 
-## Immediate operator action (required for E2E)
+## Oracle light-http
 
-In Hostless UI for `argus-collectors-v2` add:
+```bash
+scp -i ~/.ssh/argus-oracle -o IdentitiesOnly=yes \
+  ops/crawlee-cloud/light-http/server.py ubuntu@92.6.180.244:/tmp/server.py
+ssh -i ~/.ssh/argus-oracle -o IdentitiesOnly=yes ubuntu@92.6.180.244 \
+  'sudo install -m 0755 /tmp/server.py /opt/argus-light/server.py && sudo systemctl restart argus-light && curl -fsS http://127.0.0.1:8080/health'
+```
 
-- `ARGUS_CRAWLEE_CLOUD_TOKEN` = output of token command
-- `ARGUS_CLOUD_MODE` = `primary`
-- `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` = `1`
+Rollback Oracle: restore previous `server.py` from `/opt/argus-light/server.py.bak` (create before overwrite).
 
-Then confirm Oracle access log shows `POST /v2/acts/...` from Hostless (not only scanners).
+## Env constraints (unchanged)
 
-
-## Active production recovery (2026-12-02)
-
-- Active deploy: `65618d33de1958723fbeaf81a70e8bf260e659dc`
-- Rollback: `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
-- MODE remains `fallback` until Oracle returns usable publications.
+- Keep `ARGUS_CLOUD_MODE=fallback`
+- Keep `ARGUS_CLOUD_SKIP_LOCAL_BROWSER=1`
+- Do not set Apify tokens
+- Do not change TLS, PostgreSQL, or Google Drive secrets

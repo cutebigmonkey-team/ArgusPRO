@@ -378,7 +378,13 @@ def _row_matches_source(platform, source, raw):
 def extract_public_comments(raw):
     """Normalize publicly listed comments from Actor rows. Empty when unavailable."""
     comments = []
-    candidates = raw.get('comments') or raw.get('commentsExtracted') or raw.get('replies') or []
+    candidates = (
+        raw.get('public_comments')
+        or raw.get('comments')
+        or raw.get('commentsExtracted')
+        or raw.get('replies')
+        or []
+    )
     if not isinstance(candidates, list):
         return comments
     for row in candidates:

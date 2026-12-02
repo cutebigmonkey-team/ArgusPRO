@@ -268,6 +268,15 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertTrue(pin.get('anonymous_public'))
             self.assertTrue(pin.get('comments'))
 
+    def test_public_comments_field_preferred(self):
+        comments = chain.extract_public_comments({
+            'public_comments': [{'id': 'p1', 'text': 'from light-http', 'public': True}],
+            'comments': [{'id': 'c1', 'text': 'ignored secondary'}],
+        })
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(comments[0]['id'], 'p1')
+        self.assertEqual(comments[0]['text'], 'from light-http')
+
     def test_public_comments_normalized_without_session_fields(self):
         comments = chain.extract_public_comments({
             'comments': [
