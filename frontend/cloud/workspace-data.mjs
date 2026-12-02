@@ -117,9 +117,13 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
     if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
   }
+  const encoded = new Map();
   return function response(path) {
-    const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
     const now=Date.now();
+    const cacheKey=path+'\n'+Math.floor(now/60000);
+    const hit=encoded.get(cacheKey);
+    if(hit) return hit;
+    const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
     const match = posts.filter(p =>
       (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
@@ -133,7 +137,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       case '/api/posts': case '/fixtures/posts.json': {
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
-        body = {posts: q.get('sort') === 'discovered_at' ? filtered.sort(newest('discoveredAt')) : filtered}; break;
+        const rows=q.get('sort') === 'discovered_at' ? filtered.sort(newest('discoveredAt')) : filtered;
+        body = pagePosts(rows, q); break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
@@ -167,8 +172,24 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         body.aggregation={mode:'verified_archive',generatedAt:snapshot.updated_at||null};
         break;
       }
-      default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
+      default: {
+        const missing=JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
+        encoded.set(cacheKey, missing);
+        return missing;
+      }
     }
-    return JSON.stringify({status:200,body});
+    const payload=JSON.stringify({status:200,body});
+    encoded.set(cacheKey, payload);
+    if(encoded.size>8) encoded.delete(encoded.keys().next().value);
+    return payload;
   };
+}
+function pagePosts(rows, q) {
+  if(q.get('paged')!=='1' && !q.has('cursor') && !q.has('offset')) return {posts:rows};
+  const raw=Number(q.get('cursor') ?? q.get('offset') ?? 0);
+  const start=Number.isSafeInteger(raw) && raw>0 ? raw : 0;
+  const requested=Number(q.get('limit'));
+  const size=Number.isSafeInteger(requested) && requested>0 ? Math.min(requested, 100) : 40;
+  const next=start+size<rows.length ? String(start+size) : null;
+  return {posts:rows.slice(start, start+size), total:rows.length, offset:start, nextCursor:next};
 }

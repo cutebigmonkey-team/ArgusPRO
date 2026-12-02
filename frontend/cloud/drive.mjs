@@ -1,7 +1,9 @@
 import {createJournal} from './journal.mjs';
 import {validatePreferences,defaults} from './preferences.mjs';
-import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
+import {fileId,validateCatalog,validateSnapshot,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
+import {parseJsonBytes} from './json-parse.mjs';
+import {loadArchiveCache,saveArchiveCache} from './archive-cache.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const AUTH_TIMEOUT_MS=12000;
 const DRIVE_TIMEOUT_MS=20000;
@@ -276,7 +278,8 @@ async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'P
     timed.done();
   }
 }
-const json=async path=>JSON.parse(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
+const json=async path=>parseJsonBytes(await fetchBytes(path,MAX_INDEX));
+export function archiveScope() { return config.folderId || ''; }
 async function named(name) {
   if (authMode==='password') {
     const result=await authFetch('/api/drive/named/'+encodeURIComponent(name));
@@ -304,6 +307,15 @@ async function readBaseArchive() {
   if(!catalogFile) {cached=null;return {items:[],packages:[],updated_at:null};}
   if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
     return cached.value;
+  const persisted=await loadArchiveCache(config.folderId);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  if(persisted && catalogFile.version && persisted.id===catalogFile.id && persisted.version===catalogFile.version) {
+    try {
+      validateSnapshot(persisted.value);
+      cached={sha:persisted.sha,id:persisted.id,version:persisted.version,value:persisted.value};
+      return persisted.value;
+    } catch { /* The stored copy is unusable. Read the archive again. */ }
+  }
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
   if(current!==generation) throw new Error('Сеанс завершено.');
   if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) return cached.value;
@@ -314,17 +326,25 @@ async function readBaseArchive() {
   if(current!==generation) throw new Error('Сеанс завершено.');
   value.snapshot_sha256=catalog.snapshot_sha256;
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
+  if(catalogFile.version) void saveArchiveCache({scope:config.folderId,id:catalogFile.id,version:catalogFile.version,sha:catalog.snapshot_sha256,value});
   return value;
 }
-export async function readArchive() {
+async function loadMergedArchive() {
   const read=journal;
   const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
   const head=file?await json('files/'+file.id+'?alt=media'):null;
   return read(base,head,async cursor=>{
     const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
     if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return parseJsonBytes(bytes);
   });
+}
+export function readArchive() {
+  if(readArchive.flight?.generation===generation) return readArchive.flight.promise;
+  const current=generation;
+  const promise=loadMergedArchive();
+  readArchive.flight={generation:current,promise};
+  return promise.finally(()=>{if(readArchive.flight?.promise===promise) readArchive.flight=null;});
 }
 export async function readCommentsCatalog() {
   const file=await named('comments-catalog.json');

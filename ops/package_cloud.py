@@ -1,7 +1,6 @@
 """Package main Argus, /archive/ and /monitor/. No private data or fixtures."""
 import json
 import hashlib
-import base64
 import os
 from pathlib import Path
 import re
@@ -54,23 +53,24 @@ for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 copy(source/'argus-ai.mjs','argus-ai.mjs')
-for name in ('workspace.mjs','workspace-data.mjs','workspace.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css'): copy(source/name,name)
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','mobile.css','shell.mjs','archive-cache.mjs','json-parse.mjs','json-worker.js','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css'): copy(source/name,name)
 for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv-catalog.json','tv-hls.js','tv-shaka.js'): copy(source/name,name)
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
 for name in ('preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
+for name in ('icon-192.png','icon-512.png','apple-touch-icon.png'): copy(source/'pwa'/name,'icons/'+name)
+copy(source/'manifest.webmanifest','manifest.webmanifest')
+copy(source/'sw.js','sw.js')
 (out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
 # Give the loader, its relative app.wasm and the ES module graph one release URL.
-assets=sorted(name for name in expected if '/' not in name and name.endswith(('.js','.wasm','.mjs','.css','.json')))
+assets=sorted(name for name in expected if '/' not in name and name not in {'sw.js','manifest.webmanifest'} and name.endswith(('.js','.wasm','.mjs','.css','.json')))
 digest=hashlib.sha256()
 for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
 bundle='assets/'+digest.hexdigest()[:24]+'/'
 html=(out/'index.html').read_text(encoding='utf-8')
 html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com https://argus-inferx-gateway.pages.dev")
-ai_integrity=base64.b64encode(hashlib.sha256((out/'argus-ai.mjs').read_bytes()).digest()).decode()
-html=html.replace('</head>', '<script src="./argus-ai.mjs" type="module" integrity="sha256-'+ai_integrity+'" crossorigin="anonymous"></script></head>')
 import html as html_module
 if ai_url:
     origin=html_module.escape(ai_url.rstrip('/'),quote=True)
