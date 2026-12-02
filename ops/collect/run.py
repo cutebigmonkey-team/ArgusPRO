@@ -284,22 +284,53 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
+def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
+    """Prefer remote Crawlee HTTP over local Chromium on Hostless Free.
+
+    Apify-only fallback stays native-first unless ARGUS_CLOUD_MODE=primary.
+    """
+    if os.getenv('ARGUS_CLOUD_PROVIDERS') != '1':
+        return False
+    if platform not in {'facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'}:
+        return False
+    if os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER', '1') != '1':
+        return False
+    crawlee_ready = bool(
+        (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip()
+        and (os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
+    )
+    if crawlee_ready:
+        return True
+    from cloud_provider_chain import cloud_mode
+    return cloud_mode() == 'primary' and bool(
+        actor_token or os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN')
+    )
+
+
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
                          crawlee_token=None):
-    # Native collectors stay primary. Cloud Actors are selective allowlist + optional.
+    # Native collectors stay primary unless local Chromium is skipped for cloud platforms.
     prior = []
     cloud = None
+    skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, cloud_mode, should_escalate,
         )
         if applies(source):
-            cloud = (cloud_collect, CLOUD_WALL, cloud_mode(), should_escalate)
+            # With remote Crawlee ready, force primary so Playwright never starts.
+            mode = 'primary' if skip_browser else cloud_mode()
+            cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
-                if items or status in CLOUD_WALL or status.startswith('robots_'):
+                if items or status in CLOUD_WALL or status.startswith('robots_') or skip_browser:
                     return items, status, prior
+    if skip_browser:
+        return [], 'no_public_posts', prior or [{
+            'tool': 'local_browser_skipped', 'status': 'no_public_posts', 'posts': 0,
+            'provider': 'crawlee_cloud',
+        }]
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads

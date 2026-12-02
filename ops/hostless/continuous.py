@@ -127,9 +127,15 @@ class Child:
 
     def stop(self):
         if self.proc.poll() is None:
-            try:os.killpg(self.proc.pid,signal.SIGKILL)
+            # SIGTERM first so Playwright/Chromium helpers can exit; then SIGKILL.
+            try:os.killpg(self.proc.pid,signal.SIGTERM)
             except ProcessLookupError:pass
-            self.proc.wait()
+            try:self.proc.wait(timeout=3)
+            except Exception:
+                try:os.killpg(self.proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                try:self.proc.wait(timeout=5)
+                except Exception:pass
     def close(self):self.stop();self.directory.cleanup()
 
 
@@ -240,15 +246,19 @@ class Loop:
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
                 allow={'facebook','instagram','tiktok','vk','x','ok'}
-            # Cloud Actor batches are light (no local Chromium) — admit under warn.
-            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level in {'ok','warn'}
+            # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
+            crawlee_ready=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
+                               and (os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
+            cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level in {'ok','warn'} and crawlee_ready
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
             other_cloud=cloud and bool(allow & {'x','tiktok','instagram'})
             browser_claim=self.limits.cloud_claim_limit(1) if browser_cloud else 1
             other_claim=self.limits.cloud_claim_limit(1) if other_cloud else 1
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
-            if browser_cloud and browser_n==0 and mem_level=='warn' and cloud_browser_plats:
-                # HTTP Actor path for browser-class social without local Playwright.
+            # When Crawlee Cloud is ready, never spawn local Chromium for browser
+            # social — orphans from Playwright were driving child_processes~500.
+            if browser_cloud and cloud_browser_plats:
+                browser_n=0
                 lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))

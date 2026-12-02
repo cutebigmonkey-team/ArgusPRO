@@ -143,6 +143,8 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example',
             'ARGUS_CLOUD_ACTOR_VK': 'team~vk',
             'ARGUS_APIFY_MONTHLY_USD_BUDGET': '1.00',
+            # Hostless Free: empty Crawlee must NOT reopen local Chromium.
+            'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
         }
         with patch.dict(os.environ, env, clear=False), \
                 patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
@@ -151,10 +153,10 @@ class CloudProviderChainTests(unittest.TestCase):
             legacy.return_value = ([{'canonical_key': 'vk:1'}], 'ok', [{'tool': 'skraper', 'status': 'ok'}])
             items, status, attempts = asyncio.run(
                 collect_source(None, source, 3, crawlee_token='cc', actor_token='apify'))
-        self.assertEqual(status, 'ok')
-        self.assertEqual(items[0]['canonical_key'], 'vk:1')
+        self.assertEqual(status, 'no_public_posts')
+        self.assertEqual(items, [])
         self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
-        self.assertEqual(attempts[-1]['tool'], 'skraper')
+        legacy.assert_not_awaited()
 
     def test_apify_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
@@ -352,6 +354,27 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(by_source['ok2'][0]['canonical_key'], 'ok:2')
         self.assertEqual(attempts[0]['batch_size'], 2)
 
+
+    def test_skip_local_browser_forces_cloud_primary(self):
+        source = {'platform': 'x', 'url': 'https://x.com/nasa', 'id': 'x1'}
+        env = {
+            **self.base_env,
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_PLATFORMS': 'x',
+            'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_CLOUD_ACTOR_X': 'team~x',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            cloud.return_value = ([{'canonical_key': 'x:1'}], 'ok', [{'tool': 'crawlee_cloud', 'status': 'ok'}])
+            items, status, attempts = asyncio.run(collect_source(None, source, 3, crawlee_token='tok'))
+            self.assertEqual(status, 'ok')
+            self.assertTrue(items)
+            cloud.assert_awaited()
+            legacy.assert_not_awaited()
 
 if __name__ == '__main__':
     unittest.main()

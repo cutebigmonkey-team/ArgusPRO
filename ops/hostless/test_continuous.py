@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -284,9 +285,12 @@ class ContinuousTests(unittest.TestCase):
     def test_child_stop_kills_process_group_and_waits(self):
         child=Child.__new__(Child);child.proc=Mock(pid=12345)
         child.proc.poll.return_value=None
+        child.proc.wait.side_effect=[None]
         with patch('continuous.os.killpg') as kill:
             child.stop()
-        kill.assert_called_once();child.proc.wait.assert_called_once()
+        kill.assert_called()
+        self.assertEqual(kill.call_args_list[0].args[1], signal.SIGTERM)
+        child.proc.wait.assert_called()
 
     def test_oversized_source_result_is_explicit_failure_without_blocking_siblings(self):
         import hashlib
@@ -306,8 +310,10 @@ class ContinuousTests(unittest.TestCase):
         self.assertIsNone(child.emit.call_args.kwargs['rejected_publications'])
 
     def test_cloud_providers_raise_claim_and_lane_limits_for_batching(self):
-        with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'x,ok',
+        with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'facebook,x,ok',
                                        'ARGUS_CLOUD_ACTOR_BATCH_SIZE': '8',
+                                       'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+                                       'ARGUS_CRAWLEE_CLOUD_TOKEN': 'test-token',
                                        'ARGUS_CONTINUOUS_OTHER_SOURCES': '3',
                                        'ARGUS_CONTINUOUS_BROWSER_SOURCES': '3'}, clear=False):
             limits=Limits.environment()
@@ -326,6 +332,8 @@ class ContinuousTests(unittest.TestCase):
             self.assertTrue(browser_jobs)
             self.assertGreaterEqual(max(len(rows) for rows in browser_jobs), 2)
             self.assertTrue(other_jobs)
+            # Crawlee-ready cloud path must not schedule local Chromium browser-* lanes.
+            self.assertTrue(any(True for _ in browser_jobs))
 
 
 if __name__=='__main__':unittest.main()

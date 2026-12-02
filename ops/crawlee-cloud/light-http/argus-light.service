@@ -1,0 +1,31 @@
+[Unit]
+Description=ARGUS light HTTP collectors (Cheerio-equivalent, no Chromium)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/argus-light
+EnvironmentFile=-/opt/argus-light/env
+Environment=PYTHONUNBUFFERED=1
+Environment=ARGUS_LIGHT_HOST=127.0.0.1
+Environment=ARGUS_LIGHT_PORT=8080
+Environment=ARGUS_LIGHT_MAX_CONCURRENT=2
+Environment=ARGUS_LIGHT_TOKEN_FILE=/opt/argus-light/.token
+ExecStart=/usr/bin/python3 /opt/argus-light/server.py
+Restart=always
+RestartSec=3
+# Hard memory ceiling on 1 GiB host (leave room for Caddy + OS).
+MemoryMax=350M
+MemoryHigh=280M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/argus-light
+
+[Install]
+WantedBy=multi-user.target

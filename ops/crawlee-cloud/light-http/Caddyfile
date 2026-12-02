@@ -1,0 +1,15 @@
+# HTTPS for Hostless integration. Uses sslip.io so Let's Encrypt works without a custom domain.
+{$DOMAIN:crawlee.92.6.180.244.sslip.io} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	log {
+		output file /var/log/caddy/argus-light.log
+		level ERROR
+	}
+}

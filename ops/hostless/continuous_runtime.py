@@ -171,7 +171,20 @@ def run(w):
                 if getattr(feed,'invalid',False):
                     # Pending retry owns reconciliation; maintenance must not publish stale state.
                     return
-                feed.maintenance(last_report)
+                try:
+                    feed.maintenance(last_report)
+                except ValueError as error:
+                    # Known archive compaction/checkpoint codes must not park the
+                    # sole Drive executor behind maintenance_retry storms.
+                    code=str(error) if str(error).isidentifier() else 'maintenance_value_error'
+                    w.emit('maintenance_skipped',error_code=code,error_type='ValueError')
+                    if code not in {
+                        'compaction_readback','feed_compaction_required','cursor_compaction_readback',
+                        'feed_checkpoint_mismatch','feed_checkpoint_inside_page','feed_recovery_checkpoint_mismatch',
+                        'feed_changed_during_recovery','analytics_snapshot_too_large','analytics_readback_failed',
+                        'analytics_pointer_readback_failed','analytics_deferred_until_delivery',
+                    }:
+                        raise
                 if 'runtime' in shared:
                     feed.monitor['runtime']=copy.deepcopy(shared['runtime'])
                     fenced.json('monitor.json',feed.monitor,mutable=True)

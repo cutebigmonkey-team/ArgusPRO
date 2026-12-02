@@ -1,0 +1,38 @@
+# Safe Hostless deploy + rollback
+
+## Deploy (after TOKEN is set in UI)
+
+```bash
+# 1. Ensure recovery branch contains the OOM/Crawlee fixes
+git checkout recovery/hostless-minimal-oom
+git merge cursor/pg-transit-buffer-c020   # or cherry-pick the recovery commits
+
+# 2. Push
+git push -u origin recovery/hostless-minimal-oom
+
+# 3. Deploy worker from that commit (deployments:write is enough)
+hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 -y
+
+# 4. Record rollback SHA before deploy
+hostless --project 6aeb0f74d4c8eaf43701029a info worker argus-collectors-v2 --json | jq -r .gitCommitHash
+```
+
+Current production SHA before this recovery: `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
+
+## Rollback
+
+```bash
+# Redeploy previous known-good commit on the same branch, or reset branch tip
+# then:
+hostless --project 6aeb0f74d4c8eaf43701029a deploy --worker argus-collectors-v2 -y
+```
+
+## Immediate operator action (required for E2E)
+
+In Hostless UI for `argus-collectors-v2` add:
+
+- `ARGUS_CRAWLEE_CLOUD_TOKEN` = output of token command
+- `ARGUS_CLOUD_MODE` = `primary`
+- `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` = `1`
+
+Then confirm Oracle access log shows `POST /v2/acts/...` from Hostless (not only scanners).
