@@ -287,6 +287,8 @@ def error_code(error):
 def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
     """Prefer remote Crawlee HTTP over local Chromium on Hostless Free.
 
+    When Crawlee BASE_URL is configured, never start Playwright even if the
+    auth token is still missing — empty cloud results beat child_process OOM.
     Apify-only fallback stays native-first unless ARGUS_CLOUD_MODE=primary.
     """
     if os.getenv('ARGUS_CLOUD_PROVIDERS') != '1':
@@ -295,15 +297,12 @@ def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
         return False
     if os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER', '1') != '1':
         return False
-    crawlee_ready = bool(
-        (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip()
-        and (os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
-    )
-    if crawlee_ready:
+    if (os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip():
         return True
     from cloud_provider_chain import cloud_mode
     return cloud_mode() == 'primary' and bool(
         actor_token or os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN')
+        or (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip()
     )
 
 

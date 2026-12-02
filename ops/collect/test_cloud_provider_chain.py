@@ -376,5 +376,28 @@ class CloudProviderChainTests(unittest.TestCase):
             cloud.assert_awaited()
             legacy.assert_not_awaited()
 
+    def test_skip_local_browser_without_token_avoids_chromium(self):
+        source = {'platform': 'facebook', 'url': 'https://facebook.com/nasa', 'id': 'fb1'}
+        env = {
+            **self.base_env,
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_MODE': 'fallback',
+            'ARGUS_CLOUD_PLATFORMS': 'facebook',
+            'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_CLOUD_ACTOR_FACEBOOK': 'team~facebook',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch('cloud_provider_chain.collect', new_callable=AsyncMock) as cloud, \
+                patch('run.collect_existing', new_callable=AsyncMock) as legacy:
+            cloud.return_value = ([], 'cloud_auth_failed', [{'tool': 'crawlee_cloud', 'status': 'cloud_auth_failed'}])
+            items, status, attempts = asyncio.run(collect_source(None, source, 3))
+            self.assertEqual(items, [])
+            self.assertIn(status, {'cloud_auth_failed', 'no_public_posts'})
+            cloud.assert_awaited()
+            legacy.assert_not_awaited()
+            self.assertTrue(any(a.get('tool') == 'crawlee_cloud' for a in attempts)
+                            or any(a.get('tool') == 'local_browser_skipped' for a in attempts))
+
 if __name__ == '__main__':
     unittest.main()

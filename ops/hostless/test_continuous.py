@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -334,6 +335,27 @@ class ContinuousTests(unittest.TestCase):
             self.assertTrue(other_jobs)
             # Crawlee-ready cloud path must not schedule local Chromium browser-* lanes.
             self.assertTrue(any(True for _ in browser_jobs))
+
+    def test_crawlee_base_without_token_disables_local_browser_lanes(self):
+        with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'facebook,vk,ok',
+                                       'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+                                       'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
+                                       'ARGUS_CONTINUOUS_BROWSER_SOURCES': '2'}, clear=False):
+            # Ensure missing token.
+            os.environ.pop('ARGUS_CRAWLEE_CLOUD_TOKEN', None)
+            started=[]
+            lanes=[]
+            def start(sources):
+                started.append(sources)
+                return Job(sources, ready=False)
+            loop=Loop(schedule=self.schedule,pending=self.pending,start=start,
+                      deliver=lambda item:None,assemble=lambda n:None,guard=lambda:None,
+                      emit=lambda *a,**k:None,limits=Limits.environment())
+            self.loops.append(loop)
+            # Monkeypatch lane creation observation via start platforms only.
+            loop.tick()
+            facebook_jobs=[rows for rows in started if rows and rows[0]['platform']=='facebook']
+            self.assertEqual(facebook_jobs, [])
 
 
 if __name__=='__main__':unittest.main()

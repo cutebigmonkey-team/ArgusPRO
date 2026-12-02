@@ -247,19 +247,24 @@ class Loop:
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
                 allow={'facebook','instagram','tiktok','vk','x','ok'}
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
-            crawlee_ready=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
-                               and (os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
+            crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
+            crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
+            crawlee_ready=crawlee_base and crawlee_token
+            skip_local_browser=(os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER','1')=='1' and crawlee_base
+                                and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1')
             cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow) and mem_level in {'ok','warn'} and crawlee_ready
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
             other_cloud=cloud and bool(allow & {'x','tiktok','instagram'})
             browser_claim=self.limits.cloud_claim_limit(1) if browser_cloud else 1
             other_claim=self.limits.cloud_claim_limit(1) if other_cloud else 1
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
-            # When Crawlee Cloud is ready, never spawn local Chromium for browser
-            # social — orphans from Playwright were driving child_processes~500.
-            if browser_cloud and cloud_browser_plats:
+            # When Crawlee BASE_URL is configured, never spawn local Chromium for
+            # browser social — Playwright orphans drove child_processes~500/OOM.
+            # Cloud lane itself still requires TOKEN; without it leave the slot empty.
+            if (browser_cloud or skip_local_browser) and cloud_browser_plats:
                 browser_n=0
-                lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
+                if browser_cloud:
+                    lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
             if other_n:
