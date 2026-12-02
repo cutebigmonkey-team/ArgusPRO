@@ -283,6 +283,20 @@ def error_code(error):
         return 'http_'+str(error.code)
     if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
     if type(error).__module__.startswith('playwright') and type(error).__name__=='TimeoutError':return 'timeout'
+    # Apify/Crawlee HTTP uses requests; map its timeouts/network errors explicitly so
+    # Hostless does not collapse them into opaque collection_failed.
+    module = type(error).__module__ or ''
+    name = type(error).__name__
+    if module.startswith('requests') or module.startswith('urllib3'):
+        if 'Timeout' in name or 'timeout' in str(error).lower():
+            return 'timeout'
+        if name in {'ConnectionError', 'ConnectTimeout', 'ReadTimeout', 'ChunkedEncodingError'}:
+            return 'network_error'
+        if name == 'HTTPError' and getattr(error, 'response', None) is not None:
+            code = getattr(error.response, 'status_code', None)
+            if isinstance(code, int):
+                return 'http_' + str(code)
+        return 'network_error'
     if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
     if isinstance(error,urllib.error.URLError):
         reason=error.reason
@@ -596,9 +610,11 @@ async def collect_existing(browser,source,limit,media_fallback=False):
 def source_time_budget(args, platform):
     timeout=getattr(args,'source_timeout',165)
     if getattr(args,'stream_results',False):
-        timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
-                             'tiktok':40,'youtube':45,'facebook':55,'threads':40,
-                             'vk':45,'ok':45,'whatsapp':20,'x':35,'rutube':65}.get(platform,65))
+        # Cloud Actors (Apify sync ~60s + Oracle reserve) need headroom beyond the
+        # HTTP-only budgets used for Telegram/RSS. Keep Facebook/X/VK/OK/TikTok alive.
+        timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':70,
+                             'tiktok':90,'youtube':45,'facebook':120,'threads':90,
+                             'vk':90,'ok':90,'whatsapp':20,'x':90,'rutube':65}.get(platform,65))
     return timeout
 
 

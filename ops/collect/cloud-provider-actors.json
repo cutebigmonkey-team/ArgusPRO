@@ -93,7 +93,7 @@
   "defaults": {
     "mode": "fallback",
     "max_posts": 3,
-    "timeout_seconds": 60,
+    "timeout_seconds": 90,
     "daily_apify_run_budget": 48,
     "monthly_apify_usd_budget": 4.5,
     "reserve_usd_per_run": 0.05,

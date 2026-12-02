@@ -854,7 +854,12 @@ def _dataset_items(payload):
 def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=None):
     """Prefer Apify sync dataset endpoint; fall back for Crawlee Cloud parity gaps."""
     from source_adapters import http_json
-    timeout = int(PINS.get('defaults', {}).get('timeout_seconds', 60))
+    # Prefer env override so Hostless can finish Apify sync before source_deadline.
+    try:
+        timeout = int(os.getenv('ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS') or PINS.get('defaults', {}).get('timeout_seconds', 60))
+    except (TypeError, ValueError):
+        timeout = 60
+    timeout = max(30, min(timeout, 120))
     charge = max_charge_usd if max_charge_usd is not None else max_usd_per_run(platform)
     params = {'timeout': timeout, 'limit': limit}
     # Apify PPE guard: abort the run once this USD ceiling is hit.
