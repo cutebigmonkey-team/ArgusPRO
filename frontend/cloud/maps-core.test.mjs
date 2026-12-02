@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {FRAME_ALLOWLIST, MAPS, defaultMapId, isFrameAllowed, mapById, themedExternalUrl} from './maps-catalog.mjs';
+import {catalogGroups, openUrlFor, probeReachability, readPrefs, resolveTheme, writePrefs} from './maps-core.mjs';
+
+test('catalog covers ARGUS maps plus seven external resources', () => {
+  assert.equal(MAPS.length, 9);
+  assert.ok(mapById('media'));
+  assert.ok(mapById('dimap'));
+  for (const id of ['nahr', 'mapa-ua', 'alerts', 'deepstate', 'ukrdaily', 'ria', 'globalmap']) {
+    assert.ok(mapById(id), id);
+  }
+  assert.equal(defaultMapId(), 'media');
+  assert.deepEqual(catalogGroups().map((g) => g.id), ['argus', 'external']);
+});
+
+test('iframe maps stay inside the allowlist; blocked maps stay external', () => {
+  for (const map of MAPS.filter((m) => m.mode === 'iframe')) {
+    assert.ok(isFrameAllowed(map.embedUrl || map.url), map.id);
+  }
+  for (const map of MAPS.filter((m) => m.mode === 'external')) {
+    assert.equal(map.mode, 'external');
+  }
+  assert.ok(FRAME_ALLOWLIST.includes('https://dimap.live'));
+  assert.equal(isFrameAllowed('https://evil.example/'), false);
+});
+
+test('RIA carries a Russian state-media disclaimer and is not marked embeddable', () => {
+  const ria = mapById('ria');
+  assert.equal(ria.mode, 'external');
+  assert.match(ria.disclaimerUk, /державне медіа/i);
+  assert.match(ria.noteUk, /не є незалежно перевіреними/i);
+});
+
+test('preferences persist selected map and panel state', () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+  };
+  assert.equal(readPrefs(storage).mapId, 'media');
+  assert.equal(writePrefs({mapId: 'deepstate', panelCollapsed: true, theme: 'light'}, storage), true);
+  assert.deepEqual(readPrefs(storage), {mapId: 'deepstate', panelCollapsed: true, theme: 'light'});
+  assert.equal(readPrefs(storage, 'missing').mapId, 'media');
+  assert.equal(writePrefs({mapId: 'nope', panelCollapsed: false, theme: 'weird'}, storage), true);
+  assert.equal(readPrefs(storage).mapId, 'media');
+  assert.equal(readPrefs(storage).theme, 'system');
+});
+
+test('theme helpers and MAPA URL mode switching', () => {
+  assert.equal(resolveTheme('dark'), 'dark');
+  assert.equal(resolveTheme('light'), 'light');
+  assert.equal(resolveTheme('system', () => ({matches: true})), 'dark');
+  const mapa = mapById('mapa-ua');
+  assert.match(themedExternalUrl(mapa, 'light'), /mode=light/);
+  assert.match(openUrlFor(mapa, 'dark'), /mode=dark/);
+  assert.equal(openUrlFor(mapById('media'), 'dark'), '');
+});
+
+test('reachability probe treats opaque no-cors success as reachable', async () => {
+  const ok = await probeReachability('https://example.test/', {
+    timeoutMs: 50,
+    fetchImpl: async () => undefined,
+    now: () => 1_700_000_000_000,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.at, new Date(1_700_000_000_000).toISOString());
+  const bad = await probeReachability('https://example.test/', {
+    timeoutMs: 50,
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  assert.equal(bad.ok, false);
+});
