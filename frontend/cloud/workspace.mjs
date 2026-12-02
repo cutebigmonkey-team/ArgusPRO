@@ -132,6 +132,7 @@ window.ArgusCloud = {
   async mountMaps(main) {(await ensureMaps()).mount(main);},
   unmountMaps() {maps?.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
+  archiveSnapshot() {return {snapshot:activeSnapshot, phase:archivePhase, error:archiveError};},
   logout(message = '') {
     ragChat?.clear();
     television?.clear();
@@ -142,7 +143,7 @@ window.ArgusCloud = {
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false;
     this.keywords = createKeywords();
-    activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -155,20 +156,23 @@ window.ArgusCloud = {
   },
 };
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
-  sources=rows; activeSnapshot=snapshot; analysisWarning=pendingArchive?'Завантаження архіву…':'';
-  update(snapshot,null,analysisWarning); ArgusCloud.authenticated = true;
+  sources=rows; activeSnapshot=snapshot; analysisWarning='';
+  archivePhase=pendingArchive?'loading':'ready'; archiveError='';
+  update(snapshot,null,pendingArchive?'Завантаження архіву…':''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
-  // Preferences/identity load must not block first paint of the shell.
+  // Preferences load refreshes bindings. It must not put the boot notice back.
   void control.load().then(()=>{
     if(current!==generation) return;
+    const visible=status.textContent;
     update(activeSnapshot,currentAnalysis,analysisWarning);
+    if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
     control.apply();
     if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
-  }).catch(e=>{if(current===generation) status.textContent=e.message;});
+  }).catch(e=>{if(current===generation){archivePhase='error';archiveError=e.message;status.textContent=e.message;ArgusCloud.syncAiArchive?.(activeSnapshot);}});
   if (!booted) { await window.ArgusModule(); booted = true; }
   else window.dispatchEvent(new PopStateEvent('popstate'));
   control.apply();
@@ -181,11 +185,13 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
+  archivePhase='loading'; archiveError='';
   status.textContent='Сеанс підтверджено. Завантажую архів і джерела…';
   try {
     const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
     if(current!==generation) return;
     sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
+    archivePhase='ready'; archiveError='';
     update(snapshot,null,'Оцінки звіряються з архівом');
     redraw();
     await refreshAnalysis(snapshot,current);
@@ -193,7 +199,12 @@ async function hydrateWorkspace(current) {
   } catch(e) {
     if(current!==generation) return;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
-    else status.textContent=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+    else {
+      archivePhase='error';
+      archiveError=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+      status.textContent=archiveError;
+      ArgusCloud.syncAiArchive?.(activeSnapshot);
+    }
   } finally {
     hydrating=false;
   }
@@ -203,12 +214,13 @@ function update(snapshot,analysis,warning='') {
   currentAnalysis=analysis;
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
+  ArgusCloud.syncAiArchive?.(snapshot);
   status.textContent = warning || (
     'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються')
   );
 }
-let analysisWarning='', activeSnapshot;
+let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='';
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='',published=null;
   try { analysis=await drive.readAnalysis(snapshot); }

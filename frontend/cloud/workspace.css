@@ -1,8 +1,12 @@
 [hidden]{display:none!important}
-/* Service controls stay addressable. The bar is not part of the layout. */
-#cloud-toolbar{display:none!important}
-html:has(body.cloud-authenticated),body.cloud-authenticated{height:100dvh;overflow:hidden}
-body.cloud-authenticated #app-root{height:100dvh;min-height:0;max-height:100dvh;overflow:hidden}
+#cloud-toolbar{display:flex;align-items:center;gap:18px;padding:10px 24px;border-bottom:1px solid var(--border,#dce2e9);background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);font-size:13px;min-height:54px;flex-wrap:wrap}
+#cloud-toolbar a{color:inherit;text-decoration:none;font-weight:600}
+#cloud-status{margin-left:auto;color:var(--muted-foreground,#64748b)}
+#cloud-toolbar button{border:1px solid var(--border,#dce2e9);border-radius:7px;padding:6px 12px;background:transparent;color:inherit;cursor:pointer}
+html.dark #cloud-toolbar{background:var(--bg-surface,#0f172a);color:var(--text-primary,#e2e8f0);border-bottom-color:var(--border,#1e293b)}
+html.dark #cloud-toolbar button{border-color:var(--border,#334155)}
+body.cloud-authenticated{height:100dvh;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr)}
+body.cloud-authenticated #app-root{height:100%;min-height:0;max-height:100%;overflow:hidden}
 #app-root .dashboard-shell{height:100%;min-height:0;max-width:100%}
 #app-root .dashboard-shell__wrapper{height:100%;min-height:0;max-width:100%;overflow-x:clip;overflow-y:auto;overscroll-behavior-y:contain}
 #app-root .sidebar{height:100%;min-height:0}
@@ -16,6 +20,7 @@ body.cloud-authenticated #app-root{height:100dvh;min-height:0;max-height:100dvh;
 .cloud-keywords li span{margin-right:auto;overflow-wrap:anywhere}
 .page-header:has(.keyword-tools){gap:12px;flex-wrap:wrap}
 #app-root{min-height:0;position:relative}
+#cloud-menu{display:none}
 .argus-menu-btn{display:none}
 .argus-dock{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:10px 4px 2px;border-top:1px solid var(--border-default,#dce2e9)}
 .argus-dock__row{display:flex;align-items:center;gap:8px;min-width:0}
@@ -29,8 +34,8 @@ html.dark .argus-dock__refresh:hover{background:var(--slate-800,#1e293b)}
 html.dark .argus-new-chip{background:rgb(30 58 138 / 0.35);color:#bfdbfe}
 .page-header:has(.argus-new-chip){gap:10px;flex-wrap:wrap}
 .argus-nav-count{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--blue-600,#2563eb);color:#fff;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
-@media(max-width:800px){#app-root .sidebar{display:none}.cloud-menu-open #app-root .sidebar{display:flex;position:absolute;z-index:100;top:0;bottom:0;left:0;width:270px;max-width:90vw;padding-top:56px;box-shadow:var(--shadow-lg)}.argus-menu-btn{display:grid;place-items:center;position:absolute;z-index:110;top:8px;left:8px;width:40px;height:40px;padding:0;border:1px solid var(--border-default,#dce2e9);border-radius:10px;background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);box-shadow:var(--shadow-sm,0 1px 2px #00000014);cursor:pointer}.topbar{flex-wrap:wrap;padding-left:56px;min-height:56px}.topbar__search{min-width:0}.post-card{min-width:0}.post-card__meta{flex-wrap:wrap}body.cloud-authenticated #app-root .dashboard-shell__wrapper:not(:has(> .topbar)) .dashboard-shell__main{padding-top:56px}body:has(.modal-overlay) .argus-menu-btn,body:has(.drawer-overlay) .argus-menu-btn{display:none}}
-@media(max-width:700px){.cloud-note{padding:10px 14px}.topbar{padding:16px 18px 16px 56px}.topbar__search{flex-basis:100%;max-width:none}}
+@media(max-width:800px){#cloud-menu{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}#app-root .sidebar{display:none}.cloud-menu-open #app-root .sidebar{display:flex;position:absolute;z-index:100;top:0;bottom:0;left:0;width:270px;max-width:90vw;box-shadow:var(--shadow-lg)}.topbar{flex-wrap:wrap;min-height:56px}.topbar__search{min-width:0}.post-card{min-width:0}.post-card__meta{flex-wrap:wrap}#cloud-toolbar{gap:12px;padding:10px 12px}#cloud-status{order:2;flex-basis:100%;margin-left:0}}
+@media(max-width:700px){.cloud-note{padding:10px 14px}.topbar{padding:16px 18px}.topbar__search{flex-basis:100%;max-width:none}}
 /* Match existing filter controls; keep long diagnostics readable on narrow screens. */
 .analytics-toolbar input {min-width:220px;max-width:100%;padding:10px 14px;border:1px solid #dbe5f2;border-radius:12px;font:inherit;background:var(--card-bg,#fff);color:inherit;}
 .analytics-coverage {font-size:13px;line-height:1.5;color:#64748b;margin:8px 0;max-width:1100px;}
@@ -55,10 +60,10 @@ html.dark .argus-new-chip{background:rgb(30 58 138 / 0.35);color:#bfdbfe}
 
 /* ARGUS_AI fills the content column. The app sidebar stays the product chrome. */
 body.cloud-authenticated #app-root .dashboard-shell:has(.rag-chat){background:#0c1218}
-body.cloud-authenticated #app-root .dashboard-shell__main:has(> .rag-chat){display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden;background:#0c1218}
+body.cloud-authenticated #app-root .dashboard-shell__main:has(> .rag-chat){display:flex;flex-direction:column;min-height:min(640px,calc(100dvh - 120px));height:100%;padding:0;overflow:hidden;background:#0c1218}
 body.cloud-authenticated #app-root .rag-chat{
   --ai-bg:#0c1218;--ai-panel:#121922;--ai-raised:#1b2531;--ai-line:#2c3b4c;--ai-text:#e8eef6;--ai-muted:#b0becd;--ai-accent:#8ed9b8;
-  flex:1 1 auto;width:100%;max-width:none;height:100%;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none;
+  display:grid;flex:1 1 auto;width:100%;max-width:none;height:auto;min-height:min(640px,calc(100dvh - 120px));margin:0;border:0;border-radius:0;box-shadow:none;
   grid-template-columns:252px minmax(0,1fr) 300px;background:var(--ai-bg);color:var(--ai-text);overflow:hidden;padding:0
 }
 body.cloud-authenticated #app-root .rag-sidebar,
@@ -99,7 +104,7 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
   body.cloud-authenticated #app-root .rag-center{padding:0 18px 14px}
 }
 @media(max-width:800px){
-  body.cloud-authenticated #app-root .dashboard-shell__main:has(> .rag-chat){display:block;overflow:visible;padding:56px 0 0;min-height:100%}
+  body.cloud-authenticated #app-root .dashboard-shell__main:has(> .rag-chat){display:block;overflow:visible;padding:0;min-height:100%}
   body.cloud-authenticated #app-root .rag-chat{display:flex;flex-direction:column;height:auto;min-height:calc(100dvh - 56px);overflow:visible;grid-template-columns:none;grid-template-rows:none}
   body.cloud-authenticated #app-root .rag-sidebar{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border-right:0;border-bottom:1px solid var(--ai-line,#2c3b4c)}
   body.cloud-authenticated #app-root .rag-brand,body.cloud-authenticated #app-root .rag-connection,body.cloud-authenticated #app-root .rag-history,body.cloud-authenticated #app-root .rag-mode-label{grid-column:1/-1}
