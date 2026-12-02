@@ -1,0 +1,1 @@
+window.ARGUS_CLOUD_CONFIG = {"clientId": "754676339794-6d16n6bvtk9k9je13tsspk4mu6rtq5aj.apps.googleusercontent.com", "folderId": "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn", "aiBaseUrl": "", "authBaseUrl": "https://auth.argusnews.online", "buildSha": "c724015c6bbf44029f0441da8cad4cc23caa75d7"};

@@ -32,6 +32,17 @@ function abortError(kind='drive') {
     : 'Читання архіву перевищило ліміт очікування. Інтерфейс уже доступний — оновіть стрічку пізніше.';
   return Object.assign(new Error(message),{status:408, timeout:true});
 }
+function networkError(kind='drive', error) {
+  if(error?.name==='AbortError' || error?.timeout) return abortError(kind);
+  const raw=String(error?.message || error || '');
+  if(kind==='auth' && /Failed to fetch|NetworkError|DNS|NXDOMAIN|ERR_NAME|getaddrinfo|Load failed/i.test(raw)) {
+    return Object.assign(new Error('Сервер логіна auth.argusnews.online зараз недоступний (DNS або мережа). Google Sign-In працює окремо.'),{status:503, network:true});
+  }
+  if(kind==='drive' && /Failed to fetch|NetworkError|Load failed/i.test(raw)) {
+    return Object.assign(new Error('Немає відповіді від Google Drive. Інтерфейс доступний — повторіть оновлення пізніше.'),{status:503, network:true});
+  }
+  return error instanceof Error ? error : new Error(raw || 'Невідома помилка мережі.');
+}
 function withTimeout(ms, kind='drive') {
   const controller=new AbortController();
   controllers.add(controller);
@@ -39,16 +50,29 @@ function withTimeout(ms, kind='drive') {
   return {
     signal:controller.signal,
     done(){clearTimeout(timer);controllers.delete(controller);},
-    failed(error){
-      if(error?.name==='AbortError') throw abortError(kind);
-      throw error;
-    },
+    failed(error){ throw networkError(kind, error); },
   };
 }
 export function emptyArchive() {
   return {items:[],packages:[],updated_at:null,snapshot_sha256:null};
 }
-export const passwordAuthReady = !!authBase();
+export let passwordAuthReady=!!authBase();
+export async function probePasswordAuth() {
+  const base=authBase();
+  if(!base) {passwordAuthReady=false; return false;}
+  const timed=withTimeout(Math.min(AUTH_TIMEOUT_MS,4000),'auth');
+  try {
+    const response=await fetch(new URL('/health', base), {
+      method:'GET', credentials:'omit', cache:'no-store', redirect:'error', signal:timed.signal,
+    });
+    passwordAuthReady=response.ok;
+  } catch {
+    passwordAuthReady=false;
+  } finally {
+    timed.done();
+  }
+  return passwordAuthReady;
+}
 export function requiresPasswordChange() { return mustChangePassword; }
 export async function aiRequest(path,options={}) {
   if(authMode==='password') throw new Error('AI через логін/пароль ще не підключено.');

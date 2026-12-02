@@ -39,6 +39,7 @@ function syncAuthButtons() {
   $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
 }
 syncAuthButtons();
+void drive.probePasswordAuth().then(()=>syncAuthButtons()).catch(()=>syncAuthButtons());
 drive.prepareSignIn().then(()=>{syncAuthButtons();}).catch(e=>{
   $('login-error').textContent=drive.passwordAuthReady ? (e.message+' Можна увійти за логіном.') : e.message;
   syncAuthButtons();
@@ -64,16 +65,21 @@ function login(message='') {
 async function openWorkspace(current) {
   document.body.classList.remove('login-view');
   $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
-  $('status').textContent='Сеанс підтверджено. Завантажую архів…';
+  $('status').textContent='Сеанс підтверджено. Відкриваю інтерфейс…';
   clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
-  try {
-    preferences=(await drive.readPreferences()).value;
-    if(current!==session)return;
-    applyPreferences();
-  } catch(e) {
-    if(current===session && [401,403,404].includes(e.status)) throw e;
-  }
-  await refresh();
+  void (async()=>{
+    try {
+      preferences=(await drive.readPreferences()).value;
+      if(current!==session)return;
+      applyPreferences();
+    } catch(e) {
+      if(current===session && [401,403,404].includes(e.status)) {login(e.message);return;}
+    }
+    if(current===session) {
+      $('status').textContent='Сеанс підтверджено. Завантажую архів…';
+      await refresh();
+    }
+  })();
 }
 function stat(label,value) {const el=node('div','','stat');el.append(node('span',label),node('strong',String(value)));return el;}
 function sourceLink(url,label) {
