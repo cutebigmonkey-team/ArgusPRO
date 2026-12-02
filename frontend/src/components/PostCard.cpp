@@ -100,6 +100,17 @@ val postCard(const models::Post &post)
     dom::setText(source, post.sourceName.empty() ? "Невідоме джерело" : post.sourceName);
     dom::appendChild(meta, source);
 
+    val provider = dom::createEl("span", "post-card__provider");
+    {
+        std::string label = "native";
+        if (post.provider == "apify") label = "apify";
+        else if (post.provider == "oracle" || post.provider == "crawlee_cloud") label = "oracle";
+        else if (!post.provider.empty()) label = post.provider;
+        dom::setText(provider, label);
+        dom::setAttr(provider, "title", "Провайдер збору: " + label);
+    }
+    dom::appendChild(meta, provider);
+
     val dot = dom::createEl("span", "post-card__meta-dot");
     dom::setText(dot, "·");
     dom::appendChild(meta, dot);
