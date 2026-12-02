@@ -4,7 +4,9 @@ No lock reacquisition during checks, no hidden reconnect, no TLS downgrade, no
 DSN rewriting. Transaction pooling is unsupported: use a direct/session endpoint.
 """
 import hashlib
+import os
 import random
+import re
 import ssl
 from startup import CODES, StartupCheckFailed, known_code
 
@@ -172,10 +174,16 @@ def journal_class():
     return OwnedJournal
 
 
-def open_session(dsn,schema,emit,wait,*,attempts=4,jitter=random.uniform):
+def open_session(dsn,schema,emit,wait,*,attempts=None,jitter=random.uniform):
     from pg_ssl import (
         endpoint_shape, pooler_endpoint_code, postgres_verify_full_connect, sslrootcert_path,
     )
+    # Hostless deploys briefly overlap old/new workers. Old index bootstrap can hold
+    # the writer lock for minutes; short retries caused the new SHA to crash-loop.
+    if attempts is None:
+        raw=os.getenv('ARGUS_DB_WRITER_LOCK_ATTEMPTS')
+        attempts=int(raw) if raw and re.fullmatch(r'[0-9]{1,3}', raw) else 16
+        attempts=max(4, min(60, attempts))
     retryable={'database_writer_lock_occupied','database_connection_limit',
                'database_connection_failed','database_initialization_retryable'}
     ca_path=sslrootcert_path()

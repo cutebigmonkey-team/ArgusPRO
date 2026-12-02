@@ -67,12 +67,13 @@ class SessionStoreTests(unittest.TestCase):
         with patch('session_store.journal_class',return_value=factory), \
              patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
              self.assertRaises(StartupCheckFailed) as caught:
-            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=False),jitter=lambda a,b:0)
+            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=False),
+                         attempts=4,jitter=lambda a,b:0)
         self.assertEqual(factory.call_count,4);self.assertEqual(str(caught.exception),'database_writer_lock_occupied')
         with patch('session_store.journal_class',return_value=factory), \
              patch('pg_ssl.sslrootcert_path', return_value='/tmp/ca.crt'), \
              self.assertRaises(StartupCheckFailed) as caught:
-            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=True))
+            open_session('postgresql://u:p@db.example:5432/postgres','schema',Mock(),Mock(return_value=True),attempts=4)
         self.assertEqual(str(caught.exception),'database_startup_cancelled')
 
     def test_tls_and_changed_session_are_terminal_without_reconnect(self):
