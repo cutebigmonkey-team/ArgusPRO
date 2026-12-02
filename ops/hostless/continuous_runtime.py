@@ -266,13 +266,19 @@ def run(w):
                prior_hostless_db_paused=prior_paused)
         # Secret-free readiness for the seven-platform cloud fallback chain.
         try:
-            from cloud_provider_chain import enabled as cloud_enabled, crawlee_base, actor_id, apify_budget
+            from cloud_provider_chain import (
+                enabled as cloud_enabled, crawlee_base, actor_id, apify_budget,
+                apify_monthly_usd_budget, apify_primary_platforms,
+            )
             crawlee=bool(crawlee_base() and os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN'))
-            apify=bool(os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN'))
-            actors={p:bool(actor_id(p)) for p in ('facebook','tiktok','x','vk','ok')}
+            apify=bool((os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or '').strip())
+            actors={p:bool(actor_id(p, provider='apify')) for p in ('facebook','tiktok','x','vk','ok','threads')}
             w.emit('cloud_providers_status',enabled=cloud_enabled(),crawlee_configured=crawlee,
                    apify_configured=apify,daily_apify_run_budget=apify_budget() if apify else 0,
-                   actors_configured=actors)
+                   monthly_apify_usd_budget=apify_monthly_usd_budget() if apify else 0,
+                   apify_primary=sorted(apify_primary_platforms()),
+                   actors_configured=actors,
+                   instagram_apify=False)
         except Exception as error:
             w.emit('cloud_providers_status',enabled=False,error_type=type(error).__name__)
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),

@@ -43,10 +43,23 @@ class PublicationTests(unittest.TestCase):
         with patch('storage.psql',side_effect=AssertionError('No local DB allowed')):
             self.assertEqual(publish(self.store,self.package,True)['status'],'imported')
             old=copy.deepcopy(self.store.files)
-            self.assertEqual(publish(self.store,self.package,True)['status'],'already_imported')
+            again=publish(self.store,self.package,True)
+            self.assertEqual(again['status'],'already_imported')
+            self.assertIsInstance(again['new_keys'], list)
             self.assertEqual(self.store.files,old)
         self.assertEqual(len(load_snapshot(self.store)['items']),2)
         self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+
+    def test_already_imported_without_delta_returns_empty_list(self):
+        first=publish(self.store,self.package,True)
+        self.assertEqual(first['status'],'imported')
+        # Simulate legacy snapshot missing collection_deltas for this package.
+        snap=load_snapshot(self.store)
+        snap.pop('collection_deltas', None)
+        self.store.json(self.store.read_json('catalog.json')['snapshot_name'], snap)
+        again=publish(self.store,self.package,True,previous_snapshot=snap)
+        self.assertEqual(again['status'],'already_imported')
+        self.assertEqual(again['new_keys'], [])
     def test_sample_opt_in_and_public_folder_refused(self):
         with self.assertRaises(ValueError): publish(self.store,self.package)
         self.assertEqual(self.store.files,{})

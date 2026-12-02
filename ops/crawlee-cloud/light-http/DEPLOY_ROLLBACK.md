@@ -60,5 +60,6 @@ Rollback Oracle: restore previous `server.py` from `/opt/argus-light/server.py.b
 
 - Keep `ARGUS_CLOUD_MODE=fallback`
 - Keep `ARGUS_CLOUD_SKIP_LOCAL_BROWSER=1`
-- Do not set Apify tokens
+- Apify free-budget only for Facebook/X/TikTok/VK/OK/Threads; Instagram stays Native+Oracle (no Apify spend)
 - Do not change TLS, PostgreSQL, or Google Drive secrets
+- Keep monthly USD fail-closed (`ARGUS_APIFY_MONTHLY_USD_BUDGET` ≤ 4.50)

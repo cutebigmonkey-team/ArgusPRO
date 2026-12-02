@@ -266,13 +266,34 @@ class CloudProviderChainTests(unittest.TestCase):
 
     def test_pinned_actor_ids_cover_all_target_platforms(self):
         for platform in TARGETS:
-            actor = chain.actor_id(platform)
+            actor = chain.actor_id(platform, provider='apify')
             self.assertTrue(actor, platform)
             self.assertIn('~', actor)
             pin = chain.PINS['actors'][platform]
             self.assertEqual(pin.get('pricing'), 'PAY_PER_EVENT')
             self.assertTrue(pin.get('anonymous_public'))
             self.assertTrue(pin.get('comments'))
+
+    def test_oracle_alias_env_does_not_break_apify_actor_id(self):
+        with patch.dict(os.environ, {
+            **self.base_env,
+            'ARGUS_CLOUD_ACTOR_FACEBOOK': 'argus-facebook-public',
+            'ARGUS_CLOUD_ACTOR_THREADS': 'argus-threads-public',
+        }, clear=False):
+            self.assertEqual(chain.actor_id('facebook', 'apify'), 'apify~facebook-posts-scraper')
+            self.assertEqual(chain.actor_id('facebook', 'crawlee_cloud'), 'argus-facebook-public')
+            self.assertEqual(chain.actor_id('threads', 'apify'), 'logiover~threads-scraper')
+            self.assertEqual(chain.actor_id('threads', 'crawlee_cloud'), 'argus-threads-public')
+
+    def test_instagram_never_uses_apify_provider(self):
+        order = chain.provider_order('instagram')
+        self.assertEqual([name for name, _, _ in order], ['crawlee_cloud'])
+        with patch.dict(os.environ, {**self.base_env, 'ARGUS_APIFY_TOKEN': 'tok'}, clear=False):
+            empty, attempt = asyncio.run(chain.try_provider(
+                'apify', 'https://api.apify.com/v2', 'tok',
+                [{'platform': 'instagram', 'id': 'ig', 'url': 'https://www.instagram.com/nasa'}], 2))
+        self.assertEqual(attempt['status'], 'skipped_platform_policy')
+        self.assertEqual(empty['ig'], [])
 
     def test_public_comments_field_preferred(self):
         comments = chain.extract_public_comments({
@@ -299,7 +320,7 @@ class CloudProviderChainTests(unittest.TestCase):
     def test_batch_wait_defaults_and_env_override(self):
         cleaned = {k: v for k, v in os.environ.items() if k != 'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS'}
         with patch.dict(os.environ, cleaned, clear=True):
-            self.assertEqual(chain.batch_wait_seconds(), 2.0)
+            self.assertEqual(chain.batch_wait_seconds(), 1.5)
         with patch.dict(os.environ, {'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS': '3.5'}, clear=False):
             self.assertEqual(chain.batch_wait_seconds(), 3.5)
 

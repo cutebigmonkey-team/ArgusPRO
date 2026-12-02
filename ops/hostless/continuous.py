@@ -28,7 +28,7 @@ class Limits:
     telegram_sources:int=2
     other_sources:int=1
     browser_sources:int=1
-    delivery_bytes:int=2*1024**2
+    delivery_bytes:int=4*1024**2
     maintenance_seconds:int=60
     shutdown_seconds:int=30
 
@@ -38,10 +38,12 @@ class Limits:
         # Selective cloud batching may raise lane caps; native-only stays tight.
         platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
         if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-            platforms={'facebook','threads','tiktok','vk','x','ok'}
+            platforms={'facebook','threads','tiktok','vk','x','ok','instagram'}
         cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
         other_high=4 if cloud and platforms & {'x','tiktok','threads','instagram'} else 2
         browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
+        if cloud:
+            values['delivery_bytes']=4*1024**2
         for field,(low,high) in {'fast_sources':(1,2),'telegram_sources':(1,2),
                 'other_sources':(1,other_high),'browser_sources':(1,browser_high),
                 'delivery_bytes':(64*1024,8*1024**2),'maintenance_seconds':(30,3600),
@@ -245,7 +247,7 @@ class Loop:
             # Priority platforms for selective cloud (unpaid until token approved).
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'facebook','threads','tiktok','vk','x','ok'}
+                allow={'facebook','threads','tiktok','vk','x','ok','instagram'}
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
             crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
             crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
@@ -271,10 +273,14 @@ class Loop:
             cloud=(os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow)
                    and mem_level in {'ok','warn'} and remote_ready and not spool_critical)
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
-            other_cloud=cloud and bool(allow & {'x','tiktok','threads'})
+            other_cloud=cloud and bool(allow & {'x','tiktok','threads','instagram'})
             # Adaptive batch size: shrink under memory/spool pressure to cut pending RAM.
+            # Under ok memory raise claim so 1317 sources drain faster via Actor batches.
             browser_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if browser_cloud else 1)
             other_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if other_cloud else 1)
+            if mem_level=='ok' and not spool_hot and remote_ready:
+                browser_claim=max(browser_claim, min(8, self.limits.cloud_claim_limit(2)))
+                other_claim=max(other_claim, min(8, self.limits.cloud_claim_limit(2)))
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
             # When Crawlee BASE_URL is configured, never spawn local Chromium for
             # browser social — Playwright orphans drove child_processes~500/OOM.

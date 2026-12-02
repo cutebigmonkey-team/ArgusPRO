@@ -83,12 +83,16 @@ def platform_mode(platform):
 
 def provider_order(platform):
     """Apify before Oracle for Apify-primary platforms; Oracle then Apify otherwise."""
+    platform = (platform or '').lower()
     crawlee = ('crawlee_cloud', crawlee_base(), os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '')
     apify = (
         'apify', apify_base(),
         os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or '',
     )
-    if platform_mode(platform) == 'primary' and (platform or '').lower() in apify_primary_platforms():
+    # Instagram: native + Oracle only — never spend Apify credits.
+    if platform == 'instagram':
+        return (crawlee,)
+    if platform_mode(platform) == 'primary' and platform in apify_primary_platforms():
         return (apify, crawlee)
     return (crawlee, apify)
 
@@ -119,11 +123,30 @@ def should_escalate(status, items=None):
     return status in ESCALATE or status.startswith('robots_') or status.startswith('http_5')
 
 
-def actor_id(platform):
-    env = os.getenv('ARGUS_CLOUD_ACTOR_' + platform.upper(), '').strip()
-    if env:
-        return env
+def _looks_like_apify_actor(value):
+    value = (value or '').strip()
+    return bool(value) and ('~' in value or '/' in value) and not value.startswith('argus-')
+
+
+def actor_id(platform, provider='apify'):
+    """Resolve Actor id per provider.
+
+    Hostless often sets ARGUS_CLOUD_ACTOR_* to Oracle aliases (argus-*-public).
+    Those must not be sent to api.apify.com — use pinned Apify ids instead.
+    """
+    platform = (platform or '').lower()
     row = PINS.get('actors', {}).get(platform) or {}
+    if provider == 'crawlee_cloud':
+        env = os.getenv('ARGUS_CLOUD_ACTOR_' + platform.upper(), '').strip()
+        if env:
+            return env
+        return (row.get('crawlee_name') or row.get('id') or '').strip()
+    env = os.getenv('ARGUS_APIFY_ACTOR_' + platform.upper(), '').strip()
+    if env:
+        return env.replace('/', '~')
+    cloud_env = os.getenv('ARGUS_CLOUD_ACTOR_' + platform.upper(), '').strip()
+    if _looks_like_apify_actor(cloud_env):
+        return cloud_env.replace('/', '~')
     return (row.get('id') or '').strip()
 
 
@@ -343,13 +366,16 @@ def actor_input_many(platform, sources, limit):
         body = {}
         if urls:
             body['postUrls'] = urls
+            body['startUrls'] = [{'url': u} for u in urls]
         if usernames:
             body['usernames'] = usernames
         if not body:
             raise ValueError('invalid_source')
         body.update(
-            maxResults=limit * max(1, len(sources)), includeReplies=True, maxRepliesPerPost=5,
-            expandFromProfiles=False, expandFromSearch=False,
+            maxResults=limit * max(1, len(sources)),
+            resultsLimit=limit * max(1, len(sources)),
+            includeReplies=True, includeComments=True, maxRepliesPerPost=5,
+            maxComments=20, expandFromProfiles=False, expandFromSearch=False,
         )
         return body
     if platform == 'instagram':
@@ -359,12 +385,16 @@ def actor_input_many(platform, sources, limit):
         return {
             'startUrls': [{'url': u} for u in urls],
             'resultsLimit': limit * max(1, len(sources)),
-            'includeComments': True,
+            'includeComments': True, 'maxComments': 20,
         }
     if platform == 'x':
-        body = {'maxItems': limit * max(1, len(sources))}
+        body = {
+            'maxItems': limit * max(1, len(sources)),
+            'includeSearchTerms': False,
+            'addUserInfo': False,
+        }
         if urls:
-            body['startUrls'] = [u if isinstance(u, str) else u for u in urls]
+            body['startUrls'] = [{'url': u} for u in urls]
         if handles:
             # apidojo~tweet-scraper public schema uses twitterHandles.
             body['twitterHandles'] = handles
@@ -375,26 +405,37 @@ def actor_input_many(platform, sources, limit):
         return {
             'startUrls': [{'url': u} for u in urls],
             'resultsPerPage': limit,
-            'shouldDownloadVideos': False, 'includeComments': True,
+            'shouldDownloadVideos': False,
+            'shouldDownloadCovers': False,
+            'includeComments': True,
+            'commentsPerPost': 10,
         }
     if platform == 'facebook':
         return {
             'startUrls': [{'url': u} for u in urls],
             'resultsLimit': limit * max(1, len(sources)),
-            'captionText': True, 'includeComments': True,
+            'captionText': True,
+            'includeComments': True,
+            'commentsLimit': 15,
+            'onlyPosts': False,
         }
     if platform == 'vk':
         return {
             'startUrls': [{'url': u} for u in urls],
             'targets': urls,
+            'urls': urls,
             'maxPosts': limit * max(1, len(sources)),
+            'resultsLimit': limit * max(1, len(sources)),
             'includeComments': True, 'maxCommentsPerPost': 20,
         }
     if platform == 'ok':
         return {
             'startUrls': [{'url': u} for u in urls],
+            'urls': urls,
             'maxPosts': limit * max(1, len(sources)),
+            'resultsLimit': limit * max(1, len(sources)),
             'includeComments': True,
+            'maxComments': 15,
         }
     raise ValueError('unsupported_platform')
 
@@ -619,11 +660,14 @@ async def try_provider(name, base, token, sources, limit):
     if isinstance(sources, dict):
         sources = [sources]
     platform = sources[0]['platform']
-    actor = actor_id(platform)
+    actor = actor_id(platform, provider=name)
     attempt = {
         'tool': name, 'provider': name, 'posts': 0, 'comments': 0,
         'platform': platform, 'batch_size': len(sources),
     }
+    if name == 'apify' and platform == 'instagram':
+        attempt['status'] = 'skipped_platform_policy'
+        return {s['id']: [] for s in sources}, attempt
     if not base or not token:
         attempt['status'] = 'not_configured'
         return {s['id']: [] for s in sources}, attempt

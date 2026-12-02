@@ -97,8 +97,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             origins = catalog_origins(store,register=not manifest['sample'])
             package_id = manifest['package_id']
             if package_id in previous['packages']:
+                # Retried packages must still expose a concrete delta list. Missing
+                # collection_deltas used to raise archive_delta_unavailable and
+                # permanently stall Hostless pending_results / RAM drain.
+                keys = (previous.get('collection_deltas') or {}).get(package_id)
                 return {'status':'already_imported','posts':len(previous['items']),
-                        'new_keys':previous.get('collection_deltas', {}).get(package_id)}
+                        'new_keys':[] if keys is None else list(keys)}
             observations = posts
             if changes_only:
                 from publish_hourly import changes

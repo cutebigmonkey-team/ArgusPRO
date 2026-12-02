@@ -97,9 +97,9 @@
     "daily_apify_run_budget": 48,
     "monthly_apify_usd_budget": 4.5,
     "reserve_usd_per_run": 0.05,
-    "batch_size": 4,
-    "batch_wait_seconds": 2.0,
-    "min_interval_seconds": 900,
+    "batch_size": 6,
+    "batch_wait_seconds": 1.5,
+    "min_interval_seconds": 600,
     "max_usd_per_run": 0.08,
     "platforms_allowlist": [
       "facebook",
@@ -107,7 +107,8 @@
       "tiktok",
       "vk",
       "ok",
-      "threads"
+      "threads",
+      "instagram"
     ],
     "apify_primary_platforms": [
       "facebook",
@@ -118,6 +119,6 @@
     ]
   },
   "coverage_math": {
-    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace daily runs. TikTok stays native-first. Exhausted credits fail closed to Oracle then native."
+    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace daily runs. TikTok stays native-first. Instagram uses Oracle only (no Apify). Exhausted credits fail closed to Oracle then native."
   }
 }
