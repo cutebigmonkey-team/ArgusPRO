@@ -3,6 +3,9 @@ import {validatePreferences,defaults} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
+const AUTH_TIMEOUT_MS=12000;
+const DRIVE_TIMEOUT_MS=20000;
+const GSI_TIMEOUT_MS=8000;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
 const submissionName='argus-site-source-v1.json';
@@ -22,6 +25,28 @@ function authBase() {
     if(base.username||base.password||base.search||base.hash||base.pathname!=='/') throw new Error();
     return base;
   } catch { return null; }
+}
+function abortError(kind='drive') {
+  const message=kind==='auth'
+    ? 'Сервер входу не відповів вчасно. Перевірте мережу або спробуйте знову.'
+    : 'Читання архіву перевищило ліміт очікування. Інтерфейс уже доступний — оновіть стрічку пізніше.';
+  return Object.assign(new Error(message),{status:408, timeout:true});
+}
+function withTimeout(ms, kind='drive') {
+  const controller=new AbortController();
+  controllers.add(controller);
+  const timer=setTimeout(()=>controller.abort(),ms);
+  return {
+    signal:controller.signal,
+    done(){clearTimeout(timer);controllers.delete(controller);},
+    failed(error){
+      if(error?.name==='AbortError') throw abortError(kind);
+      throw error;
+    },
+  };
+}
+export function emptyArchive() {
+  return {items:[],packages:[],updated_at:null,snapshot_sha256:null};
 }
 export const passwordAuthReady = !!authBase();
 export function requiresPasswordChange() { return mustChangePassword; }
@@ -43,13 +68,15 @@ export function prepareSignIn() {
   if(!secure) return Promise.reject(new Error('Для входу потрібне HTTPS-з’єднання. Власник завершує налаштування сертифіката сайту.'));
   if(!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
   if(window.google?.accounts?.oauth2) return Promise.resolve();
-  return new Promise((resolve,reject)=>{
+  if(prepareSignIn.pending) return prepareSignIn.pending;
+  prepareSignIn.pending=new Promise((resolve,reject)=>{
     const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;
-    const timeout=setTimeout(()=>reject(new Error('Google-вхід не завантажився. Оновіть сторінку.')),15000);
+    const timeout=setTimeout(()=>reject(new Error('Google-вхід не завантажився за '+Math.round(GSI_TIMEOUT_MS/1000)+' с. Оновіть сторінку.')),GSI_TIMEOUT_MS);
     script.onload=()=>{clearTimeout(timeout);resolve();};
     script.onerror=()=>{clearTimeout(timeout);reject(new Error('Не вдалося завантажити Google-вхід. Оновіть сторінку.'));};
     document.head.append(script);
-  });
+  }).finally(()=>{prepareSignIn.pending=null;});
+  return prepareSignIn.pending;
 }
 export function clearSession() {
   analysisCache=null;
@@ -90,39 +117,55 @@ export async function passwordSignIn(username, password) {
   const base=authBase();
   if (!base) throw new Error('Сервер логіна ще не підключено власником.');
   const current=generation;
-  const response=await fetch(new URL('/api/auth/login', base), {
-    method:'POST', credentials:'include', cache:'no-store', redirect:'error',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({username, password}),
-  });
-  const data=await response.json().catch(()=>({}));
-  if (!response.ok || !data.session_token) {
-    throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/login', base), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username, password}),
+      signal:timed.signal,
+    });
+    const data=await response.json().catch(()=>({}));
+    if (!response.ok || !data.session_token) {
+      throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
+    }
+    if (current!==generation) throw new Error('Вхід скасовано.');
+    authMode='password';
+    sessionToken=data.session_token;
+    mustChangePassword=!!data.must_change_password;
+    token='password-session';
+    expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+    return data;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
   }
-  if (current!==generation) throw new Error('Вхід скасовано.');
-  authMode='password';
-  sessionToken=data.session_token;
-  mustChangePassword=!!data.must_change_password;
-  token='password-session';
-  expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
-  return data;
 }
 export async function changePassword(currentPassword, newPassword) {
   const base=authBase();
   if (authMode!=='password' || !sessionToken || !base) throw new Error('Сеанс логіна відсутній.');
-  const response=await fetch(new URL('/api/auth/change-password', base), {
-    method:'POST', credentials:'include', cache:'no-store', redirect:'error',
-    headers:{'Content-Type':'application/json', Authorization:'Bearer '+sessionToken},
-    body:JSON.stringify({current_password:currentPassword, new_password:newPassword}),
-  });
-  const data=await response.json().catch(()=>({}));
-  if (!response.ok || !data.session_token) {
-    throw Object.assign(new Error(data.error || 'Не вдалося змінити пароль.'),{status:response.status});
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/change-password', base), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer '+sessionToken},
+      body:JSON.stringify({current_password:currentPassword, new_password:newPassword}),
+      signal:timed.signal,
+    });
+    const data=await response.json().catch(()=>({}));
+    if (!response.ok || !data.session_token) {
+      throw Object.assign(new Error(data.error || 'Не вдалося змінити пароль.'),{status:response.status});
+    }
+    sessionToken=data.session_token;
+    mustChangePassword=false;
+    expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+    return data;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
   }
-  sessionToken=data.session_token;
-  mustChangePassword=false;
-  expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
-  return data;
 }
 async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
   const base=authBase();
@@ -130,13 +173,13 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
   if (mustChangePassword && !path.startsWith('/api/auth/')) {
     throw Object.assign(new Error('Спочатку змініть тимчасовий пароль.'),{status:403, must_change_password:true});
   }
-  const controller=new AbortController(), current=generation;
-  controllers.add(controller);
-  const timeout=setTimeout(()=>controller.abort(),90000);
+  const current=generation;
+  const timed=withTimeout(path.startsWith('/api/auth/')?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,
+    path.startsWith('/api/auth/')?'auth':'drive');
   try {
     const response=await fetch(new URL(path, base), {
       credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
-      headers:{Authorization:'Bearer '+sessionToken}, signal:controller.signal,
+      headers:{Authorization:'Bearer '+sessionToken}, signal:timed.signal,
     });
     if (!response.ok) {
       if (response.status===401) clearSession();
@@ -160,7 +203,11 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
     const bytes=new Uint8Array(total); let offset=0;
     for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
     return bytes;
-  } finally { clearTimeout(timeout); controllers.delete(controller); }
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
 }
 async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'POST':'GET') {
   if (authMode==='password') {
@@ -175,13 +222,12 @@ async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'P
     throw Object.assign(new Error('Непідтримуваний запит архіву.'),{status:400});
   }
   if (!token || Date.now()>=expires) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
-  const controller=new AbortController(), current=generation;
-  controllers.add(controller);
-  const timeout=setTimeout(()=>controller.abort(),90000);
+  const current=generation;
+  const timed=withTimeout(DRIVE_TIMEOUT_MS,'drive');
   try {
     const response=await fetch(api+path,{method,body:metadata?JSON.stringify(metadata):undefined,
       headers:{Authorization:'Bearer '+auth,...(metadata?{'Content-Type':'application/json'}:{})},cache:'no-store',
-      credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
+      credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:timed.signal});
     if (!response.ok) {
       if (response.status===401) clearSession();
       throw Object.assign(new Error([403,404].includes(response.status)
@@ -200,7 +246,11 @@ async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'P
     const bytes=new Uint8Array(total); let offset=0;
     for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
     return bytes;
-  } finally { clearTimeout(timeout); controllers.delete(controller); }
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
 }
 const json=async path=>JSON.parse(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
 async function named(name) {

@@ -33,7 +33,16 @@ $('archive-link').href='../archive/'; $('monitor-link').href='../monitor/';
 $('title').textContent=monitor?'Моніторинг колекторів':'Матеріали';
 $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХІВ';
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
-drive.prepareSignIn().then(()=>{$('signin').disabled=false;}).catch(e=>{$('login-error').textContent=e.message;});
+function syncAuthButtons() {
+  $('signin').disabled=!drive.secure || !drive.ready;
+  $('signin-password').hidden=!drive.passwordAuthReady;
+  $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
+}
+syncAuthButtons();
+drive.prepareSignIn().then(()=>{syncAuthButtons();}).catch(e=>{
+  $('login-error').textContent=drive.passwordAuthReady ? (e.message+' Можна увійти за логіном.') : e.message;
+  syncAuthButtons();
+});
 function showAuth(mode='google') {
   $('signin').hidden=mode!=='google';
   $('signin-password').hidden=mode==='change' || !drive.passwordAuthReady;
@@ -48,16 +57,23 @@ function login(message='') {
   if($('control-publication-result')){$('control-publication-result').textContent='';$('control-publication-url').value='';}
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
   $('sample').value='all'; $('workspace').hidden=true; $('login').hidden=false; $('logout').hidden=true;
-  $('signin').disabled=!drive.secure || !drive.ready; $('login-error').textContent=message;
+  $('login-error').textContent=message;
   showAuth('google');
-  $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
+  syncAuthButtons();
 }
 async function openWorkspace(current) {
-  archive=await drive.readArchive();if(current!==session)return;
-  preferences=(await drive.readPreferences()).value;if(current!==session)return;applyPreferences();
   document.body.classList.remove('login-view');
   $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
-  await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
+  $('status').textContent='Сеанс підтверджено. Завантажую архів…';
+  clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
+  try {
+    preferences=(await drive.readPreferences()).value;
+    if(current!==session)return;
+    applyPreferences();
+  } catch(e) {
+    if(current===session && [401,403,404].includes(e.status)) throw e;
+  }
+  await refresh();
 }
 function stat(label,value) {const el=node('div','','stat');el.append(node('span',label),node('strong',String(value)));return el;}
 function sourceLink(url,label) {
@@ -204,14 +220,17 @@ async function refresh() {
 $('signin').onclick=async()=>{
   $('signin').disabled=true;$('login-error').textContent='';const current=session;
   try {
+    if(!window.google?.accounts?.oauth2) {
+      $('login-error').textContent='Підключення Google Sign-In…';
+      await drive.prepareSignIn();
+      if(current!==session)return;
+      $('login-error').textContent='';
+    }
     await drive.signIn(); if(current!==session)return;
-    // Verify actual folder access before displaying the workspace.
     await openWorkspace(current);
   } catch(e) {if(current===session) login(e.message);}
-  finally {$('signin').disabled=false;}
+  finally {syncAuthButtons();}
 };
-$('signin-password').hidden=!drive.passwordAuthReady;
-$('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
 $('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); const u=$('login-username'),p=$('login-password-input'); u.value=''; p.value=''; u.setAttribute('autocomplete','off'); p.setAttribute('autocomplete','off'); requestAnimationFrame(()=>{u.value='';p.value='';}); setTimeout(()=>{u.value='';p.value='';},50); };
 $('password-form').onsubmit=async event=>{
   event.preventDefault();$('login-error').textContent='';const current=session;
