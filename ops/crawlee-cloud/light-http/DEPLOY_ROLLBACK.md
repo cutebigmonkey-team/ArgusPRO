@@ -42,3 +42,10 @@ In Hostless UI for `argus-collectors-v2` add:
 - `ARGUS_CLOUD_SKIP_LOCAL_BROWSER` = `1`
 
 Then confirm Oracle access log shows `POST /v2/acts/...` from Hostless (not only scanners).
+
+
+## Active production recovery (2026-12-02)
+
+- Active deploy: `65618d33de1958723fbeaf81a70e8bf260e659dc`
+- Rollback: `24aaacbf0073762da973bc4f77cd4f6776b1ab42`
+- MODE remains `fallback` until Oracle returns usable publications.
