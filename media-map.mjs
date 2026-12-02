@@ -49,18 +49,21 @@ function loadScript(src) {
 }
 
 function basemap(theme) {
-  const id = theme === 'light' ? 'light_all' : 'dark_all';
+  // Public ArcGIS canvas tiles — no ARGUS API key embedded in the frontend.
+  const layer = theme === 'light'
+    ? 'Canvas/World_Light_Gray_Base'
+    : 'Canvas/World_Dark_Gray_Base';
   return {
     version: 8,
     sources: {
-      carto: {
+      basemap: {
         type: 'raster',
-        tiles: [`https://a.basemaps.cartocdn.com/${id}/{z}/{x}/{y}.png`],
+        tiles: [`https://services.arcgisonline.com/ArcGIS/rest/services/${layer}/MapServer/tile/{z}/{y}/{x}`],
         tileSize: 256,
-        attribution: '© CARTO © OpenStreetMap contributors',
+        attribution: 'Tiles © Esri · © OpenStreetMap contributors',
       },
     },
-    layers: [{id: 'carto', type: 'raster', source: 'carto'}],
+    layers: [{id: 'basemap', type: 'raster', source: 'basemap'}],
   };
 }
 
