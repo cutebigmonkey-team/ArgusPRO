@@ -17,7 +17,7 @@
       "anonymous_public": true,
       "comments": true,
       "max_usd_per_run": 0.05,
-      "notes": "Retained for optional allowlist use; not in the six-platform Apify primary set."
+      "notes": "Native + Oracle only. Never spend Apify credits on Instagram posts or comments. Retained pin is not in the Apify primary set."
     },
     "facebook": {
       "id": "apify~facebook-posts-scraper",
@@ -116,9 +116,17 @@
       "vk",
       "ok",
       "threads"
+    ],
+    "apify_comment_platforms": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads"
     ]
   },
   "coverage_math": {
-    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace daily runs. TikTok stays native-first. Instagram uses Oracle only (no Apify). Exhausted credits fail closed to Oracle then native."
+    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace 48 daily runs shared by posts and comments. TikTok stays native-first. Instagram uses Native+Oracle only (no Apify). Exhausted credits fail closed to Oracle then native. Comments never get a separate Apify purse."
   }
 }

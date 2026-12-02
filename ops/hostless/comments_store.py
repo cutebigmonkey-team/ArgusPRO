@@ -24,12 +24,25 @@ from drive_store import encoded
 from comment_schedule import delay, retry_seconds
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
-PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit','x','vk','ok','max')
+PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit',
+           'x','vk','ok','max','mailru','rutube','whatsapp')
 # Bound in-flight comment bodies retained in PostgreSQL before Drive archival.
 MAX_LIVE_COMMENT_BYTES=32*1024**2
 MAX_PUBLISH_COMMENTS=500
 MAX_PUBLISH_VERSIONS=500
 PAGE_SIZE=100
+# Cloud tokens for Oracle/Apify comment escalation. Never pass DB/Drive/registry secrets.
+# Anonymous-only still allows these: no social logins/cookies, only public cloud providers.
+CLOUD_COMMENT_ENV=frozenset({
+    'ARGUS_CLOUD_PROVIDERS','ARGUS_CRAWLEE_CLOUD_BASE_URL','ARGUS_CRAWLEE_CLOUD_TOKEN',
+    'ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN','ARGUS_APIFY_DAILY_RUN_BUDGET',
+    'ARGUS_APIFY_MONTHLY_USD_BUDGET','ARGUS_APIFY_RESERVE_USD_PER_RUN',
+    'ARGUS_CLOUD_PLATFORMS','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
+    'ARGUS_CLOUD_ACTOR_FACEBOOK','ARGUS_CLOUD_ACTOR_INSTAGRAM','ARGUS_CLOUD_ACTOR_THREADS',
+    'ARGUS_CLOUD_ACTOR_TIKTOK','ARGUS_CLOUD_ACTOR_X','ARGUS_CLOUD_ACTOR_VK','ARGUS_CLOUD_ACTOR_OK',
+    'ARGUS_APIFY_ACTOR_FACEBOOK','ARGUS_APIFY_ACTOR_THREADS','ARGUS_APIFY_ACTOR_TIKTOK',
+    'ARGUS_APIFY_ACTOR_X','ARGUS_APIFY_ACTOR_VK','ARGUS_APIFY_ACTOR_OK',
+})
 
 
 def iso(now):return datetime.fromtimestamp(now,timezone.utc).isoformat()
@@ -60,15 +73,25 @@ def normalize(post,row,now):
     text=row.get('text')
     if not external or not isinstance(text,str) or not text.strip():return None
     parent=row.get('parent_id')
-    return dict(id=key(post['platform'],post['id'],external),external_id=external[:300],post_id=post['id'],
+    provider=row.get('collection_provider') or row.get('provider')
+    if provider not in ('native','oracle','apify'):provider=None
+    published=timestamp(row.get('published_at')) or timestamp(row.get('timestamp')) or timestamp(row.get('created_at'))
+    media=row.get('media') if isinstance(row.get('media'),list) else None
+    if media is not None:
+        media=[m for m in media if isinstance(m,str) and m.startswith('https://')][:8] or None
+    value=dict(id=key(post['platform'],post['id'],external),external_id=external[:300],post_id=post['id'],
         platform=post['platform'],source_id=post.get('source_id',''),source_name=post.get('source_name',''),
         post_url=post.get('url',''),post_text=(post.get('text') or post.get('title') or '')[:600],
         origin=post.get('origin','unknown'),parent_id=key(post['platform'],post['id'],parent) if parent else None,
         author=str(row.get('author') or '')[:200],text=text[:16000],url=str(row.get('url') or '')[:2048],
-        published_at=timestamp(row.get('published_at')),updated_at=timestamp(row.get('updated_at')),
+        published_at=published,updated_at=timestamp(row.get('updated_at')),
         published_at_precision='approximate' if row.get('published_at_precision')=='approximate' else 'source',
         collected_at=iso(now),likes=row.get('likes') if type(row.get('likes')) is int else None,
+        reply_count=row.get('reply_count') if type(row.get('reply_count')) is int else None,
         sentiment='unknown',collection_status='partial')
+    if provider:value['collection_provider']=provider
+    if media:value['media']=media
+    return value
 
 
 class Comments:
@@ -161,6 +184,9 @@ class Comments:
                     value['collected_at']=previous['collected_at']
                     if all(previous.get(k)==value.get(k) for k in ('text','platform','published_at')) and previous.get('analysis'):
                         value['analysis']=previous['analysis'];value['sentiment']=previous.get('sentiment','unknown')
+                    # Preserve first observed collection_provider unless a richer provider lands.
+                    if previous.get('collection_provider') and not value.get('collection_provider'):
+                        value['collection_provider']=previous['collection_provider']
                     if value==previous:continue
                     payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
             else:
@@ -314,12 +340,14 @@ class Comments:
                 answer=dict(rows=[],status='unsupported',reason='comment_adapter_not_available')
                 self.acknowledge(job,answer)
             else:
-                allowed={'PATH','HOME','LANG','SSL_CERT_FILE','ARGUS_YOUTUBE_API_KEY','YOUTUBE_API_KEY',
-                    'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'}
-                from comment_official import ENVIRONMENT
-                allowed.update(ENVIRONMENT)
-                if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
-                    allowed={'PATH','HOME','LANG','SSL_CERT_FILE'}
+                # Anonymous-only blocks social logins/sessions, not public Oracle/Apify tokens.
+                allowed={'PATH','HOME','LANG','SSL_CERT_FILE'}
+                allowed.update(CLOUD_COMMENT_ENV)
+                if os.getenv('ARGUS_ANONYMOUS_ONLY')!='1':
+                    allowed.update({'ARGUS_YOUTUBE_API_KEY','YOUTUBE_API_KEY',
+                        'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'})
+                    from comment_official import ENVIRONMENT
+                    allowed.update(ENVIRONMENT)
                 env={k:v for k,v in os.environ.items() if k in allowed}
                 try:
                     output=tempfile.TemporaryFile()

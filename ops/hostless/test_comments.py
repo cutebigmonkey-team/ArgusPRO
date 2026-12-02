@@ -1,6 +1,8 @@
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import types
 import urllib.error
@@ -167,6 +169,25 @@ class CommentTests(unittest.TestCase):
         self.c.sync([{**self.post,'id':'p2','platform':'unsupported-platform'}])
         with patch('comments_store.subprocess.Popen',side_effect=OSError('test')):self.c.tick(lambda *a,**k:None)
         self.assertNotIn('pending',self.c.metrics()['statuses'])
+
+    def test_anonymous_mode_keeps_cloud_tokens_not_social_sessions(self):
+        captured={}
+        def fake_popen(cmd,stdin=None,stdout=None,stderr=None,env=None,start_new_session=None):
+            captured['env']=env
+            class Proc:
+                def __init__(self):
+                    self.stdin=tempfile.TemporaryFile();self.pid=1;self.returncode=0
+                def poll(self):return 0
+                def communicate(self):return b'',b''
+            return Proc()
+        with patch.dict(os.environ,{
+            'ARGUS_ANONYMOUS_ONLY':'1','ARGUS_APIFY_TOKEN':'apify-tok',
+            'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_FACEBOOK_COMMENTS_TOKEN':'graph-tok',
+        },clear=False),patch('comments_store.subprocess.Popen',side_effect=fake_popen):
+            self.c.tick(lambda *a,**k:None)
+        self.assertEqual(captured['env'].get('ARGUS_APIFY_TOKEN'),'apify-tok')
+        self.assertNotIn('ARGUS_FACEBOOK_COMMENTS_TOKEN',captured['env'])
+
     def test_upgrade_enables_public_platform_jobs_without_losing_limits(self):
         self.c.sync([{**self.post,'id':'tg','platform':'telegram'},{**self.post,'id':'th','platform':'threads'}])
         self.db.execute("UPDATE comment_jobs SET status='auth_required',reason='telegram_user_session_required',due=? WHERE id='tg'",(self.now+86400,))

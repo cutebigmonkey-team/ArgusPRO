@@ -198,14 +198,16 @@ def max_posts(limit):
 def apify_budget():
     raw = os.getenv('ARGUS_APIFY_DAILY_RUN_BUDGET')
     if raw is None:
-        return int(PINS.get('defaults', {}).get('daily_apify_run_budget', 6))
+        # Shared posts+comments daily run cap (fail closed when exhausted).
+        return int(PINS.get('defaults', {}).get('daily_apify_run_budget', 48))
     return int(raw) if re.fullmatch(r'[0-9]{1,5}', raw or '') else 0
 
 
 def apify_monthly_usd_budget():
     raw = os.getenv('ARGUS_APIFY_MONTHLY_USD_BUDGET')
     if raw is None:
-        return float(PINS.get('defaults', {}).get('monthly_apify_usd_budget', 1.0))
+        # Shared posts+comments monthly USD cap. Comments never get a separate purse.
+        return float(PINS.get('defaults', {}).get('monthly_apify_usd_budget', 4.5))
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', raw or ''):
         return 0.0
     return float(raw)
@@ -608,7 +610,7 @@ def extract_public_comments(raw):
     comments = []
     candidates = []
     for key in ('public_comments', 'comments', 'commentsExtracted', 'replies', 'latestComments'):
-        value = raw.get(key)
+        value = raw.get(key) if isinstance(raw, dict) else None
         if isinstance(value, list) and value:
             candidates = list(value)
             break
@@ -621,13 +623,23 @@ def extract_public_comments(raw):
         if not str(text).strip():
             continue
         user = row.get('user') if isinstance(row.get('user'), dict) else {}
+        parent = row.get('parent_id') or row.get('parentId') or row.get('reply_id')
+        if parent in (None, '', 0, '0'):
+            parent = None
+        likes = row.get('likes')
+        if type(likes) is not int:
+            likes = row.get('likeCount') if type(row.get('likeCount')) is int else row.get('like_count')
+            likes = likes if type(likes) is int else None
         comments.append({
             'id': row.get('id') or row.get('commentId') or row.get('cid'),
             'text': str(text).strip()[:4000],
             'author': row.get('author') or row.get('username') or row.get('ownerUsername') or user.get('username'),
-            'timestamp': row.get('timestamp') or row.get('createdAt') or row.get('date') or row.get('publishedAt'),
+            'published_at': row.get('published_at') or row.get('timestamp') or row.get('createdAt') or row.get('date') or row.get('publishedAt'),
+            'parent_id': str(parent) if parent is not None else None,
+            'likes': likes,
             'public': True,
         })
+        parent_external = comments[-1].get('id')
         # Nested public replies when Actors expose them inline.
         nested = row.get('replies') or row.get('comments') or []
         if isinstance(nested, list):
@@ -641,9 +653,9 @@ def extract_public_comments(raw):
                     'id': child.get('id') or child.get('commentId') or child.get('cid'),
                     'text': str(child_text).strip()[:4000],
                     'author': child.get('author') or child.get('username'),
-                    'timestamp': child.get('timestamp') or child.get('createdAt') or child.get('date'),
+                    'published_at': child.get('published_at') or child.get('timestamp') or child.get('createdAt'),
+                    'parent_id': str(parent_external) if parent_external is not None else None,
                     'public': True,
-                    'reply': True,
                 })
         if len(comments) >= 50:
             break
@@ -893,6 +905,7 @@ async def try_provider(name, base, token, sources, limit):
         'tool': name, 'provider': name, 'posts': 0, 'comments': 0,
         'platform': platform, 'batch_size': len(sources),
     }
+    # Instagram comments/posts never burn Apify credits; Oracle/native only.
     if name == 'apify' and platform == 'instagram':
         attempt['status'] = 'skipped_platform_policy'
         return {s['id']: [] for s in sources}, attempt
