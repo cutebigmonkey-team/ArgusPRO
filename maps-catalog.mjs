@@ -4,6 +4,7 @@ export const FRAME_ALLOWLIST = Object.freeze([
   'https://alerts.in.ua',
   'https://globalmap.io',
   'https://dimap.live',
+  'https://mapa.ua',
 ]);
 
 export const IFRAME_PERMISSIONS = 'accelerometer; clipboard-write; encrypted-media; fullscreen; geolocation; gyroscope; picture-in-picture; web-share';
@@ -16,7 +17,7 @@ export const STORAGE_KEY = 'argus-maps-v1';
 
 /**
  * @type {ReadonlyArray<{
- *   id:string, group:'argus'|'external', nameUk:string, nameEn:string,
+ *   id:string, group:'argus', nameUk:string, nameEn:string,
  *   url:string, embedUrl?:string, mode:MapMode, themeSupport?:boolean,
  *   attribution:string, noteUk:string, noteEn:string, disclaimerUk?:string, disclaimerEn?:string,
  *   blockReason?:string
@@ -45,38 +46,12 @@ export const MAPS = Object.freeze([
     mode: 'iframe',
     themeSupport: true,
     attribution: 'DIMAP.LIVE · OSINT aggregator · OpenFreeMap / © OpenStreetMap',
-    noteUk: 'Існуюча карта ARGUS. OSINT-агрегатор повітряних тривог і відкритих позначок.',
-    noteEn: 'Existing ARGUS map. OSINT aggregator for alerts and public markers.',
-  },
-  {
-    id: 'nahr',
-    group: 'external',
-    nameUk: 'NAHR Map',
-    nameEn: 'NAHR Map',
-    url: 'https://map.nahr.uk/#52.308,35.154,6.2&f=drone',
-    mode: 'external',
-    themeSupport: false,
-    attribution: 'NAHR Map',
-    noteUk: 'Вбудовування заборонене провайдером (X-Frame-Options: DENY, frame-ancestors none).',
-    noteEn: 'Embedding blocked by the provider (X-Frame-Options: DENY, frame-ancestors none).',
-    blockReason: 'x-frame-options-deny',
-  },
-  {
-    id: 'mapa-ua',
-    group: 'external',
-    nameUk: 'MAPA UA',
-    nameEn: 'MAPA UA',
-    url: 'https://mapa.ua/#lang=ua&mode=dark',
-    mode: 'external',
-    themeSupport: true,
-    attribution: 'mapa.ua',
-    noteUk: 'Вбудовування обмежене (X-Frame-Options: SAMEORIGIN). Відкрийте оригінал; mode=dark|light підтримується в URL.',
-    noteEn: 'Embedding limited (X-Frame-Options: SAMEORIGIN). Open the original; mode=dark|light is URL-supported.',
-    blockReason: 'x-frame-options-sameorigin',
+    noteUk: 'Карта ARGUS. OSINT-агрегатор повітряних тривог і відкритих позначок.',
+    noteEn: 'ARGUS map. OSINT aggregator for alerts and public markers.',
   },
   {
     id: 'alerts',
-    group: 'external',
+    group: 'argus',
     nameUk: 'Карта повітряних тривог',
     nameEn: 'Air-raid alerts map',
     url: 'https://alerts.in.ua/',
@@ -84,12 +59,25 @@ export const MAPS = Object.freeze([
     mode: 'iframe',
     themeSupport: false,
     attribution: 'alerts.in.ua',
-    noteUk: 'Офіційна інтерактивна карта повітряних тривог. Без X-Frame-Options у відповіді провайдера.',
-    noteEn: 'Official interactive air-raid alert map. Provider response has no X-Frame-Options.',
+    noteUk: 'Інтерактивна карта повітряних тривог відкривається всередині ARGUS.',
+    noteEn: 'Interactive air-raid alert map opens inside ARGUS.',
+  },
+  {
+    id: 'mapa-ua',
+    group: 'argus',
+    nameUk: 'MAPA UA',
+    nameEn: 'MAPA UA',
+    url: 'https://mapa.ua/#lang=ua&mode=dark',
+    embedUrl: 'https://mapa.ua/embed#lang=ua&mode=dark',
+    mode: 'iframe',
+    themeSupport: true,
+    attribution: 'mapa.ua',
+    noteUk: 'Офіційний embed mapa.ua (frame-ancestors *) відкривається всередині ARGUS.',
+    noteEn: 'Official mapa.ua embed (frame-ancestors *) opens inside ARGUS.',
   },
   {
     id: 'deepstate',
-    group: 'external',
+    group: 'argus',
     nameUk: 'DeepStateMap',
     nameEn: 'DeepStateMap',
     url: 'https://deepstatemap.live/#6/49.4383200/32.0526800',
@@ -97,40 +85,12 @@ export const MAPS = Object.freeze([
     mode: 'iframe',
     themeSupport: false,
     attribution: 'DeepStateMAP',
-    noteUk: 'Мапа лінії зіткнення DeepState. Без X-Frame-Options у відповіді провайдера.',
-    noteEn: 'DeepState front-line map. Provider response has no X-Frame-Options.',
-  },
-  {
-    id: 'ukrdaily',
-    group: 'external',
-    nameUk: 'Ukraine Daily Update',
-    nameEn: 'Ukraine Daily Update',
-    url: 'https://map.ukrdailyupdate.com/?lat=49.557623&lng=32.038193&z=12&d=20788&c=1&l=0',
-    mode: 'external',
-    themeSupport: false,
-    attribution: 'map.ukrdailyupdate.com',
-    noteUk: 'Вбудовування недоступне (Cloudflare challenge + X-Frame-Options: SAMEORIGIN).',
-    noteEn: 'Embedding unavailable (Cloudflare challenge + X-Frame-Options: SAMEORIGIN).',
-    blockReason: 'x-frame-options-sameorigin',
-  },
-  {
-    id: 'ria',
-    group: 'external',
-    nameUk: 'РІА — інтерактивна карта',
-    nameEn: 'RIA interactive map',
-    url: 'https://ria.ru/20220622/spetsoperatsiya-1795199102.html?in=t',
-    mode: 'external',
-    themeSupport: false,
-    attribution: 'РИА Новости (російське державне медіа)',
-    noteUk: 'Сторінка новини російського державного медіа. Інтерактивний картографічний компонент із цього середовища не підтверджено; дані не є незалежно перевіреними.',
-    noteEn: 'Russian state-media news page. An interactive map component was not verified from this environment; data is not independently verified.',
-    disclaimerUk: 'Російське державне медіа. Інформація не є незалежно перевіреною ARGUS і може містити пропаганду.',
-    disclaimerEn: 'Russian state media. Information is not independently verified by ARGUS and may include propaganda.',
-    blockReason: 'unverified-map-component',
+    noteUk: 'Мапа лінії зіткнення DeepState відкривається всередині ARGUS.',
+    noteEn: 'DeepState front-line map opens inside ARGUS.',
   },
   {
     id: 'globalmap',
-    group: 'external',
+    group: 'argus',
     nameUk: 'GlobalMap',
     nameEn: 'GlobalMap',
     url: 'https://globalmap.io/ru/',
@@ -138,8 +98,49 @@ export const MAPS = Object.freeze([
     mode: 'iframe',
     themeSupport: false,
     attribution: 'globalmap.io',
-    noteUk: 'Глобальна інтерактивна карта. Без X-Frame-Options у відповіді провайдера.',
-    noteEn: 'Global interactive map. Provider response has no X-Frame-Options.',
+    noteUk: 'GlobalMap відкривається всередині ARGUS.',
+    noteEn: 'GlobalMap opens inside ARGUS.',
+  },
+  {
+    id: 'nahr',
+    group: 'argus',
+    nameUk: 'NAHR Map',
+    nameEn: 'NAHR Map',
+    url: 'https://map.nahr.uk/#52.308,35.154,6.2&f=drone',
+    mode: 'external',
+    themeSupport: false,
+    attribution: 'NAHR Map',
+    noteUk: 'Провайдер забороняє iframe (X-Frame-Options: DENY). Карта лишається в каталозі ARGUS; відкрийте оригінал з панелі.',
+    noteEn: 'Provider forbids iframe (X-Frame-Options: DENY). The map stays in the ARGUS catalog; open the original from the toolbar.',
+    blockReason: 'x-frame-options-deny',
+  },
+  {
+    id: 'ukrdaily',
+    group: 'argus',
+    nameUk: 'Ukraine Daily Update',
+    nameEn: 'Ukraine Daily Update',
+    url: 'https://map.ukrdailyupdate.com/?lat=49.557623&lng=32.038193&z=12&d=20788&c=1&l=0',
+    mode: 'external',
+    themeSupport: false,
+    attribution: 'map.ukrdailyupdate.com',
+    noteUk: 'Провайдер блокує iframe (Cloudflare + SAMEORIGIN). Карта в каталозі ARGUS; відкрийте оригінал з панелі.',
+    noteEn: 'Provider blocks iframe (Cloudflare + SAMEORIGIN). The map stays in the ARGUS catalog; open the original from the toolbar.',
+    blockReason: 'x-frame-options-sameorigin',
+  },
+  {
+    id: 'ria',
+    group: 'argus',
+    nameUk: 'РІА — інтерактивна карта',
+    nameEn: 'RIA interactive map',
+    url: 'https://ria.ru/20220622/spetsoperatsiya-1795199102.html?in=t',
+    mode: 'external',
+    themeSupport: false,
+    attribution: 'РИА Новости (російське державне медіа)',
+    noteUk: 'Сторінка російського державного медіа. Вбудовування не підтверджено; дані не є незалежно перевіреними.',
+    noteEn: 'Russian state-media page. Embedding was not verified; data is not independently verified.',
+    disclaimerUk: 'Російське державне медіа. Інформація не є незалежно перевіреною ARGUS і може містити пропаганду.',
+    disclaimerEn: 'Russian state media. Information is not independently verified by ARGUS and may include propaganda.',
+    blockReason: 'unverified-map-component',
   },
 ]);
 
@@ -152,10 +153,13 @@ export function defaultMapId() {
 }
 
 export function themedExternalUrl(entry, theme) {
-  if (!entry?.url) return '';
-  if (entry.id !== 'mapa-ua') return entry.url;
+  if (!entry) return '';
   const mode = theme === 'light' ? 'light' : 'dark';
-  return entry.url.replace(/mode=(dark|light)/, 'mode=' + mode);
+  const base = entry.embedUrl || entry.url || '';
+  if (!base) return '';
+  if (entry.id !== 'mapa-ua') return base;
+  if (/mode=(dark|light)/.test(base)) return base.replace(/mode=(dark|light)/, 'mode=' + mode);
+  return 'https://mapa.ua/embed#lang=ua&mode=' + mode;
 }
 
 export function isFrameAllowed(url) {
