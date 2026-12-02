@@ -23,8 +23,8 @@ class DurableSchedule(unittest.TestCase):
         return self.db.execute('SELECT * FROM comment_jobs WHERE id=?',(id,)).fetchone()
 
     def test_targets_and_activity_decay(self):
-        self.assertEqual(interval(300,0,0,self.now),120)
-        self.assertEqual(interval(90000,self.now-100,0,self.now),180)
+        self.assertEqual(interval(300,0,0,self.now),300)
+        self.assertEqual(interval(90000,self.now-100,0,self.now),300)
         self.assertEqual(interval(36000,0,0,self.now),600)
         self.assertEqual(interval(200000,0,0,self.now),1800)
         self.assertEqual(interval(900000,0,0,self.now),21600)
@@ -62,7 +62,7 @@ class DurableSchedule(unittest.TestCase):
 
     def test_backfill_cannot_starve_live_or_continuation(self):
         self.c.acknowledge(self.job(),dict(status='success',rows=[dict(id='a',text='Fresh')]))
-        self.now+=121
+        self.now+=301  # priority active interval is 300s
         old=[{**self.post,'id':str(i),'published_at':iso(self.now-864000),'url':'https://t.me/channel/'+str(i+10)} for i in range(100)]
         self.c.sync(old)
         # An active lane must select the live discussion even with 100 unchecked jobs.

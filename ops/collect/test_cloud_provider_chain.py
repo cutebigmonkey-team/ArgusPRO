@@ -162,6 +162,29 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[1]['tool'], 'crawlee_cloud')
         legacy.assert_awaited_once()
 
+    def test_shared_budget_defaults_match_production_cap(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ('ARGUS_APIFY_DAILY_RUN_BUDGET', 'ARGUS_APIFY_MONTHLY_USD_BUDGET')}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(chain.apify_budget(), 48)
+            self.assertEqual(chain.apify_monthly_usd_budget(), 4.5)
+
+    def test_instagram_never_reserves_apify(self):
+        source = {'platform': 'instagram', 'id': 'ig', 'url': 'https://www.instagram.com/p/ABCDEFGHIJK/'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_ACTOR_INSTAGRAM': 'apify~instagram-scraper',
+            'ARGUS_APIFY_DAILY_RUN_BUDGET': '48',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET': '4.5',
+        }
+        with patch.dict(os.environ, env, clear=False), \
+                patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
+                patch.object(chain, 'run_actor') as run_actor:
+            _, attempt = asyncio.run(chain.try_provider(
+                'apify', chain.apify_base(), 'token', [source], 2))
+        run_actor.assert_not_called()
+        self.assertEqual(attempt['status'], 'skipped_platform_policy')
+
     def test_apify_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
         env = {
