@@ -102,6 +102,21 @@ class IndexedJournalTests(unittest.TestCase):
         self.assertIsNone(self.store.read_json(HEAD))
         self.assertIsNone(self.store.read_json('collection-cursors.json'))
 
+    def test_windowed_bootstrap_survives_verified_replay_byte_cap(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 10):
+            package=self.package(n); report=self.report()
+            report['sources'][0]['canonical_keys']=['rss:item'+str(n)]
+            self.feed.deliver(package, report)
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512, max_bytes=256*1024**2):
+                super().__init__(max_pages=max_pages, max_bytes=2500)
+        with patch('indexed_journal.VerifiedReplay', Tiny):
+            restored=IndexedFeedJournal(self.store)
+            self.addCleanup(restored.close)
+            self.assertGreaterEqual(restored.index.count(), 10)
+
     def test_bootstrap_fetches_each_verified_page_once(self):
         from collections import Counter
         for n in range(1,4):self.feed.deliver(self.package(n),self.report())
