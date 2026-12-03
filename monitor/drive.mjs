@@ -323,21 +323,29 @@ export function readVerifiedBase() {
   return readBaseArchive();
 }
 async function loadArchive(basePromise) {
-  const read=journal;
+  const read=journal, current=generation;
   const base=await basePromise;
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  let step='head_lookup';
   try {
     const file=await named('live-feed.json');
+    step='head_read';
     const head=file?await json('files/'+file.id+'?alt=media'):null;
+    step='sequence';
     return await read(base,head,async cursor=>{
+      step='page_read';
       const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
-      if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
+      if(await checksum(bytes)!==cursor.sha) throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
+      step='page_invalid';
       return parseJson(new TextDecoder().decode(bytes));
     });
   } catch(error) {
-    // The compacted catalog is already verified. A torn LIVE tail must not
-    // replace it with an empty archive in the UI.
-    if(error?.status===401 || error?.message==='Сеанс завершено.') throw error;
-    if(Array.isArray(base?.items) && base.items.length) return {...base, live_degraded:'tail_unavailable'};
+    if(current!==generation || error?.status===401 || error?.message==='Сеанс завершено.') throw error;
+    const code=error?.status;
+    const reason=error?.code==='live_checksum'?'checksum':
+      Number.isInteger(code)&&code>=400&&code<=599?step+'_http_'+code:step+'_unavailable';
+    const fallback=read.fallback(base,reason);
+    if(Array.isArray(fallback.items) && fallback.items.length) return fallback;
     throw error;
   }
 }

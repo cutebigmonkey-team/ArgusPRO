@@ -122,3 +122,8 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
   .cloud-menu-open #app-root .sidebar{padding-top:56px}
   #app-root .dashboard-shell__wrapper{padding-top:calc(54px + env(safe-area-inset-top))}
 }
+
+
+.feed-sync-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block:8px;padding:9px 12px;border:1px solid var(--border-default);border-radius:10px;background:var(--bg-surface);color:var(--text-primary);font-size:13px;line-height:1.45}
+.feed-sync-notice button[hidden]{display:none}
+.feed-sync-notice button{min-height:44px}

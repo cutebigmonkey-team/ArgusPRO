@@ -188,7 +188,7 @@ window.ArgusCloud = {
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
-    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -271,6 +271,7 @@ function applyInitialArchive(snapshot) {
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
+  feedReadFailed=false;feedCatchingUp=true;
   try {
     const basePromise=drive.readVerifiedBase();
     const base=await basePromise;
@@ -278,7 +279,7 @@ async function hydrateWorkspace(current) {
     if(base.items.length) applyInitialArchive(base);
     const snapshot=await drive.readArchive(basePromise);
     if(current!==generation) return;
-    applyInitialArchive(snapshot);
+    feedCatchingUp=false;applyInitialArchive(snapshot);scheduleChrome();
     archivePhase='ready'; archiveError='';
     ArgusCloud.syncAiArchive?.(activeSnapshot);
     await refreshAnalysis(activeSnapshot,current);
@@ -286,7 +287,7 @@ async function hydrateWorkspace(current) {
   } catch(e) {
     if(current!==generation) return;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
-    else if(activeSnapshot?.items?.length) status.textContent=e.message;
+    else if(activeSnapshot?.items?.length) {feedReadFailed=true;status.textContent=e.message;scheduleChrome();}
     else {
       archivePhase='error';
       archiveError=e.message || 'Не вдалося завантажити архів. Спробуйте «Оновити».';
@@ -295,7 +296,7 @@ async function hydrateWorkspace(current) {
       if(location.hash==='#/' || location.hash==='#/feed') redraw();
     }
   } finally {
-    if(current===generation) hydrating=false;
+    if(current===generation){hydrating=false;feedCatchingUp=false;scheduleChrome();}
   }
 }
 function update(snapshot,analysis,warning='') {
@@ -305,12 +306,11 @@ function update(snapshot,analysis,warning='') {
   reports.update(snapshot,analysis);
   ArgusCloud.syncAiArchive?.(snapshot);
   const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
-  status.textContent = (warning || (
-    'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
-    (analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються')
-  )) + tail;
+  status.textContent = 'Оновлено: ' +
+    (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') + tail;
+  scheduleChrome();
 }
-let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='';
+let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='',published=null;
   try { analysis=await drive.readAnalysis(snapshot); }
@@ -338,6 +338,7 @@ async function refresh() {
     const details=Date.now()-lastDetails>=60000;
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
+    feedReadFailed=false;scheduleChrome();
     if(snapshot!==activeSnapshot && (snapshot.items.length || !activeSnapshot?.items?.length)) {
       archivePhase='ready'; archiveError='';
       const ids=new Set((activeSnapshot?.items||[]).map(p=>p.id));
@@ -350,7 +351,7 @@ async function refresh() {
       badge.hidden=pendingCount===0; badge.textContent='Нові публікації · '+pendingCount;
       activeSnapshot=snapshot;
       publishedAnalytics=null;
-      update(snapshot,null,'Оцінки звіряються з новими публікаціями');
+      update(snapshot,null);
       if(location.hash==='#/analytics' || !readingOlder()) redraw();
       lastDetails=0;
     }
@@ -370,7 +371,7 @@ async function refresh() {
     if (current === generation) {
       if ([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
       else {
-        status.textContent=e.message;
+        status.textContent=e.message;feedReadFailed=true;scheduleChrome();
         if(!activeSnapshot?.items?.length) {
           archivePhase='error'; archiveError=e.message;
           ArgusCloud.syncAiArchive?.(activeSnapshot);
@@ -469,6 +470,31 @@ document.addEventListener('click', event => {
   }
 });
 const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+function syncFeedNotice(app,header) {
+  let notice=app.querySelector('.feed-sync-notice');
+  if(!header){notice?.remove();return;}
+  const failure=activeSnapshot?.live_degraded;
+  const state=activeSnapshot?.items?.length ?
+    (failure||feedReadFailed?'degraded':feedCatchingUp?'catching_up':'') : '';
+  if(!state){notice?.remove();return;}
+  if(!notice){
+    notice=document.createElement('div');notice.className='feed-sync-notice';
+    const label=document.createElement('span');label.setAttribute('role','status');
+    const retry=document.createElement('button');retry.type='button';retry.className='btn btn--secondary';
+    retry.onclick=()=>void refresh();notice.append(label,retry);
+  }
+  if(header.nextElementSibling!==notice)header.after(notice);
+  const en=document.documentElement.lang==='en';
+  const text=state==='catching_up' ?
+    (en?'Showing the verified archive while the latest updates load.':'Показано перевірений архів. Завантажую останні оновлення.') :
+    (en?'Latest updates are unavailable. Showing the last verified feed.':'Останні оновлення недоступні. Показано останній перевірений стан стрічки.');
+  const retry=notice.lastElementChild,label=notice.firstElementChild;
+  if(label.textContent!==text)label.textContent=text;
+  const retryLabel=en?'Retry':'Спробувати ще';
+  if(retry.textContent!==retryLabel)retry.textContent=retryLabel;
+  retry.hidden=state!=='degraded';
+  notice.dataset.liveReason=/^(?:(?:head_lookup|head_read|page_read)_http_[45]\d{2}|checksum|missing_head|bad_checkpoint|gap|incomplete|incomplete_page|changed|(?:head_lookup|head_read|page_read|page_invalid|sequence)_unavailable)$/.test(failure||'')?failure:'';
+}
 function syncChrome() {
   if (!ArgusCloud.authenticated) return;
   const app = document.getElementById('app-root');
@@ -513,8 +539,9 @@ function syncChrome() {
   if (menuBtn.getAttribute('aria-label') !== menuLabel) menuBtn.setAttribute('aria-label', menuLabel);
   const expanded = document.body.classList.contains('cloud-menu-open') ? 'true' : 'false';
   if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
-  const onFeed = location.hash === '#/' || location.hash === '#/dsns';
+  const onFeed = ['#/','#/feed','#/dsns'].includes(location.hash);
   const header = onFeed ? app.querySelector('.page-header') : null;
+  syncFeedNotice(app,header);
   let chip = app.querySelector('.argus-new-chip');
   if (header && !badge.hidden) {
     if (!chip) {
