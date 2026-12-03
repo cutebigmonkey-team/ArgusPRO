@@ -107,12 +107,23 @@ export function createMaps(drive, {response} = {}) {
     const card = el('div', 'maps-fallback');
     card.append(el('h2', '', map.nameUk));
     if (map.disclaimerUk) card.append(el('p', 'maps-disclaimer', map.disclaimerUk));
-    card.append(el('p', '', reason || map.noteUk));
+    const external = map.mode === 'external';
+    card.append(el('p', '', reason || (external
+      ? (lang() === 'en'
+        ? 'This provider forbids embedding. The original opens in a new tab.'
+        : 'Провайдер забороняє вбудовування. Оригінал відкривається в новій вкладці.')
+      : map.noteUk)));
     card.append(el('p', 'maps-attr', map.attribution));
-    const open = button(lang() === 'en' ? 'Open original resource' : 'Відкрити оригінальний ресурс', () => openOriginal(map), 'maps-primary');
-    card.append(open);
+    const url = openUrlFor(map, theme());
+    if (url) {
+      const open = el('a', 'maps-primary', lang() === 'en' ? 'Open original resource' : 'Відкрити оригінальний ресурс');
+      open.href = url;
+      open.target = '_blank';
+      open.rel = 'noopener noreferrer';
+      card.append(open);
+    }
     fallbackHost.append(card);
-    setStatus(map.mode === 'external' ? 'blocked' : 'unavailable');
+    setStatus(external ? 'external' : 'unavailable');
   }
 
   function openOriginal(map = entry()) {
@@ -196,6 +207,10 @@ export function createMaps(drive, {response} = {}) {
     if (note) {
       note.textContent = map.disclaimerUk ? map.disclaimerUk + ' ' + map.noteUk : map.noteUk;
     }
+    if (map.mode === 'external') {
+      showFallback(map);
+      return;
+    }
     await checkAvailability(map);
     if (!alive()) return;
     if (map.mode === 'native') mountNative(map);
@@ -220,7 +235,10 @@ export function createMaps(drive, {response} = {}) {
     for (const group of catalogGroups()) {
       nav.append(el('h2', 'maps-group', lang() === 'en' ? group.labelEn : group.labelUk));
       for (const map of group.items) {
-        const b = button('', () => void selectMap(map.id), 'maps-item');
+        const b = button('', () => {
+          if (map.mode === 'external') openOriginal(map);
+          void selectMap(map.id);
+        }, 'maps-item');
         b.setAttribute('aria-pressed', String(map.id === prefs.mapId));
         b.append(el('strong', '', lang() === 'en' ? map.nameEn : map.nameUk));
         b.append(el('small', '', mapModeLabel(map, lang())));

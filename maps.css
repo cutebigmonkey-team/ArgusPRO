@@ -38,6 +38,7 @@
 .maps-fallback p{color:var(--maps-muted);line-height:1.5}
 .maps-disclaimer{color:var(--maps-warn)!important;font-weight:600}
 .maps-primary{background:#1d4d45!important;border-color:#387a6e!important;color:#b7ffe9!important;margin-top:12px}
+a.maps-primary{display:inline-block;text-decoration:none;padding:8px 12px;border-radius:7px;border:1px solid #387a6e}
 .argus-maps:fullscreen,.maps-stage:fullscreen{width:100vw;height:100vh;border-radius:0;min-height:100vh}
 .argus-maps:fullscreen .maps-stage{height:auto;flex:1}
 
