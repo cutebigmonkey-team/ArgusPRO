@@ -2,7 +2,7 @@
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
 import {captureLabel} from './catalog.mjs';
-import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+import {publicationDay,publicationTime,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
@@ -11,9 +11,39 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','digg_count','reactions','reaction_count','favorite_count'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+function numericMetric(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER) return Math.trunc(value);
+  if (typeof value === 'string' && /^\d{1,15}$/.test(value)) return Number(value);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const key of ['total', 'total_count', 'count']) {
+      if (typeof value[key] !== 'object') {
+        const total = numericMetric(value[key]);
+        if (total !== null) return total;
+      }
+    }
+    let sum = 0, any = false;
+    for (const part of Object.values(value)) {
+      if (part && typeof part === 'object') continue;
+      const n = numericMetric(part);
+      if (n === null) continue;
+      sum += n; any = true;
+    }
+    if (any && Number.isSafeInteger(sum)) return sum;
+  }
+  return null;
+}
 function publisherMetric(item,key) {
-  for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
+  const bags = [item, item.engagement, item.stats, item.statistics, item.public_metrics, item.statsV2].filter(v => v && typeof v === 'object');
+  for (const object of bags) for (const name of aliases[key]) {
+    const n = numericMetric(object[name]);
+    if (n !== null) return n;
+  }
+  if (key === 'comments') {
+    for (const name of ['public_comments', 'instagram_comments']) {
+      if (Array.isArray(item[name]) && item[name].length) return item[name].length;
+    }
+  }
   return null;
 }
 function metricSummary(posts) {
@@ -42,25 +72,70 @@ function collectionProvider(item) {
   if (raw === 'oracle' || raw === 'crawlee_cloud') return 'oracle';
   return 'native';
 }
-function postImage(item) {
-  const files = Array.isArray(item.files) ? item.files : [];
-  for (const file of files) {
-    const href = safeUrl(file?.url || file?.href || '');
-    if (href) return href;
-  }
-  const media = Array.isArray(item.media_urls) ? item.media_urls : [];
-  for (const entry of media) {
-    const href = safeUrl(entry);
-    if (!href) continue;
-    try {
-      const u = new URL(href);
-      if (/\/pixel(?:[/?#]|$)/i.test(u.pathname)) continue;
-      if (/\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(u.pathname) || /(?:fbcdn|cdninstagram|twimg|tiktokcdn|userapi|okcdn|ggpht|ytimg)/i.test(u.hostname)) {
-        return href;
+const IMAGE_EXT = /\.(?:jpe?g|png|webp|gif|avif)(?:$|[?#])/i;
+const VIDEO_EXT = /\.(?:mp4|webm|mov|m4v)(?:$|[?#])/i;
+const IMAGE_HOST = /(^|\.)(?:fbcdn\.net|cdninstagram\.com|twimg\.com|tiktokcdn\.com|tiktokcdn-us\.com|userapi\.com|okcdn\.ru|ggpht\.com|ytimg\.com|googleusercontent\.com|telesco\.pe|cdn-telegram\.org)$/i;
+function mediaKind(href) {
+  let u;
+  try { u = new URL(href); } catch { return ''; }
+  if (!['https:', 'http:'].includes(u.protocol) || /\/pixel(?:[/?#]|$)/i.test(u.pathname)) return '';
+  if (VIDEO_EXT.test(u.pathname)) return 'video';
+  if (IMAGE_EXT.test(u.pathname) || /\/media(?:\/|$)/i.test(u.pathname)) return 'image';
+  return IMAGE_HOST.test(u.hostname.replace(/^www\./, '')) ? 'image' : '';
+}
+function youtubePoster(value) {
+  const href = safeUrl(value);
+  if (!href) return '';
+  try {
+    const u = new URL(href);
+    const host = u.hostname.replace(/^www\./, '');
+    let id = '';
+    if (host === 'youtu.be') id = u.pathname.split('/').filter(Boolean)[0] || '';
+    else if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname === '/watch') id = u.searchParams.get('v') || '';
+      else {
+        const parts = u.pathname.split('/').filter(Boolean);
+        if (parts[0] === 'shorts' || parts[0] === 'embed') id = parts[1] || '';
       }
-    } catch { /* ignore */ }
+    }
+    return /^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
+  } catch { return ''; }
+}
+function archivedMedia(files) {
+  const ranked = [];
+  for (const file of Array.isArray(files) ? files : []) {
+    const name = string(file?.name);
+    const kind = VIDEO_EXT.test(name) ? 'video' : (IMAGE_EXT.test(name) ? 'image' : '');
+    const id = string(file?.drive_id);
+    const sha = string(file?.sha256);
+    const size = file?.size;
+    if (!kind || !/^[A-Za-z0-9_-]{10,200}$/.test(id) || !/^[a-f0-9]{64}$/.test(sha) || !Number.isSafeInteger(size) || size < 1 || size > 8 * 1024 * 1024) continue;
+    ranked.push({mediaDriveId: id, mediaSha: sha, mediaName: name, mediaSize: size, mediaKind: kind});
   }
-  return safeUrl(item.image_url || item.thumbnail_url || '');
+  return ranked.find(row => row.mediaKind === 'image') || ranked.find(row => row.mediaKind === 'video') || null;
+}
+export function postMedia(item) {
+  let imageUrl = '', videoUrl = '';
+  const urls = [];
+  const push = value => {
+    const href = safeUrl(typeof value === 'string' ? value : (value?.url || value?.href || value?.src || ''));
+    if (href) urls.push(href);
+  };
+  for (const file of Array.isArray(item.files) ? item.files : []) push(file);
+  for (const entry of [...(Array.isArray(item.media_urls) ? item.media_urls : []), ...(Array.isArray(item.media) ? item.media : [])]) push(entry);
+  for (const key of ['image_url', 'thumbnail_url', 'thumbnail', 'thumb_url', 'preview_url', 'display_url', 'photo_url']) push(item[key]);
+  for (const href of urls) {
+    const kind = mediaKind(href);
+    if (kind === 'image' && !imageUrl) imageUrl = href;
+    else if (kind === 'video' && !videoUrl) videoUrl = href;
+  }
+  if (!imageUrl) imageUrl = youtubePoster(item.url) || youtubePoster(videoUrl);
+  const archived = imageUrl || videoUrl ? null : archivedMedia(item.files);
+  return {imageUrl, videoUrl, ...(archived || {})};
+}
+export function visibleFeedPost(post) {
+  const text = `${post?.title || ''} ${post?.text || ''}`.replace(/\s+/g, ' ').trim();
+  return Boolean(text || post?.imageUrl || post?.videoUrl || post?.mediaDriveId);
 }
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
@@ -72,6 +147,7 @@ export function toPost(item) {
   if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
   const provider = collectionProvider(item);
   const published = string(item.published_at)||string(item.publishedAt);
+  const media = postMedia(item);
   return {
     id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
     sourceId: sourceIdentity(item,url,sourceUrl,name),
@@ -81,7 +157,9 @@ export function toPost(item) {
     discoveredAt: string(item.discovered_at) || string(item.observed_at) || string(item.discoveredAt) || string(item.collectedAt),
     publicationAt: published,
     publicationDay: publicationDay(published),
-    text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
+    text, title: string(item.title), url, imageUrl: media.imageUrl, videoUrl: media.videoUrl || '',
+    mediaDriveId: media.mediaDriveId || '', mediaSha: media.mediaSha || '', mediaName: media.mediaName || '', mediaSize: media.mediaSize || 0,
+    mentionTone: '',
     provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
@@ -89,10 +167,21 @@ export function toPost(item) {
 }
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
-    const time = Date.parse(value);
-    return Number.isFinite(time) ? time : -Infinity;
+    const strict = publicationTime(value);
+    if (Number.isFinite(strict)) return strict;
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+      const parsed = Date.parse(value);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return null;
   };
-  const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const newest = field => (a, b) => {
+    const ta = orderTime(a[field]), tb = orderTime(b[field]);
+    if (ta === tb) return 0;
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return tb - ta;
+  };
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
   const posts = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()].map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
@@ -151,7 +240,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
         const ordered=q.get('sort')==='discovered_at'?filtered.slice().sort(newest('discoveredAt')):filtered;
-        body = {posts: ordered}; break;
+        body = {posts: ordered.filter(visibleFeedPost)}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;

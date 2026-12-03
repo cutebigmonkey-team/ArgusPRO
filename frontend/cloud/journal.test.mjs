@@ -47,3 +47,14 @@ test('disconnect midway through catch-up, retry, duplicate and late publication'
   assert.deepEqual(JSON.parse(api('/api/posts?origin=dsns')).body.posts.map(p=>p.id),['c']);
   assert.equal(await journal(base,ref(3),()=>assert.fail()),snap);
 });
+
+test('a later observation keeps the publication date, media and counters', async () => {
+  const journal = createJournal();
+  const ref = n => ({first:n, last:n, id:'file000000'+n, sha:String(n).padStart(64,'b')});
+  const base = {items:[{id:'a', text:'було', platform:'rss', files:[], origin:'general', published_at:'2026-11-01T08:00:00Z', observed_at:'2026-11-01T08:00:00Z', media_urls:['https://cdn.example/a.jpg'], engagement:{views:4}}], packages:[]};
+  const row = {id:'a', text:'було', platform:'rss', files:[], origin:'general', published_at:null, observed_at:'2026-11-02T08:00:00Z', media_urls:[], engagement:null};
+  const snap = await journal(base, ref(1), async () => ({previous:null, items:[row], updated_at:'2026-11-02T08:00:00Z'}));
+  assert.equal(snap.items[0].published_at, '2026-11-01T08:00:00Z');
+  assert.deepEqual(snap.items[0].media_urls, ['https://cdn.example/a.jpg']);
+  assert.deepEqual(snap.items[0].engagement, {views:4});
+});

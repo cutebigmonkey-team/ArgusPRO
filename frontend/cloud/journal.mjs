@@ -51,6 +51,9 @@ export function createJournal() {
       if(old?.files?.length) merged.files=old.files;
       if(old?.discovered_at && Date.parse(old.discovered_at)<Date.parse(merged.discovered_at)) merged.discovered_at=old.discovered_at;
       if(old?.text && (!merged.text || (old.text_may_be_truncated===false && row.text_may_be_truncated===true))) merged.text=old.text;
+      if(old?.published_at && !merged.published_at) merged.published_at=old.published_at;
+      if(old?.media_urls?.length && !merged.media_urls?.length) merged.media_urls=old.media_urls;
+      if(old?.engagement && !merged.engagement) merged.engagement=old.engagement;
       items.set(id,merged);
       for(const k of keys) aliases.set(k,id);
     }

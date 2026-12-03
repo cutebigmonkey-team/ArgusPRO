@@ -12,7 +12,8 @@ const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
 const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
-let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null;
+let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null, liveView=null;
+const previews=new Map();
 let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
 let analysisCache=null;
@@ -110,9 +111,10 @@ export function clearSession() {
   descriptiveCache=null;
   const previous=sessionToken;
   token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false;
-  generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
+  generation++; journal=createJournal(); cached=null; liveView=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
+  for (const item of previews.values()) URL.revokeObjectURL(item.url); previews.clear();
   if(previous && authBase()) {
     void fetch(new URL('/api/auth/logout', authBase()), {
       method:'POST', credentials:'include', cache:'no-store', redirect:'error',
@@ -322,13 +324,17 @@ async function readBaseArchive() {
 async function loadArchive() {
   const read=journal;
   const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
+  const id=file?.id||'', version=file?.version||'';
+  if(version && liveView && liveView.generation===generation && liveView.base===base && liveView.id===id && liveView.version===version) return liveView.value;
   const head=file?await json('files/'+file.id+'?alt=media'):null;
   try {
-    return await read(base,head,async cursor=>{
+    const value=await read(base,head,async cursor=>{
       const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
       if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
       return parseJson(new TextDecoder().decode(bytes));
     });
+    liveView={generation,base,id,version,value};
+    return value;
   } catch(error) {
     // The compacted catalog is already verified. A torn LIVE tail must not
     // replace it with an empty archive in the UI.
@@ -339,7 +345,8 @@ async function loadArchive() {
 }
 export function readArchive() {
   if (archiveFlight) return archiveFlight;
-  const run = loadArchive().then(value => { void rememberArchive(value); return value; })
+  const previous = liveView?.value;
+  const run = loadArchive().then(value => { if (value !== previous) void rememberArchive(value); return value; })
     .finally(() => { if (archiveFlight === run) archiveFlight = null; });
   archiveFlight = run;
   return run;
@@ -640,8 +647,21 @@ export async function readPublishedAnalytics(snapshot) {
 export async function checksum(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 }
+function rememberPreview(key, result) {
+  const hit=previews.get(key);
+  if(hit){previews.delete(key);previews.set(key,hit);return hit;}
+  previews.set(key,result);
+  while(previews.size>40){
+    const oldest=previews.keys().next().value;
+    URL.revokeObjectURL(previews.get(oldest).url);
+    previews.delete(oldest);
+  }
+  return result;
+}
 export async function attachment(file,preview=false) {
   if(!fileId(file.drive_id) || file.size>MAX_MEDIA) throw new Error('Для файла понад 100 МіБ скористайтеся Google Drive.');
+  const previewKey=preview&&/^[a-f0-9]{64}$/.test(file.sha256)?file.sha256:'';
+  if(previewKey&&previews.has(previewKey)) return rememberPreview(previewKey, previews.get(previewKey));
   const current=generation;
   const bytes=await fetchBytes('files/'+file.drive_id+'?alt=media',Math.min(MAX_MEDIA,file.size));
   if(bytes.length!==file.size || await checksum(bytes)!==file.sha256) throw new Error('Не збігається контрольна сума вкладення.');
@@ -650,10 +670,15 @@ export async function attachment(file,preview=false) {
   if(preview) {
     if(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71) type='image/png';
     else if(bytes[0]===255 && bytes[1]===216 && bytes[2]===255) type='image/jpeg';
+    else if(bytes[0]===71 && bytes[1]===73 && bytes[2]===70) type='image/gif';
+    else if(bytes[0]===82 && bytes[1]===73 && bytes[2]===70 && bytes[3]===70 && new TextDecoder().decode(bytes.slice(8,12))==='WEBP') type='image/webp';
     else if(new TextDecoder().decode(bytes.slice(4,8))==='ftyp') type='video/mp4';
     else if(new TextDecoder().decode(bytes.slice(0,6))==='WEBVTT') type='text/vtt';
   }
-  const url=URL.createObjectURL(new Blob([bytes],{type})); urls.add(url);
-  return {url,type};
+  const url=URL.createObjectURL(new Blob([bytes],{type}));
+  const result={url,type};
+  if(previewKey) return rememberPreview(previewKey, result);
+  urls.add(url);
+  return result;
 }
 export function release(url) {if(urls.delete(url)) URL.revokeObjectURL(url);}
