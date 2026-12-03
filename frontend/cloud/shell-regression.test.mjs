@@ -82,3 +82,70 @@ test('workspace polish is scoped to existing controls and keeps motion and touch
   assert.match(graphite, /@media\(forced-colors:active\)[\s\S]*solid Highlight/);
   assert.doesNotMatch(graphite, /\.source-tabs[^{}]*\{[^{}]*display\s*:\s*none/);
 });
+
+
+test('login discloses actual state of recovery and DSNS signup without an outbound form',()=>{
+  const help=html.slice(html.indexOf('class="login-skin__account-help"'),html.indexOf('id="login-google"'));
+  assert.match(help,/<summary>Забули пароль\?<\/summary>/);
+  assert.match(help,/<summary>Зареєструватися<\/summary>/);
+  assert.match(help,/@dsns\.gov\.ua/);
+  assert.match(help,/Лист не надсилатиметься/);
+  assert.doesNotMatch(help,/<form|<input|type="submit"/);
+});
+test('periodic comments refresh is not gated by post archive hydration',()=>{
+  const refresh=workspace.slice(workspace.indexOf('async function refresh()'),workspace.indexOf('async function openAuthenticatedSession'));
+  assert(refresh.indexOf('comments.refresh()')>0);
+  assert(refresh.indexOf('comments.refresh()')<refresh.indexOf('if(busy || hydrating) return;'));
+});
+
+test('deferred feed updates remain visible while reading and apply at the top without another archive read',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const helper=workspace.slice(workspace.indexOf('function applyPendingFeed()'),workspace.indexOf('window.ArgusCloud ='));
+  let scroll,redraws=0,scheduled=0,older=true,onFeed=true;
+  const wrapper={};
+  const context={
+    pendingCount:5,badge:{hidden:false},feedRenderPending:true,
+    onFeedRoute:()=>onFeed,readingOlder:()=>older,
+    redraw:()=>redraws++,scheduleChrome:()=>scheduled++,
+    document:{querySelector:()=>wrapper,addEventListener:(event,cb,options)=>{
+      assert.equal(event,'scroll');assert.equal(options.capture,true);scroll=cb;
+    }},
+  };
+  runInNewContext(helper,context);
+  scroll({target:wrapper});
+  assert.equal(scheduled,0);
+  assert.equal(redraws,0);
+  older=false;onFeed=false;
+  scroll({target:wrapper});
+  assert.equal(scheduled,0);
+  onFeed=true;
+  scroll({target:{}});
+  assert.equal(scheduled,0);
+  scroll({target:wrapper});
+  assert.equal(scheduled,1);
+  assert.match(workspace,/if\(header && feedRenderPending && !readingOlder\(\)[^\n]+applyPendingFeed\(\)/);
+  assert.match(workspace,/const target=floating\?app:header/);
+  assert.match(css,/#app-root>\.argus-new-chip--floating\{position:fixed/);
+  context.badge.onclick();
+  assert.equal(redraws,1);
+  assert.equal(context.feedRenderPending,false);
+  assert.equal(context.badge.hidden,true);
+  assert.equal(context.pendingCount,0);
+});
+
+test('initial news feed waits for LIVE without withholding data from other routes',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const gate=runInNewContext(workspace.slice(workspace.indexOf('function holdStartupPosts'),workspace.indexOf('const readingOlder'))+'\nholdStartupPosts',{URLSearchParams});
+  const posts='/api/posts?limit=1000&origin=general&balance=platform';
+  assert.equal(gate(posts,'#/',true),true);
+  assert.equal(gate(posts,'#/feed',true),true);
+  assert.equal(gate(posts,'#/analytics',true),false);
+  assert.equal(gate('/api/posts?origin=dsns','#/dsns',true),false);
+  assert.equal(gate('/api/platforms','#/',true),false);
+  assert.equal(gate(posts,'#/',false),false);
+  const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
+  assert.match(body,/await drive\.readArchive\([^;]+;[\s\S]+initialFeedPending=false;[\s\S]+applyInitialArchive\(snapshot\)/);
+  assert.match(body,/if\(same && onPostsRoute\(\)\)redraw\(\)/);
+  assert.match(body,/catch\(e\)[\s\S]+initialFeedPending=false;[\s\S]+feedReadFailed=true;[\s\S]+if\(onPostsRoute\(\)\)redraw\(\)/);
+  assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
+});
