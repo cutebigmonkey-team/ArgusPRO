@@ -149,3 +149,26 @@ body:has(.modal-overlay) #app-root>.argus-new-chip--floating,body.cloud-menu-ope
 html.dark #app-root .feed-read-card{background:#263d52;color:#d5ecff}
 html.dark #app-root .post-card.post-card--unread{box-shadow:inset 4px 0 #9dd1fd;background:color-mix(in srgb,#9dd1fd 7%,var(--bg-surface,#111923))}
 @media(max-width:480px){#app-root .feed-read-tools>span{flex-basis:100%}#app-root .feed-read-tools .btn{font-size:12px}}
+
+/* Inline post boundaries, independent of the pending-refresh pill. */
+#app-root .feed-read-divider{
+  display:flex;align-items:center;gap:10px;min-width:0;
+  margin:16px 0 8px;padding:8px 12px;
+  border-block-start:1px solid var(--border-default,#adb8c4);
+  color:var(--text-secondary,#344453);
+  font-size:clamp(.85rem,2.8vw,1rem);font-weight:680;line-height:1.4;
+}
+#app-root .feed-read-divider--new{
+  border:1px solid #4380ad;border-inline-start-width:4px;border-radius:8px;
+  background:#e3f2ff;color:#174a77;
+}
+#app-root .feed-read-divider--new span:last-child{
+  min-width:2em;padding:2px 7px;border-radius:999px;background:#174a77;color:#fff;
+  text-align:center;font-size:.75rem;line-height:1.25;
+}
+html.dark #app-root .feed-read-divider--new{border-color:#9dd1fd;background:#223b52;color:#e2f1ff}
+html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;color:#102b42}
+@media(forced-colors:active){
+  #app-root .feed-read-divider--new{border-color:Highlight}
+  #app-root .post-card.post-card--unread{outline:1px solid Highlight;outline-offset:-1px}
+}
