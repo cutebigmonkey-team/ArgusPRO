@@ -87,13 +87,41 @@ function sourceLink(url,label) {
     const a=node('a',label);a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a;
   } catch{return null;}
 }
+function publishedMillis(item) {
+  return typeof item?.published_at === 'string' && Number.isFinite(Date.parse(item.published_at)) ? Date.parse(item.published_at) : null;
+}
+function visibleArchiveItem(item) {
+  const text = typeof item?.text === 'string' ? item.text.trim() : '';
+  const title = typeof item?.title === 'string' ? item.title.trim() : '';
+  const files = Array.isArray(item?.files) && item.files.length > 0;
+  const media = Array.isArray(item?.media_urls) && item.media_urls.some(url => typeof url === 'string' && /^https?:/i.test(url));
+  return Boolean(text || title || files || media);
+}
 function card(item) {
+  const textBody = typeof item.text === 'string' ? item.text : '';
   const el=node('article','','card'), title=node('h2',item.tool || item.platform);
   if(item.sample) title.append(node('span','Тестовий матеріал','badge'));
   el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.discovered_at || item.observed_at),'meta'));
   if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
   if(item.source_match==='search_query_only') el.append(node('p','Авторство не підтверджено: знайдено за пошуковим запитом.','meta'));
-  const text=node('p',item.text.slice(0,2500),'text');text.hidden=!preferences.previews;el.append(text);
+  const remote = (Array.isArray(item.media_urls) ? item.media_urls : []).find(url => typeof url === 'string' && /^https?:\/\//i.test(url) && !/\/pixel(?:[/?#]|$)/i.test(url) && /\.(?:jpe?g|png|webp|gif|avif|mp4|webm)(?:$|\?)/i.test(url));
+  if (remote) {
+    const media = document.createElement(/\.(?:mp4|webm)(?:$|\?)/i.test(remote) ? 'video' : 'img');
+    media.src = remote;
+    if (media.tagName === 'IMG') { media.loading = 'lazy'; media.decoding = 'async'; media.alt = ''; }
+    else { media.controls = true; media.preload = 'none'; media.playsInline = true; }
+    el.append(media);
+  }
+  const counts = [];
+  const metric = (label, keys) => {
+    const bags = [item, item.engagement, item.stats, item.public_metrics].filter(row => row && typeof row === 'object');
+    for (const bag of bags) for (const key of keys) if (Number.isSafeInteger(bag[key]) && bag[key] >= 0) { counts.push(label + ' ' + bag[key]); return; }
+  };
+  metric('Реакції', ['likes', 'like_count', 'reactions']);
+  metric('Перегляди', ['views', 'view_count']);
+  metric('Коментарі', ['comments_count', 'comment_count', 'comments']);
+  if (counts.length) el.append(node('p', counts.join(' · '), 'meta'));
+  const text=node('p',textBody.slice(0,2500),'text');text.hidden=!preferences.previews;el.append(text);
   if(Array.isArray(item.search_evidence) && item.search_evidence.length) {
     const evidence=node('details','');evidence.append(node('summary','Як знайдено'));
     for(const entry of item.search_evidence.slice(0,10)) {
@@ -101,7 +129,7 @@ function card(item) {
     }
     el.append(evidence);
   }
-  if(item.text.length>2500||!preferences.previews) {const more=node('button','Читати повністю');more.onclick=()=>{text.textContent=item.text;text.hidden=false;more.remove();};el.append(more);}
+  if(textBody.length>2500||!preferences.previews) {const more=node('button','Читати повністю');more.onclick=()=>{text.textContent=textBody;text.hidden=false;more.remove();};el.append(more);}
   const original=sourceLink(item.url,'Відкрити оригінал ↗');if(original) el.append(original);
   if(item.tool==='sherlock') el.append(node('p','Збіги username — лише кандидати. Особу не підтверджено.','meta'));
   const list=node('ul','','files'), error=node('p','','card-error'), current=session, currentView=view;
@@ -153,7 +181,12 @@ function render() {
   view++;
   // Release old previews when the page/filter changes, without keeping media in storage.
   $('content').querySelectorAll('[src^="blob:"]').forEach(n=>drive.release(n.src));
-  const items=filterItems(archive.items,$('search').value,$('platform').value,$('sample').value);
+  const items=filterItems(archive.items,$('search').value,$('platform').value,$('sample').value).filter(visibleArchiveItem).sort((a,b)=>{
+    const ta=publishedMillis(a), tb=publishedMillis(b);
+    if(ta!==null && tb!==null && ta!==tb) return tb-ta;
+    if((ta!==null)!==(tb!==null)) return ta!==null ? -1 : 1;
+    return 0;
+  });
   if(offset>=items.length) offset=0;
   const summary=summarize(items);
   $('stats').replaceChildren(stat('Матеріалів',summary.posts),stat('Платформ',summary.sources),stat('Медіафайлів',summary.media),stat('Обсяг медіа',bytes(summary.bytes)));

@@ -72,8 +72,42 @@ function openLightbox(src, alt) {
   close.focus();
 }
 
+function tuneDrive(img) {
+  if (!(img instanceof HTMLImageElement) || img.dataset.argusDrive || !img.dataset.argusDriveId) return;
+  const size = Number(img.dataset.argusSize || 0);
+  if (!Number.isFinite(size) || size < 1 || size > 8 * 1024 * 1024) return;
+  const preview = window.ArgusCloud?.previewAttachment;
+  if (typeof preview !== 'function') return;
+  img.dataset.argusDrive = '1';
+  const file = {
+    drive_id: img.dataset.argusDriveId,
+    sha256: img.dataset.argusSha,
+    size,
+    name: img.dataset.argusName || 'media',
+  };
+  preview(file).then(result => {
+    if (!img.isConnected || !result?.url) return;
+    if (String(result.type || '').startsWith('image/')) {
+      img.alt = '';
+      img.src = result.url;
+      tuneImage(img);
+      return;
+    }
+    if (String(result.type || '').startsWith('video/') && img.parentElement) {
+      const video = document.createElement('video');
+      video.className = 'post-card__thumb-video';
+      video.controls = true;
+      video.preload = 'none';
+      video.playsInline = true;
+      video.src = result.url;
+      img.replaceWith(video);
+      tuneVideo(video);
+    }
+  }).catch(() => {});
+}
+
 function paintMedia(root) {
-  root.querySelectorAll('img').forEach(tuneImage);
+  root.querySelectorAll('img').forEach(img => { tuneDrive(img); tuneImage(img); });
   root.querySelectorAll('video').forEach(tuneVideo);
 }
 

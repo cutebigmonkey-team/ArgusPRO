@@ -76,3 +76,27 @@ test('the two tab requests partition confirmed sources and preserve unknowns in 
   assert.equal(toPost(items.at(-1)).origin,'unknown');
   assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
 });
+
+test('the feed sorts by publication time and keeps photos, videos and real counters', () => {
+  const older = item('older', {published_at:'2026-11-01T10:00:00Z', discovered_at:'2026-11-03T10:00:00Z'});
+  const newer = item('newer', {published_at:'2026-11-02T10:00:00Z', discovered_at:'2026-11-01T10:00:00Z', media_urls:['https://cdn.example/clip.mp4','https://www.instagram.com/p/ABCDE/media/?size=l']});
+  const photo = item('photo', {text:'', published_at:'2026-10-30T12:00:00Z', media_urls:['https://cdn4.telesco.pe/file/abc']});
+  const blank = item('blank', {text:'   ', title:'', media_urls:[]});
+  const youtube = item('yt', {platform:'youtube', url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ', text:'Ролик'});
+  const reactions = item('react', {stats:{reactions:{like:2, love:1}, view_count:'15'}, public_comments:[{id:'1', text:'так'}]});
+  const response = createWorkspaceData({items:[older, newer, photo, blank, youtube, reactions]});
+  const posts = read(response, '/api/posts').body.posts;
+  assert.deepEqual(posts.map(p => p.id), ['newer', 'older', 'photo', 'yt', 'react']);
+  const media = posts.find(p => p.id === 'newer');
+  assert.equal(media.videoUrl, 'https://cdn.example/clip.mp4');
+  assert.equal(media.imageUrl, 'https://www.instagram.com/p/ABCDE/media/?size=l');
+  assert.equal(posts.find(p => p.id === 'photo').imageUrl, 'https://cdn4.telesco.pe/file/abc');
+  assert.equal(posts.find(p => p.id === 'yt').imageUrl, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+  const counted = posts.find(p => p.id === 'react');
+  assert.deepEqual([counted.likes, counted.views, counted.commentsCount], [3, 15, 1]);
+  assert.equal(counted.likesKnown && counted.viewsKnown && counted.commentsKnown, true);
+  assert.equal(read(response, '/api/analytics/summary').body.totalPosts, 6);
+  const archived = toPost(item('file', {text:'', files:[{name:'shot.jpg', drive_id:'abc1234567', sha256:'a'.repeat(64), size:1200}]}));
+  assert.equal(archived.mediaDriveId, 'abc1234567');
+  assert.equal(archived.imageUrl, '');
+});

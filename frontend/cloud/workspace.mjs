@@ -214,6 +214,7 @@ window.ArgusCloud = {
   async mountMaps(main) {(await ensureMaps()).mount(main);},
   unmountMaps() {maps?.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
+  previewAttachment(file) {return drive.attachment(file, true);},
   archiveSnapshot() {return {snapshot:activeSnapshot, phase:archivePhase, error:archiveError};},
   logout(message = '', options = {}) {
     if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
@@ -350,7 +351,7 @@ async function refreshAnalysis(snapshot,current) {
     publishedAnalytics=published;
     analysisWarning=warning;
     update(snapshot,analysis,warning);
-    if(booted && (location.hash==='#/analytics' || !readingOlder())) redraw();
+    if(booted && (location.hash==='#/analytics' || root.querySelector('[data-argus-on-argus-live-feed]') || !readingOlder())) redraw();
   }
 }
 async function refresh() {
@@ -375,7 +376,7 @@ async function refresh() {
       activeSnapshot=snapshot;
       publishedAnalytics=null;
       update(snapshot,null,'Оцінки звіряються з новими публікаціями');
-      if(location.hash==='#/analytics' || !readingOlder()) redraw();
+      if(location.hash==='#/analytics' || root.querySelector('[data-argus-on-argus-live-feed]') || !readingOlder()) redraw();
       lastDetails=0;
     }
     if((details || lastDetails===0) && !analysisPending) {

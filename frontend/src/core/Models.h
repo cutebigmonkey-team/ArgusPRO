@@ -36,6 +36,11 @@ struct Post
     std::string text;
     std::string title;
     std::string imageUrl;  // empty = none
+    std::string videoUrl;
+    std::string mediaDriveId;
+    std::string mediaSha;
+    std::string mediaName;
+    long mediaSize = 0;
     std::string url;
     std::string provider;  // native / oracle / apify
     std::string mentionTone;  // praise / criticism / other for DSNS-related posts
@@ -62,6 +67,11 @@ inline Post parsePost(const nlohmann::json &j)
     p.text = jsonStr(j, "text");
     p.title = jsonStr(j, "title");
     p.imageUrl = jsonStr(j, "imageUrl");
+    p.videoUrl = jsonStr(j, "videoUrl");
+    p.mediaDriveId = jsonStr(j, "mediaDriveId");
+    p.mediaSha = jsonStr(j, "mediaSha");
+    p.mediaName = jsonStr(j, "mediaName");
+    p.mediaSize = jsonLong(j, "mediaSize");
     p.url = jsonStr(j, "url");
     p.provider = jsonStr(j, "provider", "native");
     p.mentionTone = jsonStr(j, "mentionTone");

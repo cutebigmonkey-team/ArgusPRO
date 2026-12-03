@@ -153,6 +153,9 @@ std::vector<const Post *> filteredPosts()
                                   lower(p.region).find(q) != std::string::npos;
             if (!matches) continue;
         }
+        const bool hasText = p.text.find_first_not_of(" \t\n\r") != std::string::npos;
+        const bool hasMedia = !p.imageUrl.empty() || !p.videoUrl.empty() || !p.mediaDriveId.empty();
+        if (!hasText && !hasMedia) continue;
         out.push_back(&p);
     }
     std::stable_sort(out.begin(), out.end(),
@@ -224,7 +227,7 @@ val buildPlatformRow()
             if (g_platform == id) return;
             g_platform = id;
             g_page = 1;
-            fetchPosts();
+            render();
         });
         dom::appendChild(row, pill);
     }
@@ -297,15 +300,29 @@ val buildCard(const Post &p)
     val card = dom::createEl("div", "dsns-res-card");
     const PlatformMeta &meta = platformMeta(p.platform);
 
-    if (!p.imageUrl.empty())
+    if (!p.videoUrl.empty() || !p.imageUrl.empty())
     {
         val media = dom::createEl("div", "dsns-res-card__media");
-        val img = dom::createEl("img");
-        dom::setAttr(img, "src", p.imageUrl);
-        dom::setAttr(img, "alt", "");
-        dom::setAttr(img, "loading", "lazy");
-        dom::on(img, "error", [media](val) mutable { dom::setStyle(media, "display", "none"); });
-        dom::appendChild(media, img);
+        if (!p.videoUrl.empty())
+        {
+            val video = dom::createEl("video");
+            video.set("controls", true);
+            video.set("preload", std::string("none"));
+            video.set("playsInline", true);
+            if (!p.imageUrl.empty()) dom::setAttr(video, "poster", p.imageUrl);
+            dom::setAttr(video, "src", p.videoUrl);
+            dom::appendChild(media, video);
+        }
+        else
+        {
+            val img = dom::createEl("img");
+            dom::setAttr(img, "src", p.imageUrl);
+            dom::setAttr(img, "alt", "");
+            dom::setAttr(img, "loading", "lazy");
+            dom::setAttr(img, "decoding", "async");
+            dom::on(img, "error", [media](val) mutable { dom::setStyle(media, "display", "none"); });
+            dom::appendChild(media, img);
+        }
         val badge = dom::createEl("span", "dsns-res-card__badge");
         dom::setStyle(badge, "background-color", meta.color);
         dom::appendChild(badge, dom::icon(meta.icon, 12));
@@ -366,10 +383,11 @@ val buildCard(const Post &p)
     val stats = dom::createEl("div", "dsns-res-card__stats");
     val statsLeft = dom::createEl("div", "dsns-res-card__stats-left");
     auto addStat = [&](const char *icon, long value, bool known, const std::string &label) {
+        if (!known) return;
         val s = dom::createEl("span");
         dom::appendChild(s, dom::icon(icon, 13));
-        dom::appendText(s, known ? std::to_string(value) : "—");
-        dom::setAttr(s,"title",known ? label + ": " + std::to_string(value) : label + ": джерело не надало лічильник");
+        dom::appendText(s, std::to_string(value));
+        dom::setAttr(s, "title", label + ": " + std::to_string(value));
         dom::appendChild(statsLeft, s);
     };
     addStat("thumbs-up", p.likes, p.likesKnown, "Реакції");
@@ -487,7 +505,6 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
     std::string url = "/api/posts?limit=1000&origin=dsns";
-    if (g_platform != "all") url += "&platform=" + g_platform;
     fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading,
                          onFinished = std::move(onFinished)](bool ok, nlohmann::json body, int) mutable {
         if (onFinished) onFinished();

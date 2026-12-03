@@ -4,6 +4,7 @@
 #include "components/QueryState.h"
 #include "components/SourceTabs.h"
 #include "core/Dom.h"
+#include "core/DateUtil.h"
 #include "core/Deployment.h"
 #include "core/EventBridge.h"
 #include "core/Fetch.h"
@@ -86,8 +87,17 @@ std::vector<Post> filteredPosts()
             if (day < from) continue;
             if (!to.empty() && day > to) continue;
         }
+        const bool hasText = p.text.find_first_not_of(" \t\n\r") != std::string::npos ||
+                             p.title.find_first_not_of(" \t\n\r") != std::string::npos;
+        const bool hasMedia = !p.imageUrl.empty() || !p.videoUrl.empty() || !p.mediaDriveId.empty();
+        if (!hasText && !hasMedia) continue;
         out.push_back(p);
     }
+    std::stable_sort(out.begin(), out.end(), [](const Post &a, const Post &b) {
+        if (a.publishedAt.empty() || b.publishedAt.empty())
+            return !a.publishedAt.empty() && b.publishedAt.empty();
+        return dateutil::epochMillis(a.publishedAt) > dateutil::epochMillis(b.publishedAt);
+    });
     return out;
 }
 
@@ -157,7 +167,7 @@ void onTabChange(const std::string &platformId)
     if (platformId == g_selectedPlatform) return;
     g_selectedPlatform = platformId;
     g_pageCount = 1;
-    fetchPosts();
+    render();
 }
 
 void onFiltersChanged()
@@ -168,6 +178,12 @@ void onFiltersChanged()
 
 void render()
 {
+    val scroller = val::global("document").call<val>("querySelector", std::string(".dashboard-shell__wrapper"));
+    const bool keepScroll = !scroller.isUndefined() && !scroller.isNull();
+    const double scrollTop = keepScroll ? scroller["scrollTop"].as<double>() : 0;
+    auto restoreScroll = [&] {
+        if (keepScroll) scroller.set("scrollTop", scrollTop);
+    };
     dom::empty(g_main);
 
     val header = dom::createEl("div", "page-header");
@@ -195,6 +211,7 @@ void render()
         val list = dom::createEl("div", "post-list");
         for (int i = 0; i < 3; ++i) dom::appendChild(list, skeletonRow());
         dom::appendChild(g_main, list);
+        restoreScroll();
         return;
     }
 
@@ -202,6 +219,7 @@ void render()
     {
         dom::appendChild(g_main, components::errorState("Не вдалося завантажити пости",
                                                           "Перевірте, що сервер запущений"));
+        restoreScroll();
         return;
     }
 
@@ -223,6 +241,7 @@ void render()
                                             : "Немає постів",
                               "Спробуйте змінити фільтри або запустити збір даних на сторінці "
                               "«Джерела»."));
+        restoreScroll();
         return;
     }
 
@@ -247,6 +266,7 @@ void render()
         dom::appendChild(footer, moreBtn);
     }
     dom::appendChild(g_main, footer);
+    restoreScroll();
 }
 
 void fetchPosts(bool showLoading, std::function<void()> onFinished)
@@ -263,8 +283,9 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     // The all-posts feed contains general news from external sources. The
     // backend balances platforms so high-volume RSS/Telegram sources do not
     // crowd the smaller networks out of the first 1,000 results.
+    // Platform tabs filter the cached page. Reloading the archive on every
+    // pill click was the slow part of switching networks.
     std::string url = "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
-    if (g_selectedPlatform != "all") url += "&platform=" + g_selectedPlatform;
     if (deployment::cloud)
     {
         auto word = val::global("ArgusCloud")["keywords"].call<std::string>("selectedWord");

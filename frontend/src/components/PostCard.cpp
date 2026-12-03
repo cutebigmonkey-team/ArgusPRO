@@ -56,24 +56,46 @@ val postCard(const models::Post &post)
 {
     val card = dom::createEl("div", "post-card");
 
-    if (!post.imageUrl.empty())
+    const bool hasVideo = !post.videoUrl.empty();
+    const bool hasImage = !post.imageUrl.empty();
+    const bool hasArchive = !post.mediaDriveId.empty() && post.mediaSize > 0 && post.mediaSize <= 8L * 1024L * 1024L;
+    if (hasVideo || hasImage || hasArchive)
     {
         val thumbWrap = dom::createEl("div", "post-card__thumb");
-        val img = dom::createEl("img", "post-card__thumb-img");
-        dom::setAttr(img, "src", post.imageUrl);
-        dom::setAttr(img, "alt", "");
-        dom::on(img, "error", [thumbWrap](val) mutable {
-            dom::addClass(thumbWrap, "post-card__thumb--fallback");
-            dom::empty(thumbWrap);
-            dom::appendChild(thumbWrap, dom::icon("image", 22));
-        });
-        dom::appendChild(thumbWrap, img);
-        dom::appendChild(card, thumbWrap);
-    }
-    else
-    {
-        val thumbWrap = dom::createEl("div", "post-card__thumb post-card__thumb--fallback");
-        dom::appendChild(thumbWrap, dom::icon("image", 22));
+        if (hasVideo)
+        {
+            val video = dom::createEl("video", "post-card__thumb-video");
+            video.set("controls", true);
+            video.set("preload", std::string("none"));
+            video.set("playsInline", true);
+            if (hasImage) dom::setAttr(video, "poster", post.imageUrl);
+            dom::setAttr(video, "src", post.videoUrl);
+            dom::appendChild(thumbWrap, video);
+        }
+        else
+        {
+            val img = dom::createEl("img", "post-card__thumb-img");
+            dom::setAttr(img, "alt", "");
+            dom::setAttr(img, "decoding", "async");
+            if (hasImage)
+            {
+                dom::setAttr(img, "src", post.imageUrl);
+                dom::setAttr(img, "loading", "lazy");
+                dom::on(img, "error", [thumbWrap](val) mutable {
+                    dom::addClass(thumbWrap, "post-card__thumb--fallback");
+                    dom::empty(thumbWrap);
+                    dom::appendChild(thumbWrap, dom::icon("image", 22));
+                });
+            }
+            else
+            {
+                dom::setAttr(img, "data-argus-drive-id", post.mediaDriveId);
+                dom::setAttr(img, "data-argus-sha", post.mediaSha);
+                dom::setAttr(img, "data-argus-size", std::to_string(post.mediaSize));
+                dom::setAttr(img, "data-argus-name", post.mediaName);
+            }
+            dom::appendChild(thumbWrap, img);
+        }
         dom::appendChild(card, thumbWrap);
     }
 
@@ -121,30 +143,29 @@ val postCard(const models::Post &post)
     dom::appendChild(meta, time);
     dom::appendChild(body, meta);
 
-    val text = dom::createEl("div", "post-card__text");
-    dom::setText(text, post.text.empty() ? (post.sourceName + " — пост без тексту (фото/відео)")
-                                          : post.text);
-    dom::appendChild(body, text);
+    std::string caption = post.text;
+    if (caption.find_first_not_of(" \t\n\r") == std::string::npos)
+        caption = hasVideo ? "Відео" : ((hasImage || hasArchive) ? "Фото" : "");
+    if (!caption.empty())
+    {
+        val text = dom::createEl("div", "post-card__text");
+        dom::setText(text, caption);
+        dom::appendChild(body, text);
+    }
 
     val stats = dom::createEl("div", "post-card__stats");
 
-    val likes = dom::createEl("span", "post-card__stat");
-    dom::appendChild(likes, dom::icon("thumbs-up", 14));
-    dom::appendText(likes, post.likesKnown ? formatCount(post.likes) : "—");
-    dom::setAttr(likes,"title",post.likesKnown ? "Реакції: " + std::to_string(post.likes) : "Джерело не надало кількість реакцій");
-    dom::appendChild(stats, likes);
-
-    val comments = dom::createEl("span", "post-card__stat");
-    dom::appendChild(comments, dom::icon("message-circle", 14));
-    dom::appendText(comments, post.commentsKnown ? formatCount(post.commentsCount) : "—");
-    dom::setAttr(comments,"title",post.commentsKnown ? "Коментарі: " + std::to_string(post.commentsCount) : "Джерело не надало кількість коментарів");
-    dom::appendChild(stats, comments);
-
-    val views = dom::createEl("span", "post-card__stat");
-    dom::appendChild(views, dom::icon("eye", 14));
-    dom::appendText(views, post.viewsKnown ? formatCount(post.views) : "—");
-    dom::setAttr(views,"title",post.viewsKnown ? "Перегляди: " + std::to_string(post.views) : "Джерело не надало кількість переглядів");
-    dom::appendChild(stats, views);
+    auto addStat = [&](const char *icon, long value, bool known, const std::string &label) {
+        if (!known) return;
+        val stat = dom::createEl("span", "post-card__stat");
+        dom::appendChild(stat, dom::icon(icon, 14));
+        dom::appendText(stat, formatCount(value));
+        dom::setAttr(stat, "title", label + ": " + std::to_string(value));
+        dom::appendChild(stats, stat);
+    };
+    addStat("thumbs-up", post.likes, post.likesKnown, "Реакції");
+    addStat("message-circle", post.commentsCount, post.commentsKnown, "Коментарі");
+    addStat("eye", post.views, post.viewsKnown, "Перегляди");
 
     if (!post.url.empty())
     {
