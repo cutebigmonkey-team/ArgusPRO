@@ -40,7 +40,7 @@ export function sameCommentPages(a,b){
 }
 
 export function createComments(drive){
-  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
+  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,rendered=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
   const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
@@ -123,19 +123,19 @@ export function createComments(drive){
     summary=el('p','query-state__label','Завантаження коментарів…');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more','Завантажити наступні коментарі');more.onclick=next;
     section.append(summary,list,more);
     section.append(el('p','query-state__label','Показано зібрані коментарі. Обговорення може містити більше відповідей.'));
-    main.replaceChildren(section);
+    main.replaceChildren(section);rendered=true;
     if(!catalog){summary.textContent='Хмарний модуль ще не опублікував індекс коментарів.';more.hidden=true;return;}
     pages=candidatePages(catalog,filters);void next();
   }
   return {
-    async mount(target){main=target;const current=++epoch;main.replaceChildren(el('p','query-state','Завантаження коментарів…'));
+    async mount(target){main=target;rendered=false;const current=++epoch;main.replaceChildren(el('p','query-state','Завантаження коментарів…'));
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;catalog=value;render();}
       catch(e){if(current===epoch)main.replaceChildren(el('p','query-state','Коментарі тимчасово недоступні: '+e.message));}},
     async refresh(){if(!alive()||loading||refreshing)return;refreshing=true;const current=epoch;
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive()||loading)return;
         // A failed mount leaves only the error paragraph, even if the last
         // cached revision already matches this now-successful read.
-        if(!summary || !main.contains(summary)){catalog=value;render();return;}
+        if(!rendered){catalog=value;render();return;}
         if(value?.revision!==catalog?.revision){
           const previous=catalog;catalog=value;
           if(!previous||!value){render();return;}
@@ -152,6 +152,6 @@ export function createComments(drive){
         }
         if(pendingRefresh.size)await next({live:true});
       }finally{if(current===epoch)refreshing=false;}},
-    clear(){epoch++;main=null;catalog=null;cache.clear();loadedPages.clear();pendingRefresh.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
+    clear(){epoch++;main=null;catalog=null;rendered=false;cache.clear();loadedPages.clear();pendingRefresh.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
   };
 }
