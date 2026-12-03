@@ -1,4 +1,4 @@
-.argus-maps{--maps-bg:#0d131d;--maps-panel:#141e2b;--maps-border:#2a394b;--maps-text:#e8eef6;--maps-muted:#a4b2c5;--maps-accent:#69dfbf;--maps-warn:#f4b580;--maps-danger:#ef4e68;color:var(--maps-text);background:var(--maps-bg);border-radius:14px;padding:8px;min-width:0;min-height:calc(100dvh - 120px);display:flex;flex-direction:column;gap:8px;color-scheme:dark;font-family:Inter,system-ui,sans-serif}
+.argus-maps{--maps-bg:#070b12;--maps-panel:#121a27;--maps-border:#2a3548;--maps-text:#e8eef6;--maps-muted:#a4b2c5;--maps-accent:#69dfbf;--maps-warn:#f4b580;--maps-danger:#ef4e68;color:var(--maps-text);background:var(--maps-bg);border-radius:14px;padding:8px;min-width:0;min-height:calc(100dvh - 120px);display:flex;flex-direction:column;gap:8px;color-scheme:dark;font-family:Inter,system-ui,sans-serif}
 .argus-maps[data-theme=light]{--maps-bg:#f4f7fb;--maps-panel:#ffffff;--maps-border:#d5deea;--maps-text:#152033;--maps-muted:#5b6b82;--maps-accent:#0f766e;--maps-warn:#b45309;--maps-danger:#b91c1c;color-scheme:light}
 .argus-maps *{box-sizing:border-box}
 .argus-maps button,.argus-maps input{font:inherit;color:var(--maps-text);background:var(--maps-panel);border:1px solid var(--maps-border);border-radius:7px;padding:8px 10px}
@@ -95,9 +95,12 @@
   .maps-item{width:auto;min-width:132px;margin:0;flex:0 0 auto}
   .maps-footnote{display:none}
   .maps-stage{min-height:0;height:58dvh;flex:none}
-  .media-map-floating{right:12px;top:8px}
-  .media-map-filters{max-width:100%}
-  .media-map-list{max-height:34dvh}
+  .media-map-canvas{min-height:0}
+  .media-map-floating{left:8px;right:8px;top:8px;max-height:42%}
+  .media-map-filters{max-width:100%;flex-wrap:nowrap;align-items:center;overflow-x:auto}
+  .media-map-search{min-width:0;flex:0 0 148px}
+  .media-map-chips{flex-wrap:nowrap;width:auto;overflow:visible}
+  .media-map-list{max-height:28dvh}
   .maps-tools button,.media-map-chip,.media-map-region{min-height:36px}
 }
 .dashboard-shell__main:has(.argus-maps){padding:0;display:flex;flex-direction:column;min-height:calc(100dvh - 52px)}
