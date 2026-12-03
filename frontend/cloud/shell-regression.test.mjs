@@ -145,7 +145,26 @@ test('initial news feed waits for LIVE without withholding data from other route
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
   assert.match(body,/await drive\.readArchive\([^;]+;[\s\S]+initialFeedPending=false;[\s\S]+applyInitialArchive\(snapshot\)/);
-  assert.match(body,/if\(same && onPostsRoute\(\)\)redraw\(\)/);
+  assert.match(body,/if\(same\)\{feedUnread\.observe\(snapshot\.items\);if\(onPostsRoute\(\)\)redraw\(\)/);
   assert.match(body,/catch\(e\)[\s\S]+initialFeedPending=false;[\s\S]+feedReadFailed=true;[\s\S]+if\(onPostsRoute\(\)\)redraw\(\)/);
   assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
+});
+
+test('unread state prefers publication date, highlights real arrivals, selects, marks and restores per device account',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState');
+  const db=new Map(), storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
+  const now=Date.parse('2026-12-03T20:00:00Z'), mk=(id,stamp,origin='general')=>({id,origin,published_at:stamp,observed_at:'2026-12-03T19:00:00Z'});
+  const rows=[mk('new','2026-12-03T19:00:00Z'),mk('old','2026-11-30T00:00:00Z'),mk('archive-arrival','2026-11-29T00:00:00Z'),mk('dsns','2026-12-03T19:00:00Z','dsns')];
+  let a=create(()=>storage,()=>now);
+  const profile={provider:'password',displayName:'Franchuk'};
+  a.bind(profile);a.observe(rows,[rows[2]]);
+  assert.equal(a.count(),2);assert.equal(a.unread('old'),false);assert.equal(a.unread('dsns'),false);
+  a.select(['new','old'],true);
+  assert.equal(a.selected('new'),true);assert.equal(a.selected('old'),false);
+  assert.equal(a.mark(['new']),1);assert.equal(a.selected('new'),false);assert.equal(a.count(),1);
+  a.undo();assert.equal(a.count(),2);assert.equal(a.mark(),2);assert.equal(a.count(),0);
+  a=create(()=>storage,()=>now);a.bind(profile);a.observe(rows,[rows[2]]);assert.equal(a.count(),0);
+  a.bind({provider:'password',displayName:'Different'});assert.equal(a.count(),2);
+  assert.ok([...db.values()].every(v=>!v.includes('2026')));
 });

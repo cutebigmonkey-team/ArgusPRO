@@ -137,3 +137,15 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 html.dark #app-root>.argus-new-chip--floating{background:var(--bg-surface,#131e29)}
 @media(max-width:800px){#app-root>.argus-new-chip--floating{bottom:calc(var(--argus-tab,64px) + 8px)}}
 body:has(.modal-overlay) #app-root>.argus-new-chip--floating,body.cloud-menu-open #app-root>.argus-new-chip--floating,body.argus-filters-open #app-root>.argus-new-chip--floating{display:none}
+
+
+/* Personal reading state is scoped to the news feed, not the navigation bar. */
+#app-root .feed-read-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px;color:var(--text-secondary,#44556a)}
+#app-root .feed-read-tools>span{font-weight:650;margin-inline-end:6px}
+#app-root .feed-read-tools button{min-height:44px;max-width:100%;white-space:normal}
+#app-root .feed-read-card{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 7px;border-radius:8px;background:#e3f2ff;color:#174a77;font-weight:700;cursor:pointer}
+#app-root .feed-read-card input{margin:0;accent-color:#2874a6}
+#app-root .post-card.post-card--unread{box-shadow:inset 4px 0 #2874a6;background:color-mix(in srgb,#2874a6 8%,var(--bg-surface,#fff))}
+html.dark #app-root .feed-read-card{background:#263d52;color:#d5ecff}
+html.dark #app-root .post-card.post-card--unread{box-shadow:inset 4px 0 #9dd1fd;background:color-mix(in srgb,#9dd1fd 7%,var(--bg-surface,#111923))}
+@media(max-width:480px){#app-root .feed-read-tools>span{flex-basis:100%}#app-root .feed-read-tools .btn{font-size:12px}}
