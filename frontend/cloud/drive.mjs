@@ -320,11 +320,19 @@ export async function readArchive() {
   const read=journal;
   const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
   const head=file?await json('files/'+file.id+'?alt=media'):null;
-  return read(base,head,async cursor=>{
-    const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
-    if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
-    return JSON.parse(new TextDecoder().decode(bytes));
-  });
+  try {
+    return await read(base,head,async cursor=>{
+      const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
+      if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
+      return JSON.parse(new TextDecoder().decode(bytes));
+    });
+  } catch(error) {
+    // The compacted catalog is already verified. A torn LIVE tail must not
+    // replace it with an empty archive in the UI.
+    if(error?.status===401 || error?.message==='Сеанс завершено.') throw error;
+    if(Array.isArray(base?.items) && base.items.length) return {...base, live_degraded:'tail_unavailable'};
+    throw error;
+  }
 }
 export async function readCommentsCatalog() {
   const file=await named('comments-catalog.json');
