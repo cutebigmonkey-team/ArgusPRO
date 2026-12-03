@@ -174,10 +174,12 @@ void buildUserMenu(val parent)
         dom::on(logoutBtn, "click", openLogoutModal);
         dom::appendChild(panel, logoutBtn);
 
-        val meta = dom::createEl("div", "sidebar__user-meta");
-        dom::setHtml(meta, deployment::cloud ? "ARGUS · Хмарний доступ" :
-                     "Версія v2.6.0<br/>Роль: Адміністратор<br/>Останній вхід: 22.07.2026 08:43");
-        dom::appendChild(panel, meta);
+        if (!deployment::cloud)
+        {
+            val meta = dom::createEl("div", "sidebar__user-meta");
+            dom::setHtml(meta, "Версія v2.6.0<br/>Роль: Адміністратор<br/>Останній вхід: 22.07.2026 08:43");
+            dom::appendChild(panel, meta);
+        }
 
         dom::appendChild(wrap, panel);
     }
