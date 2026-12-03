@@ -13,6 +13,11 @@ from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
 from verified_replay import VerifiedReplay
 
+# The online write/compaction budget is not a startup limit. Previous
+# runtimes did not count inherited pages toward their write budget. Keep a
+# separate bound for cold recovery while preserving the same scratch cap.
+MAX_BOOTSTRAP_PAGES=2048
+
 
 class IndexedFeedJournal(FeedJournal):
     def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True):
@@ -40,37 +45,42 @@ class IndexedFeedJournal(FeedJournal):
             with self.index.db:
                 meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
                 floor=sequence(meta.get(CHECKPOINT));cursor=self.head
-                # Windowed verified replay: Hostless Free OOMs / startup loops when the
-                # full live-page chain exceeds VerifiedReplay's 256 MiB scratch cap
-                # (~280 pages). Flush each full window oldest-first, then continue.
+                # Walk the chain backwards, but apply every page in chronological
+                # order. Keep one bounded scratch window; if it fills, retain
+                # only the immutable references for older pages and re-verify
+                # those on readback. Small archives still fetch each page once.
                 boot_pages=0
-                while sequence(cursor)>floor:
-                    if boot_pages>=MAX_REPLAY_PAGES:raise ValueError('feed_compaction_required')
-                    with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
-                        while sequence(cursor)>floor:
-                            if boot_pages+len(pages)>=MAX_REPLAY_PAGES:
-                                raise ValueError('feed_compaction_required')
-                            page=read_page(store,cursor)
-                            if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+                older=[]
+                def apply_page(page):
+                    for row in page['items']:consume(row)
+                    package=page.get('package_id')
+                    if package and package not in meta['packages']:meta['packages'].append(package)
+                    if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+                    meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+                with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+                    while sequence(cursor)>floor:
+                        if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
+                        page=read_page(store,cursor)
+                        if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+                        if not older:
                             try:
                                 pages.append(page)
                             except ValueError as error:
-                                if str(error)!='verified_replay_capacity_exceeded' or len(pages)==0:
+                                if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
                                     raise
-                                break
-                            cursor=page.get('previous')
-                            observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages+len(pages))
-                        if len(pages)==0:
-                            break
-                        for page in pages:
-                            for row in page['items']:consume(row)
-                            package=page.get('package_id')
-                            if package and package not in meta['packages']:meta['packages'].append(package)
-                            if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
-                            meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
-                            del page
-                        boot_pages+=len(pages)
-                if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                                older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                        else:
+                            older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                        cursor=page.get('previous')
+                        boot_pages+=1
+                        observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
+                        del page
+                    if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                    for reference in reversed(older):
+                        apply_page(read_page(store,reference))
+                    for page in pages:
+                        apply_page(page)
+                        del page
             meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
             self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
