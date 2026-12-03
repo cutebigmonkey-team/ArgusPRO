@@ -276,7 +276,11 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         413: 'Завеликий запит.',
         502: 'Сховище тимчасово недоступне.',
       };
-      return json({error: safe[status] || 'Серверна помилка.'}, status, headers);
+      const stage = status === 502 && [
+        'drive_token_transport', 'drive_token_status', 'drive_token_payload',
+        'drive_get_transport', 'drive_get_status', 'drive_read_transport',
+      ].includes(error.message) ? error.message : undefined;
+      return json({error: safe[status] || 'Серверна помилка.', ...(stage?{stage}:{})}, status, headers);
     }
   };
 }

@@ -13,71 +13,96 @@ function upstreamError(stage, status) {
   return Object.assign(new Error(stage), {status: 502});
 }
 
+
+// Only the OAuth credential changes lifetime; folder authorization is request-local.
+// Keep one cache slot per isolate. Configuration rotation replaces the slot; an
+// older in-flight refresh can complete only in its old, detached entry.
+let oauthSlot;
+function credentialCache(oauth) {
+  const config = [oauth.client_id, oauth.client_secret, oauth.refresh_token];
+  if (!oauthSlot || config.some((value,index)=>value!==oauthSlot.config[index])) {
+    oauthSlot = {config, credential:null, pending:null};
+  }
+  return oauthSlot;
+}
+
+async function requestCredential(entry) {
+  const [client_id,client_secret,refresh_token]=entry.config;
+  const body = new URLSearchParams({client_id,client_secret,refresh_token,grant_type:'refresh_token'});
+  let response;
+  try {
+    response = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: body.toString(),
+      redirect: 'error',
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch {
+    throw upstreamError('drive_token_transport');
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(()=>{});
+    throw upstreamError('drive_token_status', response.status);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw upstreamError('drive_token_payload');
+  }
+  const ttl = Number(data?.expires_in) * 1000;
+  if (typeof data?.access_token !== 'string' || !/^[^\s]+$/.test(data.access_token) ||
+      !Number.isSafeInteger(ttl) || ttl <= 0) throw upstreamError('drive_token_payload');
+  const expires = Date.now() + ttl - Math.min(60000, Math.floor(ttl/10));
+  return {token:data.access_token,expires};
+}
+
 export class DriveReader {
   constructor({oauth, folderId}) {
-    this.oauth = typeof oauth === 'string' ? JSON.parse(oauth) : oauth;
+    this.oauth = credentialCache(typeof oauth === 'string' ? JSON.parse(oauth) : oauth);
     this.folderId = folderId;
-    this.accessToken = '';
-    this.expires = 0;
     this.known = new Set();
   }
 
-  async access() {
-    if (this.accessToken && Date.now() < this.expires) return this.accessToken;
-    const body = new URLSearchParams({
-      client_id: this.oauth.client_id,
-      client_secret: this.oauth.client_secret,
-      refresh_token: this.oauth.refresh_token,
-      grant_type: 'refresh_token',
-    });
-    let response;
-    try {
-      response = await fetch(TOKEN_URL, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: body.toString(),
-        redirect: 'error',
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch {
-      throw upstreamError('drive_token_transport');
-    }
-    if (!response.ok) throw upstreamError('drive_token_status', response.status);
-    let data;
-    try {
-      data = await response.json();
-    } catch {
-      throw upstreamError('drive_token_payload');
-    }
-    if (typeof data?.access_token !== 'string' || !data.access_token) {
-      throw upstreamError('drive_token_payload');
-    }
-    this.accessToken = data.access_token;
-    this.expires = Date.now() + (Number(data.expires_in || 3600) - 60) * 1000;
-    return this.accessToken;
+  async credential() {
+    const entry=this.oauth;
+    if (entry.credential && Date.now() < entry.credential.expires) return entry.credential;
+    if (!entry.pending) entry.pending=requestCredential(entry).then(credential=>{
+      entry.credential=credential;
+      return credential;
+    }).finally(()=>{entry.pending=null;});
+    return entry.pending;
   }
 
-  async fetchDrive(path, limit = MAX_INDEX) {
-    const token = await this.access();
+  async access() {
+    return (await this.credential()).token;
+  }
+
+  async fetchDrive(path, limit = MAX_INDEX, signal = AbortSignal.timeout(14000)) {
+    const credential = await this.credential();
     let response;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         response = await fetch(DRIVE + path, {
-          headers: {Authorization: 'Bearer ' + token, 'Cache-Control': 'no-store'},
+          headers: {Authorization: 'Bearer ' + credential.token, 'Cache-Control': 'no-store'},
           cache: 'no-store',
           redirect: 'error',
+          signal,
         });
       } catch {
-        if (attempt === 0) continue;
+        if (attempt === 0 && !signal.aborted) continue;
         throw upstreamError('drive_get_transport');
       }
-      if (response.status >= 500 && attempt === 0) {
+      if (response.status >= 500 && attempt === 0 && !signal.aborted) {
         await response.body?.cancel().catch(() => {});
         continue;
       }
       break;
     }
     if (response.status >= 500 || response.status === 401) {
+      if (response.status === 401 && this.oauth.credential === credential) this.oauth.credential = null;
+      await response.body?.cancel().catch(()=>{});
       // A rejected upstream credential is not a browser-session failure.
       throw upstreamError('drive_get_status', response.status);
     }
@@ -122,10 +147,10 @@ export class DriveReader {
     return file;
   }
 
-  async ensureInFolder(id) {
+  async ensureInFolder(id, signal) {
     if (!FILE_ID.test(id)) throw Object.assign(new Error('bad_id'), {status: 400});
     if (this.known.has(id) || id === this.folderId) return;
-    const {bytes} = await this.fetchDrive(`files/${id}?fields=id,parents,trashed`, 4096);
+    const {bytes} = await this.fetchDrive(`files/${id}?fields=id,parents,trashed`, 4096, signal);
     const meta = JSON.parse(bytes.toString('utf8'));
     if (meta.trashed || !Array.isArray(meta.parents) || !meta.parents.includes(this.folderId)) {
       throw Object.assign(new Error('forbidden_file'), {status: 403});
@@ -134,13 +159,16 @@ export class DriveReader {
   }
 
   async media(id, limit = MAX_MEDIA) {
-    await this.ensureInFolder(id);
-    return this.fetchDrive(`files/${id}?alt=media`, limit);
+    // The parent lookup, body fetch, and its retry share the same wall time.
+    const signal = AbortSignal.timeout(14000);
+    await this.ensureInFolder(id, signal);
+    return this.fetchDrive(`files/${id}?alt=media`, limit, signal);
   }
 
   async metadata(id, fields = 'id,name,size,version,mimeType') {
-    await this.ensureInFolder(id);
-    const {bytes} = await this.fetchDrive(`files/${id}?fields=${encodeURIComponent(fields)}`, 8192);
+    const signal = AbortSignal.timeout(14000);
+    await this.ensureInFolder(id, signal);
+    const {bytes} = await this.fetchDrive(`files/${id}?fields=${encodeURIComponent(fields)}`, 8192, signal);
     return JSON.parse(bytes.toString('utf8'));
   }
 
