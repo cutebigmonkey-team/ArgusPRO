@@ -73,3 +73,12 @@ test('the Graphite login shows password fields before Google regardless of servi
   assert.match(globe, /including Crimea/);
   assert.match(globe, /id="ukraine-including-crimea"/);
 });
+
+test('workspace polish is scoped to existing controls and keeps motion and touch alternatives', () => {
+  const graphite = readFileSync(new URL('./product-skin.css', import.meta.url), 'utf8');
+  assert.match(graphite, /body\.cloud-authenticated #app-root\s*\{/);
+  assert.match(graphite, /#app-root \.source-tabs__pill\{min-height:44px/);
+  assert.match(graphite, /@media\(prefers-reduced-motion:reduce\)[\s\S]*post-skeleton__line/);
+  assert.match(graphite, /@media\(forced-colors:active\)[\s\S]*solid Highlight/);
+  assert.doesNotMatch(graphite, /\.source-tabs[^{}]*\{[^{}]*display\s*:\s*none/);
+});
