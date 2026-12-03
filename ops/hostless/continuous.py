@@ -195,9 +195,6 @@ class Loop:
                     self.emit('delivery_retry',error_type=type(error).__name__,
                               error_code=code,retry_seconds=self.retry_at-now)
                 else:
-                    # Maintenance shares the sole Drive executor with delivery.
-                    # Never park assemble/deliver behind maintenance backoff.
-                    self.next_maintenance=now+self.limits.maintenance_seconds
                     self.emit('maintenance_retry',error_type=type(error).__name__,
                               error_code=code,retry_seconds=0)
             else:
@@ -205,22 +202,25 @@ class Loop:
                     self.pending.acknowledge(self.item)
                     self.on_delivery()
                     delivered=True
-                self.failures=0;self.retry_at=0
+                    self.failures=0;self.retry_at=0
+            if kind=='maintenance':
+                # Space runs from completion even when maintenance itself was
+                # slow. Do not clear the independent post delivery backoff.
+                self.next_maintenance=now+self.limits.maintenance_seconds
             self.future=None;self.item=None;self.kind=None
             if delivered:self.on_cleanup()
-        if self.future is None and now>=self.retry_at:
-            # Always try to drain source results into a delivery package before
-            # spending the sole Drive executor on maintenance/comments.
-            self.item=self.pending.prepare()
-            if self.item is None and not self.stopping:
-                self.assemble(self.limits.delivery_bytes)
+        if self.future is None:
+            if not self.stopping and now>=self.next_maintenance:
+                # Reserve one slot on the same fenced writer, even when posts
+                # are continuously ready or in their independent retry delay.
+                self.kind='maintenance';self.future=self.executor.submit(self.maintenance)
+            elif now>=self.retry_at:
                 self.item=self.pending.prepare()
-            maintenance_due=self.item is None and not self.stopping and now>=self.next_maintenance
-            if self.item is not None:
-                self.kind='delivery';self.future=self.executor.submit(self.deliver,self.item)
-            elif maintenance_due:
-                self.kind='maintenance';self.next_maintenance=now+self.limits.maintenance_seconds
-                self.future=self.executor.submit(self.maintenance)
+                if self.item is None and not self.stopping:
+                    self.assemble(self.limits.delivery_bytes)
+                    self.item=self.pending.prepare()
+                if self.item is not None:
+                    self.kind='delivery';self.future=self.executor.submit(self.deliver,self.item)
         legacy_recovery=self.item is not None and len(self.item.get('blob',b''))>8*1024**2
         if not self.stopping and not legacy_recovery:
             # Fast lane always has a reserved process slot. Browser social
