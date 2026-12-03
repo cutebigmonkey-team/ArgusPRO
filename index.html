@@ -7,11 +7,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://argus-password-auth.argus-dashboard.workers.dev https://api.deepseek.com https://argus-inferx-gateway.pages.dev https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr https://services.arcgisonline.com https://*.arcgisonline.com; frame-src 'self' about: https://accounts.google.com/gsi/ https://www.youtube.com https://www.youtube-nocookie.com https://news24-live.pages.dev https://dyvy.tv https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live https://mapa.ua https://bezsvitla.com.ua; img-src 'self' data: blob: https://i.ytimg.com https://*.googleusercontent.com https://services.arcgisonline.com https://*.arcgisonline.com; media-src blob: https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Вхід · ARGUS</title><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/map.svg"><link rel="apple-touch-icon" href="./pwa-icon-192.png">
-<link rel="stylesheet" href="./assets/28d32c54fa35f521f4fde798/styles.css"><link rel="stylesheet" href="./assets/28d32c54fa35f521f4fde798/archive.css"><link rel="stylesheet" href="./assets/28d32c54fa35f521f4fde798/workspace.css"><link rel="stylesheet" href="./assets/28d32c54fa35f521f4fde798/mobile.css"><link rel="stylesheet" href="./assets/28d32c54fa35f521f4fde798/product-skin.css">
-<script src="./assets/28d32c54fa35f521f4fde798/login-theme.js"></script><script src="./assets/28d32c54fa35f521f4fde798/config.js"></script><script src="./assets/28d32c54fa35f521f4fde798/workspace.mjs" type="module"></script><script src="./assets/28d32c54fa35f521f4fde798/argus-ai.mjs" type="module" integrity="sha256-gOL/biPzBGB7r7MVzgqtczh+0NSW2hlsWLbA0DH3zSY=" crossorigin="anonymous"></script></head>
+<link rel="stylesheet" href="./assets/0d0acfbaf97c8acf371f91a1/styles.css"><link rel="stylesheet" href="./assets/0d0acfbaf97c8acf371f91a1/archive.css"><link rel="stylesheet" href="./assets/0d0acfbaf97c8acf371f91a1/workspace.css"><link rel="stylesheet" href="./assets/0d0acfbaf97c8acf371f91a1/mobile.css"><link rel="stylesheet" href="./assets/0d0acfbaf97c8acf371f91a1/product-skin.css">
+<script src="./assets/0d0acfbaf97c8acf371f91a1/login-theme.js"></script><script src="./assets/0d0acfbaf97c8acf371f91a1/config.js"></script><script src="./assets/0d0acfbaf97c8acf371f91a1/workspace.mjs" type="module"></script><script src="./assets/0d0acfbaf97c8acf371f91a1/argus-ai.mjs" type="module" integrity="sha256-gOL/biPzBGB7r7MVzgqtczh+0NSW2hlsWLbA0DH3zSY=" crossorigin="anonymous"></script></head>
 <body>
 <main id="cloud-login" class="login-screen login-skin">
-  <img class="login-skin__globe" src="./assets/28d32c54fa35f521f4fde798/login-globe.svg" alt="" width="900" height="840" fetchpriority="high">
+  <img class="login-skin__globe" src="./assets/0d0acfbaf97c8acf371f91a1/login-globe.svg" alt="" width="900" height="840" fetchpriority="high">
   <header class="login-skin__mast">
     <a class="login-skin__brand" href="./" aria-label="ARGUS PRO"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></a>
     <button id="login-theme" class="login-skin__theme login-theme" type="button" aria-label="Перемкнути світлу й темну тему" aria-pressed="false">
@@ -46,6 +46,16 @@
         <p id="password-availability" class="login-methods__availability" role="status">Перевіряю доступність входу за паролем…</p>
         <p id="password-login-error" class="login-error" role="alert"></p>
       </form>
+      <div class="login-skin__account-help" aria-label="Реєстрація та відновлення доступу">
+        <details class="login-skin__account-option">
+          <summary>Забули пароль?</summary>
+          <p>Скидання пароля через пошту поки вимкнено. Лист не надсилатиметься.</p>
+        </details>
+        <details class="login-skin__account-option">
+          <summary>Зареєструватися</summary>
+          <p>Для реєстрації потрібні організація ДСНС і підтверджена адреса <strong>@dsns.gov.ua</strong>. Прийом заявок поки вимкнено.</p>
+        </details>
+      </div>
       <div id="login-google">
         <p class="login-methods__divider">або продовжити з</p>
         <button id="signin" type="button" class="login-submit login-submit--secondary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285f4" d="M21.6 12.2c0-.75-.07-1.4-.2-2.1H12v4h5.37a4.61 4.61 0 0 1-2 3v2.62h3.25c1.9-1.75 2.98-4.35 2.98-7.52Z"/><path fill="#34a853" d="M12 22c2.7 0 4.96-.9 6.62-2.28l-3.25-2.62c-.9.61-2.05.97-3.37.97-2.61 0-4.82-1.76-5.61-4.13H3.03v2.7A10 10 0 0 0 12 22Z"/><path fill="#fbbc05" d="M6.39 13.94a6 6 0 0 1 0-3.88v-2.7H3.03a10 10 0 0 0 0 9.28Z"/><path fill="#ea4335" d="M12 5.93c1.48 0 2.81.51 3.85 1.51l2.89-2.83A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.97 5.36l3.36 2.7c.79-2.37 3-4.13 5.61-4.13Z"/></svg>Увійти через Google</button>

@@ -330,10 +330,15 @@ async function refreshAnalysis(snapshot,current) {
   }
 }
 async function refresh() {
-  if (busy || !ArgusCloud.authenticated || hydrating) return;
-  busy = true; const current = generation;
+  if(!ArgusCloud.authenticated) return;
+  const current=generation;
+  // Comment revisions do not depend on the post archive hydration/refresh.
+  if(location.hash==='#/comments') void comments.refresh().catch(e=>{
+    if(current===generation&&location.hash==='#/comments')status.textContent=e.message;
+  });
+  if(busy || hydrating) return;
+  busy=true;
   void ArgusCloud.keywords.refresh();
-  if(location.hash==='#/comments') void comments.refresh().catch(e=>{status.textContent=e.message;});
   try {
     const details=Date.now()-lastDetails>=60000;
     const snapshot=await drive.readArchive();
