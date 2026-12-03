@@ -75,6 +75,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     });
     observer.observe(document.getElementById('app-root'),{childList:true,subtree:true});
     timer=setInterval(flushNotifications,1000);
+    return user;
   }
   function clear() {
     epoch++;pageEpoch++;observer?.disconnect();observer=null;clearInterval(timer);timer=null;
