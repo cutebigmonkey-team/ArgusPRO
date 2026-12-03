@@ -171,6 +171,22 @@ def run(w):
                 if getattr(feed,'invalid',False):
                     # Pending retry owns reconciliation; maintenance must not publish stale state.
                     return
+                # Give comments their slot before optional compaction/control
+                # work. Both paths still share the single fenced Drive writer.
+                try:
+                    comments.step(shared['catalog']['sources'])
+                    if comments.comments is not None and comments.status!='degraded':
+                        guard()
+                        space=pg_inventory(db)
+                        shared['pg']=space
+                        if space['admit_comment_bodies'] or space['prefer_reclaim']:
+                            comments.comments.tick(w.emit)
+                        # Always attempt Drive archival/purge while holding the writer lock.
+                        comments.comments.publish(fenced)
+                        if space['prefer_reclaim']:
+                            w.emit('pg_reclaim_preferred',level=space['level'],utilization=space['utilization'])
+                except Exception as error:
+                    guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 try:
                     feed.maintenance(last_report)
                 except ValueError as error:
@@ -201,20 +217,6 @@ def run(w):
                     control.publish(fenced,schedule,fresh_registry)
                 except Exception as error:
                     guard();w.emit('control_sync_failed',error_type=type(error).__name__)
-                comments.step(shared['catalog']['sources'])
-                if comments.comments is not None and comments.status!='degraded':
-                    try:
-                        guard()
-                        space=pg_inventory(db)
-                        shared['pg']=space
-                        if space['admit_comment_bodies'] or space['prefer_reclaim']:
-                            comments.comments.tick(w.emit)
-                        # Always attempt Drive archival/purge while holding the writer lock.
-                        comments.comments.publish(fenced)
-                        if space['prefer_reclaim']:
-                            w.emit('pg_reclaim_preferred',level=space['level'],utilization=space['utilization'])
-                    except Exception as error:
-                        guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 return True
 
             def can_admit(kind='any'):

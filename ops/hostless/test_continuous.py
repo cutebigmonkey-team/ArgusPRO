@@ -53,6 +53,73 @@ class Job:
     def close(self):self.closed=True
 
 
+class FairDriveExecutorTests(unittest.TestCase):
+    def setUp(self):
+        from concurrent.futures import Future
+        self.Future=Future;self.now=0;self.operations=[]
+        self.item={'blob':b'pending'}
+        self.pending=Mock()
+        self.pending.prepare.return_value=self.item
+        self.loop=Loop(schedule=Mock(spool_bytes=lambda:0),pending=self.pending,start=Mock(),deliver=Mock(),
+            assemble=Mock(),guard=Mock(),emit=Mock(),maintenance=Mock(),
+            limits=Limits(maintenance_seconds=60),clock=lambda:self.now,can_admit=lambda *args:False)
+        self.loop.executor.shutdown()
+        self.loop.executor=Mock()
+        self.loop.executor.submit.side_effect=self.submit
+
+    def submit(self,fn,*args):
+        future=self.Future()
+        self.operations.append((fn,args,future))
+        return future
+
+    def test_due_maintenance_gets_single_slot_under_continuous_post_backlog(self):
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'delivery')
+        self.now=60
+        self.loop.tick()  # writer occupied: not even maintenance can overlap it
+        self.assertEqual(len(self.operations),1)
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'maintenance')
+        self.pending.acknowledge.assert_called_once_with(self.item)
+        self.assertEqual(self.pending.prepare.call_count,1)
+        self.now=181   # the maintenance already exceeded two normal intervals
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'delivery')
+        self.assertEqual(self.loop.next_maintenance,241)
+        self.assertEqual(self.pending.acknowledge.call_count,1)
+        self.assertEqual(self.operations[-1][1],(self.item,))
+
+    def test_due_maintenance_does_not_discard_pending_or_reset_post_retry(self):
+        self.loop.tick()
+        self.now=60
+        failure=TimeoutError('fixture')
+        self.operations[-1][2].set_exception(failure)
+        with patch('continuous.retry_after',return_value=180),patch('continuous.random.uniform',return_value=0):
+            self.loop.tick()
+        self.assertEqual(self.loop.kind,'maintenance')
+        self.assertEqual(self.loop.retry_at,240)
+        self.assertEqual(self.loop.failures,1)
+        self.operations[-1][2].set_result(None)
+        self.now=61
+        self.loop.tick()
+        self.assertIsNone(self.loop.future)
+        self.assertEqual(self.loop.retry_at,240)
+        self.assertEqual(self.loop.failures,1)
+        self.assertEqual(self.pending.prepare.call_count,1)
+        self.pending.acknowledge.assert_not_called()
+        self.now=121
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'maintenance')
+        self.operations[-1][2].set_exception(ValueError('maintenance_fixture'))
+        self.now=240
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'delivery')
+        self.assertEqual(self.operations[-1][1],(self.item,))
+        self.pending.acknowledge.assert_not_called()
+
+
 class ContinuousTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
