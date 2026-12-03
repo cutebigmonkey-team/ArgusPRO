@@ -229,7 +229,7 @@ class StartupTests(unittest.TestCase):
     def test_corrupted_real_index_page_preserves_bytes(self):
         self.store.json('live-feed.json',{'id':'fixture-id','sha':'a'*64,'first':1,'last':1})
         self.before_drive=copy.deepcopy(self.store.files)
-        self.failed('archive_index_initialization','archive_index_initialization_failed')
+        self.failed('archive_index_initialization','archive_index_integrity_failed')
 
     def test_source_configuration_failure_does_not_compact(self):
         with patch.object(worker,'with_submissions',side_effect=RuntimeError(SECRET)):
