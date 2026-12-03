@@ -1,22 +1,85 @@
 import * as drive from './drive.mjs';
+import {defaults,formatDate} from './preferences.mjs';
+let preferences=defaults();
+function applyPreferences() {
+  const html=document.documentElement;
+  html.lang=preferences.language;
+  html.dataset.theme=preferences.theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preferences.theme;
+  html.dataset.density=preferences.density;html.style.fontSize=preferences.fontSize+'px';html.style.setProperty('--accent',preferences.accent);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyPreferences);
+import {coverageView,monitorHeadline} from './coverage.mjs';
+import {checkPublication} from './publication-check.mjs';
 import {filterItems,summarize,captureLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
-const stamp=value=>value ? new Date(value).toLocaleString('uk-UA') : '—';
+if(monitor) {
+  const panel=node('section','','card'),label=node('label','Контрольний URL публікації'),input=node('input'),button=node('button','Перевірити в архіві'),result=node('p');
+  input.type='url';input.id='control-publication-url';input.placeholder='https://…';label.htmlFor=input.id;result.id='control-publication-result';result.setAttribute('role','status');
+  panel.append(label,input,button,result);$('content').before(panel);
+  button.onclick=async()=>{
+    const current=session;
+    button.disabled=true;result.textContent='Звіряю з поточним архівом…';
+    try {const [snapshot,catalog,report]=await Promise.all([drive.readArchive(),drive.readSources(),drive.readMonitor()]);
+      if(current===session)result.textContent=checkPublication(snapshot.items,input.value,catalog.sources||catalog,report?.coverage);
+    } catch(error){if(current===session)result.textContent='Перевірку не завершено: '+error.message;}
+    finally {button.disabled=false;}
+  };
+}
+const stamp=value=>value ? formatDate(value,preferences) : '—';
 const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+' МіБ':n>=1024?(n/1024).toFixed(1)+' КіБ':n+' Б';
 let archive={items:[],packages:[]}, offset=0, timer, session=0, view=0, loading=false;
 $('archive-link').href='../archive/'; $('monitor-link').href='../monitor/';
 $('title').textContent=monitor?'Моніторинг колекторів':'Матеріали';
 $('subtitle').textContent=monitor?'ARGUS / МОНІТОРИНГ':'ARGUS / АРХІВ';
 for(const id of ['filters','analytics','pagination']) $(id).hidden=monitor;
-drive.prepareSignIn().then(()=>{$('signin').disabled=false;}).catch(e=>{$('login-error').textContent=e.message;});
+function syncAuthButtons() {
+  $('signin').disabled=!drive.secure || !drive.ready;
+  $('signin-password').hidden=!drive.passwordAuthReady;
+  $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
+}
+syncAuthButtons();
+void drive.probePasswordAuth().then(()=>syncAuthButtons()).catch(()=>syncAuthButtons());
+drive.prepareSignIn().then(()=>{syncAuthButtons();}).catch(e=>{
+  $('login-error').textContent=drive.passwordAuthReady ? (e.message+' Можна увійти за логіном.') : e.message;
+  syncAuthButtons();
+});
+function showAuth(mode='google') {
+  $('signin').hidden=mode!=='google';
+  $('signin-password').hidden=mode==='change' || !drive.passwordAuthReady;
+  $('password-form').hidden=mode!=='password';
+  $('change-form').hidden=mode!=='change';
+}
 function login(message='') {
+  preferences=defaults();applyPreferences();
   document.body.classList.add('login-view');
   drive.clearSession(); session++; view++; loading=false; clearInterval(timer);
   archive={items:[],packages:[]}; $('content').replaceChildren(); $('stats').replaceChildren(); $('charts').replaceChildren();
+  if($('control-publication-result')){$('control-publication-result').textContent='';$('control-publication-url').value='';}
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
   $('sample').value='all'; $('workspace').hidden=true; $('login').hidden=false; $('logout').hidden=true;
-  $('signin').disabled=!drive.secure || !drive.ready; $('login-error').textContent=message;
+  $('login-error').textContent=message;
+  showAuth('google');
+  syncAuthButtons();
+}
+async function openWorkspace(current) {
+  document.body.classList.remove('login-view');
+  $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
+  $('status').textContent='Сеанс підтверджено. Відкриваю інтерфейс…';
+  clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
+  void (async()=>{
+    try {
+      preferences=(await drive.readPreferences()).value;
+      if(current!==session)return;
+      applyPreferences();
+    } catch(e) {
+      if(current===session && [401,403,404].includes(e.status)) {login(e.message);return;}
+    }
+    if(current===session) {
+      $('status').textContent='Сеанс підтверджено. Завантажую архів…';
+      await refresh();
+    }
+  })();
 }
 function stat(label,value) {const el=node('div','','stat');el.append(node('span',label),node('strong',String(value)));return el;}
 function sourceLink(url,label) {
@@ -30,7 +93,7 @@ function card(item) {
   el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.discovered_at || item.observed_at),'meta'));
   if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
   if(item.source_match==='search_query_only') el.append(node('p','Авторство не підтверджено: знайдено за пошуковим запитом.','meta'));
-  el.append(node('p',item.text.slice(0,2500),'text'));
+  const text=node('p',item.text.slice(0,2500),'text');text.hidden=!preferences.previews;el.append(text);
   if(Array.isArray(item.search_evidence) && item.search_evidence.length) {
     const evidence=node('details','');evidence.append(node('summary','Як знайдено'));
     for(const entry of item.search_evidence.slice(0,10)) {
@@ -38,7 +101,7 @@ function card(item) {
     }
     el.append(evidence);
   }
-  if(item.text.length>2500) {const more=node('button','Читати повністю');more.onclick=()=>{el.querySelector('.text').textContent=item.text;more.remove();};el.append(more);}
+  if(item.text.length>2500||!preferences.previews) {const more=node('button','Читати повністю');more.onclick=()=>{text.textContent=item.text;text.hidden=false;more.remove();};el.append(more);}
   const original=sourceLink(item.url,'Відкрити оригінал ↗');if(original) el.append(original);
   if(item.tool==='sherlock') el.append(node('p','Збіги username — лише кандидати. Особу не підтверджено.','meta'));
   const list=node('ul','','files'), error=node('p','','card-error'), current=session, currentView=view;
@@ -72,7 +135,7 @@ function card(item) {
     }
     download.onclick=()=>load(false,download);
     if(file.size>100*1024*1024) {const link=sourceLink('https://drive.google.com/file/d/'+file.drive_id+'/view','Відкрити у Drive ↗');row.append(link);}
-    if(/\.(png|jpe?g|mp4)$/i.test(label)) {const preview=node('button','Переглянути');preview.onclick=()=>load(true,preview);row.prepend(preview);}
+    if((preferences.images&&/\.(png|jpe?g)$/i.test(label))||(preferences.videos&&/\.mp4$/i.test(label))) {const preview=node('button','Переглянути');preview.onclick=()=>load(true,preview);row.prepend(preview);}
     list.append(row);
   }
   if(item.files.length) {const details=node('details','');details.append(node('summary',`Вкладення · ${item.files.length}`),list);el.append(details);}
@@ -94,16 +157,26 @@ function render() {
   if(offset>=items.length) offset=0;
   const summary=summarize(items);
   $('stats').replaceChildren(stat('Матеріалів',summary.posts),stat('Платформ',summary.sources),stat('Медіафайлів',summary.media),stat('Обсяг медіа',bytes(summary.bytes)));
-  charts(summary);$('content').replaceChildren(...items.slice(offset,offset+24).map(card));
+  charts(summary);$('content').replaceChildren(...items.slice(offset,offset+preferences.pageSize).map(card));
   if(!items.length) $('content').append(node('div',archive.items.length?'За цими фільтрами матеріалів немає.':'Архів поки порожній. Матеріали з’являться після успішного запису з GitHub.','empty'));
-  $('previous').disabled=offset===0; $('next').disabled=offset+24>=items.length;
-  $('page-label').textContent=items.length?`${offset+1}–${Math.min(offset+24,items.length)} із ${items.length}`:'0 матеріалів';
+  $('previous').disabled=offset===0; $('next').disabled=offset+preferences.pageSize>=items.length;
+  $('page-label').textContent=items.length?`${offset+1}–${Math.min(offset+preferences.pageSize,items.length)} із ${items.length}`:'0 матеріалів';
 }
 function renderMonitor(report) {
   $('content').replaceChildren();$('stats').replaceChildren();
-  if(!report) {$('content').append(node('div','Звітів ще немає. Перший запуск виконується в GitHub Actions.','empty'));return;}
+  if(!report) {$('content').append(node('div','Звітів хмарного збору ще немає.','empty'));return;}
   const status={passed:'Успішно',failed:'Помилка',unknown:'Невідомо',partial:'Частково виконано',collected:'Публікації отримано',no_posts:'Публікацій не отримано',no_sources:'Джерела не налаштовані',completed:'Пошук завершено',not_configured:'Потрібен ключ пошукового API',disabled:'Вимкнено'};
-  $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
+  const headline=monitorHeadline(report);
+  if(headline)$('stats').append(...headline.stats.map(([label,value])=>stat(label,value)));
+  else $('stats').append(stat('Останній запуск',status[report.state] || 'Невідомо'),stat('Колекторів',report.stages.length),stat('З результатами',report.stages.filter(s=>['passed','collected'].includes(s.status)).length),stat('Run',report.run_id || '—'));
+  const coverage=coverageView(report);
+  if(coverage) {
+    const panel=node('article','','card');panel.append(node('h2',coverage.title));
+    for(const text of [...coverage.lines,...coverage.platforms])panel.append(node('p',text));
+    const details=node('details','');details.append(node('summary','Остання успішна перевірка кожного джерела'));
+    for(const text of coverage.sources)details.append(node('p',text));
+    panel.append(details);$('content').append(panel);
+  }
   if(report.live) {
     const live=report.live, stale=Date.now()-Date.parse(live.updated_at)>90000;
     const platforms=Object.values(live.platforms), total=k=>platforms.reduce((s,p)=>s+(p[k]||0),0);
@@ -120,6 +193,8 @@ function renderMonitor(report) {
     for(const [id,r] of Object.entries(live.sources)) details.append(node('p',`${id} · ${r.status||'Ще не перевірено'} · ${r.checked?stamp(new Date(r.checked*1000).toISOString()):'—'} · отримано / нових / дублікатів: ${r.received??'—'} / ${r.saved??'—'} / ${r.duplicates??'—'}`));
     panel.append(details);$('content').append(panel);
   }
+  const history=headline?node('details','','card'):$('content');
+  if(headline){history.append(node('summary','Історичний звіт GitHub · '+stamp(report.updated_at)));$('content').append(history);}
   for(const stage of report.stages) {
     const el=node('article','','card');el.append(node('h2',stage.tool),node('p',status[stage.status] || 'Невідомо'),node('p',stamp(stage.observed_at),'meta'));
     if(Number.isInteger(stage.posts)) el.append(node('p',`Публікацій: ${stage.posts}`));
@@ -128,9 +203,9 @@ function renderMonitor(report) {
       el.append(node('p',`${labels[reason] || reason}: ${count}`,'meta'));
     }
     for(const metric of stage.metrics || []) if(Number.isFinite(metric.wall_seconds)) el.append(node('p',`${metric.stage}: ${metric.wall_seconds.toFixed(1)} с${Number.isFinite(metric.max_process_rss_kib)?' · RAM процесу '+(metric.max_process_rss_kib/1024).toFixed(1)+' МіБ':''}`,'meta'));
-    $('content').append(el);
+    history.append(el);
   }
-  if(/^\d+$/.test(report.run_id || '')) {const a=sourceLink('https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/'+report.run_id,'Відкрити запуск у GitHub ↗');$('content').append(a);}
+  if(/^\d+$/.test(report.run_id || '')) {const a=sourceLink('https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/'+report.run_id,'Відкрити запуск у GitHub ↗');history.append(a);}
 }
 async function refresh() {
   if(loading) return;loading=true;$('refresh').disabled=true;const current=session;
@@ -144,23 +219,46 @@ async function refresh() {
       for(const name of Object.keys(summarize(archive.items).platforms).sort()) {const option=node('option',name);option.value=name;$('platform').append(option);}
       $('platform').value=selected;if(changed)render();
     }
-    $('status').textContent='Оновлено: '+stamp(value?.updated_at);
+    $('status').textContent='Оновлено: '+stamp(monitor?(monitorHeadline(value)?.at||value?.updated_at):value?.updated_at);
   } catch(e) {if(current===session) {if([401,403,404].includes(e.status)) login(e.message);else $('status').textContent=e.message;}}
   finally {if(current===session) {loading=false;$('refresh').disabled=false;}}
 }
 $('signin').onclick=async()=>{
   $('signin').disabled=true;$('login-error').textContent='';const current=session;
   try {
+    if(!window.google?.accounts?.oauth2) {
+      $('login-error').textContent='Підключення Google Sign-In…';
+      await drive.prepareSignIn();
+      if(current!==session)return;
+      $('login-error').textContent='';
+    }
     await drive.signIn(); if(current!==session)return;
-    // Verify actual folder access before displaying the workspace.
-    archive=await drive.readArchive();if(current!==session)return;
-    document.body.classList.remove('login-view');
-    $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;
-    await refresh();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)refresh();},monitor?10000:7000);
+    await openWorkspace(current);
   } catch(e) {if(current===session) login(e.message);}
-  finally {$('signin').disabled=false;}
+  finally {syncAuthButtons();}
 };
+$('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); const u=$('login-username'),p=$('login-password-input'); u.value=''; p.value=''; u.setAttribute('autocomplete','off'); p.setAttribute('autocomplete','off'); requestAnimationFrame(()=>{u.value='';p.value='';}); setTimeout(()=>{u.value='';p.value='';},50); };
+$('password-form').onsubmit=async event=>{
+  event.preventDefault();$('login-error').textContent='';const current=session;
+  try {
+    const result=await drive.passwordSignIn($('login-username').value,$('login-password-input').value);
+    $('login-password-input').value='';
+    if(current!==session)return;
+    if(result.must_change_password || drive.requiresPasswordChange()) { showAuth('change'); return; }
+    await openWorkspace(current);
+  } catch(e) {if(current===session)$('login-error').textContent=e.message;}
+};
+$('change-form').onsubmit=async event=>{
+  event.preventDefault();$('login-error').textContent='';const current=session;
+  try {
+    await drive.changePassword($('change-current').value,$('change-new').value);
+    $('change-current').value='';$('change-new').value='';
+    if(current!==session)return;
+    await openWorkspace(current);
+  } catch(e) {if(current===session)$('login-error').textContent=e.message;}
+};
+$('change-logout').onclick=()=>login();
 $('logout').onclick=()=>login();$('refresh').onclick=refresh;
 for(const id of ['search','platform','sample']) $(id).addEventListener(id==='search'?'input':'change',()=>{offset=0;render();});
-$('previous').onclick=()=>{offset=Math.max(0,offset-24);render();};$('next').onclick=()=>{offset+=24;render();};
+$('previous').onclick=()=>{offset=Math.max(0,offset-preferences.pageSize);render();};$('next').onclick=()=>{offset+=preferences.pageSize;render();};
 window.addEventListener('pagehide',()=>login());

@@ -1,0 +1,43 @@
+/**
+ * Cloudflare Worker entry with D1-backed Franchuk credentials.
+ * Secrets: ARGUS_SESSION_SECRET, ARGUS_BOOTSTRAP_TOKEN, ARGUS_DRIVE_OAUTH.
+ * Vars: ARGUS_DRIVE_FOLDER_ID, ARGUS_ALLOWED_ORIGINS.
+ */
+import {D1AuthStore} from './d1-store.mjs';
+import {DriveReader} from './drive.mjs';
+import {createHandler} from './handler.mjs';
+
+export default {
+  async fetch(request, env) {
+    const allowedOrigins = String(env.ARGUS_ALLOWED_ORIGINS || 'https://argusnews.online')
+      .split(',').map(value => value.trim()).filter(Boolean);
+    const origin = request.headers.get('Origin') || '';
+    const unavailable = () => Response.json({error: 'auth_unavailable'}, {
+      status: 503,
+      headers: allowedOrigins.includes(origin) ? {
+        'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
+        'Cache-Control': 'no-store', 'Vary': 'Origin',
+      } : {'Cache-Control': 'no-store'},
+    });
+    if (!env.AUTH_DB || !/^[A-Za-z0-9_-]{10,200}$/.test(env.ARGUS_DRIVE_FOLDER_ID || '')
+        || !/^\S{32,}$/.test(env.ARGUS_SESSION_SECRET || '')) return unavailable();
+    let store, oauth;
+    try {
+      oauth = JSON.parse(env.ARGUS_DRIVE_OAUTH || '');
+      if (!['client_id','client_secret','refresh_token'].every(key => typeof oauth?.[key] === 'string' && oauth[key])) return unavailable();
+      store = await new D1AuthStore(env.AUTH_DB).load();
+    } catch {
+      return unavailable();
+    }
+    const drive = new DriveReader({oauth, folderId: env.ARGUS_DRIVE_FOLDER_ID});
+    const handler = createHandler({
+      store,
+      drive,
+      sessionSecret: env.ARGUS_SESSION_SECRET,
+      allowedOrigins,
+      bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',
+      secureCookies: true,
+    });
+    return handler(request);
+  },
+};

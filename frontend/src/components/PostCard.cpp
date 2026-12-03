@@ -100,6 +100,17 @@ val postCard(const models::Post &post)
     dom::setText(source, post.sourceName.empty() ? "Невідоме джерело" : post.sourceName);
     dom::appendChild(meta, source);
 
+    val provider = dom::createEl("span", "post-card__provider");
+    {
+        std::string label = "native";
+        if (post.provider == "apify") label = "apify";
+        else if (post.provider == "oracle" || post.provider == "crawlee_cloud") label = "oracle";
+        else if (!post.provider.empty()) label = post.provider;
+        dom::setText(provider, label);
+        dom::setAttr(provider, "title", "Провайдер збору: " + label);
+    }
+    dom::appendChild(meta, provider);
+
     val dot = dom::createEl("span", "post-card__meta-dot");
     dom::setText(dot, "·");
     dom::appendChild(meta, dot);
@@ -119,17 +130,20 @@ val postCard(const models::Post &post)
 
     val likes = dom::createEl("span", "post-card__stat");
     dom::appendChild(likes, dom::icon("thumbs-up", 14));
-    dom::appendText(likes, formatCount(post.likes));
+    dom::appendText(likes, post.likesKnown ? formatCount(post.likes) : "—");
+    dom::setAttr(likes,"title",post.likesKnown ? "Реакції: " + std::to_string(post.likes) : "Джерело не надало кількість реакцій");
     dom::appendChild(stats, likes);
 
     val comments = dom::createEl("span", "post-card__stat");
     dom::appendChild(comments, dom::icon("message-circle", 14));
-    dom::appendText(comments, formatCount(post.commentsCount));
+    dom::appendText(comments, post.commentsKnown ? formatCount(post.commentsCount) : "—");
+    dom::setAttr(comments,"title",post.commentsKnown ? "Коментарі: " + std::to_string(post.commentsCount) : "Джерело не надало кількість коментарів");
     dom::appendChild(stats, comments);
 
     val views = dom::createEl("span", "post-card__stat");
     dom::appendChild(views, dom::icon("eye", 14));
-    dom::appendText(views, formatCount(post.views));
+    dom::appendText(views, post.viewsKnown ? formatCount(post.views) : "—");
+    dom::setAttr(views,"title",post.viewsKnown ? "Перегляди: " + std::to_string(post.views) : "Джерело не надало кількість переглядів");
     dom::appendChild(stats, views);
 
     if (!post.url.empty())

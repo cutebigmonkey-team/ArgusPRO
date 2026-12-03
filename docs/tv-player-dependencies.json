@@ -1,0 +1,16 @@
+[
+  {
+    "file": "tv-hls.js",
+    "package": "hls.js",
+    "version": "1.7.3",
+    "url": "https://cdn.jsdelivr.net/npm/hls.js@1.7.3/dist/hls.min.js",
+    "sha256": "a12e7ee1cd64a69dcdb314157e45dafcba705bfb0b1440b7935cb265d374423e"
+  },
+  {
+    "file": "tv-shaka.js",
+    "package": "shaka-player",
+    "version": "4.16.8",
+    "url": "https://cdn.jsdelivr.net/npm/shaka-player@4.16.8/dist/shaka-player.compiled.js",
+    "sha256": "382a437dffa0e94c8de227e47fcdc823f3a649f1123c0a481ee518ee189e9021"
+  }
+]

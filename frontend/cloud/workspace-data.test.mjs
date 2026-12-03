@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
+
+test('saved personal feed keyword filters feeds without hiding archive analytics',()=>{
+  const snapshot={items:[item('match',{text:'ПОВІНЬ у громаді'}),item('other',{text:'Інша новина'})]};
+  const response=createWorkspaceData(snapshot,null,[],null,{feedKeyword:'повінь'});
+  assert.deepEqual(read(response,'/api/posts').body.posts.map(p=>p.id),['match']);
+  assert.equal(read(response,'/api/analytics/summary').body.totalPosts,2);
+});
+
+test('post counters distinguish missing values from real zero and preserve shares',()=>{
+  const unknown=toPost(item('missing'));
+  assert.equal(unknown.likesKnown,false);assert.equal(unknown.viewsKnown,false);assert.equal(unknown.commentsKnown,false);assert.equal(unknown.sharesKnown,false);
+  const real=toPost(item('real',{engagement:{likes:0,views:123,comments:2,shareCount:4}}));
+  assert.deepEqual([real.likes,real.views,real.commentsCount,real.shares],[0,123,2,4]);
+  assert(real.likesKnown&&real.viewsKnown&&real.commentsKnown&&real.sharesKnown);
+});
 test('the real DSNS Air Alert post is in the Kyiv November 2 feed', () => {
   const url='https://t.me/dsns_telegram/79375';
   const post=item('telegram:dsns_telegram/79375',{url,origin:'dsns',published_at:'2026-11-01T22:00:03+00:00'});
@@ -60,4 +75,12 @@ test('the two tab requests partition confirmed sources and preserve unknowns in 
   assert.deepEqual(ids('general'),['news','repost']);
   assert.equal(toPost(items.at(-1)).origin,'unknown');
   assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
+});
+
+test('repeated feed queries reuse one payload and a later sort does not replace it', () => {
+  const response = createWorkspaceData({items:[item('a'), item('b', {published_at:'2026-11-01T12:00:00Z'})]});
+  const first = response('/api/posts');
+  assert.equal(response('/api/posts'), first);
+  response('/api/posts?sort=discovered_at');
+  assert.equal(response('/api/posts'), first);
 });

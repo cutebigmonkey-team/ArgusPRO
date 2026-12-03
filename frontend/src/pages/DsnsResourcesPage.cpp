@@ -29,7 +29,7 @@ namespace argus::pages::DsnsResourcesPage {
 
 namespace {
 
-constexpr int kPageSize = 12;
+int pageSize() { return deployment::cloud ? val::global("ArgusCloud")["control"].call<val>("preferences")["pageSize"].as<int>() : 12; }
 constexpr double kAutoRefreshIntervalMs = 60000.0;
 
 struct AutoRefreshContext
@@ -365,15 +365,17 @@ val buildCard(const Post &p)
 
     val stats = dom::createEl("div", "dsns-res-card__stats");
     val statsLeft = dom::createEl("div", "dsns-res-card__stats-left");
-    auto addStat = [&](const char *icon, long value) {
+    auto addStat = [&](const char *icon, long value, bool known, const std::string &label) {
         val s = dom::createEl("span");
         dom::appendChild(s, dom::icon(icon, 13));
-        dom::appendText(s, std::to_string(value));
+        dom::appendText(s, known ? std::to_string(value) : "—");
+        dom::setAttr(s,"title",known ? label + ": " + std::to_string(value) : label + ": джерело не надало лічильник");
         dom::appendChild(statsLeft, s);
     };
-    addStat("thumbs-up", p.likes);
-    addStat("message-circle", p.commentsCount);
-    addStat("upload", 0);  // reference's "shares/reposts" — absent from this fixture, honestly shown as 0 rather than invented
+    addStat("thumbs-up", p.likes, p.likesKnown, "Реакції");
+    addStat("message-circle", p.commentsCount, p.commentsKnown, "Коментарі");
+    addStat("upload", p.shares, p.sharesKnown, "Поширення");
+    addStat("eye", p.views, p.viewsKnown, "Перегляди");
     dom::appendChild(stats, statsLeft);
 
     if (!p.url.empty())
@@ -447,10 +449,10 @@ void render()
         return;
     }
 
-    const int totalPages = static_cast<int>((filtered.size() + kPageSize - 1) / kPageSize);
+    const int totalPages = static_cast<int>((filtered.size() + pageSize() - 1) / pageSize());
     g_page = std::min(g_page, std::max(1, totalPages));
-    const int startIdx = (g_page - 1) * kPageSize;
-    const int endIdx = std::min(static_cast<int>(filtered.size()), startIdx + kPageSize);
+    const int startIdx = (g_page - 1) * pageSize();
+    const int endIdx = std::min(static_cast<int>(filtered.size()), startIdx + pageSize());
 
     val grid = dom::createEl("div", "dsns-res-grid");
     for (int i = startIdx; i < endIdx; ++i) dom::appendChild(grid, buildCard(*filtered[i]));

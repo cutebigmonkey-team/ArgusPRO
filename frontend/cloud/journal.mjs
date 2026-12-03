@@ -3,25 +3,41 @@ import {fileId,validateSnapshot} from './catalog.mjs';
 // Immutable pages are linked backwards. Advance the local cursor only when every
 // page down to the prior committed sequence has passed validation.
 export function createJournal() {
-  let last=0, digest=null, overlay=new Map(), previousBase, result;
-  return async function read(base,head,load) {
-    if(head && (head.last<last || (head.last===last && head.sha!==digest))) throw new Error('Розрив журналу LIVE.');
+  let last=0, digest=null, overlay=new Map(), previousBase, result, latestUpdated;
+  // Reuse a verified LIVE overlay only for the exact verified base it belongs
+  // to. Failed or incomplete loads never advance the local checkpoint.
+  const verified = (base,reason) => {
+    const shown = result && base === previousBase ? result : base;
+    return {...shown, live_degraded: reason};
+  };
+  async function read(base,head,load) {
+    // A verified base contains every event through its compacted checkpoint.
+    // Never fetch that history again on cold start; keep the immutable chain
+    // for clients already reading the prior base during publication.
+    const checkpoint=base.live_checkpoint;
+    if(checkpoint && checkpoint.last>last) {
+      if(!fileId(checkpoint.id) || !/^[a-f0-9]{64}$/.test(checkpoint.sha) || !Number.isSafeInteger(checkpoint.last)) return verified(base,'bad_checkpoint');
+      last=checkpoint.last;digest=checkpoint.sha;overlay=new Map();result=null;latestUpdated=base.updated_at;
+    }
+    if(!head && last) return verified(base,'missing_head');
+    if(head && (head.last<last || (head.last===last && head.sha!==digest))) return verified(base,'gap');
     if(head && head.last!==last) {
-      const pages=[];
+      const pages=[];let nextUpdated;
       let cursor=head, expected=head.last;
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
            !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
-           cursor.last!==expected || cursor.first<=last || cursor.first>expected) throw new Error('Неповний журнал LIVE.');
+           cursor.last!==expected || cursor.first<=last || cursor.first>expected) return verified(base,'incomplete');
         const page=await load(cursor);
+        if(!pages.length)nextUpdated=page.updated_at;
         validateSnapshot({items:page.items,packages:[]},false);
-        if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) throw new Error('Неповна сторінка LIVE.');
+        if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) return verified(base,'incomplete_page');
         pages.push(page.items);
         expected=cursor.first-1; cursor=page.previous;
       }
-      if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) throw new Error('Журнал LIVE змінився.');
+      if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
       for(const page of pages.reverse()) for(const row of page) overlay.set(row.id,row);
-      last=head.last; digest=head.sha; result=null;
+      last=head.last; digest=head.sha; result=null;latestUpdated=nextUpdated||base.updated_at;
     }
     if(!overlay.size) return base;
     if(result && base===previousBase) return result;
@@ -39,7 +55,8 @@ export function createJournal() {
       for(const k of keys) aliases.set(k,id);
     }
     previousBase=base;
-    result={...base,items:[...items.values()],liveSequence:last};
+    result={...base,items:[...items.values()],liveSequence:last,live_sha256:digest,updated_at:latestUpdated||base.updated_at};
     return result;
-  };
+  }
+  return Object.assign(read,{fallback:verified});
 }

@@ -1,0 +1,544 @@
+{
+  "checkedAt": "2026-11-05T15:00:33.114848+00:00",
+  "channels": [
+    {
+      "id": "suspilne",
+      "url": "https://www.youtube.com/channel/UCPY6gj8G7dqwPxg9KwHrj5Q/live",
+      "result": "LIVE",
+      "videoId": "EHiuKvFUr2w",
+      "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
+      "author": "Суспільне Новини",
+      "title": "Останні новини | Карта бойових дій | Новини України та світу",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-08-16T18:09:56+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "24tv",
+      "url": "https://www.youtube.com/channel/UCEC4D0dTTJr_EEnEJz15hnQ/live",
+      "result": "UPCOMING",
+      "videoId": "rJ2WQzH-kyY",
+      "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
+      "author": "24 Канал",
+      "title": "⚡️РАШКИН: Белый дом ВЗРЫВАЕТСЯ! Трампа ВЫНОСЯТ после выборов. ИМПИЧМЕНТ: Хегсета убирают",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {},
+      "playability": "LIVE_STREAM_OFFLINE",
+      "publishedEmbed": false
+    },
+    {
+      "id": "espreso",
+      "url": "https://www.youtube.com/watch?v=ScdUZNkwcYc",
+      "result": "LIVE",
+      "videoId": "ScdUZNkwcYc",
+      "channelId": "UCMEiyV8N2J93GdPNltPYM6w",
+      "author": "Espreso.TV",
+      "title": "🔴ВАЖЛИВІ НОВИНИ | Прямий ефір Еспресо | НОВИНИ України онлайн | Еспресо онлайн",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2024-02-27T18:12:49+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": true
+    },
+    {
+      "id": "5kanal",
+      "result": "NO_PUBLIC_METADATA",
+      "url": "https://www.youtube.com/channel/UCkyrSWEcjZKpIwMxiPfOcgg/live"
+    },
+    {
+      "id": "kyiv24",
+      "result": "NO_PUBLIC_METADATA",
+      "url": "https://www.youtube.com/channel/UCcjer2fP4gm72s__h8nqYIQ/live"
+    },
+    {
+      "id": "priamyi",
+      "url": "https://www.youtube.com/watch?v=nvGDS3JwTww",
+      "result": "UNKNOWN",
+      "videoId": null,
+      "channelId": null,
+      "author": null,
+      "title": null,
+      "isLiveContent": null,
+      "liveBroadcastDetails": {},
+      "playability": "LOGIN_REQUIRED",
+      "publishedEmbed": true
+    },
+    {
+      "id": "freedom",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "myukraine",
+      "url": "https://www.youtube.com/channel/UCEduOt4TK8TtOaznB45TrhA/live",
+      "result": "LIVE",
+      "videoId": "Mv6PEi0hRmg",
+      "channelId": "UCEduOt4TK8TtOaznB45TrhA",
+      "author": "Ми - Україна",
+      "title": "🔴 МИ – УКРАЇНА ОНЛАЙН. Телемарафон \"Єдині новини\" / Новини онлайн 24/7",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2022-12-02T16:00:27+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "russia24",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "russia1",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "1tv",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "ntv",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "rentv",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "rbc",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "moscow24",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "rt",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "bbc",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "sky",
+      "url": "https://www.youtube.com/channel/UCoMdktPbSTixAyNGwb-UYkQ/live",
+      "result": "LIVE",
+      "videoId": "p6jVii7Wan8",
+      "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+      "author": "Sky News",
+      "title": "Russell Brand found guilty of rape and sexual assault",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:01:12+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "euronews",
+      "url": "https://www.youtube.com/channel/UCSrZ3UV4jOidv8ppoVuvW9Q/live",
+      "result": "LIVE",
+      "videoId": "pykpO5kQJ98",
+      "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
+      "author": "euronews",
+      "title": "Euronews English Live",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2022-12-12T16:50:08+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "dw",
+      "url": "https://www.youtube.com/channel/UCknLrEdhRCp1aegoMqRaCZg/live",
+      "result": "LIVE",
+      "videoId": "LuKwFajn37U",
+      "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+      "author": "DW News",
+      "title": "DW News livestream | Headline news from around the world",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2025-03-31T17:50:08+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "france24",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "bfmtv",
+      "url": "https://www.youtube.com/channel/UCXwDLMDV86ldKoFVc_g8P0g/live",
+      "result": "LIVE",
+      "videoId": "C15czQgHSrE",
+      "channelId": "UCXwDLMDV86ldKoFVc_g8P0g",
+      "author": "BFMTV",
+      "title": "🟡 Suivez BFM2 en direct",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-10-08T09:17:34+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "tvp",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "rai",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "abc",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "cbs",
+      "url": "https://www.youtube.com/channel/UC8p1vwvWtl6T73JiExfWs1g/live",
+      "result": "LIVE",
+      "videoId": "S_-uVzcokmE",
+      "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
+      "author": "CBS News",
+      "title": "LIVE: Breaking News and Top Stories on CBS News 24/7",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T12:03:09+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "nbc",
+      "url": "https://www.youtube.com/channel/UCeY0bbntWzzVIaj2z3QigXg/live",
+      "result": "LIVE",
+      "videoId": "dD1jAjrBedI",
+      "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
+      "author": "NBC News",
+      "title": "LIVE: NBC News NOW - Nov. 5",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T11:15:04+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "cnn",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "bloomberg",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "cnbc",
+      "result": "NO_PUBLIC_METADATA",
+      "url": "https://www.youtube.com/channel/UCo7a6riBFJ3tkeHjvkXPn1g/live"
+    },
+    {
+      "id": "livenow",
+      "url": "https://www.youtube.com/channel/UCJg9wBPyKMNA5sRDnvzmkdg/live",
+      "result": "LIVE",
+      "videoId": "2Emp24rAosg",
+      "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
+      "author": "LiveNOW from FOX",
+      "title": "LIVE: Shakeup on Capitol Hill, 6 killed in NYC lithium-ion fire, Georgia floods, CitiBank shooting",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T13:19:49+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "cgtn",
+      "url": "https://www.youtube.com/channel/UCgrNz-aDmcr2uuto8_DL2jg/live",
+      "result": "LIVE",
+      "videoId": "0i7n3r01L2U",
+      "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
+      "author": "CGTN",
+      "title": "🔴 Watch CGTN LIVE 24/7 #CGTNLIVE",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-08-14T01:21:12+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "cctv13",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "phoenix",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "ndtv",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "wion",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "indiatoday",
+      "url": "https://www.youtube.com/channel/UCYPvAwZP8pZhSMW8qs7cVCw/live",
+      "result": "LIVE",
+      "videoId": "hGl2fhHrUPg",
+      "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
+      "author": "India Today",
+      "title": "Live: Amit Shah VS Rahul Gandhi: Game On | Modi Mantri's CJP Bombshell | SIR | Dipke | Debate",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:28:35+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "timesnow",
+      "url": "https://www.youtube.com/channel/UC6RJ7-PaXg6TIH2BzZfTV7w/live",
+      "result": "LIVE",
+      "videoId": "GZCI0BPn1Do",
+      "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
+      "author": "Times Now",
+      "title": "Breaking News LIVE | Secret Service Escorts Donald Trump Out of Press Conference | World News LIVE",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:02:44+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "news18",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "republic",
+      "url": "https://www.youtube.com/channel/UCwqusr8YDwM-3mEYTDeJHzw/live",
+      "result": "LIVE",
+      "videoId": "9P-EjDqbd-k",
+      "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
+      "author": "Republic World",
+      "title": "Debate LIVE: Antilia Bomb Case Accused Sachin Vaze To Remain In Jail As Bombay HC Rejects Bail",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:58:01+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "nhkworld",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "nhk",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "ntvnews",
+      "url": "https://www.youtube.com/channel/UCuTAXTexrhetbOe3zgskJBQ/live",
+      "result": "LIVE",
+      "videoId": "IW6h2NaS2Hk",
+      "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
+      "author": "日テレNEWS",
+      "title": "【情報漏えい】NTTドコモ  不正アクセスで顧客情報流出  携帯番号など最大約30万件―― 社会ニュースライブ（日テレNEWS LIVE）",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:22:27+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "tbs",
+      "url": "https://www.youtube.com/watch?v=Anr15FA9OCI",
+      "result": "LIVE",
+      "videoId": "Anr15FA9OCI",
+      "channelId": "UC6AG81pAkf6Lbi_1VC5NmPA",
+      "author": "TBS NEWS DIG Powered by JNN",
+      "title": "【24h LIVE】最新ニュースをライブ配信中！ |  TBS NEWS DIG",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2025-07-13T21:05:32+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": true
+    },
+    {
+      "id": "africanews",
+      "url": "https://www.youtube.com/channel/UC1_E8NeF5QHY2dtdLRBCCLA/live",
+      "result": "LIVE",
+      "videoId": "NQjabLGdP5g",
+      "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
+      "author": "africanews",
+      "title": "Africanews english Live",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2020-11-18T09:26:34+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "sabc",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "channels",
+      "url": "https://www.youtube.com/channel/UCEXGDNclvmg6RW0vipJYsTQ/live",
+      "result": "LIVE",
+      "videoId": "d4zDorDl5UE",
+      "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
+      "author": "Channels Television",
+      "title": "Channels Television -- Live Stream",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2025-06-11T18:28:02+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "enca",
+      "result": "NO_PUBLIC_METADATA",
+      "url": "https://www.youtube.com/channel/UCI3RT5PGmdi1KVp9FG_CneA/live"
+    },
+    {
+      "id": "ntvkenya",
+      "url": "https://www.youtube.com/watch?v=n65C6I_OYmc",
+      "result": "LIVE",
+      "videoId": "n65C6I_OYmc",
+      "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
+      "author": "NTV Kenya",
+      "title": "NTV KENYA LIVE",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-02T09:45:13+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": true
+    },
+    {
+      "id": "citizen",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "globonews",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "cnnbrasil",
+      "url": "https://www.youtube.com/channel/UCvdwhh_fDyWccR42-rReZLw/live",
+      "result": "LIVE",
+      "videoId": "QjbgAiCQjJM",
+      "channelId": "UCvdwhh_fDyWccR42-rReZLw",
+      "author": "CNN Brasil",
+      "title": "AO VIVO: CÂMARA MIRA APROVAR REDUÇÃO DA MAIORIDADE EM DEZEMBRO | BASTIDORES CNN",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:53:45+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "bandnews",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "record",
+      "result": "NO_CONFIRMED_YOUTUBE_SOURCE"
+    },
+    {
+      "id": "jovempan",
+      "url": "https://www.youtube.com/channel/UCP391YRAjSOdM_bwievgaZA/live",
+      "result": "LIVE",
+      "videoId": "kcXWdjGCda8",
+      "channelId": "UCP391YRAjSOdM_bwievgaZA",
+      "author": "Jovem Pan News",
+      "title": "FLAMENGO MAIS LÍDER DO QUE NUNCA; SÃO PAULO PERDEU CHANCE DE AFUNDAR O CORINTHIANS? | BATE-PRONTO",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-05T14:57:14+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    },
+    {
+      "id": "tvbrasil",
+      "url": "https://www.youtube.com/channel/UCSv9d0kQegylHWpP83jWSQg/live",
+      "result": "UPCOMING",
+      "videoId": "vSIrqqIa5Go",
+      "channelId": "UCSv9d0kQegylHWpP83jWSQg",
+      "author": "TV Brasil",
+      "title": "Repórter Brasil Tarde, 05/11/2026",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {},
+      "playability": "LIVE_STREAM_OFFLINE",
+      "publishedEmbed": false
+    },
+    {
+      "id": "aljazeera",
+      "url": "https://www.youtube.com/watch?v=gCNeDWCI0vo",
+      "result": "LIVE",
+      "videoId": "gCNeDWCI0vo",
+      "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
+      "author": "Al Jazeera English",
+      "title": "🔴 Al Jazeera English | Live",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2023-03-10T00:37:12+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": true
+    },
+    {
+      "id": "trt",
+      "url": "https://www.youtube.com/channel/UC7fWeaHhqgM4Ry-RMpM2YYw/live",
+      "result": "LIVE",
+      "videoId": "JV5w1MhzcfQ",
+      "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
+      "author": "TRT World",
+      "title": "LIVE: Watch TRT World",
+      "isLiveContent": true,
+      "liveBroadcastDetails": {
+        "isLiveNow": true,
+        "startTimestamp": "2026-11-04T18:12:12+00:00"
+      },
+      "playability": "OK",
+      "publishedEmbed": false
+    }
+  ]
+}

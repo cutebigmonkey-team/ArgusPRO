@@ -25,7 +25,7 @@ namespace argus::pages::HomePage {
 
 namespace {
 
-constexpr int kPageSize = 20;
+int pageSize() { return deployment::cloud ? val::global("ArgusCloud")["control"].call<val>("preferences")["pageSize"].as<int>() : 20; }
 constexpr double kAutoRefreshIntervalMs = 60000.0;
 
 struct AutoRefreshContext
@@ -190,6 +190,25 @@ void render()
 
     dom::appendChild(g_main, components::sourceTabs(g_platforms, g_selectedPlatform, onTabChange));
 
+    if (deployment::cloud)
+    {
+        const val archive = val::global("ArgusCloud").call<val>("archiveSnapshot");
+        const auto phase = archive["phase"].as<std::string>();
+        if (phase == "loading" && !g_loading)
+        {
+            val list = dom::createEl("div", "post-list");
+            for (int i = 0; i < 3; ++i) dom::appendChild(list, skeletonRow());
+            dom::appendChild(g_main, list);
+            return;
+        }
+        if (phase == "error" && g_posts.empty())
+        {
+            dom::appendChild(g_main, components::errorState("Не вдалося прочитати архів",
+                                                              archive["error"].as<std::string>()));
+            return;
+        }
+    }
+
     if (g_loading)
     {
         val list = dom::createEl("div", "post-list");
@@ -226,7 +245,7 @@ void render()
         return;
     }
 
-    const size_t showCount = std::min(filtered.size(), static_cast<size_t>(g_pageCount) * kPageSize);
+    const size_t showCount = std::min(filtered.size(), static_cast<size_t>(g_pageCount) * pageSize());
     val list = dom::createEl("div", "post-list");
     for (size_t i = 0; i < showCount; ++i)
     {
@@ -298,12 +317,15 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     });
 }
 
-void fetchPlatformsThenPosts()
+void fetchPlatformsThenPosts(bool showLoading = true)
 {
-    g_loading = true;
-    g_error = false;
+    if (showLoading)
+    {
+        g_loading = true;
+        g_error = false;
+    }
     const int myEpoch = EventBridge::instance().epoch();
-    fetch::getJson("/api/platforms", [myEpoch](bool ok, nlohmann::json body, int) {
+    fetch::getJson("/api/platforms", [myEpoch, showLoading](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch) return;
         if (ok && body.contains("platforms"))
         {
@@ -313,7 +335,7 @@ void fetchPlatformsThenPosts()
                 g_platforms.push_back(models::parsePlatform(item));
             }
         }
-        fetchPosts();
+        fetchPosts(showLoading);
     });
 }
 
@@ -340,7 +362,7 @@ void mount(val main)
     layout::Topbar::setOnChange(onFiltersChanged);
     fetchPlatformsThenPosts();
 #ifdef ARGUS_CLOUD_APP
-    dom::on(main, "argus-live-feed", [](val) { fetchPosts(false); });
+    dom::on(main, "argus-live-feed", [](val) { fetchPlatformsThenPosts(false); });
 #else
     scheduleAutoRefresh(refreshEpoch, refreshGeneration);
 #endif

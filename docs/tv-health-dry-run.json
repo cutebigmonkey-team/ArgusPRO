@@ -1,0 +1,383 @@
+{
+  "format": "argus-tv-health-v1",
+  "checkedAt": "2026-11-05T14:08:15.008910+00:00",
+  "channels": [
+    {
+      "id": "freedom",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "russia24",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "russia1",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "1tv",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "ntv",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "rentv",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "rbc",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "moscow24",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "rt",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "bbc",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "france24",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "tvp",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "rai",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "abc",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cnn",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "bloomberg",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cctv13",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "phoenix",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "ndtv",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "wion",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "news18",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "nhkworld",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "nhk",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "tbs",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "sabc",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "citizen",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "globonews",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "bandnews",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "record",
+      "status": "UNKNOWN",
+      "reason": "Вбудоване джерело не підтверджено",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "suspilne",
+      "channelId": "UCPY6gj8G7dqwPxg9KwHrj5Q",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "24tv",
+      "channelId": "UCEC4D0dTTJr_EEnEJz15hnQ",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "espreso",
+      "channelId": "UCMEiyV8N2J93GdPNltPYM6w",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "5kanal",
+      "channelId": "UCkyrSWEcjZKpIwMxiPfOcgg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "kyiv24",
+      "channelId": "UCcjer2fP4gm72s__h8nqYIQ",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "priamyi",
+      "channelId": "UCH9H_b9oJtSHBovh94yB5HA",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "myukraine",
+      "channelId": "UCEduOt4TK8TtOaznB45TrhA",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "sky",
+      "channelId": "UCoMdktPbSTixAyNGwb-UYkQ",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "euronews",
+      "channelId": "UCSrZ3UV4jOidv8ppoVuvW9Q",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "dw",
+      "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "bfmtv",
+      "channelId": "UCXwDLMDV86ldKoFVc_g8P0g",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cbs",
+      "channelId": "UC8p1vwvWtl6T73JiExfWs1g",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "nbc",
+      "channelId": "UCeY0bbntWzzVIaj2z3QigXg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cnbc",
+      "channelId": "UCo7a6riBFJ3tkeHjvkXPn1g",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "livenow",
+      "channelId": "UCJg9wBPyKMNA5sRDnvzmkdg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cgtn",
+      "channelId": "UCgrNz-aDmcr2uuto8_DL2jg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "indiatoday",
+      "channelId": "UCYPvAwZP8pZhSMW8qs7cVCw",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "timesnow",
+      "channelId": "UC6RJ7-PaXg6TIH2BzZfTV7w",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "republic",
+      "channelId": "UCwqusr8YDwM-3mEYTDeJHzw",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "ntvnews",
+      "channelId": "UCuTAXTexrhetbOe3zgskJBQ",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "africanews",
+      "channelId": "UC1_E8NeF5QHY2dtdLRBCCLA",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "channels",
+      "channelId": "UCEXGDNclvmg6RW0vipJYsTQ",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "enca",
+      "channelId": "UCI3RT5PGmdi1KVp9FG_CneA",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "ntvkenya",
+      "channelId": "UCqBJ47FjJcl61fmSbcadAVg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "cnnbrasil",
+      "channelId": "UCvdwhh_fDyWccR42-rReZLw",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "jovempan",
+      "channelId": "UCP391YRAjSOdM_bwievgaZA",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "tvbrasil",
+      "channelId": "UCSv9d0kQegylHWpP83jWSQg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "aljazeera",
+      "channelId": "UCNye-wNBqNL5ZzHSJj3l8Bg",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    },
+    {
+      "id": "trt",
+      "channelId": "UC7fWeaHhqgM4Ry-RMpM2YYw",
+      "status": "UNKNOWN",
+      "reason": "YOUTUBE_API_KEY не налаштовано; LIVE перевіряється в браузері",
+      "checkedAt": "2026-11-05T14:08:15.008910+00:00"
+    }
+  ]
+}

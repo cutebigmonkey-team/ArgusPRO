@@ -1,0 +1,838 @@
+[
+  {
+    "id": "suspilne",
+    "url": "https://suspilne.media/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-5NK28NH\"\n                  height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://suspilne.media/1379490-the-matter-life-death-reach-hospital-time-how-afghan-women-live-taliban/"
+    ]
+  },
+  {
+    "id": "24tv",
+    "url": "https://24tv.ua/online/24-kanal",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://24tv.ua/online",
+      "https://24tv.ua/online-games",
+      "https://24tv.ua/online/24-kanal",
+      "https://24tv.ua/online/5-kanal",
+      "https://24tv.ua/online/espreso-tv",
+      "https://24tv.ua/online/gumor-tb-hd",
+      "https://24tv.ua/online/hto-zna-shou-1",
+      "https://24tv.ua/online/kiyiv-hd",
+      "https://24tv.ua/online/lux-tv-1",
+      "https://24tv.ua/online/militari-hd",
+      "https://24tv.ua/online/orel-i-reska",
+      "https://24tv.ua/online/pro-kiyiv",
+      "https://24tv.ua/online/suspilne-sport",
+      "https://24tv.ua/online/viktorina",
+      "https://24tv.ua/online/zabagadiuka",
+      "https://24tv.ua/online/znayem-24",
+      "https://24tv.ua/ru/online/24-kanal"
+    ]
+  },
+  {
+    "id": "espreso",
+    "url": "https://espreso.tv/stream/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-M3JGJJ\" height=\"0\" width=\"0\" loading=\"lazy\" style=\"display:none;visibility:hidden\">",
+      "<iframe width=\"100%\" src=\"https://www.youtube.com/embed/ScdUZNkwcYc\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture\" allowfullscreen>"
+    ],
+    "youtubeVideoIds": [
+      "ScdUZNkwcYc"
+    ],
+    "playerLinks": [
+      "https://espreso.tv/img/holders/new-E-LIVE_ukr2.jpg",
+      "https://espreso.tv/stream",
+      "https://www.youtube.com/embed/ScdUZNkwcYc"
+    ]
+  },
+  {
+    "id": "5kanal",
+    "url": "https://www.5.ua/live/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-TKCD28\"\n                height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">",
+      "<iframe style=\"border: none;\" src=\"https://dyvy.tv/api/v1/partner/776067/5/embed-player\" width=\"100%\" height=\"468px\" allowfullscreen=\"\">"
+    ],
+    "youtubeVideoIds": [
+      "N8Vq3TBSg7M"
+    ],
+    "playerLinks": [
+      "https://dyvy.tv/api/v1/partner/776067/5/embed-player",
+      "https://plus.google.com/share?url=https://www.5.ua/live/",
+      "https://twitter.com/share?url=https://www.5.ua/live/",
+      "https://www.5.ua/live/",
+      "https://www.5.ua/ru/live/",
+      "https://www.facebook.com/sharer/sharer.php?s=100&u=https://www.5.ua/live/"
+    ]
+  },
+  {
+    "id": "kyiv24",
+    "url": "https://tv.kyiv24.news/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-PS94RN2\"\r\nheight=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">",
+      "<iframe src=\"https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player\" width=\"100%\" height=\"100%\" scrolling=\"no\" allowfullscreen>",
+      "<iframe src=\"https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player\" width=\"100%\" height=\"100%\" scrolling=\"no\" allowfullscreen>",
+      "<iframe src=\"\" allowfullscreen>"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv/player",
+      "https://tv.kyiv24.news/wp-includes/js/wp-embed.min.js?ver=5.4.2",
+      "https://tv.kyiv24.news/wp-json/oembed/1.0/embed?url=https%3A%2F%2Ftv.kyiv24.news%2F",
+      "https://tv.kyiv24.news/wp-json/oembed/1.0/embed?url=https%3A%2F%2Ftv.kyiv24.news%2F&format=xml"
+    ]
+  },
+  {
+    "id": "priamyi",
+    "url": "https://prm.ua/online/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.youtube.com/embed/nvGDS3JwTww\" width=\"640\" height=\"480\" frameborder=\"0\" allowfullscreen=\"allowfullscreen\">"
+    ],
+    "youtubeVideoIds": [
+      "nvGDS3JwTww"
+    ],
+    "playerLinks": [
+      "https://player.bidmatic.io/microplayer/v2/smartvideo.ab.min.js",
+      "https://prm.ua/online-programs/",
+      "https://prm.ua/online/",
+      "https://prm.ua/ru/online/",
+      "https://prm.ua/wp-content/themes/prm2/dist/img/icons/play-live.svg",
+      "https://prm.ua/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fprm.ua%2Fonline%2F",
+      "https://prm.ua/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fprm.ua%2Fonline%2F&format=xml",
+      "https://www.youtube.com/embed/nvGDS3JwTww"
+    ]
+  },
+  {
+    "id": "freedom",
+    "result": "ROBOTS_DENIED"
+  },
+  {
+    "id": "myukraine",
+    "url": "https://weukraine.tv/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe width=\"100%\" height=\"${height}\" \n                        src=\"https://www.youtube.com/embed/${id}?autoplay=1\" \n                        frameborder=\"0\"\n                        allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" allowfullscreen>"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://www.youtube.com/embed/${id}?autoplay=1",
+      "https://www.youtube.com/s/player/21812a9c/www-widgetapi.vflset/www-widgetapi.js"
+    ]
+  },
+  {
+    "id": "russia24",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "russia1",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "1tv",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "ntv",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "rentv",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "rbc",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "moscow24",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "rt",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "bbc",
+    "url": "https://www.bbc.com/watch-live-news",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/063d/live/7f72f330-d8eb-11f1-b441-2b33b063138f.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/11f9/live/81a98dc0-d252-11f1-b6ed-51fc9a3ab608.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/125b/live/b5cca010-d6e4-11f1-93e1-3b657b665bcf.png.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/1ddb/live/7c402970-d8a1-11f1-a701-fddedf244c16.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/30ea/live/eaa602a0-d75b-11f1-8f6b-d71817972456.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/3f23/live/c9877cb0-d8a1-11f1-93e1-3b657b665bcf.png.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/61e6/live/144f7f70-d89f-11f1-a701-fddedf244c16.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/6f45/live/3ce96da0-d909-11f1-b72c-d16cdc75f35f.png.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/7423/live/1976bf00-d911-11f1-94c6-3f8050561bf5.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/75ae/live/39eb1dd0-d871-11f1-85ab-b3cc3b5498c6.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/9e5e/live/f37ce860-d8ac-11f1-8b97-dd854ec90424.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/9e75/live/6fd142d0-d8a3-11f1-b29d-fbcd9d61c58e.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/c222/live/1bae3210-d909-11f1-b72c-d16cdc75f35f.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/c4bf/live/d304fb40-d848-11f1-b870-55415e6a9944.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/cdbb/live/b9988eb0-d8b1-11f1-93e1-3b657b665bcf.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/d374/live/685cb670-d8b6-11f1-b441-2b33b063138f.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/d8de/live/70270390-d859-11f1-93e1-3b657b665bcf.jpg.webp",
+      "https://ichef.bbci.co.uk/news/480/cpsprodpb/d913/live/62e293f0-d89c-11f1-a701-fddedf244c16.jpg.webp",
+      "https://www.bbc.com/live",
+      "https://www.bbc.com/live/news",
+      "https://www.bbc.com/live/sport",
+      "https://www.bbc.com/news/live/cj1dw0ydn595t",
+      "https://www.bbc.com/news/live/cmde8w42jpeyt",
+      "https://www.bbc.com/news/live/cwjdmnrg94ezt",
+      "https://www.bbc.com/watch-live-news"
+    ]
+  },
+  {
+    "id": "sky",
+    "url": "https://news.sky.com/watch-live",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe frameborder='0' scrolling='no' src=https://tunein.com/embed/player/s2583/  style='width:100%;'>"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://e3.365dm.com/26/03/768x432/skynews-live-watch_7186986.png?20260309131958",
+      "https://news.sky.com/watch-live",
+      "https://www.facebook.com/sharer/sharer.php?u=https://news.sky.com/watch-live&t=Watch Sky News Live",
+      "https://x.com/intent/tweet?text=Watch Sky News Live&url=https://news.sky.com/watch-live",
+      "mailto:?to=&subject=Shared from Sky News: Watch Sky News Live&body=Shared from Sky News: Watch Sky News Live https://news.sky.com/watch-live",
+      "whatsapp://send?text=Watch Sky News Live - https://news.sky.com/watch-live"
+    ]
+  },
+  {
+    "id": "euronews",
+    "url": "https://www.euronews.com/live",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://apps.apple.com/fr/app/euronews-actu-info-en-live/id555667472",
+      "https://arabic.euronews.com/live",
+      "https://de.euronews.com/live",
+      "https://es.euronews.com/live",
+      "https://fr.euronews.com/live",
+      "https://gr.euronews.com/live",
+      "https://hu.euronews.com/live",
+      "https://it.euronews.com/live",
+      "https://parsi.euronews.com/live",
+      "https://pl.euronews.com/live",
+      "https://pt.euronews.com/live",
+      "https://ru.euronews.com/live",
+      "https://tr.euronews.com/live",
+      "https://www.euronews.com/https\\u003A/geo.dailymotion.com/libs/player/x9oog.js",
+      "https://www.euronews.com/live"
+    ]
+  },
+  {
+    "id": "dw",
+    "url": "https://www.dw.com/en/live-tv/channel-english",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "fb-messenger://share/?link=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DMessenger%26at_campaign%3DFacebookMessenger%26at_share_source%3DSharingButton%26at_origin%3DWeb",
+      "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/master.m3u8",
+      "https://telegram.me/share/url?url=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DMessenger%26at_campaign%3DTelegram%26at_share_source%3DSharingButton%26at_origin%3DWeb&text=Live%20TV%20%E2%80%94%20DW%20English",
+      "https://www.dw.com/en/live-tv/channel-english",
+      "https://www.dw.com/en/live-tv/channel-english#post-live-video-program-schedule",
+      "https://www.facebook.com/sharer/sharer.php?u=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DSocialMedia%26at_campaign%3DFacebook%26at_share_source%3DSharingButton%26at_origin%3DWeb",
+      "https://www.linkedin.com/shareArticle?mini=true&url=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DSocialMedia%26at_campaign%3DLinkedIn%26at_share_source%3DSharingButton%26at_origin%3DWeb&title=Live%20TV%20%E2%80%94%20DW%20English&source=DW.COM",
+      "https://www.reddit.com/submit?url=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DSocialMedia%26at_campaign%3DReddit%26at_share_source%3DSharingButton%26at_origin%3DWeb",
+      "https://x.com/intent/tweet?source=webclient&text=Live%20TV%20%E2%80%94%20DW%20English+https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DSocialMedia%26at_campaign%3DTwitter%26at_share_source%3DSharingButton%26at_origin%3DWeb",
+      "mailto:?body=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DWebmails%26at_campaign%3DEmail%26at_share_source%3DSharingButton%26at_origin%3DWeb&subject=Live%20TV%20%E2%80%94%20DW%20English",
+      "sms:?&body=https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DSMS%26at_campaign%3DSMS%26at_share_source%3DSharingButton%26at_origin%3DWeb",
+      "whatsapp://send?text=Live%20TV%20%E2%80%94%20DW%20English%20-%20https://www.dw.com/en/live-tv/channel-english%3Fat_medium%3DMessenger%26at_campaign%3DWhatsApp%26at_share_source%3DSharingButton%26at_origin%3DWeb"
+    ]
+  },
+  {
+    "id": "france24",
+    "result": "ROBOTS_DENIED"
+  },
+  {
+    "id": "bfmtv",
+    "url": "https://www.bfmtv.com/en-direct/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://apps.apple.com/us/app/bfm-news-tv-radio-en-live/id325658560",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/RJTiolYHMlv9yXNeRmN-J6vyFOc=/0x0:0x0/800x0/lives_vignettes/bfm_lyon/bfm_lyon_1793890485411.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/SOFWHcptR7HU5TQdEmGMj0vnJVI=/0x0:0x0/800x0/lives_vignettes/bfm_normandie/bfm_normandie_1793890485413.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/UqAMWpY7FWP4nglX38lLuwgbns0=/0x0:0x0/800x0/lives_vignettes/bfm_nice_cote_d_azur/bfm_nice_cote_d_azur_1793890485411.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/YBzoleVaP1IvZPwe1JomK4OzaTE=/0x0:0x0/800x0/lives_vignettes/bfm_toulon_var/bfm_toulon_var_1793890485412.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/YJuiw9NqlG7CbgD8KEwa-I3N4HA=/0x0:0x0/800x0/lives_vignettes/bfm2/bfm2_1793890485411.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/YxzPfSV5MDum7erQlaUi4nrzfE8=/0x0:0x0/800x0/lives_vignettes/bfm_dici_haute_provence/bfm_dici_haute_provence_1793890485412.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/bwiojHGvy7P0M84g8hvl5TPa29M=/0x0:0x0/800x0/lives_vignettes/bfm_marseille/bfm_marseille_1793890485411.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/jKeVSa2_1dtYzQBNAwpqRrBhHzc=/0x0:0x0/800x0/lives_vignettes/bfm_alsace/bfm_alsace_1793890485412.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/jURD3dfQJqxe06rCppd_kgUPmBo=/0x0:0x0/800x0/lives_vignettes/bfm_grand_littoral/bfm_grand_littoral_1793890485412.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/mVgDhbk-5BsDPsMZvJBv33aZruM=/0x0:0x0/800x0/lives_vignettes/bfm_dici_alpes_du_sud/bfm_dici_alpes_du_sud_1793890485412.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/t7-fAYgOThVl54OrQUf5fl-0Ozo=/0x0:0x0/800x0/lives_vignettes/bfm_business/bfm_business_1793890485413.jpg",
+      "https://io-fsly-bfmtv.cdn.nextradiotv.com/tuM4f2GENTVhtWu1Ljkfl8_fZaM=/0x0:0x0/800x0/lives_vignettes/bfm_lille/bfm_lille_1793890485412.jpg",
+      "https://www.bfmtv.com/assets/v29/css/videoPlayer.2ab183f5e7363ff2365d.css"
+    ]
+  },
+  {
+    "id": "tvp",
+    "result": "HTTP_ERROR"
+  },
+  {
+    "id": "rai",
+    "url": "https://www.rainews.it/notiziari/rainews24",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": []
+  },
+  {
+    "id": "abc",
+    "url": "https://abcnews.com/Live",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://abcnews.com/Elections/2026-us-house-election-results-live-map",
+      "https://abcnews.com/Elections/2026-us-senate-election-results-live-map",
+      "https://abcnews.com/Live",
+      "https://abcnews.com/Politics/live-updates/midterm-elections-live-updates/?id=137782085&entryId=137864011",
+      "https://abcnews.com/Politics/live-updates/midterm-elections-live-updates/?id=137782085&entryId=137865420",
+      "https://abcnews.com/live",
+      "https://abcnews.com/live/video/special-live-06/",
+      "https://abcnews.com/live/video/special-live-08/",
+      "https://abcnews.com/live/video/special-live-09/",
+      "https://abcnews.com/live/video/special-live-1/",
+      "https://abcnews.com/live/video/special-live-10/",
+      "https://apps.apple.com/us/app/abc-news-breaking-news-live/id300255638",
+      "https://apps.apple.com/us/app/abc-news-live-breaking-news/id300255638",
+      "https://channelstore.roku.com/details/7bd01173026d47fd7b7e5110998fb538:d43c38c0eeffae99d172536141c70e9e/abc-news-live-and-breaking-news",
+      "https://i.abcnewsfe.com/a/19d5414f-f752-495a-9d7b-2139373b231b/PowerTrip_1920x1080_FF_Now_1664207247948_hpEmbed_16x9.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider1.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider10.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider11.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider6.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider8.jpg",
+      "https://keyframe-cdn.abcnews.com/streamprovider9.jpg",
+      "https://play.xumo.com/networks/abc-news-live/99991377",
+      "https://privacy.thewaltdisneycompany.com/en/privacy-controls/online-tracking-and-advertising/",
+      "https://tubitv.com/live/618762/abc-news-live"
+    ]
+  },
+  {
+    "id": "cbs",
+    "url": "https://www.cbsnews.com/live/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "android-app://com.treemolabs.apps.cbsnews/https/www.cbsnews.com/live/",
+      "https://www.cbsnews.com/app/?ftag=CNM-16-10abd6g&url=https://www.cbsnews.com/live/",
+      "https://www.cbsnews.com/baltimore/live/",
+      "https://www.cbsnews.com/boston/live/",
+      "https://www.cbsnews.com/chicago/live/",
+      "https://www.cbsnews.com/colorado/live/",
+      "https://www.cbsnews.com/detroit/live/",
+      "https://www.cbsnews.com/latest/rss/cbs-news-live/",
+      "https://www.cbsnews.com/live-updates/iran-war-us-trump-midterms-strait-of-hormuz/",
+      "https://www.cbsnews.com/live/",
+      "https://www.cbsnews.com/live/48-hours",
+      "https://www.cbsnews.com/live/48-hours/",
+      "https://www.cbsnews.com/live/60-minutes",
+      "https://www.cbsnews.com/live/60-minutes/",
+      "https://www.cbsnews.com/live/car-chase",
+      "https://www.cbsnews.com/live/cbs-sports-hq",
+      "https://www.cbsnews.com/live/inside-edition",
+      "https://www.cbsnews.com/live/mixible",
+      "https://www.cbsnews.com/losangeles/live/",
+      "https://www.cbsnews.com/miami/live/",
+      "https://www.cbsnews.com/minnesota/live/",
+      "https://www.cbsnews.com/newyork/live/",
+      "https://www.cbsnews.com/philadelphia/live/",
+      "https://www.cbsnews.com/pittsburgh/live/",
+      "https://www.cbsnews.com/sacramento/live/",
+      "https://www.cbsnews.com/sanfrancisco/live/",
+      "https://www.cbsnews.com/texas/live/",
+      "https://www.cbsnews.com/video/xhr/collection/component/live-channels/",
+      "ios-app://334256223/https/www.cbsnews.com/live/"
+    ]
+  },
+  {
+    "id": "nbc",
+    "url": "https://www.nbcnews.com/watch",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.nbcnews.com/politics/2026-elections/results-marquee\" title=\"marquee\" style=\"height:100%\" class=\"w-100 b-none\" data-testid=\"pym-frame\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://www.nbcnews.com/news/nbc-news-now-live-audio-listen-live-news-audio-day-rcna70163",
+      "https://www.nbcnews.com/politics/2026-election/live-blog/election-results-house-senate-trump-congress-live-updates-rcna607549"
+    ]
+  },
+  {
+    "id": "cnn",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "bloomberg",
+    "result": "HTTP_ERROR"
+  },
+  {
+    "id": "cnbc",
+    "url": "https://www.cnbc.com/live-tv/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://static-redesign.cnbcfm.com/dist/components-PcmModule-LiveTV-b9ffeb11fb3bb01b8cb0.js",
+      "https://static-redesign.cnbcfm.com/dist/containers-LiveTVPage-e08ea38238d2cf692f02.js",
+      "https://www.cnbc.com/live-audio/",
+      "https://www.cnbc.com/live-tv/",
+      "https://www.cnbc.com/live-tv/full-episodes/"
+    ]
+  },
+  {
+    "id": "livenow",
+    "url": "https://www.livenowfox.com/live",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-TMF4BDJ\" height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://images.foxtv.com/ch-or-001.s3.us-west-2.amazonaws.com/3b571395aee94cce8d17ceef1491c6a1/PLAYOUT/Thumbnail/414/233/live.jpg?ve=1&tl=1",
+      "https://images.foxtv.com/ch-or-001.s3.us-west-2.amazonaws.com/a22f667e627340ba8020c21721b1c1b0/PLAYOUT/Thumbnail/414/233/FS%20Live%20FOX%209.jpg?ve=1&tl=1",
+      "https://images.foxtv.com/pp-va-001.s3.amazonaws.com/373c257ce8b14588ba3ed9dfff438583/PLAYOUT/Thumbnail/414/233/WNYW%20LIVE%20EVENT%20THUMB.png?ve=1&tl=1",
+      "https://images.foxtv.com/static.fox5dc.com/www.fox5dc.com/content/uploads/2025/08/414/233/24-7_dc_live_fox5_washington_dc_news_and_weather.jpg?ve=1&tl=1",
+      "https://privacy.livenowfox.com/main/web/main",
+      "https://prod.player.fox.digitalvideoplatform.com",
+      "https://prod.player.fox.digitalvideoplatform.com/wpf/v3/3.5.1/lib/wpf_bitmovin_yospace_player.js",
+      "https://prod.player.fox.digitalvideoplatform.com/wpf/v3/3.5.1/lib/wpf_controls.js",
+      "https://prod.player.fox.digitalvideoplatform.com/wpf/v3/3.5.1/lib/wpf_conviva_reporter.js",
+      "https://prod.player.fox.digitalvideoplatform.com/wpf/v3/3.5.1/lib/wpf_mux_reporter.js",
+      "https://prod.player.fox.digitalvideoplatform.com/wpf/v3/3.5.1/wpf_player.js",
+      "https://static.foxtv.com/static/orion/img/core/s/logos/fts-livenow-a.svg",
+      "https://static.foxtv.com/static/orion/img/core/s/logos/fts-livenow-b.svg",
+      "https://static.foxtv.com/static/orion/img/livestream/wofl-thumbnail.png",
+      "https://tubitv.com/live",
+      "https://twitter.com/livenowfox",
+      "https://www.facebook.com/livenowfox/",
+      "https://www.foxcareers.com/Search/SearchResults?page=0&jobFunction=&brand=Fox%20TV%20Stations&keyword=LiveNOW&pageLanguage=en-US&language=en",
+      "https://www.instagram.com/livenowfox",
+      "https://www.livenowfox.com/html-sitemap",
+      "https://www.livenowfox.com/latest.xml",
+      "https://www.livenowfox.com/live",
+      "https://www.livenowfox.com/live/fox-weather",
+      "https://www.livenowfox.com/live/soul-live",
+      "https://www.livenowfox.com/live?id=FOXSOUL",
+      "https://www.livenowfox.com/live?id=FOXWEATHER",
+      "https://www.livenowfox.com/live?id=KCPQ",
+      "https://www.livenowfox.com/live?id=KDFW",
+      "https://www.livenowfox.com/live?id=KDFW2",
+      "https://www.livenowfox.com/live?id=KMSP",
+      "https://www.livenowfox.com/live?id=KMSP2",
+      "https://www.livenowfox.com/live?id=KRIV",
+      "https://www.livenowfox.com/live?id=KSAZ",
+      "https://www.livenowfox.com/live?id=KSAZ2",
+      "https://www.livenowfox.com/live?id=KTBC",
+      "https://www.livenowfox.com/live?id=KTBC-WALLPAPER1",
+      "https://www.livenowfox.com/live?id=KTTV",
+      "https://www.livenowfox.com/live?id=KTVU",
+      "https://www.livenowfox.com/live?id=LNFX",
+      "https://www.livenowfox.com/live?id=WAGA"
+    ]
+  },
+  {
+    "id": "cgtn",
+    "url": "https://www.cgtn.com/tv",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://ui.cgtn.com/static/ng/resource/vendor/floatPlayer/css/style-v2.css",
+      "https://ui.cgtn.com/static/ng/resource/vendor/floatPlayer/js/floatPlayer-v2.js",
+      "https://ui.cgtn.com/static/ng/resource/vendor/jwplayer-8.32.0/jwplayer.js",
+      "https://ui.cgtn.com/static/ng/resource/website/css/g-live-header-v2.css",
+      "https://ui.cgtn.com/static/ng/resource/website/css/ng-en-live-v2-4.2.5.css?t=20210521",
+      "https://ui.cgtn.com/static/ng/resource/website/js/ng-en-live-v2-4.2.5.js?t=20210521",
+      "https://www.cgtn.com/live"
+    ]
+  },
+  {
+    "id": "cctv13",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "phoenix",
+    "result": "CHECK_FAILED"
+  },
+  {
+    "id": "ndtv",
+    "result": "ROBOTS_UNAVAILABLE"
+  },
+  {
+    "id": "wion",
+    "result": "ROBOTS_UNAVAILABLE"
+  },
+  {
+    "id": "indiatoday",
+    "url": "https://www.indiatoday.in/livetv",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://akm-img-a-in.tosshub.com/indiatoday/images/video/202611/5live-03352596-16x9_0.png?VersionId=aLiNYbKPq_jZ_iV_JtPO26OHxghrjFJN&size=291:165",
+      "https://akm-img-a-in.tosshub.com/indiatoday/images/video/202611/india-today-crew-attacked-by-mob-in-andhras-pulivendula-tdp--ysrcp-trade-charges-020604359-16x9_0.png?VersionId=7FEX9q2_rNIt_sjpuv38qhVawK8F_bxb&size=291:165",
+      "https://akm-img-a-in.tosshub.com/sites/indiatoday/resources/img/livetv-it-default.jpg",
+      "https://feeds.intoday.in/livetv/?id=livetv-at\\u0026aud_togle=1\\u0026autostart=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026utm_source=live_tv_page\\u0026v=1.3",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-at-us\\u0026aud_togle=0\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026ver=3.0",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-at-us\\u0026aud_togle=1\\u0026autostart=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026ver=3.0",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-at\\u0026aud_togle=1\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026ver=3.0",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-gnt\\u0026aud_togle=1\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026ver=3.0",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-it-us\\u0026aud_togle=0\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026v=1.37\\u0026tt=1",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-it-us\\u0026aud_togle=0\\u0026autostart=1\\u0026utm_medium=web\\u0026utm_source=livetvpage\\u0026v=1.5\\u0026debug=false\\u0026dimlight=1\\u0026noads=0",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-it-us\\u0026aud_togle=1\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026v=1.32",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-it\\u0026aud_togle=1\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026pip_icon=1\\u0026v=1.37\\u0026tt=1",
+      "https://feeds.intoday.in/livetv/ver-3-0/?id=livetv-it\\u0026aud_togle=1\\u0026autostart=1\\u0026mute=1\\u0026t_src=live_tv_page\\u0026t_med=web\\u0026utm_medium=web\\u0026dimlight=1\\u0026utm_source=live_tv_page\\u0026v=1.32",
+      "https://www.aajtak.in/livetv",
+      "https://www.aajtakhd.com/livetv",
+      "https://www.gnttv.com/livetv",
+      "https://www.indiatoday.in/aajtak-livetv",
+      "https://www.indiatoday.in/amp/livetv",
+      "https://www.indiatoday.in/gnt-livetv",
+      "https://www.indiatoday.in/live-score",
+      "https://www.indiatoday.in/live-score/fixtures/widget/fixtures/upcoming/?redirect=!0\\u0026si=8323\\u0026recent_limit=3\\u0026header=false\\u0026stnd_sris_name=wpl\\u0026title=Women%20Premier%20League%202025%20Schedule",
+      "https://www.indiatoday.in/live-score/home/widget/live_score/?stnd_sris_year=2023\\u0026amp;stnd_sris_name=world_cup\\u0026amp;sid=5612\\u0026amp;recent_limit=100\\u0026amp;si=5612",
+      "https://www.indiatoday.in/live-score/home/widget/points_table/?standings_si=8323\\u0026stnd_sris_name=wpl\\u0026stnd_sris_year=2025",
+      "https://www.indiatoday.in/livetv",
+      "https://www.indiatoday.in/programme/5ive-live/video/delhi-aqi-crosses-300-ahead-of-diwali-wazirpur-records-424-gurugram-announces-curbs-3030914-2026-11-02",
+      "https://www.indiatoday.in/programme/5ive-live/video/delhi-aqi-crosses-400-grap-curbs-kick-in-dia-mirza-video-row-in-mumbai-3031635-2026-11-03",
+      "https://www.indiatoday.in/programme/5ive-live/video/delhi-ncr-bans-construction-amit-shah-promises-ucc-in-up-if-bjp-wins-2027-polls-3028889-2026-10-30",
+      "https://www.indiatoday.in/programme/super-6/video/india-today-crew-attacked-by-mob-in-andhras-pulivendula-tdp-ysrcp-trade-charges-3030927-2026-11-02",
+      "https://www.indiatoday.in/programmes/5ive-live"
+    ]
+  },
+  {
+    "id": "timesnow",
+    "url": "https://www.timesnownews.com/live-tv",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://twitter.com/intent/tweet?text=Times Now&url=https://www.timesnownews.com/live-tv",
+      "https://wa.me/?text=https://www.timesnownews.com/live-tv",
+      "https://www.facebook.com/sharer/sharer.php?u=https://www.timesnownews.com/live-tv",
+      "https://www.linkedin.com/sharing/share-offsite/?url=https://www.timesnownews.com/live-tv",
+      "https://www.timesnownews.com/entertainment-news/bollywood/ramayana-movie-release-live-updates-ranbir-kapoor-yash-sai-pallavi-sunny-deol-starrer-review-rating-box-office-collection-and-audience-reactions-liveblog-156460932",
+      "https://www.timesnownews.com/india/breaking-news-live-sir-protest-anti-cec-march-sc-hearings-today-israel-election-india-world-latest-news-liveblog-156411745",
+      "https://www.timesnownews.com/live-tv",
+      "https://www.timesnownews.com/live-tv/amp",
+      "https://www.timesnownews.com/live-tv/et-now",
+      "https://www.timesnownews.com/live-tv/et-now-swadesh",
+      "https://www.timesnownews.com/live-tv/mirror-now",
+      "https://www.timesnownews.com/live-tv/pickleball-now",
+      "https://www.timesnownews.com/live-tv/times-now-navbharat",
+      "https://www.timesnownews.com/nassets/_next/static/chunks/pages/livetv-07c7ea1ada4bee46.js",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/et-now-swadesh.svg",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/et-now.svg",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/mirror-now.svg",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/pickleball-now.svg",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/times-now-navbharat.svg",
+      "https://www.timesnownews.com/nimg/assets/livetv-logo/times-now.svg",
+      "https://www.timesnownews.com/sports/cricket/india-vs-new-zealand-1st-odi-live-score-ind-vs-nz-rohit-sharma-virat-kohli-return-match-liveblog-156460531",
+      "https://www.timesnownews.com/videos/times-now/breaking-ground/us-midterm-elections-deliver-setback-for-trump-video-156470879",
+      "https://www.timesnownews.com/world/us/us-news/us-midterm-elections-2026-live-donald-trump-news-latest-polls-voting-senate-battlegrounds-house-control-congress-updates-liveblog-156450152"
+    ]
+  },
+  {
+    "id": "news18",
+    "result": "ROBOTS_UNAVAILABLE"
+  },
+  {
+    "id": "republic",
+    "url": "https://www.republicworld.com/livetv",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://img.republicworld.com/all_images/2026/11/republic-business-is-live-1793595985297-1280x720.webp?w=279&h=157&q=75&format=webp",
+      "https://img.republicworld.com/all_images/2026/11/republic-business-live-now-1793602757822-1280x720.webp?w=279&h=157&q=75&format=webp",
+      "https://img.republicworld.com/asset/live_tv_FILL0_wght400_GRAD0_opsz48-1-1722509879280.svg",
+      "https://www.republicworld.com/_app/immutable/assets/LiveBlogGrid.BNlAycD3.css",
+      "https://www.republicworld.com/_app/immutable/assets/LiveUpdateList.DPD6WL2W.css",
+      "https://www.republicworld.com/_app/immutable/assets/Livetv.wImITptS.css",
+      "https://www.republicworld.com/livetv",
+      "https://www.republicworld.com/videos/business/republic-business-is-live-bullish-on-india-non-stop-market-financial-news-2026-11-02-140241",
+      "https://www.republicworld.com/videos/business/will-the-us-midterms-impact-global-indian-markets-ajay-bagga-decodes-republic-business-live-now-2026-11-02-140247"
+    ]
+  },
+  {
+    "id": "nhkworld",
+    "url": "https://www3.nhk.or.jp/nhkworld/en/live/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://www3.nhk.or.jp/nhkworld/en/live_tv/"
+    ]
+  },
+  {
+    "id": "nhk",
+    "url": "https://news.web.nhk/newsweb",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": []
+  },
+  {
+    "id": "ntvnews",
+    "url": "https://news.ntv.co.jp/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-5G9JWFM\" height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://news.ntv.co.jp/images/live-logo.svg",
+      "https://news.ntv.co.jp/images/live_thumbnail_pc.jpg?date=20261105235600",
+      "https://news.ntv.co.jp/live"
+    ]
+  },
+  {
+    "id": "tbs",
+    "url": "https://newsdig.tbs.co.jp/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-MJM2XDF\"\nheight=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">",
+      "<iframe class=\"js-live-sub-iframe\" data-src=\"https://www.youtube.com/embed/Anr15FA9OCI?enablejsapi=1&autoplay=1&mute=1\" width=\"300\" height=\"169\" title=\"YouTube video player\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture\" allowfullscreen>"
+    ],
+    "youtubeVideoIds": [
+      "Anr15FA9OCI"
+    ],
+    "playerLinks": [
+      "https://newsdig.ismcdn.jp/common/images/dig/icons/icon-title-live.svg?rd=202610161507",
+      "https://newsdig.tbs.co.jp/list/live",
+      "https://newsdig.tbs.co.jp/list/live/program/JNNドローンDIG",
+      "https://newsdig.tbs.co.jp/list/live/program/WORLD REPORTS",
+      "https://newsdig.tbs.co.jp/list/live/program/シノキャリ",
+      "https://www.youtube.com/embed/Anr15FA9OCI?enablejsapi=1&autoplay=1&mute=1"
+    ]
+  },
+  {
+    "id": "africanews",
+    "url": "https://www.africanews.com/live/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"http://www.africanews.com/embed/timeline/\" scrolling=\"no\" frameborder=\"0\" style=\"min-height:500px; width:100%; height:100%;\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "http://www.africanews.com/embed/timeline/",
+      "https://www.africanews.com/js/live-ae7dd625cd.js",
+      "https://www.africanews.com/live/"
+    ]
+  },
+  {
+    "id": "sabc",
+    "result": "ROBOTS_UNAVAILABLE"
+  },
+  {
+    "id": "channels",
+    "url": "https://www.channelstv.com/live/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [
+      "-c8LoR84Xjs",
+      "W8nThq62Vb4",
+      "d4zDorDl5UE",
+      "hA4mZt4j2sc"
+    ],
+    "playerLinks": [
+      "https://api.whatsapp.com/send?text=https://www.channelstv.com/live/",
+      "https://channelstv.com/live",
+      "https://i1.ytimg.com/vi/W8nThq62Vb4/maxresdefault_live.jpg",
+      "https://i1.ytimg.com/vi/d4zDorDl5UE/maxresdefault_live.jpg",
+      "https://i1.ytimg.com/vi/hA4mZt4j2sc/maxresdefault_live.jpg",
+      "https://twitter.com/intent/tweet?url=https://www.channelstv.com/live/&text=Live",
+      "https://www.channelstv.com/live",
+      "https://www.channelstv.com/live/",
+      "https://www.channelstv.com/wp-content/plugins/disqus-comment-system/public/js/comment_embed.js?ver=3.1.4",
+      "https://www.channelstv.com/wp-content/themes/channels2016/assets/js/live.js?ver=1.6.8",
+      "https://www.channelstv.com/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fwww.channelstv.com%2Flive%2F",
+      "https://www.channelstv.com/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fwww.channelstv.com%2Flive%2F&format=xml"
+    ]
+  },
+  {
+    "id": "enca",
+    "url": "https://www.enca.com/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-KRX2KW\"\n                  height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://www.enca.com/news-top-stories-videos/elections-2026-live-updates-what-encas-projections-show"
+    ]
+  },
+  {
+    "id": "ntvkenya",
+    "url": "https://ntvkenya.co.ke/live/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-TXPHMS8\" height=\"0\" width=\"0\"\n            style=\"display:none;visibility:hidden\">",
+      "<iframe\n                           class=\"responsive-iframe-el\"\n                           src=\"https://www.youtube.com/embed/n65C6I_OYmc\"\n                           allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture\"\n                           allowfullscreen>"
+    ],
+    "youtubeVideoIds": [
+      "n65C6I_OYmc"
+    ],
+    "playerLinks": [
+      "https://ntvkenya.co.ke/collection/am-live/",
+      "https://ntvkenya.co.ke/live",
+      "https://ntvkenya.co.ke/live/",
+      "https://ntvkenya.co.ke/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fntvkenya.co.ke%2Flive%2F",
+      "https://ntvkenya.co.ke/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fntvkenya.co.ke%2Flive%2F&format=xml",
+      "https://www.youtube.com/c/NTVKenyaOnline",
+      "https://www.youtube.com/embed/n65C6I_OYmc"
+    ]
+  },
+  {
+    "id": "citizen",
+    "url": "https://citizen.digital/tv",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://citizen.digital/live-events"
+    ]
+  },
+  {
+    "id": "globonews",
+    "url": "https://g1.globo.com/globonews/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"//www.googletagmanager.com/ns.html?id=GTM-5PWZB8V\" height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://s.glbimg.com/bs/delivery/show/1a6d9f-049a9e4a615a265d8158632d5bc74c7f.css",
+      "https://s.glbimg.com/bs/delivery/show/ea0939-b8a16d3f1a226cd686c299a943f43dab.js",
+      "https://s3.glbimg.com/cdn/libs/clappr-plugins/login-screen/1.2.1-lightbox/player-plugin-login-screen.min.js"
+    ]
+  },
+  {
+    "id": "cnnbrasil",
+    "url": "https://www.cnnbrasil.com.br/ao-vivo/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [
+      "AWPJQThMm9M",
+      "EqcZLs_iyZQ",
+      "Je7Q9ilC6PA",
+      "OgwHU8ltp2k",
+      "UHgf6tYU0wc",
+      "YkOgroaS3hA",
+      "fVyIDrfX3N4",
+      "gJGA0UMTR-Y",
+      "ighoPVOtc2c",
+      "k75XF4X0aBU",
+      "liNPDYj2aOM",
+      "oAndvXw1l2o",
+      "pkmu3mpY3CE",
+      "qXz2pW-yl9M"
+    ],
+    "playerLinks": [
+      "https://admin.cnnbrasil.com.br/wp-content/uploads/sites/12/2023/09/logo_Live_CNN_2023_white.png?w=172&h=92&crop=0&quality=90",
+      "https://www.cnnbrasil.com.br/pop/streaming/"
+    ]
+  },
+  {
+    "id": "bandnews",
+    "result": "HTTP_ERROR"
+  },
+  {
+    "id": "record",
+    "result": "HTTP_ERROR"
+  },
+  {
+    "id": "jovempan",
+    "url": "https://jovempan.com.br/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-K9J8V8FT\"\n                          height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [
+      "2i3XvEdnFi0"
+    ],
+    "playerLinks": [
+      "https://jovempan.com.br/wp-content/themes/42wp-jovem-pan/components/Header/radio-player.js?ver=42.7.6087-20261105-021203-0095490",
+      "https://jovempan.com.br/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fjovempan.com.br%2F",
+      "https://jovempan.com.br/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fjovempan.com.br%2F&format=xml",
+      "mailto:jovempanonline@jovempan.com.br"
+    ]
+  },
+  {
+    "id": "tvbrasil",
+    "url": "https://tvbrasil.ebc.com.br/",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "http://facebook.com/sharer.php?u=https%3A%2F%2Ftvbrasilplay.com.br%2Flive%26t%3Dd%C3%AA+o+play%21",
+      "http://twitter.com/intent/tweet?url=https%3A%2F%2Ftvbrasilplay.com.br%2Flive%26text%3Dd%C3%AA+o+play%21",
+      "https://tvbrasilplay.com.br/live"
+    ]
+  },
+  {
+    "id": "aljazeera",
+    "url": "https://www.aljazeera.com/video/live",
+    "result": "PAGE_OK",
+    "iframes": [],
+    "youtubeVideoIds": [
+      "gCNeDWCI0vo"
+    ],
+    "playerLinks": [
+      "https://www.aljazeera.com/static/css/component~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-~06be7c11.0625e98d.r2.chunk.css",
+      "https://www.aljazeera.com/static/css/component~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-~41c72a2c.6aa6af66.r2.chunk.css",
+      "https://www.aljazeera.com/static/css/component~pages/account-settings~pages/author-v2~pages/live-stream-page~pages/program~pages/section~~5e6f4af2.72ee4976.r2.chunk.css",
+      "https://www.aljazeera.com/static/css/pages/live-stream-page~493df0b3.867ca211.r2.chunk.css",
+      "https://www.aljazeera.com/static/css/vendor~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-blo~5f903362.2e08e417.r2.chunk.css",
+      "https://www.aljazeera.com/static/js/component~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-~06be7c11.f2fb30b2.r2.chunk.js",
+      "https://www.aljazeera.com/static/js/component~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-~41c72a2c.78086e4e.r2.chunk.js",
+      "https://www.aljazeera.com/static/js/component~pages/account-settings~pages/author-v2~pages/live-stream-page~pages/program~pages/section~~5e6f4af2.7479d7ce.r2.chunk.js",
+      "https://www.aljazeera.com/static/js/pages/live-stream-page~493df0b3.573dd43f.r2.chunk.js",
+      "https://www.aljazeera.com/static/js/vendor~aje/containers/home-page~components/video-article/videoPageDispatcher~containers/amp-live-blo~5f903362.cd4d3a31.r2.chunk.js",
+      "https://www.aljazeera.com/video/live",
+      "https://www.aljazeera.com/video/newsfeed/2026/10/8/israeli-settlers-systematically-target-the-palestinian-olive-harvest",
+      "https://www.aljazeera.com/wp-content/uploads/2025/06/live-poster-aje-1750250701.jpg"
+    ]
+  },
+  {
+    "id": "trt",
+    "url": "https://www.trtworld.com/",
+    "result": "PAGE_OK",
+    "iframes": [
+      "<iframe class=\"ap-embed w-full border-0 min-h-[160px]\" src=\"/api/ap-layout?layout=homepage&lang=en\" title=\"Live election results via the Associated Press\" loading=\"lazy\" scrolling=\"no\" width=\"100%\">",
+      "<iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-N4PVX8ZH\"\n                  height=\"0\" width=\"0\" style=\"display:none;visibility:hidden\">"
+    ],
+    "youtubeVideoIds": [],
+    "playerLinks": [
+      "https://trtworld.com/live/69a2a1d4e4ba8e89ecd092dc",
+      "https://trtworld.com/live/69a2a1d4e4ba8e89ecd092dc/#6aec8acd20919294dca63c8c",
+      "https://trtworld.com/live/69a2a1d4e4ba8e89ecd092dc/#6aec8b4720919294dca644c6",
+      "https://trtworld.com/live/69a2a1d4e4ba8e89ecd092dc/#6aec8be36a7689bdcc4c4295",
+      "https://trtworld.com/live/69a2a1d4e4ba8e89ecd092dc/#6aec8ec26a7689bdcc4c6e72"
+    ]
+  }
+]
