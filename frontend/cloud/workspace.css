@@ -127,7 +127,7 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 .feed-sync-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block:8px;padding:9px 12px;border:1px solid var(--border-default);border-radius:10px;background:var(--bg-surface);color:var(--text-primary);font-size:13px;line-height:1.45}
 .feed-sync-copy{display:grid;gap:3px;flex:1 1 100%;min-width:0}
 .feed-sync-copy small{color:var(--text-secondary);font-variant-numeric:tabular-nums}
-.feed-sync-notice progress{width:min(100%,24rem);height:9px;accent-color:var(--accent,#2563eb)}
+.feed-sync-notice progress{flex:0 0 100%;width:100%;min-width:0;height:9px;accent-color:var(--accent,#2563eb)}
 .feed-sync-notice progress[hidden]{display:none}
 .feed-sync-notice button[hidden]{display:none}
 .feed-sync-notice button{min-height:44px}

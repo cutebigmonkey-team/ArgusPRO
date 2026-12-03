@@ -83,7 +83,12 @@ let pendingCritical=new Map();
 let hydrating=false;
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=false;
-const onFeedRoute=()=>['#/','#/feed','#/dsns'].includes(location.hash);
+const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
+const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
+function holdStartupPosts(path,hash,pending) {
+  if(!pending || !['#/','#/feed'].includes(hash) || !path.startsWith('/api/posts?'))return false;
+  return new URLSearchParams(path.split('?')[1]).get('origin')==='general';
+}
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function canUseGoogle(){return drive.secure && drive.ready;}
 function canUsePassword(){return drive.secure && drive.passwordAuthReady;}
@@ -186,8 +191,13 @@ window.ArgusCloud = {
   unmountTelevision() {television?.clear();},
   async mountMaps(main) {(await ensureMaps()).mount(main);},
   unmountMaps() {maps?.clear();},
-  response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
-  archiveSnapshot() {return {snapshot:activeSnapshot, phase:archivePhase, error:archiveError};},
+  response(path) {
+    if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
+    // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
+    if(holdStartupPosts(path,location.hash,initialFeedPending))return JSON.stringify({status:200,body:{posts:[]}});
+    return response(path);
+  },
+  archiveSnapshot() {return {snapshot:activeSnapshot, phase:initialFeedPending && onPostsRoute()?'loading':archivePhase, error:archiveError};},
   logout(message = '', options = {}) {
     if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
     ragChat?.clear();
@@ -199,7 +209,7 @@ window.ArgusCloud = {
     generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
-    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -224,7 +234,7 @@ const mapsRoot = document.getElementById('app-root');
 if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
   sources=rows; activeSnapshot=snapshot; analysisWarning='';
-  archivePhase=pendingArchive?'loading':'ready'; archiveError='';
+  archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; document.title = 'ARGUS';
@@ -296,15 +306,24 @@ async function hydrateWorkspace(current) {
     const snapshot=await drive.readArchive(basePromise,load.progress);
     load.finish();
     if(current!==generation) return;
-    feedCatchingUp=false;applyInitialArchive(snapshot);scheduleChrome();
+    const same=snapshot===activeSnapshot;
+    feedCatchingUp=false;initialFeedPending=false;
+    applyInitialArchive(snapshot);
     archivePhase='ready'; archiveError='';
+    if(same && onPostsRoute())redraw();
+    scheduleChrome();
     ArgusCloud.syncAiArchive?.(activeSnapshot);
     await refreshAnalysis(activeSnapshot,current);
     void ArgusCloud.keywords.refresh();
   } catch(e) {
     if(current!==generation) return;
+    initialFeedPending=false;feedCatchingUp=false;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
-    else if(activeSnapshot?.items?.length) {feedReadFailed=true;status.textContent=e.message;scheduleChrome();}
+    else if(activeSnapshot?.items?.length) {
+      feedReadFailed=true;status.textContent=e.message;
+      if(onPostsRoute())redraw();
+      scheduleChrome();
+    }
     else {
       archivePhase='error';
       archiveError=e.message || 'Не вдалося завантажити архів. Спробуйте «Оновити».';
@@ -329,7 +348,7 @@ function update(snapshot,analysis,warning='') {
   scheduleChrome();
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
-let feedLoad=null;
+let feedLoad=null, initialFeedPending=false;
 function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
@@ -527,9 +546,10 @@ function syncFeedNotice(app,header) {
   let notice=app.querySelector('.feed-sync-notice');
   if(!header){notice?.remove();return;}
   const failure=activeSnapshot?.live_degraded;
-  const hasItems=Boolean(activeSnapshot?.items?.length);
+  const waitingForFirst=initialFeedPending && onPostsRoute();
+  const hasItems=Boolean(activeSnapshot?.items?.length) && !waitingForFirst;
   const showLoad=feedLoad && (feedLoad.initial || feedLoad.total>0 || Date.now()-feedLoad.started>=2000);
-  const state=showLoad || feedCatchingUp ? 'catching_up' :
+  const state=showLoad || feedCatchingUp || waitingForFirst ? 'catching_up' :
     hasItems && (failure||feedReadFailed) ? 'degraded' : '';
   if(!state){notice?.remove();return;}
   if(!notice){
@@ -546,7 +566,7 @@ function syncFeedNotice(app,header) {
   const loading=state==='catching_up';
   const text=loading ?
     (hasItems?(en?'Showing verified posts. Checking for newer posts…':'Показано перевірені пости. Шукаю новіші…') :
-      (en?'Loading verified posts…':'Завантажую перевірені пости…')) :
+      (en?'Loading the latest feed…':'Завантажую актуальну стрічку…')) :
     (en?'Latest updates are unavailable. Showing the last verified feed.':'Останні оновлення недоступні. Показано останній перевірений стан стрічки.');
   const [copy,progress,retry]=notice.children;
   const [label,details]=copy.children;
