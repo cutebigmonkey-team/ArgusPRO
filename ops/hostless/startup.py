@@ -1,5 +1,6 @@
 """Fixed startup telemetry. Never serialize exception text or configuration."""
 from contextlib import contextmanager
+import sqlite3
 import time
 
 
@@ -30,7 +31,12 @@ DATABASE_CODES={'database_session_conflict','database_writer_lock_occupied','dat
     'database_tls_verification_failed','database_authentication_failed','database_tls_ca_missing',
     'database_pooler_tenant_required','database_transaction_pool_unsupported',
     'database_initialization_failed','database_initialization_retryable','database_startup_cancelled'}
-CODES = frozenset(PHASES.values()) | {'configuration_missing'} | DATABASE_CODES
+ARCHIVE_CODES={'archive_index_storage_full','archive_index_storage_io','archive_index_replay_capacity',
+               'archive_index_checkpoint_invalid','archive_index_integrity_failed',
+               'archive_drive_permission_denied','archive_drive_not_found','archive_drive_rate_limited',
+               'archive_drive_upstream_unavailable','archive_drive_credentials_failed',
+               'archive_drive_transport_failed'}
+CODES = frozenset(PHASES.values()) | {'configuration_missing'} | DATABASE_CODES | ARCHIVE_CODES
 KNOWN = {
     'archive_writer_cutover_not_confirmed': 'archive_writer_cutover_not_confirmed',
     'collector_writer_already_running': 'database_writer_lock_occupied',
@@ -54,6 +60,38 @@ def known_code(error):
     args = getattr(error, 'args', ())
     return KNOWN.get(args[0]) if len(args) == 1 and type(args[0]) is str else None
 
+
+def archive_index_code(error):
+    # Only typed values and exact application constants. Never log messages,
+    # object names, folder IDs, upstream response bodies or credentials.
+    if isinstance(error, sqlite3.Error):
+        code=getattr(error,'sqlite_errorcode',None)
+        if type(code) is int:
+            primary=code & 255
+            if primary==sqlite3.SQLITE_FULL:return 'archive_index_storage_full'
+            if primary in (sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN):return 'archive_index_storage_io'
+    if isinstance(error, ValueError) and len(error.args)==1 and type(error.args[0]) is str:
+        return {
+            'verified_replay_capacity_exceeded':'archive_index_replay_capacity',
+            'feed_compaction_required':'archive_index_replay_capacity',
+            'feed_checkpoint_mismatch':'archive_index_checkpoint_invalid',
+            'feed_checkpoint_inside_page':'archive_index_checkpoint_invalid',
+            'feed_page_gap':'archive_index_checkpoint_invalid',
+            'feed_page_checksum':'archive_index_integrity_failed',
+            'verified_replay_scratch_corruption':'archive_index_integrity_failed',
+        }.get(error.args[0])
+    if type(error).__module__=='googleapiclient.errors' and type(error).__name__=='HttpError':
+        upstream=getattr(getattr(error,'resp',None),'status',None)
+        if type(upstream) is int:
+            if upstream==401:return 'archive_drive_credentials_failed'
+            if upstream==403:return 'archive_drive_permission_denied'
+            if upstream==404:return 'archive_drive_not_found'
+            if upstream==429:return 'archive_drive_rate_limited'
+            if 500<=upstream<600:return 'archive_drive_upstream_unavailable'
+    if type(error).__module__=='google.auth.exceptions':
+        if type(error).__name__=='RefreshError':return 'archive_drive_credentials_failed'
+        if type(error).__name__=='TransportError':return 'archive_drive_transport_failed'
+    return None
 
 def error_type(error):
     for kind in (TimeoutError, ConnectionError, ImportError, ValueError, RuntimeError, OSError):
@@ -86,7 +124,7 @@ class Startup:
                           cause_phase=error.phase, error_type=error_type(error),
                           elapsed_ms=round((self.clock()-started)*1000))
                 raise
-            code = known_code(error) or PHASES[phase]
+            code = known_code(error) or (archive_index_code(error) if phase=='archive_index_initialization' else None) or PHASES[phase]
             self.emit('startup_phase_failed', phase=phase, error_code=code,
                       error_type=error_type(error), sqlstate=sqlstate(error), elapsed_ms=round((self.clock()-started)*1000))
             raise StartupFailure(phase, code) from None
