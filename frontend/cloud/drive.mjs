@@ -1,4 +1,3 @@
-import {rememberArchive} from './archive-cache.mjs';
 import {parseJson} from './json-parse.mjs';
 import {createJournal} from './journal.mjs';
 import {validatePreferences,defaults} from './preferences.mjs';
@@ -319,11 +318,15 @@ async function readBaseArchive() {
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
-async function loadArchive() {
+export function readVerifiedBase() {
+  return readBaseArchive();
+}
+async function loadArchive(basePromise) {
   const read=journal;
-  const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
-  const head=file?await json('files/'+file.id+'?alt=media'):null;
+  const base=await basePromise;
   try {
+    const file=await named('live-feed.json');
+    const head=file?await json('files/'+file.id+'?alt=media'):null;
     return await read(base,head,async cursor=>{
       const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
       if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
@@ -337,9 +340,9 @@ async function loadArchive() {
     throw error;
   }
 }
-export function readArchive() {
+export function readArchive(basePromise) {
   if (archiveFlight) return archiveFlight;
-  const run = loadArchive().then(value => { void rememberArchive(value); return value; })
+  const run = loadArchive(basePromise ?? readBaseArchive())
     .finally(() => { if (archiveFlight === run) archiveFlight = null; });
   archiveFlight = run;
   return run;
