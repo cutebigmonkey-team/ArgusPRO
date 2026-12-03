@@ -7,83 +7,66 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr https://services.arcgisonline.com https://*.arcgisonline.com; frame-src 'self' about: https://accounts.google.com/gsi/ https://www.youtube.com https://www.youtube-nocookie.com https://news24-live.pages.dev https://dyvy.tv https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live https://mapa.ua https://bezsvitla.com.ua; img-src 'self' data: blob: https://i.ytimg.com https://*.googleusercontent.com https://services.arcgisonline.com https://*.arcgisonline.com; media-src blob: https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Вхід · ARGUS</title><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/map.svg"><link rel="apple-touch-icon" href="./pwa-icon-192.png">
-<link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./archive.css"><link rel="stylesheet" href="./workspace.css"><link rel="stylesheet" href="./mobile.css"><link rel="stylesheet" href="./login-scene.css">
+<link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./archive.css"><link rel="stylesheet" href="./workspace.css"><link rel="stylesheet" href="./mobile.css"><link rel="stylesheet" href="./product-skin.css">
 <script src="./login-theme.js"></script><script src="./config.js"></script><script src="./workspace.mjs" type="module"></script></head>
 <body>
-<main id="cloud-login" class="login-screen">
-  <div class="login-scene" aria-hidden="true">
-    <svg class="login-globe" viewBox="0 0 800 800">
-      <defs>
-        <radialGradient id="login-globe-fade" cx="50%" cy="50%" r="50%"><stop offset="62%" stop-color="#fff"/><stop offset="100%" stop-color="#fff" stop-opacity="0"/></radialGradient>
-        <mask id="login-globe-mask"><circle cx="400" cy="400" r="370" fill="url(#login-globe-fade)"/></mask>
-        <pattern id="login-globe-dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.2" r="1.05" fill="currentColor"/></pattern>
-      </defs>
-      <g mask="url(#login-globe-mask)">
-        <circle cx="400" cy="400" r="340" fill="url(#login-globe-dots)"/>
-        <ellipse cx="400" cy="400" rx="340" ry="340" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".45"/>
-        <ellipse cx="400" cy="400" rx="340" ry="230" fill="none" stroke="currentColor" stroke-width="1" opacity=".35"/>
-        <ellipse cx="400" cy="400" rx="340" ry="110" fill="none" stroke="currentColor" stroke-width="1" opacity=".4"/>
-        <ellipse cx="400" cy="400" rx="250" ry="340" fill="none" stroke="currentColor" stroke-width="1" opacity=".3"/>
-        <ellipse cx="400" cy="400" rx="130" ry="340" fill="none" stroke="currentColor" stroke-width="1" opacity=".35"/>
-        <ellipse cx="400" cy="400" rx="400" ry="150" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".4" transform="rotate(-18 400 400)"/>
-      </g>
-    </svg>
-    <svg class="login-ukraine" viewBox="0 0 640 420" fill="none">
-      <path stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M78 168c22-36 62-52 104-44 24-26 66-36 104-22 30-24 74-28 112-10 34-22 78-16 112 8 38-10 84 0 108 28 18 10 32 28 30 48-6 22 2 46 22 62-16 18-46 22-70 12-16 20-46 28-74 16-28 14-64 6-88-14-20 16-52 18-76 4-26 12-56 2-72-20-18 6-40-4-50-22-14-10-22-28-16-46 8-24 4-50 22-66z"/>
-      <path stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M292 292c14 6 22 22 18 36-6 16-24 22-38 16-12-6-16-22-8-34 6-10 16-16 28-18z"/>
-    </svg>
-  </div>
-  <header class="login-top">
-    <a class="login-brand" href="./"><svg class="login-mark" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4 21.6 20.8H2.4L12 2.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9.2 16.4 18.2H7.6L12 9.2z" fill="currentColor"/></svg><span>ARGUS</span></a>
-    <button class="login-theme" type="button" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg><span data-theme-label>Світла тема</span></button>
+<main id="cloud-login" class="login-screen login-skin">
+  <img class="login-skin__globe" src="./login-globe.svg" alt="" width="900" height="840" fetchpriority="high">
+  <header class="login-skin__mast">
+    <a class="login-skin__brand" href="./" aria-label="ARGUS PRO"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></a>
+    <button id="login-theme" class="login-skin__theme login-theme" type="button" aria-label="Перемкнути світлу й темну тему" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20.7 14A8.8 8.8 0 0 1 10 3.3 8.8 8.8 0 1 0 20.7 14Z"/></svg><span data-theme-label>Світла тема</span>
+    </button>
   </header>
-  <section class="login-story" aria-label="ARGUS">
-    <p class="login-kicker">МЕДІАМОНІТОРИНГ · АНАЛІТИКА</p>
-    <h1 class="login-wordmark"><span class="login-wordmark__name">ARGUS</span><span class="login-wordmark__pro">PRO</span></h1>
-    <p class="login-lead">Платформа медіамоніторингу та аналітики</p>
-    <hr class="login-rule">
-    <ul class="login-features">
-      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 7l8 4 8-4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 17l8 4 8-4"/></svg>Збір публікацій</li>
-      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-5"/><path d="M12 16V8"/><path d="M16 16v-3"/></svg>Аналітика і тренди</li>
-      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.2"/></svg>Медіакарта</li>
-      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>Сповіщення</li>
-    </ul>
+  <section class="login-story">
+    <div class="login-intro">
+      <p class="login-kicker">МЕДІАМОНІТОРИНГ · АНАЛІТИКА</p>
+      <h1>ARGUS<span> PRO</span></h1>
+      <p class="login-skin__tagline">Платформа медіамоніторингу<br class="login-skin__break"> та аналітики</p>
+      <ul class="login-skin__features">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 8 10-5 10 5-10 5Z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>Збір публікацій</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20M5 17v-5h3v5m3 0V8h3v9m3 0V4h3v13"/></svg>Аналітика і тренди</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>Медіакарта</li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7Z"/></svg>Сповіщення</li>
+      </ul>
+    </div>
   </section>
-  <section class="login-panel">
-    <div class="login-card">
-      <div class="login-card__brand" id="login-card-brand"><svg class="login-mark" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4 21.6 20.8H2.4L12 2.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9.2 16.4 18.2H7.6L12 9.2z" fill="currentColor"/></svg><span>ARGUS</span></div>
-      <h2 class="login-card__title" id="login-card-title">Вхід до робочого простору</h2>
-      <form id="login-password" class="login-form" hidden autocomplete="off">
-        <label for="login-username">Логін</label>
-        <div class="login-input-wrap"><input id="login-username" name="argus_login" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" placeholder="Введіть логін" required></div>
-        <label for="login-password-input">Пароль</label>
-        <div class="login-input-wrap"><input id="login-password-input" name="argus_password" type="password" autocomplete="off" maxlength="128" placeholder="Введіть пароль" required><button type="button" class="login-toggle" data-toggle="login-password-input">Показати</button></div>
-        <button type="submit" class="login-submit">Увійти <span aria-hidden="true">→</span></button>
-        <button type="button" id="login-password-back" hidden>Назад</button>
+  <section class="login-panel" aria-label="Вхід до робочого простору">
+    <div id="login-methods" class="login-form login-methods">
+      <div class="login-skin__card-brand" aria-hidden="true"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></div>
+      <h2>Вхід до робочого простору</h2>
+      <form id="login-password" method="post">
+        <fieldset id="password-fields" disabled aria-describedby="password-availability password-login-error">
+          <label for="login-username">Логін</label>
+          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="Введіть логін" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" required></div>
+          <label for="login-password-input">Пароль</label>
+          <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
+          <button id="signin-password" type="submit" class="login-submit">Увійти <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+        </fieldset>
+        <p id="password-availability" class="login-methods__availability" role="status">Перевіряю доступність входу за паролем…</p>
         <p id="password-login-error" class="login-error" role="alert"></p>
       </form>
-      <div class="login-or" id="login-or" hidden><span>або продовжити з</span></div>
       <div id="login-google">
-        <button id="signin" class="login-google-btn" type="button" disabled><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.02-3.7H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.98 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.02-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.46 3.44 1.35l2.58-2.58C13.46.9 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.02 2.33C4.68 5.16 6.66 3.58 9 3.58z"/></svg><span>Увійти через Google</span></button>
-        <button id="signin-password" type="button" hidden>Увійти за логіном</button>
-        <div id="login-wait" class="login-wait">
-          <div class="login-wait__track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="login-wait-text"><span id="login-wait-fill"></span></div>
-          <p id="login-wait-text" role="status">Підключення входу…</p>
-        </div>
+        <p class="login-methods__divider">або продовжити з</p>
+        <button id="signin" type="button" class="login-submit login-submit--secondary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285f4" d="M21.6 12.2c0-.75-.07-1.4-.2-2.1H12v4h5.37a4.61 4.61 0 0 1-2 3v2.62h3.25c1.9-1.75 2.98-4.35 2.98-7.52Z"/><path fill="#34a853" d="M12 22c2.7 0 4.96-.9 6.62-2.28l-3.25-2.62c-.9.61-2.05.97-3.37.97-2.61 0-4.82-1.76-5.61-4.13H3.03v2.7A10 10 0 0 0 12 22Z"/><path fill="#fbbc05" d="M6.39 13.94a6 6 0 0 1 0-3.88v-2.7H3.03a10 10 0 0 0 0 9.28Z"/><path fill="#ea4335" d="M12 5.93c1.48 0 2.81.51 3.85 1.51l2.89-2.83A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.97 5.36l3.36 2.7c.79-2.37 3-4.13 5.61-4.13Z"/></svg>Увійти через Google</button>
         <p id="login-error" class="login-error" role="alert"></p>
       </div>
-      <form id="login-change-password" class="login-form" hidden>
-        <h2>Створіть новий пароль</h2>
-        <p>Тимчасовий пароль діє лише до зміни. До зміни доступні лише новий пароль і вихід.</p>
-        <label for="change-current">Поточний пароль</label>
-        <div class="login-input-wrap"><input id="change-current" type="password" autocomplete="current-password" maxlength="128" required></div>
-        <label for="change-new">Новий пароль</label>
-        <div class="login-input-wrap"><input id="change-new" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="change-new">Показати</button></div>
-        <button type="submit" class="login-submit">Зберегти пароль</button>
-        <button type="button" id="change-password-logout" class="login-submit login-submit--secondary">Вийти</button>
-        <p id="change-password-error" class="login-error" role="alert"></p>
-      </form>
+      <div id="login-wait" class="login-wait">
+        <div class="login-wait__track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="login-wait-text"><span id="login-wait-fill"></span></div>
+        <p id="login-wait-text" role="status">Підключення входу…</p>
+      </div>
     </div>
+    <form id="login-change-password" class="login-form" method="post" hidden>
+      <h2>Створіть новий пароль</h2>
+      <p>Тимчасовий пароль діє лише до зміни. До зміни доступні лише новий пароль і вихід.</p>
+      <label for="change-current">Поточний пароль</label>
+      <div class="login-input-wrap login-username"><input id="change-current" type="password" autocomplete="current-password" maxlength="128" required></div>
+      <label for="change-new">Новий пароль</label>
+      <div class="login-input-wrap"><input id="change-new" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="change-new">Показати</button></div>
+      <button type="submit" class="login-submit">Зберегти пароль</button>
+      <button type="button" id="change-password-logout" class="login-submit login-submit--secondary">Вийти</button>
+      <p id="change-password-error" class="login-error" role="alert"></p>
+    </form>
   </section>
 </main>
 <header id="cloud-toolbar" hidden><button type="button" id="cloud-menu" aria-label="Меню розділів" aria-expanded="false">☰</button><a href="./#/">ARGUS</a><span id="cloud-status" role="status"></span><button type="button" id="cloud-new" hidden></button><button type="button" id="cloud-alerts" hidden></button><button type="button" id="cloud-refresh">Оновити</button><button type="button" id="cloud-logout">Вийти</button></header>

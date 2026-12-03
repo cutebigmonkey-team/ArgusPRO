@@ -54,3 +54,22 @@ test('the assistant cannot collapse to an empty box', () => {
   assert.match(css, /#app-root \.rag-chat\{[^}]*min-height:min\(640px,calc\(100dvh - 120px\)\)/);
   assert.match(ai, /min-height:min\(640px,calc\(100dvh - 120px\)\)/);
 });
+
+test('the Graphite login shows password fields before Google regardless of service availability', () => {
+  const password = html.indexOf('id="login-password"');
+  const google = html.indexOf('id="login-google"');
+  assert.ok(password > 0 && google > password);
+  assert.match(html, /<form id="login-password" method="post">/);
+  assert.match(html, /<fieldset id="password-fields" disabled/);
+  assert.doesNotMatch(workspace, /passwordPanel\.hidden\s*=/);
+  assert.match(workspace, /passwordFields\.disabled = !enabled/);
+  assert.match(workspace, /if\(!passwordProbeDone \|\| !canUsePassword\(\)/);
+  assert.match(html, /href="\.\/product-skin\.css"/);
+  assert.match(html, /class="login-skin__globe" src="\.\/login-globe\.svg"/);
+  const graphite = readFileSync(new URL('./product-skin.css', import.meta.url), 'utf8');
+  assert.match(graphite, /html\.dark \.login-screen\.login-skin/);
+  assert.match(graphite, /\.login-skin__brand\{color:var\(--login-text\)\}/);
+  const globe = readFileSync(new URL('./login-globe.svg', import.meta.url), 'utf8');
+  assert.match(globe, /including Crimea/);
+  assert.match(globe, /id="ukraine-including-crimea"/);
+});

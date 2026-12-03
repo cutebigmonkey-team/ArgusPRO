@@ -52,40 +52,26 @@ async function ensureMaps() {
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
-const passwordButton = document.getElementById('signin-password');
-const googlePanel = document.getElementById('login-google');
 const passwordPanel = document.getElementById('login-password');
+const passwordFields = document.getElementById('password-fields');
+const passwordAvailability = document.getElementById('password-availability');
+const loginMethods = document.getElementById('login-methods');
 const changePanel = document.getElementById('login-change-password');
 const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
+let passwordProbeDone = false;
 function showLoginPanel(mode='google') {
   const changing = mode === 'change';
-  googlePanel.hidden = changing;
-  passwordPanel.hidden = changing || !drive.passwordAuthReady;
+  loginMethods.hidden = changing;
   changePanel.hidden = !changing;
-  const divider = document.getElementById('login-or');
-  const brand = document.getElementById('login-card-brand');
-  const title = document.getElementById('login-card-title');
-  if (divider) divider.hidden = passwordPanel.hidden;
-  if (brand) brand.hidden = changing;
-  if (title) title.hidden = changing;
-  if (mode === 'password') {
-    passwordError.textContent = '';
-    const user = document.getElementById('login-username');
-    const pass = document.getElementById('login-password-input');
-    // Clear immediately and again after paint — browsers may autofill after show.
-    user.value = '';
-    pass.value = '';
-    user.setAttribute('autocomplete', 'off');
-    pass.setAttribute('autocomplete', 'off');
-    requestAnimationFrame(() => { user.value = ''; pass.value = ''; });
-    setTimeout(() => { user.value = ''; pass.value = ''; }, 50);
-  }
-  if (mode === 'change') {
+  if (changing) {
     changeError.textContent = '';
     document.getElementById('change-current').value = '';
     document.getElementById('change-new').value = '';
+  } else {
+    document.getElementById('login-password-input').value = '';
+    passwordError.textContent = '';
   }
 }
 if (location.hash === '#/archive') location.replace('./archive/');
@@ -106,12 +92,7 @@ const loginWaitTrack = loginWait.querySelector('[role=progressbar]');
 let loginWaitTimer = 0, loginWaitKind = '';
 function startLoginWait(kind, label, budgetMs = 0) {
   loginWaitKind = kind;
-  const host = kind === 'password'
-    ? (!changePanel.hidden ? changePanel : passwordPanel)
-    : (kind === 'open' && document.activeElement?.closest('#login-password') ? passwordPanel
-      : !googlePanel.hidden ? googlePanel
-      : !passwordPanel.hidden ? passwordPanel
-      : changePanel);
+  const host = changePanel.hidden ? loginMethods : changePanel;
   host.append(loginWait);
   loginWait.hidden = false;
   loginWait.classList.toggle('login-wait--timed', budgetMs > 0);
@@ -146,13 +127,10 @@ function stopLoginWait(kind) {
 }
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
-  passwordButton.hidden = true;
-  passwordButton.disabled = !canUsePassword();
-  if (changePanel.hidden) {
-    passwordPanel.hidden = !drive.passwordAuthReady;
-    const divider = document.getElementById('login-or');
-    if (divider) divider.hidden = passwordPanel.hidden;
-  }
+  const enabled = passwordProbeDone && canUsePassword();
+  passwordFields.disabled = !enabled;
+  passwordAvailability.textContent = !passwordProbeDone ? 'Перевіряю доступність входу за паролем…' :
+    enabled ? '' : 'Вхід за паролем тимчасово недоступний.';
   if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
@@ -423,11 +401,10 @@ button.onclick = async () => {
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {stopLoginWait(); syncLoginButtons();}
 };
-passwordButton.onclick = () => showLoginPanel('password');
-document.getElementById('login-password-back').onclick = () => showLoginPanel('google');
 document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout();
 passwordPanel.addEventListener('submit', async event => {
   event.preventDefault();
+  if(!passwordProbeDone || !canUsePassword() || passwordFields.disabled) return;
   const current = generation;
   const submit = passwordPanel.querySelector('button[type=submit]');
   submit.disabled = true; passwordError.textContent = '';
@@ -479,6 +456,7 @@ login.addEventListener('click', event => {
   const show = input.type === 'password';
   input.type = show ? 'text' : 'password';
   toggle.textContent = show ? 'Сховати' : 'Показати';
+  toggle.setAttribute('aria-pressed',String(show));
 });
 document.getElementById('cloud-alerts').onclick=()=>{location.hash='#/notifications';document.getElementById('cloud-alerts').hidden=true;};
 document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
@@ -586,15 +564,13 @@ window.addEventListener('pagehide', () => ArgusCloud.logout('', {retainArchive:t
 startRuntimePerf();
 startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
-void drive.probePasswordAuth().then(ok=>{
+void drive.probePasswordAuth().finally(()=>{
+  passwordProbeDone = true;
   syncLoginButtons();
-  if(!ok && (window.ARGUS_CLOUD_CONFIG||{}).authBaseUrl && !error.textContent) {
-    error.textContent='Логін/пароль тимчасово недоступний (сервер auth). Google Sign-In працює.';
-  }
-}).catch(()=>{syncLoginButtons();});
+});
 drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
   stopLoginWait('boot');
-  if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
+  if(passwordProbeDone && canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
   syncLoginButtons();
 });
