@@ -75,6 +75,125 @@ body.cloud-authenticated #app-root .rag-history-search{background:var(--graphite
 body.cloud-authenticated #app-root .rag-prompts button:hover:not(:disabled){background:var(--graphite-hover);border-color:var(--graphite-focus)}
 body.cloud-authenticated #app-root .rag-quick-preview{background:var(--graphite-raised)}
 
+/* Authenticated workspace only. The login, content and action bindings are unchanged. */
+body.cloud-authenticated #app-root {
+  --graphite-gutter:clamp(20px,3.1vw,46px);
+  --graphite-rail:#eaf0f4;
+  --graphite-shadow:0 1px 2px rgb(28 48 65 / .05),0 6px 16px -14px rgb(28 48 65 / .26);
+  color-scheme:light;
+}
+html.dark body.cloud-authenticated #app-root {
+  --graphite-rail:#10171f;
+  --graphite-shadow:0 1px 2px rgb(0 0 0 / .25),0 6px 16px -14px rgb(0 0 0 / .7);
+  color-scheme:dark;
+}
+#app-root .dashboard-shell__main{min-width:0;padding-inline:var(--graphite-gutter);padding-top:26px}
+#app-root .sidebar{
+  width:clamp(218px,18vw,260px);
+  flex:0 0 clamp(218px,18vw,260px);
+  padding-inline:12px;
+  background:var(--graphite-rail);
+  border-color:var(--border-default)
+}
+#app-root .sidebar__logo{padding:5px 8px 17px;margin-bottom:12px;border-bottom:1px solid var(--border-default)}
+#app-root .sidebar__logo-text{font-size:16px;font-weight:760}
+#app-root .sidebar__logo-box{width:26px;height:26px}
+#app-root .sidebar__logo-box>.argus-icon{display:none!important}
+#app-root .sidebar__item{color:var(--text-secondary);border-radius:8px}
+#app-root .sidebar__item--active{color:var(--graphite-link);font-weight:700;box-shadow:inset 2px 0 var(--graphite-link)}
+#app-root .sidebar__group-children{margin-left:12px;padding-left:8px;border-left:1px solid var(--border-default)}
+#app-root .sidebar__user-button:hover,#app-root .sidebar__user-panel-item:hover{background:var(--graphite-hover)}
+#app-root .sidebar__user-panel{background:var(--graphite-raised);border-color:var(--border-default)}
+#app-root .page-header{align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:20px}
+#app-root .page-header__title{font-size:clamp(25px,2.65vw,37px);line-height:1.12;font-weight:710}
+#app-root .page-summary{color:var(--text-muted);font-size:12px;font-variant-numeric:tabular-nums;margin-block:13px}
+#app-root .topbar{
+  gap:8px;padding:16px var(--graphite-gutter) 0;
+  background:var(--bg-page);border:0
+}
+#app-root .topbar__search{max-width:510px;min-width:0}
+#app-root :is(.topbar__search-input,.topbar__date-btn,.topbar__refresh-btn){
+  height:42px;border-radius:9px;background:var(--graphite-raised);
+  border-color:var(--border-default);color:var(--text-primary)
+}
+#app-root .topbar__refresh-btn{width:42px;justify-content:center;color:var(--graphite-link)}
+#app-root .topbar__search-input::placeholder{color:var(--text-muted)}
+#app-root :is(.form-input,.filter-input,.control-field input:not([type=checkbox]),.control-field select,.control-field textarea){
+  background:var(--graphite-raised);color:var(--text-primary);border-color:var(--border-default)
+}
+#app-root .source-tabs{gap:6px;padding-bottom:13px;margin-bottom:0;border-bottom:1px solid var(--border-default)}
+#app-root .source-tabs__pill{color:var(--text-secondary);border-radius:8px;padding:7px 12px;min-height:34px}
+#app-root .source-tabs__pill:hover{background:var(--graphite-hover)}
+#app-root .source-tabs__pill--active,#app-root .source-tabs__pill--active:hover{
+  background:var(--graphite-selected);border-color:var(--graphite-link);color:var(--graphite-link);font-weight:700
+}
+#app-root .post-list{gap:9px}
+#app-root :is(.post-card,.post-skeleton,.dsns-res-card,.data-table-card,.cloud-comments .comment-post-card){
+  border-radius:12px;box-shadow:var(--graphite-shadow)
+}
+#app-root .post-card{padding:14px 16px;gap:16px}
+#app-root .post-card__body{gap:8px}
+#app-root .post-card__thumb{border-radius:8px}
+/* Text-only posts do not need an empty media tile. Real thumbnails keep their space. */
+#app-root .post-card__thumb--fallback{display:none}
+#app-root .post-card__meta{flex-wrap:wrap;column-gap:8px;row-gap:5px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+#app-root .post-card__source{font-weight:700;color:var(--text-primary);overflow-wrap:anywhere}
+#app-root .post-card__platform-badge{
+  color:var(--graphite-link);background:var(--graphite-selected)!important;letter-spacing:.01em
+}
+#app-root .post-card__text{line-height:1.56;overflow-wrap:anywhere}
+#app-root .post-card__stats{gap:10px;min-width:0;flex-wrap:wrap;align-items:center}
+#app-root .post-card__external-link{color:var(--graphite-link);align-items:center;justify-content:center;min-width:30px;min-height:30px;border-radius:7px}
+#app-root .post-card__external-link:hover{background:var(--graphite-hover)}
+#app-root .post-skeleton :is(.post-skeleton__thumb,.post-skeleton__line){background:var(--graphite-hover)}
+#app-root .dsns-res-card__media--text{background:var(--graphite-field)}
+#app-root .query-state:not(.query-state--error){min-height:160px;background:var(--graphite-raised);border:1px dashed var(--border-default);border-radius:12px}
+#app-root .query-state--error{min-height:160px;background:var(--graphite-raised);border:1px solid var(--border-default);border-radius:12px}
+#app-root :is(.data-table--filled,.settings-table,.control-table table) thead tr{background:var(--graphite-field);color:var(--text-secondary)}
+#app-root :is(.data-table,.settings-table,.control-table table) tbody tr:hover{background:var(--graphite-hover)}
+#app-root .data-table :is(td,th){padding-block:11px;font-variant-numeric:tabular-nums}
+#app-root .source-row__url{color:var(--graphite-link)}
+#app-root .cloud-comments .comment-post-card{padding:16px 20px}
+#app-root .cloud-comments .comment-row__text{line-height:1.6}
+#app-root .cloud-comments .comment-post-card__meta strong{color:var(--text-primary)}
+#app-root .control-center :is(.section-card,details){background:var(--graphite-raised);border-color:var(--border-default)}
+#app-root :is(.btn--secondary,.tv-controls button,.maps-tools button){border:1px solid var(--border-default);color:var(--text-secondary);background:var(--graphite-raised)}
+#app-root :is(.btn--secondary,.tv-controls button,.maps-tools button):hover{background:var(--graphite-hover)}
+#app-root .tv-controls button[aria-pressed=true]{color:var(--graphite-link);border-color:var(--graphite-link);background:var(--graphite-selected)}
+#app-root .modal-overlay :is(input,select,textarea){color:var(--text-primary)}
+@media(hover:hover){
+  #app-root .post-card:hover{border-color:color-mix(in srgb,var(--graphite-link) 24%,var(--border-default))}
+}
+@media(max-width:800px){
+  body.cloud-authenticated #app-root{--graphite-gutter:14px}
+  body.cloud-authenticated:has(.argus-tabbar__more) #app-root>.argus-menu-btn{display:none}
+  body.cloud-authenticated:has(.argus-tabbar__more) #app-root .dashboard-shell__wrapper{padding-top:env(safe-area-inset-top)}
+  body.cloud-menu-open:has(.argus-tabbar__more) #app-root .sidebar{padding-top:max(14px,env(safe-area-inset-top))}
+  body.cloud-authenticated .argus-filter-fab{background:#284765;color:#fff}
+  html.dark body.cloud-authenticated .argus-filter-fab{background:#b5d5f1;color:#152638}
+  #app-root .topbar{position:static;padding-top:8px}
+  #app-root .topbar__search{max-width:none;flex:1 1 160px}
+  #app-root .topbar__search-input{font-size:16px}
+  #app-root :is(.topbar__search-input,.topbar__refresh-btn){min-height:44px}
+  #app-root .topbar__refresh-btn{min-width:44px}
+  #app-root .dashboard-shell__main{padding-top:15px}
+  #app-root .page-header{gap:10px;margin-bottom:13px}
+  #app-root .source-tabs__pill{min-height:44px;padding-inline:10px}
+  #app-root .post-card{padding:12px 13px;gap:9px}
+  #app-root .post-card__thumb{height:clamp(108px,40vw,180px)}
+  #app-root .post-card__external-link{min-width:44px;min-height:44px}
+  #app-root .post-skeleton{min-height:110px}
+  #app-root .post-skeleton__thumb{width:27%;height:74px;flex:none}
+  #app-root .cloud-comments .comment-post-card{padding:13px}
+}
+@media(prefers-reduced-motion:reduce){
+  #app-root :is(.post-skeleton__line,.post-skeleton__thumb){animation:none}
+  #app-root :is(.sidebar__item,.source-tabs__pill,.post-card,.data-table tbody tr){transition:none}
+}
+@media(forced-colors:active){
+  #app-root .source-tabs__pill--active,#app-root .sidebar__item--active{border:2px solid Highlight;box-shadow:none}
+}
+
 .login-screen.login-skin{
   --login-bg:#e8edf2;--login-text:#15202a;--login-muted:#44525e;--login-line:#b9c5cf;
   --login-field:#f7f9fb;--login-card:rgb(252 253 254 / .91);
