@@ -1,3 +1,5 @@
+import {rememberArchive} from './archive-cache.mjs';
+import {parseJson} from './json-parse.mjs';
 import {createJournal} from './journal.mjs';
 import {validatePreferences,defaults} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
@@ -10,7 +12,7 @@ const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
 const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
-let token='', expires=0, generation=0, oauth, cached=null;
+let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null;
 let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
 let analysisCache=null;
@@ -103,6 +105,7 @@ export function prepareSignIn() {
   return prepareSignIn.pending;
 }
 export function clearSession() {
+  archiveFlight=null;
   analysisCache=null;
   descriptiveCache=null;
   const previous=sessionToken;
@@ -276,7 +279,7 @@ async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'P
     timed.done();
   }
 }
-const json=async path=>JSON.parse(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
+const json=async path=>parseJson(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
 async function named(name) {
   if (authMode==='password') {
     const result=await authFetch('/api/drive/named/'+encodeURIComponent(name));
@@ -316,15 +319,30 @@ async function readBaseArchive() {
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
-export async function readArchive() {
+async function loadArchive() {
   const read=journal;
   const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);
   const head=file?await json('files/'+file.id+'?alt=media'):null;
-  return read(base,head,async cursor=>{
-    const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
-    if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
-    return JSON.parse(new TextDecoder().decode(bytes));
-  });
+  try {
+    return await read(base,head,async cursor=>{
+      const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
+      if(await checksum(bytes)!==cursor.sha) throw new Error('Помилка контрольної суми LIVE.');
+      return parseJson(new TextDecoder().decode(bytes));
+    });
+  } catch(error) {
+    // The compacted catalog is already verified. A torn LIVE tail must not
+    // replace it with an empty archive in the UI.
+    if(error?.status===401 || error?.message==='Сеанс завершено.') throw error;
+    if(Array.isArray(base?.items) && base.items.length) return {...base, live_degraded:'tail_unavailable'};
+    throw error;
+  }
+}
+export function readArchive() {
+  if (archiveFlight) return archiveFlight;
+  const run = loadArchive().then(value => { void rememberArchive(value); return value; })
+    .finally(() => { if (archiveFlight === run) archiveFlight = null; });
+  archiveFlight = run;
+  return run;
 }
 export async function readCommentsCatalog() {
   const file=await named('comments-catalog.json');
@@ -342,7 +360,7 @@ export async function readCommentsPage(page) {
     throw new Error('Пошкоджене посилання на коментарі.');
   const bytes=await fetchBytes('files/'+page.id+'?alt=media',page.size);
   if(bytes.length!==page.size || await checksum(bytes)!==page.sha256)throw new Error('Контрольна сума коментарів не збігається.');
-  const value=JSON.parse(new TextDecoder().decode(bytes));
+  const value=await parseJson(new TextDecoder().decode(bytes));
   if(value.format!=='argus-comments-page-v1' || !Array.isArray(value.items) || value.items.length!==page.count)
     throw new Error('Пошкоджена сторінка коментарів.');
   return value.items;

@@ -70,7 +70,8 @@ function basemap(theme) {
 export function createMediaMap({response, theme = 'dark'} = {}) {
   let root, map, maplibregl, mapNode, list, summary, filters, timeline, heat = true;
   let platform = '', category = '', keyword = '', from = '', to = '', day = '';
-  let selectedRegion = '', refreshTimer = null, alive = false, currentTheme = theme;
+  let selectedRegion = '', refreshTimer = null, keywordTimer = null, alive = false, currentTheme = theme;
+  let lastPoints = [], popup = null;
 
   function api(path) {
     return readJson(typeof response === 'function' ? response(path) : {});
@@ -124,6 +125,7 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
           'heatmap-intensity': 0.85,
           'heatmap-radius': 28,
           'heatmap-opacity': heat ? 0.72 : 0,
+          'heatmap-opacity-transition': {duration: 500},
           'heatmap-color': [
             'interpolate', ['linear'], ['heatmap-density'],
             0, 'rgba(0,0,0,0)',
@@ -144,7 +146,9 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
           'circle-stroke-color': '#0d131d',
           'circle-stroke-width': 2,
           'circle-radius': ['step', ['get', 'point_count'], 16, 8, 20, 25, 26],
+          'circle-radius-transition': {duration: 600},
           'circle-opacity': 0.9,
+          'circle-opacity-transition': {duration: 600},
         },
       });
       map.addLayer({
@@ -163,6 +167,8 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
           'circle-stroke-width': 2,
           'circle-stroke-color': '#0d131d',
           'circle-opacity': 0.95,
+          'circle-opacity-transition': {duration: 600},
+          'circle-radius-transition': {duration: 600},
         },
       });
       map.on('click', 'argus-clusters', (e) => {
@@ -178,8 +184,9 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
         const feature = e.features?.[0];
         if (!feature) return;
         selectedRegion = feature.properties.id;
+        showPopup(feature.geometry.coordinates, feature.properties);
         renderPosts();
-        map.easeTo({center: feature.geometry.coordinates, zoom: Math.max(map.getZoom(), 6.5)});
+        map.easeTo({center: feature.geometry.coordinates, zoom: Math.max(map.getZoom(), 6.2)});
       });
       for (const layer of ['argus-clusters', 'argus-points']) {
         map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
@@ -189,15 +196,80 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
     map.setPaintProperty('argus-heat', 'heatmap-opacity', heat ? 0.72 : 0);
   }
 
-  function renderPosts() {
+  function levelLabel(level) {
+    if (level === 'city') return 'місто';
+    if (level === 'region') return 'область';
+    if (level === 'country') return 'країна';
+    return 'регіон';
+  }
+
+  function showPopup(lngLat, props) {
+    if (!map || !maplibregl || !lngLat) return;
+    popup?.remove();
+    const node = document.createElement('div');
+    node.className = 'media-map-popup';
+    const title = document.createElement('strong');
+    title.textContent = props.label || props.id || '';
+    const meta = document.createElement('p');
+    const aggregated = props.aggregated === true || props.aggregated === 'true';
+    meta.textContent = [
+      `${Number(props.count) || 0} публікацій`,
+      levelLabel(props.level),
+      `достовірність ${Math.round(Number(props.confidence || 0) * 100)}%`,
+      aggregated ? 'агреговано до регіону' : '',
+    ].filter(Boolean).join(' · ');
+    node.append(title, meta);
+    popup = new maplibregl.Popup({closeButton: false, maxWidth: '260px', className: 'media-map-popup-wrap'})
+      .setLngLat(lngLat)
+      .setDOMContent(node)
+      .addTo(map);
+  }
+
+  function renderRegions(points) {
     list.replaceChildren();
-    if (!selectedRegion) {
-      list.append(el('p', 'media-map-empty', 'Оберіть регіон на карті, щоб побачити публікації архіву.'));
+    list.append(el('h3', '', 'Регіони'));
+    if (!points.length) {
+      list.append(el('p', 'media-map-empty', 'Немає підтверджених геоприв’язок за цими фільтрами. Невідомі місця лишаються без координат.'));
       return;
     }
+    for (const point of points.slice(0, 40)) {
+      const row = button('', () => {
+        selectedRegion = point.id;
+        renderPosts();
+        showPopup([point.lng, point.lat], point);
+        map?.easeTo({center: [point.lng, point.lat], zoom: Math.max(map.getZoom(), point.level === 'country' ? 3.4 : 6.2)});
+      }, 'media-map-region media-map-card--animate');
+      row.append(el('strong', '', point.label));
+      row.append(el('span', '', String(point.count)));
+      row.append(el('small', '', [
+        levelLabel(point.level),
+        `достовірність ${Math.round(point.confidence * 100)}%`,
+        point.aggregated ? 'агреговано' : '',
+      ].filter(Boolean).join(' · ')));
+      list.append(row);
+    }
+  }
+
+  function renderPosts() {
+    if (!list) return;
+    if (!selectedRegion) {
+      renderRegions(lastPoints);
+      return;
+    }
+    const point = lastPoints.find((item) => item.id === selectedRegion);
     const body = api(query(`/api/maps/geo/posts?region=${encodeURIComponent(selectedRegion)}&limit=40`));
-    list.append(el('h3', '', selectedRegion));
-    list.append(el('p', 'media-map-meta', `${body.total || 0} у вибірці · достовірність геоприв’язки з панелі карти`));
+    list.replaceChildren();
+    list.append(button('Усі регіони', () => {
+      selectedRegion = '';
+      popup?.remove();
+      renderRegions(lastPoints);
+    }, 'media-map-back'));
+    list.append(el('h3', '', point?.label || selectedRegion));
+    list.append(el('p', 'media-map-meta', [
+      `${body.total || 0} публікацій`,
+      point ? `достовірність ${Math.round(point.confidence * 100)}%` : '',
+      point?.aggregated ? 'чутливі згадки зведено до області' : '',
+    ].filter(Boolean).join(' · ')));
     const posts = body.posts || [];
     if (!posts.length) {
       list.append(el('p', 'media-map-empty', 'Немає публікацій для цього регіону за поточними фільтрами.'));
@@ -210,9 +282,9 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
         title.href = post.url;
         title.target = '_blank';
         title.rel = 'noopener noreferrer';
-      } else title.href = '#/';
+      } else title.removeAttribute('href');
       card.append(title);
-      card.append(el('small', '', [post.platform, post.origin, post.publishedAt, post.sourceName].filter(Boolean).join(' · ')));
+      card.append(el('small', '', [post.platform, post.category, post.publishedAt, post.sourceName].filter(Boolean).join(' · ')));
       list.append(card);
     }
   }
@@ -243,26 +315,58 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
     timeline.append(scrub);
   }
 
+  function syncPlatforms(rows) {
+    const chips = filters?.querySelector('[data-platforms]');
+    if (!chips) return;
+    const items = [['', 'Усі'], ...(rows || []).slice(0, 10).map((row) => [row.id, `${row.id} (${row.count})`])];
+    const sig = items.map((item) => item.join('|')).join('\n') + '#' + platform;
+    if (chips.dataset.sig === sig) return;
+    chips.dataset.sig = sig;
+    chips.replaceChildren();
+    for (const [id, label] of items) chips.append(platformChip(id, label));
+  }
+
+  function syncCategories(rows) {
+    const select = filters?.querySelector('[data-categories]');
+    if (!select) return;
+    const items = [['', 'Усі категорії'], ...(rows || []).slice(0, 24).map((row) => [row.id, `${row.id} (${row.count})`])];
+    const sig = items.map((item) => item.join('|')).join('\n');
+    if (select.dataset.sig !== sig) {
+      select.dataset.sig = sig;
+      select.replaceChildren();
+      for (const [id, label] of items) {
+        const option = document.createElement('option');
+        option.value = id;
+        option.textContent = label;
+        select.append(option);
+      }
+    }
+    if (select.value !== category) select.value = category;
+  }
+
   function refresh() {
     if (!alive) return;
-    const body = api(query('/api/maps/geo?limit=250'));
-    const points = body.points || [];
+    const pointLimit = globalThis.matchMedia?.('(max-width: 760px)')?.matches ? 120 : 250;
+    const body = api(query(`/api/maps/geo?limit=${pointLimit}`));
+    if (body.error && !body.points) {
+      summary.textContent = 'Архів ще завантажується. Медіакарта оновиться, щойно з’являться дані.';
+      lastPoints = [];
+      renderRegions([]);
+      return;
+    }
+    lastPoints = body.points || [];
     summary.textContent = [
       `${body.located || 0} із геоприв’язкою`,
       `${body.unlocated || 0} без місця`,
       `${body.totalMatched || 0} у фільтрі`,
     ].join(' · ');
     if (map?.getSource('argus-media')) {
-      map.getSource('argus-media').setData(toFeatureCollection(points));
+      map.getSource('argus-media').setData(toFeatureCollection(lastPoints));
     }
     renderTimeline(body.days || []);
-    if (selectedRegion) renderPosts();
-    const chips = filters.querySelector('[data-platforms]');
-    if (chips && body.platforms) {
-      chips.replaceChildren();
-      chips.append(platformChip('', 'Усі'));
-      for (const row of body.platforms.slice(0, 10)) chips.append(platformChip(row.id, `${row.id} (${row.count})`));
-    }
+    renderPosts();
+    syncPlatforms(body.platforms);
+    syncCategories(body.categories);
   }
 
   function platformChip(id, label) {
@@ -278,9 +382,16 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
     search.placeholder = 'Ключове слово';
     search.setAttribute('aria-label', 'Ключове слово');
     search.oninput = () => {
-      keyword = search.value.trim();
-      refresh();
+      clearTimeout(keywordTimer);
+      keywordTimer = setTimeout(() => {
+        keyword = search.value.trim();
+        refresh();
+      }, 280);
     };
+    const categorySelect = el('select', 'media-map-select');
+    categorySelect.dataset.categories = '1';
+    categorySelect.setAttribute('aria-label', 'Категорія');
+    categorySelect.onchange = () => { category = categorySelect.value; refresh(); };
     const fromInput = el('input');
     fromInput.type = 'date';
     fromInput.dataset.from = '1';
@@ -299,7 +410,7 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
     heatBtn.setAttribute('aria-pressed', 'true');
     const platforms = el('div', 'media-map-chips');
     platforms.dataset.platforms = '1';
-    filters.append(search, fromInput, toInput, heatBtn, platforms);
+    filters.append(search, categorySelect, fromInput, toInput, heatBtn, platforms);
   }
 
   return {
@@ -321,7 +432,7 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
       root.append(body, el('p', 'media-map-note',
         'Медіакарта ARGUS показує агреговану медійну активність архіву. Чутливі воєнні згадки зводяться до рівня області. Це не оперативний військовий трекер.'));
       target.replaceChildren(root);
-      list.append(el('p', 'media-map-empty', 'Оберіть регіон на карті.'));
+      refresh();
 
       try {
         loadStyle(new URL('./maplibre-gl.css', import.meta.url).href);
@@ -333,7 +444,8 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
           center: [31.2, 48.5],
           zoom: 5.2,
           attributionControl: true,
-          maxZoom: 12,
+          maxZoom: 11,
+          fadeDuration: 280,
         });
         map.addControl(new maplibregl.NavigationControl({showCompass: false}), 'top-right');
         map.on('load', () => {
@@ -344,32 +456,33 @@ export function createMediaMap({response, theme = 'dark'} = {}) {
         });
         new ResizeObserver(() => map?.resize()).observe(mapNode);
       } catch (error) {
-        summary.textContent = 'Не вдалося ініціалізувати MapLibre: ' + error.message;
-        const body = api(query('/api/maps/geo?limit=250'));
-        summary.textContent += ` · доступно ${body.located || 0} геоприв’язок у архіві`;
+        summary.textContent = 'Карта недоступна в цьому браузері: ' + error.message;
+        refresh();
       }
       refreshTimer = setInterval(() => { if (!document.hidden) refresh(); }, 45000);
     },
     setTheme(theme) {
       currentTheme = theme === 'light' ? 'light' : 'dark';
       if (!map || !maplibregl) return;
-      const data = map.getSource('argus-media')?._data;
       map.setStyle(basemap(currentTheme));
       map.once('style.load', () => {
         ensureLayers();
-        if (data) map.getSource('argus-media').setData(data);
-        else refresh();
+        refresh();
       });
     },
     refresh() { refresh(); },
     clear() {
       alive = false;
       clearInterval(refreshTimer);
-      refreshTimer = null;
+      clearTimeout(keywordTimer);
+      refreshTimer = keywordTimer = null;
+      popup?.remove();
+      popup = null;
       map?.remove();
       map = null;
       root = mapNode = list = summary = filters = timeline = null;
       selectedRegion = '';
+      lastPoints = [];
     },
   };
 }

@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import {aggregateGeoPosts, isSensitiveText, resolvePlace} from './maps-geo.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
+test('oblast names stay oblasts and sensitive cities roll up', () => {
+  assert.equal(resolvePlace('Київська область').label, 'Київська область');
+  assert.equal(resolvePlace('Київська область').level, 'region');
+  assert.equal(resolvePlace('Київ, Україна').label, 'Київ');
+  assert.equal(resolvePlace('Луцьк').label, 'Луцьк');
+  assert.equal(resolvePlace('Луцьк').level, 'city');
+  const rolled = resolvePlace('Луцьк', {sensitive: true});
+  assert.equal(rolled.label, 'Волинська область');
+  assert.equal(rolled.aggregated, true);
+});
+
 test('resolvePlace never invents coordinates for unknown regions', () => {
   assert.equal(resolvePlace(''), null);
   assert.equal(resolvePlace('невідоме село XYZ'), null);
@@ -49,4 +60,19 @@ test('workspace maps geo endpoints return aggregates without fabricating posts',
   const posts = JSON.parse(response('/api/maps/geo/posts?region=' + encodeURIComponent(region))).body;
   assert.ok(posts.posts.length >= 1);
   assert.ok(posts.posts.every((p) => p.id && !p.sample));
+});
+
+test('geo post total counts the region before the page limit', () => {
+  const response = createWorkspaceData({
+    updated_at: '2026-12-02T10:00:00Z',
+    items: [1, 2, 3].map((n) => ({
+      id: 'p' + n, platform: 'rss', origin: 'general', source_name: 'A', region: 'Львів',
+      published_at: '2026-12-01T12:00:00Z', text: 'Новина ' + n, url: 'https://example.org/' + n,
+    })),
+  });
+  const posts = JSON.parse(response('/api/maps/geo/posts?region=' + encodeURIComponent('Львів') + '&limit=1')).body;
+  assert.equal(posts.total, 3);
+  assert.equal(posts.posts.length, 1);
+  const again = JSON.parse(response('/api/maps/geo/posts?region=' + encodeURIComponent('Львів') + '&limit=1')).body;
+  assert.equal(again.total, 3);
 });

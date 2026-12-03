@@ -1,4 +1,7 @@
 import * as drive from './drive.mjs';
+import {readArchiveCache, clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
+import {ensureApp, ensureStyles} from './shell-load.mjs';
+import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
 import {assessment} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
@@ -7,6 +10,8 @@ import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
 
 const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
+const mountControl=control.mount.bind(control);
+control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
 const reports = createReportsController(async()=>{
   try {
@@ -24,6 +29,7 @@ let television=null;
 let maps=null;
 async function ensureRagChat() {
   if(ragChat) return ragChat;
+  await ensureStyles('./rag-chat.css');
   const {createRagChat}=await import('./rag-chat.mjs');
   ragChat=createRagChat((path,options)=>drive.aiRequest(path,options));
   if(activeSnapshot) ragChat.update(activeSnapshot);
@@ -31,12 +37,14 @@ async function ensureRagChat() {
 }
 async function ensureTelevision() {
   if(television) return television;
+  await ensureStyles('./television.css');
   const {createTelevision}=await import('./television.mjs');
   television=createTelevision(drive);
   return television;
 }
 async function ensureMaps() {
   if(maps) return maps;
+  await ensureStyles('./maps.css');
   const {createMaps}=await import('./maps.mjs');
   maps=createMaps(drive,{response:(path)=>globalThis.ArgusCloud.response(path)});
   return maps;
@@ -52,9 +60,16 @@ const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
 function showLoginPanel(mode='google') {
-  googlePanel.hidden = mode !== 'google';
-  passwordPanel.hidden = mode !== 'password';
-  changePanel.hidden = mode !== 'change';
+  const changing = mode === 'change';
+  googlePanel.hidden = changing;
+  passwordPanel.hidden = changing || !drive.passwordAuthReady;
+  changePanel.hidden = !changing;
+  const divider = document.getElementById('login-or');
+  const brand = document.getElementById('login-card-brand');
+  const title = document.getElementById('login-card-title');
+  if (divider) divider.hidden = passwordPanel.hidden;
+  if (brand) brand.hidden = changing;
+  if (title) title.hidden = changing;
   if (mode === 'password') {
     passwordError.textContent = '';
     const user = document.getElementById('login-username');
@@ -91,7 +106,12 @@ const loginWaitTrack = loginWait.querySelector('[role=progressbar]');
 let loginWaitTimer = 0, loginWaitKind = '';
 function startLoginWait(kind, label, budgetMs = 0) {
   loginWaitKind = kind;
-  const host = !googlePanel.hidden ? googlePanel : !passwordPanel.hidden ? passwordPanel : changePanel;
+  const host = kind === 'password'
+    ? (!changePanel.hidden ? changePanel : passwordPanel)
+    : (kind === 'open' && document.activeElement?.closest('#login-password') ? passwordPanel
+      : !googlePanel.hidden ? googlePanel
+      : !passwordPanel.hidden ? passwordPanel
+      : changePanel);
   host.append(loginWait);
   loginWait.hidden = false;
   loginWait.classList.toggle('login-wait--timed', budgetMs > 0);
@@ -142,8 +162,13 @@ function stopArchiveCountdown() {
 }
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
-  passwordButton.hidden = !drive.passwordAuthReady;
+  passwordButton.hidden = true;
   passwordButton.disabled = !canUsePassword();
+  if (changePanel.hidden) {
+    passwordPanel.hidden = !drive.passwordAuthReady;
+    const divider = document.getElementById('login-or');
+    if (divider) divider.hidden = passwordPanel.hidden;
+  }
   if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
@@ -190,7 +215,8 @@ window.ArgusCloud = {
   unmountMaps() {maps?.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
   archiveSnapshot() {return {snapshot:activeSnapshot, phase:archivePhase, error:archiveError};},
-  logout(message = '') {
+  logout(message = '', options = {}) {
+    if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
     ragChat?.clear();
     television?.clear();
     maps?.clear();
@@ -204,7 +230,7 @@ window.ArgusCloud = {
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
-    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
+    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open', 'argus-filters-open', 'argus-has-filters');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
     stopArchiveCountdown();
@@ -213,13 +239,37 @@ window.ArgusCloud = {
     syncLoginButtons();
   },
 };
+let mapsHeal = false, mapsHealAttempts = 0;
+function healMapsStub() {
+  if (mapsHeal || mapsHealAttempts > 2 || location.hash !== '#/maps' || !ArgusCloud.authenticated) return;
+  const main = document.querySelector('.dashboard-shell__main');
+  if (!main?.querySelector('.placeholder-card') || main.querySelector('.argus-maps')) return;
+  mapsHeal = true;
+  mapsHealAttempts++;
+  Promise.resolve(ArgusCloud.mountMaps(main)).finally(() => { mapsHeal = false; });
+}
+const mapsRoot = document.getElementById('app-root');
+if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
-  sources=rows; activeSnapshot=snapshot; analysisWarning='';
+  let opening = snapshot;
+  let cachedOpen = false;
+  if (pendingArchive) {
+    const cached = await Promise.race([
+      readArchiveCache(),
+      new Promise(resolve => setTimeout(() => resolve(null), 180)),
+    ]);
+    if (current !== generation) return;
+    if (cached && Array.isArray(cached.items) && cached.items.length) {
+      opening = cached;
+      cachedOpen = true;
+    }
+  }
+  sources=rows; activeSnapshot=opening; analysisWarning='';
   archivePhase=pendingArchive?'loading':'ready'; archiveError='';
-  update(snapshot,null,pendingArchive?'Завантаження архіву…':''); ArgusCloud.authenticated = true;
+  update(opening,null,pendingArchive?(cachedOpen?'Показано збережений архів. Звіряю зі сховищем…':'Завантаження архіву…'):''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
-  if (pendingArchive) startArchiveCountdown();
+  if (pendingArchive && !cachedOpen) startArchiveCountdown();
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
@@ -232,7 +282,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
     control.apply();
     if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
   }).catch(e=>{if(current===generation){archivePhase='error';archiveError=e.message;status.textContent=e.message;ArgusCloud.syncAiArchive?.(activeSnapshot);}});
-  if (!booted) { await window.ArgusModule(); booted = true; }
+  if (!booted) { await ensureApp(); await window.ArgusModule(); booted = true; }
   else window.dispatchEvent(new PopStateEvent('popstate'));
   control.apply();
   if (current !== generation) {root.replaceChildren(); return;}
@@ -277,10 +327,12 @@ function update(snapshot,analysis,warning='') {
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
   ArgusCloud.syncAiArchive?.(snapshot);
-  status.textContent = warning || (
+  if (location.hash === '#/maps') maps?.refreshArchive?.();
+  const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
+  status.textContent = (warning || (
     'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються')
-  );
+  )) + tail;
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='';
 async function refreshAnalysis(snapshot,current) {
@@ -360,6 +412,7 @@ button.onclick = async () => {
     startLoginWait('google', 'Вхід через Google · підтвердіть вікно');
     await drive.signIn();
     if (current !== generation) return;
+    bindArchiveScope('google');
     startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
@@ -375,11 +428,13 @@ passwordPanel.addEventListener('submit', async event => {
   submit.disabled = true; passwordError.textContent = '';
   startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
   try {
+    const username = document.getElementById('login-username').value;
     const result = await drive.passwordSignIn(
-      document.getElementById('login-username').value,
+      username,
       document.getElementById('login-password-input').value,
     );
     if (current !== generation) return;
+    bindArchiveScope('password:' + username.trim().toLocaleLowerCase('uk-UA'));
     document.getElementById('login-password-input').value = '';
     if (result.must_change_password || drive.requiresPasswordChange()) {
       showLoginPanel('change');
@@ -543,7 +598,8 @@ window.addEventListener('hashchange', () => {
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
-window.addEventListener('pagehide', () => ArgusCloud.logout());
+window.addEventListener('pagehide', () => ArgusCloud.logout('', {retainArchive:true}));
+startRuntimePerf();
 startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
 void drive.probePasswordAuth().then(ok=>{
