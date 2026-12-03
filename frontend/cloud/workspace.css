@@ -127,3 +127,9 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 .feed-sync-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block:8px;padding:9px 12px;border:1px solid var(--border-default);border-radius:10px;background:var(--bg-surface);color:var(--text-primary);font-size:13px;line-height:1.45}
 .feed-sync-notice button[hidden]{display:none}
 .feed-sync-notice button{min-height:44px}
+
+/* Visible without restoring the top bar or moving the reader on arrival. */
+#app-root>.argus-new-chip--floating{position:fixed;z-index:80;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));min-height:44px;max-width:calc(100vw - 24px);white-space:normal;box-shadow:var(--shadow-lg)}
+html.dark #app-root>.argus-new-chip--floating{background:var(--bg-surface,#131e29)}
+@media(max-width:800px){#app-root>.argus-new-chip--floating{bottom:calc(var(--argus-tab,64px) + 8px)}}
+body:has(.modal-overlay) #app-root>.argus-new-chip--floating,body.cloud-menu-open #app-root>.argus-new-chip--floating,body.argus-filters-open #app-root>.argus-new-chip--floating{display:none}
