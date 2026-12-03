@@ -103,6 +103,46 @@ class WorkerSafety(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             self.assertFalse(set(names)&set(worker.collector_environment('flags')))
 
+    def test_cloud_child_switches_are_validated_and_explicit_empty_is_forwarded(self):
+        settings={'ARGUS_CLOUD_PROVIDERS':'1', 'ARGUS_CLOUD_PLATFORMS':' , ',
+                  'ARGUS_CLOUD_APIFY_PRIMARY':'', 'ARGUS_CLOUD_MODE':' PRIMARY ',
+                  'ARGUS_CLOUD_MODE_TIKTOK':'fallback', 'ARGUS_CLOUD_MODE_X':'not-a-mode',
+                  'ARGUS_CLOUD_MODE_REDDIT':'primary', 'ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS':'090',
+                  'ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'0', 'ARGUS_ANONYMOUS_ONLY':'0',
+                  'ARGUS_X_BEARER_TOKEN':'never-forward', 'ARGUS_VK_TOKEN':'never-forward'}
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('cloud')
+        self.assertEqual({name:env[name] for name in (
+            'ARGUS_CLOUD_PLATFORMS','ARGUS_CLOUD_APIFY_PRIMARY','ARGUS_CLOUD_MODE',
+            'ARGUS_CLOUD_MODE_TIKTOK','ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS',
+            'ARGUS_CLOUD_SKIP_LOCAL_BROWSER','ARGUS_ANONYMOUS_ONLY')},
+            {'ARGUS_CLOUD_PLATFORMS':'','ARGUS_CLOUD_APIFY_PRIMARY':'','ARGUS_CLOUD_MODE':'primary',
+             'ARGUS_CLOUD_MODE_TIKTOK':'fallback','ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS':'90',
+             'ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'0','ARGUS_ANONYMOUS_ONLY':'1'})
+        for name in ('ARGUS_CLOUD_MODE_X','ARGUS_CLOUD_MODE_REDDIT','ARGUS_X_BEARER_TOKEN','ARGUS_VK_TOKEN'):
+            self.assertNotIn(name,env)
+        with patch.dict(os.environ,{**settings,'ARGUS_CLOUD_PROVIDERS':'0'},clear=True):
+            env=worker.collector_environment('off')
+        self.assertNotIn('ARGUS_CLOUD_PLATFORMS',env)
+        self.assertNotIn('ARGUS_CLOUD_APIFY_PRIMARY',env)
+        self.assertNotIn('ARGUS_CLOUD_SKIP_LOCAL_BROWSER',env)
+
+    def test_cloud_child_drops_raw_unrecognized_configuration_values(self):
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1',
+                'ARGUS_CLOUD_PLATFORMS':'X, not-a-platform, Facebook',
+                'ARGUS_CLOUD_APIFY_PRIMARY':'not-a-platform, FACEBOOK',
+                'ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS':'130',
+                'ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'false'},clear=True):
+            env=worker.collector_environment('cloud')
+        self.assertEqual(env['ARGUS_CLOUD_PLATFORMS'],'facebook,x')
+        self.assertEqual(env['ARGUS_CLOUD_APIFY_PRIMARY'],'facebook')
+        self.assertNotIn('ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS',env)
+        self.assertNotIn('ARGUS_CLOUD_SKIP_LOCAL_BROWSER',env)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1'},clear=True):
+            env=worker.collector_environment('cloud')
+        self.assertNotIn('ARGUS_CLOUD_PLATFORMS',env)
+        self.assertNotIn('ARGUS_CLOUD_APIFY_PRIMARY',env)
+
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}
         merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'enabled':False}]})

@@ -20,6 +20,7 @@ import time
 import uuid
 from schedule_store import MAX_RESULT,MAX_SPOOL
 from retry_after import retry_after
+from provider_config import cloud_platforms
 
 
 @dataclass(frozen=True)
@@ -36,9 +37,7 @@ class Limits:
     def environment(cls):
         values={}
         # Selective cloud batching may raise lane caps; native-only stays tight.
-        platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
-        if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-            platforms={'facebook','threads','tiktok','vk','x','ok','instagram'}
+        platforms=cloud_platforms(os.environ)
         cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
         other_high=4 if cloud and platforms & {'x','tiktok','threads','instagram'} else 2
         browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
@@ -58,7 +57,7 @@ class Limits:
     def cloud_claim_limit(self, lane_limit):
         """When cloud providers are on, claim up to Actor batch size so one Child
         can coalesce many same-platform sources into one paid run."""
-        if os.getenv('ARGUS_CLOUD_PROVIDERS')!='1':
+        if os.getenv('ARGUS_CLOUD_PROVIDERS')!='1' or not cloud_platforms(os.environ):
             return lane_limit
         raw=os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
         try:
@@ -245,9 +244,7 @@ class Loop:
             lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
             lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
             # Priority platforms for selective cloud (unpaid until token approved).
-            allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
-            if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'facebook','threads','tiktok','vk','x','ok','instagram'}
+            allow=cloud_platforms(os.environ)
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
             crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
             crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
@@ -278,7 +275,7 @@ class Loop:
             # Under ok memory raise claim so 1317 sources drain faster via Actor batches.
             browser_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if browser_cloud else 1)
             other_claim=1 if spool_hot else (self.limits.cloud_claim_limit(1) if other_cloud else 1)
-            if mem_level=='ok' and not spool_hot and remote_ready:
+            if mem_level=='ok' and not spool_hot and remote_ready and (allow or os.getenv('ARGUS_CLOUD_PROVIDERS')!='1'):
                 browser_claim=max(browser_claim, min(8, self.limits.cloud_claim_limit(2)))
                 other_claim=max(other_claim, min(8, self.limits.cloud_claim_limit(2)))
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
