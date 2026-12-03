@@ -319,6 +319,10 @@ async function readBaseArchive() {
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
   return value;
 }
+// Compacted catalog only. The LIVE tail is applied later and must not block the first paint.
+export function readVerifiedBase() {
+  return readBaseArchive();
+}
 async function loadArchive() {
   const read=journal;
   const [base,file]=await Promise.all([readBaseArchive(),named('live-feed.json')]);

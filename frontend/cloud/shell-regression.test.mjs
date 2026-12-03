@@ -34,6 +34,15 @@ test('ARGUS AI paints before the Drive archive resolves', () => {
   assert.doesNotMatch(workspace, /analysisWarning=pendingArchive/);
 });
 
+test('sign-in paints the verified archive instead of an empty post list', () => {
+  const open = workspace.slice(workspace.indexOf('async function openAuthenticatedSession'));
+  const body = open.slice(0, open.indexOf('button.onclick'));
+  assert.match(body, /readVerifiedBase\(/);
+  assert.match(body, /toolbar\.hidden = false/);
+  assert.doesNotMatch(body, /emptyArchive\(/);
+  assert.doesNotMatch(css, /#cloud-status\{display:none/);
+});
+
 test('login does not download maps, television, AI styles, or the WASM shell', () => {
   assert.match(html, /viewport-fit=cover/);
   assert.match(html, /manifest\.webmanifest/);

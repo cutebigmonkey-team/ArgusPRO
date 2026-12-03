@@ -294,11 +294,17 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
-  archivePhase='loading'; archiveError='';
-  if (!archiveCountdown) startArchiveCountdown();
+  archivePhase=activeSnapshot?.items?.length ? 'ready' : 'loading'; archiveError='';
+  if (!archiveCountdown && archivePhase==='loading') startArchiveCountdown();
   try {
     const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
     if(current!==generation) return;
+    if(Array.isArray(snapshot?.items) && !snapshot.items.length && activeSnapshot?.items?.length) {
+      archivePhase='ready'; archiveError='';
+      stopArchiveCountdown();
+      status.textContent='Сховище повернуло порожній зріз. Залишено перевірені публікації.';
+      return;
+    }
     sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
     archivePhase='ready'; archiveError='';
     stopArchiveCountdown();
@@ -354,7 +360,11 @@ async function refreshAnalysis(snapshot,current) {
   }
 }
 async function refresh() {
-  if (busy || !ArgusCloud.authenticated || hydrating) return;
+  if (!ArgusCloud.authenticated) {
+    if (!toolbar.hidden) void openAuthenticatedSession(generation);
+    return;
+  }
+  if (busy || hydrating) return;
   busy = true; const current = generation;
   void ArgusCloud.keywords.refresh();
   if(location.hash==='#/comments') void comments.refresh().catch(e=>{status.textContent=e.message;});
@@ -363,6 +373,10 @@ async function refresh() {
     const details=Date.now()-lastDetails>=60000;
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
+    if(Array.isArray(snapshot?.items) && !snapshot.items.length && activeSnapshot?.items?.length) {
+      status.textContent='Оновлення повернуло порожній зріз. Залишено перевірені публікації.';
+      return;
+    }
     if(snapshot!==activeSnapshot) {
       const ids=new Set((activeSnapshot?.items||[]).map(p=>p.id));
       const fresh=snapshot.items.filter(p=>!ids.has(p.id));
@@ -398,8 +412,23 @@ async function refresh() {
   } finally {busy = false;}
 }
 async function openAuthenticatedSession(current) {
-  status.textContent='Сеанс підтверджено. Відкриваю інтерфейс…';
-  await enterWorkspace(drive.emptyArchive(), [], current, {pendingArchive:true});
+  document.body.classList.add('cloud-authenticated');
+  login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
+  status.textContent='Сеанс підтверджено. Читаю перевірений архів…';
+  let snapshot, rows;
+  try {
+    [snapshot, rows] = await Promise.all([drive.readVerifiedBase(), drive.readSources()]);
+  } catch(e) {
+    if(current!==generation || e?.message==='Сеанс завершено.') return;
+    if([401,403,404].includes(e.status)) { ArgusCloud.logout(e.message); return; }
+    archivePhase='error';
+    archiveError=e.message || 'Не вдалося прочитати архів.';
+    status.textContent=archiveError;
+    return;
+  }
+  if(current!==generation) return;
+  await enterWorkspace(snapshot, rows, current);
+  void hydrateWorkspace(current);
 }
 button.onclick = async () => {
   button.disabled = true; error.textContent = ''; const current = generation;
