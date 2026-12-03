@@ -1,8 +1,165 @@
 .control-center{max-width:1100px;margin:auto;display:grid;gap:20px}.control-center nav{display:flex;gap:8px;flex-wrap:wrap}.control-center h1{font-size:24px}.control-center h2{font-size:18px;margin-bottom:12px}.control-center p{line-height:1.6}.control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.control-field{display:flex;flex-direction:column;gap:6px;font-size:14px}.control-field input,.control-field select,.control-center input[type=search],.control-field textarea{background:var(--bg-page);color:var(--text-primary);border:1px solid var(--border-default);border-radius:8px;padding:10px;min-width:0;width:100%}.control-field input[type=checkbox]{width:20px;height:20px}.control-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}.control-status{white-space:pre-wrap;overflow-wrap:anywhere}.control-center details{padding:16px;border:1px solid var(--border-default);border-radius:12px}.control-center summary{cursor:pointer;font-weight:600}.control-center details p{padding:12px 0}.control-center :focus-visible{outline:3px solid var(--blue-500);outline-offset:3px}.control-center pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.control-table{overflow-x:auto}.control-table table{border-collapse:collapse;width:100%;font-size:13px}.control-table td,.control-table th{padding:8px;border-bottom:1px solid var(--border-default);text-align:left}.control-avatar{width:64px;height:64px;border-radius:50%;object-fit:cover}.control-order{display:flex;align-items:center;gap:8px;padding:6px}.control-order span{flex:1}.control-center [role=alert]{color:var(--red-600)}
-html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!important}html[data-density=compact] .post-card__text{-webkit-line-clamp:3}html[data-images=false] .post-card__thumb,html[data-images=false] .dsns-res-card__media{display:none!important}html[data-videos=false] main video,html[data-videos=false] main iframe{display:none!important}html[data-previews=false] .post-card__text,html[data-previews=false] .dsns-res-card__text{display:none!important}.sidebar__nav{display:flex;flex-direction:column}.sidebar__group-children{display:flex;flex-direction:column}.sidebar__avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!important}html[data-density=compact] .post-card__text{-webkit-line-clamp:3}html[data-images=false] .post-card__thumb,html[data-images=false] .dsns-res-card__media{display:none!important}html[data-videos=false] main video,html[data-videos=false] main iframe:not(.maps-frame){display:none!important}html[data-previews=false] .post-card__text,html[data-previews=false] .dsns-res-card__text{display:none!important}.sidebar__nav{display:flex;flex-direction:column}.sidebar__group-children{display:flex;flex-direction:column}.sidebar__avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}
 @media(max-width:640px){.control-grid{grid-template-columns:1fr}.control-center{gap:12px}.control-center .settings-card{padding:14px}.control-center h1{font-size:21px}}
 
 .post-card__text,.post-card__title,.dsns-res-card__text,.control-field,.sidebar__item-label{font-size:var(--argus-font-size,14px)!important}
 
 .control-center{font-family:ui-sans-serif,system-ui,sans-serif}.control-field input[type=color]{height:44px;padding:4px}.control-center h1:focus:not(:focus-visible){outline:none}
 .control-center{width:100%;align-content:start}.control-center nav{align-items:center}.control-grid{align-items:start}.control-center nav[aria-label] {margin-bottom:12px}
+
+/* Settings is a workspace, not a second global navigation bar. */
+.control-center--settings {
+  --control-surface:var(--graphite-raised,var(--bg-surface));
+  --control-field:var(--graphite-field,var(--bg-page));
+  --control-edge:var(--border-default);
+  --control-active:color-mix(in srgb,var(--text-primary) 8%,var(--control-surface));
+  max-width:1160px;
+  min-width:0;
+  gap:clamp(14px,2.4vw,26px);
+}
+.control-center--settings .control-settings-head {
+  display:grid;
+  gap:5px;
+}
+.control-center--settings h1,
+.control-center--settings h2,
+.control-center--settings p {margin:0}
+.control-center--settings h1 {
+  font-size:clamp(1.5rem,2.6vw,2.05rem);
+  font-weight:720;
+  line-height:1.16;
+  letter-spacing:-.025em;
+}
+.control-center--settings .control-muted {color:var(--text-secondary);font-size:.875rem}
+.control-settings-layout {
+  display:grid;
+  grid-template-columns:minmax(0,12rem) minmax(0,1fr);
+  gap:clamp(14px,2.5vw,30px);
+}
+.control-settings-layout > *, .control-settings-panel *, .control-personal > * {min-width:0}
+.control-settings-menu {
+  align-self:start;
+  border:1px solid var(--control-edge);
+  background:var(--control-surface);
+  border-radius:14px;
+  padding:7px;
+}
+.control-center--settings .control-settings-nav {
+  margin:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:stretch;
+  gap:3px;
+}
+#app-root .control-settings-nav button {
+  width:100%;
+  min-height:44px;
+  height:auto;
+  justify-content:flex-start;
+  text-align:start;
+  white-space:normal;
+  line-height:1.25;
+  padding:8px 11px;
+  border:1px solid transparent;
+  border-radius:8px;
+  color:var(--text-secondary);
+  background:transparent;
+  font-size:.875rem;
+}
+#app-root .control-settings-nav button[aria-pressed=true] {
+  color:var(--text-primary);
+  font-weight:680;
+  background:var(--control-active);
+  border-color:var(--control-edge);
+}
+@media (hover:hover) {
+  #app-root .control-settings-nav button:hover {color:var(--text-primary);background:var(--control-active)}
+}
+.control-settings-panel-head {margin-bottom:16px}
+.control-settings-panel-head h2 {font-size:1.25rem;margin-bottom:4px}
+.control-settings-content {display:grid;gap:12px;overflow-wrap:anywhere}
+.control-center--settings .settings-card {
+  background:var(--control-surface);
+  border:1px solid var(--control-edge);
+  padding:clamp(14px,2.2vw,24px);
+  border-radius:14px;
+}
+.control-settings-content .settings-card > h2 {margin-bottom:8px}
+.control-settings-content .settings-card > :is(p,.control-grid,.control-field,details,.control-table) + :is(p,.control-grid,.control-field,details,.control-table,.btn) {margin-top:12px}
+.control-personal {display:grid;gap:18px}
+.control-preference-group + .control-preference-group {
+  padding-top:18px;
+  border-top:1px solid var(--control-edge,var(--border-default));
+}
+.control-preference-group h2 {font-size:1rem;margin-bottom:4px}
+.control-preference-group .control-grid {margin-top:12px}
+.control-settings-panel .control-grid,
+.control-personal .control-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.control-settings-panel .control-field :is(input,select,textarea),
+.control-personal .control-field :is(input,select,textarea) {
+  background:var(--control-field,var(--bg-page));
+  min-height:44px;
+  font-size:max(16px,var(--argus-font-size,14px));
+}
+.control-center .control-field--check {
+  min-height:44px;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.control-center .control-field--check input[type=checkbox] {
+  width:20px;
+  height:20px;
+  min-height:0;
+  flex:none;
+}
+.control-center .control-order .btn {min-width:44px;min-height:44px;padding:6px}
+.control-center .control-actions .btn {min-height:44px;text-align:center;white-space:normal}
+.control-personal .control-actions {margin-top:0}
+.control-center .control-status:empty {display:none}
+.control-center p.control-status:not(:empty) {padding-block:4px}
+#app-root .control-center .control-save {
+  color:var(--control-surface,var(--bg-surface));
+  background:var(--text-primary);
+  border-color:var(--text-primary);
+  font-weight:680;
+}
+#app-root .control-center .control-save:disabled {opacity:.7}
+@media (max-width:840px) {
+  .control-settings-layout {grid-template-columns:minmax(0,1fr)}
+  .control-center--settings .control-settings-nav {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #app-root .control-settings-nav button {justify-content:center;text-align:center}
+}
+@media (max-width:560px) {
+  .control-center--settings .control-settings-nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .control-settings-panel .control-grid,
+  .control-personal .control-grid {grid-template-columns:minmax(0,1fr)}
+  .control-settings-panel-head {margin-bottom:12px}
+  .control-personal .control-actions .btn {width:100%}
+}
+.control-settings-menu .control-settings-picker {display:none}
+@media (max-width:560px) {
+  .control-settings-menu {padding:10px 12px}
+  .control-settings-menu .control-settings-picker {display:flex}
+  .control-settings-menu .control-settings-picker select {min-height:44px;font-size:16px}
+  .control-center--settings .control-settings-nav {display:none}
+}
+.control-facts {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  margin-block:14px;
+}
+.control-facts > div {
+  background:var(--control-field,var(--bg-page));
+  border:1px solid var(--control-edge,var(--border-default));
+  border-radius:8px;
+  padding:10px;
+}
+.control-facts dt {font-size:.8rem;color:var(--text-secondary)}
+.control-facts dd {margin:3px 0 0;font-weight:620;overflow-wrap:anywhere}
+.control-settings-content .settings-card > :is(.btn,details) + details {margin-top:12px}
+@media (max-width:560px) {
+  .control-facts {grid-template-columns:minmax(0,1fr)}
+}
