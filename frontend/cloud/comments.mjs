@@ -40,12 +40,12 @@ export function sameCommentPages(a,b){
 }
 
 export function createComments(drive){
-  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,pages=[],offset=0,shown=0,list,summary,more,filters={},groupWindow=24;
+  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
   const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
     const node=el('div','comment-row'+(depth?' comment-row--reply':''));node.id='comment-'+row.id;
-    node.style.marginLeft=(Math.min(depth, 4) * 12)+'px';
+    node.style.marginLeft=(depth*18)+'px';
     const body=el('div','comment-row__body');node.append(body);
     const meta=el('div','comment-post-card__meta');
     meta.append(el('strong','',row.author||'Автор не вказаний'));
@@ -77,14 +77,7 @@ export function createComments(drive){
     // Preserve the reader's visible comment when prepending or updating a page.
     const anchor=[...list.querySelectorAll('.comment-row')].find(n=>n.getBoundingClientRect().top>=0);
     const top=anchor?.getBoundingClientRect().top;
-    const groups=groupComments(selectedRows.values());
-    const visible=groups.slice(0, groupWindow);
-    list.replaceChildren(...visible.map(card));
-    if(groups.length>groupWindow){
-      const expand=el('button','comments-load-more','Показати ще обговорення');
-      expand.onclick=()=>{groupWindow+=24;draw();};
-      list.append(expand);
-    }
+    list.replaceChildren(...groupComments(selectedRows.values()).map(card));
     if(anchor){const replacement=document.getElementById(anchor.id);if(replacement){
       const delta=replacement.getBoundingClientRect().top-top;
       const scroller=main.closest('.dashboard-shell__wrapper');
@@ -117,7 +110,7 @@ export function createComments(drive){
     finally{if(current===epoch){loading=false;more.disabled=false;}}
   }
   function render(){
-    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;groupWindow=24;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
+    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
     const section=el('section','cloud-comments');section.append(el('h1','page-header__title','Коментарі'));
     const controls=el('div','filter-row');
     function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}

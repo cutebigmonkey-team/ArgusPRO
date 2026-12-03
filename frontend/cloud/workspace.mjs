@@ -1,24 +1,19 @@
 import * as drive from './drive.mjs';
+import {readArchiveCache, clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
+import {ensureApp, ensureStyles} from './shell-load.mjs';
+import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
 import {assessment} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
+import {createReportsController} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
-import {loadArchiveCache, purgeArchiveCache} from './archive-cache.mjs';
-import {ensureSectionStyles, installShell, purgeShellCache} from './shell.mjs';
+import {createComments} from './comments.mjs';
 
 const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
-let commentsApi=null, reportsApi=null;
-async function comments() {
-  if(!commentsApi) {
-    const {createComments}=await import('./comments.mjs');
-    commentsApi=createComments(drive);
-  }
-  return commentsApi;
-}
-async function reports() {
-  if(!reportsApi) {
-    const {createReportsController}=await import('./reports.mjs');
-    reportsApi=createReportsController(async()=>{
+const mountControl=control.mount.bind(control);
+control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
+const comments=createComments(drive);
+const reports = createReportsController(async()=>{
   try {
     const snapshot=await drive.readArchive();
     try {return {snapshot,analysis:await drive.readAnalysis(snapshot)};}
@@ -27,16 +22,14 @@ async function reports() {
       return {snapshot,analysis:null,warning:'Оцінки TypeSafe не вдалося прочитати. Довідку сформовано за архівом.'};
     }
   } catch(e) {if(e.status===401) ArgusCloud.logout(e.message);throw e;}
-    });
-    if(activeSnapshot) reportsApi.update(activeSnapshot, currentAnalysis);
-  }
-  return reportsApi;
-}
+});
 
 let ragChat=null;
 let television=null;
+let maps=null;
 async function ensureRagChat() {
   if(ragChat) return ragChat;
+  await ensureStyles('./rag-chat.css');
   const {createRagChat}=await import('./rag-chat.mjs');
   ragChat=createRagChat((path,options)=>drive.aiRequest(path,options));
   if(activeSnapshot) ragChat.update(activeSnapshot);
@@ -44,9 +37,17 @@ async function ensureRagChat() {
 }
 async function ensureTelevision() {
   if(television) return television;
+  await ensureStyles('./television.css');
   const {createTelevision}=await import('./television.mjs');
   television=createTelevision(drive);
   return television;
+}
+async function ensureMaps() {
+  if(maps) return maps;
+  await ensureStyles('./maps.css');
+  const {createMaps}=await import('./maps.mjs');
+  maps=createMaps(drive,{response:(path)=>globalThis.ArgusCloud.response(path)});
+  return maps;
 }
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
@@ -59,9 +60,16 @@ const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
 function showLoginPanel(mode='google') {
-  googlePanel.hidden = mode !== 'google';
-  passwordPanel.hidden = mode !== 'password';
-  changePanel.hidden = mode !== 'change';
+  const changing = mode === 'change';
+  googlePanel.hidden = changing;
+  passwordPanel.hidden = changing || !drive.passwordAuthReady;
+  changePanel.hidden = !changing;
+  const divider = document.getElementById('login-or');
+  const brand = document.getElementById('login-card-brand');
+  const title = document.getElementById('login-card-title');
+  if (divider) divider.hidden = passwordPanel.hidden;
+  if (brand) brand.hidden = changing;
+  if (title) title.hidden = changing;
   if (mode === 'password') {
     passwordError.textContent = '';
     const user = document.getElementById('login-username');
@@ -91,17 +99,85 @@ let pendingCount=0, lastDetails=0, analysisPending=false;
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function canUseGoogle(){return drive.secure && drive.ready;}
 function canUsePassword(){return drive.secure && drive.passwordAuthReady;}
+const loginWait = document.getElementById('login-wait');
+const loginWaitFill = document.getElementById('login-wait-fill');
+const loginWaitText = document.getElementById('login-wait-text');
+const loginWaitTrack = loginWait.querySelector('[role=progressbar]');
+let loginWaitTimer = 0, loginWaitKind = '';
+function startLoginWait(kind, label, budgetMs = 0) {
+  loginWaitKind = kind;
+  const host = kind === 'password'
+    ? (!changePanel.hidden ? changePanel : passwordPanel)
+    : (kind === 'open' && document.activeElement?.closest('#login-password') ? passwordPanel
+      : !googlePanel.hidden ? googlePanel
+      : !passwordPanel.hidden ? passwordPanel
+      : changePanel);
+  host.append(loginWait);
+  loginWait.hidden = false;
+  loginWait.classList.toggle('login-wait--timed', budgetMs > 0);
+  const started = Date.now();
+  let shown = '';
+  const tick = () => {
+    let next = label;
+    if (budgetMs > 0) {
+      const left = Math.max(0, Math.ceil((budgetMs - (Date.now() - started)) / 1000));
+      const ratio = Math.min(1, (Date.now() - started) / budgetMs);
+      loginWaitFill.style.width = `${Math.round(ratio * 100)}%`;
+      loginWaitTrack.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      next = left > 0 ? `${label} · ще до ${left} с` : `${label} · завершую…`;
+    } else {
+      loginWaitFill.style.width = '';
+      loginWaitTrack.removeAttribute('aria-valuenow');
+    }
+    if (next !== shown) { shown = next; loginWaitText.textContent = next; }
+  };
+  tick();
+  clearInterval(loginWaitTimer);
+  loginWaitTimer = setInterval(tick, 250);
+}
+function stopLoginWait(kind) {
+  if (kind && loginWaitKind !== kind) return;
+  clearInterval(loginWaitTimer);
+  loginWaitTimer = 0;
+  loginWaitKind = '';
+  loginWait.hidden = true;
+  loginWait.classList.remove('login-wait--timed');
+  loginWaitFill.style.width = '0';
+}
+let archiveCountdown = 0;
+function startArchiveCountdown() {
+  const started = Date.now();
+  clearInterval(archiveCountdown);
+  const tick = () => {
+    if (archivePhase !== 'loading') return;
+    const left = Math.max(0, Math.ceil((drive.DRIVE_TIMEOUT_MS - (Date.now() - started)) / 1000));
+    status.textContent = left > 0 ? `Завантаження архіву · ще до ${left} с` : 'Завантаження архіву · завершую…';
+  };
+  tick();
+  archiveCountdown = setInterval(tick, 250);
+}
+function stopArchiveCountdown() {
+  clearInterval(archiveCountdown);
+  archiveCountdown = 0;
+}
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
-  passwordButton.hidden = !drive.passwordAuthReady;
+  passwordButton.hidden = true;
   passwordButton.disabled = !canUsePassword();
+  if (changePanel.hidden) {
+    passwordPanel.hidden = !drive.passwordAuthReady;
+    const divider = document.getElementById('login-or');
+    if (divider) divider.hidden = passwordPanel.hidden;
+  }
+  if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
   if(location.hash==='#/argus-ai') return;
   if(location.hash==='#/tv') return;
+  if(location.hash==='#/maps') return;
   if(['#/settings','#/personalization','#/profile','#/help','#/notifications'].includes(location.hash))return;
-  if(location.hash==='#/comments') {void comments().then(c=>c.refresh()).catch(e=>{status.textContent=e.message;});return;}
-  if(location.hash === '#/keywords' || reportsApi?.isMounted()) return;
+  if(location.hash==='#/comments') {void comments.refresh().catch(e=>{status.textContent=e.message;});return;}
+  if(location.hash === '#/keywords' || reports.isMounted()) return;
   const analytics=root.querySelector('[data-argus-on-argus-live-analytics]');
   if(analytics) {analytics.dispatchEvent(new Event('argus-live-analytics'));return;}
   const feed=root.querySelector('[data-argus-on-argus-live-feed]');
@@ -112,15 +188,7 @@ badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
 window.ArgusCloud = {
   control,
   authenticated:false,
-  async mountAi(main) {
-    if(!mountAi.loading) {
-      mountAi.loading=import('./argus-ai.mjs').then(()=>{mountAi.replaced=window.ArgusCloud.mountAi;}).catch(error=>{mountAi.loading=null;throw error;});
-    }
-    try { await mountAi.loading; }
-    catch { return (await ensureRagChat()).mount(main); }
-    if(mountAi.replaced && mountAi.replaced!==mountAi) return mountAi.replaced(main);
-    return (await ensureRagChat()).mount(main);
-  },
+  async mountAi(main) {(await ensureRagChat()).mount(main);},
   unmountAi() {ragChat?.unmount();},
   keywords:createKeywords(),
   async addSource(name,url,region,origin,submit,message,overlay) {
@@ -139,77 +207,82 @@ window.ArgusCloud = {
       message.textContent=e.status===403 || e.status===404 ? 'Запис недоступний. Використайте Google-акаунт із правом редактора папки ARGUS.' : e.message;
     } finally {submit.disabled=false;}
   },
-  mountReports(main) {void reports().then(controller=>{if(main?.isConnected!==false) controller.mount(main);});},
-  mountComments(main) {
-    if(main && !main.childElementCount) {
-      const note=document.createElement('p');
-      note.className='boot-skeleton';
-      note.textContent='Завантаження коментарів…';
-      main.append(note);
-    }
-    void comments().then(controller=>{if(main?.isConnected!==false) controller.mount(main);});
-  },
+  mountReports(main) {reports.mount(main);},
+  mountComments(main) {void comments.mount(main);},
   async mountTelevision(main) {(await ensureTelevision()).mount(main);},
   unmountTelevision() {television?.clear();},
+  async mountMaps(main) {(await ensureMaps()).mount(main);},
+  unmountMaps() {maps?.clear();},
   response(path) {return response && this.authenticated ? response(path) : JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});},
+  archiveSnapshot() {return {snapshot:activeSnapshot, phase:archivePhase, error:archiveError};},
   logout(message = '', options = {}) {
+    if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
     ragChat?.clear();
     television?.clear();
+    maps?.clear();
     pendingCritical.clear();
     control.clear();
-    commentsApi?.clear();
-    reportsApi?.clear();
-    generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); response = null;
-    if(!options.keepArchiveCache) { void purgeArchiveCache(); purgeShellCache(); }
+    comments.clear();
+    generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false;
     this.keywords = createKeywords();
-    activeSnapshot=undefined; analysisWarning=''; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
-    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open');
+    document.body.classList.remove('cloud-authenticated', 'cloud-menu-open', 'argus-filters-open', 'argus-has-filters');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
+    stopArchiveCountdown();
     error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
     showLoginPanel('google');
     syncLoginButtons();
   },
 };
+let mapsHeal = false, mapsHealAttempts = 0;
+function healMapsStub() {
+  if (mapsHeal || mapsHealAttempts > 2 || location.hash !== '#/maps' || !ArgusCloud.authenticated) return;
+  const main = document.querySelector('.dashboard-shell__main');
+  if (!main?.querySelector('.placeholder-card') || main.querySelector('.argus-maps')) return;
+  mapsHeal = true;
+  mapsHealAttempts++;
+  Promise.resolve(ArgusCloud.mountMaps(main)).finally(() => { mapsHeal = false; });
+}
+const mapsRoot = document.getElementById('app-root');
+if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
-  sources=rows; activeSnapshot=snapshot; analysisWarning=pendingArchive?'Завантаження архіву…':'';
-  update(snapshot,null,analysisWarning); ArgusCloud.authenticated = true;
+  let opening = snapshot;
+  let cachedOpen = false;
+  if (pendingArchive) {
+    const cached = await Promise.race([
+      readArchiveCache(),
+      new Promise(resolve => setTimeout(() => resolve(null), 180)),
+    ]);
+    if (current !== generation) return;
+    if (cached && Array.isArray(cached.items) && cached.items.length) {
+      opening = cached;
+      cachedOpen = true;
+    }
+  }
+  sources=rows; activeSnapshot=opening; analysisWarning='';
+  archivePhase=pendingArchive?'loading':'ready'; archiveError='';
+  update(opening,null,pendingArchive?(cachedOpen?'Показано збережений архів. Звіряю зі сховищем…':'Завантаження архіву…'):''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
+  if (pendingArchive && !cachedOpen) startArchiveCountdown();
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
-  // Preferences/identity load must not block first paint of the shell.
+  // Preferences load refreshes bindings. It must not put the boot notice back.
   void control.load().then(()=>{
     if(current!==generation) return;
+    const visible=status.textContent;
     update(activeSnapshot,currentAnalysis,analysisWarning);
+    if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
     control.apply();
     if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
-  }).catch(e=>{if(current===generation) status.textContent=e.message;});
-  if (!booted) {
-    const runtimePromise=ensureRuntime();
-    const persisted=await loadArchiveCache(drive.archiveScope()).catch(()=>null);
-    if(current!==generation) return;
-    if(persisted?.value?.items?.length) {
-      activeSnapshot=persisted.value;
-      update(activeSnapshot,null,'Показано збережений архів. Звіряю з Drive…');
-    }
-    await runtimePromise;
-    if(current!==generation) return;
-    if(!root.childElementCount) {
-      const note=document.createElement('p');
-      note.className='boot-skeleton';
-      note.textContent='Відкриваю ARGUS…';
-      root.append(note);
-    }
-    await window.ArgusModule();
-    booted = true;
-  }
+  }).catch(e=>{if(current===generation){archivePhase='error';archiveError=e.message;status.textContent=e.message;ArgusCloud.syncAiArchive?.(activeSnapshot);}});
+  if (!booted) { await ensureApp(); await window.ArgusModule(); booted = true; }
   else window.dispatchEvent(new PopStateEvent('popstate'));
   control.apply();
   if (current !== generation) {root.replaceChildren(); return;}
@@ -221,11 +294,14 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
-  status.textContent='Сеанс підтверджено. Завантажую архів і джерела…';
+  archivePhase='loading'; archiveError='';
+  if (!archiveCountdown) startArchiveCountdown();
   try {
     const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
     if(current!==generation) return;
     sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
+    archivePhase='ready'; archiveError='';
+    stopArchiveCountdown();
     update(snapshot,null,'Оцінки звіряються з архівом');
     redraw();
     await refreshAnalysis(snapshot,current);
@@ -233,22 +309,32 @@ async function hydrateWorkspace(current) {
   } catch(e) {
     if(current!==generation) return;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
-    else status.textContent=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+    else {
+      archivePhase='error';
+      archiveError=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+      stopArchiveCountdown();
+      status.textContent=archiveError;
+      ArgusCloud.syncAiArchive?.(activeSnapshot);
+    }
   } finally {
     hydrating=false;
+    if (archivePhase !== 'loading') stopArchiveCountdown();
   }
 }
 function update(snapshot,analysis,warning='') {
   ragChat?.update(snapshot);
   currentAnalysis=analysis;
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
-  reportsApi?.update(snapshot,analysis);
-  status.textContent = warning || (
+  reports.update(snapshot,analysis);
+  ArgusCloud.syncAiArchive?.(snapshot);
+  if (location.hash === '#/maps') maps?.refreshArchive?.();
+  const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
+  status.textContent = (warning || (
     'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються')
-  );
+  )) + tail;
 }
-let analysisWarning='', activeSnapshot;
+let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='';
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='',published=null;
   try { analysis=await drive.readAnalysis(snapshot); }
@@ -271,7 +357,7 @@ async function refresh() {
   if (busy || !ArgusCloud.authenticated || hydrating) return;
   busy = true; const current = generation;
   void ArgusCloud.keywords.refresh();
-  if(location.hash==='#/comments') void comments().then(c=>c.refresh()).catch(e=>{status.textContent=e.message;});
+  if(location.hash==='#/comments') void comments.refresh().catch(e=>{status.textContent=e.message;});
   try {
     const revision=sourceRevision;
     const details=Date.now()-lastDetails>=60000;
@@ -319,16 +405,18 @@ button.onclick = async () => {
   button.disabled = true; error.textContent = ''; const current = generation;
   try {
     if(!window.google?.accounts?.oauth2) {
-      error.textContent='Підключення Google Sign-In…';
+      startLoginWait('gsi', 'Підключення Google Sign-In', drive.GSI_TIMEOUT_MS);
       await drive.prepareSignIn();
       if(current!==generation) return;
-      error.textContent='';
     }
+    startLoginWait('google', 'Вхід через Google · підтвердіть вікно');
     await drive.signIn();
     if (current !== generation) return;
+    bindArchiveScope('google');
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
-  finally {syncLoginButtons();}
+  finally {stopLoginWait(); syncLoginButtons();}
 };
 passwordButton.onclick = () => showLoginPanel('password');
 document.getElementById('login-password-back').onclick = () => showLoginPanel('google');
@@ -338,27 +426,32 @@ passwordPanel.addEventListener('submit', async event => {
   const current = generation;
   const submit = passwordPanel.querySelector('button[type=submit]');
   submit.disabled = true; passwordError.textContent = '';
+  startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
   try {
+    const username = document.getElementById('login-username').value;
     const result = await drive.passwordSignIn(
-      document.getElementById('login-username').value,
+      username,
       document.getElementById('login-password-input').value,
     );
     if (current !== generation) return;
+    bindArchiveScope('password:' + username.trim().toLocaleLowerCase('uk-UA'));
     document.getElementById('login-password-input').value = '';
     if (result.must_change_password || drive.requiresPasswordChange()) {
       showLoginPanel('change');
       return;
     }
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) passwordError.textContent = e.message;
-  } finally {submit.disabled = false;}
+  } finally {stopLoginWait(); submit.disabled = false;}
 });
 changePanel.addEventListener('submit', async event => {
   event.preventDefault();
   const current = generation;
   const submit = changePanel.querySelector('button[type=submit]');
   submit.disabled = true; changeError.textContent = '';
+  startLoginWait('password', 'Зміна пароля', drive.AUTH_TIMEOUT_MS);
   try {
     await drive.changePassword(
       document.getElementById('change-current').value,
@@ -367,10 +460,11 @@ changePanel.addEventListener('submit', async event => {
     document.getElementById('change-current').value = '';
     document.getElementById('change-new').value = '';
     if (current !== generation) return;
+    startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) changeError.textContent = e.message;
-  } finally {submit.disabled = false;}
+  } finally {stopLoginWait(); submit.disabled = false;}
 });
 login.addEventListener('click', event => {
   const toggle = event.target.closest('[data-toggle]');
@@ -392,25 +486,121 @@ document.addEventListener('click', event => {
     document.body.classList.remove('cloud-menu-open'); menu.setAttribute('aria-expanded', 'false');
   }
 });
+const refreshIcon = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+function syncChrome() {
+  if (!ArgusCloud.authenticated) return;
+  const app = document.getElementById('app-root');
+  if (!app) return;
+  const en = control.preferences().language === 'en';
+  const sidebar = app.querySelector('.sidebar');
+  if (sidebar) {
+    let dock = sidebar.querySelector('.argus-dock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.className = 'argus-dock';
+      const row = document.createElement('div');
+      row.className = 'argus-dock__row';
+      const sync = document.createElement('p');
+      sync.className = 'argus-dock__sync';
+      sync.setAttribute('aria-live', 'polite');
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'argus-dock__refresh';
+      refreshBtn.innerHTML = refreshIcon;
+      refreshBtn.onclick = () => document.getElementById('cloud-refresh').click();
+      const alerts = document.createElement('button');
+      alerts.type = 'button';
+      alerts.className = 'argus-dock__alerts';
+      alerts.onclick = () => document.getElementById('cloud-alerts').click();
+      row.append(sync, refreshBtn);
+      dock.append(row, alerts);
+      const user = sidebar.querySelector('.sidebar__user');
+      if (user) sidebar.insertBefore(dock, user);
+      else sidebar.append(dock);
+    }
+    const refreshBtn = dock.querySelector('.argus-dock__refresh');
+    const refreshLabel = en ? 'Refresh data' : 'Оновити дані';
+    if (refreshBtn.getAttribute('aria-label') !== refreshLabel) {
+      refreshBtn.setAttribute('aria-label', refreshLabel);
+      refreshBtn.title = refreshLabel;
+    }
+    const sync = dock.querySelector('.argus-dock__sync');
+    if (sync.textContent !== status.textContent) {
+      sync.textContent = status.textContent;
+      sync.title = status.textContent;
+    }
+    const alerts = dock.querySelector('.argus-dock__alerts');
+    const alertSource = document.getElementById('cloud-alerts');
+    if (alerts.hidden !== alertSource.hidden) alerts.hidden = alertSource.hidden;
+    if (alerts.textContent !== alertSource.textContent) alerts.textContent = alertSource.textContent;
+    if (alerts.title !== alertSource.textContent) alerts.title = alertSource.textContent;
+  }
+  let menuBtn = app.querySelector(':scope > .argus-menu-btn');
+  if (!menuBtn) {
+    menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'argus-menu-btn';
+    menuBtn.innerHTML = menuIcon;
+    menuBtn.onclick = () => {
+      menu.click();
+      menuBtn.setAttribute('aria-expanded', menu.getAttribute('aria-expanded') || 'false');
+    };
+    app.append(menuBtn);
+  }
+  const menuLabel = en ? 'Section menu' : 'Меню розділів';
+  if (menuBtn.getAttribute('aria-label') !== menuLabel) menuBtn.setAttribute('aria-label', menuLabel);
+  const expanded = document.body.classList.contains('cloud-menu-open') ? 'true' : 'false';
+  if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
+  const onFeed = location.hash === '#/' || location.hash === '#/dsns';
+  const header = onFeed ? app.querySelector('.page-header') : null;
+  let chip = app.querySelector('.argus-new-chip');
+  if (header && !badge.hidden) {
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'argus-new-chip';
+      chip.onclick = () => badge.click();
+    }
+    if (chip.textContent !== badge.textContent) chip.textContent = badge.textContent;
+    if (chip.parentElement !== header) header.append(chip);
+  } else if (chip) chip.remove();
+  const postsLink = app.querySelector('.sidebar__nav a[href="#/"]');
+  const count = postsLink?.querySelector('.argus-nav-count') || null;
+  if (postsLink && !onFeed && !badge.hidden) {
+    const mark = count || document.createElement('span');
+    mark.className = 'argus-nav-count';
+    const label = badge.textContent.replace(/^Нові публікації\s*·\s*/, '') || badge.textContent;
+    if (mark.textContent !== label) mark.textContent = label;
+    if (mark.title !== badge.textContent) mark.title = badge.textContent;
+    if (mark.parentElement !== postsLink) postsLink.append(mark);
+  } else if (count) count.remove();
+  const localRefresh = app.querySelector('.topbar__refresh-btn');
+  if (localRefresh && !localRefresh.dataset.argusArchiveRefresh) {
+    localRefresh.dataset.argusArchiveRefresh = '1';
+    localRefresh.setAttribute('aria-label', en ? 'Refresh' : 'Оновити');
+    localRefresh.title = en ? 'Refresh archive' : 'Оновити архів';
+    localRefresh.addEventListener('click', () => document.getElementById('cloud-refresh').click());
+  }
+}
+let chromeScheduled = false;
+function scheduleChrome() {
+  if (chromeScheduled) return;
+  chromeScheduled = true;
+  requestAnimationFrame(() => {
+    chromeScheduled = false;
+    syncChrome();
+  });
+}
+new MutationObserver(scheduleChrome).observe(document.getElementById('app-root'), {childList:true, subtree:true});
+new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
-window.addEventListener('pagehide', () => ArgusCloud.logout('', {keepArchiveCache:true}));
-let runtimePromise=null;
-function ensureRuntime() {
-  if(typeof window.ArgusModule==='function') return Promise.resolve();
-  runtimePromise??=new Promise((resolve,reject)=>{
-    const script=document.createElement('script');
-    script.src=new URL('./app.js', import.meta.url).href;
-    script.onload=()=>resolve();
-    script.onerror=()=>{runtimePromise=null;reject(new Error('Не вдалося завантажити інтерфейс. Перевірте мережу і оновіть сторінку.'));};
-    document.head.append(script);
-  });
-  return runtimePromise;
-}
-installShell();
-ensureSectionStyles(location.hash);
+window.addEventListener('pagehide', () => ArgusCloud.logout('', {retainArchive:true}));
+startRuntimePerf();
+startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
 void drive.probePasswordAuth().then(ok=>{
   syncLoginButtons();
@@ -418,7 +608,8 @@ void drive.probePasswordAuth().then(ok=>{
     error.textContent='Логін/пароль тимчасово недоступний (сервер auth). Google Sign-In працює.';
   }
 }).catch(()=>{syncLoginButtons();});
-drive.prepareSignIn().then(() => {syncLoginButtons();}).catch(e => {
+drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
+  stopLoginWait('boot');
   if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
   syncLoginButtons();

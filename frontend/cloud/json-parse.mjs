@@ -1,29 +1,37 @@
-const WORKER_MIN = 512 * 1024;
+const OFFLOAD_CHARS = 256 * 1024;
+const workerSource = 'self.onmessage=function(e){try{self.postMessage({ok:true,value:JSON.parse(e.data)})}catch(err){self.postMessage({ok:false,message:String(err&&err.message||err)})}}';
 
-export async function parseJsonBytes(bytes) {
-  const size = bytes?.byteLength ?? bytes?.length ?? 0;
-  if (size >= WORKER_MIN && typeof Worker === 'function' && typeof document !== 'undefined') {
-    try { return await parseInWorker(bytes); }
-    catch { /* The main thread still has the bytes. */ }
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
+function inBrowser() {
+  return typeof document !== 'undefined' && typeof Worker === 'function' && typeof Blob === 'function';
 }
 
-function parseInWorker(bytes) {
+export function parseJson(text) {
+  if (typeof text !== 'string') throw new TypeError('JSON text required');
+  if (text.length < OFFLOAD_CHARS || !inBrowser()) return JSON.parse(text);
+  const url = URL.createObjectURL(new Blob([workerSource], {type: 'text/javascript'}));
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./json-worker.js', import.meta.url));
-    const timer = setTimeout(() => {
-      worker.terminate();
-      reject(new Error('Розбір JSON перевищив час очікування.'));
-    }, 20000);
-    const finish = () => { clearTimeout(timer); worker.terminate(); };
-    worker.onmessage = event => {
-      finish();
-      if (event.data?.ok) resolve(event.data.value);
-      else reject(new Error(event.data?.error || 'Не вдалося розібрати JSON.'));
+    let worker;
+    const finish = (fn, value) => {
+      try { worker.terminate(); } catch { /* already stopped */ }
+      URL.revokeObjectURL(url);
+      fn(value);
     };
-    worker.onerror = () => { finish(); reject(new Error('Фоновий розбір JSON недоступний.')); };
-    const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    worker.postMessage(copy, [copy]);
+    try {
+      worker = new Worker(url);
+    } catch {
+      URL.revokeObjectURL(url);
+      try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
+      return;
+    }
+    worker.onmessage = event => {
+      if (event.data && event.data.ok) finish(resolve, event.data.value);
+      else finish(reject, new Error(event.data && event.data.message || 'Не вдалося розібрати JSON'));
+    };
+    worker.onerror = () => {
+      try { worker.terminate(); } catch { /* already stopped */ }
+      URL.revokeObjectURL(url);
+      try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
+    };
+    worker.postMessage(text);
   });
 }

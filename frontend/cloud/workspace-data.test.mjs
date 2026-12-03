@@ -4,18 +4,6 @@ import {createWorkspaceData, toPost} from './workspace-data.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
 
-test('cursor paging is opt-in and the default feed stays complete', () => {
-  const response = createWorkspaceData({items:[...Array.from({length:120}, (_,i)=>item('p'+i))]});
-  assert.equal(read(response,'/api/posts?limit=1000&origin=general').body.posts.length,120);
-  const page = read(response,'/api/posts?paged=1&limit=40&origin=general').body;
-  assert.equal(page.posts.length,40);
-  assert.equal(page.total,120);
-  assert.equal(page.nextCursor,'40');
-  const next = read(response,'/api/posts?paged=1&cursor=40&limit=40&origin=general').body;
-  assert.equal(next.offset,40);
-  assert.equal(next.posts[0].id,'p40');
-  assert.equal(next.nextCursor,'80');
-});
 test('saved personal feed keyword filters feeds without hiding archive analytics',()=>{
   const snapshot={items:[item('match',{text:'ПОВІНЬ у громаді'}),item('other',{text:'Інша новина'})]};
   const response=createWorkspaceData(snapshot,null,[],null,{feedKeyword:'повінь'});

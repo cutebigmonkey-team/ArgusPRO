@@ -1,57 +1,53 @@
 const SHELL = 'argus-shell-v1';
-const STATIC = 'argus-static-v1';
 
-self.addEventListener('install', () => { self.skipWaiting(); });
-self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key !== SHELL && key !== STATIC).map(key => caches.delete(key)));
-    await self.clients.claim();
-  })());
+self.addEventListener('install', () => {
+  // Wait for the open page to accept the new version.
 });
 
-function cacheable(request, url) {
-  if (request.method !== 'GET' || url.origin !== self.location.origin) return false;
-  if (url.pathname.endsWith('/config.js') || url.pathname.endsWith('/release.json')) return false;
-  if (url.pathname.endsWith('/sw.js')) return false;
-  return true;
-}
-
-async function networkFirst(request) {
-  const cache = await caches.open(SHELL);
-  try {
-    const fresh = await fetch(request);
-    if (fresh.ok) await cache.put(request, fresh.clone());
-    return fresh;
-  } catch {
-    return (await cache.match(request)) || (await cache.match('/index.html')) || Response.error();
-  }
-}
-
-async function cacheFirst(request) {
-  const cache = await caches.open(STATIC);
-  const hit = await cache.match(request);
-  if (hit) return hit;
-  const fresh = await fetch(request);
-  if (fresh.ok) await cache.put(request, fresh.clone());
-  return fresh;
-}
-
-self.addEventListener('fetch', event => {
-  const url = new URL(event.request.url);
-  if (!cacheable(event.request, url)) return;
-  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
-    event.respondWith(networkFirst(event.request));
-    return;
-  }
-  if (url.pathname.includes('/assets/') || /\.(?:css|mjs|js|wasm|svg|png|webmanifest)$/.test(url.pathname)) {
-    event.respondWith(cacheFirst(event.request));
-  }
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(
+    keys.filter(key => key.startsWith('argus-') && key !== SHELL).map(key => caches.delete(key)),
+  )).then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', event => {
-  if (event.data === 'purge-private') {
-    event.waitUntil(Promise.resolve());
-  }
   if (event.data === 'skip-waiting') self.skipWaiting();
+});
+
+function sameOrigin(url) {
+  return url.origin === self.location.origin;
+}
+
+function isNavigation(request, url) {
+  return request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/' || url.pathname.endsWith('/');
+}
+
+function isStatic(url) {
+  return url.pathname.includes('/assets/') || /\.(?:css|js|mjs|wasm|svg|png|webmanifest|json|txt)$/.test(url.pathname);
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (!sameOrigin(url)) return;
+  if (url.pathname.startsWith('/api/') || request.headers.has('authorization')) return;
+
+  if (isNavigation(request, url)) {
+    event.respondWith(fetch(request).then(response => {
+      const copy = response.clone();
+      caches.open(SHELL).then(cache => cache.put(request, copy)).catch(() => {});
+      return response;
+    }).catch(() => caches.match(request).then(hit => hit || caches.match('./'))));
+    return;
+  }
+
+  if (!isStatic(url)) return;
+  event.respondWith(caches.match(request).then(hit => hit || fetch(request).then(response => {
+    if (response.ok) {
+      const copy = response.clone();
+      caches.open(SHELL).then(cache => cache.put(request, copy)).catch(() => {});
+    }
+    return response;
+  })));
 });
