@@ -1,3 +1,4 @@
+import {parseJson} from './json-parse.mjs';
 export const FORMAT = 'argus-drive-catalog-v1';
 export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(value);
 export function captureLabel(item) {
@@ -41,7 +42,7 @@ export async function readSnapshot(catalog, read, checksum) {
     }
   }
   if (await checksum(bytes) !== catalog.snapshot_sha256) throw new Error('Не збігається контрольна сума індексу.');
-  const snapshot = validateSnapshot(JSON.parse(new TextDecoder().decode(bytes)));
+  const snapshot = validateSnapshot(await parseJson(new TextDecoder().decode(bytes)));
   if (catalog.format !== FORMAT && (catalog.posts !== snapshot.items.length || catalog.packages !== snapshot.packages.length))
     throw new Error('Неповний індекс архіву.');
   return snapshot;
