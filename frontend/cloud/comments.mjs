@@ -133,6 +133,9 @@ export function createComments(drive){
       catch(e){if(current===epoch)main.replaceChildren(el('p','query-state','Коментарі тимчасово недоступні: '+e.message));}},
     async refresh(){if(!alive()||loading||refreshing)return;refreshing=true;const current=epoch;
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive()||loading)return;
+        // A failed mount leaves only the error paragraph, even if the last
+        // cached revision already matches this now-successful read.
+        if(!summary || !main.contains(summary)){catalog=value;render();return;}
         if(value?.revision!==catalog?.revision){
           const previous=catalog;catalog=value;
           if(!previous||!value){render();return;}
