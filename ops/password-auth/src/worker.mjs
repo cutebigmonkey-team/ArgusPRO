@@ -9,22 +9,32 @@ import {createHandler} from './handler.mjs';
 
 export default {
   async fetch(request, env) {
-    if (!env.AUTH_DB) {
-      return Response.json({error: 'AUTH_DB binding missing'}, {status: 500});
+    const allowedOrigins = String(env.ARGUS_ALLOWED_ORIGINS || 'https://argusnews.online')
+      .split(',').map(value => value.trim()).filter(Boolean);
+    const origin = request.headers.get('Origin') || '';
+    const unavailable = () => Response.json({error: 'auth_unavailable'}, {
+      status: 503,
+      headers: allowedOrigins.includes(origin) ? {
+        'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
+        'Cache-Control': 'no-store', 'Vary': 'Origin',
+      } : {'Cache-Control': 'no-store'},
+    });
+    if (!env.AUTH_DB || !/^[A-Za-z0-9_-]{10,200}$/.test(env.ARGUS_DRIVE_FOLDER_ID || '')
+        || !/^\S{32,}$/.test(env.ARGUS_SESSION_SECRET || '')) return unavailable();
+    let store, oauth;
+    try {
+      oauth = JSON.parse(env.ARGUS_DRIVE_OAUTH || '');
+      if (!['client_id','client_secret','refresh_token'].every(key => typeof oauth?.[key] === 'string' && oauth[key])) return unavailable();
+      store = await new D1AuthStore(env.AUTH_DB).load();
+    } catch {
+      return unavailable();
     }
-    const store = await new D1AuthStore(env.AUTH_DB).load();
-    const folderId = env.ARGUS_DRIVE_FOLDER_ID || '1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn';
-    const drive = env.ARGUS_DRIVE_OAUTH
-      ? new DriveReader({oauth: env.ARGUS_DRIVE_OAUTH, folderId})
-      : null;
+    const drive = new DriveReader({oauth, folderId: env.ARGUS_DRIVE_FOLDER_ID});
     const handler = createHandler({
       store,
       drive,
-      sessionSecret: env.ARGUS_SESSION_SECRET || 'missing',
-      allowedOrigins: String(env.ARGUS_ALLOWED_ORIGINS || 'https://argusnews.online')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
+      sessionSecret: env.ARGUS_SESSION_SECRET,
+      allowedOrigins,
       bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',
       secureCookies: true,
     });
