@@ -48,6 +48,7 @@ jobs:
           node --test frontend/cloud/catalog.test.mjs
           node --check frontend/cloud/workspace.mjs
           node --test frontend/cloud/workspace-data.test.mjs
+          node --test frontend/cloud/shell-regression.test.mjs
           node --test frontend/cloud/site-sources.test.mjs
           node --test frontend/cloud/keywords.test.mjs
           node --test frontend/cloud/analysis.test.mjs
