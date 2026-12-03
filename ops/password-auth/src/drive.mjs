@@ -1,9 +1,17 @@
 /** Server-held Google Drive read access for password sessions. Token never leaves the server. */
+import {Buffer} from 'node:buffer';
+
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const DRIVE = 'https://www.googleapis.com/drive/v3/';
 const MAX_INDEX = 20 * 1024 * 1024;
 const MAX_MEDIA = 100 * 1024 * 1024;
 const FILE_ID = /^[A-Za-z0-9_-]{10,200}$/;
+
+// Do not log response bodies, access tokens, file IDs, or upstream exception text.
+function upstreamError(stage, status) {
+  console.warn('argus_drive_upstream_error', stage, status || 'transport');
+  return Object.assign(new Error(stage), {status: 502});
+}
 
 export class DriveReader {
   constructor({oauth, folderId}) {
@@ -22,15 +30,28 @@ export class DriveReader {
       refresh_token: this.oauth.refresh_token,
       grant_type: 'refresh_token',
     });
-    const response = await fetch(TOKEN_URL, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-      body,
-      redirect: 'error',
-    });
-    if (!response.ok) throw Object.assign(new Error('drive_auth_failed'), {status: 502});
-    const data = await response.json();
-    if (!data.access_token) throw Object.assign(new Error('drive_auth_failed'), {status: 502});
+    let response;
+    try {
+      response = await fetch(TOKEN_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: body.toString(),
+        redirect: 'error',
+        signal: AbortSignal.timeout(6000),
+      });
+    } catch {
+      throw upstreamError('drive_token_transport');
+    }
+    if (!response.ok) throw upstreamError('drive_token_status', response.status);
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw upstreamError('drive_token_payload');
+    }
+    if (typeof data?.access_token !== 'string' || !data.access_token) {
+      throw upstreamError('drive_token_payload');
+    }
     this.accessToken = data.access_token;
     this.expires = Date.now() + (Number(data.expires_in || 3600) - 60) * 1000;
     return this.accessToken;
@@ -38,18 +59,39 @@ export class DriveReader {
 
   async fetchDrive(path, limit = MAX_INDEX) {
     const token = await this.access();
-    const response = await fetch(DRIVE + path, {
-      headers: {Authorization: 'Bearer ' + token},
-      cache: 'no-store',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-    });
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await fetch(DRIVE + path, {
+          headers: {Authorization: 'Bearer ' + token, 'Cache-Control': 'no-store'},
+          cache: 'no-store',
+          redirect: 'error',
+        });
+      } catch {
+        if (attempt === 0) continue;
+        throw upstreamError('drive_get_transport');
+      }
+      if (response.status >= 500 && attempt === 0) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      break;
+    }
+    if (response.status >= 500 || response.status === 401) {
+      // A rejected upstream credential is not a browser-session failure.
+      throw upstreamError('drive_get_status', response.status);
+    }
     if (!response.ok) {
       throw Object.assign(new Error(response.status === 404 ? 'not_found' : 'drive_read_failed'), {status: response.status});
     }
     const length = Number(response.headers.get('Content-Length') || 0);
     if (length > limit) throw Object.assign(new Error('too_large'), {status: 413});
-    const bytes = Buffer.from(await response.arrayBuffer());
+    let bytes;
+    try {
+      bytes = Buffer.from(await response.arrayBuffer());
+    } catch {
+      throw upstreamError('drive_read_transport');
+    }
     if (bytes.length > limit) throw Object.assign(new Error('too_large'), {status: 413});
     return {bytes, contentType: response.headers.get('Content-Type') || 'application/octet-stream'};
   }
@@ -164,3 +206,4 @@ export class FixtureDriveReader {
     return {files: file ? [{id: file.id, description: '', createdTime: new Date().toISOString(), name}] : []};
   }
 }
+
