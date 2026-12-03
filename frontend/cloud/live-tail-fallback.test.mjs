@@ -57,3 +57,44 @@ test('archive retries preserve verified LIVE results without accepting partial o
   headStatus=503;
   assert.deepEqual(ids(await read()),['compacted-post']);
 });
+
+test('cold catch-up resumes over verified pages without exposing a partial tail or crossing sessions',async t=>{
+  const third=makePage(3,'fixturePage03',second.page);
+  let status=503, head=second.page;
+  const reads=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    const {pathname}=new URL(url);
+    if(pathname==='/api/auth/login') return Response.json({authenticated:true,username:'Franchuk',session_token:'fixture-session',expires_in:3600});
+    if(pathname==='/api/auth/logout') return Response.json({authenticated:false});
+    if(pathname==='/api/drive/named/live-feed.json')return Response.json({file:{id:'fixtureHead01'}});
+    if(pathname==='/api/drive/file/fixtureHead01/media')return Response.json(head);
+    const match=pathname.match(/fixturePage0([123])/);
+    assert.ok(match);
+    const n=Number(match[1]);reads.push(n);
+    if(n===1 && status!==200)return Response.json({error:'temporary failure'},{status});
+    return new Response([first,second,third][n-1].bytes);
+  });
+  await drive.passwordSignIn('fixture','fixture');
+  const read=()=>drive.readArchive(Promise.resolve(base));
+  assert.deepEqual((await read()).items.map(x=>x.id),['compacted-post']);
+  assert.deepEqual(reads,[2,1]);
+  head=third.page;
+  assert.equal((await read()).live_degraded,'page_read_http_503');
+  assert.deepEqual(reads,[2,1,3,1]);
+  status=200;
+  const completed=await read();
+  assert.deepEqual(reads,[2,1,3,1,1]);
+  assert.equal(completed.liveSequence,3);
+  assert.deepEqual(completed.items.map(x=>x.id),['compacted-post','live-post-1','live-post-2','live-post-3']);
+  drive.clearSession();
+  await drive.passwordSignIn('fixture','fixture');
+  status=503;
+  assert.equal((await read()).live_degraded,'page_read_http_503');
+  status=401;
+  await assert.rejects(read(),{status:401});
+  await drive.passwordSignIn('fixture','fixture');
+  status=200;
+  reads.length=0;
+  await read();
+  assert.deepEqual(reads,[3,2,1]);
+});

@@ -13,6 +13,12 @@ const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
 let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null;
 let journal=createJournal();
+// Session-only and size-bounded; never persist private archive pages.
+const liveReplay=new Map();
+let liveReplayBytes=0;
+const clearLiveReplay=()=>{liveReplay.clear();liveReplayBytes=0;};
+const MAX_LIVE_REPLAY_BYTES=64*1024*1024;
+const MAX_LIVE_REPLAY_PAGES=1024;
 let registryCache=null, writeToken='', writeExpires=0;
 let analysisCache=null;
 let descriptiveCache=null;
@@ -109,7 +115,7 @@ export function clearSession() {
   descriptiveCache=null;
   const previous=sessionToken;
   token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
-  generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
+  generation++; journal=createJournal(); clearLiveReplay(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
   if(previous && authBase()) {
@@ -332,13 +338,25 @@ async function loadArchive(basePromise) {
     step='head_read';
     const head=file?await json('files/'+file.id+'?alt=media'):null;
     step='sequence';
-    return await read(base,head,async cursor=>{
+    const snapshot=await read(base,head,async cursor=>{
       step='page_read';
-      const bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
-      if(await checksum(bytes)!==cursor.sha) throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
+      if(current!==generation) throw new Error('Сеанс завершено.');
+      const key=cursor.id+':'+cursor.sha;
+      let bytes=liveReplay.get(key);
+      if(!bytes) {
+        bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
+        if(await checksum(bytes)!==cursor.sha) throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
+        if(current!==generation) throw new Error('Сеанс завершено.');
+        if(liveReplay.size<MAX_LIVE_REPLAY_PAGES && liveReplayBytes+bytes.length<=MAX_LIVE_REPLAY_BYTES) {
+          liveReplay.set(key,bytes);liveReplayBytes+=bytes.length;
+        }
+      }
       step='page_invalid';
       return parseJson(new TextDecoder().decode(bytes));
     });
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    if(!snapshot.live_degraded) clearLiveReplay();
+    return snapshot;
   } catch(error) {
     if(current!==generation || error?.status===401 || error?.message==='Сеанс завершено.') throw error;
     const code=error?.status;
