@@ -328,7 +328,7 @@ async function readBaseArchive() {
 export function readVerifiedBase() {
   return readBaseArchive();
 }
-async function loadArchive(basePromise) {
+async function loadArchive(basePromise,onProgress) {
   const read=journal, current=generation;
   const base=await basePromise;
   if(current!==generation) throw new Error('Сеанс завершено.');
@@ -353,7 +353,7 @@ async function loadArchive(basePromise) {
       }
       step='page_invalid';
       return parseJson(new TextDecoder().decode(bytes));
-    });
+    },progress=>{if(current===generation)onProgress?.(progress);});
     if(current!==generation) throw new Error('Сеанс завершено.');
     if(!snapshot.live_degraded) clearLiveReplay();
     return snapshot;
@@ -367,9 +367,9 @@ async function loadArchive(basePromise) {
     throw error;
   }
 }
-export function readArchive(basePromise) {
+export function readArchive(basePromise,onProgress) {
   if (archiveFlight) return archiveFlight;
-  const run = loadArchive(basePromise ?? readBaseArchive())
+  const run = loadArchive(basePromise ?? readBaseArchive(),onProgress)
     .finally(() => { if (archiveFlight === run) archiveFlight = null; });
   archiveFlight = run;
   return run;
