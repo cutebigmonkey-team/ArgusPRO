@@ -1,5 +1,5 @@
 import * as drive from './drive.mjs';
-import {readArchiveCache, clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
+import {clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
 import {ensureApp, ensureStyles} from './shell-load.mjs';
 import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
@@ -208,7 +208,7 @@ window.ArgusCloud = {
     control.clear();
     comments.clear();
     generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
-    hydrating=false;
+    hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
@@ -234,24 +234,11 @@ function healMapsStub() {
 const mapsRoot = document.getElementById('app-root');
 if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
-  let opening = snapshot;
-  let cachedOpen = false;
-  if (pendingArchive) {
-    const cached = await Promise.race([
-      readArchiveCache(),
-      new Promise(resolve => setTimeout(() => resolve(null), 180)),
-    ]);
-    if (current !== generation) return;
-    if (cached && Array.isArray(cached.items) && cached.items.length) {
-      opening = cached;
-      cachedOpen = true;
-    }
-  }
-  sources=rows; activeSnapshot=opening; analysisWarning='';
+  sources=rows; activeSnapshot=snapshot; analysisWarning='';
   archivePhase=pendingArchive?'loading':'ready'; archiveError='';
-  update(opening,null,''); ArgusCloud.authenticated = true;
+  update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
-  login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
+  login.hidden = true; root.hidden = false; document.title = 'ARGUS';
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
@@ -263,40 +250,74 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
     if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
     control.apply();
     if(booted) window.dispatchEvent(new PopStateEvent('popstate'));
-  }).catch(e=>{if(current===generation){archivePhase='error';archiveError=e.message;status.textContent=e.message;ArgusCloud.syncAiArchive?.(activeSnapshot);}});
+  }).catch(e=>optionalReadError(e,current,'Налаштування'));
   if (!booted) { await ensureApp(); await window.ArgusModule(); booted = true; }
   else window.dispatchEvent(new PopStateEvent('popstate'));
   control.apply();
   if (current !== generation) {root.replaceChildren(); return;}
   let lastRefresh=0;
   refreshTimer = setInterval(() => {if (!document.hidden&&Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh();}}, 1000);
-  if(pendingArchive) void hydrateWorkspace(current);
+  if(pendingArchive) {
+    void hydrateWorkspace(current);
+    void refreshSources(current);
+  }
   else void refreshAnalysis(snapshot,current);
+}
+function optionalReadError(error,current,label) {
+  if(current!==generation) return;
+  if(error.status===401) ArgusCloud.logout(error.message);
+  else status.textContent=label+': '+error.message;
+}
+let sourcesFlight=null;
+function refreshSources(current) {
+  if(sourcesFlight?.generation===current) return sourcesFlight.promise;
+  const revision=sourceRevision;
+  const promise=drive.readSources().then(rows=>{
+    if(current!==generation || revision!==sourceRevision || JSON.stringify(rows)===JSON.stringify(sources)) return;
+    sources=rows; sourceRevision++;
+    update(activeSnapshot,currentAnalysis,analysisWarning);
+    if(location.hash==='#/sources') redraw();
+  }).catch(e=>optionalReadError(e,current,'Джерела')).finally(()=>{
+    if(sourcesFlight?.promise===promise) sourcesFlight=null;
+  });
+  sourcesFlight={generation:current,promise};
+  return promise;
+}
+function applyInitialArchive(snapshot) {
+  if(snapshot===activeSnapshot || (!snapshot.items.length && activeSnapshot?.items?.length)) return;
+  activeSnapshot=snapshot; publishedAnalytics=null;
+  archivePhase='ready'; archiveError='';
+  update(snapshot,null,'');
+  redraw();
 }
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
-  archivePhase='loading'; archiveError='';
   try {
-    const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
+    const basePromise=drive.readVerifiedBase();
+    const base=await basePromise;
     if(current!==generation) return;
-    sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
+    if(base.items.length) applyInitialArchive(base);
+    const snapshot=await drive.readArchive(basePromise);
+    if(current!==generation) return;
+    applyInitialArchive(snapshot);
     archivePhase='ready'; archiveError='';
-    update(snapshot,null,'Оцінки звіряються з архівом');
-    redraw();
-    await refreshAnalysis(snapshot,current);
+    ArgusCloud.syncAiArchive?.(activeSnapshot);
+    await refreshAnalysis(activeSnapshot,current);
     void ArgusCloud.keywords.refresh();
   } catch(e) {
     if(current!==generation) return;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
+    else if(activeSnapshot?.items?.length) status.textContent=e.message;
     else {
       archivePhase='error';
-      archiveError=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
+      archiveError=e.message || 'Не вдалося завантажити архів. Спробуйте «Оновити».';
       status.textContent=archiveError;
       ArgusCloud.syncAiArchive?.(activeSnapshot);
+      if(location.hash==='#/' || location.hash==='#/feed') redraw();
     }
   } finally {
-    hydrating=false;
+    if(current===generation) hydrating=false;
   }
 }
 function update(snapshot,analysis,warning='') {
@@ -337,11 +358,11 @@ async function refresh() {
   void ArgusCloud.keywords.refresh();
   if(location.hash==='#/comments') void comments.refresh().catch(e=>{status.textContent=e.message;});
   try {
-    const revision=sourceRevision;
     const details=Date.now()-lastDetails>=60000;
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
-    if(snapshot!==activeSnapshot) {
+    if(snapshot!==activeSnapshot && (snapshot.items.length || !activeSnapshot?.items?.length)) {
+      archivePhase='ready'; archiveError='';
       const ids=new Set((activeSnapshot?.items||[]).map(p=>p.id));
       const fresh=snapshot.items.filter(p=>!ids.has(p.id));
       if(control.preferences().notifications.priority==='critical') {
@@ -358,20 +379,27 @@ async function refresh() {
     }
     if((details || lastDetails===0) && !analysisPending) {
       lastDetails=Date.now(); analysisPending=true;
-      void (async()=>{
-        if(control.preferences().notifications.errors) {try{control.observeErrors(await drive.readMonitor());}catch{}}
-        const latest=await drive.readSources();
-        if(current!==generation) return;
-        if(revision===sourceRevision && JSON.stringify(latest)!==JSON.stringify(sources)) {
-          sources=latest; update(activeSnapshot,currentAnalysis,analysisWarning);
-        }
-        await refreshAnalysis(activeSnapshot,current);
-      })().catch(e=>{if(current===generation) status.textContent=e.message;}).finally(()=>{analysisPending=false;});
+      void refreshSources(current);
+      if(control.preferences().notifications.errors) {
+        void drive.readMonitor().then(value=>{
+          if(current===generation) control.observeErrors(value);
+        }).catch(e=>optionalReadError(e,current,'Сповіщення'));
+      }
+      void refreshAnalysis(activeSnapshot,current)
+        .catch(e=>optionalReadError(e,current,'Аналітика'))
+        .finally(()=>{if(current===generation) analysisPending=false;});
     }
   } catch(e) {
     if (current === generation) {
       if ([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
-      else status.textContent = e.message;
+      else {
+        status.textContent=e.message;
+        if(!activeSnapshot?.items?.length) {
+          archivePhase='error'; archiveError=e.message;
+          ArgusCloud.syncAiArchive?.(activeSnapshot);
+          if(location.hash==='#/' || location.hash==='#/feed') redraw();
+        }
+      }
     }
   } finally {busy = false;}
 }
