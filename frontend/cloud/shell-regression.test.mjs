@@ -82,3 +82,18 @@ test('workspace polish is scoped to existing controls and keeps motion and touch
   assert.match(graphite, /@media\(forced-colors:active\)[\s\S]*solid Highlight/);
   assert.doesNotMatch(graphite, /\.source-tabs[^{}]*\{[^{}]*display\s*:\s*none/);
 });
+
+
+test('login discloses actual state of recovery and DSNS signup without an outbound form',()=>{
+  const help=html.slice(html.indexOf('class="login-skin__account-help"'),html.indexOf('id="login-google"'));
+  assert.match(help,/<summary>Забули пароль\?<\/summary>/);
+  assert.match(help,/<summary>Зареєструватися<\/summary>/);
+  assert.match(help,/@dsns\.gov\.ua/);
+  assert.match(help,/Лист не надсилатиметься/);
+  assert.doesNotMatch(help,/<form|<input|type="submit"/);
+});
+test('periodic comments refresh is not gated by post archive hydration',()=>{
+  const refresh=workspace.slice(workspace.indexOf('async function refresh()'),workspace.indexOf('async function openAuthenticatedSession'));
+  assert(refresh.indexOf('comments.refresh()')>0);
+  assert(refresh.indexOf('comments.refresh()')<refresh.indexOf('if(busy || hydrating) return;'));
+});

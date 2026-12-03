@@ -302,3 +302,13 @@ html.dark .login-screen.login-skin{
 .login-methods__divider{display:flex;align-items:center;gap:12px;font-size:13px;margin:24px 0 0}
 .login-methods__divider::before,.login-methods__divider::after{content:"";height:1px;flex:1}
 #cloud-login .login-skin__globe{max-width:none}
+
+
+.login-skin__account-help{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:4px 0 8px}
+.login-skin__account-option summary{box-sizing:border-box;display:flex;align-items:center;min-height:44px;gap:7px;list-style:none;color:var(--login-text);font-size:13px;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+.login-skin__account-option summary::-webkit-details-marker{display:none}
+.login-skin__account-option summary::after{content:'+';font-size:16px;line-height:1;text-decoration:none;color:var(--login-muted)}
+.login-skin__account-option[open] summary::after{content:'−'}
+.login-skin__account-option summary:focus-visible{outline:2px solid var(--login-focus);outline-offset:3px;border-radius:4px}
+.login-skin__account-option p{margin:0 0 8px;max-width:38ch;color:var(--login-muted);font-size:12px;line-height:1.5}
+@media(max-width:390px){.login-skin__account-help{gap:0 9px}}

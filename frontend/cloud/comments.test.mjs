@@ -109,3 +109,20 @@ test('one discussion spans pages, deduplicates rows and orders replies under par
   assert.equal(groups[0].comments[0].text,'Updated');
   assert.equal(threadOrder([{...row,id:'a',parent_id:'b'},{...row,id:'b',parent_id:'a'}]).length,2);
 });
+test('failed remount recovers even when next valid catalog has the same revision',async t=>{
+  const main=dom(t);
+  let unavailable=false;
+  const catalog={revision:'stable',pages:[descriptor('a')],metrics:{comments:1},sources:{}};
+  const controller=createComments({
+    readCommentsCatalog:async()=>{if(unavailable)throw new Error('drive temporary');return catalog;},
+    readCommentsPage:async()=>[row],
+  });
+  await controller.mount(main);await settle();
+  assert.equal(main.querySelectorAll('.comment-row').length,1);
+  unavailable=true;
+  await controller.mount(main);
+  assert.match(main.children[0].textContent,/тимчасово недоступні/);
+  unavailable=false;
+  await controller.refresh();await settle();
+  assert.equal(main.querySelectorAll('.comment-row').length,1);
+});
