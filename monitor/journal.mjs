@@ -10,7 +10,7 @@ export function createJournal() {
     const shown = result && base === previousBase ? result : base;
     return {...shown, live_degraded: reason};
   };
-  async function read(base,head,load) {
+  async function read(base,head,load,onProgress) {
     // A verified base contains every event through its compacted checkpoint.
     // Never fetch that history again on cold start; keep the immutable chain
     // for clients already reading the prior base during publication.
@@ -24,6 +24,9 @@ export function createJournal() {
     if(head && head.last!==last) {
       const pages=[];let nextUpdated;
       let cursor=head, expected=head.last;
+      const total=head.last-last;
+      const report=()=>onProgress?.({verified:head.last-expected,total,pages:pages.length});
+      if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
            !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
@@ -34,6 +37,7 @@ export function createJournal() {
         if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) return verified(base,'incomplete_page');
         pages.push(page.items);
         expected=cursor.first-1; cursor=page.previous;
+        report();
       }
       if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
       for(const page of pages.reverse()) for(const row of page) overlay.set(row.id,row);
