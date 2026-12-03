@@ -1,5 +1,5 @@
 import {
-  FRAME_ALLOWLIST, IFRAME_PERMISSIONS, IFRAME_SANDBOX, LOAD_TIMEOUT_MS, MAPS, PROBE_TIMEOUT_MS,
+  IFRAME_PERMISSIONS, IFRAME_SANDBOX, LOAD_TIMEOUT_MS, MAPS, PROBE_TIMEOUT_MS,
   isFrameAllowed, mapById,
 } from './maps-catalog.mjs';
 import {
@@ -23,7 +23,7 @@ const button = (label, action, cls = '') => {
 
 export function createMaps(drive, {response} = {}) {
   let main, prefs = readPrefs(), shell, aside, stage, note, statusEl, checkedEl, attributionEl;
-  let frameHost, fallbackHost, mediaHost, activeFrame = null, mediaMap = null;
+  let frameHost, fallbackHost, mediaHost, activeFrame = null, mediaMap = null, themeObserver = null;
   let loadTimer = null, epoch = 0, probe = {ok: null, at: null};
   const alive = () => main?.isConnected;
 
@@ -239,9 +239,15 @@ export function createMaps(drive, {response} = {}) {
   return {
     clear() {
       epoch++;
+      themeObserver?.disconnect();
+      themeObserver = null;
+      main?.classList?.remove('dashboard-shell__main--maps');
       releaseInactive();
       main = shell = aside = stage = note = statusEl = checkedEl = attributionEl = null;
       frameHost = fallbackHost = mediaHost = null;
+    },
+    refreshArchive() {
+      if (entry().mode === 'native') mediaMap?.refresh();
     },
     async refresh() {
       const map = entry();
@@ -265,7 +271,17 @@ export function createMaps(drive, {response} = {}) {
     async mount(target) {
       this.clear();
       main = target;
+      main.classList?.add('dashboard-shell__main--maps');
       prefs = readPrefs();
+      themeObserver?.disconnect();
+      themeObserver = new MutationObserver(() => {
+        if (prefs.theme !== 'system' || !shell) return;
+        const next = theme();
+        if (shell.dataset.theme === next) return;
+        shell.dataset.theme = next;
+        if (entry().mode === 'native') mediaMap?.setTheme(next);
+      });
+      if (document.documentElement) themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
       shell = el('section', 'argus-maps');
       shell.dataset.collapsed = String(prefs.panelCollapsed);
       shell.dataset.theme = theme();
@@ -330,10 +346,9 @@ export function createMaps(drive, {response} = {}) {
       body.append(aside, stage);
       shell.append(body);
       shell.append(el('p', 'maps-footnote',
-        (lang() === 'en'
-          ? 'Maps open inside ARGUS when the provider allows embedding. ARGUS does not bypass framing protections. Allowlist: '
-          : 'Карти відкриваються всередині ARGUS, якщо провайдер дозволяє вбудовування. ARGUS не обходить захист iframe. Allowlist: ')
-        + FRAME_ALLOWLIST.join(', ')));
+        lang() === 'en'
+          ? 'Maps open inside ARGUS only when the provider allows embedding. ARGUS does not bypass X-Frame-Options or CSP.'
+          : 'Карти відкриваються всередині ARGUS лише якщо провайдер дозволяє вбудовування. ARGUS не обходить X-Frame-Options і CSP.'));
 
       main.replaceChildren(shell);
       renderNav();

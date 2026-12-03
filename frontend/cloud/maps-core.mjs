@@ -30,8 +30,10 @@ export function writePrefs(prefs, storage = globalThis.localStorage, key = STORA
   }
 }
 
-export function resolveTheme(pref, matchMedia = globalThis.matchMedia) {
+export function resolveTheme(pref, matchMedia = globalThis.matchMedia, root = globalThis.document?.documentElement) {
   if (pref === 'light' || pref === 'dark') return pref;
+  if (root?.classList?.contains('dark')) return 'dark';
+  if (root?.classList?.contains('light')) return 'light';
   try {
     return matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
   } catch {

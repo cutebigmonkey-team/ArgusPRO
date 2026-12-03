@@ -34,6 +34,21 @@ test('ARGUS AI paints before the Drive archive resolves', () => {
   assert.doesNotMatch(workspace, /analysisWarning=pendingArchive/);
 });
 
+test('login does not download maps, television, AI styles, or the WASM shell', () => {
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /manifest\.webmanifest/);
+  assert.match(html, /manifest-src 'self'/);
+  assert.match(html, /href="\.\/mobile\.css"/);
+  assert.doesNotMatch(html, /href="\.\/maps\.css"/);
+  assert.doesNotMatch(html, /href="\.\/television\.css"/);
+  assert.doesNotMatch(html, /href="\.\/rag-chat\.css"/);
+  assert.doesNotMatch(html, /href="\.\/control-center\.css"/);
+  assert.doesNotMatch(html, /src="\.\/app\.js"/);
+  assert.match(workspace, /ensureApp\(/);
+  assert.match(workspace, /ensureStyles\('\.\/maps\.css'\)/);
+  assert.match(workspace, /retainArchive:true/);
+});
+
 test('the assistant cannot collapse to an empty box', () => {
   assert.match(css, /#app-root \.rag-chat\{[^}]*min-height:min\(640px,calc\(100dvh - 120px\)\)/);
   assert.match(ai, /min-height:min\(640px,calc\(100dvh - 120px\)\)/);
