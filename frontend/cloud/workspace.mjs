@@ -277,10 +277,11 @@ function update(snapshot,analysis,warning='') {
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis);
   ArgusCloud.syncAiArchive?.(snapshot);
-  status.textContent = warning || (
+  const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
+  status.textContent = (warning || (
     'Оновлено: ' + (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') +
     (analysis ? ' · Оцінки TypeSafe доступні' : ' · Оцінки TypeSafe очікуються')
-  );
+  )) + tail;
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='';
 async function refreshAnalysis(snapshot,current) {

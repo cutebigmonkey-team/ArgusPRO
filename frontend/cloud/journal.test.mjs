@@ -15,6 +15,22 @@ test('verified compaction skips old pages and resumes deltas without duplicate r
   assert.equal((await createJournal()(compacted,ref(3),()=>assert.fail())).items.length,3);
 });
 
+test('a broken LIVE tail still returns the verified base instead of failing closed',async()=>{
+  const ref=n=>({first:n,last:n,id:'file000000'+n,sha:String(n).padStart(64,'a')});
+  const post=id=>({id,text:id,platform:'rss',files:[],origin:'general',published_at:'2026-11-05T10:00:00Z',observed_at:'2026-11-05T10:00:00Z'});
+  const base={items:[post('a'),post('b')],packages:[],updated_at:'2026-11-05T10:00:00Z',live_checkpoint:ref(2)};
+  const read=createJournal();
+  const missing=await read(base,null,()=>assert.fail('tail must not be fetched'));
+  assert.equal(missing.live_degraded,'missing_head');
+  assert.deepEqual(missing.items.map(p=>p.id),['a','b']);
+  const gap=await read(base,{...ref(2),sha:String(9).padStart(64,'b')},()=>assert.fail('gap must not be fetched'));
+  assert.equal(gap.live_degraded,'gap');
+  assert.equal(gap.items.length,2);
+  const incomplete=await read(base,ref(4),async()=>({previous:null,items:[post('c')]}));
+  assert.equal(incomplete.live_degraded,'incomplete');
+  assert.deepEqual(incomplete.items.map(p=>p.id),['a','b']);
+});
+
 test('disconnect midway through catch-up, retry, duplicate and late publication',async()=>{
   const journal=createJournal(), pages=new Map();
   const ref=n=>({first:n,last:n,id:'file000000'+n,sha:String(n).padStart(64,'0')});
