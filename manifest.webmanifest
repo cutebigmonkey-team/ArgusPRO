@@ -1,0 +1,15 @@
+{
+  "name": "ARGUS PRO",
+  "short_name": "ARGUS",
+  "description": "ARGUS PRO — моніторинг інформаційного простору",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "lang": "uk",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {"src": "./icons/map.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}

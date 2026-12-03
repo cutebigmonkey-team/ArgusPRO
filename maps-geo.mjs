@@ -38,17 +38,20 @@ export const GEO_PLACES = Object.freeze([
   {keys:['житомирська'], label:'Житомирська область', lat:50.25, lng:28.66, level:'region', confidence:0.78},
   {keys:['рівне','rivne'], label:'Рівне', lat:50.6199, lng:26.2516, level:'city', confidence:0.9},
   {keys:['рівненська'], label:'Рівненська область', lat:50.62, lng:26.25, level:'region', confidence:0.78},
-  {keys:['луцьк','lutsk','волинська'], label:'Волинська область', lat:50.75, lng:25.33, level:'region', confidence:0.78},
+  {keys:['луцьк','lutsk'], label:'Луцьк', lat:50.7472, lng:25.3254, level:'city', confidence:0.9},
+  {keys:['волинська'], label:'Волинська область', lat:50.75, lng:25.33, level:'region', confidence:0.78},
   {keys:['тернопіль','ternopil'], label:'Тернопіль', lat:49.5535, lng:25.5948, level:'city', confidence:0.9},
   {keys:['тернопільська'], label:'Тернопільська область', lat:49.55, lng:25.59, level:'region', confidence:0.78},
   {keys:['івано-франківськ','ivano-frankivsk'], label:'Івано-Франківськ', lat:48.9226, lng:24.7111, level:'city', confidence:0.9},
   {keys:['івано-франківська'], label:'Івано-Франківська область', lat:48.92, lng:24.71, level:'region', confidence:0.78},
-  {keys:['ужгород','uzhhorod','закарпатська'], label:'Закарпатська область', lat:48.62, lng:22.3, level:'region', confidence:0.78},
+  {keys:['ужгород','uzhhorod'], label:'Ужгород', lat:48.6208, lng:22.2879, level:'city', confidence:0.9},
+  {keys:['закарпатська'], label:'Закарпатська область', lat:48.62, lng:22.3, level:'region', confidence:0.78},
   {keys:['чернівці','chernivtsi'], label:'Чернівці', lat:48.2917, lng:25.9352, level:'city', confidence:0.9},
   {keys:['чернівецька'], label:'Чернівецька область', lat:48.29, lng:25.93, level:'region', confidence:0.78},
   {keys:['хмельницький','khmelnytskyi'], label:'Хмельницький', lat:49.4229, lng:26.9871, level:'city', confidence:0.9},
   {keys:['хмельницька'], label:'Хмельницька область', lat:49.42, lng:26.99, level:'region', confidence:0.78},
-  {keys:['кропивницький','кіровоград','кіровоградська'], label:'Кіровоградська область', lat:48.51, lng:32.26, level:'region', confidence:0.78},
+  {keys:['кропивницький','kropyvnytskyi','кіровоград'], label:'Кропивницький', lat:48.5079, lng:32.2623, level:'city', confidence:0.88},
+  {keys:['кіровоградська'], label:'Кіровоградська область', lat:48.51, lng:32.26, level:'region', confidence:0.78},
   {keys:['крим','crimea','севастополь','автономна республіка крим'], label:'Крим', lat:45.0, lng:34.0, level:'region', confidence:0.7},
   {keys:['україна','ukraine'], label:'Україна', lat:48.3794, lng:31.1656, level:'country', confidence:0.45},
   {keys:['польща','poland','polska'], label:'Польща', lat:52.2297, lng:21.0122, level:'country', confidence:0.55},
@@ -62,12 +65,31 @@ const REGION_OF_CITY = Object.freeze({
   'Львів':'Львівська область','Запоріжжя':'Запорізька область','Миколаїв':'Миколаївська область','Херсон':'Херсонська область',
   'Донецьк':'Донецька область','Луганськ':'Луганська область','Суми':'Сумська область','Полтава':'Полтавська область',
   'Чернігів':'Чернігівська область','Черкаси':'Черкаська область','Вінниця':'Вінницька область','Житомир':'Житомирська область',
-  'Рівне':'Рівненська область','Тернопіль':'Тернопільська область','Івано-Франківськ':'Івано-Франківська область',
-  'Чернівці':'Чернівецька область','Хмельницький':'Хмельницька область',
+  'Рівне':'Рівненська область','Луцьк':'Волинська область','Тернопіль':'Тернопільська область',
+  'Івано-Франківськ':'Івано-Франківська область','Ужгород':'Закарпатська область',
+  'Чернівці':'Чернівецька область','Хмельницький':'Хмельницька область','Кропивницький':'Кіровоградська область',
 });
 
 function normalize(value) {
   return String(value || '').normalize('NFC').toLocaleLowerCase('uk').trim();
+}
+
+const keyPatterns = new Map();
+function containsKey(raw, key) {
+  if (!key) return false;
+  if (raw === key) return true;
+  let pattern = keyPatterns.get(key);
+  if (!pattern) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u');
+    keyPatterns.set(key, pattern);
+  }
+  return pattern.test(raw);
+}
+
+function placeScore(place, key, raw) {
+  const level = place.level === 'city' ? 3 : place.level === 'region' ? 2 : 1;
+  return (raw === key ? 1000 : 0) + level * 100 + key.length;
 }
 
 export function isSensitiveText(...parts) {
@@ -77,8 +99,20 @@ export function isSensitiveText(...parts) {
 export function resolvePlace(region, {sensitive = false} = {}) {
   const raw = normalize(region);
   if (!raw) return null;
+  let best = null;
+  let bestScore = -1;
   for (const place of GEO_PLACES) {
-    if (!place.keys.some((key) => raw === key || raw.includes(key))) continue;
+    for (const key of place.keys) {
+      if (!containsKey(raw, key)) continue;
+      const score = placeScore(place, key, raw);
+      if (score > bestScore) {
+        best = place;
+        bestScore = score;
+      }
+    }
+  }
+  if (best) {
+    const place = best;
     if (sensitive && place.level === 'city') {
       const regionLabel = REGION_OF_CITY[place.label];
       const regionPlace = regionLabel && GEO_PLACES.find((p) => p.label === regionLabel && p.level === 'region');

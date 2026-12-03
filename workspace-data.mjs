@@ -119,28 +119,46 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
     if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
   }
+  const matchCache = new Map();
+  const encoded = new Map();
   return function response(path) {
+    const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
+    if (encoded.has(cacheKey)) return encoded.get(cacheKey);
+    const payload = respond(path);
+    if (encoded.size >= 32) encoded.delete(encoded.keys().next().value);
+    encoded.set(cacheKey, payload);
+    return payload;
+  };
+  function respond(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
-    const match = posts.filter(p =>
-      (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
-      (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
-      (!q.get('region') || p.region === q.get('region')) &&
-      (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
-      (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
-      withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now));
+    const filterKey=[q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
+    let match=matchCache.get(filterKey);
+    if(!match){
+      match = posts.filter(p =>
+        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
+        (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
+        (!q.get('region') || p.region === q.get('region')) &&
+        (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
+        (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
+        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now));
+      matchCache.set(filterKey, match);
+    }
     let body;
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
-        body = {posts: q.get('sort') === 'discovered_at' ? filtered.sort(newest('discoveredAt')) : filtered}; break;
+        const ordered=q.get('sort')==='discovered_at'?filtered.slice().sort(newest('discoveredAt')):filtered;
+        body = {posts: ordered}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
       case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/maps/geo': {
+        const cacheKey='geo\0'+filterKey+'\0'+(q.get('limit')||'');
+        if(matchCache.has(cacheKey)){body=matchCache.get(cacheKey);break;}
         const aggregated = aggregateGeoPosts(match, {maxPoints: Math.min(250, Number(q.get('limit')) || 250)});
         body = {
           ...aggregated,
@@ -148,16 +166,20 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           totalMatched: match.length,
           note: 'Лише публікації з підтвердженим регіоном. Невідомі місця не отримують координат.',
         };
+        matchCache.set(cacheKey, body);
         break;
       }
       case '/api/maps/geo/posts': {
         const region = String(q.get('region') || '');
         const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
-        const rows = match.filter((p) => {
+        const cacheKey='posts\0'+filterKey+'\0'+region+'\0'+limit;
+        if(matchCache.has(cacheKey)){body=matchCache.get(cacheKey);break;}
+        const matched = match.filter((p) => {
           const sensitive = isSensitiveText(p.title, p.text, p.category);
           const place = resolvePlace(p.region, {sensitive});
           return place && place.id === region;
-        }).slice(0, limit).map((p) => ({
+        });
+        const rows = matched.slice(0, limit).map((p) => ({
           id: p.id,
           title: p.title || p.text.slice(0, 160),
           platform: p.platform,
@@ -168,7 +190,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           url: p.url,
           sourceName: p.sourceName,
         }));
-        body = {region, posts: rows, total: rows.length};
+        body = {region, posts: rows, total: matched.length};
+        matchCache.set(cacheKey, body);
         break;
       }
       case '/api/analytics/summary': {
@@ -203,5 +226,5 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
     }
     return JSON.stringify({status:200,body});
-  };
+  }
 }
