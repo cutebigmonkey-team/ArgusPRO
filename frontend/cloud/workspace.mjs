@@ -81,7 +81,8 @@ let publishedAnalytics=null;
 let pendingCritical=new Map();
 let hydrating=false;
 const badge=document.getElementById('cloud-new');
-let pendingCount=0, lastDetails=0, analysisPending=false;
+let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=false;
+const onFeedRoute=()=>['#/','#/feed','#/dsns'].includes(location.hash);
 const readingOlder=()=> (document.querySelector('.dashboard-shell__wrapper')?.scrollTop || window.scrollY)>80;
 function canUseGoogle(){return drive.secure && drive.ready;}
 function canUsePassword(){return drive.secure && drive.passwordAuthReady;}
@@ -146,7 +147,16 @@ function redraw() {
   if(feed) feed.dispatchEvent(new Event('argus-live-feed'));
   else if(!document.querySelector('.modal-overlay')) window.dispatchEvent(new PopStateEvent('popstate'));
 }
-badge.onclick=()=>{pendingCount=0;badge.hidden=true;redraw();};
+function applyPendingFeed() {
+  pendingCount=0;badge.hidden=true;feedRenderPending=false;redraw();scheduleChrome();
+}
+badge.onclick=applyPendingFeed;
+// Capture the real scroll container. A completed refresh below the fold must
+// not require a new archive revision before the reader can see it at the top.
+document.addEventListener('scroll',event=>{
+  if(!feedRenderPending || !onFeedRoute() || readingOlder()) return;
+  if(event.target===document || event.target===document.querySelector('.dashboard-shell__wrapper')) scheduleChrome();
+},{capture:true,passive:true});
 window.ArgusCloud = {
   control,
   authenticated:false,
@@ -185,7 +195,7 @@ window.ArgusCloud = {
     pendingCritical.clear();
     control.clear();
     comments.clear();
-    generation++; pendingCount=0; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
+    generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
     activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false; sources=[]; sourceRevision++; currentAnalysis=null;
@@ -357,7 +367,11 @@ async function refresh() {
       activeSnapshot=snapshot;
       publishedAnalytics=null;
       update(snapshot,null);
-      if(location.hash==='#/analytics' || !readingOlder()) redraw();
+      if(onFeedRoute()) {
+        if(readingOlder() || document.querySelector('.modal-overlay')) feedRenderPending=true;
+        else if (feedRenderPending) applyPendingFeed();
+        else redraw();
+      } else if(location.hash==='#/analytics' || !readingOlder()) redraw();
       lastDetails=0;
     }
     if((details || lastDetails===0) && !analysisPending) {
@@ -544,19 +558,26 @@ function syncChrome() {
   if (menuBtn.getAttribute('aria-label') !== menuLabel) menuBtn.setAttribute('aria-label', menuLabel);
   const expanded = document.body.classList.contains('cloud-menu-open') ? 'true' : 'false';
   if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
-  const onFeed = ['#/','#/feed','#/dsns'].includes(location.hash);
+  const onFeed = onFeedRoute();
   const header = onFeed ? app.querySelector('.page-header') : null;
   syncFeedNotice(app,header);
+  if(header && feedRenderPending && !readingOlder() && !document.querySelector('.modal-overlay')) applyPendingFeed();
   let chip = app.querySelector('.argus-new-chip');
-  if (header && !badge.hidden) {
+  if (header && (feedRenderPending || !badge.hidden)) {
     if (!chip) {
       chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'argus-new-chip';
-      chip.onclick = () => badge.click();
+      chip.onclick = applyPendingFeed;
     }
-    if (chip.textContent !== badge.textContent) chip.textContent = badge.textContent;
-    if (chip.parentElement !== header) header.append(chip);
+    const floating=feedRenderPending;
+    chip.classList.toggle('argus-new-chip--floating',floating);
+    const label=pendingCount
+      ? (en?'New posts':'Нові публікації')+' · '+pendingCount
+      : (en?'Show feed updates':'Показати оновлення стрічки');
+    if(chip.textContent!==label) chip.textContent=label;
+    const target=floating?app:header;
+    if(chip.parentElement!==target) target.append(chip);
   } else if (chip) chip.remove();
   const postsLink = app.querySelector('.sidebar__nav a[href="#/"]');
   const count = postsLink?.querySelector('.argus-nav-count') || null;

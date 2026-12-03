@@ -97,3 +97,38 @@ test('periodic comments refresh is not gated by post archive hydration',()=>{
   assert(refresh.indexOf('comments.refresh()')>0);
   assert(refresh.indexOf('comments.refresh()')<refresh.indexOf('if(busy || hydrating) return;'));
 });
+
+test('deferred feed updates remain visible while reading and apply at the top without another archive read',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const helper=workspace.slice(workspace.indexOf('function applyPendingFeed()'),workspace.indexOf('window.ArgusCloud ='));
+  let scroll,redraws=0,scheduled=0,older=true,onFeed=true;
+  const wrapper={};
+  const context={
+    pendingCount:5,badge:{hidden:false},feedRenderPending:true,
+    onFeedRoute:()=>onFeed,readingOlder:()=>older,
+    redraw:()=>redraws++,scheduleChrome:()=>scheduled++,
+    document:{querySelector:()=>wrapper,addEventListener:(event,cb,options)=>{
+      assert.equal(event,'scroll');assert.equal(options.capture,true);scroll=cb;
+    }},
+  };
+  runInNewContext(helper,context);
+  scroll({target:wrapper});
+  assert.equal(scheduled,0);
+  assert.equal(redraws,0);
+  older=false;onFeed=false;
+  scroll({target:wrapper});
+  assert.equal(scheduled,0);
+  onFeed=true;
+  scroll({target:{}});
+  assert.equal(scheduled,0);
+  scroll({target:wrapper});
+  assert.equal(scheduled,1);
+  assert.match(workspace,/if\(header && feedRenderPending && !readingOlder\(\)[^\n]+applyPendingFeed\(\)/);
+  assert.match(workspace,/const target=floating\?app:header/);
+  assert.match(css,/#app-root>\.argus-new-chip--floating\{position:fixed/);
+  context.badge.onclick();
+  assert.equal(redraws,1);
+  assert.equal(context.feedRenderPending,false);
+  assert.equal(context.badge.hidden,true);
+  assert.equal(context.pendingCount,0);
+});
