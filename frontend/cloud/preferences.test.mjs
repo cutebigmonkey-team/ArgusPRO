@@ -42,3 +42,41 @@ test('Drive persistence, account isolation, conflict and denied save are real tr
   await assert.rejects(drive.readControlState(),e=>e.status===403);
   await drive.savePreferences({...defaults(),name:'Other user'},null);drive.clearSession();account='owner';await drive.signIn();assert.equal((await drive.readPreferences()).value.name,'Owner display');
 });
+test('password login presents the server identity and saves only account-scoped device preferences',async()=>{
+  const saved=new Map();
+  let account='Franchuk';
+  globalThis.location=new URL('https://argus-test.invalid');
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https://auth-test.invalid'},
+    localStorage:{getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)}};
+  const requests=[];
+  globalThis.fetch=async(path,options)=>{
+    assert.equal(new URL(path).origin,'https://auth-test.invalid');
+    const route=new URL(path).pathname;requests.push(route);
+    if(route==='/api/auth/login') return Response.json({authenticated:true,username:account,role:'reader',session_token:'test-session-token',expires_in:7200});
+    if(route==='/api/auth/logout') return Response.json({authenticated:false});
+    throw new Error('No Drive OAuth request expected: '+route);
+  };
+  const drive=await import('./drive.mjs?password-preferences-test');
+  const {profileDisplayName,passwordPreferenceKey}=await import('./preferences.mjs');
+  await drive.passwordSignIn('  franchuk  ','test-secret');
+  const user=await drive.readIdentity();
+  assert.deepEqual(user,{provider:'password',displayName:'Franchuk',role:'reader'});
+  assert.equal(profileDisplayName(user,{name:' '},'ARGUS'),'Franchuk');
+  const savedFirst=await drive.savePreferences({...defaults(),theme:'dark'},null);
+  assert.equal((await drive.readPreferences()).value.theme,'dark');
+  await assert.rejects(drive.savePreferences(defaults(),null),/іншій вкладці/);
+  assert.equal([...saved.keys()][0],passwordPreferenceKey('Franchuk'));
+  assert(![...saved.values()][0].includes('test-session-token'));
+  drive.clearSession();
+  account='Other';
+  await drive.passwordSignIn('other','test-secret');
+  assert.equal((await drive.readPreferences()).value.theme,'system');
+  drive.clearSession();
+  account='Franchuk';
+  await drive.passwordSignIn('franchuk','test-secret');
+  assert.equal((await drive.readPreferences()).version,savedFirst.version);
+  assert.equal((await drive.readPreferences()).value.theme,'dark');
+  window.localStorage.setItem=()=>{throw new Error('blocked storage');};
+  await assert.rejects(drive.savePreferences(defaults(),savedFirst.version),/Браузер не дозволив/);
+  assert.deepEqual(requests.filter(path=>!['/api/auth/login','/api/auth/logout'].includes(path)),[]);
+});

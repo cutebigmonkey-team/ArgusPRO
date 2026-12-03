@@ -1,6 +1,6 @@
 import {parseJson} from './json-parse.mjs';
 import {createJournal} from './journal.mjs';
-import {validatePreferences,defaults} from './preferences.mjs';
+import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
@@ -16,7 +16,7 @@ let journal=createJournal();
 let registryCache=null, writeToken='', writeExpires=0;
 let analysisCache=null;
 let descriptiveCache=null;
-let authMode='google', sessionToken='', mustChangePassword=false;
+let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
 const controllers=new Set(), urls=new Set();
 const config=window.ARGUS_CLOUD_CONFIG || {};
 function authBase() {
@@ -108,7 +108,7 @@ export function clearSession() {
   analysisCache=null;
   descriptiveCache=null;
   const previous=sessionToken;
-  token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false;
+  token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
   generation++; journal=createJournal(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
@@ -156,6 +156,7 @@ export async function passwordSignIn(username, password) {
       throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
     }
     if (current!==generation) throw new Error('Вхід скасовано.');
+    passwordIdentity=verifiedPasswordIdentity(data);
     authMode='password';
     sessionToken=data.session_token;
     mustChangePassword=!!data.must_change_password;
@@ -544,17 +545,21 @@ export async function saveTvPreferences(preferences) {
 
 // Personal documents live in the signed-in user's My Drive, never the shared archive.
 const personalName='argus-user-settings-v1.json';
+function verifiedPasswordIdentity(session) {
+  if(session.authenticated!==true || typeof session.username!=='string' || !session.username.trim())
+    throw Object.assign(new Error('Не вдалося підтвердити обліковий запис.'),{status:401});
+  return {provider:'password',displayName:session.username.trim(),role:'reader'};
+}
 export async function readIdentity() {
   if(authMode==='password') {
-    const session=await authFetch('/api/auth/session');
-    if(session.authenticated!==true || typeof session.username!=='string' || !session.username.trim())
-      throw Object.assign(new Error('Не вдалося підтвердити обліковий запис.'),{status:401});
-    return {displayName:session.username,role:'reader'};
+    if(!sessionToken || !passwordIdentity || Date.now()>=expires)
+      throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401});
+    return {...passwordIdentity};
   }
   const [about,folder]=await Promise.all([json('about?fields=user(permissionId,displayName,emailAddress,photoLink)'),
     json('files/'+config.folderId+'?fields=owners(permissionId),capabilities(canAddChildren),trashed')]);
   if(!about.user?.permissionId||folder.trashed)throw new Error('Не вдалося підтвердити обліковий запис.');
-  return {...about.user,role:folder.owners?.some(o=>o.permissionId===about.user.permissionId)?'owner':folder.capabilities?.canAddChildren?'editor':'reader'};
+  return {...about.user,provider:'google',role:folder.owners?.some(o=>o.permissionId===about.user.permissionId)?'owner':folder.capabilities?.canAddChildren?'editor':'reader'};
 }
 async function personalFile() {
   const q=new URLSearchParams({q:`'me' in owners and trashed=false and name='${personalName}'`,
@@ -566,12 +571,24 @@ async function personalFile() {
   return f;
 }
 export async function readPreferences() {
-  if(authMode==='password') return {value:defaults(),version:null};
+  if(authMode==='password') {
+    const key=passwordPreferenceKey((await readIdentity()).displayName);
+    try {return readDevicePreferences(window.localStorage,key);}
+    catch {return {value:defaults(),version:null};}
+  }
   const f=await personalFile();
   return {value:f?validatePreferences(JSON.parse(f.description)):defaults(),version:f?.version||null};
 }
 export async function savePreferences(value,version) {
   value=validatePreferences(value);
+  if(authMode==='password') {
+    if(mustChangePassword)throw new Error('Спочатку змініть тимчасовий пароль.');
+    const current=generation,key=passwordPreferenceKey((await readIdentity()).displayName);
+    if(current!==generation)throw new Error('Сеанс завершено. Увійдіть знову.');
+    let storage;
+    try {storage=window.localStorage;} catch {throw new Error('Браузер не дозволив зберегти налаштування на цьому пристрої.');}
+    return writeDevicePreferences(storage,key,value,version,crypto.randomUUID());
+  }
   const auth=await authorizeWrite();
   const f=await personalFile();
   if((f?.version||null)!==version)throw new Error('Налаштування змінені в іншій вкладці. Оновіть сторінку.');

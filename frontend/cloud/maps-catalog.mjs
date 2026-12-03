@@ -14,7 +14,7 @@ export const PROBE_TIMEOUT_MS = 8000;
 export const LOAD_TIMEOUT_MS = 20000;
 export const STORAGE_KEY = 'argus-maps-v1';
 
-/** @typedef {'native'|'iframe'|'external'} MapMode */
+/** @typedef {'iframe'|'external'} MapMode */
 
 /**
  * @type {ReadonlyArray<{
@@ -25,18 +25,6 @@ export const STORAGE_KEY = 'argus-maps-v1';
  * }>}
  */
 export const MAPS = Object.freeze([
-  {
-    id: 'media',
-    group: 'argus',
-    nameUk: 'Медіакарта',
-    nameEn: 'Media map',
-    url: '',
-    mode: 'native',
-    themeSupport: true,
-    attribution: 'ARGUS Media map · MapLibre GL · Tiles © Esri · © OpenStreetMap contributors',
-    noteUk: 'Власна медіакарта ARGUS: кластери, теплова карта та фільтри над архівом. Невідомі місця без координат. Не є оперативним військовим трекером.',
-    noteEn: 'Native ARGUS media map: clusters, heatmap and archive filters. Unknown places stay unlocated. Not an operational military tracker.',
-  },
   {
     id: 'dimap',
     group: 'argus',
@@ -163,7 +151,7 @@ export function mapById(id) {
 }
 
 export function defaultMapId() {
-  return 'media';
+  return 'dimap';
 }
 
 export function themedExternalUrl(entry, theme) {

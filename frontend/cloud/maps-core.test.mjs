@@ -3,17 +3,17 @@ import assert from 'node:assert/strict';
 import {FRAME_ALLOWLIST, MAPS, defaultMapId, isFrameAllowed, mapById, themedExternalUrl} from './maps-catalog.mjs';
 import {catalogGroups, mapModeLabel, openUrlFor, probeReachability, readPrefs, resolveTheme, writePrefs} from './maps-core.mjs';
 
-test('catalog is a single ARGUS maps list with provider maps plus Media and DiMap', () => {
-  assert.equal(MAPS.length, 10);
+test('catalog is a single ARGUS maps list with nine provider maps and no Media map', () => {
+  assert.equal(MAPS.length, 9);
   assert.ok(MAPS.every((m) => m.group === 'argus'));
-  assert.ok(mapById('media'));
+  assert.equal(mapById('media'), null);
   assert.ok(mapById('dimap'));
   for (const id of ['nahr', 'mapa-ua', 'alerts', 'deepstate', 'ukrdaily', 'ria', 'globalmap', 'bezsvitla']) {
     assert.ok(mapById(id), id);
   }
-  assert.equal(defaultMapId(), 'media');
+  assert.equal(defaultMapId(), 'dimap');
   assert.deepEqual(catalogGroups().map((g) => g.id), ['argus']);
-  assert.equal(catalogGroups()[0].items.length, 10);
+  assert.equal(catalogGroups()[0].items.length, 9);
 });
 
 test('iframe maps stay inside the allowlist and open inside ARGUS', () => {
@@ -69,12 +69,14 @@ test('preferences persist selected map and panel state', () => {
     getItem: (k) => store.get(k) ?? null,
     setItem: (k, v) => store.set(k, v),
   };
-  assert.equal(readPrefs(storage).mapId, 'media');
+  assert.equal(readPrefs(storage).mapId, 'dimap');
   assert.equal(writePrefs({mapId: 'deepstate', panelCollapsed: true, theme: 'light'}, storage), true);
   assert.deepEqual(readPrefs(storage), {mapId: 'deepstate', panelCollapsed: true, theme: 'light'});
-  assert.equal(readPrefs(storage, 'missing').mapId, 'media');
+  assert.equal(readPrefs(storage, 'missing').mapId, 'dimap');
+  storage.setItem('argus-maps-v1', JSON.stringify({mapId: 'media', panelCollapsed: true, theme: 'dark'}));
+  assert.deepEqual(readPrefs(storage), {mapId: 'dimap', panelCollapsed: true, theme: 'dark'});
   assert.equal(writePrefs({mapId: 'nope', panelCollapsed: false, theme: 'weird'}, storage), true);
-  assert.equal(readPrefs(storage).mapId, 'media');
+  assert.equal(readPrefs(storage).mapId, 'dimap');
   assert.equal(readPrefs(storage).theme, 'system');
 });
 

@@ -24,6 +24,33 @@ export function validatePreferences(input) {
   if(![0,30,60,300,900].includes(n.frequency)||!['all','critical'].includes(n.priority))throw new Error('Invalid notification frequency/priority');
   return structuredClone(p);
 }
+// A password session does not grant Drive write access. Store only validated
+// presentation preferences for the verified account, never a password or token.
+export function passwordPreferenceKey(username) {
+  const account=String(username??'').trim().normalize('NFC').toLowerCase();
+  if(!account)throw new Error('Обліковий запис не підтверджено.');
+  return 'argus:password-preferences:v1:'+encodeURIComponent(account);
+}
+export function readDevicePreferences(storage,key) {
+  try {
+    const saved=JSON.parse(storage.getItem(key));
+    if(typeof saved?.version==='string' && saved.version) return {value:validatePreferences(saved.value),version:saved.version};
+  } catch {}
+  return {value:defaults(),version:null};
+}
+export function writeDevicePreferences(storage,key,value,version,nextVersion) {
+  const validated=validatePreferences(value);
+  if(readDevicePreferences(storage,key).version!==version) throw new Error('Налаштування змінено в іншій вкладці. Відкрийте їх повторно.');
+  try {
+    storage.setItem(key,JSON.stringify({value:validated,version:nextVersion}));
+    if(readDevicePreferences(storage,key).version!==nextVersion) throw new Error();
+  } catch { throw new Error('Браузер не дозволив зберегти налаштування на цьому пристрої.'); }
+  return {value:validated,version:nextVersion};
+}
+export function profileDisplayName(identity,preferences,fallback) {
+  return String(preferences?.name??'').trim() || String(identity?.displayName??'').trim() ||
+    String(identity?.emailAddress??'').trim() || fallback;
+}
 export function formatDate(value,p,dateOnly=false) {
   const date=new Date(value);if(!Number.isFinite(date.getTime()))return '—';
   return new Intl.DateTimeFormat(p.dateFormat==='iso'?'sv-SE':p.language==='en'?'en-GB':'uk-UA',{
