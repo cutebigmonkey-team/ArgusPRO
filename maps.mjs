@@ -1,12 +1,11 @@
 import {
-  IFRAME_PERMISSIONS, IFRAME_SANDBOX, LOAD_TIMEOUT_MS, MAPS, PROBE_TIMEOUT_MS,
+  IFRAME_PERMISSIONS, IFRAME_SANDBOX, LOAD_TIMEOUT_MS, MAPS,
   isFrameAllowed, mapById,
 } from './maps-catalog.mjs';
 import {
-  catalogGroups, formatCheckedAt, mapModeLabel, openUrlFor, probeReachability, readPrefs, resolveTheme,
+  catalogGroups, formatCheckedAt, mapModeLabel, openUrlFor, readPrefs, resolveTheme,
   statusLabel, writePrefs,
 } from './maps-core.mjs';
-import {createMediaMap} from './media-map.mjs';
 
 const el = (tag, cls = '', text = '') => {
   const n = document.createElement(tag);
@@ -21,10 +20,12 @@ const button = (label, action, cls = '') => {
   return n;
 };
 
-export function createMaps(drive, {response} = {}) {
+export function createMaps() {
   let main, prefs = readPrefs(), shell, aside, stage, note, statusEl, checkedEl, attributionEl;
-  let frameHost, fallbackHost, mediaHost, activeFrame = null, mediaMap = null, themeObserver = null;
-  let loadTimer = null, epoch = 0, probe = {ok: null, at: null};
+  let frameHost, fallbackHost, activeFrame = null, themeObserver = null;
+  let loadTimer = null, epoch = 0, checkedAt = null;
+  let catalog, collapse, options, original, expand, exit, stageTools, mapTitle, navItems, mobileLayout, systemTheme, themeBar, notice;
+  const tr = (uk, en) => lang() === 'en' ? en : uk;
   const alive = () => main?.isConnected;
 
   function lang() {
@@ -45,8 +46,12 @@ export function createMaps(drive, {response} = {}) {
     if (!statusEl) return;
     statusEl.dataset.status = status;
     statusEl.textContent = statusLabel(status, lang());
+    if (notice) {
+      notice.hidden = status !== 'loading';
+      notice.textContent = statusLabel(status, lang());
+    }
   }
-  function setChecked(at = probe.at) {
+  function setChecked(at = checkedAt) {
     if (!checkedEl) return;
     checkedEl.textContent = (lang() === 'en' ? 'Last check: ' : 'Остання перевірка: ') + formatCheckedAt(at, lang());
   }
@@ -61,97 +66,61 @@ export function createMaps(drive, {response} = {}) {
     }
     if (frameHost) frameHost.replaceChildren();
   }
-  function destroyMedia() {
-    mediaMap?.clear();
-    mediaMap = null;
-    if (mediaHost) mediaHost.replaceChildren();
-  }
   function releaseInactive() {
     destroyFrame();
-    destroyMedia();
     if (fallbackHost) fallbackHost.hidden = true;
     if (frameHost) frameHost.hidden = true;
-    if (mediaHost) mediaHost.hidden = true;
-  }
-
-  async function checkAvailability(map) {
-    setStatus('checking');
-    if (map.mode === 'native') {
-      probe = {ok: true, at: new Date().toISOString()};
-      setChecked();
-      setStatus('ready');
-      return probe;
-    }
-    if (map.mode === 'external') {
-      const result = await probeReachability(openUrlFor(map, theme()), {timeoutMs: PROBE_TIMEOUT_MS});
-      probe = result;
-      setChecked();
-      setStatus(result.ok ? 'blocked' : 'unavailable');
-      return result;
-    }
-    const url = map.embedUrl || map.url;
-    const result = await probeReachability(url, {timeoutMs: PROBE_TIMEOUT_MS});
-    probe = result;
-    setChecked();
-    setStatus(result.ok ? 'loading' : 'unavailable');
-    return result;
   }
 
   function showFallback(map, reason) {
     destroyFrame();
-    destroyMedia();
     frameHost.hidden = true;
-    mediaHost.hidden = true;
     fallbackHost.hidden = false;
     fallbackHost.replaceChildren();
     const card = el('div', 'maps-fallback');
-    card.append(el('h2', '', map.nameUk));
-    if (map.disclaimerUk) card.append(el('p', 'maps-disclaimer', map.disclaimerUk));
+    card.append(el('h2', '', tr(map.nameUk, map.nameEn)));
+    if (map.disclaimerUk) card.append(el('p', 'maps-disclaimer', tr(map.disclaimerUk, map.disclaimerEn)));
     const external = map.mode === 'external';
     card.append(el('p', '', reason || (external
       ? (lang() === 'en'
         ? 'This provider forbids embedding. The original opens in a new tab.'
         : 'Провайдер забороняє вбудовування. Оригінал відкривається в новій вкладці.')
-      : map.noteUk)));
+      : tr(map.noteUk, map.noteEn))));
     card.append(el('p', 'maps-attr', map.attribution));
-    const url = openUrlFor(map, theme());
+    const url = originalUrl(map);
     if (url) {
       const open = el('a', 'maps-primary', lang() === 'en' ? 'Open original resource' : 'Відкрити оригінальний ресурс');
       open.href = url;
       open.target = '_blank';
       open.rel = 'noopener noreferrer';
-      card.append(open);
+      const actions = el('div', 'maps-fallback-actions');
+      if (!external) actions.append(button(tr('Оновити карту', 'Refresh map'), () => selectMap(map.id, {persist: false, force: true})));
+      actions.append(open);
+      card.append(actions);
     }
     fallbackHost.append(card);
     setStatus(external ? 'external' : 'unavailable');
   }
 
-  function openOriginal(map = entry()) {
-    const url = openUrlFor(map, theme());
-    if (!url) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
+  function originalUrl(map) {
+    // Keep a provider's original page distinct from its small embed URL.
+    const url = map.url || '';
+    return map.id === 'mapa-ua'
+      ? url.replace(/mode=(dark|light)/, 'mode=' + theme())
+      : url;
   }
 
-  function mountNative(map) {
-    destroyFrame();
-    fallbackHost.hidden = true;
-    frameHost.hidden = true;
-    mediaHost.hidden = false;
-    mediaMap = createMediaMap({
-      response: response || ((path) => globalThis.ArgusCloud?.response?.(path)),
-      theme: theme(),
-    });
-    void mediaMap.mount(mediaHost, {theme: theme()});
-    attributionEl.textContent = map.attribution;
-    setStatus('ready');
+  function updateOriginal(map = entry()) {
+    const url = originalUrl(map);
+    original.hidden = !url;
+    if (url) original.href = url;
+    else original.removeAttribute('href');
   }
 
   function mountIframe(map) {
-    destroyMedia();
     fallbackHost.hidden = true;
-    mediaHost.hidden = true;
     frameHost.hidden = false;
-    const url = openUrlFor(map, theme()) || map.embedUrl || map.url;
+    const url = openUrlFor(map, theme());
     if (!isFrameAllowed(url)) {
       showFallback(map, lang() === 'en'
         ? 'This domain is outside the ARGUS frame allowlist.'
@@ -161,217 +130,285 @@ export function createMaps(drive, {response} = {}) {
     destroyFrame();
     setStatus('loading');
     const frame = el('iframe', 'maps-frame');
-    frame.title = map.nameUk;
+    frame.title = tr(map.nameUk, map.nameEn);
     frame.loading = 'lazy';
     frame.referrerPolicy = 'no-referrer';
     frame.allow = IFRAME_PERMISSIONS;
     frame.setAttribute('sandbox', IFRAME_SANDBOX);
     frame.setAttribute('allowfullscreen', '');
     activeFrame = frame;
-    frameHost.append(frame);
     const current = epoch;
     loadTimer = setTimeout(() => {
       if (current !== epoch || !alive() || activeFrame !== frame) return;
       setStatus('blank');
-      if (note) note.textContent = lang() === 'en'
-        ? 'The embed is taking too long or may be blank. Use Open original.'
-        : 'Вбудовування довго не відповідає або може бути порожнім. Відкрийте оригінал.';
+      checkedAt = new Date().toISOString();
+      setChecked();
+      showFallback(map, tr(
+        'Карта не відповіла вчасно. Оновіть карту або відкрийте оригінал.',
+        'The map did not respond in time. Refresh the map or open the original.',
+      ));
     }, LOAD_TIMEOUT_MS);
     frame.onload = () => {
       if (current !== epoch || activeFrame !== frame) return;
       if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
-      probe = {ok: true, at: new Date().toISOString()};
+      checkedAt = new Date().toISOString();
       setChecked();
-      setStatus('ready');
+      setStatus('frame'); // A cross-origin load event cannot verify pixels or provider availability.
       if (note) note.textContent = lang() === 'en'
-        ? 'If the frame is blank, the provider blocked embedding in this browser — open the original.'
-        : 'Якщо кадр порожній, провайдер заблокував вбудовування в цьому браузері — відкрийте оригінал.';
+        ? 'If the map stays blank, open the original resource.'
+        : 'Якщо карта не відображається, відкрийте оригінальний ресурс.';
     };
     frame.onerror = () => {
       if (current !== epoch || activeFrame !== frame) return;
-      showFallback(map, lang() === 'en' ? 'iframe failed to load.' : 'Не вдалося завантажити iframe.');
+      showFallback(map, tr('Не вдалося завантажити карту.', 'The embedded map could not load.'));
     };
     // Assign src after listeners so the first paint is tracked.
     frame.src = url;
+    frameHost.append(frame);
     attributionEl.textContent = map.attribution;
   }
 
-  async function selectMap(id, {persist = true} = {}) {
+  function selectMap(id, {persist = true, force = false} = {}) {
     const map = mapById(id) || MAPS[0];
+    if (!force && prefs.mapId === map.id) return;
     prefs.mapId = map.id;
     if (persist) save();
     epoch++;
+    checkedAt = null;
+    setChecked();
     releaseInactive();
-    renderNav();
+    syncNav();
+    updateOriginal(map);
     attributionEl.textContent = map.attribution;
-    if (note) {
-      note.textContent = map.disclaimerUk ? map.disclaimerUk + ' ' + map.noteUk : map.noteUk;
-    }
-    if (map.mode === 'external') {
-      showFallback(map);
-      return;
-    }
-    await checkAvailability(map);
-    if (!alive()) return;
-    if (map.mode === 'native') mountNative(map);
-    else if (map.mode === 'iframe') mountIframe(map);
-    else showFallback(map);
+    note.textContent = tr(map.noteUk, map.noteEn);
+    if (map.mode === 'external') showFallback(map);
+    else mountIframe(map);
+  }
+
+  function setCatalog(open) {
+    shell.dataset.catalogOpen = String(open);
+    collapse.setAttribute('aria-expanded', String(open));
+    collapse.textContent = open
+      ? tr('Сховати каталог', 'Hide catalog')
+      : tr('Вибрати карту', 'Choose a map');
+  }
+
+  function syncNav() {
+    const map = entry();
+    mapTitle.textContent = tr(map.nameUk, map.nameEn);
+    for (const [id, item] of navItems) item.setAttribute('aria-pressed', String(id === map.id));
   }
 
   function renderNav() {
-    aside.replaceChildren();
-    const collapse = button(prefs.panelCollapsed ? '»' : '«', () => {
-      prefs.panelCollapsed = !prefs.panelCollapsed;
-      save();
-      shell.dataset.collapsed = String(prefs.panelCollapsed);
-      collapse.textContent = prefs.panelCollapsed ? '»' : '«';
-      collapse.setAttribute('aria-expanded', String(!prefs.panelCollapsed));
-    }, 'maps-collapse');
-    collapse.setAttribute('aria-label', lang() === 'en' ? 'Toggle map list' : 'Згорнути панель карт');
-    collapse.setAttribute('aria-expanded', String(!prefs.panelCollapsed));
-    aside.append(collapse);
-    const nav = el('nav', 'maps-nav');
-    nav.setAttribute('aria-label', lang() === 'en' ? 'Map catalog' : 'Каталог карт');
+    catalog = el('nav', 'maps-nav');
+    catalog.id = 'argus-map-catalog';
+    catalog.setAttribute('aria-label', tr('Каталог карт', 'Map catalog'));
+    navItems = new Map();
     for (const group of catalogGroups()) {
-      nav.append(el('h2', 'maps-group', lang() === 'en' ? group.labelEn : group.labelUk));
+      catalog.append(el('h2', 'maps-group', tr(group.labelUk, group.labelEn)));
       for (const map of group.items) {
         const b = button('', () => {
-          if (map.mode === 'external') openOriginal(map);
-          void selectMap(map.id);
+          if (map.mode === 'external') window.open(originalUrl(map), '_blank', 'noopener,noreferrer');
+          selectMap(map.id);
+          if (mobileLayout.matches) {
+            setCatalog(false);
+            collapse.focus({preventScroll: true});
+          }
         }, 'maps-item');
-        b.setAttribute('aria-pressed', String(map.id === prefs.mapId));
-        b.append(el('strong', '', lang() === 'en' ? map.nameEn : map.nameUk));
+        b.append(el('strong', '', tr(map.nameUk, map.nameEn)));
         b.append(el('small', '', mapModeLabel(map, lang())));
-        nav.append(b);
+        catalog.append(b);
+        navItems.set(map.id, b);
       }
     }
-    aside.append(nav);
+    aside.append(catalog);
+    syncNav();
   }
 
-  function syncThemeButtons(bar) {
-    for (const b of bar.querySelectorAll('[data-theme]')) {
+  function syncLayout() { setCatalog(!mobileLayout.matches && !prefs.panelCollapsed); }
+
+  function syncFullscreen() {
+    if (!stage) return;
+    const full = document.fullscreenElement === stage || stage.hasAttribute('data-expanded');
+    exit.hidden = !full;
+    expand.setAttribute('aria-pressed', String(full));
+    const focusWasInside = stage.contains(document.activeElement);
+    if (full && !focusWasInside) exit.focus({preventScroll: true});
+    else if (!full && (document.activeElement === exit || document.activeElement === document.body)) expand.focus({preventScroll: true});
+  }
+
+  function closeFullscreen({restoreFocus = true} = {}) {
+    if (stage?.hasAttribute('data-expanded')) {
+      stage.removeAttribute('role');
+      stage.removeAttribute('aria-modal');
+      stage.removeAttribute('aria-label');
+      stage.removeAttribute('data-expanded');
+    }
+    document.body?.classList.remove('argus-map-expanded');
+    if (stage && document.fullscreenElement === stage) void document.exitFullscreen?.().catch(() => {});
+    if (restoreFocus) {
+      syncFullscreen();
+      if (document.fullscreenElement !== stage) expand?.focus({preventScroll: true});
+    }
+  }
+
+  async function openFullscreen() {
+    const target = stage;
+    if (target.requestFullscreen && document.fullscreenEnabled) {
+      try {
+        await target.requestFullscreen();
+        return;
+      } catch { /* iOS and restricted browser contexts also get the inline fallback. */ }
+    }
+    if (target !== stage || !target.isConnected) return;
+    target.setAttribute('data-expanded', '');
+    target.setAttribute('role', 'dialog');
+    target.setAttribute('aria-modal', 'true');
+    target.setAttribute('aria-label', mapTitle.textContent);
+    document.body.classList.add('argus-map-expanded');
+    syncFullscreen();
+  }
+
+  function keepExpandedFocus(event) {
+    if (stage?.hasAttribute('data-expanded') && !stage.contains(event.target)) exit.focus({preventScroll: true});
+  }
+
+  function onEscape(event) {
+    if (event.key === 'Escape' && stage?.hasAttribute('data-expanded')) closeFullscreen();
+  }
+
+  function onSystemTheme() { if (prefs.theme === 'system') syncTheme(); }
+
+  function syncTheme() {
+    if (!shell) return;
+    const next = theme();
+    const changed = shell.dataset.theme !== next;
+    shell.dataset.theme = next;
+    for (const b of themeBar.querySelectorAll('[data-theme]')) {
       b.setAttribute('aria-pressed', String(b.dataset.theme === prefs.theme));
     }
+    const map = entry();
+    updateOriginal(map);
+    if (changed && map.mode === 'iframe' && map.themeSupport) selectMap(map.id, {persist: false, force: true});
   }
 
   return {
     clear() {
       epoch++;
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('keydown', onEscape);
+      document.removeEventListener('focusin', keepExpandedFocus);
+      mobileLayout?.removeEventListener?.('change', syncLayout);
+      systemTheme?.removeEventListener?.('change', onSystemTheme);
+      closeFullscreen({restoreFocus: false});
       themeObserver?.disconnect();
       themeObserver = null;
       main?.classList?.remove('dashboard-shell__main--maps');
       releaseInactive();
       main = shell = aside = stage = note = statusEl = checkedEl = attributionEl = null;
-      frameHost = fallbackHost = mediaHost = null;
+      frameHost = fallbackHost = null;
     },
-    refreshArchive() {
-      if (entry().mode === 'native') mediaMap?.refresh();
-    },
-    async refresh() {
-      const map = entry();
-      if (map.mode === 'native') {
-        mediaMap?.refresh();
-        probe = {ok: true, at: new Date().toISOString()};
-        setChecked();
-        setStatus('ready');
-        return;
-      }
-      if (map.mode === 'iframe' && activeFrame) {
-        const url = activeFrame.src;
-        setStatus('loading');
-        activeFrame.src = 'about:blank';
-        activeFrame.src = url;
-        await checkAvailability(map);
-        return;
-      }
-      await selectMap(map.id, {persist: false});
+    refresh() {
+      if (stage) selectMap(entry().id, {persist: false, force: true});
     },
     async mount(target) {
       this.clear();
       main = target;
       main.classList?.add('dashboard-shell__main--maps');
       prefs = readPrefs();
-      themeObserver?.disconnect();
-      themeObserver = new MutationObserver(() => {
-        if (prefs.theme !== 'system' || !shell) return;
-        const next = theme();
-        if (shell.dataset.theme === next) return;
-        shell.dataset.theme = next;
-        if (entry().mode === 'native') mediaMap?.setTheme(next);
-      });
+      themeObserver = new MutationObserver(() => { if (prefs.theme === 'system') syncTheme(); });
       if (document.documentElement) themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['class']});
       shell = el('section', 'argus-maps');
-      shell.dataset.collapsed = String(prefs.panelCollapsed);
       shell.dataset.theme = theme();
+      systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+      systemTheme.addEventListener?.('change', onSystemTheme);
+      mobileLayout = window.matchMedia('(max-width: 800px)');
+      mobileLayout.addEventListener?.('change', syncLayout);
+      document.addEventListener('fullscreenchange', syncFullscreen);
+      document.addEventListener('keydown', onEscape);
+      document.addEventListener('focusin', keepExpandedFocus);
 
       const top = el('header', 'maps-top');
-      const heading = el('div');
-      heading.append(el('p', 'maps-eyebrow', 'ARGUS / MAPS'), el('h1', '', lang() === 'en' ? 'Maps' : 'Карти'));
+      const heading = el('div', 'maps-heading');
+      heading.append(el('h1', '', tr('Карти', 'Maps')));
       statusEl = el('span', 'maps-status', statusLabel('idle', lang()));
       checkedEl = el('span', 'maps-checked');
-      heading.append(statusEl, checkedEl);
-      top.append(heading);
 
       const tools = el('div', 'maps-tools');
-      tools.append(
-        button(lang() === 'en' ? 'Refresh' : 'Оновити', () => void this.refresh()),
-        button(lang() === 'en' ? 'Open original' : 'Оригінал ↗', () => openOriginal()),
-        button(lang() === 'en' ? 'Fullscreen' : '⛶ На весь екран', () => {
-          const node = stage;
-          const req = node.requestFullscreen?.() || shell.requestFullscreen?.();
-          Promise.resolve(req).catch(() => {
-            if (note) note.textContent = lang() === 'en'
-              ? 'Fullscreen is unavailable in this browser.'
-              : 'Повноекранний режим недоступний у цьому браузері.';
-          });
-        }),
+      expand = button(tr('На весь екран', 'Fullscreen'), () => void openFullscreen(), 'maps-expand');
+      expand.setAttribute('aria-pressed', 'false');
+      original = el('a', 'maps-original', tr('Оригінал ↗', 'Original ↗'));
+      original.target = '_blank';
+      original.rel = 'noopener noreferrer';
+      tools.append(expand, original);
+      options = el('details', 'maps-options');
+      options.append(el('summary', '', tr('Параметри карти', 'Map options')));
+      const optionsBody = el('div', 'maps-options-body');
+      optionsBody.append(
+        statusEl,
+        checkedEl,
+        button(tr('Оновити карту', 'Refresh map'), () => this.refresh()),
       );
-      const themeBar = el('div', 'maps-theme');
+      themeBar = el('div', 'maps-theme');
       themeBar.setAttribute('aria-label', lang() === 'en' ? 'Map chrome theme' : 'Тема панелі карт');
-      for (const [id, label] of [['system', 'Auto'], ['dark', lang() === 'en' ? 'Dark' : 'Темна'], ['light', lang() === 'en' ? 'Light' : 'Світла']]) {
+      for (const [id, label] of [['system', tr('Як у застосунку', 'Follow app')], ['dark', lang() === 'en' ? 'Dark' : 'Темна'], ['light', lang() === 'en' ? 'Light' : 'Світла']]) {
         const b = button(label, () => {
           prefs.theme = id;
           save();
-          shell.dataset.theme = theme();
-          syncThemeButtons(themeBar);
-          const map = entry();
-          if (map.mode === 'native') mediaMap?.setTheme?.(theme());
-          else if (map.mode === 'iframe' && map.themeSupport) void selectMap(map.id, {persist: false});
-          else if (map.mode === 'external' && map.themeSupport) showFallback(map);
+          syncTheme();
         });
         b.dataset.theme = id;
         themeBar.append(b);
       }
-      syncThemeButtons(themeBar);
-      tools.append(themeBar);
-      top.append(tools);
-      shell.append(top);
-
+      for (const b of themeBar.querySelectorAll('[data-theme]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.theme === prefs.theme));
+      }
       note = el('p', 'maps-note');
       note.setAttribute('role', 'status');
-      shell.append(note);
+      optionsBody.append(themeBar, note);
+      options.append(optionsBody);
+      top.append(heading, tools);
+      shell.append(top);
+
+      const picker = el('div', 'maps-picker');
+      mapTitle = el('strong', 'maps-selected');
+      collapse = button('', () => {
+        const open = shell.dataset.catalogOpen !== 'true';
+        if (!mobileLayout.matches) {
+          prefs.panelCollapsed = !open;
+          save();
+        }
+        setCatalog(open);
+      }, 'maps-collapse');
+      collapse.setAttribute('aria-controls', 'argus-map-catalog');
+      picker.append(mapTitle, collapse);
+      shell.append(picker);
 
       const body = el('div', 'maps-body');
       aside = el('aside', 'maps-aside');
       stage = el('div', 'maps-stage');
       frameHost = el('div', 'maps-frame-host');
-      mediaHost = el('div', 'maps-media-host');
       fallbackHost = el('div', 'maps-fallback-host');
-      frameHost.hidden = mediaHost.hidden = fallbackHost.hidden = true;
-      stage.append(frameHost, mediaHost, fallbackHost);
+      frameHost.hidden = fallbackHost.hidden = true;
+      stageTools = el('div', 'maps-stage-tools');
+      exit = button(tr('Вийти з повного екрана', 'Exit fullscreen'), () => closeFullscreen(), 'maps-exit');
+      exit.hidden = true;
+      stageTools.append(exit);
+      notice = el('p', 'maps-notice');
+      notice.setAttribute('role', 'status');
+      notice.hidden = true;
+      stage.append(stageTools, notice, frameHost, fallbackHost);
       attributionEl = el('p', 'maps-attribution');
       stage.append(attributionEl);
       body.append(aside, stage);
       shell.append(body);
-      shell.append(el('p', 'maps-footnote',
-        lang() === 'en'
-          ? 'Maps open inside ARGUS only when the provider allows embedding. ARGUS does not bypass X-Frame-Options or CSP.'
-          : 'Карти відкриваються всередині ARGUS лише якщо провайдер дозволяє вбудовування. ARGUS не обходить X-Frame-Options і CSP.'));
+      shell.append(options);
 
       main.replaceChildren(shell);
       renderNav();
       setChecked(null);
-      await selectMap(prefs.mapId, {persist: false});
+      syncLayout();
+      selectMap(prefs.mapId, {persist: false, force: true});
     },
   };
 }
