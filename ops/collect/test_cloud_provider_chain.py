@@ -16,6 +16,26 @@ TARGETS = ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok')
 
 
 class CloudProviderChainTests(unittest.TestCase):
+    def test_documented_monthly_usage_uses_aggregate_not_daily_subtotal(self):
+        payload = {'data': {
+            'dailyServiceUsages': [{'totalUsageCreditsUsd': 0.02}],
+            'totalUsageCreditsUsdBeforeVolumeDiscount': 1.12,
+            'totalUsageCreditsUsdAfterVolumeDiscount': 0.99,
+        }}
+        for field, amount in (('totalUsageCreditsUsdAfterVolumeDiscount', 0.99),
+                              ('totalUsageCreditsUsdBeforeVolumeDiscount', 1.12)):
+            with self.subTest(field=field), patch.dict(chain._APIFY_USD_CACHE, spent=None), \
+                 patch('source_adapters.http_json', return_value=payload):
+                self.assertEqual(chain._monthly_usage_usd('fixture'), (amount, ''))
+                del payload['data'][field]
+
+    def test_invalid_documented_monthly_total_fails_closed(self):
+        for value in (True, -1, float('nan'), float('inf'), '0', None):
+            data = {'totalUsageCreditsUsdAfterVolumeDiscount': value, 'usageTotalUsd': 0}
+            with self.subTest(value=value), patch.dict(chain._APIFY_USD_CACHE, spent=None), \
+                 patch('source_adapters.http_json', return_value={'data': data}):
+                self.assertIsNone(chain._monthly_usage_usd('fixture')[0])
+
     def setUp(self):
         chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
         chain._BATCH_WAITERS = {}

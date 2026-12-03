@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -280,22 +281,22 @@ def _monthly_usage_usd(token):
     from source_adapters import http_json
     try:
         payload = http_json(f'{apify_base()}/users/me/usage/monthly', token=token)
-        data = _unwrap(payload) or {}
-        spent = None
-        for key in ('usageTotalUsd', 'totalUsageCreditsUsd', 'totalUsageUsd', 'monthlyUsageUsd'):
-            value = data.get(key)
-            if isinstance(value, (int, float)):
-                spent = float(value)
-                break
-        if spent is None and isinstance(data.get('usage'), dict):
-            usage = data['usage']
-            for key in ('USAGE_TOTAL_USD', 'totalUsd', 'SERVICE_USAGE_TOTAL_USD'):
-                value = usage.get(key)
-                if isinstance(value, (int, float)):
-                    spent = float(value)
-                    break
-        if spent is None:
+        data = _unwrap(payload)
+        if not isinstance(data, dict):
             raise ValueError('usage_shape_unknown')
+        # Read the monthly aggregate, never a daily line's subtotal.
+        fields = ('totalUsageCreditsUsdAfterVolumeDiscount',
+                  'totalUsageCreditsUsdBeforeVolumeDiscount',
+                  'usageTotalUsd', 'totalUsageCreditsUsd', 'totalUsageUsd', 'monthlyUsageUsd')
+        present = [(data, key) for key in fields if key in data]
+        usage = data.get('usage')
+        if not present and isinstance(usage, dict):
+            present = [(usage, key) for key in ('USAGE_TOTAL_USD', 'totalUsd', 'SERVICE_USAGE_TOTAL_USD')
+                       if key in usage]
+        spent = present[0][0][present[0][1]] if present else None
+        if type(spent) not in (int, float) or not math.isfinite(spent) or spent < 0:
+            raise ValueError('usage_shape_unknown')
+        spent = float(spent)
         with _APIFY_LOCK:
             _APIFY_USD_CACHE.update(fetched_at=now, spent=spent, error='')
         return spent, ''
