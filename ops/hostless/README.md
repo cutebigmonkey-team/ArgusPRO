@@ -81,3 +81,20 @@ does not mean collection succeeded. No secrets or post bodies are logged.
 
 Rollback: stop Hostless first, confirm it stopped, then restore old writers.
 Leave the durable pending package for replay; do not discard the state database.
+
+
+### Optional native public comment cadence
+
+Set `ARGUS_PUBLIC_COMMENT_POLLING=1` on the existing continuous Hostless worker to
+let its supervisor check for already-due native public comment jobs every 15
+seconds, separate from fenced Drive maintenance. The fast path is off by default
+and uses the same one child, 15-second launch throttle, existing per-post due times
+and upstream Retry-After. It considers only Telegram, YouTube, RSS, WordPress and
+Reddit, passes no provider/official credentials, and does not increase Apify or
+Oracle attempts. It pauses during Drive maintenance, recovery, shutdown, or
+memory/database pressure. Archive publication remains on its normal cadence.
+
+`comments_started` with `poll_mode: public_supervisor` confirms a fast-path launch
+only. Compare `comments_checked` with the verified private comments catalog/page
+before attributing any change in real throughput or feed latency. Access walls,
+source pacing, queue pressure and publication scheduling still apply.

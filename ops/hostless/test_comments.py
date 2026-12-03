@@ -58,6 +58,30 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(row['parent_id'],key('facebook','p1','a'))
         self.c.acknowledge(self.db.execute('SELECT * FROM comment_jobs').fetchone(),self.answer([dict(id='a',text='Edited')]))
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],3)
+    def test_fast_poll_is_native_only_and_shares_the_existing_single_child(self):
+        self.c.sync([{**self.post,'id':'native1','platform':'youtube','url':'https://www.youtube.com/watch?v=abc12345678'}])
+        emit=Mock()
+        proc=Mock();proc.poll.return_value=None
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',
+                'ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture','ARGUS_YOUTUBE_API_KEY':'fixture',
+                'ARGUS_TELEGRAM_SESSION':'fixture'},clear=True),patch('comments_store.subprocess.Popen',return_value=proc) as spawn:
+            self.c.tick(emit,public_only=True)
+            self.addCleanup(self.c.running[3].close)
+            self.assertEqual(self.c.running[1]['id'],'native1')
+            self.assertEqual(spawn.call_args.kwargs['env'],{'ARGUS_ANONYMOUS_ONLY':'1'})
+            self.assertEqual(self.c.next_scan,self.now+15)
+            self.c.tick(emit)
+            self.c.tick(emit,public_only=True)
+            spawn.assert_called_once()
+        emit.assert_called_once_with('comments_started',platform='youtube',poll_mode='public_supervisor')
+
+    def test_fast_poll_with_no_native_job_does_not_delay_the_regular_poll(self):
+        with patch('comments_store.subprocess.Popen') as spawn:
+            self.c.tick(Mock(),public_only=True)
+            spawn.assert_not_called()
+        self.assertEqual(self.c.next_scan,0)
+        self.assertEqual(self.c.due()[0]['id'],self.post['id'])
+
     def test_old_post_new_reply_restart_and_cursor(self):
         self.c.acknowledge(self.job,dict(rows=[dict(id='a',text='One')],status='partial',cursor={'page':'next'}))
         self.now+=31
