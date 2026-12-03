@@ -19,6 +19,10 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
   const tr=text=>preferences.language==='en'?(dictionary[text]||interfaceEnglish[text]||text):text;
   const button=(text,action)=>{const b=el('button',text,'btn btn--secondary');b.type='button';b.onclick=action;return b;};
   const link=(text,href)=>{const a=el('a',text,'btn btn--secondary');a.href=href;return a;};
+  const standaloneLink=(text,href)=>{
+    const a=link(text+' · '+t('нова вкладка','new tab'),href);
+    a.target='_blank';a.rel='noopener noreferrer';return a;
+  };
   function field(parent,title,value,options=null,type='text') {
     const label=el('label','','control-field');label.append(el('span',title));
     const input=el(options?'select':'input');
@@ -277,7 +281,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
         card.append(el('p',t('Записів у поточному архіві: ','Records in current archive: ')+(snapshot?.items?.length??'—')),
           el('p',t('Остання синхронізація: ','Last synchronization: ')+(snapshot?.updated_at?formatDate(snapshot.updated_at,preferences):'—')),
           el('p',t('Цей розділ лише показує стан архіву й не видаляє дані.','This page only shows archive status; it does not delete data.')),
-          link(t('Відкрити архів','Open archive'),'./archive/'));
+          standaloneLink(t('Відкрити архів','Open archive'),'./archive/'));
       } else if(section==='collectors') {
         const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','reddit','gdelt'];
         const rows=state?.sources||monitor?.sources||Object.values(monitor?.live?.sources||{});
@@ -285,7 +289,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
         for(const platform of [...new Set([...platforms,...rows.map(r=>r.platform).filter(Boolean)])]) {
           const matches=rows.filter(r=>r.platform===platform),summary=monitor?.coverage?.platforms?.[platform],tr=el('tr');tr.append(el('td',platform.toUpperCase()),el('td',String(summary?.registered??matches.length)),el('td',summary?t('Успішно за 5 хв: ','Successful in 5 min: ')+summary.successful_sources_5m+' · '+t('Додано в архів за годину: ','Archived in 1 hour: ')+(summary.new_posts_1h??'—'):[...new Set(matches.map(r=>r.status||r.collector_status).filter(Boolean))].join(', ')||t('Немає даних у звіті','No data in report')));table.append(tr);
         }
-        const wrap=el('div','','control-table');wrap.append(table);card.append(wrap,link(t('Повний моніторинг','Full monitoring'),'./monitor/'));
+        const wrap=el('div','','control-table');wrap.append(table);card.append(wrap,standaloneLink(t('Повний моніторинг','Full monitoring'),'./monitor/'));
       } else {
         const facts=el('dl','','control-facts');
         const time=value=>value?formatDate(value,preferences):'—';
