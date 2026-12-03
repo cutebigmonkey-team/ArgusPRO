@@ -102,6 +102,56 @@ class IndexedJournalTests(unittest.TestCase):
         self.assertIsNone(self.store.read_json(HEAD))
         self.assertIsNone(self.store.read_json('collection-cursors.json'))
 
+    def test_startup_can_verify_more_than_512_immutable_pages(self):
+        import hashlib
+        from drive_store import encoded
+        from feed_journal import MAX_REPLAY_PAGES
+        base=self.store.read_json('catalog.json')
+        row=dict(next(iter(self.feed.index.rows())))
+        self.feed.close()
+        previous=None
+        for n in range(1,MAX_REPLAY_PAGES+5):
+            row['text']='verified revision '+str(n)
+            raw=encoded({'items':[row],'previous':previous,'updated_at':f'page-{n}'})
+            digest=hashlib.sha256(raw).hexdigest()
+            previous={'id':self.store.put('live-'+digest+'.json',raw),'sha':digest,'first':n,'last':n}
+        self.store.json(HEAD,previous,mutable=True)
+        self.feed=IndexedFeedJournal(self.store,restore_cursors=False)
+        self.assertEqual(self.feed.index.get(row['id'])['text'],row['text'])
+        self.assertEqual(self.feed.snapshot['updated_at'],f'page-{MAX_REPLAY_PAGES+4}')
+        self.assertEqual(self.store.read_json('catalog.json'),base)
+        self.assertEqual(self.store.read_json(HEAD),previous)
+        self.feed.close()
+        with patch('indexed_journal.MAX_BOOTSTRAP_PAGES',MAX_REPLAY_PAGES):
+            with self.assertRaisesRegex(ValueError,'feed_compaction_required'):
+                IndexedFeedJournal(self.store,restore_cursors=False)
+        self.assertEqual(self.store.read_json(HEAD),previous)
+
+    def test_over_online_limit_preserves_latest_edits_and_metadata(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 11):
+            post_id=1 if n==10 else n
+            package=self.package(post_id,text='article '+str(n)+' '+('x'*400))
+            report=self.report()
+            report['archive_attempt_at']=f'2026-11-13T10:{n:02d}:00Z'
+            self.feed.deliver(package,report)
+        expected=load_snapshot(self.store)
+        self.assertEqual(len(expected['collection_deltas']),8)
+        self.assertTrue(next(row for row in expected['items'] if row['id']=='rss:item1')['text'].startswith('article 10 '))
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512):
+                super().__init__(max_pages=max_pages,max_bytes=3000)
+        with patch('indexed_journal.VerifiedReplay',Tiny), patch('indexed_journal.MAX_REPLAY_PAGES',4):
+            self.feed=IndexedFeedJournal(self.store)
+        self.assertTrue(self.feed.index.get('rss:item1')['text'].startswith('article 10 '))
+        self.assertEqual({p['id']:p for p in self.feed.snapshot['items']},
+                         {p['id']:p for p in expected['items']})
+        self.assertEqual(self.feed.snapshot['updated_at'],expected['updated_at'])
+        self.assertEqual(list(self.feed.snapshot['collection_deltas'].items()),
+                         list(expected['collection_deltas'].items()))
+
+
     def test_windowed_bootstrap_survives_verified_replay_byte_cap(self):
         from verified_replay import VerifiedReplay
         for n in range(1, 10):
