@@ -7,6 +7,32 @@ html { overflow-x: clip; }
 body { overflow-x: clip; max-width: 100%; }
 .post-card img, .cloud-comments img, .login-screen img, .argus-lightbox img { max-width: 100%; }
 button, a, input, select, textarea, summary { touch-action: manipulation; }
+/* Keep feed-only controls in the document flow so neither the live status
+ * nor the mobile date panel can overlap the keyword selector. */
+body.cloud-authenticated #app-root .page-header:has(> label.keyword-tools) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+body.cloud-authenticated #app-root .page-header > label.keyword-tools {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  width: min(100%, 30rem);
+  min-width: 0;
+}
+body.cloud-authenticated #app-root .page-header > label.keyword-tools > select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 480px) {
+  body.cloud-authenticated #app-root .page-header > label.keyword-tools { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 800px) {
   input, select, textarea { font-size: 16px; }
   .login-submit, .login-toggle, .login-form input, #cloud-toolbar button, .sidebar__item, .topbar__search-input, .topbar__date-btn, .topbar__refresh-btn, .comments-load-more, .maps-tools button, .maps-item {
@@ -37,7 +63,6 @@ button, a, input, select, textarea, summary { touch-action: manipulation; }
   .topbar { position: sticky; top: 0; z-index: 6; background: var(--bg-surface, #fff); }
   html.dark .topbar { background: var(--bg-surface, #0f172a); }
   body:not(.argus-filters-open) .topbar__date-btn,
-  body:not(.argus-filters-open) .page-header .keyword-tools,
   body:not(.argus-filters-open) .cloud-comments .filter-row > :not([type="search"]) {
     position: absolute;
     width: 1px;
@@ -49,8 +74,7 @@ button, a, input, select, textarea, summary { touch-action: manipulation; }
     white-space: nowrap;
     border: 0;
   }
-  body.argus-filters-open .topbar__date-btn,
-  body.argus-filters-open .page-header .keyword-tools {
+  body.argus-filters-open .topbar__date-btn {
     position: fixed;
     z-index: 96;
     left: max(12px, env(safe-area-inset-left));
@@ -69,9 +93,7 @@ button, a, input, select, textarea, summary { touch-action: manipulation; }
     box-shadow: var(--shadow-lg, 0 12px 40px rgb(15 23 42 / .18));
   }
   body.argus-filters-open .topbar__date-btn { bottom: calc(var(--argus-tab) + var(--argus-keyboard) + 76px); }
-  body.argus-filters-open .page-header .keyword-tools { bottom: calc(var(--argus-tab) + var(--argus-keyboard) + 136px); }
-  html.dark body.argus-filters-open .topbar__date-btn,
-  html.dark body.argus-filters-open .page-header .keyword-tools { background: var(--bg-surface, #0f172a); }
+  html.dark body.argus-filters-open .topbar__date-btn { background: var(--bg-surface, #0f172a); }
   body.argus-filters-open .cloud-comments .filter-row {
     position: fixed;
     z-index: 96;
