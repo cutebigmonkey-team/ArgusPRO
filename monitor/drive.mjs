@@ -545,6 +545,12 @@ export async function saveTvPreferences(preferences) {
 // Personal documents live in the signed-in user's My Drive, never the shared archive.
 const personalName='argus-user-settings-v1.json';
 export async function readIdentity() {
+  if(authMode==='password') {
+    const session=await authFetch('/api/auth/session');
+    if(session.authenticated!==true || typeof session.username!=='string' || !session.username.trim())
+      throw Object.assign(new Error('Не вдалося підтвердити обліковий запис.'),{status:401});
+    return {displayName:session.username,role:'reader'};
+  }
   const [about,folder]=await Promise.all([json('about?fields=user(permissionId,displayName,emailAddress,photoLink)'),
     json('files/'+config.folderId+'?fields=owners(permissionId),capabilities(canAddChildren),trashed')]);
   if(!about.user?.permissionId||folder.trashed)throw new Error('Не вдалося підтвердити обліковий запис.');
@@ -560,6 +566,7 @@ async function personalFile() {
   return f;
 }
 export async function readPreferences() {
+  if(authMode==='password') return {value:defaults(),version:null};
   const f=await personalFile();
   return {value:f?validatePreferences(JSON.parse(f.description)):defaults(),version:f?.version||null};
 }
