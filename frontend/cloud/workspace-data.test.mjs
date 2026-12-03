@@ -76,3 +76,11 @@ test('the two tab requests partition confirmed sources and preserve unknowns in 
   assert.equal(toPost(items.at(-1)).origin,'unknown');
   assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
 });
+
+test('repeated feed queries reuse one payload and a later sort does not replace it', () => {
+  const response = createWorkspaceData({items:[item('a'), item('b', {published_at:'2026-11-01T12:00:00Z'})]});
+  const first = response('/api/posts');
+  assert.equal(response('/api/posts'), first);
+  response('/api/posts?sort=discovered_at');
+  assert.equal(response('/api/posts'), first);
+});

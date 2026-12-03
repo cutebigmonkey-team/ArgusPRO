@@ -50,7 +50,7 @@ def copy(src,relative):
     if Path(relative).suffix in ('.js','.mjs','.css','.json','.html','.svg','.txt'):
         raw=raw.replace(b'\r\n',b'\n')
     target.write_bytes(raw);expected.add(relative)
-for name in ('app.js','app.wasm','styles.css','archive.css'): copy(web/name,name)
+for name in ('app.js','app.wasm','styles.css','archive.css','login-scene.css','login-theme.js'): copy(web/name,name)
 for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 copy(source/'argus-ai.mjs','argus-ai.mjs')
@@ -60,7 +60,7 @@ for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/nam
 for name in ('maps.mjs','maps.css','maps-catalog.mjs','maps-core.mjs','maps-geo.mjs','media-map.mjs','maplibre-gl.js','maplibre-gl.css'): copy(source/name,name)
 for name in ('maplibre-gl.LICENSE.txt',): copy(source/name,name)
 for name in ('preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
-for name in ('sw.js','manifest.webmanifest'): copy(source/name,name)
+for name in ('sw.js','manifest.webmanifest','pwa-icon-192.png','pwa-icon-512.png'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
@@ -89,6 +89,8 @@ for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
     for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs','json-parse.mjs','archive-cache.mjs'):
         copy(source/name,relative+'/'+name)
+    for name in ('login-scene.css','login-theme.js'):
+        copy(web/name,relative+'/'+name)
     if auth_url:
         sub=html_module.escape(auth_url.rstrip('/'),quote=True)
         page=(target/'index.html').read_text(encoding='utf-8')
