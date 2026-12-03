@@ -144,22 +144,6 @@ function stopLoginWait(kind) {
   loginWait.classList.remove('login-wait--timed');
   loginWaitFill.style.width = '0';
 }
-let archiveCountdown = 0;
-function startArchiveCountdown() {
-  const started = Date.now();
-  clearInterval(archiveCountdown);
-  const tick = () => {
-    if (archivePhase !== 'loading') return;
-    const left = Math.max(0, Math.ceil((drive.DRIVE_TIMEOUT_MS - (Date.now() - started)) / 1000));
-    status.textContent = left > 0 ? `Завантаження архіву · ще до ${left} с` : 'Завантаження архіву · завершую…';
-  };
-  tick();
-  archiveCountdown = setInterval(tick, 250);
-}
-function stopArchiveCountdown() {
-  clearInterval(archiveCountdown);
-  archiveCountdown = 0;
-}
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
   passwordButton.hidden = true;
@@ -233,7 +217,6 @@ window.ArgusCloud = {
     document.body.classList.remove('cloud-authenticated', 'cloud-menu-open', 'argus-filters-open', 'argus-has-filters');
     if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
     root.replaceChildren(); root.hidden = true; toolbar.hidden = true; login.hidden = false;
-    stopArchiveCountdown();
     error.textContent = message; status.textContent = ''; document.title = 'Вхід · ARGUS';
     showLoginPanel('google');
     syncLoginButtons();
@@ -266,10 +249,9 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   }
   sources=rows; activeSnapshot=opening; analysisWarning='';
   archivePhase=pendingArchive?'loading':'ready'; archiveError='';
-  update(opening,null,pendingArchive?(cachedOpen?'Показано збережений архів. Звіряю зі сховищем…':'Завантаження архіву…'):''); ArgusCloud.authenticated = true;
+  update(opening,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
-  if (pendingArchive && !cachedOpen) startArchiveCountdown();
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
@@ -295,13 +277,11 @@ async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
   archivePhase='loading'; archiveError='';
-  if (!archiveCountdown) startArchiveCountdown();
   try {
     const [snapshot,rows]=await Promise.all([drive.readArchive(),drive.readSources()]);
     if(current!==generation) return;
     sources=rows; sourceRevision++; activeSnapshot=snapshot; publishedAnalytics=null;
     archivePhase='ready'; archiveError='';
-    stopArchiveCountdown();
     update(snapshot,null,'Оцінки звіряються з архівом');
     redraw();
     await refreshAnalysis(snapshot,current);
@@ -312,13 +292,11 @@ async function hydrateWorkspace(current) {
     else {
       archivePhase='error';
       archiveError=e.message || 'Не вдалося завантажити архів. Інтерфейс відкрито — спробуйте «Оновити».';
-      stopArchiveCountdown();
       status.textContent=archiveError;
       ArgusCloud.syncAiArchive?.(activeSnapshot);
     }
   } finally {
     hydrating=false;
-    if (archivePhase !== 'loading') stopArchiveCountdown();
   }
 }
 function update(snapshot,analysis,warning='') {
@@ -398,7 +376,6 @@ async function refresh() {
   } finally {busy = false;}
 }
 async function openAuthenticatedSession(current) {
-  status.textContent='Сеанс підтверджено. Відкриваю інтерфейс…';
   await enterWorkspace(drive.emptyArchive(), [], current, {pendingArchive:true});
 }
 button.onclick = async () => {
@@ -486,7 +463,6 @@ document.addEventListener('click', event => {
     document.body.classList.remove('cloud-menu-open'); menu.setAttribute('aria-expanded', 'false');
   }
 });
-const refreshIcon = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
 const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
 function syncChrome() {
   if (!ArgusCloud.authenticated) return;
@@ -499,42 +475,22 @@ function syncChrome() {
     if (!dock) {
       dock = document.createElement('div');
       dock.className = 'argus-dock';
-      const row = document.createElement('div');
-      row.className = 'argus-dock__row';
-      const sync = document.createElement('p');
-      sync.className = 'argus-dock__sync';
-      sync.setAttribute('aria-live', 'polite');
-      const refreshBtn = document.createElement('button');
-      refreshBtn.type = 'button';
-      refreshBtn.className = 'argus-dock__refresh';
-      refreshBtn.innerHTML = refreshIcon;
-      refreshBtn.onclick = () => document.getElementById('cloud-refresh').click();
       const alerts = document.createElement('button');
       alerts.type = 'button';
       alerts.className = 'argus-dock__alerts';
       alerts.onclick = () => document.getElementById('cloud-alerts').click();
-      row.append(sync, refreshBtn);
-      dock.append(row, alerts);
+      dock.append(alerts);
       const user = sidebar.querySelector('.sidebar__user');
       if (user) sidebar.insertBefore(dock, user);
       else sidebar.append(dock);
     }
-    const refreshBtn = dock.querySelector('.argus-dock__refresh');
-    const refreshLabel = en ? 'Refresh data' : 'Оновити дані';
-    if (refreshBtn.getAttribute('aria-label') !== refreshLabel) {
-      refreshBtn.setAttribute('aria-label', refreshLabel);
-      refreshBtn.title = refreshLabel;
-    }
-    const sync = dock.querySelector('.argus-dock__sync');
-    if (sync.textContent !== status.textContent) {
-      sync.textContent = status.textContent;
-      sync.title = status.textContent;
-    }
+    dock.querySelector('.argus-dock__row')?.remove();
     const alerts = dock.querySelector('.argus-dock__alerts');
     const alertSource = document.getElementById('cloud-alerts');
     if (alerts.hidden !== alertSource.hidden) alerts.hidden = alertSource.hidden;
     if (alerts.textContent !== alertSource.textContent) alerts.textContent = alertSource.textContent;
     if (alerts.title !== alertSource.textContent) alerts.title = alertSource.textContent;
+    dock.hidden = alerts.hidden;
   }
   let menuBtn = app.querySelector(':scope > .argus-menu-btn');
   if (!menuBtn) {

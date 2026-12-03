@@ -1,7 +1,7 @@
 [hidden]{display:none!important}
 #cloud-toolbar{display:flex;align-items:center;gap:18px;padding:10px 24px;border-bottom:1px solid var(--border,#dce2e9);background:var(--bg-surface,#fff);color:var(--text-primary,#0f172a);font-size:13px;min-height:54px;flex-wrap:wrap}
-#cloud-toolbar a{color:inherit;text-decoration:none;font-weight:600}
-#cloud-status{margin-left:auto;color:var(--muted-foreground,#64748b)}
+#cloud-toolbar a{color:inherit;text-decoration:none;font-weight:600;margin-right:auto}
+#cloud-status{display:none!important}
 #cloud-toolbar button{border:1px solid var(--border,#dce2e9);border-radius:7px;padding:6px 12px;background:transparent;color:inherit;cursor:pointer}
 html.dark #cloud-toolbar{background:var(--bg-surface,#0f172a);color:var(--text-primary,#e2e8f0);border-bottom-color:var(--border,#1e293b)}
 html.dark #cloud-toolbar button{border-color:var(--border,#334155)}
