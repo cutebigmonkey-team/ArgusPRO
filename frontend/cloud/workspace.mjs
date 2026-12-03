@@ -645,6 +645,44 @@ function syncFeedNotice(app,header) {
   retry.hidden=state!=='degraded';
   notice.dataset.liveReason=/^(?:(?:head_lookup|head_read|page_read)_http_[45]\d{2}|checksum|missing_head|bad_checkpoint|gap|incomplete|incomplete_page|changed|(?:head_lookup|head_read|page_read|page_invalid|sequence)_unavailable)$/.test(failure||'')?failure:'';
 }
+// Add section boundaries to the DOM already produced by the selected filters.
+// Never reorder cards: mixed platform/date order, focus and pagination stay intact.
+function syncUnreadDividers(items,visible,en) {
+  const lists=new Map(), unread=new Set(visible);
+  for(const card of items) {
+    const list=card.parentElement;
+    if(!lists.has(list))lists.set(list,[]);
+    lists.get(list).push(card);
+  }
+  for(const [list,cards] of lists) {
+    const retained=new Set();
+    if(cards.some(card=>unread.has(card.dataset.argusPostId))) {
+      for(let from=0;from<cards.length;) {
+        const first=cards[from], fresh=unread.has(first.dataset.argusPostId);
+        let to=from+1;
+        while(to<cards.length && unread.has(cards[to].dataset.argusPostId)===fresh)to++;
+        let divider=first.previousElementSibling;
+        if(!divider?.classList.contains('feed-read-divider')) {
+          divider=document.createElement('h2');divider.className='feed-read-divider';
+          divider.append(document.createElement('span'),document.createElement('span'));
+          first.before(divider);
+        }
+        retained.add(divider);
+        divider.classList.toggle('feed-read-divider--new',fresh);
+        const [title,count]=divider.children;
+        const label=fresh?(en?'New posts':'Нові публікації'):(en?'Other posts':'Інші публікації');
+        const number=fresh?String(to-from):'';
+        if(title.textContent!==label)title.textContent=label;
+        if(count.textContent!==number)count.textContent=number;
+        if(count.hidden===fresh)count.hidden=!fresh;
+        from=to;
+      }
+    }
+    for(const divider of list.querySelectorAll(':scope > .feed-read-divider')) {
+      if(!retained.has(divider))divider.remove();
+    }
+  }
+}
 function syncUnreadTools(app,header) {
   let tools=app.querySelector('.feed-read-tools');
   if(!header || !onPostsRoute() || initialFeedPending){tools?.remove();return;}
@@ -674,6 +712,7 @@ function syncUnreadTools(app,header) {
     flag.children[0].checked=feedUnread.selected(id);
     if(flag.children[1].textContent!==label)flag.children[1].textContent=label;
   }
+  syncUnreadDividers(items,visible,en);
   const total=feedUnread.count();
   if(!items.length || (!total && !feedUnread.canUndo())){tools?.remove();return;}
   if(!tools){
@@ -689,7 +728,7 @@ function syncUnreadTools(app,header) {
   const selected=visible.filter(id=>feedUnread.selected(id));
   const all=visible.length>0&&selected.length===visible.length;
   const words=[
-    [status,t('Непрочитані: ','Unread: ')+total],
+    [status,t('Непрочитані на екрані: ','Unread on screen: ')+visible.length+t(' · Усього: ',' · Total: ')+total],
     [choose,all?t('Зняти вибір','Clear selection'):t('Вибрати всі на екрані','Select all on screen')],
     [markSelected,t('Позначити вибрані прочитаними','Mark selected as read')+(selected.length?' · '+selected.length:'')],
     [markAll,t('Позначити всі прочитаними','Mark all as read')],

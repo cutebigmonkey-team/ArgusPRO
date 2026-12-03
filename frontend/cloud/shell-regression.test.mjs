@@ -168,3 +168,40 @@ test('unread state prefers publication date, highlights real arrivals, selects, 
   a.bind({provider:'password',displayName:'Different'});assert.equal(a.count(),2);
   assert.ok([...db.values()].every(v=>!v.includes('2026')));
 });
+
+test('inline unread boundaries follow visible sort and filters without moving cards, duplicates or stale labels', async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const refresh=runInNewContext(workspace.slice(workspace.indexOf('function syncUnreadDividers'),workspace.indexOf('function syncUnreadTools'))+'\nsyncUnreadDividers',{
+    document:{createElement:tag=>new Element(tag)},
+  });
+  class Element {
+    constructor(tag,id){this.tag=tag;this.dataset={argusPostId:id};this.children=[];this.className='';this.textContent='';this.hidden=false;
+      this.classList={
+        contains:key=>this.className.split(' ').includes(key),
+        toggle:(key,on)=>{const classes=new Set(this.className.split(' '));if(on)classes.add(key);else classes.delete(key);this.className=[...classes].join(' ');},
+      };
+    }
+    append(...items){for(const item of items){this.children.push(item);item.parentElement=this;}}
+    before(item){const list=this.parentElement;list.children.splice(list.children.indexOf(this),0,item);item.parentElement=list;}
+    remove(){const list=this.parentElement;list.children.splice(list.children.indexOf(this),1);this.parentElement=null;}
+    get previousElementSibling(){const nodes=this.parentElement.children;return nodes[nodes.indexOf(this)-1]||null;}
+    querySelectorAll(){return this.children.filter(e=>e.classList.contains('feed-read-divider'));}
+  }
+  const list=new Element('div');
+  const posts=['other','unread-1','unread-2','seen','unread-3'].map(id=>new Element('article',id));
+  const structure=()=>list.children.map(e=>e.tag==='article'?e.dataset.argusPostId:e.children.map(x=>x.hidden?'':x.textContent).filter(Boolean).join(':'));
+  list.append(...posts);
+  refresh(posts,['unread-1','unread-2','unread-3','filtered-away'],false);
+  assert.deepEqual(structure(),[
+    'Інші публікації','other','Нові публікації:2','unread-1','unread-2','Інші публікації','seen','Нові публікації:1','unread-3',
+  ]);
+  const unchanged=[...list.children];
+  refresh(posts,['unread-1','unread-2','unread-3','filtered-away'],false);
+  assert.deepEqual(list.children,unchanged);
+  refresh(posts,['unread-2'],true);
+  assert.deepEqual(structure(),['Other posts','other','unread-1','New posts:1','unread-2','Other posts','seen','unread-3']);
+  refresh(posts,['filtered-away'],false);
+  assert.deepEqual(list.children,posts);
+  assert.match(workspace,/if\(!header \|\| !onPostsRoute\(\) \|\| initialFeedPending\)/);
+  assert.match(css,/html\.dark #app-root \.feed-read-divider--new/);
+});
