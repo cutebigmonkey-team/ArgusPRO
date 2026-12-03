@@ -51,6 +51,18 @@ test('RIA carries a Russian state-media disclaimer and is not marked embeddable'
   assert.match(ria.noteUk, /не є незалежно перевіреними/i);
 });
 
+test('blocked providers open in a new tab instead of an iframe', () => {
+  for (const id of ['nahr', 'ukrdaily', 'ria']) {
+    const map = mapById(id);
+    assert.equal(map.mode, 'external', id);
+    assert.equal(isFrameAllowed(map.url), false, id);
+    assert.match(map.url, /^https:\/\//);
+    assert.match(map.noteUk, /новій вкладці/);
+    assert.equal(mapModeLabel(map, 'uk'), 'нова вкладка');
+    assert.equal(mapModeLabel(map, 'en'), 'new tab');
+  }
+});
+
 test('preferences persist selected map and panel state', () => {
   const store = new Map();
   const storage = {

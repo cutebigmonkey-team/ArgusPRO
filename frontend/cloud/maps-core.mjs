@@ -57,7 +57,7 @@ export function mapModeLabel(map, lang = 'uk') {
   if (!map) return '';
   if (map.mode === 'native') return 'ARGUS';
   if (map.mode === 'iframe') return lang === 'en' ? 'in ARGUS' : 'в ARGUS';
-  return lang === 'en' ? 'restricted' : 'обмежено';
+  return lang === 'en' ? 'new tab' : 'нова вкладка';
 }
 
 export function statusLabel(status, lang = 'uk') {
@@ -66,7 +66,7 @@ export function statusLabel(status, lang = 'uk') {
     checking: 'Перевірка…',
     loading: 'Завантаження…',
     ready: 'Доступна',
-    external: 'Лише зовнішнє відкриття',
+    external: 'Відкрито в новій вкладці',
     unavailable: 'Недоступна',
     blocked: 'Вбудовування заборонене',
     blank: 'Підозра на порожній кадр',
@@ -76,7 +76,7 @@ export function statusLabel(status, lang = 'uk') {
     checking: 'Checking…',
     loading: 'Loading…',
     ready: 'Available',
-    external: 'External open only',
+    external: 'Opened in a new tab',
     unavailable: 'Unavailable',
     blocked: 'Embedding blocked',
     blank: 'Possible blank frame',
