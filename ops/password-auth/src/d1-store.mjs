@@ -28,7 +28,7 @@ export class D1AuthStore {
     const existing = await this.db.prepare('select username from auth_users where username = ?').bind(ACCOUNT).first();
     if (!existing) {
       await this.db.prepare(
-        `insert into auth_users (username, display, enabled, version, role, salt, hash, must_change, temp_expires, created_at)
+        `insert or ignore into auth_users (username, display, enabled, version, role, salt, hash, must_change, temp_expires, created_at)
          values (?, ?, 1, 1, 'reader', null, null, 0, null, ?)`,
       ).bind(ACCOUNT, 'Franchuk', Math.floor(Date.now() / 1000)).run();
     }
