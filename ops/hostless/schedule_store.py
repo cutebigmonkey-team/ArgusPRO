@@ -64,8 +64,9 @@ def repaired_timeout_retry(row, now):
 
 
 class ScheduleStore:
-    def __init__(self, connection, *, sqlite=False):
+    def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        if not initialize:return
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_schedule (
             id TEXT PRIMARY KEY, source TEXT NOT NULL, health TEXT NOT NULL,
             next_check_at DOUBLE PRECISION NOT NULL, last_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -154,7 +155,7 @@ class ScheduleStore:
                 self.execute('''UPDATE runtime_schedule SET lease_until=? WHERE id=? AND lease_token=?''',
                              (until,source['id'],source['_lease_token']))
 
-    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False):
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None):
         # Reserve the worst-case result size BEFORE starting a source. A Drive
         # outage cannot overfill SQL while an admitted child finishes its work.
         reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
@@ -169,7 +170,8 @@ class ScheduleStore:
         rows=[row for row in rows if (row['next_check_at']<=now or repaired_timeout_retry(row,now))
               and (classes is None or scheduling_class(json.loads(row['source'])) in classes)
               and (platforms is None or json.loads(row['source'])['platform'] in platforms)
-              and json.loads(row['source'])['platform'] not in exclude_platforms]
+              and json.loads(row['source'])['platform'] not in exclude_platforms
+              and (allowed_sources is None or allowed_sources.get(row['id']) == json.loads(row['source']))]
         # Priority grants a bounded head start, never permanent precedence over
         # an older eligible reservation. Stored Retry-After/circuits still gate
         # eligibility above/below; no deadline is shortened by this ordering.
@@ -339,7 +341,14 @@ class ScheduleStore:
         for row in self.execute('SELECT source_id,bytes FROM runtime_results ORDER BY created_at,source_id').fetchall():
             if result and size+row['bytes']>max_bytes:break
             raw=self.execute('SELECT payload FROM runtime_results WHERE source_id=?',(row['source_id'],)).fetchone()
-            if raw:result.append(json.loads(raw['payload']));size+=row['bytes']
+            if raw:
+                payload=json.loads(raw['payload'])
+                if payload['record'].get('bootstrap_stage_only'):
+                    source=self.execute('SELECT enabled,source FROM runtime_schedule WHERE id=?',
+                                        (row['source_id'],)).fetchone()
+                    if not source or not source['enabled'] or json.loads(source['source'])['url']!=payload['record']['url']:
+                        continue  # preserve, but never publish for disabled/replaced configuration
+                result.append(payload);size+=row['bytes']
         return result
 
     def quarantine(self,source,category,now):

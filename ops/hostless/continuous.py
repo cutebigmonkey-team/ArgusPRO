@@ -98,7 +98,7 @@ class Child:
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
             '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
-        if lane=='cloud-http-fallback':
+        if lane in {'cloud-http-fallback','bootstrap-rss'}:
             command.append('--http-only')
         if catchup:
             command.append('--backfill')
