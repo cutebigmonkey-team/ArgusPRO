@@ -65,7 +65,7 @@ export function createPushApi({store,sender=null,clock=()=>Math.floor(Date.now()
     // deployed sender must provide evidence of current end-to-end readiness.
     let ready=false;
     try {
-      ready=typeof sender?.ready==='function'&&await sender.ready()===true&&await publicKey(sender.publicKey);
+      ready=typeof sender?.ready==='function'&&await sender.ready(session)===true&&await publicKey(sender.publicKey);
     }catch {/* Fail closed if the dispatcher health check is unavailable. */}
     if(action==='config')return {data:ready?{ready:true,public_key:sender.publicKey}:configure,status:200};
     if(!ready&&action!=='unsubscribe')return {data:{error:'push_unavailable'},status:503};

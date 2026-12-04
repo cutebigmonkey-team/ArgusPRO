@@ -8,7 +8,7 @@ import {DriveReader} from './drive.mjs';
 import {createHandler} from './handler.mjs';
 import {createPushApi} from './push-api.mjs';
 import {D1PushStore} from './push-store.mjs';
-import {scheduledPush} from './push-scheduler.mjs';
+import {canaryPushSender,scheduledPush} from './push-scheduler.mjs';
 export {ArgusPushCoordinator} from './push-scheduler.mjs';
 
 export default {
@@ -43,8 +43,7 @@ export default {
       drive,
       sessionSecret: env.ARGUS_SESSION_SECRET,
       allowedOrigins,
-      // No sender is deployed yet. The HTTP API therefore refuses activation.
-      push: createPushApi({store:new D1PushStore(env.AUTH_DB)}),
+      push: createPushApi({store:new D1PushStore(env.AUTH_DB),sender:canaryPushSender(env)}),
       bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',
       secureCookies: true,
     });
