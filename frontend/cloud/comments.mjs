@@ -2,18 +2,22 @@ import {safeUrl} from './workspace-data.mjs';
 
 const names={telegram:'Telegram',youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',reddit:'Reddit',rss:'Сайти',wordpress:'WordPress',x:'X',threads:'Threads',tiktok:'TikTok',vk:'VK',ok:'OK',max:'MAX',disqus:'Disqus'};
 const fold=v=>String(v||'').toLocaleLowerCase('uk-UA');
-const day=v=>v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Kyiv'}).format(new Date(v)):'';
+const kyivDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Kyiv'});
+const time=v=>{const n=Date.parse(v);return Number.isFinite(n)?n:-Infinity;};
+const day=v=>v&&Number.isFinite(time(v))?kyivDate.format(new Date(v)):'';
+const publicationTime=row=>{const published=time(row.published_at);return Number.isFinite(published)?published:time(row.collected_at);};
+const newest=(a,b)=>publicationTime(b)-publicationTime(a)||String(a.id).localeCompare(String(b.id));
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;}
 function link(label,url){const n=el('a','comment-link',label);const valid=safeUrl(url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
 export function matches(row,f){
-  const date=day(row.published_at||row.collected_at);
+  const stamp=publicationTime(row),date=Number.isFinite(stamp)?kyivDate.format(stamp):'';
   return (!f.platform||row.platform===f.platform)&&(!f.source||row.source_id===f.source)&&(!f.post||row.post_id===f.post)&&
     (!f.from||date>=f.from)&&(!f.to||date<=f.to)&&(!f.sentiment||row.sentiment===f.sentiment)&&
     (!f.query||fold([row.text,row.author,row.post_text,row.source_name].join(' ')).includes(fold(f.query)));
 }
 export function candidatePages(catalog,f){return catalog.pages.filter(p=>(!f.platform||p.platforms.includes(f.platform))&&
   (!f.source||p.sources.includes(f.source))&&(!f.post||p.posts.includes(f.post))&&(!f.from||day(p.last)>=f.from)&&(!f.to||day(p.first)<=f.to))
-  .sort((a,b)=>b.last.localeCompare(a.last));}
+  .sort((a,b)=>time(b.last)-time(a.last));}
 
 export function groupComments(rows){
   const groups=new Map();
@@ -54,7 +58,9 @@ function commentSection(){
 }
 
 export function createComments(drive){
-  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,rendered=false,pages=[],offset=0,shown=0,list,summary,more,loader,filters={};
+  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,rendered=false,pages=[],offset=0,shown=0,list,summary,more,loader,filters={},pagingObserver=null,pageFailed=false;
+  const moreLabel='Завантажити наступні коментарі';
+  const disconnectPaging=()=>{pagingObserver?.disconnect();pagingObserver=null;};
   const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
@@ -63,8 +69,8 @@ export function createComments(drive){
     const body=el('div','comment-row__body');node.append(body);
     const meta=el('div','comment-post-card__meta');
     meta.append(el('strong','',row.author||'Автор не вказаний'));
-    const stamp=row.published_at||row.collected_at;
-    if(stamp)meta.append(el('time','',(row.published_at?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: ')+new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
+    const published=Number.isFinite(time(row.published_at)),stamp=published?row.published_at:row.collected_at;
+    if(Number.isFinite(time(stamp)))meta.append(el('time','',(published?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: ')+new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
     body.append(meta,el('p','comment-row__text',row.text));
     if(row.parent_id){const parent=el('a','','↳ Відповідь на коментар');parent.href='#comment-'+row.parent_id;
       parent.onclick=e=>{e.preventDefault();const target=document.getElementById('comment-'+row.parent_id);if(target)target.scrollIntoView({block:'center'});else {visibleLimits.set(row.post_id,Infinity);draw();document.getElementById('comment-'+row.parent_id)?.scrollIntoView({block:'center'});}};body.append(parent);}
@@ -88,23 +94,55 @@ export function createComments(drive){
     return node;
   }
   function draw(){
-    // Preserve the reader's visible comment when prepending or updating a page.
-    const anchor=[...list.querySelectorAll('.comment-row')].find(n=>n.getBoundingClientRect().top>=0);
+    // Only anchor when the reader has scrolled into the list. At the top, show
+    // newly loaded comments rather than anchoring a formerly first card.
+    const scroller=main.closest('.dashboard-shell__wrapper');
+    const viewportTop=scroller?.getBoundingClientRect().top??0;
+    const anchor=(scroller?.scrollTop??globalThis.window?.scrollY??0)>80
+      ?[...list.querySelectorAll('.comment-row')].find(n=>n.getBoundingClientRect().top>=viewportTop):null;
     const top=anchor?.getBoundingClientRect().top;
-    list.replaceChildren(...groupComments(selectedRows.values()).map(card));
+    const groups=groupComments([...selectedRows.values()].sort(newest));
+    list.replaceChildren(...groups.map(card));
     if(anchor){const replacement=document.getElementById(anchor.id);if(replacement){
       const delta=replacement.getBoundingClientRect().top-top;
-      const scroller=main.closest('.dashboard-shell__wrapper');
       if(scroller)scroller.scrollTop+=delta;else window.scrollBy(0,delta);
     }}
+    return groups.length;
+  }
+  function paintResults(){
+    const groups=draw();
+    summary.textContent='Коментарів: '+shown+' · Дописів: '+groups+
+      (offset<pages.length?' · Є ще коментарі':'')+(shown>=1500?' · Вікно: до 1500 коментарів':'');
+    more.hidden=offset>=pages.length&&!pageFailed;
+    if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли.'));
+  }
+  function armPaging(){
+    if(pagingObserver||more.hidden||typeof IntersectionObserver!=='function')return;
+    const button=more,current=epoch;
+    // A short first page is not permission to download the rest of the archive.
+    // Load on entering the viewport from below; the button is always available.
+    let outside=false;
+    pagingObserver=new IntersectionObserver(entries=>{
+      if(current!==epoch||!alive()){disconnectPaging();return;}
+      for(const entry of entries){
+        if(entry.target!==button)continue;
+        if(!entry.isIntersecting){outside=true;continue;}
+        if(outside&&!loading&&!button.hidden&&!pageFailed){outside=false;void next();}
+      }
+    },{root:main.closest('.dashboard-shell__wrapper'),rootMargin:'0px 0px 140px 0px'});
+    pagingObserver.observe(button);
   }
   async function next({live=false}={}){
     if(loading||!alive())return;
-    loading=true;more.disabled=true;const current=epoch;let scanned=0;
-    loader.show(live?'Завантажую нові коментарі…':shown?'Завантажую наступні коментарі…':'Завантажую коментарі…');
-    list.setAttribute('aria-busy','true');
+    loading=true;pageFailed=false;more.disabled=true;const current=epoch;let scanned=0,painted=false;
+    // Later pages are non-blocking; do not mark already visible comments busy
+    // (or put a large status/progress bar above them).
+    if(shown)more.textContent=live?'Оновлюю коментарі…':'Завантажую наступні…';
+    else {loader.show('Завантажую свіжі коментарі…');list.setAttribute('aria-busy','true');}
     try{
-      // Bound each interaction to three server-generated pages, never the archive.
+      // Scan at most three candidate pages when hard filters find nothing.
+      // The first successful page paints immediately; newer pages use the
+      // catalog's timestamp bounds, not the order they happened to arrive.
       while(offset<pages.length&&scanned<3){
         const descriptor=pages[offset];let rows=cache.get(descriptor.sha256);
         if(live&&!pendingRefresh.has(descriptor.sha256))break;
@@ -113,24 +151,34 @@ export function createComments(drive){
           cache.set(descriptor.sha256,rows);if(cache.size>12)cache.delete(cache.keys().next().value);}
         if(current!==epoch||!alive())return;
         offset++;scanned++;loadedPages.add(descriptor.sha256);pendingRefresh.delete(descriptor.sha256);
-        for(const row of rows){if(matches(row,filters))selectedRows.set(row.id,row);else selectedRows.delete(row.id);}
-        // A rolling browser window; the durable archive remains fully pageable.
+        let changed=false;
+        for(const row of rows){
+          const existing=selectedRows.get(row.id);
+          if(existing&&(time(row.collected_at)<time(existing.collected_at)||
+            (!live&&time(row.collected_at)===time(existing.collected_at))))continue;
+          if(matches(row,filters)){selectedRows.set(row.id,row);changed=true;}
+          else if(existing){selectedRows.delete(row.id);changed=true;}
+        }
+        // Keep the existing bounded, pageable browser window.
         while(selectedRows.size>1500)selectedRows.delete(selectedRows.keys().next().value);
         shown=selectedRows.size;
+        if(changed){
+          loader.hide();list.setAttribute('aria-busy','false');paintResults();painted=true;
+          if(!live)break;
+        }
       }
-      draw();
-      summary.textContent='Коментарів: '+shown+' · Дописів: '+groupComments(selectedRows.values()).length+
-        (offset<pages.length?' · Є ще коментарі':'')+(shown>=1500?' · Вікно: до 1500 коментарів':'');
-      more.hidden=offset>=pages.length;
-      if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли.'));
-    }catch(e){if(current===epoch){summary.textContent='Не вдалося прочитати коментарі: '+e.message;more.hidden=false;}}
+      if(!painted||more.hidden!==(offset>=pages.length))paintResults();
+    }catch(e){if(current===epoch&&alive()){
+      pageFailed=true;summary.textContent='Не вдалося завантажити наступні коментарі: '+e.message;more.hidden=false;
+    }}
     finally{if(current===epoch){
       loading=false;more.disabled=false;
-      loader.hide();list.setAttribute('aria-busy','false');
+      more.textContent=pageFailed?'Спробувати ще раз':moreLabel;
+      loader.hide();list.setAttribute('aria-busy','false');if(alive())armPaging();
     }}
   }
   function render(){
-    if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
+    if(!alive())return;disconnectPaging();epoch++;loading=false;refreshing=false;pageFailed=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
     const section=commentSection();
     const controls=el('div','filter-row');
     function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
@@ -140,24 +188,32 @@ export function createComments(drive){
     select('Будь-яка тональність','sentiment',[['positive','Позитивна'],['neutral','Нейтральна'],['negative','Негативна'],['unknown','Не оцінено']]);
     const reset=el('button','comments-load-more','Скинути фільтри');reset.onclick=()=>{filters={};render();};controls.append(reset);section.append(controls);
     if(filters.post)section.append(el('p','','Обговорення вибраного допису'));
-    loader=commentLoading();summary=el('p','query-state__label');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more','Завантажити наступні коментарі');more.onclick=next;
+    loader=commentLoading();summary=el('p','query-state__label');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more',moreLabel);more.type='button';more.hidden=true;more.onclick=()=>next();
     section.append(loader.node,summary,list,more);
     section.append(el('p','query-state__label','Показано зібрані коментарі. Обговорення може містити більше відповідей.'));
     main.replaceChildren(section);rendered=true;
     if(!catalog){summary.textContent='Хмарний модуль ще не опублікував індекс коментарів.';more.hidden=true;return;}
     pages=candidatePages(catalog,filters);void next();
   }
-  return {
-    async mount(target){main=target;rendered=false;const current=++epoch;
+  async function mount(target){disconnectPaging();main=target;rendered=false;loading=false;refreshing=true;const current=++epoch;
       const section=commentSection(),initialLoader=commentLoading();
       section.append(initialLoader.node);main.replaceChildren(section);initialLoader.show('Завантажую коментарі…');
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;catalog=value;render();}
-      catch(e){if(current===epoch)main.replaceChildren(el('p','query-state','Коментарі тимчасово недоступні: '+e.message));}},
+      catch(e){if(current===epoch&&alive()){
+        initialLoader.hide();
+        const error=el('p','query-state','Коментарі тимчасово недоступні: '+e.message);error.setAttribute('role','alert');
+        const retry=el('button','comments-load-more','Спробувати ще раз');retry.type='button';retry.onclick=()=>mount(target);
+        section.append(error,retry);
+      }}
+      finally{if(current===epoch)refreshing=false;}}
+  return {
+    mount,
     async refresh(){if(!alive()||loading||refreshing)return;refreshing=true;const current=epoch;
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive()||loading)return;
         // A failed mount leaves only the error paragraph, even if the last
         // cached revision already matches this now-successful read.
         if(!rendered){catalog=value;render();return;}
+        if(!value&&catalog)return; // Keep the last verified page if the index disappears during refresh.
         if(value?.revision!==catalog?.revision){
           const previous=catalog;catalog=value;
           if(!previous||!value){render();return;}
@@ -173,7 +229,8 @@ export function createComments(drive){
           }
         }
         if(pendingRefresh.size)await next({live:true});
-      }finally{if(current===epoch)refreshing=false;}},
-    clear(){epoch++;main=null;catalog=null;rendered=false;cache.clear();loadedPages.clear();pendingRefresh.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
+      }catch{/* A background index read cannot erase already verified comments. */}
+      finally{if(current===epoch)refreshing=false;}},
+    clear(){disconnectPaging();epoch++;main=null;catalog=null;rendered=false;cache.clear();loadedPages.clear();pendingRefresh.clear();selectedRows.clear();visibleLimits.clear();filters={};loading=false;refreshing=false;}
   };
 }
