@@ -1,5 +1,6 @@
 """Selective cloud Actors: native-first fallback, allowlist, shared Apify budget."""
 import asyncio
+from datetime import datetime,timezone
 import json
 import os
 import tempfile
@@ -89,10 +90,10 @@ class CloudProviderChainTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=False), \
                 patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
                 patch.object(chain, 'run_actor', return_value=[
-                    {'id': '1', 'url': 'https://x.com/alice/status/1', 'text': 'hi'},
+                    {'id': '1', 'url': 'https://x.com/alice/status/1', 'text': 'hi', 'createdAt': datetime.now(timezone.utc).isoformat()},
                 ]) as run_actor, \
                 patch('run.collect_existing', new_callable=AsyncMock) as legacy:
-            legacy.return_value = ([], 'robots_denied', [{'tool': 'native_x', 'status': 'robots_denied'}])
+            legacy.return_value = ([], 'no_public_posts', [{'tool': 'native_x', 'status': 'no_public_posts'}])
             items, status, attempts = asyncio.run(
                 collect_source(None, source, 3, actor_token='apify', crawlee_token=''))
         self.assertEqual(status, 'ok')
@@ -101,6 +102,17 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[-1]['tool'], 'apify')
         run_actor.assert_called_once()
         legacy.assert_awaited_once()
+
+    def test_x_fallback_does_not_escalate_publisher_robots_or_login(self):
+        env={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':'','ARGUS_CLOUD_MODE':'fallback'}
+        source={'platform':'x','id':'fixture','url':'https://x.com/alice'}
+        for wall in ('robots_denied','login_required','http_429'):
+            with self.subTest(wall=wall), patch.dict(os.environ,env,clear=True), \
+                 patch('run.collect_existing',new_callable=AsyncMock,return_value=([],wall,[])), \
+                 patch.object(chain,'collect',new_callable=AsyncMock) as remote:
+                _,status,_=asyncio.run(collect_source(None,source,3,actor_token='fake'))
+                self.assertEqual(status,wall)
+                remote.assert_not_called()
 
     def test_fallback_skips_apify_when_native_succeeds(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}

@@ -119,12 +119,31 @@ def collector_environment(run_id):
         for name in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN',
                      'ARGUS_APIFY_DAILY_RUN_BUDGET','ARGUS_APIFY_MONTHLY_USD_BUDGET',
                      'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
-                     'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS','ARGUS_CLOUD_MODE',
-                     'ARGUS_CLOUD_PLATFORMS','ARGUS_APIFY_MIN_INTERVAL_SECONDS',
+                     'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS',
+                     'ARGUS_APIFY_MIN_INTERVAL_SECONDS',
                      'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_X',
                      'ARGUS_APIFY_MAX_USD_PER_RUN_OK'):
             value=os.environ.get(name)
             if value:env[name]=value
+        mode=(os.environ.get('ARGUS_CLOUD_MODE') or '').strip().lower()
+        if mode in {'primary','fallback'}:env['ARGUS_CLOUD_MODE']=mode
+        supported={'facebook','instagram','threads','tiktok','x','vk','ok'}
+        if 'ARGUS_CLOUD_PLATFORMS' in os.environ:
+            parts={p.strip().lower() for p in os.environ['ARGUS_CLOUD_PLATFORMS'].split(',')}
+            env['ARGUS_CLOUD_PLATFORMS']=','.join(sorted(parts & supported))
+        primary=os.environ.get('ARGUS_CLOUD_APIFY_PRIMARY')
+        if primary is not None:
+            parts={p.strip().lower() for p in primary.split(',') if p.strip()}
+            allowed=parts & (supported-{'instagram'})
+            # Preserve an intentional empty list. Do not copy token-like values.
+            if allowed or not parts:env['ARGUS_CLOUD_APIFY_PRIMARY']=','.join(sorted(allowed))
+        timeout=(os.environ.get('ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS') or '').strip()
+        if re.fullmatch(r'[0-9]{2,3}',timeout) and 30<=int(timeout)<=120:
+            env['ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS']=timeout
+        # Never allow a light cloud lane to start local Chromium through a new
+        # transported option. The existing scheduler admission policy owns it.
+        if os.environ.get('ARGUS_CLOUD_SKIP_LOCAL_BROWSER')=='1':
+            env['ARGUS_CLOUD_SKIP_LOCAL_BROWSER']='1'
         # Budget ledger DSN only (no Drive/JSONBin). Prefer dedicated var; else
         # reuse DATABASE_URL under a budget-specific name for Supabase persistence.
         budget_dsn=(os.environ.get('ARGUS_APIFY_BUDGET_DSN') or os.environ.get('DATABASE_URL') or '').strip()
@@ -133,8 +152,17 @@ def collector_environment(run_id):
         for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
             key='ARGUS_CLOUD_ACTOR_'+platform.upper()
             value=os.environ.get(key)
-            if value and re.fullmatch(r'[A-Za-z0-9_~./-]{3,120}', value):
+            if value and not value.lower().startswith('apify_api_') and re.fullmatch(r'[A-Za-z0-9_~./-]{3,120}', value):
                 env[key]=value
+            mode='ARGUS_CLOUD_MODE_'+platform.upper()
+            configured=(os.environ.get(mode) or '').strip().lower()
+            if configured in {'primary','fallback'}:env[mode]=configured
+            key='ARGUS_APIFY_ACTOR_'+platform.upper()
+            if key in os.environ:
+                value=os.environ[key].strip()
+                env[key]=value if not value.lower().startswith('apify_api_') and 3<=len(value)<=120 and re.fullmatch(
+                    r'[A-Za-z0-9_-]+(?:[~/][A-Za-z0-9_-]+)?',value) else ''
+
     env.update(ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1',ARGUS_RUN_ID=run_id,
                PYTHONUNBUFFERED='1',PYTHONDONTWRITEBYTECODE='1')
     return env

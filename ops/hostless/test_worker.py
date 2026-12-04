@@ -88,6 +88,28 @@ class WorkerSafety(unittest.TestCase):
         self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',env)
         self.assertNotIn('ARGUS_CRAWLEE_CLOUD_TOKEN',env)
 
+    def test_hostless_forwards_only_valid_provider_specific_routing(self):
+        config={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':' x,apify_api_do_not_copy ',
+                'ARGUS_CLOUD_PLATFORMS':'','ARGUS_CLOUD_MODE_X':'PRIMARY',
+                'ARGUS_CLOUD_MODE_OK':'arbitrary','ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS':'44',
+                'ARGUS_CLOUD_ACTOR_X':'argus-x-public','ARGUS_APIFY_ACTOR_X':'apidojo/tweet-scraper',
+                'ARGUS_APIFY_ACTOR_OK':'apify_api_do_not_copy','ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'0',
+                'ARGUS_LOGIOVER_ENABLED':'true','ARGUS_SOCIALDATAAPI_REELS_ENABLED':'true'}
+        with patch.dict(os.environ,config,clear=True):
+            env=worker.collector_environment('routing')
+        self.assertEqual(env['ARGUS_CLOUD_APIFY_PRIMARY'],'x')
+        self.assertEqual(env['ARGUS_CLOUD_PLATFORMS'],'')
+        self.assertEqual(env['ARGUS_CLOUD_MODE_X'],'primary')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS'],'44')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_X'],'argus-x-public')
+        self.assertEqual(env['ARGUS_APIFY_ACTOR_X'],'apidojo/tweet-scraper')
+        self.assertEqual(env['ARGUS_APIFY_ACTOR_OK'],'')
+        for key in ('ARGUS_CLOUD_MODE_OK','ARGUS_CLOUD_SKIP_LOCAL_BROWSER',
+                    'ARGUS_LOGIOVER_ENABLED','ARGUS_SOCIALDATAAPI_REELS_ENABLED'):
+            self.assertNotIn(key,env)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':''},clear=True):
+            self.assertEqual(worker.collector_environment('routing')['ARGUS_CLOUD_APIFY_PRIMARY'],'')
+
     def test_every_supported_public_reader_switch_preserves_explicit_on_and_off(self):
         names=('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
                'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
