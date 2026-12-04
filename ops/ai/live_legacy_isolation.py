@@ -78,19 +78,23 @@ def build_isolation(first,second,*,first_read_at,second_read_at,drained_at,now,
             'completed':completed,'unknown':unknown,'entries':len(keys)}
 
 
-def capture_from_approved_archive(archive,*,drained_at,now=time.time,sleep=time.sleep):
+def capture_from_approved_archive(archive,*,drained_at,now=time.time,sleep=time.sleep,stage=lambda _name:None):
     """Only two reads of the single exact ledger file, never an archive tally."""
+    stage('drive_privacy')
     archive.assert_private()
+    stage('drive_first_read')
     first=archive.read_bytes(LEDGER,BYTE_CAP)
     first_at=int(now())
     sleep(1.1)
+    stage('drive_second_read')
     second=archive.read_bytes(LEDGER,BYTE_CAP)
     second_at=int(now())
+    stage('ledger_validation')
     return build_isolation(first,second,first_read_at=first_at,second_read_at=second_at,
                            drained_at=drained_at,now=second_at)
 
 
-def capture_and_hold(archive,db,*,drained_at,now=time.time,sleep=time.sleep):
+def capture_and_hold(archive,db,*,drained_at,now=time.time,sleep=time.sleep,stage=lambda _name:None):
     """Operational composition for an approved existing private runner.
 
     db is an independently authorized TLS/autocommit PostgreSQL session
@@ -100,7 +104,8 @@ def capture_and_hold(archive,db,*,drained_at,now=time.time,sleep=time.sleep):
     """
     if getattr(db,'autocommit',None) is not True or getattr(getattr(db,'info',None),'transaction_status',None)!=0:
         raise ValueError('legacy_isolation_requires_autocommit')
-    value=capture_from_approved_archive(archive,drained_at=drained_at,now=now,sleep=sleep)
+    value=capture_from_approved_archive(archive,drained_at=drained_at,now=now,sleep=sleep,stage=stage)
+    stage('sql_commit')
     row=db.execute('SELECT argus_typesafe_private.typesafe_hold_legacy_isolation_v1(%s,%s)',
                    (value['sealed_isolation'].decode('utf-8'),value['sha256'])).fetchone()
     if row not in ((True,),(False,)):

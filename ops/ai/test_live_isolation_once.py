@@ -84,8 +84,8 @@ class Tests(unittest.TestCase):
     def cmd(self,env=None):
         out=StringIO()
         t=iter((NOW-2,NOW-1))
-        def real(archive,db,*,drained_at):
-            return capture_and_hold(archive,db,drained_at=drained_at,now=lambda:next(t),sleep=lambda _:None)
+        def real(archive,db,*,drained_at,stage):
+            return capture_and_hold(archive,db,drained_at=drained_at,now=lambda:next(t),sleep=lambda _:None,stage=stage)
         with (patch.dict(os.environ,env or self.env,clear=True),
               patch.object(cli,'open_db',return_value=self.db),
               patch.object(cli,'google_drive_service',return_value=self.archive),
@@ -116,11 +116,38 @@ class Tests(unittest.TestCase):
         self.assertEqual((self.archive.reads,self.db.calls),([],[]))
     def test_loss_or_wrong_release_does_not_retry(self):
         self.db.lost=True
-        self.assertEqual(self.cmd(),(1,'isolation_unconfirmed_stop_no_retry'))
+        self.assertEqual(self.cmd(),(1,'isolation_unconfirmed_stop_no_retry stage=sql_commit code=timeout'))
         self.assertEqual(len(self.db.calls),1)
         env={**self.env,cli.P+'DISPATCH_RELEASE_SHA':'b'*40}
         self.assertEqual(self.cmd(env),(1,'isolation_release_guard'))
         self.assertEqual(len(self.db.calls),1)
+    def test_noncanonical_ledger_fails_before_sql_without_record_details(self):
+        self.archive.raw=b' '+self.raw
+        self.assertEqual(self.cmd(),(1,'isolation_unconfirmed_stop_no_retry stage=ledger_validation code=legacy_isolation_invalid_ledger'))
+        self.assertEqual(self.db.calls,[])
+    def test_explicit_drive_service_failure_stage_is_redacted(self):
+        from types import SimpleNamespace
+        failure=RuntimeError('private-token-fixture')
+        failure.resp=SimpleNamespace(status=403)
+        with patch.object(self.archive,'permissions',side_effect=failure):
+            self.assertEqual(self.cmd(),(1,'isolation_unconfirmed_stop_no_retry stage=drive_privacy code=drive_permission'))
+        self.assertEqual(self.db.calls,[])
+    def test_github_stage_does_not_echo_driver_error_message(self):
+        failure=RuntimeError('private-dsn-fixture')
+        failure.sqlstate='28P01'
+        with patch.object(self.db,'execute',side_effect=failure):
+            self.assertEqual(self.cmd(),(1,'isolation_unconfirmed_stop_no_retry stage=db_verify code=db_auth'))
+        self.assertEqual(self.archive.reads,[])
+    def test_db_startup_without_sqlstate_returns_only_fixed_reason(self):
+        for detail,code in (
+            ('SSL error: certificate verify failed: PRIVATE', 'db_tls'),
+            ('password authentication failed for PRIVATE', 'db_auth'),
+            ('FATAL: Tenant or user not found PRIVATE', 'db_role'),
+            ('could not translate host name PRIVATE', 'db_dns'),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(cli.failure_code('db_connect', RuntimeError(detail)),code)
+
     def test_real_entrypoint_disabled_and_fallback_owner_dsn_not_used(self):
         file=Path(cli.__file__)
         run=subprocess.run([sys.executable,str(file),'--once'],capture_output=True,text=True,

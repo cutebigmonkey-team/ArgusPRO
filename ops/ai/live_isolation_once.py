@@ -169,6 +169,50 @@ def verify_role(db,value):
         raise Blocked('isolation_execute_only_function_unverified')
 
 
+# Closed vocabularies: never print repr, exception text, server detail, URL,
+# SQL parameters, OAuth response, or exception-derived class names.
+_LEDGER_CODES=frozenset({
+    'legacy_isolation_reads_stale','legacy_exports_changed','legacy_isolation_invalid_ledger',
+    'legacy_isolation_unknown_status','legacy_isolation_job_time','legacy_isolation_digest',
+    'legacy_isolation_below_verified_evidence','legacy_isolation_file_limit','legacy_isolation_bound',
+})
+_SQLSTATES={
+    '28P01':'db_auth','28000':'db_auth','42501':'db_permission','55P03':'db_lock_timeout',
+    '57014':'db_statement_timeout','40001':'db_serialization','40P01':'db_deadlock',
+    'P0001':'db_guard_rejected','08006':'db_connection_lost','08001':'db_connection_failed',
+}
+_HTTP_STATUS={401:'drive_auth',403:'drive_permission',404:'drive_not_found',
+              429:'drive_rate_limited',500:'drive_upstream',502:'drive_upstream',
+              503:'drive_upstream',504:'drive_upstream'}
+
+
+def failure_code(stage,exc):
+    if stage=='ledger_validation' and type(exc) is ValueError and len(exc.args)==1:
+        arg=exc.args[0]
+        if type(arg) is str and arg in _LEDGER_CODES:return arg
+    if isinstance(exc,json.JSONDecodeError):return 'invalid_json'
+    if isinstance(exc,TimeoutError):return 'timeout'
+    if stage in ('db_connect','db_verify','sql_commit'):
+        state=getattr(exc,'sqlstate',None)
+        if type(state) is str:return _SQLSTATES.get(state,'db_error')
+        if stage=='db_connect':
+            # libpq startup and certificate errors can lack a SQLSTATE. Match
+            # only fixed signals; the driver string may contain credentials.
+            text=str(exc).lower()
+            for markers,code in (
+                (('certificate verify failed','certificate does not match','root certificate file','ssl error','ssl connection'), 'db_tls'),
+                (('password authentication failed','sasl authentication failed','invalid password'), 'db_auth'),
+                (('tenant or user not found','role does not exist','role is not permitted to log in'), 'db_role'),
+                (('could not translate host name','name or service not known','temporary failure in name resolution'), 'db_dns'),
+                (('connection refused','connection timed out','timeout expired','network is unreachable'), 'db_unreachable'),
+            ):
+                if any(marker in text for marker in markers):return code
+    if stage in ('drive_privacy','drive_first_read','drive_second_read'):
+        status=getattr(getattr(exc,'resp',None),'status',None)
+        if type(status) is int:return _HTTP_STATUS.get(status,'drive_http_error')
+    return 'unclassified'
+
+
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
     if argv!=['--once']:
@@ -177,20 +221,29 @@ def main(argv=None):
     if os.getenv(P+'ARM')!='1':
         print('isolation_disabled',flush=True)
         return 0
+    stage='review'
+    def mark(name):
+        nonlocal stage
+        stage=name
     try:
         value=review(os.environ)
+        mark('db_connect')
         with closing(open_db(value,os.environ)) as db:
+            mark('db_verify')
             verify_role(db,value)
-            result=capture_and_hold(open_archive(value,os.environ),db,drained_at=value['drained_at'])
+            mark('drive_binding')
+            archive=open_archive(value,os.environ)
+            result=capture_and_hold(archive,db,drained_at=value['drained_at'],stage=mark)
+            mark('db_close')
         print(json.dumps(result,separators=(',',':')),flush=True)
         return 0
     except Blocked as exc:
         print(str(exc),flush=True)
         return 1
-    except Exception:
+    except Exception as exc:
         # No raw ledger, digests, credential strings, private records, or
         # automatic retry of any possibly committed transaction.
-        print('isolation_unconfirmed_stop_no_retry',flush=True)
+        print(f'isolation_unconfirmed_stop_no_retry stage={stage} code={failure_code(stage,exc)}',flush=True)
         return 1
 
 
