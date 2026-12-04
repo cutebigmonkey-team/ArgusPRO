@@ -22,7 +22,7 @@ class Element {
   querySelectorAll(selector){return this.children.flatMap(e=>[...(e.className?.split(' ').includes(selector.slice(1))?[e]:[]),...e.querySelectorAll(selector)]);}
 }
 const all=e=>[e,...e.children.flatMap(all)];
-const mountFixture=async(testContext,extra={})=>{
+const mountFixture=async(testContext,extra={},section='settings')=>{
   const root=new Element('div');
   let control;testContext.after(()=>control?.clear());
   const globals={
@@ -46,7 +46,7 @@ const mountFixture=async(testContext,extra={})=>{
     ...extra,
   });
   await control.load();
-  const main=new Element('main');control.mount(main,'settings');
+  const main=new Element('main');control.mount(main,section);
   return {main,saved,control,by:p=>all(main).find(p)};
 };
 
@@ -99,4 +99,15 @@ test('archive distinguishes lack of a report from a successful read and retry st
   assert.equal(by(e=>e.id==='control-settings-section-title').textContent,'Архів');
   assert.ok(by(e=>e.textContent==='Актуального звіту зі сховища немає.'));
   assert.equal(checks,2);
+});
+
+test('standalone Notifications route renders existing settings and does not auto-subscribe',async t=>{
+  let subscriptions=0;
+  const {main,by}=await mountFixture(t,{devicePushRequest:async()=>{subscriptions++;return {enabled:false};}},'notifications');
+  assert.ok(main.classList.contains('control-center--notifications'));
+  assert.equal(by(e=>e.tagName==='h1').textContent,'Сповіщення');
+  assert.equal(by(e=>e.tagName==='nav'),undefined,'do not restore a secondary nav above the notifications page');
+  assert.ok(by(e=>e.getAttribute('aria-label')==='Нові публікації'));
+  assert.ok(by(e=>e.getAttribute('aria-label')==='Звуковий сигнал'));
+  assert.equal(subscriptions,0,'merely opening the tab must not subscribe or request permission');
 });

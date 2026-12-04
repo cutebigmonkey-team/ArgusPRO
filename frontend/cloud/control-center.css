@@ -145,6 +145,26 @@ html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!i
   .control-settings-menu .control-settings-picker select {min-height:44px;font-size:16px}
   .control-center--settings .control-settings-nav {display:none}
 }
+/* Dedicated workspace page; shared notification form still works under Settings. */
+.control-center--notifications {
+  width:100%;min-width:0;max-width:940px;align-content:start;
+}
+.control-notifications-head {display:grid;gap:5px}
+.control-notifications-head > h1 {margin:0;font-size:clamp(1.5rem,2.6vw,2.05rem);line-height:1.16}
+.control-notifications-head > p {margin:0;color:var(--text-secondary)}
+.control-center--notifications .settings-card {
+  min-width:0;background:var(--graphite-raised,var(--bg-surface));overflow-wrap:anywhere;
+}
+.control-center--notifications .control-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.control-center--notifications .control-field {min-width:0}
+.control-center--notifications .control-field :is(input:not([type=checkbox]),select) {min-height:44px;font-size:max(16px,var(--argus-font-size,14px))}
+@media (max-width:560px) {
+  .control-center--notifications .control-grid {grid-template-columns:minmax(0,1fr)}
+  .control-center--notifications .control-actions .btn {width:100%}
+}
+
 .control-facts {
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
@@ -162,4 +182,19 @@ html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!i
 .control-settings-content .settings-card > :is(.btn,details) + details {margin-top:12px}
 @media (max-width:560px) {
   .control-facts {grid-template-columns:minmax(0,1fr)}
+}
+
+/* Use the same workspace surfaces as Settings, without another global bar. */
+.control-notifications{display:grid;gap:14px;min-width:0}
+.control-notifications-card{min-width:0;display:grid;gap:10px;background:var(--graphite-raised,var(--bg-surface));border:1px solid var(--border-default);border-radius:14px;padding:clamp(14px,2.5vw,24px)}
+.control-notifications-card :is(h2,p){margin:0}
+.control-notifications-card>p{color:var(--text-secondary)}
+.control-notifications-card .control-actions{margin-top:2px}
+.control-push-status{font-weight:650}
+.control-push-status[data-state=active]{color:var(--text-primary)}
+.control-notifications-card .btn[hidden]{display:none}
+@media(max-width:560px){
+  .control-notifications-card .control-actions .btn{width:100%;min-height:44px}
+  .control-notifications-card .control-grid{grid-template-columns:minmax(0,1fr)}
+  .control-notifications-card :is(input:not([type=checkbox]),select){font-size:16px;min-height:44px}
 }

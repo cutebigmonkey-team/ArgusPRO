@@ -249,7 +249,9 @@ void render()
     val list = dom::createEl("div", "post-list");
     for (size_t i = 0; i < showCount; ++i)
     {
-        dom::appendChild(list, components::postCard(filtered[i]));
+        val card = components::postCard(filtered[i]);
+        if (deployment::cloud) dom::setAttr(card, "data-argus-post-id", filtered[i].id);
+        dom::appendChild(list, card);
     }
     dom::appendChild(g_main, list);
 

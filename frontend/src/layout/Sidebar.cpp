@@ -64,6 +64,7 @@ val navRow(const std::string &label, const std::string &path, const std::string 
     val labelEl = dom::createEl("span", "sidebar__item-label");
     dom::setText(labelEl, label);
     dom::appendChild(row, labelEl);
+    if (active) dom::setAttr(row, "aria-current", "page");
     Router::instance().linkify(row, path);
     return row;
 }
@@ -254,11 +255,13 @@ void rebuildContents()
         {"Ключові слова", routes::kKeywords, "tag", false},
         {"Аналітична довідка", routes::kReports, "file-bar-chart", false},
         {"ARGUS_AI", routes::kArgusAi, "sparkles", false},
+        {"Сповіщення", routes::kNotifications, "bell", false},
         {"Налаштування", routes::kSettings, "settings", false},
     };
     for (const auto &item : topLevel)
     {
         if (deployment::cloud && item.path == routes::kArchive) continue;
+        if (!deployment::cloud && item.path == routes::kNotifications) continue;
         dom::appendChild(nav, navRow(item.label, item.path, item.icon, item.useEmblem,
                                       isActive(item.path, g_path), false));
     }

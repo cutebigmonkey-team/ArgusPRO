@@ -60,7 +60,7 @@ for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
 for name in ('maps.mjs','maps.css','maps-catalog.mjs','maps-core.mjs','maps-geo.mjs','media-map.mjs','maplibre-gl.js','maplibre-gl.css'): copy(source/name,name)
 for name in ('maplibre-gl.LICENSE.txt',): copy(source/name,name)
-for name in ('preferences.mjs','control-center.mjs','control-center.css','help.mjs','interface-language.mjs'): copy(source/name,name)
+for name in ('preferences.mjs','control-center.mjs','control-center.css','web-push.mjs','push-post.mjs','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('sw.js','manifest.webmanifest','pwa-icon-192.png','pwa-icon-512.png'): copy(source/name,name)
 for name in ('daily.html','zvit.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')

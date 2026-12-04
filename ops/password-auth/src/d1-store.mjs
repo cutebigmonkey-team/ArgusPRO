@@ -1,7 +1,7 @@
 /** Durable auth store for Cloudflare D1. Passwords are hash+salt only. */
 import {hashPassword, normalizeUsername, validatePassword, TEMP_SECONDS} from './crypto.mjs';
 
-const ACCOUNT = 'franchuk';
+export const ACCOUNT = 'franchuk';
 
 function mapUser(row) {
   if (!row) return null;

@@ -1,9 +1,10 @@
 import {defaults,validatePreferences,formatDate,matchingPosts,tabs,profileDisplayName} from './preferences.mjs';
+import {createDevicePush,createMobilePushPrompt} from './web-push.mjs';
 import {helpArticles} from './help.mjs';
 import {interfaceEnglish} from './interface-language.mjs';
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
-const labels=['Всі пости','ДСНС ресурси','Джерела','Ключові слова','Аналітика','Коментарі','Карти','Телебачення','ARGUS_AI','Аналітична довідка','Налаштування'];
-const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Settings'];
+const labels=['Всі пости','ДСНС ресурси','Джерела','Ключові слова','Аналітика','Коментарі','Карти','Телебачення','ARGUS_AI','Аналітична довідка','Сповіщення','Налаштування'];
+const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Notifications','Settings'];
 const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
   ['Персоналізація','Personalization'],['Профіль','Profile'],['Довідка','Help'],['Вийти','Sign out'],['Пости','Posts'],
   ['Оновити','Refresh'],['Завантаження…','Loading…'],['Згенерувати довідку','Generate report'],['Фільтри','Filters'],
@@ -13,6 +14,8 @@ const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
   ['Назва','Name'],['Платформа','Platform'],['Регіон','Region'],['Статус','Status'],['Активні','Active'],['Неактивні','Inactive']]);
 
 export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}={}) {
+  const devicePush=createDevicePush(drive.devicePushRequest);
+  const mobilePush=createMobilePushPrompt(devicePush);
   let preferences=defaults(),version=null,identity=null,epoch=0,observer=null,pageEpoch=0,system=null;
   let deliveredAt=0,seenErrors=new Set(),noticeQueue=[],timer=null,audioContext=null,saving=false;
   const t=(uk,en)=>preferences.language==='en'?en:uk;
@@ -75,8 +78,12 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     });
     observer.observe(document.getElementById('app-root'),{childList:true,subtree:true});
     timer=setInterval(flushNotifications,1000);
+    if(globalThis.location?.hash!=='#/notifications')void mobilePush.offer({eligible:identity?.provider==='password',language:preferences.language}).catch(()=>{});
+    return user;
   }
-  function clear() {
+  function clear({revokeDevicePush=false}={}) {
+    mobilePush.close();
+    if(revokeDevicePush)void devicePush.revokeOnLogout();
     epoch++;pageEpoch++;observer?.disconnect();observer=null;clearInterval(timer);timer=null;
     identity=null;preferences=defaults();version=null;system=null;seenErrors.clear();noticeQueue=[];deliveredAt=0;
     audioContext?.close();audioContext=null;apply();
@@ -160,21 +167,69 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
   }
   function personalReload(main){main.replaceChildren();personal(main);}
   function notificationForm(main) {
-    const form=el('form','','settings-card'),grid=el('div','','control-grid');form.append(grid);main.append(form);
-    form.prepend(el('p',t('Повідомлення працюють, поки ARGUS відкритий і ви авторизовані.','Notifications run while ARGUS is open and you are signed in.')));
+    const cards=el('div','','control-notifications');
+    main.append(cards);
+    const background=el('section','','settings-card control-notifications-card');
+    const title=el('h2',t('Сповіщення на пристрої','Device notifications'));
+    const description=el('p',t('Отримуйте сповіщення про нові перевірені публікації, навіть коли ARGUS закрито. На екрані блокування не показуємо зміст поста.','Receive notifications for new verified publications even when ARGUS is closed. Post content stays off the lock screen.'));
+    const status=el('p','','control-push-status');
+    status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+    const action=button('',async()=>{
+      const previous=devicePush.state();
+      action.disabled=true;
+      const next=previous==='ready'?await devicePush.enable(preferences.language):
+        ['active','revoke_error'].includes(previous)?await devicePush.disable():await inspect();
+      paint(next);
+    });
+    const actions=el('div','','control-actions');actions.append(action);
+    background.append(title,description,status,actions);cards.append(background);
+    function paint(state) {
+      if(!background.isConnected)return;
+      const texts={
+        checking:t('Перевіряю цей пристрій…','Checking this device…'),
+        account:t('Фонові сповіщення підключаються через вхід за логіном і паролем.','Background notifications require username and password sign-in.'),
+        install:t('На iPhone/iPad з iOS/iPadOS 16.4+: додайте ARGUS на Початковий екран і відкрийте з іконки.','On iOS/iPadOS 16.4+, add ARGUS to the Home Screen and open its icon.'),
+        unsupported:t('Цей браузер не підтримує фонові Web Push сповіщення.','This browser does not support background Web Push.'),
+        worker:t('Модуль сповіщень ще готується. Оновіть сторінку або перевірте знову.','Notification support is still loading. Reload or check again.'),
+        denied:t('Дозвіл вимкнено. Змініть його в налаштуваннях браузера або пристрою.','Permission is blocked. Change it in browser or device settings.'),
+        server:t('Сервер фонових сповіщень ще не підключено.','The background notification service is not connected.'),
+        ready:t('Можна підключити цей пристрій.','This device can be connected.'),
+        active:t('Сервер підтвердив підписку цього пристрою.','The server confirmed this device subscription.'),
+        revoke_error:t('Сервер не підтвердив відключення. Спробуйте знову або вимкніть дозвіл у налаштуваннях пристрою.','The server did not confirm removal. Try again or disable notifications in device settings.'),
+        error:t('Не вдалося підтвердити підписку. Спробуйте ще раз.','The subscription could not be confirmed. Try again.'),
+      };
+      status.dataset.state=state;status.textContent=texts[state]||texts.checking;
+      action.textContent=state==='ready'?t('Увімкнути на цьому пристрої','Enable on this device'):
+        ['active','revoke_error'].includes(state)?t('Вимкнути на цьому пристрої','Disable on this device'):t('Перевірити знову','Check again');
+      action.disabled=state==='checking';
+      action.hidden=['account','install','unsupported'].includes(state);
+    }
+    const inspect=()=>devicePush.check({eligible:identity?.provider==='password'});
+    paint('checking');void inspect().then(paint);
+
+    const form=el('form','','settings-card control-notifications-card'),grid=el('div','','control-grid');
+    form.append(el('h2',t('У відкритому ARGUS','While ARGUS is open')),el('p',t('Ці фільтри, звуки і пакетні повідомлення діють тільки у відкритій стрічці.','These filters, sounds and grouped messages apply only while the feed is open.')),grid);
+    cards.append(form);
     const n=preferences.notifications,fields={};
-    for(const [key,uk,en] of [['enabled','Нові публікації','New publications'],['errors','Помилки колекторів','Collector errors'],['sound','Звуковий сигнал','Sound'],['push','Браузерні повідомлення','Browser notifications']])fields[key]=field(grid,t(uk,en),n[key],null,'checkbox');
+    for(const [key,uk,en] of [['enabled','Нові публікації','New publications'],['errors','Помилки колекторів','Collector errors'],['sound','Звуковий сигнал','Sound'],['push','Браузерні повідомлення у відкритій стрічці','Browser notifications in the open feed']])fields[key]=field(grid,t(uk,en),n[key],null,'checkbox');
     fields.keywords=field(grid,t('Ключові слова через кому','Keywords separated by commas'),n.keywords.join(', '));
     fields.sources=field(grid,t('ID джерел через кому (порожньо — всі)','Source IDs separated by commas (empty means all)'),n.sources.join(', '));
     fields.frequency=field(grid,t('Мінімальний інтервал, секунд','Minimum interval, seconds'),n.frequency,[0,30,60,300,900]);
     fields.priority=field(grid,t('Пріоритет','Priority'),n.priority,[['all',t('Усі','All')],['critical',t('Лише підтверджені критичні','Verified critical only')]]);
-    const status=el('p','','control-status');status.setAttribute('aria-live','polite');
-    const permission=button(t('Дозволити браузерні повідомлення','Allow browser notifications'),async()=>{try{status.textContent='Notification' in window?await Notification.requestPermission():t('Не підтримується браузером','Not supported by this browser');}catch(e){status.textContent=e.message;}});
-    const sound=button(t('Перевірити звук','Test sound'),()=>{try{beep();status.textContent=t('Сигнал надіслано аудіопристрою.','Signal sent to the audio device.');}catch(e){status.textContent=e.message;}});
-    const submit=button(t('Зберегти','Save'),()=>form.requestSubmit());const actions=el('div','','control-actions');actions.append(permission,sound,submit);form.append(actions,status);
+    const saveStatus=el('p','','control-status');saveStatus.setAttribute('aria-live','polite');
+    const permission=button(t('Дозволити повідомлення у відкритій стрічці','Allow open-feed notifications'),async()=>{
+      try {
+        const granted=await globalThis.Notification?.requestPermission();
+        saveStatus.textContent=granted==='granted'?t('Дозвіл надано.','Permission granted.'):
+          granted==='denied'?t('Дозвіл заблоковано.','Permission is blocked.'):
+            t('Дозвіл не надано.','No permission granted.');
+      }catch {saveStatus.textContent=t('Браузер не надав дозвіл.','The browser did not grant permission.');}
+    });
+    const sound=button(t('Перевірити звук','Test sound'),()=>{try{beep();saveStatus.textContent=t('Сигнал надіслано аудіопристрою.','Signal sent to the audio device.');}catch(e){saveStatus.textContent=e.message;}});
+    const submit=button(t('Зберегти','Save'),()=>form.requestSubmit());const localActions=el('div','','control-actions');localActions.append(permission,sound,submit);form.append(localActions,saveStatus);
     form.onsubmit=async e=>{e.preventDefault();const next={};for(const [key,f] of Object.entries(fields))next[key]=f.type==='checkbox'?f.checked:['keywords','sources'].includes(key)?f.value.split(',').map(v=>v.trim()).filter(Boolean):key==='frequency'?Number(f.value):f.value;
-      if(next.push&&(!('Notification' in window)||Notification.permission!=='granted')){status.role='alert';status.textContent=t('Спершу надайте браузерний дозвіл.','Grant browser permission first.');return;}
-      if(next.sound)beep();await save({...preferences,notifications:next},status,submit);};
+      if(next.push&&globalThis.Notification?.permission!=='granted'){saveStatus.role='alert';saveStatus.textContent=t('Спершу надайте браузерний дозвіл.','Grant browser permission first.');return;}
+      if(next.sound)beep();await save({...preferences,notifications:next},saveStatus,submit);};
   }
   function beep(){audioContext||=new AudioContext();void audioContext.resume();const o=audioContext.createOscillator(),g=audioContext.createGain();g.gain.value=.08;o.connect(g);g.connect(audioContext.destination);o.start();o.stop(audioContext.currentTime+.15);}
   function flushNotifications() {
@@ -183,7 +238,19 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     const text=t('Нових сповіщень: ','New notifications: ')+count;
     const badge=document.getElementById('cloud-alerts');if(badge){badge.hidden=false;badge.textContent=text;}
     if(preferences.notifications.sound){try{beep();}catch{}}
-    if(preferences.notifications.push&&'Notification' in window&&Notification.permission==='granted')new Notification('ARGUS',{body:text,tag:'argus-updates'});
+    if(preferences.notifications.push&&globalThis.Notification?.permission==='granted')
+      void foregroundNotice(text,epoch);
+  }
+  async function foregroundNotice(text,current) {
+    if(document.visibilityState!=='visible'||document.hasFocus?.()===false)return;
+    try {
+      // A device with a background subscription must not show duplicate
+      // desktop alerts based on the foreground archive poll.
+      const registration=await globalThis.navigator?.serviceWorker?.getRegistration('/');
+      if(await registration?.pushManager?.getSubscription()||current!==epoch)return;
+      if(registration?.showNotification)await registration.showNotification('ARGUS',{body:text,tag:'argus-foreground-updates'});
+      else new globalThis.Notification('ARGUS',{body:text,tag:'argus-foreground-updates'});
+    } catch {/* In-app badge remains available even without a system permission. */}
   }
   function observePosts(posts){noticeQueue.push(...matchingPosts(posts,preferences.notifications).map(p=>p.id));flushNotifications();}
   function observeErrors(report) {
@@ -348,13 +415,19 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     draw('general');
   }
   function mount(main,section='settings') {
+    if(section==='notifications')mobilePush.close();
     ++pageEpoch;main.replaceChildren();main.classList.add('control-center');main.classList.toggle('control-center--settings',section==='settings');
+    main.classList.toggle('control-center--notifications',section==='notifications');
     const heading={personalization:['Персоналізація','Personalization'],profile:['Профіль','Profile'],settings:['Налаштування','Settings'],help:['Довідка','Help'],notifications:['Сповіщення','Notifications']}[section];
     const title=el('h1',t(...heading));title.tabIndex=-1;
     if(section==='settings'){
       const pageHead=el('header','','control-settings-head');
       pageHead.append(title,el('p',t('Керуйте своїм робочим простором та переглядайте стан системи.','Manage your workspace and check system health.'),'control-muted'));
       if(identity?.provider==='password')pageHead.append(el('p',t('Особисті параметри зберігаються лише в цьому браузері.','Personal preferences are saved only in this browser.'),'control-muted'));
+      main.append(pageHead);
+    }else if(section==='notifications'){
+      const pageHead=el('header','','control-notifications-head');
+      pageHead.append(title,el('p',t('Виберіть, про які події та як повідомляти.','Choose which events to hear about and how.'),'control-muted'));
       main.append(pageHead);
     }else{
       main.append(title);

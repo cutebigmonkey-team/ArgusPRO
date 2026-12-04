@@ -128,7 +128,7 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 .feed-sync-copy{display:grid;gap:3px;flex:1 1 100%;min-width:0}
 .feed-sync-copy small{color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .feed-sync-notice progress{flex:0 0 100%;width:100%;min-width:0;height:9px;accent-color:var(--accent,#2563eb)}
-.feed-sync-notice progress[hidden]{display:none}
+.comments-sync-notice[hidden],.feed-sync-notice progress[hidden]{display:none}
 .feed-sync-notice button[hidden]{display:none}
 .feed-sync-notice button{min-height:44px}
 
@@ -137,3 +137,94 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 html.dark #app-root>.argus-new-chip--floating{background:var(--bg-surface,#131e29)}
 @media(max-width:800px){#app-root>.argus-new-chip--floating{bottom:calc(var(--argus-tab,64px) + 8px)}}
 body:has(.modal-overlay) #app-root>.argus-new-chip--floating,body.cloud-menu-open #app-root>.argus-new-chip--floating,body.argus-filters-open #app-root>.argus-new-chip--floating{display:none}
+
+
+/* Personal reading state is scoped to the news feed, not the navigation bar. */
+#app-root .feed-read-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px;color:var(--text-secondary,#44556a)}
+#app-root .feed-read-tools>span{font-weight:650;margin-inline-end:6px}
+#app-root .feed-read-tools button{min-height:44px;max-width:100%;white-space:normal}
+#app-root .feed-read-card{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 7px;border-radius:8px;background:#e3f2ff;color:#174a77;font-weight:700;cursor:pointer}
+#app-root .feed-read-card input{margin:0;accent-color:#2874a6}
+#app-root .post-card.post-card--unread{box-shadow:inset 4px 0 #2874a6;background:color-mix(in srgb,#2874a6 8%,var(--bg-surface,#fff))}
+html.dark #app-root .feed-read-card{background:#263d52;color:#d5ecff}
+html.dark #app-root .post-card.post-card--unread{box-shadow:inset 4px 0 #9dd1fd;background:color-mix(in srgb,#9dd1fd 7%,var(--bg-surface,#111923))}
+@media(max-width:480px){#app-root .feed-read-tools>span{flex-basis:100%}#app-root .feed-read-tools .btn{font-size:12px}}
+
+/* Inline post boundaries, independent of the pending-refresh pill. */
+#app-root .feed-read-divider{
+  display:flex;align-items:center;gap:10px;min-width:0;
+  margin:16px 0 8px;padding:8px 12px;
+  border-block-start:1px solid var(--border-default,#adb8c4);
+  color:var(--text-secondary,#344453);
+  font-size:clamp(.85rem,2.8vw,1rem);font-weight:680;line-height:1.4;
+}
+#app-root .feed-read-divider--new{
+  border:1px solid #4380ad;border-inline-start-width:4px;border-radius:8px;
+  background:#e3f2ff;color:#174a77;
+}
+#app-root .feed-read-divider--new span:last-child{
+  min-width:2em;padding:2px 7px;border-radius:999px;background:#174a77;color:#fff;
+  text-align:center;font-size:.75rem;line-height:1.25;
+}
+html.dark #app-root .feed-read-divider--new{border-color:#9dd1fd;background:#223b52;color:#e2f1ff}
+html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;color:#102b42}
+@media(forced-colors:active){
+  #app-root .feed-read-divider--new{border-color:Highlight}
+  #app-root .post-card.post-card--unread{outline:1px solid Highlight;outline-offset:-1px}
+}
+
+.reports-one-click { display: grid; gap: 1rem; }
+.report-generation-actions { display: flex; }
+.report-generation-actions .report-toolbar-btn { min-height: 44px; }
+.reports-one-click [hidden] { display: none !important; }
+@media(max-width: 600px) {
+  .report-generation-actions .report-toolbar-btn { width: 100%; }
+}
+
+.reports-one-click { grid-template-columns: minmax(0, 1fr); }
+.reports-one-click > .section-card { min-width: 0; }
+.reports-one-click .report-preview-frame { min-height: 1150px; }
+@media screen and (max-width: 800px) {
+  .reports-one-click .report-preview-frame { min-height: 280px; }
+  .reports-one-click .report-preview-header { padding: 12px; }
+  .reports-one-click .report-preview-header__toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .reports-one-click .report-toolbar-btn {
+    min-width: 0;
+    min-height: 44px;
+    line-height: 1.25;
+    justify-content: center;
+    white-space: normal;
+  }
+}
+
+.argus-push-post {
+  margin: .75rem 1rem;
+  padding: 1rem;
+  border: 1px solid currentColor;
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+.argus-push-post h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+.argus-push-post p { margin: .4rem 0; white-space: pre-wrap; }
+.argus-push-post a { margin-inline-end: 1rem; }
+
+/* Device opt-in is a compact, non-modal card. Leave system permissions to
+   the button's actual tap and keep clear of the phone's home indicator. */
+.argus-mobile-push {
+  position:fixed; z-index:680; inset-inline:12px;
+  bottom:calc(12px + env(safe-area-inset-bottom,0px));
+  max-inline-size:34rem; margin-inline:auto; max-block-size:60dvh; overflow:auto;
+  color:var(--text-primary,#111827); background:var(--bg-surface,#fff);
+  border:1px solid var(--border-color,#d4dde7); border-radius:16px;
+  padding:16px; box-shadow:0 12px 36px #0004;
+}
+html.dark .argus-mobile-push {color:#f4f7fb;background:var(--graphite-raised,#182330);border-color:#4b5b70;}
+.argus-mobile-push h2 {font-size:1.05rem;margin:0 0 8px;}
+.argus-mobile-push p {margin:0 0 12px;overflow-wrap:anywhere;}
+.argus-mobile-push__actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.argus-mobile-push__actions button {min-block-size:44px;white-space:normal;}
+.argus-mobile-push__status:empty {display:none;}

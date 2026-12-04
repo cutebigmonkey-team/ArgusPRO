@@ -1,5 +1,5 @@
 import {parseJson} from './json-parse.mjs';
-import {createJournal} from './journal.mjs';
+import {createJournal,readRecentJournalPreview} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
@@ -200,7 +200,15 @@ export async function changePassword(currentPassword, newPassword) {
     timed.done();
   }
 }
-async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
+// Calls only the fixed authenticated push routes. No arbitrary remote URLs.
+export function devicePushRequest(action, data) {
+  if(authMode!=='password') return Promise.reject(Object.assign(new Error('Not supported for this sign-in method.'),{status:501}));
+  const routes={config:['GET','config'],status:['POST','status'],subscribe:['POST','subscribe'],unsubscribe:['POST','unsubscribe']};
+  if(!Object.hasOwn(routes,action))return Promise.reject(new Error('Invalid Web Push action.'));
+  const [method,path]=routes[action];
+  return authFetch('/api/push/'+path,{method,payload:method==='GET'?undefined:data,limit:8*1024});
+}
+async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload}={}) {
   const base=authBase();
   if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   if (mustChangePassword && !path.startsWith('/api/auth/')) {
@@ -211,8 +219,9 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
     path.startsWith('/api/auth/')?'auth':'drive');
   try {
     const response=await fetch(new URL(path, base), {
-      credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
-      headers:{Authorization:'Bearer '+sessionToken}, signal:timed.signal,
+      method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+      headers:{Authorization:'Bearer '+sessionToken,...(payload===undefined?{}:{'Content-Type':'application/json'})},
+      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:timed.signal,
     });
     if (!response.ok) {
       if (response.status===401) clearSession();
@@ -328,34 +337,67 @@ async function readBaseArchive() {
 export function readVerifiedBase() {
   return readBaseArchive();
 }
-async function loadArchive(basePromise,onProgress) {
+async function loadArchive(basePromise,onProgress,onRecent) {
   const read=journal, current=generation;
-  const base=await basePromise;
-  if(current!==generation) throw new Error('Сеанс завершено.');
+  const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
+  const pendingPages=new Map();
   let step='head_lookup';
-  try {
-    const file=await named('live-feed.json');
+  const headPromise=(async()=>{
+    const file=await named('live-feed.json');assertSession();
     step='head_read';
-    const head=file?await json('files/'+file.id+'?alt=media'):null;
+    return file?await json('files/'+file.id+'?alt=media'):null;
+  })();
+  // The compact archive and its current LIVE head start loading together.
+  // A failed head is handled below, not by an unhandled promise while the
+  // compact archive is still downloading.
+  void headPromise.catch(()=>{});
+  async function readPage(cursor,limit=MAX_INDEX) {
+    assertSession();
+    const key=cursor.id+':'+cursor.sha;
+    let bytes=liveReplay.get(key);
+    if(!bytes){
+      let task=pendingPages.get(key);
+      if(task && task.limit<limit){
+        // A preview intentionally uses a lower budget than full replay.
+        // Share it if possible; retry by full replay only when that cap fails.
+        try{bytes=await task.promise;}catch(error){if(error?.status===401)throw error;}
+        task=pendingPages.get(key);
+      }
+      if(!bytes){
+        if(!task){
+          const promise=(async()=>{
+            const data=await fetchBytes('files/'+cursor.id+'?alt=media',limit);
+            if(await checksum(data)!==cursor.sha)throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
+            assertSession();
+            if(liveReplay.size<MAX_LIVE_REPLAY_PAGES&&liveReplayBytes+data.length<=MAX_LIVE_REPLAY_BYTES){
+              liveReplay.set(key,data);liveReplayBytes+=data.length;
+            }
+            return data;
+          })().finally(()=>pendingPages.delete(key));
+          task={promise,limit};pendingPages.set(key,task);
+        }
+        bytes=await task.promise;
+      }
+    }
+    assertSession();
+    return parseJson(new TextDecoder().decode(bytes));
+  }
+  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024)))
+    .then(items=>{if(current===generation&&items.length)onRecent(items);}).catch(()=>{});
+  const base=await basePromise;
+  try {
+    const head=await headPromise;
+    assertSession();
+    if(!head&&onRecent&&base.items.length)return read.fallback(base,'missing_head');
     step='sequence';
     const snapshot=await read(base,head,async cursor=>{
       step='page_read';
-      if(current!==generation) throw new Error('Сеанс завершено.');
-      const key=cursor.id+':'+cursor.sha;
-      let bytes=liveReplay.get(key);
-      if(!bytes) {
-        bytes=await fetchBytes('files/'+cursor.id+'?alt=media',MAX_INDEX);
-        if(await checksum(bytes)!==cursor.sha) throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
-        if(current!==generation) throw new Error('Сеанс завершено.');
-        if(liveReplay.size<MAX_LIVE_REPLAY_PAGES && liveReplayBytes+bytes.length<=MAX_LIVE_REPLAY_BYTES) {
-          liveReplay.set(key,bytes);liveReplayBytes+=bytes.length;
-        }
-      }
+      const value=await readPage(cursor);
       step='page_invalid';
-      return parseJson(new TextDecoder().decode(bytes));
+      return value;
     },progress=>{if(current===generation)onProgress?.(progress);});
-    if(current!==generation) throw new Error('Сеанс завершено.');
-    if(!snapshot.live_degraded) clearLiveReplay();
+    assertSession();
+    if(!snapshot.live_degraded)clearLiveReplay();
     return snapshot;
   } catch(error) {
     if(current!==generation || error?.status===401 || error?.message==='Сеанс завершено.') throw error;
@@ -367,11 +409,11 @@ async function loadArchive(basePromise,onProgress) {
     throw error;
   }
 }
-export function readArchive(basePromise,onProgress) {
+export function readArchive(basePromise,onProgress,onRecent) {
   if (archiveFlight) return archiveFlight;
-  const run = loadArchive(basePromise ?? readBaseArchive(),onProgress)
-    .finally(() => { if (archiveFlight === run) archiveFlight = null; });
-  archiveFlight = run;
+  const run=loadArchive(basePromise??readBaseArchive(),onProgress,onRecent)
+    .finally(()=>{if(archiveFlight===run)archiveFlight=null;});
+  archiveFlight=run;
   return run;
 }
 export async function readCommentsCatalog() {

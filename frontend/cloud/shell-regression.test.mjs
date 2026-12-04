@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {workspaceReportInputs} from './reports.mjs';
 
 const html = readFileSync(new URL('./workspace.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('./workspace.css', import.meta.url), 'utf8');
@@ -133,19 +134,117 @@ test('deferred feed updates remain visible while reading and apply at the top wi
   assert.equal(context.pendingCount,0);
 });
 
-test('initial news feed waits for LIVE without withholding data from other routes',async()=>{
+test('both feeds use a verified preview without withholding other routes',async()=>{
   const {runInNewContext}=await import('node:vm');
   const gate=runInNewContext(workspace.slice(workspace.indexOf('function holdStartupPosts'),workspace.indexOf('const readingOlder'))+'\nholdStartupPosts',{URLSearchParams});
   const posts='/api/posts?limit=1000&origin=general&balance=platform';
   assert.equal(gate(posts,'#/',true),true);
   assert.equal(gate(posts,'#/feed',true),true);
   assert.equal(gate(posts,'#/analytics',true),false);
-  assert.equal(gate('/api/posts?origin=dsns','#/dsns',true),false);
+  assert.equal(gate('/api/posts?origin=dsns','#/dsns',true),true);
+  assert.equal(gate('/api/posts?origin=general','#/dsns',true),false);
+  assert.equal(gate('/api/posts?origin=dsns','#/analytics',true),false);
   assert.equal(gate('/api/platforms','#/',true),false);
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
-  assert.match(body,/await drive\.readArchive\([^;]+;[\s\S]+initialFeedPending=false;[\s\S]+applyInitialArchive\(snapshot\)/);
-  assert.match(body,/if\(same && onPostsRoute\(\)\)redraw\(\)/);
-  assert.match(body,/catch\(e\)[\s\S]+initialFeedPending=false;[\s\S]+feedReadFailed=true;[\s\S]+if\(onPostsRoute\(\)\)redraw\(\)/);
+  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,items=>')<body.indexOf('const base=await basePromise'));
+  assert.ok(body.includes('startupFeedResponse=createWorkspaceData({items,packages:[]},null'));
+  assert.ok(body.indexOf('const snapshot=await livePromise;')<body.lastIndexOf('applyInitialArchive(snapshot)'));
+  assert.ok(body.includes('initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;'));
+  assert.ok(workspace.includes('initialFeedPending||startupFeedBlocked'));
+  assert.ok(workspace.includes('startupFeedResponse?.(path)'));
+  assert.ok(workspace.includes(".dsns-res-header':'.page-header"));
+  assert.ok(workspace.includes('archive.hidden=!startupFeedBlocked||loading'));
   assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
+});
+
+test('unread state prefers publication date, highlights real arrivals, selects, marks and restores per device account',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState');
+  const db=new Map(), storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
+  const now=Date.parse('2026-12-03T20:00:00Z'), mk=(id,stamp,origin='general')=>({id,origin,published_at:stamp,observed_at:'2026-12-03T19:00:00Z'});
+  const rows=[mk('new','2026-12-03T19:00:00Z'),mk('old','2026-11-30T00:00:00Z'),mk('archive-arrival','2026-11-29T00:00:00Z'),mk('dsns','2026-12-03T19:00:00Z','dsns')];
+  let a=create(()=>storage,()=>now);
+  const profile={provider:'password',displayName:'Franchuk'};
+  a.bind(profile);a.observe(rows,[rows[2]]);
+  assert.equal(a.count(),2);assert.equal(a.unread('old'),false);assert.equal(a.unread('dsns'),false);
+  a.select(['new','old'],true);
+  assert.equal(a.selected('new'),true);assert.equal(a.selected('old'),false);
+  assert.equal(a.mark(['new']),1);assert.equal(a.selected('new'),false);assert.equal(a.count(),1);
+  a.undo();assert.equal(a.count(),2);assert.equal(a.mark(),2);assert.equal(a.count(),0);
+  a=create(()=>storage,()=>now);a.bind(profile);a.observe(rows,[rows[2]]);assert.equal(a.count(),0);
+  a.bind({provider:'password',displayName:'Different'});assert.equal(a.count(),2);
+  assert.ok([...db.values()].every(v=>!v.includes('2026')));
+});
+
+test('inline unread boundaries follow visible sort and filters without moving cards, duplicates or stale labels', async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const refresh=runInNewContext(workspace.slice(workspace.indexOf('function syncUnreadDividers'),workspace.indexOf('function syncUnreadTools'))+'\nsyncUnreadDividers',{
+    document:{createElement:tag=>new Element(tag)},
+  });
+  class Element {
+    constructor(tag,id){this.tag=tag;this.dataset={argusPostId:id};this.children=[];this.className='';this.textContent='';this.hidden=false;
+      this.classList={
+        contains:key=>this.className.split(' ').includes(key),
+        toggle:(key,on)=>{const classes=new Set(this.className.split(' '));if(on)classes.add(key);else classes.delete(key);this.className=[...classes].join(' ');},
+      };
+    }
+    append(...items){for(const item of items){this.children.push(item);item.parentElement=this;}}
+    before(item){const list=this.parentElement;list.children.splice(list.children.indexOf(this),0,item);item.parentElement=list;}
+    remove(){const list=this.parentElement;list.children.splice(list.children.indexOf(this),1);this.parentElement=null;}
+    get previousElementSibling(){const nodes=this.parentElement.children;return nodes[nodes.indexOf(this)-1]||null;}
+    querySelectorAll(){return this.children.filter(e=>e.classList.contains('feed-read-divider'));}
+  }
+  const list=new Element('div');
+  const posts=['other','unread-1','unread-2','seen','unread-3'].map(id=>new Element('article',id));
+  const structure=()=>list.children.map(e=>e.tag==='article'?e.dataset.argusPostId:e.children.map(x=>x.hidden?'':x.textContent).filter(Boolean).join(':'));
+  list.append(...posts);
+  refresh(posts,['unread-1','unread-2','unread-3','filtered-away'],false);
+  assert.deepEqual(structure(),[
+    'Інші публікації','other','Нові публікації:2','unread-1','unread-2','Інші публікації','seen','Нові публікації:1','unread-3',
+  ]);
+  const unchanged=[...list.children];
+  refresh(posts,['unread-1','unread-2','unread-3','filtered-away'],false);
+  assert.deepEqual(list.children,unchanged);
+  refresh(posts,['unread-2'],true);
+  assert.deepEqual(structure(),['Other posts','other','unread-1','New posts:1','unread-2','Other posts','seen','unread-3']);
+  refresh(posts,['filtered-away'],false);
+  assert.deepEqual(list.children,posts);
+  assert.match(workspace,/if\(!header \|\| !onPostsRoute\(\) \|\| initialFeedPending\)/);
+  assert.match(css,/html\.dark #app-root \.feed-read-divider--new/);
+});
+
+test('cabinet generates a report from the authenticated archive independently of feed loading', async () => {
+  assert.match(workspace,/createReportsController\(workspaceReportInputs\(drive,/);
+  const snapshot={snapshot_sha256:'a'.repeat(64),items:[{id:'test:1'}]}, analysis={assessments:{}};
+  let denied=null;
+  const drive={
+    async readArchive(...args) {assert.deepEqual(args,[]);return snapshot;},
+    async readAnalysis(s) {assert.equal(s,snapshot);return analysis;}
+  };
+  const load=workspaceReportInputs(drive,e=>{denied=e;});
+  assert.deepEqual(await load(),{snapshot,analysis});
+  drive.readAnalysis=async()=>{throw Object.assign(new Error('unavailable'),{status:503});};
+  assert.match((await load()).warning,/Довідку сформовано за архівом/);
+  const expired=Object.assign(new Error('expired'),{status:401});
+  drive.readAnalysis=async()=>{throw expired;};
+  await assert.rejects(load,e=>e===expired);
+  assert.equal(denied,expired);
+  denied=null;
+  drive.readArchive=async()=>{throw expired;};
+  await assert.rejects(load,e=>e===expired);
+  assert.equal(denied,expired);
+});
+
+test('Notifications is a first-class cloud sidebar route and stays compact on phones',()=>{
+  const sidebar=readFileSync(new URL('../src/layout/Sidebar.cpp',import.meta.url),'utf8');
+  const router=readFileSync(new URL('../src/main.cpp',import.meta.url),'utf8');
+  const controls=readFileSync(new URL('./control-center.css',import.meta.url),'utf8');
+  assert.match(sidebar, /\{"Сповіщення", routes::kNotifications, "bell", false\}/);
+  assert.match(sidebar, /if \(active\) dom::setAttr\(row, "aria-current", "page"\)/);
+  assert.match(sidebar, /if \(!deployment::cloud && item\.path == routes::kNotifications\) continue/);
+  assert.match(router, /\{"settings", "personalization", "profile", "help", "notifications"\}/);
+  assert.match(controls, /notifications \.control-grid\s*\{\s*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(controls, /@media \(max-width:560px\)\s*\{\s*\.control-center--notifications \.control-grid\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(controls, /\.control-center--notifications \.settings-card\s*\{[\s\S]*?background:var\(--graphite-raised,var\(--bg-surface\)\)/);
 });

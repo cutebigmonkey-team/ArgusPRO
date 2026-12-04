@@ -12,12 +12,12 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
 (async()=>{
   const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try {
-    const context=await browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true});
+    const context=await browser.newContext({viewport:{width:Number(process.env.REPORT_VIEWPORT||1440),height:1000},acceptDownloads:true});
     let external=0;const errors=[];
     await context.route('**/*',route=>{
       const url=new URL(route.request().url());
       if(url.hostname!=='argus-test.invalid'){external++;return route.abort();}
-      if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'+csp+'<link rel="stylesheet" href="/styles.css"><main id="main"></main>'});
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'+csp+'<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/workspace.css"><main id="main"></main>'});
       const relative=url.pathname.slice(1),folder=relative.startsWith('report-templates/')||relative==='styles.css'?'frontend/web':'frontend/cloud';
       const file=path.resolve(root,folder,relative);
       if(!file.startsWith(path.join(root,folder)+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
@@ -37,68 +37,77 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         result.push({template,headingsSame:JSON.stringify(headings)===JSON.stringify([...source.querySelectorAll(template==='daily'?'.doc-title,.sec-title,.card-lbl,.top5-label':'.ph-title,.sec,.m-lbl')].map(e=>e.textContent)),
           structureSame:JSON.stringify(structure)===JSON.stringify([...source.body.querySelectorAll('*')].map(e=>e.tagName+':'+e.className)),stylesSame:styles===source.querySelector('style').textContent,
           fakeNames:source.body.textContent.includes('Хорунжий Олександр'),fakeNumbers:source.body.textContent.includes('47 вибухонебезпечних'),
-          fakeSentiment:source.querySelector('.sent-pos')?.style.width,unknown:source.body.textContent.includes('—*'),
+          fakeSentiment:source.querySelector('.sent-pos')?.style.width,unknown:source.body.textContent.includes('Не підтверджено*'),
           injectedImages:source.querySelectorAll('img[src="x"]').length});
       }
       const latest={items:[{...post,published_at:new Date(Date.now()-60000).toISOString()}],snapshot_sha256:'b'.repeat(64)};
       window.reportReads=0;
-      window.reports=m.createReportsController(async()=>{window.reportReads++;return {snapshot:latest,analysis:null};});
+      const analysis={updated_at:new Date().toISOString(),assessments:{[post.id]:{version:'argus-dsns-v1',
+        status:'completed',assessments:{sentiment:{value:'negative'},topic:{value:'innovation'},relevance:{value:true},
+          complaint:{value:true},critical:{value:false}}}}};
+      window.reports=m.createReportsController(async()=>{window.reportReads++;await new Promise(r=>setTimeout(r,70));return {snapshot:latest,analysis};});
       reports.update({items:[]},null);
       reports.mount(document.getElementById('main'));
       return result;
     },{templates,post,report});
     for(const r of results){assert(r.headingsSame,r.template+' headings');assert(r.structureSame,r.template+' structure');assert(r.stylesSame,r.template+' CSS');assert(!r.fakeNames);assert(!r.fakeNumbers);assert(r.unknown);assert.equal(r.injectedImages,0);if(r.template==='daily')assert.equal(r.fakeSentiment,'0%');}
     const frame=page.frameLocator('iframe');
+    const width=Number(process.env.REPORT_VIEWPORT||1440);
+    async function verifyLayout(template) {
+      const child=frame.locator('.page').first();
+      const dimensions=await child.evaluate((el,key)=>{
+        const doc=el.ownerDocument, view=doc.defaultView;
+        const rect=el.getBoundingClientRect();
+        return {width:rect.width,viewport:doc.documentElement.clientWidth,scroll:doc.documentElement.scrollWidth,
+          font:Number(getComputedStyle(el.querySelector(key==='daily'?'.post-text':'.m-lbl')).fontSize.replace('px','')),
+          body:doc.body.getBoundingClientRect().height, frame:view.innerHeight};
+      },template);
+      if(width<=800){
+        assert(dimensions.width<=dimensions.viewport,JSON.stringify(dimensions));
+        assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
+        assert(dimensions.font>=13,JSON.stringify(dimensions));
+        assert(dimensions.frame>=dimensions.body,JSON.stringify(dimensions));
+        assert(await page.locator('body').evaluate(el=>el.scrollWidth<=document.documentElement.clientWidth+1));
+        const targets=await page.getByRole('button').evaluateAll(controls=>controls.map(el=>el.getBoundingClientRect().height));
+        assert(targets.every(value=>value>=44),JSON.stringify(targets));
+      } else assert.equal(dimensions.width,794);
+      await page.emulateMedia({media:'print'});
+      assert.equal(await child.evaluate(el=>el.getBoundingClientRect().width),794);
+      await page.emulateMedia({media:'screen'});
+    }
     assert.equal(await page.evaluate(()=>window.reportReads),0);
-    await frame.locator('.doc-title').waitFor();
-    assert.equal(await frame.locator('.post-text').first().textContent(),'—*');
-    assert(await page.getByRole('button',{name:'Затвердити та завантажити'}).isDisabled());
+    assert.equal(await page.locator('select').count(),0);
+    assert.deepEqual(await page.getByRole('button').allTextContents(),['Згенерувати довідку']);
+    assert(await page.locator('iframe').isHidden());
+    const generate=page.getByRole('button',{name:'Згенерувати довідку'});
+    await generate.click();
+    await page.evaluate(()=>document.querySelector('.report-generation-actions button').click());
+    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
+    assert((await page.getByRole('status').textContent()).includes('1 з 1'));
+    assert.equal(await frame.locator('.card-val').nth(2).textContent(),'100%');
+    assert.equal(await frame.locator('.sent-neg').evaluate(el=>el.style.width),'100%');
+    assert.equal(await frame.locator('.top5-label').first().textContent(),'Топ-5 тем дня');
+    assert((await frame.locator('.inno-summary').textContent()).includes('SYNTHETIC'));
+    await verifyLayout('daily');
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
-    await edit.click();
-    await frame.locator('.doc-title').first().fill('Робочий заголовок');
-    await frame.locator('table th').first().fill('Редагована колонка');
-    await frame.locator('tbody tr').last().locator('td [contenteditable="plaintext-only"],td[contenteditable="plaintext-only"]').last().fill('Останній рядок');
-    await frame.locator('.card-val').first().fill('Внесено редактором');
-    await page.getByRole('button',{name:'Завершити редагування'}).click();
-    assert.equal(await page.evaluate(()=>window.reportReads),0);
-    await page.getByRole('button',{name:'Згенерувати довідку'}).click();
-    await frame.getByText(/SYNTHETIC/).first().waitFor();
-    assert(await page.locator('.report-summary-box').isHidden());
-    assert.equal(await frame.locator('.card-val').first().textContent(),'Внесено редактором');
-    assert.equal(await frame.locator('.doc-title').first().textContent(),'Робочий заголовок');
-    assert.equal(await frame.locator('table th').first().textContent(),'Редагована колонка');
-    assert.equal(await page.evaluate(()=>window.reportReads),1);
-    assert((await frame.locator('.top5-label').first().textContent()).includes('Останні публікації'));
-    assert((await frame.locator('.post-text').first().textContent()).includes('SYNTHETIC'));
     await edit.click();
     await frame.locator('.post-text').first().fill('Перевірений текст редактора');
     await page.getByRole('button',{name:'Завершити редагування'}).click();
-    assert.equal(await frame.locator('.post-text').first().textContent(),'Перевірений текст редактора');
     const downloadPromise=page.waitForEvent('download');
     await page.getByRole('button',{name:'Затвердити та завантажити'}).click();
     const download=await downloadPromise;
     const artifact=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
-    assert.equal(artifact.report.statistics.negative_percent,null);
+    assert.equal(artifact.report.statistics.negative_percent,100);
     assert.equal(artifact.status,'approved');assert(artifact.html.includes('Перевірений текст редактора'));assert(artifact.unresolved_fields.length>0);
-    assert(artifact.html.includes('Останній рядок'));
-    assert(await page.getByRole('button',{name:'Затвердити та завантажити'}).isDisabled());
     if(process.env.REPORT_SCREENSHOT)await page.screenshot({path:process.env.REPORT_SCREENSHOT,fullPage:true});
-    const selects=page.locator('select');await selects.nth(0).selectOption('zvit');
-    await frame.locator('.ph-title').first().waitFor();assert.equal((await frame.locator('.m-val').nth(1).textContent()).trim(),'—*');
-    await page.getByRole('button',{name:'Згенерувати довідку'}).click();
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
-    await edit.click();
-    await frame.locator('.ph-title').last().fill('Редагована сторінка');
-    await frame.locator('tbody tr').first().locator('td').first().fill('Власний запис');
-    await frame.locator('.m-val').nth(1).locator('[contenteditable="plaintext-only"]').first().fill('2');
-    await page.getByRole('button',{name:'Завершити редагування'}).click();
-    assert.equal((await frame.locator('.m-val').nth(1).textContent()).trim(),'2');
-    await selects.nth(0).selectOption('daily');
-    await frame.locator('.doc-title').waitFor();
-    await page.getByRole('button',{name:'Згенерувати довідку'}).click();
-    await frame.locator('.post-text').first().waitFor();
-    assert.equal(await frame.locator('.post-text').first().textContent(),'Перевірений текст редактора');
+    assert((await frame.locator('.ev').first().textContent()).includes('SYNTHETIC'));
+    await verifyLayout('zvit');
+    await page.getByRole('button',{name:'Довідка за добу'}).click();
+    await frame.locator('.post-text').first().filter({hasText:'Перевірений текст редактора'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.reportReads),1);
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
     assert.equal(external,0);assert.deepEqual(errors,[]);

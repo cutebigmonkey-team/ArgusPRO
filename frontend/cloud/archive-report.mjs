@@ -24,9 +24,16 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[]};
-  const topicPosts=new Map(), platforms=new Map();
+  const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
   for(const p of posts) {
     platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
+    const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
+      shares:{known:0,total:0},views:{known:0,total:0}};
+    row.posts++;
+    for(const [key,value,known] of [['likes',p.likes,p.likesKnown],['comments',p.commentsCount,p.commentsKnown],
+      ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
+      if(known){row[key].known++;row[key].total+=value;}
+    }
     const a=assessment(analysis,p.id);
     if(!a) continue;
     const topic=a.topic?.value;
@@ -42,6 +49,6 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
       engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     evidence,topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     recent:posts.slice(0,5).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
-    generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
+    platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
 }

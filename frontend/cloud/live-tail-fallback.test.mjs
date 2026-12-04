@@ -102,3 +102,39 @@ test('cold catch-up resumes over verified pages without exposing a partial tail 
   await read();
   assert.deepEqual(reads,[3,2,1]);
 });
+
+test('verified current general and DSNS posts are available while the November base is still loading',async t=>{
+  drive.clearSession();
+  const when=new Date(Date.now()-60000).toISOString();
+  const recent=[{...item('fresh-dsns'),origin:'dsns',published_at:when},
+    {...item('fresh-general'),origin:'general',published_at:when}];
+  const bytes=JSON.stringify({previous:null,items:recent,updated_at:when});
+  const head={first:1,last:2,id:'fixturePage99',sha:sha(bytes)};
+  let networkPages=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    const {pathname}=new URL(url);
+    if(pathname==='/api/auth/login')return Response.json({authenticated:true,username:'Franchuk',session_token:'fixture-session',expires_in:3600});
+    if(pathname==='/api/auth/logout') return Response.json({authenticated:false});
+    if(pathname==='/api/drive/named/live-feed.json')return Response.json({file:{id:'fixtureHead01'}});
+    if(pathname==='/api/drive/file/fixtureHead01/media')return Response.json(head);
+    if(pathname==='/api/drive/file/fixturePage99/media'){networkPages++;return new Response(bytes);}
+    assert.fail(pathname);
+  });
+  await drive.passwordSignIn('fixture','fixture');
+  let releaseBase,early;
+  const compact=new Promise(resolve=>{releaseBase=resolve;});
+  const preview=new Promise(resolve=>{early=resolve;});
+  const full=drive.readArchive(compact,null,early);
+  let completed=false;
+  void full.then(()=>{completed=true;});
+  try{
+    const shown=await preview;
+    assert.deepEqual(shown.map(p=>p.id),['fresh-dsns','fresh-general']);
+    assert.equal(completed,false);
+  }finally{
+    releaseBase({items:[{...item('old'),origin:'dsns',published_at:'2026-11-05T10:00:00Z'}],packages:[]});
+  }
+  const final=await full;
+  assert.deepEqual(final.items.map(p=>p.id),['old','fresh-dsns','fresh-general']);
+  assert.equal(networkPages,1);
+});
