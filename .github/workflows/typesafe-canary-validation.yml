@@ -50,7 +50,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/typesafe-fixtures"
           py="$RUNNER_TEMP/typesafe-fixtures/bin/python"
-          "$py" -m pip --disable-pip-version-check --no-cache-dir -r ops/ai/requirements-isolation.txt
+          "$py" -m pip --disable-pip-version-check --no-cache-dir install -r ops/ai/requirements-isolation.txt
           "$py" ops/ai/live_admission_runner.py --once
           "$py" ops/ai/live_consumer.py --once
           PYTHONPATH=ops/ai "$py" -m unittest discover -s ops/ai -p 'test_live_*.py'
