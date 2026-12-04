@@ -12,6 +12,11 @@ on:
         type: boolean
         default: false
 
+      archive_preflight:
+        description: Verify sealed compacted archive and bounded ancestry only (no publishing or inference)
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -33,6 +38,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Verify release and existing analysis configuration
+        if: ${{ !inputs.archive_preflight }}
         env:
           ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
           ARGUS_TYPESAFE_ENABLED: ${{ vars.ARGUS_TYPESAFE_ENABLED }}
@@ -52,7 +58,112 @@ jobs:
           PY
       - name: Install reviewed release Drive dependencies
         run: python -m pip install -r ops/drive/requirements.txt
+      - name: Verify sealed archive and bounded live ancestry (read-only)
+        if: inputs.archive_preflight
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          test "$(git rev-parse HEAD)" = 'a648a1d46bf7213d83aecbea09f4c019ecf7dc11'
+          timeout --kill-after=3s 110s env PYTHONPATH=ops/drive python - <<'PY'
+          import json, signal, time
+          from drive_store import from_environment
+          from publish import load_base_snapshot
+          from feed_journal import CHECKPOINT, HEAD, read_page, sequence
+
+          LIMITS = {'catalog':8, 'head':8, 'setup':8, 'privacy':15, 'base':55, 'page':10}
+          TOTAL = 105
+          MAX_PAGES, MAX_ROWS = 12, 16000
+
+          class PreflightError(Exception):
+              pass
+
+          def bounded(deadline, stage, call, *args, **kwargs):
+              remaining = deadline-time.monotonic()
+              if remaining <= 0:
+                  raise PreflightError('total_deadline')
+              limit = LIMITS[stage]
+              def alarm(signum, frame):
+                  raise PreflightError('total_deadline' if remaining <= limit else stage+'_deadline')
+              handler = signal.signal(signal.SIGALRM, alarm)
+              try:
+                  signal.setitimer(signal.ITIMER_REAL, min(remaining, limit))
+                  try:
+                      value = call(*args, **kwargs)
+                  except PreflightError:
+                      raise
+                  except Exception as error:
+                      if isinstance(error, (ValueError, TypeError, KeyError, json.JSONDecodeError)):
+                          raise PreflightError(stage+'_invalid') from None
+                      raise PreflightError(stage+'_unavailable') from None
+              finally:
+                  signal.setitimer(signal.ITIMER_REAL, 0)
+                  signal.signal(signal.SIGALRM, handler)
+              if time.monotonic() >= deadline:
+                  raise PreflightError('total_deadline')
+              return value
+
+          def preflight(setup=from_environment):
+              deadline = time.monotonic()+TOTAL
+              def get(stage, call, *args, **kwargs):
+                  return bounded(deadline, stage, call, *args, **kwargs)
+              store = get('setup', setup)
+              get('privacy', store.assert_private)
+              head = get('head', store.read_json, HEAD)
+              catalog = get('catalog', store.read_json, 'catalog.json')
+              if not isinstance(catalog, dict) or type(catalog.get('posts')) is not int or not 0 < catalog['posts'] <= 250000:
+                  raise PreflightError('catalog_missing_or_outside_limits')
+              if head is None:
+                  raise PreflightError('head_missing')
+              print('typeSafe_preflight stage=base_seal status=start', flush=True)
+              count = 0
+              def inspect(row):
+                  nonlocal count
+                  count += 1
+                  if count > catalog['posts'] or not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id']:
+                      raise PreflightError('base_row_invalid')
+              base = get('base', load_base_snapshot, store, catalog, item_consumer=inspect)
+              if count != catalog['posts']:
+                  raise PreflightError('base_count_mismatch')
+              checkpoint = base.get(CHECKPOINT)
+              if checkpoint is None:
+                  raise PreflightError('checkpoint_missing')
+              floor = get('base', sequence, checkpoint)
+              end = get('head', sequence, head)
+              print('typeSafe_preflight stage=base_seal status=verified posts='+str(count), flush=True)
+              if end < floor:
+                  raise PreflightError('head_rollback')
+              if end-floor > MAX_ROWS:
+                  raise PreflightError('tail_row_limit')
+              pages, cursor = 0, head
+              print('typeSafe_preflight stage=tail status=start rows='+str(end-floor), flush=True)
+              while get('head', sequence, cursor) > floor:
+                  if cursor['first'] <= floor:
+                      raise PreflightError('checkpoint_inside_page')
+                  if pages >= MAX_PAGES:
+                      raise PreflightError('tail_page_limit')
+                  page = get('page', read_page, store, cursor)
+                  cursor = page.get('previous')
+                  pages += 1
+              if cursor != checkpoint:
+                  raise PreflightError('checkpoint_ancestry_mismatch')
+              if get('catalog', store.read_json, 'catalog.json') != catalog or get('head', store.read_json, HEAD) != head:
+                  raise PreflightError('archive_changed_during_preflight')
+              return count, end-floor, pages
+
+          if __name__ == '__main__':
+              try:
+                  count, rows, pages = preflight()
+              except PreflightError as error:
+                  print('TypeSafe preflight stopped: code='+str(error)+' provider_requests=0 writes=0', flush=True)
+                  raise SystemExit(1) from None
+              except Exception:
+                  print('TypeSafe preflight stopped: code=unexpected_error provider_requests=0 writes=0', flush=True)
+                  raise SystemExit(1) from None
+              print('TypeSafe preflight verified: base_posts='+str(count)+' tail_rows='+str(rows)+' tail_pages='+str(pages)+' provider_requests=0 writes=0', flush=True)
+          PY
       - name: Diagnose archive or assess one policy-eligible publication
+        if: ${{ !inputs.archive_preflight }}
         env:
           TYPESAFE_API_KEY: ${{ inputs.read_only == false && inputs.reconcile_only != true && secrets.TYPESAFE_API_KEY || '' }}
           ARGUS_TYPESAFE_READ_ONLY: ${{ inputs.read_only }}
