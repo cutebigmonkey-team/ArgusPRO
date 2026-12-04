@@ -88,6 +88,14 @@ class WorkerSafety(unittest.TestCase):
         self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',env)
         self.assertNotIn('ARGUS_CRAWLEE_CLOUD_TOKEN',env)
 
+    def test_hostless_forwards_verified_vk_comment_flag_only(self):
+        from apify_store_vk import ACTOR, COMMENTS_FLAG
+        settings={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_ACTOR_VK':ACTOR}
+        with patch.dict(os.environ,{**settings,COMMENTS_FLAG:'1'},clear=True):
+            self.assertEqual(worker.collector_environment('fixture').get(COMMENTS_FLAG),'1')
+        with patch.dict(os.environ,{**settings,COMMENTS_FLAG:'token-like'},clear=True):
+            self.assertNotIn(COMMENTS_FLAG,worker.collector_environment('fixture'))
+
     def test_hostless_forwards_only_valid_provider_specific_routing(self):
         config={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':' x,apify_api_do_not_copy ',
                 'ARGUS_CLOUD_PLATFORMS':'','ARGUS_CLOUD_MODE_X':'PRIMARY',
@@ -145,6 +153,28 @@ class WorkerSafety(unittest.TestCase):
         journal.db.connection.execute.return_value.rowcount=1
         journal.db.connection.execute.reset_mock()
         return pending,journal
+
+    def test_pending_metrics_only_read_bounded_timestamp_projection(self):
+        pending,journal=self.pending()
+        execute=journal.db.connection.execute
+        now=worker.datetime.fromisoformat('2026-12-04T10:00:05+00:00')
+        for row, expected in (
+            (None,None), ({'staged_at':None},None), ({'staged_at':'broken'},None),
+            ({'staged_at':'2026-12-04T10:00:00'},None),
+            ({'staged_at':'2026-12-04T10:00:00Z'},5),
+            ({'staged_at':'2026-12-04T12:00:04+02:00'},1),
+            ({'staged_at':'2026-12-04T10:00:10+00:00'},0),
+        ):
+            execute.reset_mock()
+            execute.return_value.fetchone.return_value=row
+            self.assertEqual(pending.age_seconds(now=now),expected)
+            execute.assert_called_once_with(worker.PENDING_STAGED_AT_SQL)
+            self.assertNotIn('package',execute.call_args.args[0].lower())
+            self.assertNotIn('select *',execute.call_args.args[0].lower())
+        journal.check_session.assert_not_called()
+        execute.side_effect=RuntimeError('lost session')
+        with self.assertRaisesRegex(RuntimeError,'lost session'):
+            pending.age_seconds(now=now)
 
     def test_failed_archive_ack_keeps_pending_package(self):
         pending,journal=self.pending()

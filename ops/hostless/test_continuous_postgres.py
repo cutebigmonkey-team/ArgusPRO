@@ -87,6 +87,25 @@ class ContinuousPostgres(unittest.TestCase):
         self.assertEqual(stats['platform_queues']['youtube']['leased'],1)
         self.assertEqual(stats['platform_queues']['telegram']['leased'],0)
 
+    def test_retry_payload_uses_exact_utf8_equality_in_postgres(self):
+        import copy
+        now=time.time()
+        claimed,=self.queue.claim(now,limit=1)
+        card={'canonical_key':'rss:test','platform':'rss','post_url':'https://fixture.example/item',
+              'observed_at':iso(now),'text':'ñ and 🦉'}
+        payload={'token':claimed['_lease_token'],'posts':[card],
+                 'record':{'source_id':'fixture','platform':'rss','url':self.source['url'],'status':'ok',
+                 'checked_at':iso(now),'seconds':1,'canonical_keys':['rss:test']}}
+        self.assertTrue(self.queue.stage(payload,now))
+        self.assertFalse(self.queue.stage(copy.deepcopy(payload),now+1))
+        changed=copy.deepcopy(payload)
+        changed['posts'][0]['text']='n\u0303 and 🦉'
+        with self.assertRaisesRegex(ValueError,'source_result_conflict'):
+            self.queue.stage(changed,now+1)
+        with self.assertRaisesRegex(ValueError,'source_result_conflict'):
+            self.queue.stage({**payload,'token':'other'},now+1)
+        self.assertEqual(self.queue.pending(),[payload])
+
     def test_auxiliary_transaction_cannot_commit_coordinator_work(self):
         wrapped=Connection(self.db,threading.RLock());started=threading.Event();finished=threading.Event()
         def auxiliary():

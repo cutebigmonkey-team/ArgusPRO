@@ -111,6 +111,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--schema',required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--check-windows',action='store_true',
+                        help='Include private per-source durable check details (up to 400 rows per window)')
     args=parser.parse_args()
     if not re.fullmatch(r'argus_drive_[a-f0-9]{24}',args.schema):parser.error('Invalid existing schema')
     from drive_store import from_environment
@@ -131,12 +133,20 @@ def main():
     registry=load_registry(source=HOSTLESS_REGISTRY_SOURCE)
     # Use the existing writer's connection settings, with a fresh read-only
     # session. Never instantiate PostgresJournal or acquire its writer lock.
+    check_windows=None
     with psycopg.connect(os.environ['DATABASE_URL'],row_factory=dict_row,
                          options='-c default_transaction_read_only=on -c statement_timeout=15000') as db:
         db.execute('SET TRANSACTION READ ONLY')
         schedule=db.execute(sql.SQL('SELECT id,source,health,next_check_at,enabled,failures,lease_until FROM {}.runtime_schedule').format(sql.Identifier(args.schema))).fetchall()
         pending=db.execute(sql.SQL('SELECT source_id,bytes,created_at FROM {}.runtime_results').format(sql.Identifier(args.schema))).fetchall()
-    result=audit(catalog,state,monitor,schedule,pending,datetime.now(timezone.utc))
+        now=datetime.now(timezone.utc)
+        if args.check_windows:
+            db.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(args.schema)))
+            from check_metrics import summarize_for_audit
+            check_windows=summarize_for_audit(lambda query,params=():db.execute(query.replace('?','%s'),params),
+                                             now.timestamp())
+    result=audit(catalog,state,monitor,schedule,pending,now)
+    if check_windows is not None:result['durable_check_windows']=check_windows
     result['collector_registry_source']=HOSTLESS_REGISTRY_SOURCE
     result['collector_registry']=[{'platform':r['platform'],'enabled':r['enabled'],'engine':r['engine']} for r in registry['collectors']]
     args.output.parent.mkdir(parents=True,exist_ok=True)
