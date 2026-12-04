@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import struct
 import unittest
 
 from schedule_store import ScheduleStore, iso
@@ -59,3 +60,30 @@ class ScheduleEgressTests(unittest.TestCase):
     def test_empty_and_excluded_lane_cannot_admit(self):
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms=set()))
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms={'rss'},exclude_platforms={'rss'}))
+
+
+    def test_postgres_pending_preserves_float_identity_for_body_and_resume(self):
+        from types import SimpleNamespace
+        when=1796405076.1234567
+        queries=[]
+        class Transport:
+            def execute(self,sql,args=()):
+                queries.append((sql,args))
+                if 'WITH page AS' in sql:
+                    if len(args)>1:
+                        self_outer.assertEqual(args,(when,'one',1))
+                        return SimpleNamespace(fetchall=lambda:[])
+                    self_outer.assertIn("encode(float8send(p.created_at),'hex') AS created_bits",sql)
+                    return SimpleNamespace(fetchall=lambda:[{'source_id':'one','token':'lease','bytes':2,
+                        'created_bits':struct.pack('!d',when).hex(),'bootstrap':None}])
+                if 'SELECT source_id,payload' in sql:
+                    self_outer.assertEqual(args,('one','lease',2,when))
+                    return SimpleNamespace(fetchall=lambda:[{'source_id':'one','payload':'{}'}])
+                self_outer.fail('Unexpected query')
+        self_outer=self
+        queue=ScheduleStore(Transport(),initialize=False)
+        from unittest.mock import patch
+        with patch('schedule_store.ASSEMBLY_PAGE',1):
+            self.assertEqual(queue.pending(),[{}])
+        self.assertEqual(len(queries),3)
+        self.assertNotEqual(when,float(format(when,'.15g')))

@@ -7,6 +7,7 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 import hashlib
 import json
 import os
+import struct
 import time
 import uuid
 from datetime import datetime, timezone
@@ -381,24 +382,34 @@ class ScheduleStore:
     def _pending_metadata(self, after):
         """Bounded FIFO metadata; JSON bodies for held rows stay on the server."""
         if self.sqlite:
+            created='p.created_at'
             marked="""instr(p.payload,'"bootstrap_stage_only"')>0"""
             bootstrap="""json_object('marked',json_extract(p.payload,'$.record.bootstrap_stage_only'),
                     'staged_url',json_extract(p.payload,'$.record.url'),'enabled',s.enabled,
                     'current_url',json_extract(s.source,'$.url'))"""
         else:
+            # Text-mode psycopg depends on extra_float_digits. Returning the
+            # 8-byte IEEE value encoded as hex preserves the exact timestamp for
+            # both the FIFO keyset and the bounded body compare-and-read.
+            created="encode(float8send(p.created_at),'hex') AS created_bits"
             marked="""strpos(p.payload,'"bootstrap_stage_only"')>0"""
             bootstrap="""jsonb_build_object('marked',p.payload::jsonb->'record'->'bootstrap_stage_only',
                     'staged_url',p.payload::jsonb->'record'->>'url','enabled',s.enabled,
                     'current_url',s.source::jsonb->>'url')::text"""
         resume='WHERE (created_at,source_id)>(?,?)' if after is not None else ''
         args=(*after,ASSEMBLY_PAGE) if after is not None else (ASSEMBLY_PAGE,)
-        return self.execute(f"""WITH page AS (
+        rows=self.execute(f"""WITH page AS (
                 SELECT source_id,token,bytes,created_at,payload FROM runtime_results
                 {resume} ORDER BY created_at,source_id LIMIT ?)
-            SELECT p.source_id,p.token,p.bytes,p.created_at,
+            SELECT p.source_id,p.token,p.bytes,{created},
                 CASE WHEN {marked} THEN {bootstrap} ELSE NULL END AS bootstrap
             FROM page p LEFT JOIN runtime_schedule s ON s.id=p.source_id
             ORDER BY p.created_at,p.source_id""",args).fetchall()
+        if self.sqlite:return rows
+        for row in rows:
+            bits=row.pop('created_bits')
+            row['created_at']=struct.unpack('!d',bytes.fromhex(bits))[0]
+        return rows
 
     def pending(self,max_bytes=16*1024**2):
         result=[];size=0;after=None
