@@ -2,7 +2,7 @@ import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
-import {validateAnalysis,analysisForArchive} from './analysis.mjs';
+import {analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 export const AUTH_TIMEOUT_MS=12000;
 export const DRIVE_TIMEOUT_MS=20000;
@@ -754,14 +754,14 @@ export async function readAnalysis(snapshot=cached?.value) {
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
-  if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
-    throw new Error('Пошкоджений індекс аналітики.');
+  const {readAnalysisArtifact,validateAnalysisPointer}=await import('./typesafe-artifact.mjs');
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  validateAnalysisPointer(pointer);
   let result=analysisCache?.digest===pointer.sha256?analysisCache.raw:null;
-  if(!result) {
-    const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
-    if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
-    result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
-  }
+  if(!result) result=await readAnalysisArtifact(pointer,(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  },checksum);
   if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
   if(analysisCache?.digest===pointer.sha256 && analysisCache.snapshot===snapshot) return analysisCache.value;
   const analysis=await analysisForArchive(result,snapshot,checksum);
