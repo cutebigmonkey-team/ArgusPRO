@@ -118,7 +118,7 @@ def provider_order(platform):
         'apify', apify_base(),
         os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or '',
     )
-    # Instagram: native + Oracle only — never spend Apify credits.
+    # Default Instagram route: native + Oracle. Eligible pilot sources are added by collect_batch.
     if platform == 'instagram':
         return (crawlee,)
     if platform_mode(platform) == 'primary' and platform in apify_primary_platforms():
@@ -918,10 +918,17 @@ async def try_provider(name, base, token, sources, limit):
         'tool': name, 'provider': name, 'posts': 0, 'comments': 0,
         'platform': platform, 'batch_size': len(sources),
     }
-    # Instagram comments/posts never burn Apify credits; Oracle/native only.
+    from apify_store_vk import maybe_collect as collect_named_store
+    exact=await collect_named_store(name,base,token,actor,sources,limit,attempt)
+    if exact is not None:
+        return exact
+    # Never send Instagram to a generic actor. One independent, explicitly
+    # gated pilot owns its exact input, budget and output contract.
     if name == 'apify' and platform == 'instagram':
-        attempt['status'] = 'skipped_platform_policy'
-        return {s['id']: [] for s in sources}, attempt
+        from apify_instagram_pilot import collect as ig_pilot
+        return await ig_pilot(base,token,sources,limit,attempt,cap=max_usd_per_run(platform),
+                              reserve=_apify_reserve,release=_apify_release,run=run_actor,
+                              make_post=post,error_code=error_code)
     if not base or not token:
         attempt['status'] = 'not_configured'
         return {s['id']: [] for s in sources}, attempt
@@ -1021,7 +1028,12 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
     attempts = []
     by_source = {s['id']: [] for s in sources}
     providers = []
-    for name, base, default_token in provider_order(platform):
+    order = provider_order(platform)
+    if platform=='instagram':
+        from apify_instagram_pilot import target as ig_pilot_target
+        if ig_pilot_target(sources):
+            order=(('apify',apify_base(),''),)+order
+    for name, base, default_token in order:
         token = apify_token if name == 'apify' else crawlee_token
         token = token or default_token
         providers.append((name, base, token))
@@ -1054,6 +1066,10 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     if not applies(source):
         return [], 'skipped', []
     size = max(1, batch_size())
+    if source.get('platform')=='instagram':
+        from apify_instagram_pilot import target as ig_pilot_target
+        if ig_pilot_target([source]):
+            size=1
     if size <= 1:
         by_source, status, attempts = await collect_batch([source], limit,
                                                           crawlee_token=crawlee_token, apify_token=apify_token)

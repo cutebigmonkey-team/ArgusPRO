@@ -268,6 +268,10 @@ def _run_provider(label, base, token, tool, post):
     if tool == 'apify' and platform == 'instagram':
         return result(status='unsupported', reason='instagram_apify_credits_blocked'), {}
     actor = _resolve_actor(platform, tool)
+    # Only the exact post adapter proves the parent of these Store comments.
+    from apify_store_vk import known_actor
+    if known_actor(actor):
+        return result(status='partial',reason='store_comments_from_verified_posts_only'), {}
     if not base or not token:
         return result(status='failed', reason=f'{label}_not_configured'), {}
     if not actor:
