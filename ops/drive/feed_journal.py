@@ -184,12 +184,30 @@ class FeedJournal:
         self.monitor=write_monitor(self.store,report,self.snapshot,verified_state=self.verified_state,catalog=self.catalog)
 
     def compact(self,force=False):
-        if not force and self.pages<120 and self.bytes<16*1024**2 and time.monotonic()-self.compacted<3600:return False
+        observe=getattr(self,'compaction_observe',None)
+        age=time.monotonic()-self.compacted
+        due=force or self.pages>=120 or self.bytes>=16*1024**2 or age>=3600
+        if observe is not None:
+            from shutil import disk_usage
+            from tempfile import gettempdir
+            try:
+                scratch_free=disk_usage(gettempdir()).free
+            except OSError:
+                scratch_free=None
+            floor=getattr(self,'compaction_base_sequence',None)
+            observe('feed_compaction_gate',due=due,forced=force,session_pages=self.pages,
+                    session_bytes=self.bytes,seconds_since_reset=int(age),
+                    rows_after_compacted_base=sequence(self.head)-floor if floor is not None else None,
+                    scratch_free_bytes=scratch_free)
+        if not due:return False
         from publish import commit_snapshot,load_base_snapshot
         self.verify_head()
         # The old immutable pages remain available for in-flight clients. No
         # archive deletion is needed for a checkpointed compact snapshot.
-        commit_snapshot(self.store,self.snapshot,base=self.base)
+        if observe is None:
+            commit_snapshot(self.store,self.snapshot,base=self.base)
+        else:
+            commit_snapshot(self.store,self.snapshot,base=self.base,compaction_observe=observe)
         base=self.store.read_json('catalog.json')
         expected=iter(self.snapshot['items']);count=0
         def compare(item):
@@ -200,5 +218,8 @@ class FeedJournal:
         if count!=len(self.snapshot['items']) or {k:v for k,v in checked.items() if k!='items'}!={k:v for k,v in self.snapshot.items() if k!='items'}:
             raise ValueError('compaction_readback')
         self.base=base
+        if observe is not None:
+            self.compaction_base_sequence=sequence(self.head)
+            observe('feed_compaction_readback_verified',posts=count)
         self.compacted=time.monotonic();self.pages=0;self.bytes=0
         return True
