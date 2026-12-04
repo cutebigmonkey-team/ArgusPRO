@@ -50,10 +50,10 @@ function showAuth(mode='google') {
   $('password-form').hidden=mode!=='password';
   $('change-form').hidden=mode!=='change';
 }
-function login(message='') {
+function login(message='',revoke=false) {
   preferences=defaults();applyPreferences();
   document.body.classList.add('login-view');
-  drive.clearSession(); session++; view++; loading=false; clearInterval(timer);
+  drive.clearSession({revoke}); session++; view++; loading=false; clearInterval(timer);
   archive={items:[],packages:[]}; $('content').replaceChildren(); $('stats').replaceChildren(); $('charts').replaceChildren();
   if($('control-publication-result')){$('control-publication-result').textContent='';$('control-publication-url').value='';}
   $('search').value=''; $('platform').replaceChildren(node('option','Усі платформи')); $('platform').firstChild.value='';
@@ -257,8 +257,18 @@ $('change-form').onsubmit=async event=>{
     await openWorkspace(current);
   } catch(e) {if(current===session)$('login-error').textContent=e.message;}
 };
-$('change-logout').onclick=()=>login();
-$('logout').onclick=()=>login();$('refresh').onclick=refresh;
+$('change-logout').onclick=()=>login('',true);
+$('logout').onclick=()=>login('',true);$('refresh').onclick=refresh;
 for(const id of ['search','platform','sample']) $(id).addEventListener(id==='search'?'input':'change',()=>{offset=0;render();});
 $('previous').onclick=()=>{offset=Math.max(0,offset-preferences.pageSize);render();};$('next').onclick=()=>{offset+=preferences.pageSize;render();};
+async function restorePasswordWorkspace() {
+  const current=session;
+  const resumed=await drive.resumePasswordSession();
+  if(!resumed || current!==session || !$('workspace').hidden) return;
+  if(resumed.must_change_password) {showAuth('change');return;}
+  try {await openWorkspace(current);}
+  catch(error) {if(current===session)login(error.message);}
+}
 window.addEventListener('pagehide',()=>login());
+window.addEventListener('pageshow',event=>{if(event.persisted)void restorePasswordWorkspace();});
+void restorePasswordWorkspace();
