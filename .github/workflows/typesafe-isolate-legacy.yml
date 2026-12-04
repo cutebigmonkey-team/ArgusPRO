@@ -1,0 +1,79 @@
+name: Isolate prior TypeSafe requests (no paid calls)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/typesafe-isolate-legacy.yml'
+      - 'ops/ai/**isolation*'
+      - 'ops/ai/supabase-prod-ca-2021.pem'
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main commit for the deny-only import
+        type: string
+        required: true
+      isolate_only:
+        description: Import protected old request denials only, without activation
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: argus-typesafe-legacy-isolation
+  cancel-in-progress: false
+
+jobs:
+  fixtures:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run deny-only import fixtures with no production credentials
+        run: |
+          python3 -m unittest discover -s ops/ai -p 'test_live_*isolation*.py' -v
+  isolation:
+    if: >-
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha &&
+      inputs.isolate_only == true
+    environment: typesafe-legacy-isolation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify pinned release and exact command fixtures
+        env:
+          EXPECTED: ${{ vars.ARGUS_TYPESAFE_ISOLATION_RELEASE_SHA }}
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED" = "$GITHUB_SHA"
+          test "$WORKFLOW" = "$GITHUB_SHA"
+          python3 -m venv "$RUNNER_TEMP/argus-isolation"
+          "$RUNNER_TEMP/argus-isolation/bin/python" -m pip --disable-pip-version-check --no-cache-dir --quiet install -r ops/ai/requirements-isolation.txt
+          "$RUNNER_TEMP/argus-isolation/bin/python" -m unittest discover -s ops/ai -p 'test_live_isolation_once.py'
+      - name: Read only the existing private ledger and commit the deny-only hold
+        env:
+          ARGUS_TYPESAFE_ISOLATION_ARM: '1'
+          ARGUS_TYPESAFE_ISOLATION_EXPECTED_RELEASE_SHA: ${{ vars.ARGUS_TYPESAFE_ISOLATION_RELEASE_SHA }}
+          ARGUS_TYPESAFE_ISOLATION_WORKFLOW_RELEASE_SHA: ${{ github.workflow_sha }}
+          ARGUS_TYPESAFE_ISOLATION_DISPATCH_RELEASE_SHA: ${{ inputs.reviewed_release_sha }}
+          ARGUS_TYPESAFE_ISOLATION_REVIEW_JSON: ${{ secrets.ARGUS_TYPESAFE_ISOLATION_REVIEW_JSON }}
+          ARGUS_TYPESAFE_ISOLATION_REVIEW_SHA256: ${{ vars.ARGUS_TYPESAFE_ISOLATION_REVIEW_SHA256 }}
+          ARGUS_TYPESAFE_ISOLATION_DSN: ${{ secrets.ARGUS_TYPESAFE_ISOLATION_DSN }}
+          ARGUS_TYPESAFE_ISOLATION_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+        run: |
+          timeout --kill-after=3s 90s "$RUNNER_TEMP/argus-isolation/bin/python" ops/ai/live_isolation_once.py --once
