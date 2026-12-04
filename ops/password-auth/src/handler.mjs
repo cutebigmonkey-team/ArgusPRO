@@ -248,6 +248,21 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           return json({id: drive.folderId, ok: true}, 200, headers);
         }
 
+        if (request.method === 'GET' && url.pathname === '/api/drive/recent-feed') {
+          // Fixed, folder-scoped read only. No user-supplied name, ID or size.
+          const limit = 2 * 1024 * 1024;
+          const file = await drive.named('recent-feed.json', 16384);
+          if (!file) return json({error: 'not_found'}, 404, headers);
+          if (Number(file.size || 0) > limit) return json({error: 'too_large'}, 413, headers);
+          const {bytes} = await drive.media(file.id, limit, {bounded:true});
+          if (bytes.length > limit) return json({error: 'too_large'}, 413, headers);
+          return new Response(bytes, {
+            status: 200,
+            headers: {...headers, 'Content-Type':'application/json; charset=utf-8',
+              'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'},
+          });
+        }
+
         if (request.method === 'GET' && url.pathname.startsWith('/api/drive/named/')) {
           const name = decodeURIComponent(url.pathname.slice('/api/drive/named/'.length));
           const file = await drive.named(name);

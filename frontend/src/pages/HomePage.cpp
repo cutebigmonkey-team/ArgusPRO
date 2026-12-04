@@ -39,6 +39,9 @@ std::vector<Platform> g_platforms;
 std::vector<Post> g_posts;
 std::string g_selectedPlatform = "all";
 int g_pageCount = 1;
+std::string g_cursor, g_moreError;
+size_t g_totalMatched = 0;
+bool g_cursorMode = false, g_loadingMore = false;
 std::string g_lastUpdatedAt;
 bool g_loading = true;
 bool g_error = false;
@@ -65,6 +68,7 @@ std::string nowHms()
 
 std::vector<Post> filteredPosts()
 {
+    if (g_cursorMode) return g_posts;
     const std::string query = lower(layout::Topbar::currentQuery());
     const std::string from = layout::Topbar::currentDateFrom();
     const std::string to = layout::Topbar::currentDateTo();
@@ -104,7 +108,11 @@ val skeletonRow()
 }
 
 void render();
-void fetchPosts(bool showLoading = true, std::function<void()> onFinished = {});
+void fetchPosts(bool showLoading = true, std::function<void()> onFinished = {}, bool append = false, bool keyboard = false);
+std::string encodeFilter(const std::string &value)
+{
+    return val::global("encodeURIComponent")(val(value)).as<std::string>();
+}
 
 void clearAutoRefreshTimer()
 {
@@ -146,8 +154,14 @@ void scheduleAutoRefresh(int epoch, unsigned long generation)
         kAutoRefreshIntervalMs, context);
 }
 
-void loadMore(val)
+void loadMore(val event)
 {
+    if (g_cursorMode)
+    {
+        if (!g_cursor.empty() && !g_loadingMore)
+            fetchPosts(false, {}, true, event["isTrusted"].as<bool>() && event["detail"].as<int>() == 0);
+        return;
+    }
     ++g_pageCount;
     render();
 }
@@ -164,6 +178,27 @@ void onFiltersChanged()
 {
     g_pageCount = 1;
     fetchPosts();
+}
+
+val makeFooter(size_t showCount, size_t total)
+{
+    val footer = dom::createEl("div", "post-list__footer");
+    val shownText = dom::createEl("span", "post-list__shown");
+    dom::setAttr(shownText, "role", "status");
+    dom::setText(shownText, "Показано " + std::to_string(showCount) + " з " +
+                                 std::to_string(total) + " постів");
+    dom::appendChild(footer, shownText);
+    if (!g_moreError.empty()) dom::appendChild(footer, components::errorState("Не вдалося завантажити наступну сторінку", g_moreError));
+    if (g_cursorMode ? !g_cursor.empty() : showCount < total)
+    {
+        val moreBtn = dom::createEl("button", "btn btn--secondary");
+        dom::setAttr(moreBtn, "type", "button");
+        if (g_cursorMode && g_moreError.empty()) dom::setAttr(moreBtn, "data-argus-auto-more", "general");
+        dom::setText(moreBtn, "Завантажити ще");
+        dom::on(moreBtn, "click", loadMore);
+        dom::appendChild(footer, moreBtn);
+    }
+    return footer;
 }
 
 void render()
@@ -227,7 +262,7 @@ void render()
     const std::vector<Post> filtered = filteredPosts();
 
     val summary = dom::createEl("div", "page-summary");
-    dom::setText(summary, std::to_string(filtered.size()) + " постів · оновлено о " + g_lastUpdatedAt);
+    dom::setText(summary, std::to_string(g_cursorMode ? g_totalMatched : filtered.size()) + " постів · оновлено о " + g_lastUpdatedAt);
     dom::appendChild(g_main, summary);
 
     if (filtered.empty())
@@ -245,7 +280,7 @@ void render()
         return;
     }
 
-    const size_t showCount = std::min(filtered.size(), static_cast<size_t>(g_pageCount) * pageSize());
+    const size_t showCount = g_cursorMode ? filtered.size() : std::min(filtered.size(), static_cast<size_t>(g_pageCount) * pageSize());
     val list = dom::createEl("div", "post-list");
     for (size_t i = 0; i < showCount; ++i)
     {
@@ -255,25 +290,16 @@ void render()
     }
     dom::appendChild(g_main, list);
 
-    val footer = dom::createEl("div", "post-list__footer");
-    val shownText = dom::createEl("span", "post-list__shown");
-    dom::setText(shownText, "Показано " + std::to_string(showCount) + " з " +
-                                 std::to_string(filtered.size()) + " постів");
-    dom::appendChild(footer, shownText);
-    if (showCount < filtered.size())
-    {
-        val moreBtn = dom::createEl("button", "btn btn--secondary");
-        dom::setText(moreBtn, "Завантажити ще");
-        dom::on(moreBtn, "click", loadMore);
-        dom::appendChild(footer, moreBtn);
-    }
-    dom::appendChild(g_main, footer);
+    dom::appendChild(g_main, makeFooter(showCount, g_cursorMode ? g_totalMatched : filtered.size()));
 }
 
-void fetchPosts(bool showLoading, std::function<void()> onFinished)
+void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append, bool keyboard)
 {
+    if (append) g_loadingMore = true;
     if (showLoading)
     {
+        g_cursor.clear();
+        g_moreError.clear();
         g_loading = true;
         g_error = false;
         render();
@@ -284,19 +310,31 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
     // The all-posts feed contains general news from external sources. The
     // backend balances platforms so high-volume RSS/Telegram sources do not
     // crowd the smaller networks out of the first 1,000 results.
-    std::string url = "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
+    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=general"
+                                        : "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
     if (g_selectedPlatform != "all") url += "&platform=" + g_selectedPlatform;
     if (deployment::cloud)
     {
+        if (!layout::Topbar::currentQuery().empty()) url += "&search=" + encodeFilter(layout::Topbar::currentQuery());
+        if (!layout::Topbar::currentDateFrom().empty()) url += "&from=" + encodeFilter(layout::Topbar::currentDateFrom());
+        if (!layout::Topbar::currentDateTo().empty()) url += "&to=" + encodeFilter(layout::Topbar::currentDateTo());
+        if (append) url += "&cursor=" + encodeFilter(g_cursor);
         auto word = val::global("ArgusCloud")["keywords"].call<std::string>("selectedWord");
         if (!word.empty()) url += "&keyword=" + val::global("encodeURIComponent")(val(word)).as<std::string>();
     }
-    fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading,
+    fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading, append, keyboard,
                          onFinished = std::move(onFinished)](bool ok, nlohmann::json body, int) mutable {
         if (onFinished) onFinished();
         if (EventBridge::instance().epoch() != myEpoch ||
             myFetchGeneration != g_fetchGeneration)
             return;
+        g_loadingMore = false;
+        if (append && (!ok || body.contains("error") || !body.contains("nextCursor")))
+        {
+            g_moreError = "Спробуйте ще раз або оновіть сторінку.";
+            render();
+            return;
+        }
         if (!ok || !body.contains("posts"))
         {
             if (showLoading)
@@ -309,13 +347,43 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
         }
         g_loading = false;
         g_error = false;
-        g_posts.clear();
+        g_cursorMode = deployment::cloud && body.contains("nextCursor");
+        g_cursor = g_cursorMode && body["nextCursor"].is_string() ? body["nextCursor"].get<std::string>() : "";
+        g_totalMatched = body.value("totalMatched", size_t{0});
+        g_moreError.clear();
+        if (!append) g_posts.clear();
+        const size_t firstNew = g_posts.size();
         for (const auto &item : body["posts"])
         {
-            g_posts.push_back(models::parsePost(item));
+            Post post = models::parsePost(item);
+            if (!append || std::none_of(g_posts.begin(), g_posts.end(), [&](const Post &p) { return p.id == post.id; }))
+                g_posts.push_back(std::move(post));
         }
         g_lastUpdatedAt = nowHms();
-        render();
+        const val existingList = dom::query(g_main, ".post-list");
+        const val existingFooter = dom::query(g_main, ".post-list__footer");
+        if (append && !existingList.isNull() && !existingList.isUndefined() &&
+            !existingFooter.isNull() && !existingFooter.isUndefined())
+        {
+            for (size_t i = firstNew; i < g_posts.size(); ++i)
+            {
+                val card = components::postCard(g_posts[i]);
+                dom::setAttr(card, "data-argus-post-id", g_posts[i].id);
+                dom::appendChild(existingList, card);
+            }
+            existingFooter.call<void>("replaceWith", makeFooter(g_posts.size(), g_totalMatched));
+        }
+        else render();
+        if (keyboard && firstNew < g_posts.size())
+        {
+            const val list = dom::query(g_main, ".post-list");
+            if (!list.isNull() && !list.isUndefined())
+            {
+                const val card = list["children"][static_cast<unsigned>(firstNew)];
+                dom::setAttr(card, "tabindex", "-1");
+                card.call<void>("focus");
+            }
+        }
     });
 }
 
@@ -361,6 +429,11 @@ void mount(val main)
     g_main = main;
     g_selectedPlatform = "all";
     g_pageCount = 1;
+    g_cursorMode = false;
+    g_cursor.clear();
+    g_moreError.clear();
+    g_loadingMore = false;
+    g_posts.clear();
     layout::Topbar::setOnChange(onFiltersChanged);
     fetchPlatformsThenPosts();
 #ifdef ARGUS_CLOUD_APP

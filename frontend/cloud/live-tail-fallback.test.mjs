@@ -138,3 +138,48 @@ test('verified current general and DSNS posts are available while the November b
   assert.deepEqual(final.items.map(p=>p.id),['old','fresh-dsns','fresh-general']);
   assert.equal(networkPages,1);
 });
+
+test('recent feed verifies bounded date-partitioned exact bytes and rejects corruption',async()=>{
+  const now=Date.UTC(2026,11,4,12);
+  const fresh={...item('fixture-fresh'),origin:'general',published_at:new Date(now-60000).toISOString()};
+  const backfill={...fresh,id:'fixture-historical',published_at:new Date(now-86400001).toISOString()};
+  const envelope=rows=>{
+    const payload=JSON.stringify({general:rows,dsns:[]});
+    return {schema:1,head:first.page,generated_at:new Date(now).toISOString(),payload,sha256:sha(payload)};
+  };
+  assert.deepEqual((await drive.verifyRecentFeed(envelope([fresh,backfill]),now)).items,[fresh,backfill]);
+  await assert.rejects(drive.verifyRecentFeed({...envelope([fresh]),payload:envelope([]).payload},now),/контрольна сума/);
+  await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,origin:'dsns'}]),now),/запис/);
+  await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,published_at_precision:'estimated'}]),now),/запис/);
+  await assert.rejects(drive.verifyRecentFeed(envelope([backfill,fresh]),now),/запис/);
+  await assert.rejects(drive.verifyRecentFeed(envelope([fresh,fresh]),now));
+  assert.equal((await drive.verifyRecentFeed(envelope(Array.from({length:150},(_,i)=>({...fresh,id:'recent-'+i}))),now)).items.length,150);
+  await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,published_at:'2026-12-04'}]),now),/запис/);
+  await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,published_at_precision:'approximate'}]),now),/запис/);
+  await assert.rejects(drive.verifyRecentFeed(envelope(Array.from({length:151},(_,i)=>({...fresh,id:String(i)}))),now),/сторінка/);
+});
+test('password recent feed uses fast fixed endpoint and only 404 falls back to named Drive read',async t=>{
+  drive.clearSession();
+  let status=200;
+  const calls=[];
+  const payload=JSON.stringify({general:[],dsns:[]});
+  const envelope={schema:1,head:null,generated_at:new Date().toISOString(),payload,sha256:sha(payload)};
+  t.mock.method(globalThis,'fetch',async url=>{
+    const {pathname}=new URL(url);calls.push(pathname);
+    if(pathname==='/api/auth/login')return Response.json({authenticated:true,username:'fixture',session_token:'fixture',expires_in:3600});
+    if(pathname==='/api/auth/logout')return Response.json({authenticated:false});
+    if(pathname==='/api/drive/recent-feed')return status===200?Response.json(envelope):Response.json({error:'fixture'},{status});
+    if(pathname==='/api/drive/named/recent-feed.json')return Response.json({file:{id:'recentFixture01'}});
+    if(pathname==='/api/drive/file/recentFixture01/media')return Response.json(envelope);
+    assert.fail(pathname);
+  });
+  await drive.passwordSignIn('fixture','fixture');
+  assert.equal((await drive.readRecentFeed()).sha,envelope.sha256);
+  assert.deepEqual(calls.slice(1),['/api/drive/recent-feed']);
+  status=404;calls.length=0;
+  assert.equal((await drive.readRecentFeed()).sha,envelope.sha256);
+  assert.deepEqual(calls,['/api/drive/recent-feed','/api/drive/named/recent-feed.json','/api/drive/file/recentFixture01/media']);
+  status=403;calls.length=0;
+  await assert.rejects(drive.readRecentFeed(),{status:403});
+  assert.deepEqual(calls,['/api/drive/recent-feed']);
+});

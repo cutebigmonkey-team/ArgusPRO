@@ -94,7 +94,7 @@ test('login discloses actual state of recovery and DSNS signup without an outbou
   assert.doesNotMatch(help,/<form|<input|type="submit"/);
 });
 test('periodic comments refresh is not gated by post archive hydration',()=>{
-  const refresh=workspace.slice(workspace.indexOf('async function refresh()'),workspace.indexOf('async function openAuthenticatedSession'));
+  const refresh=workspace.slice(workspace.indexOf('async function refresh('),workspace.indexOf('async function openAuthenticatedSession'));
   assert(refresh.indexOf('comments.refresh()')>0);
   assert(refresh.indexOf('comments.refresh()')<refresh.indexOf('if(busy || hydrating) return;'));
 });
@@ -147,8 +147,12 @@ test('both feeds use a verified preview without withholding other routes',async(
   assert.equal(gate('/api/platforms','#/',true),false);
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
-  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,items=>')<body.indexOf('const base=await basePromise'));
-  assert.ok(body.includes('startupFeedResponse=createWorkspaceData({items,packages:[]},null'));
+  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,(items,head)=>')<body.indexOf('const base=await basePromise'));
+  assert.ok(body.includes("publishStartupFeed(items,current,'journal',head)"));
+  assert.ok(workspace.includes('return createWorkspaceData({items,packages:[]},null'));
+  const enter=workspace.slice(workspace.indexOf('async function enterWorkspace'),workspace.indexOf('function optionalReadError'));
+  assert.ok(enter.indexOf('void requestStartupFeed(current)')>=0 && enter.indexOf('void requestStartupFeed(current)')<enter.indexOf('await ensureApp()'));
+  assert.match(workspace,/if\(scheduled&&!details&&onFeedRoute\(\)&&recentIndexAvailable/);
   assert.ok(body.indexOf('const snapshot=await livePromise;')<body.lastIndexOf('applyInitialArchive(snapshot)'));
   assert.ok(body.includes('initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;'));
   assert.ok(workspace.includes('initialFeedPending||startupFeedBlocked'));
@@ -279,4 +283,31 @@ test('global feed notice removal cannot remove the loader owned by Comments',asy
     selector==='.feed-sync-notice:not(.comments-sync-notice)'?feed:null};
   sync(app,null);
   assert.deepEqual(removed,['feed']);
+});
+
+test('automatic paging consumes one trusted downward scroll on the current route and honors control state',async()=>{
+  assert.match(workspace,/function syncChrome\(\)[\s\S]*?feedAutoMore\.bind\(app\);/);
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('function createFeedAutoMore(');
+  const end=workspace.indexOf('const feedAutoMore=',start);
+  const create=runInNewContext(workspace.slice(start,end)+'\ncreateFeedAutoMore');
+  let origin='general',y=0,time=0,clicks=0,callback,oldCallback,disconnects=0;
+  const make=id=>({isConnected:true,disabled:false,hidden:false,getAttribute:key=>key==='data-argus-auto-more'?id:null,click:()=>clicks++});
+  let general=make('general'),dsns=make('dsns');
+  const app={querySelector:selector=>selector.includes('"general"')?general:selector.includes('"dsns"')?dsns:null};
+  const auto=create({getOrigin:()=>origin,getScroll:()=>y,now:()=>time,visibleDocument:()=>true,
+    makeObserver(cb){callback=cb;return {observe(){},disconnect(){disconnects++;}};}});
+  auto.bind(app);
+  y=100;callback([{target:general,isIntersecting:true}]);assert.equal(clicks,0);
+  auto.wheel({isTrusted:false,deltaY:10});auto.scroll();assert.equal(clicks,0);
+  auto.wheel({isTrusted:true,deltaY:10});auto.scroll();assert.equal(clicks,1);
+  time=100;oldCallback=callback;const old=general;general=make('general');auto.bind(app);
+  callback([{target:general,isIntersecting:true}]);assert.equal(clicks,1);
+  oldCallback([{target:old,isIntersecting:true}]);assert.equal(clicks,1);
+  time=900;y=120;auto.wheel({isTrusted:true,deltaY:10});auto.scroll();assert.equal(clicks,1);
+  y=170;general.disabled=true;auto.scroll();assert.equal(clicks,1);
+  general.disabled=false;auto.scroll();assert.equal(clicks,2);
+  origin='dsns';auto.bind(app);callback([{target:dsns,isIntersecting:true}]);assert.equal(clicks,2);
+  origin='';auto.wheel({isTrusted:true,deltaY:50});auto.scroll();assert.equal(clicks,2);
+  auto.clear();assert.ok(disconnects>=3);
 });
