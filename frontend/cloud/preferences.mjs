@@ -1,5 +1,11 @@
 // Account-scoped values only. Global collector/AI controls never enter this object.
-export const tabs=['/','/dsns','/sources','/keywords','/analytics','/comments','/maps','/tv','/argus-ai','/reports','/settings'];
+export const tabs=['/','/dsns','/sources','/keywords','/analytics','/comments','/maps','/tv','/argus-ai','/reports','/notifications','/settings'];
+const legacyTabs=tabs.filter(path=>path!=='/notifications');
+const completeOrder=(order,allowed)=>{
+  if(!Array.isArray(order)||order.length!==allowed.length)return false;
+  const actual=new Set(order);
+  return allowed.every(path=>actual.has(path));
+};
 export const defaults=()=>({theme:'system',accent:'#2563eb',language:'uk',fontSize:14,density:'standard',pageSize:20,
   images:true,videos:true,previews:true,refreshSeconds:7,tabOrder:[...tabs],startPage:'/',timezone:'Europe/Kyiv',dateFormat:'short',
   name:'',avatar:'',feedKeyword:'',notifications:{enabled:false,keywords:[],sources:[],errors:false,sound:false,push:false,frequency:60,priority:'all'}});
@@ -14,7 +20,12 @@ export function validatePreferences(input) {
   if(!/^#[a-f\d]{6}$/i.test(p.accent))throw new Error('Invalid accent');
   for(const k of ['images','videos','previews'])if(typeof p[k]!=='boolean')throw new Error('Invalid '+k);
   try {new Intl.DateTimeFormat('uk',{timeZone:p.timezone}).format();}catch{throw new Error('Invalid timezone');}
-  if(!Array.isArray(p.tabOrder)||p.tabOrder.length!==tabs.length||new Set(p.tabOrder).size!==tabs.length||p.tabOrder.some(t=>!tabs.includes(t)))throw new Error('Invalid tab order');
+  // Older, valid preferences omit the new page. Keep every previous relative order.
+  if(completeOrder(p.tabOrder,legacyTabs)) {
+    const beforeSettings=p.tabOrder.indexOf('/settings');
+    p.tabOrder=[...p.tabOrder.slice(0,beforeSettings),'/notifications',...p.tabOrder.slice(beforeSettings)];
+  }
+  if(!completeOrder(p.tabOrder,tabs))throw new Error('Invalid tab order');
   if(typeof p.name!=='string'||p.name.length>100||typeof p.avatar!=='string'||p.avatar.length>12000||
     (p.avatar && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p.avatar)))throw new Error('Invalid profile');
   const n=p.notifications;

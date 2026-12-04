@@ -2,8 +2,8 @@ import {defaults,validatePreferences,formatDate,matchingPosts,tabs,profileDispla
 import {helpArticles} from './help.mjs';
 import {interfaceEnglish} from './interface-language.mjs';
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
-const labels=['Всі пости','ДСНС ресурси','Джерела','Ключові слова','Аналітика','Коментарі','Карти','Телебачення','ARGUS_AI','Аналітична довідка','Налаштування'];
-const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Settings'];
+const labels=['Всі пости','ДСНС ресурси','Джерела','Ключові слова','Аналітика','Коментарі','Карти','Телебачення','ARGUS_AI','Аналітична довідка','Сповіщення','Налаштування'];
+const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Notifications','Settings'];
 const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
   ['Персоналізація','Personalization'],['Профіль','Profile'],['Довідка','Help'],['Вийти','Sign out'],['Пости','Posts'],
   ['Оновити','Refresh'],['Завантаження…','Loading…'],['Згенерувати довідку','Generate report'],['Фільтри','Filters'],
@@ -350,12 +350,17 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
   }
   function mount(main,section='settings') {
     ++pageEpoch;main.replaceChildren();main.classList.add('control-center');main.classList.toggle('control-center--settings',section==='settings');
+    main.classList.toggle('control-center--notifications',section==='notifications');
     const heading={personalization:['Персоналізація','Personalization'],profile:['Профіль','Profile'],settings:['Налаштування','Settings'],help:['Довідка','Help'],notifications:['Сповіщення','Notifications']}[section];
     const title=el('h1',t(...heading));title.tabIndex=-1;
     if(section==='settings'){
       const pageHead=el('header','','control-settings-head');
       pageHead.append(title,el('p',t('Керуйте своїм робочим простором та переглядайте стан системи.','Manage your workspace and check system health.'),'control-muted'));
       if(identity?.provider==='password')pageHead.append(el('p',t('Особисті параметри зберігаються лише в цьому браузері.','Personal preferences are saved only in this browser.'),'control-muted'));
+      main.append(pageHead);
+    }else if(section==='notifications'){
+      const pageHead=el('header','','control-notifications-head');
+      pageHead.append(title,el('p',t('Виберіть, про які події та як повідомляти.','Choose which events to hear about and how.'),'control-muted'));
       main.append(pageHead);
     }else{
       main.append(title);

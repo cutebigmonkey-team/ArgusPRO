@@ -80,3 +80,19 @@ test('password login presents the server identity and saves only account-scoped 
   await assert.rejects(drive.savePreferences(defaults(),savedFirst.version),/Браузер не дозволив/);
   assert.deepEqual(requests.filter(path=>!['/api/auth/login','/api/auth/logout'].includes(path)),[]);
 });
+
+test('notifications entry migrates only previously valid tab orders and preserves all personal values',()=>{
+  const before=defaults();
+  const prior=before.tabOrder.filter(path=>path!=='/notifications').reverse();
+  const saved={...before,theme:'dark',name:'Custom display',tabOrder:prior,notifications:{...before.notifications,sound:true}};
+  const loaded=validatePreferences(saved);
+  assert.deepEqual(loaded.tabOrder.filter(path=>path!=='/notifications'),prior);
+  assert.equal(loaded.tabOrder.indexOf('/notifications')+1,loaded.tabOrder.indexOf('/settings'));
+  assert.equal(loaded.theme,'dark');
+  assert.equal(loaded.name,'Custom display');
+  assert.equal(loaded.notifications.sound,true);
+  assert.notEqual(loaded.tabOrder,prior);
+  assert.equal(validatePreferences({...loaded,startPage:'/notifications'}).startPage,'/notifications');
+  assert.throws(()=>validatePreferences({...saved,tabOrder:prior.slice(1)}),/tab order/);
+  assert.throws(()=>validatePreferences({...saved,tabOrder:[...prior.slice(1),'/unrelated']}),/tab order/);
+});
