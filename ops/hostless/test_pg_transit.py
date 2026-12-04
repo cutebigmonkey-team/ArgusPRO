@@ -255,3 +255,32 @@ class PgSpaceTests(unittest.TestCase):
 if __name__ == '__main__':
     import unittest.mock
     unittest.main()
+
+class AdmissionProbeTests(unittest.TestCase):
+    def test_adjacent_lanes_share_one_query_but_pressure_is_read_live(self):
+        from pg_space import AdmissionProbe
+        fake=unittest.mock.Mock()
+        now=[12]
+        capacity=512*1024**2
+        fake.execute.return_value.fetchone.side_effect=[
+            {'bytes':64*1024**2},{'bytes':85*capacity//100},{'bytes':64*1024**2}]
+        with unittest.mock.patch.dict(os.environ,{'ARGUS_PG_CAPACITY_BYTES':str(capacity)}):
+            probe=AdmissionProbe(fake,clock=lambda:now[0])
+            self.assertTrue(probe.snapshot()['admit_collectors'])
+            for _ in range(12): self.assertTrue(probe.snapshot()['admit_collectors'])
+            fake.execute.assert_called_once_with('SELECT pg_database_size(current_database())',())
+            now[0]=15
+            self.assertFalse(probe.snapshot()['admit_collectors'])
+            self.assertTrue(probe.snapshot()['admit_collectors'])
+            self.assertEqual(fake.execute.call_count,3)
+
+    def test_missing_or_failed_size_is_not_misclassified_as_empty_database(self):
+        from pg_space import AdmissionProbe
+        fake=unittest.mock.Mock()
+        fake.execute.return_value.fetchone.return_value=None
+        probe=AdmissionProbe(fake)
+        with self.assertRaisesRegex(ValueError,'pg_space_size_unavailable'):
+            probe.snapshot()
+        fake.execute.side_effect=TimeoutError()
+        with self.assertRaises(TimeoutError):
+            probe.snapshot()

@@ -80,6 +80,27 @@ class DurableSchedule(unittest.TestCase):
     def tearDown(self):
         self.db.close();self.temp.cleanup()
 
+    def test_large_instagram_backlog_reads_pacing_once_and_keeps_spacing(self):
+        catalog={'sources':[source('ig'+str(i),'instagram') for i in range(628)]}
+        self.queue.sync(catalog,{}, {'instagram'})
+        self.queue.execute('INSERT INTO runtime_reader_pacing VALUES(?,?,?)',('instagram',999,998))
+        reads=[]
+        def trace(statement):
+            if 'FROM runtime_reader_pacing WHERE' in statement:
+                reads.append(statement)
+        self.db.set_trace_callback(trace)
+        # Finished delay remains in effect regardless of reservation pacing.
+        self.assertEqual(self.queue.claim(1000,limit=1,pace=False),[])
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        # The in-claim update acts like the row just written to the database.
+        self.assertEqual(len(self.queue.claim(1002,limit=8,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        self.assertEqual(len(self.queue.claim(1004,limit=1,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        self.db.set_trace_callback(None)
+
     def test_priority_has_bounded_advantage_over_overdue_sources(self):
         self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
         high={**source('high','rss'),'priority':10}
@@ -98,6 +119,34 @@ class DurableSchedule(unittest.TestCase):
         self.queue.execute('UPDATE runtime_schedule SET next_check_at=1400,last_reserved_at=1400 WHERE id=?',('rss',))
         self.db.commit()
         self.assertEqual(self.queue.claim(1401,limit=1)[0]['platform'],'telegram')
+
+    def test_single_platform_claim_skips_platform_reservation_inventory(self):
+        catalog={'sources':[source('ig'+str(i),'instagram') for i in range(628)]}
+        self.queue.sync(catalog,{}, {'instagram'})
+        reads=[]
+        self.db.set_trace_callback(reads.append)
+        try:
+            self.assertEqual(len(self.queue.claim(1000,limit=1,platforms={'instagram'})),1)
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertFalse(any('GROUP BY 1' in sql or 'SELECT source,last_reserved_at' in sql for sql in reads))
+
+    def test_mixed_claim_aggregates_reservations_including_not_due_peers(self):
+        catalog={'sources':[source('telegram-due','telegram'),source('rss-due'),
+                            source('telegram-not-due','telegram')]}
+        self.queue.sync(catalog,{}, {'telegram','rss'})
+        self.queue.execute("UPDATE runtime_schedule SET last_reserved_at=900,next_check_at=1400 WHERE id=?",
+                           ('telegram-not-due',))
+        self.queue.execute("UPDATE runtime_schedule SET last_reserved_at=100 WHERE id=?",('rss-due',))
+        self.db.commit()
+        reads=[]
+        self.db.set_trace_callback(reads.append)
+        try:
+            self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'rss-due')
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertEqual(sum('MAX(last_reserved_at)' in sql and 'GROUP BY 1' in sql for sql in reads),1)
+        self.assertFalse(any('SELECT source,last_reserved_at' in sql for sql in reads))
 
     def test_two_connections_cannot_claim_same_source(self):
         first=self.queue.claim(1000,limit=10)
