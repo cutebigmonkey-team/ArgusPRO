@@ -1,0 +1,141 @@
+import {fileId,validateSnapshot} from './catalog.mjs';
+
+// Immutable pages are linked backwards. Advance the local cursor only when every
+// page down to the prior committed sequence has passed validation.
+export function createJournal() {
+  let last=0, digest=null, overlay=new Map(), previousBase, result, latestUpdated;
+  // Reuse a verified LIVE overlay only for the exact verified base it belongs
+  // to. Failed or incomplete loads never advance the local checkpoint.
+  const verified = (base,reason) => {
+    const shown = result && base === previousBase ? result : base;
+    return {...shown, live_degraded: reason};
+  };
+  async function read(base,head,load,onProgress) {
+    // A verified base contains every event through its compacted checkpoint.
+    // Never fetch that history again on cold start; keep the immutable chain
+    // for clients already reading the prior base during publication.
+    const checkpoint=base.live_checkpoint;
+    if(checkpoint && checkpoint.last>last) {
+      if(!fileId(checkpoint.id) || !/^[a-f0-9]{64}$/.test(checkpoint.sha) || !Number.isSafeInteger(checkpoint.last)) return verified(base,'bad_checkpoint');
+      last=checkpoint.last;digest=checkpoint.sha;overlay=new Map();result=null;latestUpdated=base.updated_at;
+    }
+    if(!head && last) return verified(base,'missing_head');
+    if(head && (head.last<last || (head.last===last && head.sha!==digest))) return verified(base,'gap');
+    if(head && head.last!==last) {
+      const pages=[];let nextUpdated;
+      let cursor=head, expected=head.last;
+      const total=head.last-last;
+      const report=()=>onProgress?.({verified:head.last-expected,total,pages:pages.length});
+      if(Number.isSafeInteger(total)&&total>0)report();
+      while(expected>last) {
+        if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
+           !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
+           cursor.last!==expected || cursor.first<=last || cursor.first>expected) return verified(base,'incomplete');
+        const page=await load(cursor);
+        if(!pages.length)nextUpdated=page.updated_at;
+        validateSnapshot({items:page.items,packages:[]},false);
+        if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) return verified(base,'incomplete_page');
+        pages.push(page.items);
+        expected=cursor.first-1; cursor=page.previous;
+        report();
+      }
+      if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
+      for(const page of pages.reverse()) for(const row of page) overlay.set(row.id,row);
+      last=head.last; digest=head.sha; result=null;latestUpdated=nextUpdated||base.updated_at;
+    }
+    if(!overlay.size) return base;
+    if(result && base===previousBase) return result;
+    const items=new Map(base.items.map(p=>[p.id,p])), aliases=new Map();
+    for(const p of base.items) for(const k of [p.id,...(p.identity_aliases||[])]) aliases.set(k,p.id);
+    for(const row of overlay.values()) {
+      const keys=[row.id,...(row.identity_aliases||[])];
+      const id=keys.map(k=>aliases.get(k)).find(Boolean)||row.id, old=items.get(id);
+      const newer=!old || Date.parse(row.observed_at)>=Date.parse(old.observed_at);
+      const merged=newer?{...old,...row,id}: {...row,...old,id};
+      if(old?.files?.length) merged.files=old.files;
+      if(old?.discovered_at && Date.parse(old.discovered_at)<Date.parse(merged.discovered_at)) merged.discovered_at=old.discovered_at;
+      if(old?.text && (!merged.text || (old.text_may_be_truncated===false && row.text_may_be_truncated===true))) merged.text=old.text;
+      items.set(id,merged);
+      for(const k of keys) aliases.set(k,id);
+    }
+    previousBase=base;
+    result={...base,items:[...items.values()],liveSequence:last,live_sha256:digest,updated_at:latestUpdated||base.updated_at};
+    return result;
+  }
+  return Object.assign(read,{fallback:verified});
+}
+
+// The named live head is the source of this bounded, verified preview. A
+// caller's loader verifies each immutable page's SHA before decoding it.
+// Journal arrival order is not publication order: late historical imports
+// never belong in the first screen.
+export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPages=3,onReady}={}) {
+  let cursor=head, expected=head?.last;
+  const rows=new Map();
+  function recentRows() {
+    const dated=[];
+    for(const p of rows.values()){
+      if(p.sample||p.published_at_is_estimated||p.published_at_precision==='estimated'||!['general','dsns'].includes(p.origin))continue;
+      const date=Date.parse(p.published_at);
+      if(Number.isFinite(date)&&now-86400000<=date&&date<=now)dated.push({p,date});
+    }
+    const counts={general:0,dsns:0};
+    return dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id)).filter(({p})=>++counts[p.origin]<=100).map(({p})=>p);
+  }
+  for(let n=0;cursor&&n<maxPages;n++){
+    if(!fileId(cursor.id)||!(/^[a-f0-9]{64}$/).test(cursor.sha)||
+       !Number.isSafeInteger(cursor.first)||!Number.isSafeInteger(cursor.last)||
+       cursor.first<1||cursor.first>cursor.last||cursor.last!==expected)break;
+    let page;
+    try{
+      page=await load(cursor);
+      validateSnapshot({items:page.items,packages:[]},false);
+      if(page.items.length!==cursor.last-cursor.first+1)break;
+    }catch(error){
+      if(error?.status===401)throw error;
+      break;
+    }
+    // Backward traversal: prefer the newest page version of every post. An
+    // update that removes a post from the fresh window cannot revive an old
+    // version in an earlier page.
+    for(let i=page.items.length-1;i>=0;i--){
+      const row=page.items[i];
+      if(row.id&&!rows.has(row.id))rows.set(row.id,row);
+    }
+    expected=cursor.first-1;cursor=page.previous;
+    onReady?.(recentRows());
+  }
+  return recentRows();
+}
+
+// A missing optional index must not send this tab into a minutes-long wait
+// for replay. The compact request can recover independently, even if replay
+// is still running. An in-flight request never overlaps its own retries.
+export function createRecentFeedRetry(read,{now=Date.now,retryMs=12000,successMs=30000}={}) {
+  let next=-Infinity, flight=null, seen=null;
+  return {
+    reset(){next=-Infinity;flight=null;seen=null;},
+    async tryRead(){
+      if(flight||now()<next)return null;
+      const ticket={};
+      flight=ticket;
+      let usable=false;
+      try{
+        const result=await read();
+        if(flight!==ticket||!result?.items?.length)return null;
+        usable=true;
+        if(result.sha===seen)return null;
+        seen=result.sha;
+        return result;
+      }catch(error){
+        if(flight===ticket)throw error;
+        return null;
+      }finally{
+        if(flight===ticket){
+          next=now()+(usable?successMs:retryMs);
+          flight=null;
+        }
+      }
+    },
+  };
+}

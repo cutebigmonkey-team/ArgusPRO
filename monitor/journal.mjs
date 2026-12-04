@@ -107,3 +107,35 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
   }
   return recentRows();
 }
+
+// A missing optional index must not send this tab into a minutes-long wait
+// for replay. The compact request can recover independently, even if replay
+// is still running. An in-flight request never overlaps its own retries.
+export function createRecentFeedRetry(read,{now=Date.now,retryMs=12000,successMs=30000}={}) {
+  let next=-Infinity, flight=null, seen=null;
+  return {
+    reset(){next=-Infinity;flight=null;seen=null;},
+    async tryRead(){
+      if(flight||now()<next)return null;
+      const ticket={};
+      flight=ticket;
+      let usable=false;
+      try{
+        const result=await read();
+        if(flight!==ticket||!result?.items?.length)return null;
+        usable=true;
+        if(result.sha===seen)return null;
+        seen=result.sha;
+        return result;
+      }catch(error){
+        if(flight===ticket)throw error;
+        return null;
+      }finally{
+        if(flight===ticket){
+          next=now()+(usable?successMs:retryMs);
+          flight=null;
+        }
+      }
+    },
+  };
+}
