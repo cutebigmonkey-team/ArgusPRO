@@ -173,6 +173,10 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     if isinstance(analysis_text, str) and analysis_text.strip():
                         saved['video_analysis_text'] = analysis_text[:20000]
                         saved['text'] = video_caption(saved['text'], saved['video_analysis_text'])
+                if post['platform']=='vk' and post.get('apify_store_contract') and post.get('public_comments'):
+                    from apify_store_vk import archived_comments
+                    if comments := archived_comments(post):
+                        items[archive_id]['public_comments']=comments
                 if post['platform']=='facebook':
                     saved=items[archive_id]
                     if post.get('public_comments'):
