@@ -1,0 +1,809 @@
+import {parseJson} from './json-parse.mjs';
+import {createJournal,readRecentJournalPreview} from './journal.mjs';
+import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
+import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
+import {analysisForArchive} from './analysis.mjs';
+const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
+export const AUTH_TIMEOUT_MS=12000;
+export const DRIVE_TIMEOUT_MS=20000;
+export const GSI_TIMEOUT_MS=8000;
+const scope='https://www.googleapis.com/auth/drive.readonly';
+const writeScope='https://www.googleapis.com/auth/drive.file';
+const submissionName='argus-site-source-v1.json';
+const api='https://www.googleapis.com/drive/v3/';
+let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null;
+let journal=createJournal();
+// Session-only and size-bounded; never persist private archive pages.
+const liveReplay=new Map();
+let liveReplayBytes=0;
+const clearLiveReplay=()=>{liveReplay.clear();liveReplayBytes=0;};
+const MAX_LIVE_REPLAY_BYTES=64*1024*1024;
+const MAX_LIVE_REPLAY_PAGES=1024;
+let registryCache=null, writeToken='', writeExpires=0;
+let analysisCache=null;
+let descriptiveCache=null;
+let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
+const controllers=new Set(), urls=new Set();
+const config=window.ARGUS_CLOUD_CONFIG || {};
+function authBase() {
+  try {
+    const base=new URL(config.authBaseUrl);
+    if(base.protocol!=='https:' && !(base.protocol==='http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error();
+    if(base.username||base.password||base.search||base.hash||base.pathname!=='/') throw new Error();
+    return base;
+  } catch { return null; }
+}
+function abortError(kind='drive') {
+  const message=kind==='auth'
+    ? 'Сервер входу не відповів вчасно. Перевірте мережу або спробуйте знову.'
+    : 'Читання архіву перевищило ліміт очікування. Інтерфейс уже доступний — оновіть стрічку пізніше.';
+  return Object.assign(new Error(message),{status:408, timeout:true});
+}
+function networkError(kind='drive', error) {
+  if(error?.name==='AbortError' || error?.timeout) return abortError(kind);
+  const raw=String(error?.message || error || '');
+  if(kind==='auth' && /Failed to fetch|NetworkError|DNS|NXDOMAIN|ERR_NAME|getaddrinfo|Load failed/i.test(raw)) {
+    return Object.assign(new Error('Сервер логіна auth.argusnews.online зараз недоступний (DNS або мережа). Google Sign-In працює окремо.'),{status:503, network:true});
+  }
+  if(kind==='drive' && /Failed to fetch|NetworkError|Load failed/i.test(raw)) {
+    return Object.assign(new Error('Немає відповіді від Google Drive. Інтерфейс доступний — повторіть оновлення пізніше.'),{status:503, network:true});
+  }
+  return error instanceof Error ? error : new Error(raw || 'Невідома помилка мережі.');
+}
+function withTimeout(ms, kind='drive') {
+  const controller=new AbortController();
+  controllers.add(controller);
+  const timer=setTimeout(()=>controller.abort(),ms);
+  return {
+    signal:controller.signal,
+    done(){clearTimeout(timer);controllers.delete(controller);},
+    failed(error){ throw networkError(kind, error); },
+  };
+}
+export function emptyArchive() {
+  return {items:[],packages:[],updated_at:null,snapshot_sha256:null};
+}
+export let passwordAuthReady=!!authBase();
+export async function probePasswordAuth() {
+  const base=authBase();
+  if(!base) {passwordAuthReady=false; return false;}
+  const timed=withTimeout(Math.min(AUTH_TIMEOUT_MS,4000),'auth');
+  try {
+    const response=await fetch(new URL('/health', base), {
+      method:'GET', credentials:'omit', cache:'no-store', redirect:'error', signal:timed.signal,
+    });
+    passwordAuthReady=response.ok;
+  } catch {
+    passwordAuthReady=false;
+  } finally {
+    timed.done();
+  }
+  return passwordAuthReady;
+}
+export function requiresPasswordChange() { return mustChangePassword; }
+export async function aiRequest(path,options={}) {
+  if(authMode==='password') throw new Error('AI через логін/пароль ще не підключено.');
+  if(!token || Date.now()>=expires)throw new Error('Увійдіть у ARGUS повторно.');
+  let base;
+  try {base=new URL(config.aiBaseUrl);if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/')throw new Error();}
+  catch {throw new Error('AI-сервер ще не підключено. Надсилання повідомлень стане доступним після його запуску.');}
+  if(!/^\/api\/ai\/(?:status|conversations(?:\?id=[a-f0-9]{32})?|chat)$/.test(path))throw new Error('Неприпустимий AI-запит.');
+  const response=await fetch(new URL(path,base),{...options,credentials:'omit',redirect:'error',cache:'no-store',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(!response.ok)throw new Error(response.status===403?'Немає доступу до архіву чи діалогу. Увійдіть повторно.':response.status===429?'Ліміт запитів вичерпано. Спробуйте пізніше.':'AI-сервер тимчасово недоступний.');
+  return response;
+}
+export const ready = /^[\w-]+\.apps\.googleusercontent\.com$/.test(config.clientId || '') && fileId(config.folderId);
+export const secure = window.isSecureContext && (location.protocol==='https:' || ['localhost','127.0.0.1'].includes(location.hostname));
+export function prepareSignIn() {
+  if(!secure) return Promise.reject(new Error('Для входу потрібне HTTPS-з’єднання. Власник завершує налаштування сертифіката сайту.'));
+  if(!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
+  if(window.google?.accounts?.oauth2) return Promise.resolve();
+  if(prepareSignIn.pending) return prepareSignIn.pending;
+  prepareSignIn.pending=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;
+    const timeout=setTimeout(()=>reject(new Error('Google-вхід не завантажився за '+Math.round(GSI_TIMEOUT_MS/1000)+' с. Оновіть сторінку.')),GSI_TIMEOUT_MS);
+    script.onload=()=>{clearTimeout(timeout);resolve();};
+    script.onerror=()=>{clearTimeout(timeout);reject(new Error('Не вдалося завантажити Google-вхід. Оновіть сторінку.'));};
+    document.head.append(script);
+  }).finally(()=>{prepareSignIn.pending=null;});
+  return prepareSignIn.pending;
+}
+export function clearSession() {
+  archiveFlight=null;
+  analysisCache=null;
+  descriptiveCache=null;
+  const previous=sessionToken;
+  token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
+  generation++; journal=createJournal(); clearLiveReplay(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
+  for (const c of controllers) c.abort(); controllers.clear();
+  for (const url of urls) URL.revokeObjectURL(url); urls.clear();
+  if(previous && authBase()) {
+    void fetch(new URL('/api/auth/logout', authBase()), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{Authorization:'Bearer '+previous},
+    }).catch(()=>{});
+  }
+}
+export function signIn() {
+  if (!secure) return Promise.reject(new Error('Вхід дозволений лише через HTTPS.'));
+  if (!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
+  if (!window.google?.accounts?.oauth2) return Promise.reject(new Error('Вхід Google ще не завантажився. Спробуйте знову.'));
+  const current=generation;
+  return new Promise((resolve,reject)=>{
+    oauth=google.accounts.oauth2.initTokenClient({client_id:config.clientId,scope,
+      include_granted_scopes:false,
+      callback:result=>{
+        if (current!==generation) return reject(new Error('Вхід скасовано.'));
+        if (result.error || !result.access_token || !google.accounts.oauth2.hasGrantedAllScopes(result,scope)) return reject(new Error('Не надано доступ для читання Google Drive.'));
+        authMode='google';
+        token=result.access_token;
+        expires=Date.now()+Number(result.expires_in || 3600)*1000-30000;
+        resolve({must_change_password:false});
+      },error_callback:()=>reject(new Error('Вхід Google скасовано або вікно заблоковано.'))});
+    oauth.requestAccessToken({prompt:'select_account'});
+  });
+}
+export async function passwordSignIn(username, password) {
+  if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
+  const base=authBase();
+  if (!base) throw new Error('Сервер логіна ще не підключено власником.');
+  const current=generation;
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/login', base), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username, password}),
+      signal:timed.signal,
+    });
+    const data=await response.json().catch(()=>({}));
+    if (!response.ok || !data.session_token) {
+      throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
+    }
+    if (current!==generation) throw new Error('Вхід скасовано.');
+    passwordIdentity=verifiedPasswordIdentity(data);
+    authMode='password';
+    sessionToken=data.session_token;
+    mustChangePassword=!!data.must_change_password;
+    token='password-session';
+    expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+    return data;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
+}
+export async function changePassword(currentPassword, newPassword) {
+  const base=authBase();
+  if (authMode!=='password' || !sessionToken || !base) throw new Error('Сеанс логіна відсутній.');
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/change-password', base), {
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer '+sessionToken},
+      body:JSON.stringify({current_password:currentPassword, new_password:newPassword}),
+      signal:timed.signal,
+    });
+    const data=await response.json().catch(()=>({}));
+    if (!response.ok || !data.session_token) {
+      throw Object.assign(new Error(data.error || 'Не вдалося змінити пароль.'),{status:response.status});
+    }
+    sessionToken=data.session_token;
+    mustChangePassword=false;
+    expires=Date.now()+Number(data.expires_in || 3600)*1000-30000;
+    return data;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
+}
+// Calls only the fixed authenticated push routes. No arbitrary remote URLs.
+export function devicePushRequest(action, data) {
+  if(authMode!=='password') return Promise.reject(Object.assign(new Error('Not supported for this sign-in method.'),{status:501}));
+  const routes={config:['GET','config'],status:['POST','status'],subscribe:['POST','subscribe'],unsubscribe:['POST','unsubscribe']};
+  if(!Object.hasOwn(routes,action))return Promise.reject(new Error('Invalid Web Push action.'));
+  const [method,path]=routes[action];
+  return authFetch('/api/push/'+path,{method,payload:method==='GET'?undefined:data,limit:8*1024});
+}
+async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload}={}) {
+  const base=authBase();
+  if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
+  if (mustChangePassword && !path.startsWith('/api/auth/')) {
+    throw Object.assign(new Error('Спочатку змініть тимчасовий пароль.'),{status:403, must_change_password:true});
+  }
+  const current=generation;
+  const timed=withTimeout(path.startsWith('/api/auth/')?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,
+    path.startsWith('/api/auth/')?'auth':'drive');
+  try {
+    const response=await fetch(new URL(path, base), {
+      method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+      headers:{Authorization:'Bearer '+sessionToken,...(payload===undefined?{}:{'Content-Type':'application/json'})},
+      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:timed.signal,
+    });
+    if (!response.ok) {
+      if (response.status===401) clearSession();
+      const data=await response.json().catch(()=>({}));
+      throw Object.assign(new Error(data.error || 'Не вдалося прочитати архів.'),{status:response.status, must_change_password:data.must_change_password});
+    }
+    if (Number(response.headers.get('Content-Length') || 0)>limit) throw new Error('Файл перевищує ліміт перегляду.');
+    if (!raw) {
+      const data=await response.json();
+      if (current!==generation) throw new Error('Сеанс завершено.');
+      return data;
+    }
+    const reader=response.body.getReader(), chunks=[]; let total=0;
+    while (true) {
+      const {done,value}=await reader.read(); if(done) break;
+      total+=value.length;
+      if(total>limit) { await reader.cancel(); throw new Error('Файл перевищує ліміт перегляду.'); }
+      chunks.push(value);
+    }
+    if (current!==generation) throw new Error('Сеанс завершено.');
+    const bytes=new Uint8Array(total); let offset=0;
+    for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+    return bytes;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
+}
+async function fetchBytes(path,limit,auth=token,metadata=null,method=metadata?'POST':'GET') {
+  if (authMode==='password') {
+    if (metadata || method!=='GET') throw Object.assign(new Error('Запис у Drive для входу за логіном недоступний.'),{status:403});
+    const media=path.match(/^files\/([A-Za-z0-9_-]{10,200})\?alt=media$/);
+    if (media) return authFetch('/api/drive/file/'+media[1]+'/media?limit='+limit,{raw:true,limit});
+    const meta=path.match(/^files\/([A-Za-z0-9_-]{10,200})\?(.*)$/);
+    if (meta) {
+      const data=await authFetch('/api/drive/file/'+meta[1]+'?'+meta[2]);
+      return new TextEncoder().encode(JSON.stringify(data));
+    }
+    throw Object.assign(new Error('Непідтримуваний запит архіву.'),{status:400});
+  }
+  if (!token || Date.now()>=expires) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
+  const current=generation;
+  const timed=withTimeout(DRIVE_TIMEOUT_MS,'drive');
+  try {
+    const response=await fetch(api+path,{method,body:metadata?JSON.stringify(metadata):undefined,
+      headers:{Authorization:'Bearer '+auth,...(metadata?{'Content-Type':'application/json'}:{})},cache:'no-store',
+      credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:timed.signal});
+    if (!response.ok) {
+      if (response.status===401) clearSession();
+      throw Object.assign(new Error([403,404].includes(response.status)
+        ? 'Цей Google-акаунт не має доступу до архіву або файла.' : response.status===429
+        ? 'Ліміт Google Drive. Спробуйте пізніше.' : 'Не вдалося прочитати Google Drive.'),{status:response.status});
+    }
+    if (Number(response.headers.get('Content-Length') || 0)>limit) throw new Error('Файл перевищує ліміт перегляду.');
+    const reader=response.body.getReader(), chunks=[]; let total=0;
+    while (true) {
+      const {done,value}=await reader.read(); if(done) break;
+      total+=value.length;
+      if(total>limit) { await reader.cancel(); throw new Error('Файл перевищує ліміт перегляду.'); }
+      chunks.push(value);
+    }
+    if (current!==generation) throw new Error('Сеанс завершено.');
+    const bytes=new Uint8Array(total); let offset=0;
+    for(const chunk of chunks) { bytes.set(chunk,offset); offset+=chunk.length; }
+    return bytes;
+  } catch(error) {
+    timed.failed(error);
+  } finally {
+    timed.done();
+  }
+}
+const json=async path=>parseJson(new TextDecoder().decode(await fetchBytes(path,MAX_INDEX)));
+async function named(name) {
+  if (authMode==='password') {
+    const result=await authFetch('/api/drive/named/'+encodeURIComponent(name));
+    return result.file || null;
+  }
+  // Folder and fixed object names only. Do not enumerate the user's other files.
+  const params=new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${name}'`,
+    pageSize:'2',fields:'files(id,size,version),nextPageToken'});
+  const result=await json('files?'+params);
+  if (result.files?.length>1 || result.nextPageToken) throw new Error('У сховищі дубльований індекс. Зверніться до власника.');
+  return result.files?.[0] || null;
+}
+async function checkFolder() {
+  if (authMode==='password') {
+    await authFetch('/api/drive/folder');
+    return;
+  }
+  const root=await json('files/'+config.folderId+'?fields=id,mimeType,trashed');
+  if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
+}
+async function readBaseArchive() {
+  const current=generation;
+  await checkFolder();
+  const catalogFile=await named('catalog.json');
+  if(!catalogFile) {cached=null;return {items:[],packages:[],updated_at:null};}
+  if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
+    return cached.value;
+  const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) return cached.value;
+  const value=await readSnapshot(catalog,(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  },checksum);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  value.snapshot_sha256=catalog.snapshot_sha256;
+  cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
+  return value;
+}
+export function readVerifiedBase() {
+  return readBaseArchive();
+}
+const MAX_RECENT_FEED=2*1024*1024;
+// Producer keeps 150 rows where they fit, degrading to 100/50 as needed.
+const MAX_RECENT_PER_ORIGIN=150;
+const precisePostTime=value=>typeof value==='string'&&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+export async function verifyRecentFeed(envelope,now=Date.now()) {
+  const generated=Date.parse(envelope?.generated_at);
+  if(envelope?.schema!==1||typeof envelope.payload!=='string'||
+    !/^[a-f0-9]{64}$/.test(envelope.sha256||'')||!Number.isFinite(generated)||generated>now+60000)
+    throw new Error('Невірний покажчик свіжих публікацій.');
+  const head=envelope.head;
+  if(head!==null && (!fileId(head?.id)||!(/^[a-f0-9]{64}$/).test(head?.sha||'')||
+    !Number.isSafeInteger(head?.first)||!Number.isSafeInteger(head?.last)||head.first<1||head.first>head.last))
+    throw new Error('Невірний покажчик журналу.');
+  if(envelope.payload.length>MAX_RECENT_FEED)throw new Error('Завеликий покажчик публікацій.');
+  const bytes=new TextEncoder().encode(envelope.payload);
+  if(bytes.length>MAX_RECENT_FEED||await checksum(bytes)!==envelope.sha256)
+    throw new Error('Не збігається контрольна сума свіжих публікацій.');
+  const payload=JSON.parse(envelope.payload);
+  const rows=[],ids=new Set();
+  for(const origin of ['general','dsns']){
+    const list=payload?.[origin];
+    if(!Array.isArray(list)||list.length>MAX_RECENT_PER_ORIGIN)throw new Error('Невірна сторінка свіжих публікацій.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity;
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      if(post.origin!==origin||!post.id||ids.has(post.id)||post.sample||post.published_at_is_estimated||
+        ![null,'source','exact'].includes(post.published_at_precision??null)||!Number.isFinite(date)||date>now+60000||date>prior)
+        throw new Error('Невірний запис свіжої публікації.');
+      prior=date;ids.add(post.id);
+      // The verified index is the full publication-ranked prefix, not a 24-hour sample.
+      if(date<=now)rows.push(post);
+    }
+  }
+  return {items:rows,head,generatedAt:generated,sha:envelope.sha256};
+}
+export async function readRecentFeed() {
+  const current=generation;
+  let bytes;
+  if(authMode==='password'){
+    try {bytes=await authFetch('/api/drive/recent-feed',{raw:true,limit:MAX_RECENT_FEED});}
+    catch(error){if(error?.status!==404)throw error;}
+  }
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  if(!bytes){
+    const record=await named('recent-feed.json');
+    if(!record)return null;
+    bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_RECENT_FEED);
+  }
+  const result=await verifyRecentFeed(await parseJson(new TextDecoder().decode(bytes)));
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  return result;
+}
+async function loadArchive(basePromise,onProgress,onRecent) {
+  const read=journal, current=generation;
+  const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
+  const pendingPages=new Map();
+  let step='head_lookup';
+  const headPromise=(async()=>{
+    const file=await named('live-feed.json');assertSession();
+    step='head_read';
+    return file?await json('files/'+file.id+'?alt=media'):null;
+  })();
+  // The compact archive and its current LIVE head start loading together.
+  // A failed head is handled below, not by an unhandled promise while the
+  // compact archive is still downloading.
+  void headPromise.catch(()=>{});
+  async function readPage(cursor,limit=MAX_INDEX) {
+    assertSession();
+    const key=cursor.id+':'+cursor.sha;
+    let bytes=liveReplay.get(key);
+    if(!bytes){
+      let task=pendingPages.get(key);
+      if(task && task.limit<limit){
+        // A preview intentionally uses a lower budget than full replay.
+        // Share it if possible; retry by full replay only when that cap fails.
+        try{bytes=await task.promise;}catch(error){if(error?.status===401)throw error;}
+        task=pendingPages.get(key);
+      }
+      if(!bytes){
+        if(!task){
+          const promise=(async()=>{
+            const data=await fetchBytes('files/'+cursor.id+'?alt=media',limit);
+            if(await checksum(data)!==cursor.sha)throw Object.assign(new Error('Помилка контрольної суми LIVE.'),{code:'live_checksum'});
+            assertSession();
+            if(liveReplay.size<MAX_LIVE_REPLAY_PAGES&&liveReplayBytes+data.length<=MAX_LIVE_REPLAY_BYTES){
+              liveReplay.set(key,data);liveReplayBytes+=data.length;
+            }
+            return data;
+          })().finally(()=>pendingPages.delete(key));
+          task={promise,limit};pendingPages.set(key,task);
+        }
+        bytes=await task.promise;
+      }
+    }
+    assertSession();
+    return parseJson(new TextDecoder().decode(bytes));
+  }
+  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
+    onReady:items=>{if(current===generation&&items.length)onRecent(items,head);},
+  })).catch(()=>{});
+  const base=await basePromise;
+  try {
+    const head=await headPromise;
+    assertSession();
+    if(!head&&onRecent&&base.items.length)return read.fallback(base,'missing_head');
+    step='sequence';
+    const snapshot=await read(base,head,async cursor=>{
+      step='page_read';
+      const value=await readPage(cursor);
+      step='page_invalid';
+      return value;
+    },progress=>{if(current===generation)onProgress?.(progress);});
+    assertSession();
+    if(!snapshot.live_degraded)clearLiveReplay();
+    return snapshot;
+  } catch(error) {
+    if(current!==generation || error?.status===401 || error?.message==='Сеанс завершено.') throw error;
+    const code=error?.status;
+    const reason=error?.code==='live_checksum'?'checksum':
+      Number.isInteger(code)&&code>=400&&code<=599?step+'_http_'+code:step+'_unavailable';
+    const fallback=read.fallback(base,reason);
+    if(Array.isArray(fallback.items) && fallback.items.length) return fallback;
+    throw error;
+  }
+}
+export function readArchive(basePromise,onProgress,onRecent) {
+  if (archiveFlight) return archiveFlight;
+  const run=loadArchive(basePromise??readBaseArchive(),onProgress,onRecent)
+    .finally(()=>{if(archiveFlight===run)archiveFlight=null;});
+  archiveFlight=run;
+  return run;
+}
+export async function readCommentsCatalog() {
+  const file=await named('comments-catalog.json');
+  if(!file)return null;
+  const value=await json('files/'+file.id+'?alt=media');
+  if(value.format!=='argus-comments-catalog-v1' || !Array.isArray(value.pages) || value.pages.length>100000)
+    throw new Error('Непідтримуваний індекс коментарів.');
+  for(const p of value.pages) if(!fileId(p.id) || !/^[a-f0-9]{64}$/.test(p.sha256) ||
+    !Number.isInteger(p.size) || p.size<1 || p.size>4*1024*1024 || !Array.isArray(p.platforms) ||
+    !Array.isArray(p.sources) || !Array.isArray(p.posts)) throw new Error('Пошкоджений індекс коментарів.');
+  return value;
+}
+export async function readCommentsPage(page) {
+  if(!fileId(page.id) || !/^[a-f0-9]{64}$/.test(page.sha256) || !Number.isInteger(page.size) || page.size>4*1024*1024)
+    throw new Error('Пошкоджене посилання на коментарі.');
+  const bytes=await fetchBytes('files/'+page.id+'?alt=media',page.size);
+  if(bytes.length!==page.size || await checksum(bytes)!==page.sha256)throw new Error('Контрольна сума коментарів не збігається.');
+  const value=await parseJson(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-comments-page-v1' || !Array.isArray(value.items) || value.items.length!==page.count)
+    throw new Error('Пошкоджена сторінка коментарів.');
+  return value.items;
+}
+export function sourceAddress(value) {
+  let u;
+  try {u=new URL(value);} catch {throw new Error('Вкажіть повну публічну адресу джерела.');}
+  if(!['https:','http:'].includes(u.protocol) || u.username || u.password || u.port ||
+      value.length>2048 || /\s/.test(value) || !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/i.test(u.hostname) ||
+      /\.(?:local|localhost|internal|test|invalid)$/.test(u.hostname)) throw new Error('Потрібна публічна адреса сайту або каналу.');
+  const h=u.hostname.replace(/^www\./,''), p=u.pathname;
+  if([...u.searchParams.keys()].some(k=>/token|secret|password|auth|session|email|api.?key/i.test(k))) throw new Error('Введіть публічне посилання без ключів або даних входу.');
+  const hosts={'t.me':'telegram','telegram.me':'telegram','web.telegram.org':'telegram','facebook.com':'facebook',
+    'm.facebook.com':'facebook','mbasic.facebook.com':'facebook','youtube.com':'youtube','m.youtube.com':'youtube',
+    'youtu.be':'youtube','instagram.com':'instagram','x.com':'x','twitter.com':'x','threads.net':'threads',
+    'threads.com':'threads','vk.com':'vk','vk.ru':'vk','ok.ru':'ok','tiktok.com':'tiktok','vm.tiktok.com':'tiktok',
+    'vt.tiktok.com':'tiktok','reddit.com':'reddit','rutube.ru':'rutube'};
+  if(/(^|\.)(?:whatsapp\.(?:net|com)|max\.ru)$/.test(h)) throw new Error('Для цієї платформи збір через форму поки недоступний.');
+  const platform=hosts[h] || (/(^|\.)mail\.ru$/.test(h)?'mailru':'rss');
+  if(platform==='telegram') {
+    const handle=h==='web.telegram.org'?u.hash.match(/^#@(\w{3,64})$/):p.match(/^\/(?:s\/)?(\w{3,64})\/?$/);
+    if(!handle) throw new Error('Вкажіть публічний канал у форматі https://t.me/назва_каналу.');
+    u=new URL('https://t.me/'+handle[1].toLowerCase());
+  }
+  if(platform==='youtube' && p==='/feeds/videos.xml' && !/^UC[\w-]{22}$/.test(u.searchParams.get('channel_id')||'')) throw new Error('Вкажіть посилання на канал YouTube.');
+  u.hash='';
+  for(const k of [...u.searchParams.keys()]) if(/^(utm_|fbclid$|gclid$|yclid$)/i.test(k)) u.searchParams.delete(k);
+  const host=u.hostname.replace(/^www\./,'').replace(/^m\.facebook\.com$/,'facebook.com').replace(/^twitter\.com$/,'x.com').replace(/^threads\.net$/,'threads.com');
+  const key=host+u.pathname.replace(/\/$/,'')+u.search;
+  return {platform,url:u.href,key};
+}
+function uniqueSources(rows) {
+  const seen=new Set();
+  return rows.filter(row=>{
+    let key;
+    try {key=sourceAddress(row.url).key;} catch {key=row.url;}
+    if(seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+}
+export async function readSources() {
+  const current=generation;
+  const file=await named('sources.json');
+  let registered=[];
+  if(file) {
+    if(registryCache?.id===file.id && registryCache.version===file.version) registered=registryCache.rows;
+    else {
+      registered=(await json('files/'+file.id+'?alt=media')).sources;
+      if(!Array.isArray(registered)) throw new Error('Не вдалося прочитати реєстр джерел.');
+      if(current===generation) registryCache={id:file.id,version:file.version,rows:registered};
+    }
+  }
+  const pending=[];
+  let pageToken='';
+  do {
+    const page=authMode==='password'
+      ? await authFetch('/api/drive/list?name='+encodeURIComponent(submissionName)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):''))
+      : await json('files?'+new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${submissionName}' and mimeType='application/json'`,
+        orderBy:'createdTime',pageSize:'1000',fields:'nextPageToken,files(id,description,createdTime)',...(pageToken?{pageToken}:{})}));
+    for(const f of page.files||[]) {
+      try {
+        const r=JSON.parse(f.description), address=sourceAddress(r.url);
+        if(typeof r.name==='string' && r.name.trim() && r.name.length<=200 && typeof r.region==='string' && r.region.length<=120 && ['dsns','general'].includes(r.origin))
+          pending.push({...address,name:r.name,region:r.region,origin:r.origin,id:'web-'+f.id,enabled:true,createdTime:f.createdTime});
+      } catch { /* Ignore malformed submissions. */ }
+    }
+    pageToken=page.nextPageToken||'';
+  } while(pageToken);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  return uniqueSources([...registered,...pending.sort((a,b)=>a.createdTime.localeCompare(b.createdTime)||a.id.localeCompare(b.id))]);
+}
+function authorizeWrite() {
+  if(authMode==='password') return Promise.reject(Object.assign(new Error('Запис у Drive доступний лише через Google-акаунт редактора.'),{status:403}));
+  if(writeToken && Date.now()<writeExpires) return Promise.resolve(writeToken);
+  const current=generation;
+  return new Promise((resolve,reject)=>{
+    google.accounts.oauth2.initTokenClient({client_id:config.clientId,scope:scope+' '+writeScope,include_granted_scopes:false,
+      callback:async result=>{
+        try {
+          if(current!==generation || !result.access_token || !google.accounts.oauth2.hasGrantedAllScopes(result,scope,writeScope))
+            throw new Error('Для збереження змін потрібен дозвіл Google на запис файлів ARGUS.');
+          const path='about?fields=user(permissionId)';
+          const [reader,writer]=await Promise.all([json(path),fetchBytes(path,4096,result.access_token).then(b=>JSON.parse(new TextDecoder().decode(b)))]);
+          if(!reader.user?.permissionId || reader.user.permissionId!==writer.user?.permissionId || current!==generation) throw new Error('Виберіть той Google-акаунт, з яким увійшли до ARGUS.');
+          writeToken=result.access_token; writeExpires=Date.now()+(Number(result.expires_in||3600)-30)*1000;
+          resolve(writeToken);
+        } catch(e) {reject(e);}
+      },error_callback:()=>reject(new Error('Вікно дозволу Google закрито або заблоковано.'))}).requestAccessToken({prompt:''});
+  });
+}
+export async function submitSource(name,url,region,origin,rows) {
+  const address=sourceAddress(url.trim());
+  name=name.trim();
+  if(!name || name.length>200 || region.length>120) throw new Error('Вкажіть назву до 200 символів і регіон до 120 символів.');
+  if(uniqueSources([...rows,address]).length===uniqueSources(rows).length) throw new Error('Ця адреса вже є у ваших джерелах.');
+  const auth=await authorizeWrite();
+  const data={name,url:address.url,region,origin};
+  const bytes=await fetchBytes('files?fields=id,description,parents',8192,auth,
+    {name:submissionName,mimeType:'application/json',parents:[config.folderId],description:JSON.stringify(data)});
+  const f=JSON.parse(new TextDecoder().decode(bytes));
+  if(!fileId(f.id) || !f.parents?.includes(config.folderId) || f.description!==JSON.stringify(data)) throw new Error('Не вдалося підтвердити запис. Оновіть список джерел.');
+  return {...data,platform:address.platform,id:'web-'+f.id,enabled:true};
+}
+const keywordFile = 'argus-keyword-v1.json';
+export async function readKeywords() {
+  const rows = [];
+  let pageToken='';
+  do {
+    const page = authMode==='password'
+      ? await authFetch('/api/drive/list?name='+encodeURIComponent(keywordFile)+(pageToken?'&pageToken='+encodeURIComponent(pageToken):''))
+      : await json('files?'+new URLSearchParams({q:`'${config.folderId}' in parents and trashed=false and name='${keywordFile}' and mimeType='application/json'`,
+        fields:'nextPageToken,files(id,description)', pageSize:'1000',...(pageToken?{pageToken}:{})}));
+    for (const {id,description} of page.files||[]) {
+      if (fileId(id) && typeof description === 'string' && description.trim() && description.length <= 120)
+        rows.push({id,word:description});
+    }
+    pageToken=page.nextPageToken||'';
+  } while (pageToken);
+  return rows;
+}
+// A separate Drive file per word lets unrelated edits proceed independently.
+export async function writeKeyword(id, word) {
+  if (id && !fileId(id)) throw new Error('Невідоме ключове слово.');
+  if ((!id || word !== null) && (!word?.trim() || word.length > 120))
+    throw new Error('Введіть слово або фразу до 120 символів.');
+  const auth = await authorizeWrite();
+  const metadata = word === null ? {trashed:true} : {description:word};
+  if (!id) Object.assign(metadata,{name:keywordFile,mimeType:'application/json',parents:[config.folderId]});
+  const path = (id ? 'files/'+id : 'files')+'?fields=id,description,trashed';
+  const bytes = await fetchBytes(path,8192,auth,metadata,id?'PATCH':'POST');
+  const saved = JSON.parse(new TextDecoder().decode(bytes));
+  if (!fileId(saved.id) || (id && saved.id !== id) ||
+      (word === null ? !saved.trashed : saved.description !== word || saved.trashed))
+    throw new Error('Не вдалося підтвердити зміну. Оновіть список слів.');
+  return {id:saved.id,word};
+}
+export async function readMonitor() {
+  await checkFolder();
+  const [file,liveFile]=await Promise.all([named('monitor.json'),named('live-health.json')]);
+  const live=liveFile?await json('files/'+liveFile.id+'?alt=media'):null;
+  if(!file) return live?{stages:[],live,updated_at:live.updated_at}:null;
+  const report=await json('files/'+file.id+'?alt=media');
+  if(report.format!=='argus-monitor-v1' || !Array.isArray(report.stages)) throw new Error('Невірний звіт моніторингу.');
+  return {...report,live};
+}
+// TV metadata stays in the existing private archive. Media never passes through Drive.
+export async function readTvHealth() {
+  const file=await named('tv-health.json');
+  return file?JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',1024*1024))):null;
+}
+export async function readTvIntelligence() {
+  const file=await named('tv-intelligence.json');if(!file)return [];
+  const data=JSON.parse(new TextDecoder().decode(await fetchBytes('files/'+file.id+'?alt=media',2*1024*1024)));
+  if(data.format!=='argus-tv-intelligence-v1'||!Array.isArray(data.items))throw new Error('Невірний індекс TV Intelligence');
+  return data.items.slice(0,500).filter(r=>typeof r.text==='string'&&r.text.length<=4000&&typeof r.channelId==='string'&&Number.isFinite(Date.parse(r.timestamp)));
+}
+async function tvPreferenceFile(auth) {
+  // Per-user root file: never put personal walls in the shared archive folder.
+  const params=new URLSearchParams({q:"trashed=false and 'me' in owners and appProperties has { key='argusTV' and value='v1' }",
+    pageSize:'2',fields:'files(id,description),nextPageToken'});
+  const page=JSON.parse(new TextDecoder().decode(await fetchBytes('files?'+params,32768,auth)));
+  if(page.nextPageToken||page.files?.length>1)throw new Error('У Drive є дублікати налаштувань TV; узгодьте їх перед збереженням.');
+  return page.files?.[0]||null;
+}
+export async function loadTvPreferences() {
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  return file?.description?JSON.parse(file.description):null;
+}
+export async function saveTvPreferences(preferences) {
+  const description=JSON.stringify(preferences);if(description.length>12000)throw new Error('Забагато збережених конфігурацій TV.');
+  const auth=await authorizeWrite(),file=await tvPreferenceFile(auth);
+  const metadata=file?{description}:{name:'ARGUS TV settings.json',mimeType:'application/json',description,appProperties:{argusTV:'v1'}};
+  const path=(file?'files/'+file.id:'files')+'?fields=id,description';
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes(path,32768,auth,metadata,file?'PATCH':'POST')));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Не вдалося підтвердити збереження TV.');
+  return preferences;
+}
+
+// Personal documents live in the signed-in user's My Drive, never the shared archive.
+const personalName='argus-user-settings-v1.json';
+function verifiedPasswordIdentity(session) {
+  if(session.authenticated!==true || typeof session.username!=='string' || !session.username.trim())
+    throw Object.assign(new Error('Не вдалося підтвердити обліковий запис.'),{status:401});
+  return {provider:'password',displayName:session.username.trim(),role:'reader'};
+}
+export async function readIdentity() {
+  if(authMode==='password') {
+    if(!sessionToken || !passwordIdentity || Date.now()>=expires)
+      throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401});
+    return {...passwordIdentity};
+  }
+  const [about,folder]=await Promise.all([json('about?fields=user(permissionId,displayName,emailAddress,photoLink)'),
+    json('files/'+config.folderId+'?fields=owners(permissionId),capabilities(canAddChildren),trashed')]);
+  if(!about.user?.permissionId||folder.trashed)throw new Error('Не вдалося підтвердити обліковий запис.');
+  return {...about.user,provider:'google',role:folder.owners?.some(o=>o.permissionId===about.user.permissionId)?'owner':folder.capabilities?.canAddChildren?'editor':'reader'};
+}
+async function personalFile() {
+  const q=new URLSearchParams({q:`'me' in owners and trashed=false and name='${personalName}'`,
+    fields:'files(id,description,ownedByMe,shared,version),nextPageToken',pageSize:'2'});
+  const r=await json('files?'+q);
+  if(r.nextPageToken||r.files?.length>1)throw new Error('Знайдено дублікати особистих налаштувань у Drive.');
+  const f=r.files?.[0];
+  if(f&&(!f.ownedByMe||f.shared))throw new Error('Особистий файл має бути приватним і належати вам.');
+  return f;
+}
+export async function readPreferences() {
+  if(authMode==='password') {
+    const key=passwordPreferenceKey((await readIdentity()).displayName);
+    try {return readDevicePreferences(window.localStorage,key);}
+    catch {return {value:defaults(),version:null};}
+  }
+  const f=await personalFile();
+  return {value:f?validatePreferences(JSON.parse(f.description)):defaults(),version:f?.version||null};
+}
+export async function savePreferences(value,version) {
+  value=validatePreferences(value);
+  if(authMode==='password') {
+    if(mustChangePassword)throw new Error('Спочатку змініть тимчасовий пароль.');
+    const current=generation,key=passwordPreferenceKey((await readIdentity()).displayName);
+    if(current!==generation)throw new Error('Сеанс завершено. Увійдіть знову.');
+    let storage;
+    try {storage=window.localStorage;} catch {throw new Error('Браузер не дозволив зберегти налаштування на цьому пристрої.');}
+    return writeDevicePreferences(storage,key,value,version,crypto.randomUUID());
+  }
+  const auth=await authorizeWrite();
+  const f=await personalFile();
+  if((f?.version||null)!==version)throw new Error('Налаштування змінені в іншій вкладці. Оновіть сторінку.');
+  const description=JSON.stringify(value);
+  const result=JSON.parse(new TextDecoder().decode(await fetchBytes('files'+(f?'/'+f.id:'')+'?fields=id,version',4096,auth,
+    f?{description}:{name:personalName,mimeType:'application/json',description},f?'PATCH':'POST')));
+  const saved=await personalFile();
+  if(saved?.id!==result.id||saved.description!==description)throw new Error('Запис не підтверджено. Оновіть налаштування.');
+  return {value,version:saved.version};
+}
+export async function readControlState() {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Потрібні права власника архіву.'),{status:403});
+  const file=await named('control-locator.json');
+  if(!file)return null;
+  const locator=await json('files/'+file.id+'?alt=media');
+  if(locator.format!=='argus-control-locator-v1'||!fileId(locator.id))throw new Error('Непідтримуваний покажчик керування.');
+  const metadata=await json('files/'+locator.id+'?fields=ownedByMe,shared,trashed');
+  if(!metadata.ownedByMe||metadata.shared||metadata.trashed)throw new Error('Стан керування має бути приватним файлом власника.');
+  const value=await json('files/'+locator.id+'?alt=media');
+  if(value.format!=='argus-control-state-v1')throw new Error('Непідтримуваний стан керування.');
+  return value;
+}
+export async function submitControl(command) {
+  const identity=await readIdentity();
+  if(identity.role!=='owner')throw Object.assign(new Error('Лише власник архіву може змінювати системні параметри.'),{status:403});
+  const auth=await authorizeWrite();
+  const description=JSON.stringify({format:'argus-control-command-v1',...command});
+  if(description.length>16000)throw new Error('Команда завелика.');
+  const bytes=await fetchBytes('files?fields=id,description',20000,auth,{name:'argus-control-command-v1.json',
+    mimeType:'application/json',parents:[config.folderId],description});
+  const result=JSON.parse(new TextDecoder().decode(bytes));
+  if(!fileId(result.id)||result.description!==description)throw new Error('Передавання команди не підтверджено.');
+  // Receipt is NOT application: the UI must wait for the worker's durable result.
+  return result.id;
+}
+export async function readAnalysis(snapshot=cached?.value) {
+  const current=generation;
+  if(!snapshot) return null;
+  const pointerFile = await named('typesafe-catalog.json');
+  if (!pointerFile) return null;
+  const pointer = await json('files/'+pointerFile.id+'?alt=media');
+  const {readAnalysisArtifact,validateAnalysisPointer}=await import('./typesafe-artifact.mjs');
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  validateAnalysisPointer(pointer);
+  let result=analysisCache?.digest===pointer.sha256?analysisCache.raw:null;
+  if(!result) result=await readAnalysisArtifact(pointer,(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  },checksum);
+  if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
+  if(analysisCache?.digest===pointer.sha256 && analysisCache.snapshot===snapshot) return analysisCache.value;
+  const analysis=await analysisForArchive(result,snapshot,checksum);
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
+  return analysis;
+}
+export async function readPublishedAnalytics(snapshot) {
+  const current=generation;
+  const file=await named('analytics-catalog.json');
+  if(!file)return null;
+  const pointer=await json('files/'+file.id+'?alt=media');
+  if(pointer.format!=='argus-analytics-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
+    throw new Error('Пошкоджений snapshot статистики.');
+  if(pointer.base_sha256!==snapshot.snapshot_sha256 || pointer.live_sequence!==(snapshot.liveSequence||snapshot.live_checkpoint?.last||0) ||
+     pointer.live_sha256!==(snapshot.live_sha256||snapshot.live_checkpoint?.sha||null))return null;
+  if(descriptiveCache?.digest===pointer.sha256)return descriptiveCache.value;
+  const bytes=await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
+  if(await checksum(bytes)!==pointer.sha256)throw new Error('Не збігається контрольна сума статистики.');
+  const value=JSON.parse(new TextDecoder().decode(bytes));
+  if(value.format!=='argus-analytics-v1' || !value.summaries || value.base_sha256!==pointer.base_sha256 || value.live_sequence!==pointer.live_sequence || value.live_sha256!==pointer.live_sha256)
+    throw new Error('Неповний snapshot статистики.');
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  descriptiveCache={digest:pointer.sha256,value};return value;
+}
+export async function checksum(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export async function attachment(file,preview=false) {
+  if(!fileId(file.drive_id) || file.size>MAX_MEDIA) throw new Error('Для файла понад 100 МіБ скористайтеся Google Drive.');
+  const current=generation;
+  const bytes=await fetchBytes('files/'+file.drive_id+'?alt=media',Math.min(MAX_MEDIA,file.size));
+  if(bytes.length!==file.size || await checksum(bytes)!==file.sha256) throw new Error('Не збігається контрольна сума вкладення.');
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  let type='application/octet-stream';
+  if(preview) {
+    if(bytes[0]===137 && bytes[1]===80 && bytes[2]===78 && bytes[3]===71) type='image/png';
+    else if(bytes[0]===255 && bytes[1]===216 && bytes[2]===255) type='image/jpeg';
+    else if(new TextDecoder().decode(bytes.slice(4,8))==='ftyp') type='video/mp4';
+    else if(new TextDecoder().decode(bytes.slice(0,6))==='WEBVTT') type='text/vtt';
+  }
+  const url=URL.createObjectURL(new Blob([bytes],{type})); urls.add(url);
+  return {url,type};
+}
+export function release(url) {if(urls.delete(url)) URL.revokeObjectURL(url);}
