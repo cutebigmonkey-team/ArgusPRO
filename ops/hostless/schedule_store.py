@@ -16,6 +16,8 @@ from source_health import update, SKIPPED
 
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
+_CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
+                 'collector_status','url','last_checked_at','host_cooldown_until')
 
 
 def scheduling_class(source):
@@ -64,8 +66,9 @@ def repaired_timeout_retry(row, now):
 
 
 class ScheduleStore:
-    def __init__(self, connection, *, sqlite=False):
+    def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        if not initialize:return
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_schedule (
             id TEXT PRIMARY KEY, source TEXT NOT NULL, health TEXT NOT NULL,
             next_check_at DOUBLE PRECISION NOT NULL, last_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -154,22 +157,48 @@ class ScheduleStore:
                 self.execute('''UPDATE runtime_schedule SET lease_until=? WHERE id=? AND lease_token=?''',
                              (until,source['id'],source['_lease_token']))
 
-    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False):
+    def _platform_sql(self,column='source'):
+        return f"json_extract({column},'$.platform')" if self.sqlite else f"{column}::jsonb->>'platform'"
+
+    def _claim_health_sql(self):
+        values=[]
+        for key in _CLAIM_HEALTH:
+            value=f"json_extract(health,'$.{key}')" if self.sqlite else f"health::jsonb->'{key}'"
+            values.extend((f"'{key}'",value))
+        function='json_object' if self.sqlite else 'jsonb_build_object'
+        suffix='' if self.sqlite else '::text'
+        return function+'('+','.join(values)+')'+suffix
+
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None):
         # Reserve the worst-case result size BEFORE starting a source. A Drive
         # outage cannot overfill SQL while an admitted child finishes its work.
         reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
             AND id NOT IN (SELECT source_id FROM runtime_results)''',(now,)).fetchone()['n']
         limit=min(limit,max(0,(MAX_SPOOL-self.spool_bytes())//MAX_RESULT-reserved))
         if not limit:return []
-        rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1
+        platform_sql=self._platform_sql()
+        filters=[]
+        params=[now,'%"repaired_timeout_retry"%',now]
+        for matches,operator in ((platforms,'IN'),(exclude_platforms,'NOT IN')):
+            if matches:
+                filters.append(f" AND {platform_sql} {operator} ("+','.join('?' for _ in matches)+')')
+                params.extend(sorted(matches))
+        # Exact source configuration integrity and all scheduling policy remain
+        # with the original Python checks; SQL only pre-filters known lanes.
+        rows = self.execute(f"""SELECT id,source,{self._claim_health_sql()} AS health,
+            next_check_at,last_reserved_at,last_completed_at,priority,latency
+            FROM runtime_schedule WHERE enabled=1
             AND (next_check_at<=? OR source LIKE ?)
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
-            ORDER BY priority DESC, last_reserved_at, next_check_at, id''',
-            (now,'%"repaired_timeout_retry"%',now)).fetchall()
+            {''.join(filters)}
+            ORDER BY priority DESC, last_reserved_at, next_check_at, id""",params).fetchall()
+        sources={row['id']:json.loads(row['source']) for row in rows}
         rows=[row for row in rows if (row['next_check_at']<=now or repaired_timeout_retry(row,now))
-              and (classes is None or scheduling_class(json.loads(row['source'])) in classes)
-              and (platforms is None or json.loads(row['source'])['platform'] in platforms)
-              and json.loads(row['source'])['platform'] not in exclude_platforms]
+              and (classes is None or scheduling_class(sources[row['id']]) in classes)
+              and (platforms is None or sources[row['id']]['platform'] in platforms)
+              and sources[row['id']]['platform'] not in exclude_platforms
+              and (allowed_sources is None or allowed_sources.get(row['id']) == sources[row['id']])]
+        if not rows:return []
         # Priority grants a bounded head start, never permanent precedence over
         # an older eligible reservation. Stored Retry-After/circuits still gate
         # eligibility above/below; no deadline is shortened by this ordering.
@@ -184,7 +213,7 @@ class ScheduleStore:
         # Eligibility/cooldowns above and circuits below remain authoritative.
         groups = {}
         for row in rows:
-            platform=json.loads(row['source'])['platform']
+            platform=sources[row['id']]['platform']
             groups.setdefault(platform,[]).append(row)
         first=[];live_remainder=[]
         for candidates in groups.values():
@@ -215,12 +244,12 @@ class ScheduleStore:
             # A single-platform lane already has its first choice. For mixed
             # lanes, transfer only one reservation timestamp per platform; a
             # recently leased (not currently due) peer must still count.
-            platform_sql = "json_extract(source,'$.platform')" if self.sqlite else "source::jsonb->>'platform'"
+            platform_sql=self._platform_sql()
             platform_reserved={r['platform']:max(0,r['last_reserved_at']) for r in self.execute(f'''
                 SELECT {platform_sql} AS platform, MAX(last_reserved_at) AS last_reserved_at
                 FROM runtime_schedule WHERE enabled=1 GROUP BY 1''').fetchall()}
             first.sort(key=lambda row:(not collection_requested(row,now),
-                platform_reserved.get(json.loads(row['source'])['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
+                platform_reserved.get(sources[row['id']]['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
         reserved={row['id'] for row in first}
         live_ids={row['id'] for row in live_remainder}
         rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
@@ -230,7 +259,7 @@ class ScheduleStore:
         reader_pacing={}
         for row in first+rest:
             if len(chosen)>=limit:break
-            source=json.loads(row['source'])
+            source=sources[row['id']]
             platform=source['platform']
             spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(platform,0)
             if spacing and platform not in reader_pacing:
@@ -299,7 +328,7 @@ class ScheduleStore:
             if existing:
                 if existing['token']==token and existing['payload']==raw:return False
                 raise ValueError('source_result_conflict')
-            source=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
+            source=self.execute('SELECT source,lease_token,lease_until FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
             if not source or source['lease_token']!=token or source['lease_until']<=now:raise ValueError('expired_source_lease')
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
@@ -339,7 +368,14 @@ class ScheduleStore:
         for row in self.execute('SELECT source_id,bytes FROM runtime_results ORDER BY created_at,source_id').fetchall():
             if result and size+row['bytes']>max_bytes:break
             raw=self.execute('SELECT payload FROM runtime_results WHERE source_id=?',(row['source_id'],)).fetchone()
-            if raw:result.append(json.loads(raw['payload']));size+=row['bytes']
+            if raw:
+                payload=json.loads(raw['payload'])
+                if payload['record'].get('bootstrap_stage_only'):
+                    source=self.execute('SELECT enabled,source FROM runtime_schedule WHERE id=?',
+                                        (row['source_id'],)).fetchone()
+                    if not source or not source['enabled'] or json.loads(source['source'])['url']!=payload['record']['url']:
+                        continue  # preserve, but never publish for disabled/replaced configuration
+                result.append(payload);size+=row['bytes']
         return result
 
     def quarantine(self,source,category,now):
@@ -397,37 +433,44 @@ class ScheduleStore:
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
 
     def metrics(self, now):
-        rows=self.execute('SELECT * FROM runtime_schedule').fetchall()
-        pending=self.execute('SELECT COUNT(*) AS n,MIN(created_at) AS oldest FROM runtime_results').fetchone()
-        pending_ids={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results').fetchall()}
-        platforms={}
-        overdue_5=overdue_30=overdue_60=0
-        for row in rows:
-            p=platforms.setdefault(json.loads(row['source'])['platform'],dict(
-                registered=0,active=0,due=0,leased=0,pending_results=0,
-                overdue_5m=0,overdue_30m=0,overdue_60m=0,oldest_due_seconds=0))
-            p['registered']+=1;p['active']+=row['enabled']
-            due=bool(row['enabled']) and row['next_check_at']<=now and row['next_check_at']>0
-            lag=max(0,now-row['next_check_at']) if due else 0
-            p['due']+=int(due)
-            p['leased']+=int(row['lease_until']>now)
-            p['pending_results']+=int(row['id'] in pending_ids)
-            if due:
-                p['oldest_due_seconds']=max(p['oldest_due_seconds'],lag)
-                if lag>=300:
-                    p['overdue_5m']+=1;overdue_5+=1
-                if lag>=1800:
-                    p['overdue_30m']+=1;overdue_30+=1
-                if lag>=3600:
-                    p['overdue_60m']+=1;overdue_60+=1
-        return {'registered':len(rows),'active':sum(r['enabled'] for r in rows),
+        # Aggregate on the server, returning one compact row per platform
+        # rather than transmitting every source/configuration/health object.
+        platform=self._platform_sql('s.source')
+        rows=self.execute(f"""WITH queued AS (
+            SELECT {platform} AS platform,s.enabled,s.last_attempt_at,
+                CASE WHEN s.next_check_at<=? THEN 1 ELSE 0 END AS due_any,
+                CASE WHEN s.enabled=1 AND s.next_check_at>0 AND s.next_check_at<=?
+                     THEN ?-s.next_check_at ELSE -1 END AS due_lag,
+                CASE WHEN s.lease_until>? THEN 1 ELSE 0 END AS leased,
+                CASE WHEN r.source_id IS NOT NULL THEN 1 ELSE 0 END AS pending_result
+            FROM runtime_schedule s LEFT JOIN runtime_results r ON r.source_id=s.id)
+            SELECT platform,COUNT(*) AS registered,SUM(enabled) AS active,
+                SUM(enabled*due_any) AS due_any,SUM(CASE WHEN due_lag>=0 THEN 1 ELSE 0 END) AS due,
+                SUM(leased) AS leased,SUM(pending_result) AS pending_results,
+                SUM(CASE WHEN due_lag>=300 THEN 1 ELSE 0 END) AS overdue_5m,
+                SUM(CASE WHEN due_lag>=1800 THEN 1 ELSE 0 END) AS overdue_30m,
+                SUM(CASE WHEN due_lag>=3600 THEN 1 ELSE 0 END) AS overdue_60m,
+                MAX(due_lag) AS oldest_due_seconds,MAX(last_attempt_at) AS last_attempt_at
+            FROM queued GROUP BY platform ORDER BY platform""",(now,now,now,now)).fetchall()
+        platforms={}; due_any=0; last_attempts=[]
+        for raw in rows:
+            row=dict(raw)
+            platform=row.pop('platform')
+            due_any+=row.pop('due_any')
+            last_attempts.append(row.pop('last_attempt_at'))
+            row['oldest_due_seconds']=max(0,row['oldest_due_seconds'])
+            platforms[platform]=row
+        pending=self.execute('''SELECT COUNT(*) AS n,MIN(created_at) AS oldest,
+            COALESCE(SUM(bytes),0) AS bytes FROM runtime_results''').fetchone()
+        def total(key):return sum(row[key] for row in platforms.values())
+        return {'registered':total('registered'),'active':total('active'),
                 'platform_queues':platforms,
                 'dead_letters':self.execute('SELECT COUNT(*) AS n FROM runtime_dead_letters').fetchone()['n'],
-                'pending_results':pending['n'],'pending_bytes':self.spool_bytes(),
+                'pending_results':pending['n'],'pending_bytes':pending['bytes'],
                 'oldest_pending_seconds':max(0,now-pending['oldest']) if pending['oldest'] else 0,
-                'leased':sum(r['lease_until']>now for r in rows),
+                'leased':total('leased'),
                 'open_circuits':self.execute('SELECT COUNT(*) AS n FROM runtime_circuits WHERE until_at>?',(now,)).fetchone()['n'],
-                'oldest_due_seconds':max((max(0,now-r['next_check_at']) for r in rows if r['enabled'] and r['next_check_at']>0),default=0),
-                'due':sum(r['enabled'] and r['next_check_at']<=now for r in rows),
-                'overdue_5m':overdue_5,'overdue_30m':overdue_30,'overdue_60m':overdue_60,
-                'last_attempt_at':max((r['last_attempt_at'] for r in rows),default=0)}
+                'oldest_due_seconds':max((row['oldest_due_seconds'] for row in platforms.values()),default=0),
+                'due':due_any,'overdue_5m':total('overdue_5m'),'overdue_30m':total('overdue_30m'),
+                'overdue_60m':total('overdue_60m'),
+                'last_attempt_at':max(last_attempts,default=0)}

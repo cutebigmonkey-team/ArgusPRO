@@ -63,6 +63,40 @@ def _timed_pipeline(emit,phase,*,clock=time.monotonic):
              status='ok')
 
 
+def _bootstrap_stage(w,store,lock,journal,guard,registry):
+    from bootstrap_stage import BootstrapStage, eligible_sources, native_environment
+    from cursor_journal import CursorJournal
+    from memory import can_admit, pressure_level
+    from pg_space import inventory
+
+    db=Connection(journal.db.connection,lock)
+    schedule=ScheduleStore(db,initialize=False)
+    # Existing reconciled scheduler only; no schema, catalog, settings or cursor write.
+    row=schedule.execute('SELECT value FROM runtime_control WHERE id=1').fetchone()
+    if not row:return None
+    shipped=json.loads((w.OPS/'collect/sources.json').read_bytes())
+    merged=w.merge_catalog(shipped,store.read_json('sources.json') or {'sources':[]})
+    catalog=apply_catalog(merged,json.loads(row['value']))
+    cursor=CursorJournal(store)
+    allowed=eligible_sources(catalog,cursor.state,registry)
+
+    def start(sources):
+        return Child(sources,cursor.state,registry,native_environment(w.collector_environment),w.OPS,
+                     emit=w.emit,concurrency=1,lane='bootstrap-rss')
+
+    pg_sample=[-10,None]
+    def ready():
+        if pressure_level()[0]!='ok' or not can_admit(kind='light'):
+            return False
+        now=time.monotonic()
+        if now-pg_sample[0]>=5:
+            pg_sample[:]=[now,inventory(db)['admit_collectors']]
+        return pg_sample[1] is True
+
+    return BootstrapStage(schedule=schedule,guard=guard,allowed=allowed,start=start,ready=ready,
+                          verify_cursor=cursor.verify,emit=w.emit,stopped=w.STOP_REQUESTED.is_set)
+
+
 def run(w):
     phases=Startup(w.emit)
     with phases.phase('cloud_environment'):
@@ -108,11 +142,26 @@ def run(w):
                                  emit=w.emit,stop=w.STOP_REQUESTED)
             guard()
         fenced=FencedStore(store,guard,lock)
+        bootstrap=None
+        bootstrap_untried=os.getenv('ARGUS_BOOTSTRAP_STAGE_RSS')=='1'
         with phases.phase('archive_index_initialization'):
             # Constructor reads verified Drive data into disposable local files only.
             # Heartbeat progress so long Drive→SQLite bootstrap is not silent.
             boot={'t0':time.monotonic(),'rows':0}
             def index_observe(phase,**fields):
+                nonlocal bootstrap,bootstrap_untried
+                if phase=='index_bootstrap_progress' and bootstrap_untried:
+                    bootstrap_untried=False
+                    try:bootstrap=_bootstrap_stage(w,store,lock,journal,guard,registry)
+                    except Exception as error:
+                        w.emit('bootstrap_collection_unavailable',error_type=error_type(error))
+                if bootstrap is not None and phase=='index_bootstrap_progress':
+                    try:bootstrap.pump()
+                    except Exception as error:
+                        try:bootstrap.close()
+                        except Exception:pass
+                        bootstrap=None
+                        w.emit('bootstrap_collection_unavailable',error_type=error_type(error))
                 elapsed=round((time.monotonic()-boot['t0'])*1000)
                 if phase=='index_bootstrap_progress':
                     boot['rows']=int(fields.get('rows') or boot['rows'])
@@ -121,7 +170,12 @@ def run(w):
                     return
                 w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,
                        rows=boot['rows'],**w.measurement())
-            feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False)
+            try:feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False)
+            finally:
+                if bootstrap is not None:
+                    try:bootstrap.close()
+                    except Exception as error:
+                        w.emit('bootstrap_collection_unavailable',error_type=error_type(error))
             if w.os.environ.get('ARGUS_FEED_COMPACTION_DIAGNOSTICS')=='1':
                 def report_compaction(event,**fields):
                     # Diagnostics must never affect the existing archive writer.

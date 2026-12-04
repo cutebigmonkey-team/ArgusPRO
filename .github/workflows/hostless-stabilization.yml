@@ -1,0 +1,52 @@
+name: Hostless stabilization (disposable PostgreSQL)
+on:
+  pull_request:
+    paths:
+      - 'ops/drive/**'
+      - 'ops/hostless/**'
+      - '.github/workflows/hostless-stabilization.yml'
+permissions:
+  contents: read
+jobs:
+  restart-and-egress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ops/hostless:ops/drive:ops/collect:ops/local-storage:ops/ai
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install fixture-only dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-16
+          python -m pip install -r ops/drive/requirements.txt 'psycopg[binary]==3.2.10' beautifulsoup4==4.14.3 feedparser==6.0.12 'urllib3==2.8.0'
+          python -m pip install 'https://github.com/cutebigmonkey-team/ARGUS-Collectors/archive/54af59c52e5da9d64069dd31eabab3a2ff198fe9.tar.gz'
+      - name: Verify recovery and scheduler with a private Unix socket
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_bin=/usr/lib/postgresql/16/bin
+          pg_dir=$(mktemp -d /tmp/argus-test-pg.XXXXXX)
+          trap '"$pg_bin/pg_ctl" -D "$pg_dir/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$pg_dir"' EXIT
+          "$pg_bin/initdb" -D "$pg_dir/data" -A trust --no-locale --encoding=UTF8 >/dev/null
+          "$pg_bin/pg_ctl" -D "$pg_dir/data" -o "-k $pg_dir -h '' -F" -w start >/dev/null
+          "$pg_bin/createdb" -h "$pg_dir" argus_comments_test
+          export ARGUS_COMMENTS_TEST_DSN="postgresql:///argus_comments_test?host=$pg_dir"
+          python - <<'PY'
+          import unittest
+          patterns = {
+              'ops/hostless': ('test_bootstrap_stage.py','test_schedule*.py','test_continuous_postgres.py','test_startup_postgres.py','test_pipeline_timing.py'),
+              'ops/drive': ('test_warm_index*.py','test_indexed_journal.py'),
+          }
+          for path, names in patterns.items():
+              for name in names:
+                  suite = unittest.defaultTestLoader.discover(path, pattern=name, top_level_dir=path)
+                  result = unittest.TextTestRunner(verbosity=2).run(suite)
+                  if not result.wasSuccessful() or result.skipped or not result.testsRun:
+                      raise SystemExit(f'unverified: {path}/{name}')
+          PY
