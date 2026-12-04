@@ -92,6 +92,8 @@ class Child:
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
             '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
+        if lane=='cloud-http-fallback':
+            command.append('--http-only')
         if catchup:
             command.append('--backfill')
             emit('catchup_collector_started',sources=len(sources),mode='backfill',lane=lane)
@@ -286,13 +288,17 @@ class Loop:
                 browser_claim=max(browser_claim, min(8, self.limits.cloud_claim_limit(2)))
                 other_claim=max(other_claim, min(8, self.limits.cloud_claim_limit(2)))
             cloud_browser_plats=allow & {'facebook','threads','vk','ok','whatsapp'}
-            # When Crawlee BASE_URL is configured, never spawn local Chromium for
-            # browser social — Playwright orphans drove child_processes~500/OOM.
-            # Cloud lane itself still requires TOKEN; without it leave the slot empty.
+            # A configured-only Oracle cannot justify launching Chromium, but it
+            # must not silence existing anonymous HTTP adapters. The child
+            # suppresses Chromium on the narrowly matching social platforms.
             if (browser_cloud or skip_local_browser) and cloud_browser_plats:
                 browser_n=0
                 if browser_cloud:
                     lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
+                elif crawlee_base and not remote_ready and mem_level in {'ok','warn'} and not spool_critical:
+                    http_only=cloud_browser_plats & {'facebook','threads','vk','ok'}
+                    if http_only:
+                        lanes.append(('cloud-http-fallback',{'browser'},1,http_only,()))
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
             if other_n:
