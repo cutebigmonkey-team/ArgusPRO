@@ -1,0 +1,156 @@
+name: Run first ARGUS TypeSafe post assessment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: argus-drive-writer
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: a648a1d46bf7213d83aecbea09f4c019ecf7dc11
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify release and existing analysis configuration
+        env:
+          ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
+          ARGUS_TYPESAFE_ENABLED: ${{ vars.ARGUS_TYPESAFE_ENABLED }}
+        run: |
+          test "$(git rev-parse HEAD)" = 'a648a1d46bf7213d83aecbea09f4c019ecf7dc11'
+          python -m unittest discover -s ops/ai -p 'test_*.py'
+          python - <<'PY'
+          import json, os
+          config = json.loads(os.environ.get('ARGUS_TYPESAFE_CONFIG') or '{}')
+          if os.environ.get('ARGUS_TYPESAFE_ENABLED') != 'true':
+              raise SystemExit('Existing TypeSafe analysis is not enabled.')
+          if not isinstance(config,dict) or config.get('model') not in ('jev-1.14.0','jev-1.13.0','jev-latest','jev-preview'):
+              raise SystemExit('An existing explicit TypeSafe model is required.')
+          if any(type(config.get(k)) is not int or not 0 < config[k] <= max_value
+                 for k,max_value in [('daily_requests',100000),('daily_input_tokens',100000000)]):
+              raise SystemExit('Existing provider budget is missing or invalid.')
+          PY
+      - name: Install reviewed release Drive dependencies
+        run: python -m pip install -r ops/drive/requirements.txt
+      - name: Assess at most one policy-eligible real publication
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
+          ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
+        run: |
+          PYTHONPATH=ops/ai python - <<'PY'
+          import asyncio, json, os, re, sys, time
+          from worker import Client, LEDGER, POINTER, VERSION, Worker, approved_text, content_hash
+          from worker import from_environment, load_snapshot, request_body, sha
+          from hashlib import sha256
+          from reporting import timestamp
+
+          class CappedClient:
+              def __init__(self, approved_body):
+                  self.approved_body, self.called = approved_body, False
+
+              def call(self, body):
+                  if self.called or body != self.approved_body:
+                      raise ValueError('request_scope')
+                  self.called = True
+                  return Client().call(body)
+
+          class CandidateStore:
+              def __init__(self, store):
+                  self.store, self.candidate = store, None
+
+              def assert_private(self):
+                  self.store.assert_private()
+
+              def read_json(self, name):
+                  if name == POINTER and self.candidate is not None:
+                      return self.candidate
+                  return self.store.read_json(name)
+
+              def json(self, name, value, mutable=False):
+                  if name == POINTER and mutable:
+                      self.candidate = value
+                      return None
+                  if (mutable and name == LEDGER) or (not mutable and re.fullmatch(r'typesafe-[a-f0-9]{64}\.json', name)):
+                      return self.store.json(name, value, mutable=mutable)
+                  raise ValueError('write_scope')
+
+          def main():
+              config = json.loads(os.environ['ARGUS_TYPESAFE_CONFIG'])
+              config.update(concurrency=1, max_posts=1)
+              config['max_request_bytes'] = min(int(config.get('max_request_bytes',8000)),8000)
+              if not os.environ.get('TYPESAFE_API_KEY') or not os.environ.get('ARGUS_DRIVE_OAUTH'):
+                  return 'missing_existing_binding'
+              store = from_environment()
+              store.assert_private()
+              begin = store.read_json(POINTER)
+              policy = store.read_json('typesafe-policy.json') or {}
+              snapshot = load_snapshot(store)
+              ledger = store.read_json(LEDGER) or {}
+              if ledger and ledger.get('format') != 'argus-typesafe-ledger-v1':
+                  return 'invalid_existing_ledger'
+              scope = CandidateStore(store)
+              worker = Worker(scope, None, config)
+              now = time.time()
+              selected = None
+              for item in snapshot['items']:
+                  published = timestamp(item.get('published_at'))
+                  if not published or not now-86400 <= published <= now or not item.get('id') or item['id'].startswith('comment:'):
+                      continue
+                  text = approved_text(item, policy, now, worker.public_dsns_consent, worker.channels, worker.public_archive_consent)
+                  if text is None:
+                      continue
+                  try:
+                      body = request_body(text, worker.model, worker.max_bytes)
+                  except ValueError:
+                      continue
+                  job = (ledger.get('jobs') or {}).get(sha256(body + VERSION.encode()).hexdigest(),{})
+                  if job and not (job.get('status') == 'retry' and job.get('retry_at',0) <= now):
+                      continue
+                  if selected is None or published > selected[0]:
+                      selected = published, item, body
+              if selected is None:
+                  return 'no_new_policy_eligible_publication'
+              _, item, body = selected
+              worker.client = CappedClient(body)
+              result = asyncio.run(worker.run(snapshot, policy,{item['id']},max_seconds=80,request_seconds=45))
+              if result['new_completed'] != 1 or result['requests_this_run'] != 1 or not scope.candidate:
+                  return 'no_new_completed_assessment'
+              pointer = scope.candidate
+              if pointer.get('sha256') != result['sha256']:
+                  return 'candidate_identity_mismatch'
+              product = store.read_json('typesafe-'+pointer['sha256']+'.json')
+              if not isinstance(product,dict) or sha(product) != pointer['sha256']:
+                  return 'candidate_checksum_mismatch'
+              evidence = product.get('assessments',{}).get(item['id'],{})
+              if evidence.get('status') != 'completed' or evidence.get('content_sha256') != content_hash(item):
+                  return 'assessment_readback_failed'
+              if store.read_json(POINTER) != begin:
+                  return 'concurrent_analysis_pointer_change'
+              store.json(POINTER,pointer,mutable=True)
+              if store.read_json(POINTER) != pointer:
+                  return 'production_pointer_readback_failed'
+              print('typeSafe_new_assessments=1 production_pointer_verified=true',flush=True)
+              return None
+
+          try:
+              outcome = main()
+              if outcome:
+                  print('TypeSafe did not publish: '+outcome, file=sys.stderr)
+                  raise SystemExit(1)
+          except Exception as error:
+              print('TypeSafe stopped: '+type(error).__name__, file=sys.stderr)
+              raise SystemExit(1) from None
+          PY
