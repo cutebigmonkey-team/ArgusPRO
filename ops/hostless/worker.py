@@ -25,6 +25,7 @@ for directory in ('collect','drive','local-storage'):
     sys.path.insert(0,str(OPS/directory))
 
 from planning import plan
+from provider_config import child_provider_switches
 from memory import release as release_memory
 from memory import measurement
 from drive_store import encoded, from_environment
@@ -112,6 +113,7 @@ def collector_environment(run_id):
     # Actor-platform tokens only (Crawlee Cloud / Apify). Never forward social
     # logins, cookies, Drive OAuth, database URLs or X/VK bearer credentials.
     if env.get('ARGUS_CLOUD_PROVIDERS') == '1':
+        env.update(child_provider_switches(os.environ))
         base=(os.environ.get('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
         parts=urlsplit(base)
         if parts.scheme=='https' and parts.netloc and not parts.username and not parts.password:
@@ -119,8 +121,7 @@ def collector_environment(run_id):
         for name in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN','ARGUS_APIFY_TOKEN',
                      'ARGUS_APIFY_DAILY_RUN_BUDGET','ARGUS_APIFY_MONTHLY_USD_BUDGET',
                      'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
-                     'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS','ARGUS_CLOUD_MODE',
-                     'ARGUS_CLOUD_PLATFORMS','ARGUS_APIFY_MIN_INTERVAL_SECONDS',
+                     'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS','ARGUS_APIFY_MIN_INTERVAL_SECONDS',
                      'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_X',
                      'ARGUS_APIFY_MAX_USD_PER_RUN_OK'):
             value=os.environ.get(name)
