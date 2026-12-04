@@ -49,7 +49,7 @@ test('live updates preserve loaded discussions, controls, and filters',async t=>
   await controller.mount(main);await settle();
   const section=main.children[0];
   const more=main.descendants().find(n=>n.textContent==='Завантажити наступні коментарі');
-  await more.onclick();
+  for(let i=0;i<3;i++)await more.onclick();
   assert.equal(main.querySelectorAll('.comment-row').length,4);
   catalog={...catalog,revision:'health-only'};
   await controller.refresh();
@@ -86,13 +86,13 @@ test('new replies on unread old pages appear before unchanged backlog and drain 
   const changed=Array.from({length:4},(_,i)=>({...descriptor('new'+i),last:'2025-01-01T00:00:00Z'}));
   catalog={...catalog,revision:'2',pages:[...initial.slice(0,16),...changed]};
   await controller.refresh();
-  assert.deepEqual(reads,['old0','old1','old2','new0','new1','new2']);
+  assert.deepEqual(reads,['old0','new0','new1','new2']);
   await controller.refresh(); // Failed fourth page stays pending even without a catalog revision.
   await controller.refresh();
-  assert.deepEqual(reads,['old0','old1','old2','new0','new1','new2','new3']);
-  await controller.refresh();assert.equal(reads.length,7);
+  assert.deepEqual(reads,['old0','new0','new1','new2','new3']);
+  await controller.refresh();assert.equal(reads.length,5);
   assert.equal(main.children[0],section);
-  assert.equal(main.querySelectorAll('.comment-row').length,7);
+  assert.equal(main.querySelectorAll('.comment-row').length,5);
 });
 test('page metadata prunes platform source post and date without downloading bodies',()=>{
   const p={id:'page',platforms:['telegram'],sources:['s'],posts:['p1'],first:row.published_at,last:row.published_at};
@@ -121,7 +121,7 @@ test('failed remount recovers even when next valid catalog has the same revision
   assert.equal(main.querySelectorAll('.comment-row').length,1);
   unavailable=true;
   await controller.mount(main);
-  assert.match(main.children[0].textContent,/тимчасово недоступні/);
+  assert.match(main.descendants().find(n=>n.attrs?.role==='alert')?.textContent,/тимчасово недоступні/);
   unavailable=false;
   await controller.refresh();await settle();
   assert.equal(main.querySelectorAll('.comment-row').length,1);
@@ -159,12 +159,70 @@ test('pagination keeps visible comments and clears the indicator on error or ret
   });
   await controller.mount(main);await settle();
   const more=main.descendants().find(n=>n.textContent==='Завантажити наступні коментарі');
+  await more.onclick();await more.onclick();
   const first=more.onclick();
-  assert.equal(loaderOf(main).hidden,false);assert.equal(more.disabled,true);
+  assert.equal(loaderOf(main).hidden,true);assert.match(more.textContent,/Завантажую/);assert.equal(more.disabled,true);
   assert.equal(main.querySelectorAll('.comment-row').length,3);
   fail(new Error('temporary'));await first;
   assert.equal(loaderOf(main).hidden,true);assert.equal(more.disabled,false);
+  assert.equal(more.textContent,'Спробувати ще раз');
   assert.equal(main.querySelectorAll('.comment-row').length,3);
   const retry=more.onclick();complete([{...row,id:'d'}]);await retry;
   assert.equal(loaderOf(main).hidden,true);assert.equal(main.querySelectorAll('.comment-row').length,4);
+});
+
+test('first verified content paints before pagination and sorts mixed timestamp offsets without duplicate comments',async t=>{
+  const main=dom(t), reads=[];
+  const early={...descriptor('older'),last:'2026-11-05T02:00:00+04:00'};
+  const late={...descriptor('latest'),last:'2026-11-05T00:00:00Z'};
+  const published=(id,post_id,published_at)=>({...row,id,post_id,published_at});
+  const newer=published('live','new-discussion','2026-11-04T23:50:00Z');
+  const older=published('past','old-discussion','2026-11-04T22:00:00Z');
+  const interleaved=published('middle','middle-discussion','2026-11-04T23:30:00Z');
+  let release;
+  const controller=createComments({
+    readCommentsCatalog:async()=>({revision:'1',pages:[early,late],sources:{}}),
+    readCommentsPage:p=>{reads.push(p.id);return p===late?Promise.resolve([older,newer]):new Promise(r=>{release=r;});},
+  });
+  await controller.mount(main);await settle();
+  const ids=()=>main.querySelectorAll('.comment-row').map(n=>n.id);
+  assert.deepEqual(reads,['latest']);
+  assert.deepEqual(ids(),['comment-live','comment-past']);
+  assert.equal(loaderOf(main).hidden,true);
+  const more=main.descendants().find(n=>n.textContent==='Завантажити наступні коментарі');
+  const load=more.onclick();await more.onclick();
+  assert.deepEqual(reads,['latest','older']);
+  assert.deepEqual(ids(),['comment-live','comment-past']);
+  release([{...older,text:'duplicate'},interleaved]);await load;
+  assert.deepEqual(ids(),['comment-live','comment-middle','comment-past']);
+  assert.equal(more.hidden,true);
+});
+
+test('auto pagination only enters from outside, retries stay manual, and a missing catalog cannot empty loaded rows',async t=>{
+  const main=dom(t), reads=[];
+  let observer, descriptorCalls=0;
+  const current=Object.getOwnPropertyDescriptor(globalThis,'IntersectionObserver');
+  globalThis.IntersectionObserver=class {
+    constructor(notify){this.notify=notify;observer=this;}
+    observe(target){this.target=target;}
+    disconnect(){}
+    move(isIntersecting){this.notify([{target:this.target,isIntersecting}]);}
+  };
+  t.after(()=>{if(current)Object.defineProperty(globalThis,'IntersectionObserver',current);else delete globalThis.IntersectionObserver;});
+  let catalog={revision:'1',pages:['a','b'].map(descriptor),sources:{}};
+  const controller=createComments({
+    readCommentsCatalog:async()=>catalog,
+    readCommentsPage:async p=>{reads.push(p.id);if(p.id==='b'&&!descriptorCalls++)throw new Error('temporary');return [{...row,id:p.id}];},
+  });
+  await controller.mount(main);await settle();
+  observer.move(true);await settle();assert.deepEqual(reads,['a']);
+  observer.move(false);observer.move(true);observer.move(true);await settle();
+  assert.deepEqual(reads,['a','b']);
+  assert.equal(main.querySelectorAll('.comment-row').length,1);
+  observer.move(false);observer.move(true);await settle();assert.deepEqual(reads,['a','b']);
+  await main.descendants().find(n=>n.textContent==='Спробувати ще раз').onclick();
+  assert.deepEqual(reads,['a','b','b']);
+  assert.equal(main.querySelectorAll('.comment-row').length,2);
+  catalog=null;await controller.refresh();
+  assert.equal(main.querySelectorAll('.comment-row').length,2);
 });
