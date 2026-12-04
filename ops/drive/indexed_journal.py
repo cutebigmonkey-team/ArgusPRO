@@ -4,6 +4,7 @@ One delivery lane owns this instance and its Drive client. SQL pending/leases
 remain exclusively owned by the supervisor, never by the delivery thread.
 """
 import copy
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -119,9 +120,9 @@ class IndexedFeedJournal(FeedJournal):
         # Historical cursor pages are durable; compact only growth from this process.
         self.cursor.pages=0;self.cursor.bytes=0;self.cursor.compacted=time.monotonic()
 
-    def commit(self,snapshot,previous,base):
+    def commit(self,snapshot,previous,base,*,push_receipt=None):
         # Existing upload, page integrity, fencing and final HEAD readback protocol.
-        FeedJournal.commit(self,snapshot,previous,base)
+        FeedJournal.commit(self,snapshot,previous,base,push_receipt=push_receipt)
         with self.index.db:
             for item in snapshot['items']:self.index.put(item)
         self.changed=snapshot['items']
@@ -174,13 +175,19 @@ class IndexedFeedJournal(FeedJournal):
         from collection_state import commit
         if self.pages>=MAX_REPLAY_PAGES-4:self.compact(force=True)
         self.verify_head();self.changed=[]
+        report.setdefault('archive_attempt_at',now())
+        push_receipt=None
         # Normalization/dedup touches only identities in this bounded package.
         with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (manifest,posts,_):
             previous={**self.snapshot,'items':self.index.touched(posts)}
             package_id=manifest['package_id']
+            if os.getenv('ARGUS_PUSH_ARCHIVE_PROVENANCE')=='1':
+                from push_provenance import provenance
+                push_receipt=provenance(report,posts,sample=manifest['sample'])
         result=publish(self.store,package,measure=True,changes_only=True,
-                       previous_snapshot=previous,commit_callback=self.commit,
-                       import_time=report.setdefault('archive_attempt_at',now()))
+                       previous_snapshot=previous,
+                       commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt),
+                       import_time=report['archive_attempt_at'])
         self.verify_head()
         with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (_,posts,_):
             touched={**self.snapshot,'items':self.index.touched(posts)}
