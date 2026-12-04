@@ -73,6 +73,7 @@ class Child:
                  catchup=False,concurrency=1,lane='collector'):
         self.sources=sources;self.clock=clock
         self.emit=emit;self.lane=lane
+        self._push_collection_mode='history' if catchup else 'live'
         self.directory=tempfile.TemporaryDirectory(prefix='argus-source-lane-')
         self.root=Path(self.directory.name);self.started=clock()
         ids={source['id'] for source in sources}
@@ -114,6 +115,9 @@ class Child:
                     return False
                 payload=json.loads(path.read_bytes())
                 if payload['record']['source_id']!=source['id']:raise ValueError('spool_source_mismatch')
+                # Classification comes from the parent's actual command, not child
+                # output. Mixed live/catchup packages preserve their row modes.
+                payload['record']['push_collection_mode']=getattr(self,'_push_collection_mode','unknown')
                 schedule.stage(payload,time.time())
             except (ValueError,KeyError,TypeError) as error:
                 if str(error)=='result_spool_full':

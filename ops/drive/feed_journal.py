@@ -102,7 +102,7 @@ class FeedJournal:
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')
         if self.store.read_json('catalog.json')!=self.base:raise ValueError('archive_writer_conflict')
 
-    def commit(self,snapshot,previous,base):
+    def commit(self,snapshot,previous,base,*,push_receipt=None):
         """Only remotely read-back bytes enter the cached acknowledged snapshot."""
         started=time.monotonic()
         self.verify_head()
@@ -116,9 +116,19 @@ class FeedJournal:
         metadata={'package_id':package,
                   'new_keys':snapshot.get('collection_deltas',{}).get(package,[]),
                   'updated_at':snapshot['updated_at']}
+        live_ids=set()
+        if push_receipt is not None:
+            receipt,candidates=push_receipt
+            metadata['push_provenance']=receipt
+            inserted=set(metadata['new_keys'])
+            live_ids={row['id'] for row in changed if row['id'] in inserted and row['id'] in candidates
+                      and row.get('sample') is False
+                      and candidates[row['id']]==(row.get('source_id'),row.get('published_at'))}
         previous_head=self.head;count=0;written=0;batch=[];batch_bytes=0
         def upload(rows,previous):
             page={**metadata,'previous':previous,'items':rows}
+            if push_receipt is not None:
+                page['push_provenance']={**receipt,'live_ids':[row['id'] for row in rows if row['id'] in live_ids]}
             raw=encoded(page)
             if len(raw)>MAX_JSON:raise ValueError('feed_item_too_large')
             sha=hashlib.sha256(raw).hexdigest()
@@ -130,6 +140,8 @@ class FeedJournal:
         # previous-head descriptor and commas. No raw-input expansion estimate.
         for item in changed:
             item_bytes=len(encoded(item))
+            # Allow for the same ID in the provenance list (including a comma).
+            if item['id'] in live_ids:item_bytes+=len(encoded(item['id']))+1
             envelope=len(encoded({**metadata,'previous':previous_head,'items':[]}))
             if batch and envelope+batch_bytes+item_bytes+len(batch)>MAX_JSON:
                 previous_head,size=upload(batch,previous_head)
