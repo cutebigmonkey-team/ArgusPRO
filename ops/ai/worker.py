@@ -17,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'drive'))
-from drive_store import from_environment, encoded
+from drive_store import from_environment, encoded, encoded_file
 from publish import load_snapshot
 from typesafe import ApiError, Client, MODEL, VERSION, request_body, validate
 from reporting import build_reports, timestamp
@@ -28,6 +28,16 @@ POINTER = 'typesafe-catalog.json'
 
 
 def sha(value): return hashlib.sha256(encoded(value)).hexdigest()
+
+
+def archive_digest(snapshot):
+    # The Hostless index exposes lazy Rows. Hash the same canonical bytes
+    # without allocating a complete archive-sized BytesIO and bytes object.
+    class Sink:
+        @staticmethod
+        def write(_data):
+            pass
+    return encoded_file(snapshot, Sink())[0]
 
 
 def content_hash(item):
@@ -240,7 +250,7 @@ class Worker:
             if status == 'completed': record.update(job['result'])
             assessments[item['id']] = record
         updated = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).isoformat()
-        snapshot_digest = sha(snapshot)
+        snapshot_digest = archive_digest(snapshot)
         self.timings['binding_seconds'] = time.monotonic() - product_started
         reports_started = time.monotonic()
         reports = build_reports(snapshot, assessments, updated, policy.get('report_requests', []))
