@@ -290,6 +290,46 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[0]['tool'], 'crawlee_cloud')
         legacy.assert_not_awaited()
 
+    def test_runner_http_401_preserves_anonymous_native_fallback_without_paid_run(self):
+        source = {'platform': 'threads', 'id': 'safe', 'url': 'https://www.threads.net/@publisher'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1',
+            'ARGUS_CLOUD_APIFY_PRIMARY': '',
+            'ARGUS_CLOUD_MODE_THREADS': 'primary',
+            'ARGUS_CLOUD_PLATFORMS': 'threads',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+            'ARGUS_SOURCE_ADAPTERS': '1',
+        }
+        row = {'id': 'fixture-public'}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(chain, 'run_actor', side_effect=ValueError('http_401')) as runner, \
+                patch.object(chain, '_apify_reserve') as paid, \
+                patch('source_adapters.collect', new_callable=AsyncMock,
+                      return_value=([row], 'ok', [{'tool': 'native_fixture', 'status': 'ok'}])) as native:
+            items, status, attempts = asyncio.run(
+                collect_source(object(), source, 2, crawlee_token='fixture-token', actor_token='fake-apify'))
+        self.assertEqual((items, status), ([row], 'ok'))
+        self.assertEqual([(a['tool'], a['status']) for a in attempts],
+                         [('crawlee_cloud', 'provider_auth_rejected'), ('native_fixture', 'ok')])
+        runner.assert_called_once()
+        paid.assert_not_called()
+        self.assertIsNone(native.await_args.args[0]) # No Chromium.
+        self.assertIsNone(native.await_args.args[5]) # No Actor credential.
+
+    def test_runner_auth_change_does_not_soften_existing_forbidden_wall(self):
+        source = {'platform': 'facebook', 'id': 'safe', 'url': 'https://www.facebook.com/publisher'}
+        env = {
+            'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_APIFY_PRIMARY': '',
+            'ARGUS_CLOUD_MODE_FACEBOOK': 'primary', 'ARGUS_CLOUD_PLATFORMS': 'facebook',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
+        }
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(chain, 'run_actor', side_effect=ValueError('http_403')), \
+                patch('run.collect_existing', new_callable=AsyncMock) as native:
+            items,status,_=asyncio.run(collect_source(None,source,2,crawlee_token='fake'))
+        self.assertEqual((items,status),([], 'http_403'))
+        native.assert_not_awaited()
+
     def test_actor_input_is_anonymous_and_url_bound(self):
         for platform, url in (
             ('x', 'https://x.com/alice'),

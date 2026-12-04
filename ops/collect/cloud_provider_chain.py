@@ -39,6 +39,7 @@ ESCALATE = frozenset({
     'login_required', 'challenge_required', 'unexpected_destination', 'timeout',
     'unverified_markup', 'deferred_rate_limit', 'unsupported', 'collection_failed',
 })
+PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
 BUDGET_STOP = frozenset({
     'budget_exhausted', 'usd_budget_exhausted', 'usage_unavailable', 'not_configured',
     'actor_not_configured', 'budget_ledger_unavailable', 'source_interval',
@@ -971,6 +972,10 @@ async def try_provider(name, base, token, sources, limit):
         if name == 'apify':
             _apify_release(reserve)
         status = error_code(error)
+        # This is the fixed Actor/dataset gateway HTTP response, not a
+        # publisher login wall. Do not retry an auth failure with paid vendors.
+        if isinstance(error, ValueError) and str(error) == 'http_401':
+            status = PROVIDER_AUTH_REJECTED
         # Surface Apify PPE / input failures distinctly for Hostless diagnostics.
         message = str(error)
         if status == 'collection_failed' and 'maxTotalChargeUsd' in message:
@@ -1008,6 +1013,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         # Oracle/native reserves so free-credit exhaustion never blanks a lane.
         if any(by_source.values()):
             return by_source, 'ok', attempts
+        if attempt['status'] == PROVIDER_AUTH_REJECTED:
+            return by_source, PROVIDER_AUTH_REJECTED, attempts
         if attempt['status'] in WALL or attempt['status'].startswith('robots_'):
             return by_source, attempt['status'], attempts
         if attempt['status'] in BUDGET_STOP:
