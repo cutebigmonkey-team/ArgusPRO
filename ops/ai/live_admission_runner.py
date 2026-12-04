@@ -1,0 +1,257 @@
+"""Separate, default-off TypeSafe live admission runner. No model or Drive writes.
+
+Use the existing Hostless image with a separate reviewed start command:
+  python /app/ops/ai/live_admission_runner.py [--once]
+
+Requires a pre-seeded #160 queue, dedicated private PG ingestion role,
+direct approved Drive read credentials, and explicit reviewed policy/model
+digests. The usual ARGUS worker command and legacy AI flags are untouched.
+"""
+from contextlib import closing
+from pathlib import Path
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
+from drive_store import DriveStore, service_from_info, valid_id
+from feed_journal import HEAD
+from live_queue import Queue, descriptor, sha
+from live_selector import discover
+
+FLAG='ARGUS_TYPESAFE_ADMISSION_RUNNER'
+PREFIX='ARGUS_TYPESAFE_ADMISSION_'
+POLL_SECONDS=180
+WORK_SECONDS=92
+MAX_SQL_ROWS=96
+EXIT_TRANSIENT=20
+EXIT_FATAL=21
+EXIT_UNCERTAIN=22
+READ_PAGE_NAME=re.compile(r'live-[a-f0-9]{64}[.]json')
+HOST=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9.-]{0,251}[a-zA-Z0-9]')
+CHILD_MARKER='ARGUS_TYPESAFE_ADMISSION_CHILD'
+ENV=(FLAG,PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DRIVE_OAUTH',PREFIX+'DRIVE_FOLDER_ID',
+     PREFIX+'POLICY_SHA256',PREFIX+'MODEL_SHA256',PREFIX+'DB_SSLROOTCERT',
+     'PATH','HOME','LANG','LC_ALL','TZ','SSL_CERT_FILE','SSL_CERT_DIR')
+TRANSIENT_SQL_STATES={'40001','40P01','53300','55006','55P03','57014','57P01','57P02','57P03'}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+class ArchiveReader:
+    """Expose only bounded authorized reads of canonical private journal objects."""
+    def __init__(self, store):
+        self._store=store
+
+    def assert_private(self):
+        service=self._store.service
+        root=self._store.root
+        folder=service.files().get(fileId=root,fields='id,trashed,mimeType').execute(num_retries=1)
+        if folder.get('id')!=root or folder.get('trashed') or folder.get('mimeType')!='application/vnd.google-apps.folder':
+            raise ConfigError('archive_scope')
+        seen=set()
+        page=None
+        for _ in range(8):
+            reply=service.permissions().list(fileId=root,fields='nextPageToken,permissions(type)',
+                                             pageToken=page).execute(num_retries=1)
+            permissions=reply.get('permissions')
+            if not isinstance(permissions,list) or any(p.get('type')!='user' for p in permissions):
+                raise ConfigError('archive_scope')
+            page=reply.get('nextPageToken')
+            if not page:return
+            if not isinstance(page,str) or page in seen:raise ConfigError('archive_scope')
+            seen.add(page)
+        raise ConfigError('archive_scope')
+
+    def read_json(self,name):
+        if name!=HEAD:raise ConfigError('archive_scope')
+        raw=self._store.read_bytes(HEAD,4096)
+        return json.loads(raw) if raw is not None else None
+
+    def read_bytes(self,name,limit):
+        if not READ_PAGE_NAME.fullmatch(name):raise ConfigError('archive_scope')
+        return self._store.read_bytes(name,limit)
+
+
+class LazyArchive:
+    def __init__(self,factory):
+        self.factory=factory
+        self.archive=None
+    def assert_private(self):
+        self.archive=self.factory()
+        self.archive.assert_private()
+    def read_json(self,name):return self.archive.read_json(name)
+    def read_bytes(self,name,limit):return self.archive.read_bytes(name,limit)
+
+
+class HeadPin:
+    """The first HEAD read is reused; all subsequent checks are actual reads."""
+    def __init__(self,archive,head):
+        self.archive,self.head=archive,head
+        self.used=False
+    def read_json(self,name):
+        if name!=HEAD:raise ConfigError('archive_scope')
+        if self.used:return self.archive.read_json(HEAD)
+        self.used=True
+        return self.head
+    def read_bytes(self,name,limit):
+        return self.archive.read_bytes(name,limit)
+
+
+def enabled():
+    return os.getenv(FLAG)=='1'
+
+
+def poll(archive,queue,policy_sha,model_sha,*,now=None):
+    """Normal tick: one <=1-row checkpoint query, no writes if HEAD unchanged."""
+    if not enabled():return {'status':'disabled'}
+    sha(policy_sha);sha(model_sha)
+    checkpoint=queue.checkpoint()
+    if checkpoint is None:return {'status':'needs_verified_bootstrap'}
+    expected,activated_at=checkpoint
+    descriptor(expected)
+    archive.assert_private()
+    head=descriptor(archive.read_json(HEAD))
+    if head==expected:return {'status':'up_to_date'}
+    head,jobs=discover(HeadPin(archive,head),expected,activated_at,
+                       int(time.time()) if now is None else now)
+    if len(jobs)>MAX_SQL_ROWS:
+        # Do not truncate or advance a mismatching checkpoint to meet the budget.
+        raise ConfigError('admission_sql_work_limit')
+    committed=queue.enqueue(expected,head,jobs,policy_sha256=policy_sha,model_sha256=model_sha)
+    if type(committed) is not int or not 0<=committed<=len(jobs):raise ConfigError('invalid_queue_receipt')
+    return {'status':'committed','queued':committed,'eligible':len(jobs)}
+
+
+def connect_private_queue():
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+    dsn=os.getenv(PREFIX+'DSN','')
+    host=os.getenv(PREFIX+'DB_HOST','')
+    root=os.getenv(PREFIX+'DB_SSLROOTCERT','')
+    if not dsn or not HOST.fullmatch(host) or not root or not Path(root).is_absolute():
+        raise ConfigError('pg_scope')
+    try:
+        config=conninfo_to_dict(dsn)
+    except (ValueError,psycopg.Error):
+        raise ConfigError('pg_scope') from None
+    if (not {'host','user','dbname','password'}<=set(config) or config.get('host')!=host
+            or set(config)-{'host','user','dbname','password','port','sslmode','sslrootcert'}
+            or config.get('sslmode') not in (None,'verify-full')
+            or config.get('sslrootcert') not in (None,root)
+            or any(os.getenv(k) for k in ('PGSERVICE','PGSERVICEFILE','PGHOSTADDR','PGOPTIONS'))):
+        raise ConfigError('pg_scope')
+    for k in ('user','dbname','password'):
+        if not config.get(k):raise ConfigError('pg_scope')
+    db=psycopg.connect(**{k:v for k,v in config.items() if k not in ('sslmode','sslrootcert')},
+                       sslmode='verify-full',sslrootcert=root,connect_timeout=5,autocommit=True,
+                       application_name='argus_typesafe_admission')
+    try:
+        # Session pooler compatible: avoid requiring support for the startup
+        # "options" parameter. One fixed statement batch, no table traffic.
+        db.execute("SET statement_timeout='5s'; SET lock_timeout='1400ms'; "
+                   "SET idle_in_transaction_session_timeout='8s'")
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def direct_private_archive():
+    info=json.loads(os.getenv(PREFIX+'DRIVE_OAUTH',''))
+    root=valid_id(os.getenv(PREFIX+'DRIVE_FOLDER_ID',''))
+    return ArchiveReader(DriveStore(service_from_info(info),root))
+
+
+def child():
+    """Fixed codes/counts only: never log credentials, hashes, post or exception text."""
+    if not enabled():
+        report({'status':'disabled'})
+        return 0
+    try:
+        import psycopg
+        from googleapiclient.errors import HttpError
+        policy=sha(os.getenv(PREFIX+'POLICY_SHA256',''))
+        model=sha(os.getenv(PREFIX+'MODEL_SHA256',''))
+        try:
+            with closing(connect_private_queue()) as db:
+                # Canonical archive access only in the explicit enabled child.
+                result=poll(LazyArchive(direct_private_archive),Queue(db),policy,model)
+        except psycopg.Error as error:
+            state=error.sqlstate
+            if (state in TRANSIENT_SQL_STATES or (state and state.startswith('08'))
+                    or (state is None and isinstance(error,psycopg.OperationalError))):
+                report({'status':'pg_unconfirmed_stop_this_poll'})
+                return EXIT_UNCERTAIN
+            report({'status':'pg_authorization_or_schema_blocked'})
+            return EXIT_FATAL
+        except HttpError as error:
+            if getattr(error.resp,'status',0) in (408,429,500,502,503,504):
+                report({'status':'archive_temporarily_unavailable'})
+                return EXIT_TRANSIENT
+            report({'status':'archive_authorization_blocked'})
+            return EXIT_FATAL
+        except (TimeoutError,ConnectionError):
+            report({'status':'transport_unconfirmed_stop_this_poll'})
+            return EXIT_UNCERTAIN
+        report(result)
+        return EXIT_FATAL if result['status']=='needs_verified_bootstrap' else 0
+    except Exception:
+        report({'status':'admission_proof_or_configuration_blocked'})
+        return EXIT_FATAL
+
+
+def report(result):
+    print(json.dumps(result,separators=(',',':')),flush=True)
+
+
+def worker(once=False,*,run=subprocess.run,sleep=time.sleep):
+    if not enabled():
+        report({'status':'disabled'})
+        return 0
+    failures=0
+    while enabled():
+        env={name:os.environ[name] for name in ENV if name in os.environ}
+        env[CHILD_MARKER]='1'
+        start=time.monotonic()
+        try:
+            process=run([sys.executable,str(Path(__file__).resolve()),'--internal-poll'],
+                        env=env,check=False,timeout=WORK_SECONDS)
+            code=process.returncode
+        except subprocess.TimeoutExpired:
+            # subprocess.run kills and waits for its only child. A previously
+            # committed DB transaction stays committed; next poll reads PG.
+            report({'status':'poll_deadline_unconfirmed'})
+            code=EXIT_UNCERTAIN
+        except OSError:
+            report({'status':'admission_runner_unavailable'})
+            return EXIT_FATAL
+        if once:return code
+        if code==0:
+            failures=0
+            delay=max(1,POLL_SECONDS-(time.monotonic()-start))
+        elif code in (EXIT_TRANSIENT,EXIT_UNCERTAIN):
+            failures+=1
+            delay=min(900,POLL_SECONDS*(2**min(failures,3)))
+        else:
+            return EXIT_FATAL
+        # Never reuse stale queue snapshots, DB connections or retry transactions.
+        sleep(delay)
+    return 0
+
+
+def main(argv=None):
+    argv=sys.argv[1:] if argv is None else argv
+    if argv==['--internal-poll'] and os.getenv(CHILD_MARKER)=='1':return child()
+    if argv in ([],['--once']):return worker(once=bool(argv))
+    report({'status':'invalid_runner_arguments'})
+    return EXIT_FATAL
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

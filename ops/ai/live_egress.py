@@ -1,0 +1,229 @@
+"""Unwired TypeSafe new-post egress contract; transport and permit are injected.
+
+Do not use Queue.reserve by itself: it is not a global budget/rate permit.
+There is intentionally no CLI, schedule, credential owner or production adapter.
+"""
+import os
+from pathlib import Path
+import sys
+import time
+from dataclasses import dataclass
+from hashlib import sha256
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'drive'))
+from feed_journal import HEAD, read_page, sequence
+from live_queue import (
+    MAX_RECEIPT, MAX_RESULT, RECEIPT_FORMAT, canonical, checked_binding,
+    descriptor, digest, integer, seal, sha,
+)
+from live_selector import MAX_PAGES, MAX_ROWS, Meter
+from push_provenance import MAX_AGE
+from assessment_evidence import verified_page
+from live_policy import approved_text, content_hash
+from typesafe import QUESTIONS, VERSION, request_body, validate
+
+FLAG = 'ARGUS_TYPESAFE_LIVE_EGRESS'
+MAX_REQUEST_BYTES = 8000
+
+
+class AuthorityError(ValueError):
+    pass
+
+
+def revalidate(store, binding, now):
+    target = descriptor(binding['page'])
+    proof = descriptor(binding['proof_head'])
+    checked_binding(binding, {'last':target['first']-1}, proof, 1)
+    head = descriptor(store.read_json(HEAD))
+    if head['last'] < proof['last'] or head['last'] - target['first'] + 1 > MAX_ROWS:
+        raise AuthorityError('head_outside_bound')
+    seen, cursor, metered = False, head, Meter(store)
+    for _ in range(MAX_PAGES):
+        if cursor is None or sequence(cursor) < target['last']:
+            raise AuthorityError('page_not_in_live_chain')
+        if cursor == proof:
+            seen = True
+        elif cursor['first'] <= proof['last'] <= cursor['last']:
+            raise AuthorityError('proof_head_mismatch')
+        page = read_page(metered, cursor)
+        if cursor == target:
+            if not seen:
+                raise AuthorityError('proof_head_mismatch')
+            offset = binding['row_sequence']-target['first']
+            row = page['items'][offset]
+            if any(r['id'] == binding['post_id'] for r in page['items'][offset+1:]):
+                raise AuthorityError('superseded')
+            publication=verified_page(page,now).get(binding['post_id'])
+            if (row['id'] != binding['post_id'] or row.get('source_id') != binding['source_id']
+                    or publication != binding['published_at'] or not now-MAX_AGE <= publication <= now
+                    or content_hash(row) != binding['content_sha256']):
+                raise AuthorityError('binding_mismatch')
+            if store.read_json(HEAD) != head:
+                raise AuthorityError('live_head_changed')
+            return row, head
+        if cursor['first'] <= target['last'] <= cursor['last']:
+            raise AuthorityError('target_page_mismatch')
+        if any(r['id'] == binding['post_id'] for r in page['items']):
+            raise AuthorityError('superseded')
+        cursor = page.get('previous')
+    raise AuthorityError('page_walk_limit')
+
+
+@dataclass(frozen=True)
+class CostPermit:
+    # Produced only after one global budget+rate reservation and the durable
+    # per-job latch are committed/read back by the trusted control adapter.
+    ticket_sha256: str
+    request_sha256: str
+    reserved_bytes: int
+
+
+def immutable(store, kind, raw, limit):
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= limit:
+        raise ValueError('derived_size')
+    h = digest(raw)
+    name = 'typesafe-'+kind+'-'+h+'.json'
+    store.put(name, raw, mutable=False)
+    if store.read_bytes(name, limit) != raw:
+        raise ValueError('derived_readback')
+    return h
+
+
+def process(ticket, *, archive, receipts, queue, policy, config,
+            reserve_budget_and_latch=None, send_once=None, usage_guard=None, clock=time.time):
+    if os.getenv(FLAG) != '1':
+        return 'disabled'
+    if reserve_budget_and_latch is None or send_once is None:
+        return 'no_approved_permit_adapter'
+    try:
+        if not isinstance(ticket, dict) or set(ticket) != {
+                'job_key', 'fence', 'policy_sha256', 'model_sha256', 'binding'}:
+            return 'not_authorized'
+        job, fence = sha(ticket['job_key']), integer(ticket['fence'])
+        if not isinstance(policy, dict) or not isinstance(config, dict):
+            return 'not_authorized'
+        if sha(ticket['policy_sha256']) != seal(policy) or sha(ticket['model_sha256']) != seal(config):
+            return 'policy_or_model_changed'
+        archive.assert_private()
+        receipts.assert_private()
+        if seal(archive.read_json('typesafe-policy.json')) != ticket['policy_sha256']:
+            return 'policy_or_model_changed'
+        if config.get('public_dsns_consent') is True or config.get('public_archive_consent') is True:
+            return 'not_authorized' # only the reviewed exact publication is in scope
+        max_bytes=config.get('max_request_bytes',MAX_REQUEST_BYTES)
+        if type(max_bytes) is not int or not 1<=max_bytes<=65536:return 'not_authorized'
+        seen_now = int(clock())
+        row, head = revalidate(archive, ticket['binding'], seen_now)
+        text = approved_text(row, policy, seen_now)
+        if text is None:
+            return 'not_authorized'
+        body = request_body(text, config['model'], min(MAX_REQUEST_BYTES,max_bytes))
+        request_sha = sha256(body + VERSION.encode()).hexdigest()
+        fingerprint = seal(ticket)
+    except Exception:
+        return 'not_authorized'
+    try:
+        permit = reserve_budget_and_latch(ticket, request_sha, len(body))
+    except Exception:
+        # The remote transaction may have committed. Never infer it did not.
+        return 'permit_unknown_no_send'
+    if permit != CostPermit(fingerprint, request_sha, len(body)):
+        return 'no_valid_permit'
+    try:
+        # An intervening write after the budget reservation burns that permit.
+        # Never repeat it and never send a body whose authority became stale.
+        if seal(archive.read_json('typesafe-policy.json')) != ticket['policy_sha256']:
+            return 'policy_changed_after_permit_no_send'
+        if archive.read_json(HEAD) != head:
+            return 'head_changed_after_permit_no_send'
+        if approved_text(row,policy,int(clock())) != text:
+            return 'policy_expired_after_permit_no_send'
+    except Exception:
+        return 'authority_unknown_no_send'
+    try:
+        # A single transport attempt only, no automatic replay, including 429.
+        normalized = validate(send_once(body))
+        if normalized['model'] != config['model']:
+            return 'provider_unknown_do_not_retry'
+    except Exception:
+        return 'provider_unknown_do_not_retry'
+    if usage_guard is not None and not usage_guard(normalized['usage']):
+        return 'usage_bound_exceeded_stop'
+    try:
+        candidate = canonical({'format':CANDIDATE_FORMAT,'ticket_sha256':fingerprint,
+                               'request_sha256':request_sha,'result':normalized})
+        if len(candidate)>MAX_RESULT:
+            return 'candidate_not_acknowledged_do_not_retry'
+        name = candidate_name(fingerprint)
+        receipts.put(name,candidate,mutable=False)
+        if receipts.read_bytes(name,MAX_RESULT) != candidate:
+            return 'candidate_not_acknowledged_do_not_retry'
+        return publish_candidate(ticket,request_sha,normalized,receipts,queue)
+    except Exception:
+        return 'candidate_not_acknowledged_do_not_retry'
+
+
+CANDIDATE_FORMAT = 'argus-typesafe-live-candidate-v1'
+
+
+def candidate_name(ticket_sha):
+    return 'typesafe-live-candidate-'+sha(ticket_sha)+'.json'
+
+
+def publish_candidate(ticket, request_sha, normalized, receipts, queue):
+    fingerprint=seal(ticket)
+    job,fence=sha(ticket['job_key']),integer(ticket['fence'])
+    try:
+        result_sha = immutable(receipts,'result',canonical(normalized),MAX_RESULT)
+        receipt_sha = immutable(receipts,'receipt',canonical({
+            'format':RECEIPT_FORMAT, 'ticket_sha256':fingerprint,
+            'request_sha256':request_sha, 'result_sha256':result_sha,
+        }),MAX_RECEIPT)
+        if not queue.complete_verified(job,fence,receipt_sha,receipts.read_bytes):
+            return 'candidate_not_acknowledged_do_not_retry'
+    except Exception:
+        return 'candidate_not_acknowledged_do_not_retry'
+    return 'completed'
+
+def reconcile(ticket, *, receipts, queue, read_durable_reservation=None):
+    """Storage-only recovery. Trusted adapter reads a live/uncertain/completed reservation
+    for this exact ticket+fence; this function has no transport or permit argument.
+    """
+    if os.getenv(FLAG) != '1':
+        return 'disabled'
+    if read_durable_reservation is None:
+        return 'no_approved_read_adapter'
+    try:
+        receipts.assert_private()
+        fingerprint=seal(ticket)
+        request_sha=sha(read_durable_reservation(ticket))
+        import json
+        raw=receipts.read_bytes(candidate_name(fingerprint),MAX_RESULT)
+        if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_RESULT:
+            return 'candidate_missing_do_not_retry'
+        value=json.loads(raw)
+        if (not isinstance(value,dict) or set(value) !=
+                {'format','ticket_sha256','request_sha256','result'} or canonical(value)!=raw or
+                value['format']!=CANDIDATE_FORMAT or value['ticket_sha256']!=fingerprint or
+                value['request_sha256']!=request_sha or not checked_normalized(value['result'])):
+            return 'candidate_mismatch_do_not_retry'
+        return publish_candidate(ticket,request_sha,value['result'],receipts,queue)
+    except Exception:
+        return 'candidate_not_acknowledged_do_not_retry'
+
+def checked_normalized(value):
+    # Rehydrate only the fixed provider answer schema; validate() is the sole
+    # threshold/assessment implementation. Equality rejects additions or drift.
+    if not isinstance(value,dict) or not isinstance(value.get('assessments'),dict):
+        return False
+    if set(value['assessments']) != set(QUESTIONS):
+        return False
+    answers={}
+    for key,question in QUESTIONS.items():
+        part=value['assessments'][key]
+        if question['type']=='noul':
+            answers[key]={'type':'noul','noul':part['probability']}
+        else:
+            answers[key]={'type':question['type'],'probabilities':part['probabilities'],
+                          'choice':part['choice'],'confidence':part['confidence']}
+    return validate({'model':value['model'],'answers':answers,'usage':value['usage']})==value

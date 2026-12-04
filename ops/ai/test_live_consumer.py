@@ -1,0 +1,198 @@
+"""No credentials, paid calls, real sockets or production endpoints."""
+from contextlib import contextmanager
+from datetime import datetime,timezone
+from hashlib import sha256
+import os
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from psycopg.pq import TransactionStatus
+
+import live_consumer as consumer
+from live_egress import MAX_RECEIPT, MAX_RESULT, candidate_name
+from live_queue import canonical, digest, seal
+from typesafe import VERSION
+import test_live_egress as fixtures
+
+NOW=fixtures.NOW
+MODEL=fixtures.CFG
+EPOCH='e'*64
+OWNER='a'*64
+USAGE='b'*64
+FLAGS={k:'1' for k in (consumer.FLAG,consumer.EGRESS_FLAG,consumer.PERMIT_FLAG)}
+
+
+class Shim:
+    def __init__(self,value=None):
+        self.value=value
+    def fetchone(self):return self.value
+    def fetchall(self):return self.value
+
+
+class DB:
+    def __init__(self,test):
+        self.test=test;self.calls=[];self.permits=0;self.done=0;self.loss=False
+        self.active=True;self.import_sha='d'*64;self.valid_lock=True;self.current=None;self.request=None
+        self.expired=False;self.uncertain=0;self.info=SimpleNamespace(transaction_status=TransactionStatus.IDLE)
+    @contextmanager
+    def transaction(self):
+        before=self.permits
+        yield
+        if self.loss and self.permits>before:raise TimeoutError('fake lost commit')
+    @contextmanager
+    def cursor(self):yield self
+    def fetchone(self):return self.last
+    def execute(self,q,args=()):
+        self.calls.append(q)
+        if 'pg_try_advisory_lock' in q:return Shim((42,True))
+        if 'pg_catalog.pg_locks' in q:return Shim((42,self.valid_lock))
+        if 'pg_catalog.pg_roles' in q:return Shim(('test_consumer',False,False,False,False,False))
+        if 'input_per_call FROM' in q:
+            return Shim((EPOCH,OWNER,USAGE,self.test.review['policy_sha256'],seal(MODEL),8192) if self.active and args==(self.import_sha,) else None)
+        if q.startswith('SET LOCAL'):return Shim()
+        if 'typesafe_check_permit' in q:self.last=(True,);return Shim(self.last)
+        if 'typesafe_reserve_permit' in q:
+            if self.permits:self.last=None;return Shim()
+            self.permits=1;self.request=args[2]
+            self.last=(seal(self.test.ticket),args[2],args[3],datetime.fromtimestamp(NOW,timezone.utc))
+            return Shim(self.last)
+        if 'ORDER BY lease_until,job_key' in q:
+            row=self.test.claim
+            return Shim([(*row,self.request)] if self.expired else [])
+        if "SET state='uncertain'" in q:
+            self.expired=False;self.uncertain+=1;return Shim()
+        if 'WITH candidate AS' in q:
+            if self.current or self.permits:return Shim()
+            self.current=self.test.claim
+            return Shim(self.current)
+        raise AssertionError(q)
+
+
+class Ack:
+    def __init__(self,db):
+        self.db=db
+    def complete_verified(self,job,fence,receipt_sha,read):
+        from json import loads
+        raw=read('typesafe-receipt-'+receipt_sha+'.json',MAX_RECEIPT)
+        value=loads(raw)
+        expected=self.db.test.ticket
+        assert (job,fence)==(expected['job_key'],expected['fence'])
+        assert digest(raw)==receipt_sha
+        assert value['ticket_sha256']==seal(expected) and value['request_sha256']==self.db.request
+        result=read('typesafe-result-'+value['result_sha256']+'.json',MAX_RESULT)
+        assert digest(result)==value['result_sha256']
+        if self.db.test.lose_ack:return False
+        self.db.done+=1;self.db.expired=False
+        return True
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        import live_egress
+        self.a,self.r=fixtures.Store(),fixtures.Store()
+        row={'id':'telegram:fixture/42','source_id':'official-fixture','published_at':fixtures.stamp_at(NOW-2),
+             'sample':False,'platform':'telegram','text':'public fixture',
+             'source_url':'https://t.me/fixture','url':'https://t.me/fixture/42'}
+        p=self.a.page([row],True)
+        self.a.policy={'publications':{row['id']:{'content_sha256':live_egress.content_hash(row),
+            'classification':'public_nonpersonal','approved':True,'reviewer':'fixture','text':'reviewed excerpt',
+            'reviewed_at':fixtures.stamp_at(NOW-40),'expires_at':fixtures.stamp_at(NOW+40)}}}
+        binding={'format':'argus-typesafe-live-input-v1','post_id':row['id'],'source_id':row['source_id'],
+                 'published_at':NOW-2,'page':p,'proof_head':p,'row_sequence':1,'content_sha256':live_egress.content_hash(row)}
+        self.claim=('c'*64,binding,seal(self.a.policy),seal(MODEL),1)
+        self.ticket=consumer.ticket(*self.claim)
+        self.review={'import_sha256':'d'*64,'epoch_sha256':EPOCH,'ownership_sha256':OWNER,'usage_sha256':USAGE,
+                     'policy_sha256':seal(self.a.policy),'model_sha256':seal(MODEL),'output_bound':1000,'db_role':'test_consumer'}
+        self.db=DB(self);self.sent=[];self.called_archive=0
+        self.lose_ack=False;self.ambiguous_provider=False
+    def archives(self,guard,review):
+        self.called_archive+=1
+        return self.a,self.r
+    def transport(self):
+        def send(body):
+            self.sent.append(body)
+            if self.ambiguous_provider:raise TimeoutError('fixture provider')
+            return fixtures.fake_result()
+        return SimpleNamespace(call=send)
+    def tick(self,env=FLAGS):
+        import live_egress
+        def timed(*args,**kwargs):return live_egress.process(*args,**kwargs,clock=lambda:NOW)
+        with patch.dict(os.environ,env),patch.object(consumer,'process',timed),patch.object(consumer,'Queue',Ack):
+            return consumer.tick(self.db,self.review,MODEL,archives=self.archives,transport_factory=self.transport)
+    def test_default_off_no_db_archive_or_transport(self):
+        self.assertEqual(self.tick({consumer.FLAG:''}),{'status':'disabled'})
+        self.assertEqual((self.db.calls,self.called_archive,self.sent),([],0,[]))
+    def test_scope_or_fence_does_not_open_archive(self):
+        self.db.active=False
+        with self.assertRaisesRegex(consumer.Blocked,'scope_off'):self.tick()
+        self.db.active=True;self.db.valid_lock=False
+        with self.assertRaisesRegex(consumer.Blocked,'fence_lost'):self.tick()
+        self.assertEqual((self.called_archive,self.sent),(0,[]))
+    def test_different_import_seal_blocks_before_archive_or_claim(self):
+        self.db.import_sha='e'*64
+        with self.assertRaisesRegex(consumer.Blocked,'scope_off'):self.tick()
+        self.assertEqual((self.called_archive,self.db.current,self.db.permits,self.sent),(0,None,0,[]))
+    def test_changed_scope_after_claim_blocks_before_permit_and_transport(self):
+        original=self.db.execute
+        def execute(query,args=()):
+            result=original(query,args)
+            if 'WITH candidate AS' in query:self.db.import_sha='e'*64
+            return result
+        self.db.execute=execute
+        self.assertEqual(self.tick()['status'],'permit_unknown_no_send')
+        self.assertEqual((self.db.permits,self.sent),(0,[]))
+    def test_changed_scope_after_permit_burns_reservation_without_transport(self):
+        original=self.db.execute
+        def execute(query,args=()):
+            result=original(query,args)
+            if 'typesafe_check_permit' in query:self.db.import_sha='e'*64
+            return result
+        self.db.execute=execute
+        self.assertEqual(self.tick()['status'],'reserved_no_transport')
+        self.assertEqual((self.db.permits,self.sent),(1,[]))
+    def test_exact_version_one_call_private_verified_receipt(self):
+        self.assertEqual(self.tick()['status'],'completed')
+        self.assertEqual(self.tick()['status'],'no_eligible_job')
+        self.assertEqual((self.db.permits,self.db.done,len(self.sent)),(1,1,1))
+        self.assertTrue(all(b'reviewed excerpt' not in raw for raw in self.r.objects.values()))
+    def test_model_transport_unknown_halts_and_never_retries(self):
+        self.ambiguous_provider=True
+        self.assertEqual(self.tick()['status'],'provider_unknown_do_not_retry')
+        self.db.expired=True
+        self.assertEqual(self.tick()['status'],'consumer_halted')
+        self.assertEqual((self.db.permits,self.db.uncertain,len(self.sent)),(1,1,1))
+    def test_lost_commit_no_call_and_uncertain_then_ready_not_rearmed(self):
+        self.db.loss=True
+        self.assertEqual(self.tick()['status'],'permit_unknown_no_send')
+        self.db.loss=False;self.db.expired=True
+        self.assertEqual(self.tick()['status'],'no_eligible_job')
+        self.assertEqual((self.db.permits,self.db.uncertain,len(self.sent)),(1,1,0))
+    def test_storage_known_result_recovers_no_recharge(self):
+        self.lose_ack=True
+        self.assertEqual(self.tick()['status'],'candidate_not_acknowledged_do_not_retry')
+        self.assertIn(candidate_name(seal(self.ticket)),self.r.objects)
+        self.lose_ack=False;self.db.expired=True
+        self.assertEqual(self.tick(),{'status':'consumer_halted','reconciled':1})
+        self.assertEqual((self.db.permits,self.db.done,len(self.sent)),(1,1,1))
+    def test_policy_revision_fails_before_claim(self):
+        self.a.policy['revision']=1
+        with self.assertRaisesRegex(consumer.Blocked,'policy_changed'):self.tick()
+        self.assertIsNone(self.db.current)
+    def test_observed_usage_exceeding_approved_bound_hard_halts(self):
+        self.review['output_bound']=1
+        self.assertEqual(self.tick()['status'],'usage_bound_exceeded_stop')
+        self.assertEqual(self.tick()['status'],'consumer_halted')
+        self.assertEqual((self.db.permits,self.db.done,len(self.sent)),(1,0,1))
+    def test_fixed_transport_opener_no_env_proxy_and_no_actual_call(self):
+        class FakeClient:
+            def __init__(self,key):self.key=key
+        with (patch.dict(os.environ,{consumer.PREFIX+'PROVIDER_KEY':'fixture-only'}),
+             patch.object(consumer,'Client',FakeClient),
+             patch.object(consumer.urllib.request,'build_opener') as build):
+            obj=consumer.fixed_client()
+            self.assertEqual(obj.key,'fixture-only')
+            self.assertEqual(build.call_args.args[0].proxies,{})
+            self.assertIsInstance(build.call_args.args[1],consumer.NoRedirect)
+
+
+if __name__=='__main__':unittest.main()

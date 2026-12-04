@@ -1,0 +1,306 @@
+"""Approved separate Hostless process for exact-version TypeSafe queue egress.
+
+No legacy or frontend coupling. Default command and existing deployment untouched.
+A reviewed operator can run this CLI with --once on an independently authorized
+dedicated worker; configuration alone cannot activate an inactive PG scope.
+"""
+from contextlib import closing
+from pathlib import Path
+import json
+import os
+import re
+import ssl
+import time
+import subprocess
+import sys
+import urllib.request
+
+from live_admission_runner import ArchiveReader, HOST, HEAD
+from drive_store import DriveStore, service_from_info, valid_id
+from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
+from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
+from live_queue import Queue, canonical, integer, seal, sha, ticket
+from typesafe import Client, NoRedirect
+from push_provenance import MAX_AGE
+
+FLAG='ARGUS_TYPESAFE_QUEUE_CONSUMER'
+PREFIX='ARGUS_TYPESAFE_CONSUMER_'
+MARKER=PREFIX+'CHILD'
+NAMESPACE=1095911253
+LOCK_KEY=1415139397
+WORK_SECONDS=110
+POLL_SECONDS=240
+RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt)-[a-f0-9]{64}[.]json')
+PINNED_MODELS={'jev-1.14.0','jev-1.13.0'}
+ENV=(FLAG,EGRESS_FLAG,PERMIT_FLAG,PREFIX+'SEAL',PREFIX+'SEAL_SHA256',
+     PREFIX+'MODEL_CONFIG',PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DB_CA',
+     PREFIX+'DRIVE_OAUTH',PREFIX+'ARCHIVE_FOLDER_ID',PREFIX+'RECEIPTS_FOLDER_ID',
+     PREFIX+'PROVIDER_KEY','PATH','HOME','LANG','LC_ALL','TZ','SSL_CERT_FILE','SSL_CERT_DIR')
+SCHEMA='argus_typesafe_private'
+
+
+class Blocked(ValueError):
+    pass
+
+
+def enabled():
+    return all(os.getenv(k)=='1' for k in (FLAG,EGRESS_FLAG,PERMIT_FLAG))
+
+
+def sealed_configuration():
+    """This seal binds reviewed config to database-owned attestation hashes.
+    Actual provider quota and exclusive credentials require independent proof.
+    """
+    value=json.loads(os.getenv(PREFIX+'SEAL',''))
+    model=json.loads(os.getenv(PREFIX+'MODEL_CONFIG',''))
+    if (not isinstance(value,dict) or set(value)!=
+            {'format','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256','model_sha256',
+             'import_sha256','output_bound','endpoint','connection_mode','db_role',
+             'archive_folder_sha256','receipt_folder_sha256'}
+            or value['format']!='argus-typesafe-consumer-handoff-v1'
+            or value['endpoint']!='https://api.typesafe.ai/v1/systemone'
+            or value['connection_mode']!='session'
+            or seal(value)!=sha(os.getenv(PREFIX+'SEAL_SHA256',''))
+            or not isinstance(model,dict) or model.get('model') not in PINNED_MODELS
+            or seal(model)!=sha(value['model_sha256'])):
+        raise Blocked('consumer_configuration')
+    for field in ('import_sha256','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256',
+                  'archive_folder_sha256','receipt_folder_sha256'):sha(value[field])
+    if not isinstance(value['db_role'],str) or not re.fullmatch('[a-z][a-z0-9_]{5,51}',value['db_role']):
+        raise Blocked('consumer_role_scope')
+    integer(value['output_bound'],1,1000000)
+    return value,model
+
+
+def connect(review):
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+    dsn=conninfo_to_dict(os.getenv(PREFIX+'DSN',''))
+    host=os.getenv(PREFIX+'DB_HOST','')
+    ca=os.getenv(PREFIX+'DB_CA','')
+    if (not HOST.fullmatch(host) or not ca or not Path(ca).is_absolute()
+            or dsn.get('host')!=host or dsn.get('port','5432')!='5432'
+            or set(dsn)-{'host','port','user','password','dbname','sslmode','sslrootcert'}
+            or any(not dsn.get(k) for k in ('user','password','dbname'))
+            or dsn.get('user','').split('.')[0]!=review['db_role']
+            or dsn.get('sslmode') not in (None,'verify-full') or dsn.get('sslrootcert') not in (None,ca)
+            or any(os.getenv(k) for k in ('PGSERVICE','PGSERVICEFILE','PGHOSTADDR','PGOPTIONS'))):
+        raise Blocked('consumer_database_scope')
+    db=psycopg.connect(**{k:v for k,v in dsn.items() if k not in ('sslmode','sslrootcert')},
+                       sslmode='verify-full',sslrootcert=ca,connect_timeout=5,autocommit=True,
+                       application_name='argus_typesafe_queue_consumer')
+    try:
+        db.execute("SET lock_timeout='1400ms'; SET statement_timeout='5s'; "
+                   "SET idle_in_transaction_session_timeout='8s'")
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+class SessionFence:
+    """Dedicated session connection, never Supabase transaction pooler."""
+    def __init__(self,db):
+        self.db=db
+        self.pid,self.owned=db.execute(
+            'SELECT pg_backend_pid(),pg_try_advisory_lock(%s,%s)',(NAMESPACE,LOCK_KEY)).fetchone()
+    def __call__(self):
+        if not self.owned:raise Blocked('consumer_singleton')
+        expected=self.db.execute("""SELECT pg_backend_pid(),EXISTS(
+            SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND granted AND pid=pg_backend_pid()
+              AND classid=%s::oid AND objid=%s::oid AND objsubid=2)""",
+                                 (NAMESPACE,LOCK_KEY)).fetchone()
+        if expected!=(self.pid,True):raise Blocked('consumer_fence_lost')
+
+
+def verify_scope(db,review):
+    own=db.execute(f"""SELECT r.rolname,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+        pg_has_role(r.oid,n.nspowner,'MEMBER')
+        FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n ON n.nspname=%s
+        WHERE r.rolname=current_user""",(SCHEMA,)).fetchone()
+    if own!=(review['db_role'],False,False,False,False,False):raise Blocked('consumer_role_scope')
+    row=db.execute(f"""SELECT epoch_sha,ownership_attestation_sha,usage_attestation_sha,policy_sha,model_sha,
+        input_per_call FROM {SCHEMA}.typesafe_permit_scope
+        WHERE singleton AND active AND provider_start<=clock_timestamp() AND provider_end>clock_timestamp()
+        AND import_sha=%s""",(sha(review.get('import_sha256')),)).fetchone()
+    expected=tuple(review[k] for k in ('epoch_sha256','ownership_sha256','usage_sha256','policy_sha256','model_sha256'))
+    if row is None or tuple(row[:5])!=expected:raise Blocked('consumer_scope_off_or_changed')
+    return integer(row[5],1,1000000)
+
+
+class ConsumerArchive(ArchiveReader):
+    def read_json(self,name):
+        if name=='typesafe-policy.json':
+            raw=self._store.read_bytes(name,2*1024**2)
+            return json.loads(raw) if raw is not None else None
+        return super().read_json(name)
+
+
+class ConsumerReceipts:
+    def __init__(self,store,guard):
+        self.store,self.guard=store,guard
+    def assert_private(self):
+        # Uses existing checks, including permission to put derived objects.
+        self.guard();self.store.assert_private()
+    def read_bytes(self,name,limit):
+        if not RESULT_NAMES.fullmatch(name):raise Blocked('receipt_scope')
+        return self.store.read_bytes(name,limit)
+    def put(self,name,raw,mutable=False):
+        if mutable or not RESULT_NAMES.fullmatch(name):raise Blocked('receipt_scope')
+        self.guard()
+        return self.store.put(name,raw,mutable=False)
+
+
+def connect_archives(guard,review):
+    info=json.loads(os.getenv(PREFIX+'DRIVE_OAUTH',''))
+    archive=valid_id(os.getenv(PREFIX+'ARCHIVE_FOLDER_ID',''))
+    target=valid_id(os.getenv(PREFIX+'RECEIPTS_FOLDER_ID',''))
+    from hashlib import sha256
+    if (sha256(archive.encode()).hexdigest()!=review['archive_folder_sha256'] or
+        sha256(target.encode()).hexdigest()!=review['receipt_folder_sha256']):
+        raise Blocked('consumer_archive_scope')
+    service=service_from_info(info)
+    return ConsumerArchive(DriveStore(service,archive)),ConsumerReceipts(DriveStore(service,target),guard)
+
+
+def fixed_client():
+    key=os.getenv(PREFIX+'PROVIDER_KEY','')
+    client=Client(key)
+    # Fixed URL and response cap are provided by the existing TypeSafe Client;
+    # replace environment-derived proxy discovery and do not follow redirects.
+    client.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
+                                              urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    return client
+
+
+def claim_fresh(db,review):
+    # Same native queue fence semantics as Queue.claim; narrow candidates to
+    # current approved model/policy and source publication freshness.
+    row=db.execute(f"""WITH candidate AS (
+        SELECT job_key FROM {SCHEMA}.argus_typesafe_queue WHERE
+         (state='ready' OR (state='leased' AND lease_until<=clock_timestamp()))
+         AND policy_sha=%s AND model_sha=%s
+         AND published_at BETWEEN extract(epoch FROM clock_timestamp())::bigint-%s
+                              AND extract(epoch FROM clock_timestamp())::bigint
+         ORDER BY published_at DESC,row_sequence DESC,job_key LIMIT 1 FOR UPDATE SKIP LOCKED
+        ) UPDATE {SCHEMA}.argus_typesafe_queue q SET state='leased',fence=q.fence+1,
+                lease_until=clock_timestamp()+interval '90 seconds' FROM candidate
+          WHERE q.job_key=candidate.job_key
+          RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""",
+        (review['policy_sha256'],review['model_sha256'],MAX_AGE)).fetchone()
+    return ticket(*row) if row else None
+
+
+def recover_expired(db,receipts,queue,guard):
+    """Bounded storage-only completion; ambiguous attempts never re-enter ready."""
+    rows=db.execute(f"""SELECT job_key,binding,policy_sha,model_sha,fence,request_sha
+        FROM {SCHEMA}.argus_typesafe_queue WHERE state='reserved' AND lease_until<=clock_timestamp()
+        ORDER BY lease_until,job_key LIMIT 4""").fetchall()
+    repaired=0
+    for row in rows:
+        prior=ticket(*row[:-1])
+        result=reconcile(prior,receipts=receipts,queue=queue,read_durable_reservation=lambda _:row[-1])
+        if result=='completed':repaired+=1
+        elif result=='candidate_missing_do_not_retry':
+            guard()
+            db.execute(f"""UPDATE {SCHEMA}.argus_typesafe_queue SET state='uncertain',lease_until=NULL
+                           WHERE job_key=%s AND fence=%s AND request_sha=%s AND state='reserved'
+                           AND lease_until<=clock_timestamp()""",(row[0],row[4],row[5]))
+        else:
+            # Uncertain private storage means no further paid calls this poll.
+            raise Blocked('consumer_candidate_not_reconciled')
+    return repaired
+
+
+def halt_name(review):
+    return 'typesafe-live-halt-'+review['epoch_sha256']+'.json'
+
+
+def record_halt(receipts,review):
+    name=halt_name(review)
+    raw=canonical({'format':'argus-typesafe-live-halt-v1','epoch_sha256':review['epoch_sha256']})
+    existing=receipts.read_bytes(name,4096)
+    if existing is None:receipts.put(name,raw,mutable=False)
+    if receipts.read_bytes(name,4096)!=raw:raise Blocked('consumer_halt_readback')
+
+
+def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_client):
+    if not enabled():return {'status':'disabled'}
+    guard=SessionFence(db)
+    if not guard.owned:return {'status':'consumer_singleton_busy'}
+    guard()
+    input_bound=verify_scope(db,review)
+    archive,receipts=archives(guard,review)
+    receipts.assert_private()
+    queue=Queue(db)
+    repaired=recover_expired(db,receipts,queue,guard)
+    if receipts.read_bytes(halt_name(review),4096) is not None:return {'status':'consumer_halted','reconciled':repaired}
+    archive.assert_private()
+    policy=archive.read_json('typesafe-policy.json')
+    if seal(policy)!=review['policy_sha256']:raise Blocked('consumer_policy_changed')
+    job=claim_fresh(db,review)
+    if job is None:return {'status':'no_eligible_job','reconciled':repaired}
+    authority=PostgreSQLPermit(db,review['epoch_sha256'],permit_factory=CostPermit)
+    def reserve(*args):
+        guard()
+        if verify_scope(db,review)!=input_bound:raise Blocked('consumer_scope_off_or_changed')
+        return authority.reserve(*args)
+    transport_started=False
+    def send(body):
+        nonlocal transport_started
+        guard()
+        if verify_scope(db,review)!=input_bound:raise Blocked('consumer_scope_off_or_changed')
+        client=transport_factory()
+        transport_started=True
+        return client.call(body)
+    status=process(job,archive=archive,receipts=receipts,queue=queue,policy=policy,config=model,
+                   reserve_budget_and_latch=reserve,send_once=authority.one_shot(send),
+                   usage_guard=lambda usage:usage['input_tokens']<=input_bound
+                                     and usage['output_tokens']<=review['output_bound'])
+    if status=='provider_unknown_do_not_retry' and not transport_started:
+        status='reserved_no_transport'
+    if status in ('provider_unknown_do_not_retry','usage_bound_exceeded_stop','candidate_not_acknowledged_do_not_retry'):
+        record_halt(receipts,review)
+    return {'status':status,'reconciled':repaired}
+
+
+def report(value):
+    print(json.dumps(value,separators=(',',':')),flush=True)
+
+
+def child():
+    if not enabled(): report({'status':'disabled'});return 0
+    try:
+        review,model=sealed_configuration()
+        with closing(connect(review)) as db:
+            result=tick(db,review,model)
+        report(result)
+        return 0 if result['status'] in ('completed','no_eligible_job','consumer_singleton_busy','no_valid_permit') else 21
+    except Exception:
+        report({'status':'consumer_blocked_or_unconfirmed'})
+        return 21
+
+
+def main(argv=None):
+    argv=sys.argv[1:] if argv is None else argv
+    if argv==['--internal-once'] and os.getenv(MARKER)=='1':return child()
+    if argv not in ([],['--once'],['--loop']):
+        report({'status':'invalid_consumer_arguments'});return 21
+    if not enabled():report({'status':'disabled'});return 0
+    while enabled():
+        env={name:os.environ[name] for name in ENV if name in os.environ}
+        env[MARKER]='1'
+        start=time.monotonic()
+        try:
+            code=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--internal-once'],env=env,
+                                timeout=WORK_SECONDS,check=False).returncode
+        except (subprocess.TimeoutExpired,OSError):
+            report({'status':'consumer_deadline_or_launcher_unconfirmed'})
+            return 21
+        if code or argv!=['--loop']:return code
+        time.sleep(max(1,POLL_SECONDS-(time.monotonic()-start)))
+    return 0
+
+
+if __name__=='__main__':
+    raise SystemExit(main())
