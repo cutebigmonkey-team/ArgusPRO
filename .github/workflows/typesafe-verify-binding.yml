@@ -1,0 +1,41 @@
+name: Verify existing ARGUS TypeSafe binding
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: argus-typesafe-model-check
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: a648a1d46bf7213d83aecbea09f4c019ecf7dc11
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify reviewed code
+        run: |
+          test "$(git rev-parse HEAD)" = 'a648a1d46bf7213d83aecbea09f4c019ecf7dc11'
+          python -m unittest discover -s ops/ai -p 'test_*.py'
+      - name: Check account models without reading archive or requesting inference
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: |
+          if [ -z "$TYPESAFE_API_KEY" ]; then
+            echo 'TypeSafe binding not configured.'
+            exit 1
+          fi
+          if ! python ops/ai/worker.py --check-models 2>/dev/null; then
+            echo 'TypeSafe rejected the account-model lookup or was unavailable.'
+            exit 1
+          fi
