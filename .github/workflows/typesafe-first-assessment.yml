@@ -89,6 +89,7 @@ jobs:
               'typesafe_replay_page_limit': 'typesafe_replay_page_limit',
               'typesafe_replay_byte_limit': 'typesafe_replay_byte_limit',
               'typesafe_replay_row_limit': 'typesafe_replay_row_limit',
+              'typesafe_replay_work_limit': 'typesafe_replay_work_limit',
               'typesafe_replay_time_limit': 'typesafe_replay_time_limit',
               'typesafe_replay_invalid_package': 'typesafe_replay_invalid_package',
               'feed_checkpoint_inside_page': 'feed_checkpoint_inside_page',
@@ -134,7 +135,7 @@ jobs:
           # TypeSafe reads an immutable point-in-time chain. The global writer's
           # 512-page compaction guard is deliberately left unchanged.
           def replay_for_typesafe(store, base, *, page_limit=2048,
-                                  byte_limit=512*1024**2, row_limit=250000,
+                                  byte_limit=512*1024**2, row_limit=250000, observation_limit=1000000,
                                   seconds=29*60, clock=time.monotonic):
               # No raw page spool: keep only compressed rows needed by the
               # exact archive snapshot, never history that is overwritten later.
@@ -158,8 +159,15 @@ jobs:
               end=sequence(head)
               if end<floor:
                   raise ValueError('feed_head_rollback')
+              # A successful contiguous, checkpoint-anchored chain has exactly
+              # end-floor live observations, regardless of revisions to the same ID.
+              if end-floor>observation_limit:
+                  raise ValueError('typesafe_replay_work_limit')
               if len(base['items'])>row_limit:
                   raise ValueError('typesafe_replay_row_limit')
+              items={post['id']:post for post in base['items']}
+              if len(items)!=len(base['items']):
+                  raise ValueError('duplicate_base_id')
               if end==floor:
                   if head!=checkpoint:
                       raise ValueError('feed_checkpoint_mismatch')
@@ -169,7 +177,7 @@ jobs:
                   raise ValueError('typesafe_replay_byte_limit')
 
               cursor=head
-              observed_rows=len(base['items'])
+              unique_rows=len(items)
               pages=0
               missing=object()
               updated=missing
@@ -191,15 +199,18 @@ jobs:
                           first,last=cursor['first'],cursor['last']
                           if first<=floor:
                               raise ValueError('feed_checkpoint_inside_page')
-                          observed_rows+=last-first+1
-                          if observed_rows>row_limit:
-                              raise ValueError('typesafe_replay_row_limit')
                           page=read_page(store,cursor)
                           for sequence_number,row in zip(range(last,first-1,-1),reversed(page['items'])):
+                              if sequence_number%128==0:
+                                  guard_time()
                               # Do not decompress or compress a superseded row; exact latest content stays untouched.
                               updated_old=index.execute('UPDATE posts SET first_seq=? WHERE id=?',
                                   (sequence_number,row['id'])).rowcount
                               if not updated_old:
+                                  if row['id'] not in items:
+                                      unique_rows+=1
+                                      if unique_rows>row_limit:
+                                          raise ValueError('typesafe_replay_row_limit')
                                   index.execute('INSERT INTO posts VALUES (?,?,?)', (row['id'],sequence_number,pack(row)))
                           package=page.get('package_id')
                           if package:
@@ -219,9 +230,6 @@ jobs:
                       if cursor!=checkpoint:
                           raise ValueError('feed_checkpoint_mismatch')
                       guard_time()
-                      items={post['id']:post for post in base['items']}
-                      if len(items)!=len(base['items']):
-                          raise ValueError('duplicate_base_id')
                       # Overlays update base IDs without reordering them; new IDs append in
                       # the same order in which a chronological replay first observes them.
                       for identity,payload in index.execute('SELECT id,payload FROM posts ORDER BY first_seq'):
