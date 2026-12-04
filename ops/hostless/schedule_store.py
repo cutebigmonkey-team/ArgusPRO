@@ -16,6 +16,7 @@ from source_health import update, SKIPPED
 
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
+ASSEMBLY_PAGE = 16
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until')
 
@@ -80,6 +81,7 @@ class ScheduleStore:
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_results (
             source_id TEXT PRIMARY KEY, token TEXT NOT NULL, payload TEXT NOT NULL,
             bytes INTEGER NOT NULL, created_at DOUBLE PRECISION NOT NULL)''')
+        self.execute('CREATE INDEX IF NOT EXISTS runtime_result_assembly_order ON runtime_results(created_at,source_id)')
         self.execute('CREATE INDEX IF NOT EXISTS runtime_due ON runtime_schedule(enabled,next_check_at,lease_until)')
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_dead_letters (
             source_id TEXT PRIMARY KEY, category TEXT NOT NULL, failures INTEGER NOT NULL,
@@ -363,19 +365,63 @@ class ScheduleStore:
             DO UPDATE SET until_at=excluded.until_at,failures=excluded.failures,updated_at=excluded.updated_at''',
             (key,until,failures,now))
 
+    def _pending_metadata(self, after):
+        """Bounded FIFO metadata; JSON bodies for held rows stay on the server."""
+        if self.sqlite:
+            marked="""instr(p.payload,'"bootstrap_stage_only"')>0"""
+            bootstrap="""json_object('marked',json_extract(p.payload,'$.record.bootstrap_stage_only'),
+                    'staged_url',json_extract(p.payload,'$.record.url'),'enabled',s.enabled,
+                    'current_url',json_extract(s.source,'$.url'))"""
+        else:
+            marked="""strpos(p.payload,'"bootstrap_stage_only"')>0"""
+            bootstrap="""jsonb_build_object('marked',p.payload::jsonb->'record'->'bootstrap_stage_only',
+                    'staged_url',p.payload::jsonb->'record'->>'url','enabled',s.enabled,
+                    'current_url',s.source::jsonb->>'url')::text"""
+        resume='WHERE (created_at,source_id)>(?,?)' if after is not None else ''
+        args=(*after,ASSEMBLY_PAGE) if after is not None else (ASSEMBLY_PAGE,)
+        return self.execute(f"""WITH page AS (
+                SELECT source_id,token,bytes,created_at,payload FROM runtime_results
+                {resume} ORDER BY created_at,source_id LIMIT ?)
+            SELECT p.source_id,p.token,p.bytes,p.created_at,
+                CASE WHEN {marked} THEN {bootstrap} ELSE NULL END AS bootstrap
+            FROM page p LEFT JOIN runtime_schedule s ON s.id=p.source_id
+            ORDER BY p.created_at,p.source_id""",args).fetchall()
+
     def pending(self,max_bytes=16*1024**2):
-        result=[];size=0
-        for row in self.execute('SELECT source_id,bytes FROM runtime_results ORDER BY created_at,source_id').fetchall():
-            if result and size+row['bytes']>max_bytes:break
-            raw=self.execute('SELECT payload FROM runtime_results WHERE source_id=?',(row['source_id'],)).fetchone()
-            if raw:
-                payload=json.loads(raw['payload'])
-                if payload['record'].get('bootstrap_stage_only'):
-                    source=self.execute('SELECT enabled,source FROM runtime_schedule WHERE id=?',
-                                        (row['source_id'],)).fetchone()
-                    if not source or not source['enabled'] or json.loads(source['source'])['url']!=payload['record']['url']:
-                        continue  # preserve, but never publish for disabled/replaced configuration
-                result.append(payload);size+=row['bytes']
+        result=[];size=0;after=None
+        while True:
+            page=self._pending_metadata(after)
+            if not page:break
+            selected=[];stop=False
+            for row in page:
+                # Preserve original FIFO cap, including its first-item exception
+                # and the cap check before skipping a held later item.
+                if (result or selected) and size+row['bytes']>max_bytes:
+                    stop=True
+                    break
+                bootstrap=json.loads(row['bootstrap']) if row['bootstrap'] is not None else None
+                if bootstrap and bootstrap['marked'] and (not bootstrap['enabled']
+                        or bootstrap['current_url']!=bootstrap['staged_url']):
+                    continue
+                selected.append(row)
+                size+=row['bytes']
+            if selected:
+                marks=','.join('(?,?,?,?)' for _ in selected)
+                identity=('source_id','token','bytes','created_at')
+                args=tuple(row[key] for row in selected for key in identity)
+                bodies={row['source_id']:row for row in self.execute(f"""
+                    SELECT source_id,payload FROM runtime_results
+                    WHERE (source_id,token,bytes,created_at) IN ({marks})""",args).fetchall()}
+                for row in selected:
+                    body=bodies.get(row['source_id'])
+                    if body is None:
+                        # The owned SQL session normally excludes this. Never
+                        # assemble a different lease or body after the bounded read.
+                        raise ValueError('result_spool_changed_during_assembly')
+                    result.append(json.loads(body['payload']))
+            if stop or len(page)<ASSEMBLY_PAGE:break
+            last=page[-1]
+            after=last['created_at'],last['source_id']
         return result
 
     def quarantine(self,source,category,now):

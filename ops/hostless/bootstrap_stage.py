@@ -1,5 +1,6 @@
 """One optional native anonymous check while the archive index rebuilds."""
-from datetime import datetime
+from datetime import datetime, timedelta
+from hashlib import sha256
 import os
 import re
 import time
@@ -7,11 +8,108 @@ from urllib.parse import parse_qs, urlsplit
 
 MAX_CHILD_SECONDS = 80
 SAFE_ENV = frozenset({'PATH', 'HOME', 'LANG', 'LD_LIBRARY_PATH', 'SSL_CERT_FILE'})
-NATIVE = frozenset({'rss','telegram','youtube'})
+NATIVE = frozenset({'rss','telegram','youtube','mailru'})
 TELEGRAM_PATH = re.compile(r'/(?:s/)?([A-Za-z0-9_]{3,64})/?\Z')
 YOUTUBE_CHANNEL = re.compile(r'UC[A-Za-z0-9_-]{22}\Z')
 YOUTUBE_VIDEO = re.compile(r'[A-Za-z0-9_-]{11}\Z')
 YOUTUBE_SOURCE = re.compile(r'/(?:channel/(UC[A-Za-z0-9_-]{22})|@[^/]+)(?:/(?:videos|featured|streams))?/?\Z')
+
+
+MAIL_FEED = re.compile(r'/(?:[a-z0-9_-]+/)*(?:rss|atom|feed)(?:\.(?:rss|atom|xml))?/?\Z')
+MAIL_ARTICLE = re.compile(r'/(?:article|news)/[a-z0-9_-]+/?\Z')
+MAIL_HOSTS = frozenset({'mail.ru', 'news.mail.ru', 'finance.mail.ru'})
+MAIL_CURSOR_FIELDS = frozenset({'url', 'updated_at', 'pending', 'http_validators', 'based_on'})
+MAX_MAIL_AGE = timedelta(hours=48)
+
+
+def _time(value):
+    if not isinstance(value, str) or len(value) > 45:
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return result if result.utcoffset() is not None else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _https_url(value):
+    if not isinstance(value, str) or len(value) > 1024 or not value.isascii() or any(c.isspace() for c in value):
+        return None
+    try:
+        u = urlsplit(value)
+        if (u.scheme != 'https' or u.username is not None or u.password is not None
+                or u.query or u.fragment or u.port is not None or u.netloc != u.hostname):
+            return None
+    except ValueError:
+        return None
+    return u if u.hostname else None
+
+
+def _mail_feed(source):
+    feed = _https_url(source['url'])
+    refs = source.get('references')
+    if not feed or feed.hostname not in MAIL_HOSTS or not MAIL_FEED.fullmatch(feed.path):
+        return False
+    return isinstance(refs, list) and any(
+        isinstance(ref, dict) and ref.get('kind') == 'discovered_public_feed'
+        and (evidence := _https_url(ref.get('url'))) is not None and evidence.hostname == feed.hostname
+        and _time(ref.get('verified_at')) is not None for ref in refs
+    )
+
+
+def _mail_cursor(source, cursor):
+    return (set(cursor) <= MAIL_CURSOR_FIELDS and cursor.get('pending') == [] and _mail_feed(source)
+            and not any(source.get(key) for key in ('backfill_url','watch_observation',
+                                                   'collection_requested_at','repaired_timeout_retry')))
+
+
+def _mail_posts(posts, record, source, cursor, update):
+    checked, updated = _time(record.get('checked_at')), _time(update.get('updated_at'))
+    previous = _time(cursor.get('updated_at'))
+    if not checked or not updated or not previous or not previous < updated <= checked:
+        return False
+    attempts = record.get('attempts')
+    if not isinstance(attempts, list) or len(attempts) != 1 or not isinstance(attempts[0], dict):
+        return False
+    attempt = attempts[0]
+    if (attempt.get('tool') != 'public_feed_history' or attempt.get('status') != 'ok'
+            or attempt.get('posts') != len(posts) or attempt.get('remaining_pages') != 0):
+        return False
+    pages = attempt.get('pages')
+    if (not isinstance(pages, list) or len(pages) != 1 or not isinstance(pages[0], dict)
+            or pages[0].get('not_modified') is True or pages[0].get('in_window') != len(posts)):
+        return False
+    candidates = attempt.get('publisher_sample')
+    if not isinstance(candidates, list) or not 1 <= len(candidates) <= 20:
+        return False
+    evidence = {}
+    for entry in candidates:
+        if not isinstance(entry, dict) or not isinstance(entry.get('key'), str):
+            return False
+        key, when = entry['key'], _time(entry.get('published_at'))
+        if key in evidence:
+            return False
+        evidence[key] = when
+    host = urlsplit(source['url']).hostname
+    keys = set()
+    for post in posts:
+        if not isinstance(post, dict):
+            return False
+        permalink = post.get('post_url')
+        url = _https_url(permalink)
+        key = post.get('canonical_key')
+        published = _time(post.get('published_at'))
+        if (not url or url.hostname != host or not MAIL_ARTICLE.fullmatch(url.path)
+                or key != 'mailru:'+sha256(permalink.encode()).hexdigest() or key in keys
+                or post.get('source_id') != source['id'] or post.get('source_url') != source['url']
+                or post.get('platform') != 'mailru' or post.get('capture_mode') != 'native_feed'
+                or post.get('provider') != 'native' or post.get('tool') != 'native_feed'
+                or any(post.get(flag) for flag in ('sample','confidential','internal','published_at_is_estimated',
+                                                   'publication_timezone_unknown','identity_aliases','public_comments'))
+                or not published or evidence.get(key) != published or not checked-MAX_MAIL_AGE <= published <= checked):
+            return False
+        keys.add(key)
+    return record.get('canonical_keys') == sorted(keys)
 
 
 def configured_platforms(raw=None):
@@ -46,6 +144,8 @@ def _bound_cursor(source, cursor):
             return False
     except (TypeError, ValueError, AttributeError):
         return False
+    if platform == 'mailru':
+        return _mail_cursor(source, cursor)
     if platform == 'telegram':
         return (url.hostname == 't.me' and TELEGRAM_PATH.fullmatch(url.path) is not None
                 and cursor.get('scope') == 'anonymous_public_history'
@@ -98,12 +198,14 @@ def _valid_native_posts(payload, source, cursor):
             or update.get('based_on') != cursor['updated_at']
             or (platform == 'youtube' and update.get('channel') != cursor['channel'])):
         return False
+    if not 0 < len(posts) <= 20 or not _bound_cursor(source,update):
+        return False
+    if platform == 'mailru':
+        return _mail_posts(posts, record, source, cursor, update)
     expected = 'telegram_public_history' if platform == 'telegram' else 'youtube_native_atom'
     attempts = record.get('attempts')
     if not isinstance(attempts,list) or not any(isinstance(row,dict) and row.get('tool') == expected
                                                 and row.get('status') == 'ok' for row in attempts):
-        return False
-    if not 0 < len(posts) <= 20 or not _bound_cursor(source,update):
         return False
     channel = TELEGRAM_PATH.fullmatch(urlsplit(source['url']).path)[1].lower() if platform == 'telegram' else None
     keys = set()
@@ -160,7 +262,7 @@ class _StageOnly:
         self._verify_cursor()
         record['bootstrap_stage_only'] = True
         if self.claim['platform'] != 'rss':
-            # No speculative Telegram/YouTube history frontier escapes staging.
+            # No speculative non-RSS history frontier escapes staging.
             payload.pop('state_update',None)
         staged = self._schedule.stage(payload, now)
         self.staged += int(staged)

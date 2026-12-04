@@ -235,3 +235,114 @@ class MultiNativeFixture(unittest.TestCase):
                         feed.close()
                 finally:
                     db.close()
+
+
+class MailNativeFixture(MultiNativeFixture):
+    def setUp(self):
+        self.stamp = '2026-12-04T10:00:00Z'
+        self.source = {'id':'publisher-fixture', 'platform':'mailru', 'url':'https://finance.mail.ru/rss.xml',
+                       'origin':'general', 'references':[{'kind':'discovered_public_feed',
+                            'url':'https://finance.mail.ru/', 'verified_at':self.stamp}]}
+        self.sources = {'mailru':self.source}
+        self.cursors = {self.source['id']:{'url':self.source['url'], 'updated_at':self.stamp,'pending':[]}}
+        self.catalog = {'sources':list(self.sources.values())}
+        self.registry = {'collectors':[{'platform':'mailru','enabled':True}]}
+
+    def payload(self, claim):
+        from hashlib import sha256
+        url = 'https://finance.mail.ru/article/publisher-example-12345/'
+        key = 'mailru:'+sha256(url.encode()).hexdigest()
+        checked = '2026-12-04T10:01:00Z'
+        return {'token':claim['_lease_token'], 'posts':[
+                    {'canonical_key':key, 'post_url':url, 'capture_mode':'native_feed', 'tool':'native_feed',
+                     'platform':'mailru','provider':'native','source_id':claim['id'],'source_url':claim['url'],
+                     'published_at':self.stamp,'observed_at':checked,'text':'fixture','origin':'general'}],
+                'record':{'source_id':claim['id'], 'url':claim['url'], 'platform':'mailru', 'status':'ok',
+                    'canonical_keys':[key], 'checked_at':checked, 'seconds':1, 'attempts':[
+                        {'status':'ok','tool':'public_feed_history','posts':1,'remaining_pages':0,
+                         'pages':[{'rows':1,'in_window':1}],
+                         'publisher_sample':[{'key':key,'published_at':self.stamp}]}]},
+                'state_update':{'url':claim['url'],'updated_at':checked,'based_on':self.stamp,'pending':[]}}
+
+    def test_explicit_allowlist_no_broadening_and_native_cursor_requirements(self):
+        import copy
+        from bootstrap_stage import configured_platforms
+        self.assertEqual(configured_platforms('mailru'), {'mailru'})
+        self.assertFalse(configured_platforms('mailru,reddit'))
+        self.assertFalse(configured_platforms('rutube'))
+        from unittest.mock import patch
+        with patch.dict('os.environ', {}, clear=True):
+            self.assertFalse(eligible_sources(self.catalog, {'incremental_sources':self.cursors}, self.registry))
+        self.assertEqual(set(self.allowed('mailru')), set(self.cursors))
+        for url in ('https://finance.mail.ru/', 'https://finance.mail.ru/article/example/',
+                    'https://finance.mail.ru/rss.xml?token=x', 'https://other.mail.ru/rss.xml',
+                    'https://finance.mail.ru.evil.example/rss.xml'):
+            old_url = self.source['url']
+            self.source['url'] = self.cursors[self.source['id']]['url'] = url
+            self.assertFalse(self.allowed('mailru'))
+            self.source['url'] = self.cursors[self.source['id']]['url'] = old_url
+        original = copy.deepcopy(self.cursors[self.source['id']])
+        self.cursors[self.source['id']]['pending'] = [self.source['url']+'?page=2']
+        self.assertFalse(self.allowed('mailru'))
+        self.cursors[self.source['id']] = original
+        self.source['references'][0]['url'] = 'https://news.mail.ru/'
+        self.assertFalse(self.allowed('mailru'))
+
+    def test_rejects_wrong_token_broken_channel_fallback_and_duplicate_cards(self):
+        import copy
+        from bootstrap_stage import _valid_native_posts
+        claim = {**self.source, '_lease_token':'one-real-lease'}
+        cursor = self.allowed('mailru').cursors[claim['id']]
+        valid = self.payload(claim)
+        self.assertTrue(_valid_native_posts(valid, claim, cursor))
+        for mutate in (
+            lambda p:p.update(token='foreign'),
+            lambda p:p['posts'][0].update(source_url='https://news.mail.ru/rss.xml'),
+            lambda p:p['posts'][0].update(post_url='https://news.mail.ru/article/example'),
+            lambda p:p['posts'][0].update(canonical_key='mailru:'+'f'*64),
+            lambda p:p['posts'][0].update(published_at=None),
+            lambda p:p['posts'][0].update(published_at_is_estimated=True),
+            lambda p:p['posts'][0].update(published_at='2026-12-04T10:00:00'),
+            lambda p:p['posts'][0].update(public_comments=[{'text':'out of scope'}]),
+            lambda p:p['posts'][0].update(tool='apify'),
+            lambda p:p['posts'].extend(p['posts']),
+            lambda p:p['state_update'].update(based_on='2025-01-01T00:00:00Z'),
+            lambda p:p['state_update'].update(pending=['https://finance.mail.ru/rss/page2']),
+            lambda p:p['record'].update(canonical_keys=[]),
+            lambda p:p['record']['attempts'][0].update(publisher_sample=[]),
+            lambda p:p['record']['attempts'][0]['publisher_sample'][0].update(published_at='2026-12-04T10:00:10Z'),
+            lambda p:p['record']['attempts'][0].update(tool='publisher_news_sitemap'),
+            lambda p:p['record']['attempts'][0].update(pages=[{'in_window':1},{'in_window':0}]),
+        ):
+            with self.subTest(mutate=mutate):
+                bad=copy.deepcopy(valid)
+                mutate(bad)
+                self.assertFalse(_valid_native_posts(bad,claim,cursor))
+
+    def test_actual_feed_history_emits_required_mail_evidence(self):
+        from datetime import datetime, timedelta, timezone
+        from email.utils import format_datetime
+        from unittest.mock import patch
+        from bootstrap_stage import _valid_native_posts
+        from feed_history import collect
+        from crawl_common import CrawlState
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        published = now - timedelta(minutes=2)
+        url = 'https://finance.mail.ru/article/verified-fixture-123/'
+        raw = (f'<rss version="2.0"><channel><title>Fixture</title><link>{self.source["url"]}</link>'
+               f'<description>Fixture</description><item><title>A publication</title><link>{url}</link>'
+               f'<pubDate>{format_datetime(published)}</pubDate><description>Story</description>'
+               '</item></channel></rss>').encode()
+        # Only the publisher response body is mocked; parse/date/key/cursor logic is real.
+        with patch.object(CrawlState, 'robots_allowed'), patch.object(CrawlState, 'read',
+                autospec=True, side_effect=lambda _self, requested: (raw, requested)):
+            posts, status, attempts, update = collect(self.source, self.cursors[self.source['id']])
+        self.assertEqual(status, 'ok')
+        self.assertEqual(len(posts), 1)
+        posts[0]['tool'] = posts[0]['capture_mode']  # the actual runner tags this after collect()
+        claim = {**self.source,'_lease_token':'one-real-lease'}
+        update['based_on'] = self.stamp
+        self.assertTrue(_valid_native_posts({'token':claim['_lease_token'], 'posts':posts,
+            'record':{**self.payload(claim)['record'], 'attempts':attempts, 'checked_at':update['updated_at'],
+                      'canonical_keys':[posts[0]['canonical_key']]}, 'state_update':update},
+             claim,self.allowed('mailru').cursors[claim['id']]))
