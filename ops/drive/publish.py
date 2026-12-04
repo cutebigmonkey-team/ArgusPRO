@@ -52,11 +52,16 @@ def load_base_snapshot(store, catalog=None, *, item_consumer=None):
         return load(text,item_consumer=item_consumer)
 
 
-def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None):
+def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None, compaction_observe=None):
     if raw is None:
         from drive_store import encoded_file,write_file_parts
         with tempfile.TemporaryFile(mode='w+b') as spool:
             sha,size=encoded_file(snapshot,spool)
+            if compaction_observe is not None:
+                from drive_store import PART_BYTES, MAX_PARTS
+                cap=PART_BYTES*MAX_PARTS
+                compaction_observe('feed_compaction_serialized',snapshot_bytes=size,
+                                   cap_bytes=cap,over_cap=size>cap)
             catalog={'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
                      'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
             if size>MAX_JSON:

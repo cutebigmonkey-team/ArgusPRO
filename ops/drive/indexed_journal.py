@@ -50,6 +50,7 @@ class IndexedFeedJournal(FeedJournal):
             with self.index.db:
                 meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
                 floor=sequence(meta.get(CHECKPOINT));cursor=self.head
+                self.compaction_base_sequence=floor
                 # Walk the chain backwards, but apply every page in chronological
                 # order. Keep one bounded scratch window; if it fills, retain
                 # only the immutable references for older pages and re-verify
