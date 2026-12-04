@@ -345,7 +345,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
-            BUDGET_STOP,
+            PROVIDER_AUTH_REJECTED,
         )
         if applies(source):
             mode = platform_mode(source.get('platform'))
@@ -355,6 +355,11 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
                 if items or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
+                if status == PROVIDER_AUTH_REJECTED:
+                    # Failed runner auth may use existing anonymous native
+                    # readers, not another Actor or authenticated fallback.
+                    actor_token = None
+                    browser = None
                 # Empty Apify/Oracle (including collection_failed) still falls through to
                 # non-browser native HTTP adapters. Only hard walls stop the lane.
                 # Budget stops are already continued inside cloud_collect.
