@@ -827,7 +827,7 @@ async def run(args):
                     seconds=seconds,reuse_channel=depth.bounded_poll.get())
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
-                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token)
+                items,status,attempts=await collect_source(None if getattr(args,'http_only',False) else browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token)
                 for wall in ('http_401','http_403','http_429','challenge_required','login_required','timeout',
                              'unexpected_destination','http_503','http_502','http_504','collection_failed'):
                     if normalization.get('browser_stop_'+wall):
@@ -1129,6 +1129,7 @@ if __name__=='__main__':
     parser.add_argument('--media-fallback',action='store_true')
     parser.add_argument('--registry')
     parser.add_argument('--public-page',action='store_true')
+    parser.add_argument('--http-only',action='store_true',help='Disable Chromium for this collector child.')
     parser.add_argument('--telegram-history',action='store_true')
     parser.add_argument('--cursors')
     parser.add_argument('--adaptive',action='store_true')

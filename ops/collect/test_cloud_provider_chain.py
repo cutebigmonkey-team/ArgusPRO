@@ -16,6 +16,26 @@ TARGETS = ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok')
 
 
 class CloudProviderChainTests(unittest.TestCase):
+    def test_documented_monthly_usage_uses_aggregate_not_daily_subtotal(self):
+        payload = {'data': {
+            'dailyServiceUsages': [{'totalUsageCreditsUsd': 0.02}],
+            'totalUsageCreditsUsdBeforeVolumeDiscount': 1.12,
+            'totalUsageCreditsUsdAfterVolumeDiscount': 0.99,
+        }}
+        for field, amount in (('totalUsageCreditsUsdAfterVolumeDiscount', 0.99),
+                              ('totalUsageCreditsUsdBeforeVolumeDiscount', 1.12)):
+            with self.subTest(field=field), patch.dict(chain._APIFY_USD_CACHE, spent=None), \
+                 patch('source_adapters.http_json', return_value=payload):
+                self.assertEqual(chain._monthly_usage_usd('fixture'), (amount, ''))
+                del payload['data'][field]
+
+    def test_invalid_documented_monthly_total_fails_closed(self):
+        for value in (True, -1, float('nan'), float('inf'), '0', None):
+            data = {'totalUsageCreditsUsdAfterVolumeDiscount': value, 'usageTotalUsd': 0}
+            with self.subTest(value=value), patch.dict(chain._APIFY_USD_CACHE, spent=None), \
+                 patch('source_adapters.http_json', return_value={'data': data}):
+                self.assertIsNone(chain._monthly_usage_usd('fixture')[0])
+
     def setUp(self):
         chain._APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
         chain._BATCH_WAITERS = {}
@@ -366,6 +386,26 @@ class CloudProviderChainTests(unittest.TestCase):
         ]
         body = chain.actor_input_many('facebook', sources, 2)
         self.assertEqual(len(body['startUrls']), 2)
+
+    def test_hard_actor_ceiling_is_reserved_before_launch(self):
+        base = 'https://api.apify.com/v2'
+        for platform, url, env, expected, ceiling in (
+            ('ok', 'https://ok.ru/group/1', {}, 'usd_budget_exhausted', None),
+            ('facebook', 'https://facebook.com/nasa', {'ARGUS_APIFY_MAX_USD_PER_RUN_FACEBOOK': '0'}, 'usd_budget_exhausted', None),
+            ('facebook', 'https://facebook.com/nasa', {'ARGUS_APIFY_MAX_USD_PER_RUN_FACEBOOK': '0.01'}, 'no_public_posts', 0.01),
+        ):
+            source = {'platform': platform, 'url': url, 'id': platform}
+            with self.subTest(platform=platform, env=env), patch.dict(os.environ, {
+                **self.base_env, 'ARGUS_APIFY_DAILY_RUN_BUDGET': '100',
+                'ARGUS_APIFY_MONTHLY_USD_BUDGET': '0.08', **env,
+            }, clear=True), patch.object(chain, '_monthly_usage_usd', return_value=(0.0, '')), \
+                 patch.object(chain, 'run_actor', return_value=[]) as run:
+                _, attempt = asyncio.run(chain.try_provider('apify', base, 'fake', source, 2))
+                self.assertEqual(attempt['status'], expected)
+                if ceiling is None:
+                    run.assert_not_called()
+                else:
+                    self.assertEqual(run.call_args.kwargs['max_charge_usd'], ceiling)
 
     def test_usd_reservation_is_atomic_across_processes(self):
         env = {

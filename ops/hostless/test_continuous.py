@@ -249,6 +249,15 @@ class ContinuousTests(unittest.TestCase):
                 child.proc.poll.return_value=0
             finally:child.close()
 
+    def test_http_fallback_child_keeps_chromium_disabled_explicitly(self):
+        with patch('continuous.subprocess.Popen',return_value=Mock()) as spawn:
+            child=Child([self.catalog['sources'][0]],{}, {},lambda _: {},OPS,
+                        lane='cloud-http-fallback')
+            try:
+                self.assertIn('--http-only',spawn.call_args.args[0])
+                child.proc.poll.return_value=0
+            finally:child.close()
+
     def test_backpressure_reserves_results_and_preserves_collected_payloads(self):
         chosen=self.schedule.claim(time.time(),limit=100)
         self.assertLessEqual(len(chosen)*MAX_RESULT,MAX_SPOOL)
@@ -415,17 +424,19 @@ class ContinuousTests(unittest.TestCase):
             # Crawlee-ready cloud path must not schedule local Chromium browser-* lanes.
             self.assertTrue(any(True for _ in browser_jobs))
 
-    def test_crawlee_base_without_token_disables_local_browser_lanes(self):
+    def test_crawlee_base_without_token_preserves_http_only_native_lane(self):
         with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'facebook,vk,ok',
                                        'ARGUS_CRAWLEE_CLOUD_BASE_URL': 'https://crawlee.example/v2',
                                        'ARGUS_CLOUD_SKIP_LOCAL_BROWSER': '1',
                                        'ARGUS_CONTINUOUS_BROWSER_SOURCES': '2'}, clear=False):
             # Ensure missing token.
-            os.environ.pop('ARGUS_CRAWLEE_CLOUD_TOKEN', None)
+            for key in ('ARGUS_CRAWLEE_CLOUD_TOKEN','ARGUS_APIFY_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN'):
+                os.environ.pop(key,None)
             started=[]
             lanes=[]
-            def start(sources):
+            def start(sources,*,lane,**kwargs):
                 started.append(sources)
+                lanes.append(lane)
                 return Job(sources, ready=False)
             loop=Loop(schedule=self.schedule,pending=self.pending,start=start,
                       deliver=lambda item:None,assemble=lambda n:None,guard=lambda:None,
@@ -434,7 +445,10 @@ class ContinuousTests(unittest.TestCase):
             # Monkeypatch lane creation observation via start platforms only.
             loop.tick()
             facebook_jobs=[rows for rows in started if rows and rows[0]['platform']=='facebook']
-            self.assertEqual(facebook_jobs, [])
+            self.assertEqual(len(facebook_jobs),1)
+            self.assertEqual(len(facebook_jobs[0]),1)
+            self.assertIn('cloud-http-fallback',lanes)
+            self.assertFalse(any(lane.startswith('browser-') for lane in lanes))
 
     def test_schedule_coverage_emitted_and_priority_social_rotates(self):
         emitted=[]

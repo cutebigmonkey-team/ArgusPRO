@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -280,22 +281,22 @@ def _monthly_usage_usd(token):
     from source_adapters import http_json
     try:
         payload = http_json(f'{apify_base()}/users/me/usage/monthly', token=token)
-        data = _unwrap(payload) or {}
-        spent = None
-        for key in ('usageTotalUsd', 'totalUsageCreditsUsd', 'totalUsageUsd', 'monthlyUsageUsd'):
-            value = data.get(key)
-            if isinstance(value, (int, float)):
-                spent = float(value)
-                break
-        if spent is None and isinstance(data.get('usage'), dict):
-            usage = data['usage']
-            for key in ('USAGE_TOTAL_USD', 'totalUsd', 'SERVICE_USAGE_TOTAL_USD'):
-                value = usage.get(key)
-                if isinstance(value, (int, float)):
-                    spent = float(value)
-                    break
-        if spent is None:
+        data = _unwrap(payload)
+        if not isinstance(data, dict):
             raise ValueError('usage_shape_unknown')
+        # Read the monthly aggregate, never a daily line's subtotal.
+        fields = ('totalUsageCreditsUsdAfterVolumeDiscount',
+                  'totalUsageCreditsUsdBeforeVolumeDiscount',
+                  'usageTotalUsd', 'totalUsageCreditsUsd', 'totalUsageUsd', 'monthlyUsageUsd')
+        present = [(data, key) for key in fields if key in data]
+        usage = data.get('usage')
+        if not present and isinstance(usage, dict):
+            present = [(usage, key) for key in ('USAGE_TOTAL_USD', 'totalUsd', 'SERVICE_USAGE_TOTAL_USD')
+                       if key in usage]
+        spent = present[0][0][present[0][1]] if present else None
+        if type(spent) not in (int, float) or not math.isfinite(spent) or spent < 0:
+            raise ValueError('usage_shape_unknown')
+        spent = float(spent)
         with _APIFY_LOCK:
             _APIFY_USD_CACHE.update(fetched_at=now, spent=spent, error='')
         return spent, ''
@@ -319,14 +320,18 @@ def _apify_selective_ok(used, budget):
     return used < (budget * elapsed_fraction) + 1.0
 
 
-def _apify_reserve(token, source_ids=None):
+def _apify_reserve(token, source_ids=None, *, charge=None):
     """Atomically reserve one daily run slot in the persistent Supabase ledger."""
     budget = apify_budget()
     usd_budget = apify_monthly_usd_budget()
     reserve = apify_reserve_usd()
     interval = apify_min_interval_seconds()
-    if budget <= 0 or usd_budget <= 0 or reserve <= 0:
+    if budget <= 0 or not math.isfinite(usd_budget) or usd_budget <= 0 or not math.isfinite(reserve) or reserve <= 0:
         return False, 'budget_exhausted', 0.0
+    if charge is not None:
+        if not math.isfinite(charge) or charge <= 0:
+            return False, 'usd_budget_exhausted', 0.0
+        reserve = max(reserve, charge)
     spent, usage_error = _monthly_usage_usd(token)
     if spent is None:
         return False, 'usage_unavailable' if usage_error else 'budget_exhausted', 0.0
@@ -921,8 +926,10 @@ async def try_provider(name, base, token, sources, limit):
         attempt['status'] = 'actor_not_configured'
         return {s['id']: [] for s in sources}, attempt
     reserve = 0.0
+    charge = max_usd_per_run(platform) if name == 'apify' else None
     if name == 'apify':
-        allowed, reason, reserve = _apify_reserve(token, [s.get('id') for s in sources])
+        # The pinned Facebook cap already includes PPE startup. Never raise an explicit limit.
+        allowed, reason, reserve = _apify_reserve(token, [s.get('id') for s in sources], charge=charge)
         if not allowed:
             attempt['status'] = reason or 'budget_exhausted'
             return {s['id']: [] for s in sources}, attempt
@@ -930,10 +937,6 @@ async def try_provider(name, base, token, sources, limit):
     by_source = {s['id']: [] for s in sources}
     try:
         body = actor_input_many(platform, sources, limit)
-        charge = max_usd_per_run(platform) if name == 'apify' else None
-        # Facebook PPE needs headroom for actor-start (~$0.001) + a few posts.
-        if name == 'apify' and platform == 'facebook' and (charge or 0) < 0.02:
-            charge = 0.05
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge)
