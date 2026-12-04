@@ -1,4 +1,5 @@
 """Hostless integration: one fenced writer, bounded collectors, disposable index."""
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -45,6 +46,21 @@ def open_journal(dsn,schema,*,emit=lambda *args,**kwargs:None,stop=None):
     # Keep the pinned session-lock implementation; never reconnect or steal locks.
     from session_store import open_session
     return open_session(dsn,schema,emit,stop.wait if stop is not None else time.sleep)
+
+
+@contextmanager
+def _timed_pipeline(emit,phase,*,clock=time.monotonic):
+    """Emit low-volume phase timing without exposing data or changing policy."""
+    start=clock()
+    try:
+        yield
+    except Exception as error:
+        emit('pipeline_phase_finished',phase=phase,elapsed_ms=round((clock()-start)*1000),
+             status='error',error_type=error_type(error))
+        raise
+    else:
+        emit('pipeline_phase_finished',phase=phase,elapsed_ms=round((clock()-start)*1000),
+             status='ok')
 
 
 def run(w):
@@ -106,6 +122,12 @@ def run(w):
                 w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,
                        rows=boot['rows'],**w.measurement())
             feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False)
+            if w.os.environ.get('ARGUS_FEED_COMPACTION_DIAGNOSTICS')=='1':
+                def report_compaction(event,**fields):
+                    # Diagnostics must never affect the existing archive writer.
+                    try:w.emit(event,**fields)
+                    except Exception:pass
+                feed.compaction_observe=report_compaction
         with phases.phase('cursor_restoration'):
             feed.restore_cursors()
         with phases.phase('journal_verification'):
@@ -148,13 +170,16 @@ def run(w):
 
             def assemble(max_bytes):
                 with tempfile.TemporaryDirectory(prefix='argus-delivery-package-') as temporary:
+                    started=time.monotonic()
                     batch=w.assemble(schedule,Path(temporary),max_bytes=max_bytes)
                     if batch:
                         package,report=batch;pending.stage(package,report)
-                        w.emit('package_staged',run_id=report['run_id'],selected=len(report['sources']))
+                        w.emit('package_staged',run_id=report['run_id'],selected=len(report['sources']),
+                               elapsed_ms=round((time.monotonic()-started)*1000))
 
             def delivery(item):
-                pending.publish(fenced,item)
+                with _timed_pipeline(w.emit,'post_drive_publish'):
+                    pending.publish(fenced,item)
                 return item['report']
 
             def on_delivery():
@@ -174,21 +199,23 @@ def run(w):
                 # Give comments their slot before optional compaction/control
                 # work. Both paths still share the single fenced Drive writer.
                 try:
-                    comments.step(shared['catalog']['sources'])
-                    if comments.comments is not None and comments.status!='degraded':
-                        guard()
-                        space=pg_inventory(db)
-                        shared['pg']=space
-                        if space['admit_comment_bodies'] or space['prefer_reclaim']:
-                            comments.comments.tick(w.emit)
-                        # Always attempt Drive archival/purge while holding the writer lock.
-                        comments.comments.publish(fenced)
-                        if space['prefer_reclaim']:
-                            w.emit('pg_reclaim_preferred',level=space['level'],utilization=space['utilization'])
+                    with _timed_pipeline(w.emit,'comment_maintenance'):
+                        comments.step(shared['catalog']['sources'])
+                        if comments.comments is not None and comments.status!='degraded':
+                            guard()
+                            space=pg_inventory(db)
+                            shared['pg']=space
+                            if space['admit_comment_bodies'] or space['prefer_reclaim']:
+                                comments.comments.tick(w.emit)
+                            # Always attempt Drive archival/purge while holding the writer lock.
+                            comments.comments.publish(fenced)
+                            if space['prefer_reclaim']:
+                                w.emit('pg_reclaim_preferred',level=space['level'],utilization=space['utilization'])
                 except Exception as error:
                     guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 try:
-                    feed.maintenance(last_report)
+                    with _timed_pipeline(w.emit,'feed_derived_maintenance'):
+                        feed.maintenance(last_report)
                 except ValueError as error:
                     # Known archive compaction/checkpoint codes must not park the
                     # sole Drive executor behind maintenance_retry storms.

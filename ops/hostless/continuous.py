@@ -20,6 +20,7 @@ import time
 import uuid
 from schedule_store import MAX_RESULT,MAX_SPOOL
 from retry_after import retry_after
+from provider_outcomes import ProviderOutcomes
 
 
 def cloud_platforms():
@@ -77,6 +78,7 @@ class Child:
                  catchup=False,concurrency=1,lane='collector'):
         self.sources=sources;self.clock=clock
         self.emit=emit;self.lane=lane
+        self.provider_outcomes=ProviderOutcomes()
         self._push_collection_mode='history' if catchup else 'live'
         self.directory=tempfile.TemporaryDirectory(prefix='argus-source-lane-')
         self.root=Path(self.directory.name);self.started=clock()
@@ -124,7 +126,8 @@ class Child:
                 # Classification comes from the parent's actual command, not child
                 # output. Mixed live/catchup packages preserve their row modes.
                 payload['record']['push_collection_mode']=getattr(self,'_push_collection_mode','unknown')
-                schedule.stage(payload,time.time())
+                if schedule.stage(payload,time.time()):
+                    self.provider_outcomes.observe(source['platform'],payload['record'])
             except (ValueError,KeyError,TypeError) as error:
                 if str(error)=='result_spool_full':
                     schedule.renew_sources([source],time.time()+600)
@@ -148,7 +151,12 @@ class Child:
                 except ProcessLookupError:pass
                 try:self.proc.wait(timeout=5)
                 except Exception:pass
-    def close(self):self.stop();self.directory.cleanup()
+    def close(self):
+        self.stop()
+        try:
+            rows=self.provider_outcomes.take()
+            if rows:self.emit('collector_provider_outcomes',scope='durably_staged_source_attempt_reports',rows=rows)
+        finally:self.directory.cleanup()
 
 
 class Loop:
