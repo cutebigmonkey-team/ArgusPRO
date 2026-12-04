@@ -1,7 +1,7 @@
 import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
-import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
+import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 export const AUTH_TIMEOUT_MS=12000;
@@ -337,6 +337,60 @@ async function readBaseArchive() {
 export function readVerifiedBase() {
   return readBaseArchive();
 }
+const MAX_RECENT_FEED=2*1024*1024;
+// Producer keeps 150 rows where they fit, degrading to 100/50 as needed.
+const MAX_RECENT_PER_ORIGIN=150;
+const precisePostTime=value=>typeof value==='string'&&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+export async function verifyRecentFeed(envelope,now=Date.now()) {
+  const generated=Date.parse(envelope?.generated_at);
+  if(envelope?.schema!==1||typeof envelope.payload!=='string'||
+    !/^[a-f0-9]{64}$/.test(envelope.sha256||'')||!Number.isFinite(generated)||generated>now+60000)
+    throw new Error('Невірний покажчик свіжих публікацій.');
+  const head=envelope.head;
+  if(head!==null && (!fileId(head?.id)||!(/^[a-f0-9]{64}$/).test(head?.sha||'')||
+    !Number.isSafeInteger(head?.first)||!Number.isSafeInteger(head?.last)||head.first<1||head.first>head.last))
+    throw new Error('Невірний покажчик журналу.');
+  if(envelope.payload.length>MAX_RECENT_FEED)throw new Error('Завеликий покажчик публікацій.');
+  const bytes=new TextEncoder().encode(envelope.payload);
+  if(bytes.length>MAX_RECENT_FEED||await checksum(bytes)!==envelope.sha256)
+    throw new Error('Не збігається контрольна сума свіжих публікацій.');
+  const payload=JSON.parse(envelope.payload);
+  const rows=[],ids=new Set();
+  for(const origin of ['general','dsns']){
+    const list=payload?.[origin];
+    if(!Array.isArray(list)||list.length>MAX_RECENT_PER_ORIGIN)throw new Error('Невірна сторінка свіжих публікацій.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity;
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      if(post.origin!==origin||!post.id||ids.has(post.id)||post.sample||post.published_at_is_estimated||
+        ![null,'source','exact'].includes(post.published_at_precision??null)||!Number.isFinite(date)||date>now+60000||date>prior)
+        throw new Error('Невірний запис свіжої публікації.');
+      prior=date;ids.add(post.id);
+      // The verified index is the full publication-ranked prefix, not a 24-hour sample.
+      if(date<=now)rows.push(post);
+    }
+  }
+  return {items:rows,head,generatedAt:generated,sha:envelope.sha256};
+}
+export async function readRecentFeed() {
+  const current=generation;
+  let bytes;
+  if(authMode==='password'){
+    try {bytes=await authFetch('/api/drive/recent-feed',{raw:true,limit:MAX_RECENT_FEED});}
+    catch(error){if(error?.status!==404)throw error;}
+  }
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  if(!bytes){
+    const record=await named('recent-feed.json');
+    if(!record)return null;
+    bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_RECENT_FEED);
+  }
+  const result=await verifyRecentFeed(await parseJson(new TextDecoder().decode(bytes)));
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  return result;
+}
 async function loadArchive(basePromise,onProgress,onRecent) {
   const read=journal, current=generation;
   const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
@@ -382,8 +436,9 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     assertSession();
     return parseJson(new TextDecoder().decode(bytes));
   }
-  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024)))
-    .then(items=>{if(current===generation&&items.length)onRecent(items);}).catch(()=>{});
+  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
+    onReady:items=>{if(current===generation&&items.length)onRecent(items,head);},
+  })).catch(()=>{});
   const base=await basePromise;
   try {
     const head=await headPromise;

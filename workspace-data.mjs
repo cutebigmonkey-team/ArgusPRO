@@ -2,7 +2,7 @@
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
 import {captureLabel} from './catalog.mjs';
-import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
@@ -87,6 +87,57 @@ export function toPost(item) {
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
 }
+// Opaque, filter-scoped keyset; no offset and no dependence on ingest time.
+const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
+const cursorTime=post=>Number.isFinite(publicationTime(post.publicationAt))?publicationTime(post.publicationAt):null;
+const keyOf=post=>[cursorTime(post),post.id];
+function compareKeys([a,idA],[b,idB]) {
+  if(a!==b)return a===null?1:b===null?-1:b-a;
+  return idA<idB?-1:idA>idB?1:0;
+}
+function packCursor(value){
+  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
+    .replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+function readCursor(token,scope){
+  if(!/^[A-Za-z0-9_-]{1,4096}$/.test(token))return null;
+  try{
+    const [,bound,time,id]=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(
+      Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))));
+    const key=[time,id];
+    if(bound===scope&&(time===null||Number.isSafeInteger(time))&&typeof id==='string'&&id.length>0&&
+       packCursor([1,scope,...key])===token)return key;
+  }catch{/* Malformed or stale filter scope. */}
+  return null;
+}
+function cursorPage(rows,q,filterKey,saved,cache,estimated){
+  const search=cursorText(q.get('search')).trim();
+  const origin=q.get('origin');
+  const scope=JSON.stringify([filterKey,saved,search]);
+  const token=q.get('cursor');
+  const anchor=token?readCursor(token,scope):null;
+  if(token&&!anchor)return {posts:[],nextCursor:null,totalMatched:0,error:'invalid_cursor'};
+  const raw=q.get('limit');
+  const limit=raw&&/^\d{1,3}$/.test(raw)?Math.max(1,Math.min(50,Number(raw))):50;
+  if(!cache.has(scope)){
+    const ordered=rows.filter(p=>p.id&&(!saved||[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved)))&&(!search||(origin==='dsns'
+      ?[p.text,p.sourceName,p.region]:[p.text,p.title,p.sourceName])
+      .some(v=>cursorText(v).includes(search)))).map(p=>({p,key:estimated.has(p.id)?[null,p.id]:keyOf(p)}))
+      .sort((a,b)=>compareKeys(a.key,b.key));
+    if(cache.size>=8)cache.delete(cache.keys().next().value);
+    cache.set(scope,ordered);
+  }
+  const ordered=cache.get(scope);
+  let lo=0,hi=ordered.length;
+  if(anchor)while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(compareKeys(ordered[mid].key,anchor)<=0)lo=mid+1;
+    else hi=mid;
+  }
+  const page=ordered.slice(lo,lo+limit);
+  return {posts:page.map(row=>row.p),totalMatched:ordered.length,
+    nextCursor:lo+page.length<ordered.length?packCursor([1,scope,...page.at(-1).key]):null};
+}
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
     const time = Date.parse(value);
@@ -94,7 +145,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   };
   const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
-  const posts = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()].map(item=>{
+  const unique = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()];
+  const posts = unique.map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
     return toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
       region:item.region||source.region});
@@ -121,6 +173,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   }
   const matchCache = new Map();
   const encoded = new Map();
+  const cursorCache = new Map();
+  const estimated=new Set(unique.filter(p=>p.published_at_is_estimated||['estimated','approximate'].includes(p.published_at_precision)).map(p=>p.id));
   return function response(path) {
     const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
     if (encoded.has(cacheKey)) return encoded.get(cacheKey);
@@ -149,6 +203,9 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
+        if(u.pathname==='/api/posts'&&q.get('pagination')==='cursor'&&['general','dsns'].includes(q.get('origin'))){
+          body=cursorPage(match,q,filterKey,saved,cursorCache,estimated);break;
+        }
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
         const ordered=q.get('sort')==='discovered_at'?filtered.slice().sort(newest('discoveredAt')):filtered;
         body = {posts: ordered}; break;

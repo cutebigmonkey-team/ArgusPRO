@@ -69,9 +69,19 @@ export function createJournal() {
 // caller's loader verifies each immutable page's SHA before decoding it.
 // Journal arrival order is not publication order: late historical imports
 // never belong in the first screen.
-export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPages=3}={}) {
+export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPages=3,onReady}={}) {
   let cursor=head, expected=head?.last;
   const rows=new Map();
+  function recentRows() {
+    const dated=[];
+    for(const p of rows.values()){
+      if(p.sample||p.published_at_is_estimated||p.published_at_precision==='estimated'||!['general','dsns'].includes(p.origin))continue;
+      const date=Date.parse(p.published_at);
+      if(Number.isFinite(date)&&now-86400000<=date&&date<=now)dated.push({p,date});
+    }
+    const counts={general:0,dsns:0};
+    return dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id)).filter(({p})=>++counts[p.origin]<=100).map(({p})=>p);
+  }
   for(let n=0;cursor&&n<maxPages;n++){
     if(!fileId(cursor.id)||!(/^[a-f0-9]{64}$/).test(cursor.sha)||
        !Number.isSafeInteger(cursor.first)||!Number.isSafeInteger(cursor.last)||
@@ -93,13 +103,7 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
       if(row.id&&!rows.has(row.id))rows.set(row.id,row);
     }
     expected=cursor.first-1;cursor=page.previous;
+    onReady?.(recentRows());
   }
-  const dated=[];
-  for(const p of rows.values()){
-    if(p.sample||p.published_at_is_estimated||p.published_at_precision==='estimated'||!['general','dsns'].includes(p.origin))continue;
-    const date=Date.parse(p.published_at);
-    if(Number.isFinite(date)&&now-86400000<=date&&date<=now)dated.push({p,date});
-  }
-  const counts={general:0,dsns:0};
-  return dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id)).filter(({p})=>++counts[p.origin]<=100).map(({p})=>p);
+  return recentRows();
 }
