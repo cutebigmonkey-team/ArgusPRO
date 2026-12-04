@@ -1,5 +1,5 @@
 import {defaults,validatePreferences,formatDate,matchingPosts,tabs,profileDisplayName} from './preferences.mjs';
-import {createDevicePush} from './web-push.mjs';
+import {createDevicePush,createMobilePushPrompt} from './web-push.mjs';
 import {helpArticles} from './help.mjs';
 import {interfaceEnglish} from './interface-language.mjs';
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
@@ -15,6 +15,7 @@ const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
 
 export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}={}) {
   const devicePush=createDevicePush(drive.devicePushRequest);
+  const mobilePush=createMobilePushPrompt(devicePush);
   let preferences=defaults(),version=null,identity=null,epoch=0,observer=null,pageEpoch=0,system=null;
   let deliveredAt=0,seenErrors=new Set(),noticeQueue=[],timer=null,audioContext=null,saving=false;
   const t=(uk,en)=>preferences.language==='en'?en:uk;
@@ -77,9 +78,11 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     });
     observer.observe(document.getElementById('app-root'),{childList:true,subtree:true});
     timer=setInterval(flushNotifications,1000);
+    if(globalThis.location?.hash!=='#/notifications')void mobilePush.offer({eligible:identity?.provider==='password',language:preferences.language}).catch(()=>{});
     return user;
   }
   function clear({revokeDevicePush=false}={}) {
+    mobilePush.close();
     if(revokeDevicePush)void devicePush.revokeOnLogout();
     epoch++;pageEpoch++;observer?.disconnect();observer=null;clearInterval(timer);timer=null;
     identity=null;preferences=defaults();version=null;system=null;seenErrors.clear();noticeQueue=[];deliveredAt=0;
@@ -412,6 +415,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     draw('general');
   }
   function mount(main,section='settings') {
+    if(section==='notifications')mobilePush.close();
     ++pageEpoch;main.replaceChildren();main.classList.add('control-center');main.classList.toggle('control-center--settings',section==='settings');
     main.classList.toggle('control-center--notifications',section==='notifications');
     const heading={personalization:['Персоналізація','Personalization'],profile:['Профіль','Profile'],settings:['Налаштування','Settings'],help:['Довідка','Help'],notifications:['Сповіщення','Notifications']}[section];

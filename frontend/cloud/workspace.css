@@ -211,3 +211,20 @@ html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;c
 .argus-push-post h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
 .argus-push-post p { margin: .4rem 0; white-space: pre-wrap; }
 .argus-push-post a { margin-inline-end: 1rem; }
+
+/* Device opt-in is a compact, non-modal card. Leave system permissions to
+   the button's actual tap and keep clear of the phone's home indicator. */
+.argus-mobile-push {
+  position:fixed; z-index:680; inset-inline:12px;
+  bottom:calc(12px + env(safe-area-inset-bottom,0px));
+  max-inline-size:34rem; margin-inline:auto; max-block-size:60dvh; overflow:auto;
+  color:var(--text-primary,#111827); background:var(--bg-surface,#fff);
+  border:1px solid var(--border-color,#d4dde7); border-radius:16px;
+  padding:16px; box-shadow:0 12px 36px #0004;
+}
+html.dark .argus-mobile-push {color:#f4f7fb;background:var(--graphite-raised,#182330);border-color:#4b5b70;}
+.argus-mobile-push h2 {font-size:1.05rem;margin:0 0 8px;}
+.argus-mobile-push p {margin:0 0 12px;overflow-wrap:anywhere;}
+.argus-mobile-push__actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.argus-mobile-push__actions button {min-block-size:44px;white-space:normal;}
+.argus-mobile-push__status:empty {display:none;}

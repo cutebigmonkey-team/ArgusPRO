@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {createDevicePush,decodeApplicationKey} from './web-push.mjs';
+import {createDevicePush,decodeApplicationKey,createMobilePushPrompt,mobileDevice} from './web-push.mjs';
 
 const public_key=Buffer.concat([Buffer.from([4]),Buffer.alloc(64,23)]).toString('base64url');
 const config={ready:true,public_key};
@@ -102,4 +102,62 @@ test('worker push uses fixed generic lock-screen copy and exact same-origin post
   sameOrigin=[{url:'https://evil.fixture.invalid/',focus:()=>focus.push('evil')},{url:'https://argus.fixture.invalid/#/comments',navigate:async url=>{assert.equal(url,opened[0]);return {focus:()=>focus.push('argus')};}}];
   handlers.notificationclick({...ev(),notification});await wait;
   assert.equal(closed,2);assert.deepEqual(focus,['argus']);assert.equal(opened.length,1);
+});
+
+function mobilePromptFixture({ua='Android',state='ready',enabled='active'}={}){
+  const stored=new Map(),seen=[],buttons=()=>body.children[0]?.children[2].children||[];
+  let checked=0, called=0,now=1740000000000;
+  function element(tag){
+    return {tag,children:[],attrs:{},append(...children){this.children.push(...children);for(const c of children)if(typeof c==='object')c.parent=this;},
+      remove(){this.parent.children=this.parent.children.filter(c=>c!==this);},setAttribute(k,v){this.attrs[k]=v;}};
+  }
+  const body=element('body');
+  const env={navigator:{userAgent:ua},document:{body,createElement:element},
+    localStorage:{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)}};
+  const device={check({eligible}){assert.equal(eligible,true);checked++;return Promise.resolve(state);},
+    enable(lang){called++;seen.push(lang);return Promise.resolve(enabled);}};
+  return {body,buttons,env,device,seen,counts:()=>[checked,called],advance:ms=>{now+=ms;},
+    change:next=>{state=next;}, get prompt(){return createMobilePushPrompt(device,{env,clock:()=>now});}};
+}
+test('mobile login offers explicit device permission, never automatically opens it or repeats a dismissed prompt',async()=>{
+  const f=mobilePromptFixture();
+  const optIn=f.prompt;
+  await optIn.offer({eligible:false});
+  assert.deepEqual(f.counts(),[0,0]);
+  await optIn.offer({eligible:true});
+  assert.deepEqual(f.counts(),[1,0]);
+  assert.equal(f.buttons()[0].textContent,'Дозволити сповіщення');
+  f.buttons()[0].onclick();
+  assert.deepEqual(f.counts(),[1,1],'subscribe begins in the tap handler');
+  await Promise.resolve();
+  assert.equal(f.body.children.length,0);
+  await optIn.offer({eligible:true});f.buttons()[1].onclick();
+  await f.prompt.offer({eligible:true});assert.equal(f.body.children.length,0);
+  f.advance(4*86400*1000);
+  await f.prompt.offer({eligible:true});
+  assert.equal(f.body.children.length,1);
+});
+test('iPhone install guidance and actual consent are separate; iPad desktop UA is still detected',async()=>{
+  const f=mobilePromptFixture({ua:'iPhone',state:'install'});
+  await f.prompt.offer({eligible:true});
+  assert.match(f.body.children[0].children[1].textContent,/На початковий екран/);
+  assert.equal(f.buttons().length,1);
+  f.buttons()[0].onclick();
+  f.change('ready');
+  await f.prompt.offer({eligible:true,language:'en'});
+  assert.equal(f.buttons()[0].textContent,'Allow notifications');
+  f.buttons()[0].onclick();await Promise.resolve();
+  assert.deepEqual(f.seen,['en']);
+  assert.equal(mobileDevice({navigator:{platform:'MacIntel',maxTouchPoints:5}}),true);
+});
+test('desktop, unready gateway, and a signed-out pending check never offer phone enrollment',async()=>{
+  const desktop=mobilePromptFixture({ua:'Chrome Windows'});await desktop.prompt.offer({eligible:true});
+  assert.deepEqual(desktop.counts(),[0,0]);
+  const unavailable=mobilePromptFixture({state:'server'});await unavailable.prompt.offer({eligible:true});
+  assert.equal(unavailable.body.children.length,0);
+  let resolve;
+  const f=mobilePromptFixture();
+  const p=createMobilePushPrompt({check:()=>new Promise(r=>{resolve=r;})},{env:f.env});
+  const pending=p.offer({eligible:true});p.close();resolve('ready');await pending;
+  assert.equal(f.body.children.length,0);
 });
