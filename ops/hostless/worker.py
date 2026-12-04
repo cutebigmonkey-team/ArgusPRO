@@ -233,8 +233,11 @@ class Pending:
         if row is None:return None
         memory_phase('pending_loaded')
         blob=bytes(row['package'])
-        if hashlib.sha256(blob).hexdigest()!=row['digest']:raise ValueError('pending_checksum')
-        report=json.loads(row['report'])
+        from continuous import DeferredPackage
+        if hashlib.sha256(blob).hexdigest()!=row['digest']:raise DeferredPackage('pending_checksum')
+        try:report=json.loads(row['report'])
+        except ValueError:raise DeferredPackage('pending_report_invalid') from None
+        if not isinstance(report,dict):raise DeferredPackage('pending_report_invalid')
         if 'archive_attempt_at' not in report:
             # Persist deterministic normalization time before any upload. Retries
             # reuse immutable page names instead of accumulating orphan versions.
@@ -397,7 +400,11 @@ def assemble(schedule,output,max_bytes=2*1024**2):
     with source.open('w',encoding='utf-8') as stream:
         for post in posts.values():stream.write(json.dumps(post,ensure_ascii=False)+'\n')
     media=output/'media';media.mkdir()
-    package=output/'package.zip';pack(source,media,package)
+    package=output/'package.zip'
+    try:pack(source,media,package)
+    except ValueError:
+        from continuous import DeferredPackage
+        raise DeferredPackage('staged_package_validation_failed') from None
     report={'format':'argus-collection-report-v1','run_id':'hostless-'+uuid.uuid4().hex,
             'updated_at':datetime.now(timezone.utc).isoformat(),'sources':rows,
             'state_updates':updates,'incremental':True,'live_lane':'all','poll_target_seconds':300,'poll_headroom_seconds':30,

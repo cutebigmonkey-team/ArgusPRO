@@ -20,8 +20,14 @@ class ResultSpoolBatchingTests(unittest.TestCase):
                         (sid,json.dumps(source),'{}',1,int(enabled)))
         payload={'token':sid+'-token','record':{'source_id':sid,'url':url},'posts':[]}
         if stage_only:payload['record']['bootstrap_stage_only']=True
+        raw=json.dumps(payload)
+        if len(raw.encode('utf-8'))<blob_bytes:
+            payload['padding']=''
+            overhead=len(json.dumps(payload).encode('utf-8'))
+            payload['padding']='x'*max(0,blob_bytes-overhead)
+            raw=json.dumps(payload)
         self.db.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',
-                        (sid,payload['token'],json.dumps(payload),blob_bytes,created))
+                        (sid,payload['token'],raw,len(raw.encode('utf-8')),created))
         self.db.commit()
         return payload
 
@@ -35,13 +41,13 @@ class ResultSpoolBatchingTests(unittest.TestCase):
             queries.append((sql,args))
             return real(sql,args)
         with patch.object(self.schedule,'execute',side_effect=trace):
-            self.assertEqual(self.schedule.pending(max_bytes=160),good[:2])
+            self.assertEqual(self.schedule.pending(max_bytes=sum(len(json.dumps(r).encode('utf-8')) for r in good[:2])),good[:2])
         meta=[(q,args) for q,args in queries if 'WITH page AS' in q]
         self.assertEqual(len(meta),2)
         self.assertIn('(created_at,source_id)>(?,?)',meta[1][0])
         self.assertEqual(meta[1][1],(1.,f'held:{ASSEMBLY_PAGE-1:03}',ASSEMBLY_PAGE))
-        bodies=[args for q,args in queries if 'WHERE (source_id,token,bytes,created_at) IN' in q]
-        self.assertEqual([args[::4] for args in bodies],[('next:a','next:b')])
+        bodies=[args for q,args in queries if 'WHERE (source_id,token,bytes) IN' in q]
+        self.assertEqual([args[::3] for args in bodies],[('next:a','next:b')])
         self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_results').fetchone()[0],ASSEMBLY_PAGE+5)
 
     def test_order_and_first_oversize_behave_like_existing_scheduler(self):
@@ -51,14 +57,15 @@ class ResultSpoolBatchingTests(unittest.TestCase):
         self.assertEqual(self.schedule.pending(max_bytes=10),[first])
         # Existing policy checks a held row against the limit before skipping it.
         self.add_result('bigger_held',created=2.5,stage_only=True,enabled=False,blob_bytes=500)
-        self.assertEqual(self.schedule.pending(max_bytes=110),[first])
+        self.assertEqual(self.schedule.pending(max_bytes=len(json.dumps(first).encode('utf-8'))+5),[first])
 
     def test_bootstrap_same_source_and_normal_data_not_interpreted_as_a_marker(self):
         first=self.add_result('boot',stage_only=True)
         second=self.add_result('ordinary',created=2)
         second['record']['note']='text saying "bootstrap_stage_only"'
-        self.db.execute('UPDATE runtime_results SET payload=? WHERE source_id=?',
-                        (json.dumps(second),'ordinary'))
+        raw=json.dumps(second)
+        self.db.execute('UPDATE runtime_results SET payload=?,bytes=? WHERE source_id=?',
+                        (raw,len(raw.encode('utf-8')),'ordinary'))
         self.db.commit()
         self.assertEqual(self.schedule.pending(),[first,second])
 
@@ -66,7 +73,7 @@ class ResultSpoolBatchingTests(unittest.TestCase):
         self.add_result('changing')
         real=self.schedule.execute
         def interleave(sql,args=()):
-            if 'WHERE (source_id,token,bytes,created_at) IN' in sql:
+            if 'WHERE (source_id,token,bytes) IN' in sql:
                 real('UPDATE runtime_results SET token=? WHERE source_id=?',('different','changing'))
             return real(sql,args)
         with patch.object(self.schedule,'execute',side_effect=interleave):

@@ -14,8 +14,8 @@ from unittest.mock import Mock,patch
 
 OPS=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(OPS/x) for x in ('hostless','collect','drive','local-storage')]
-from continuous import Loop,Limits,Child,FencedStore
-from schedule_store import ScheduleStore,MAX_RESULT,MAX_SPOOL,iso
+from continuous import Loop,Limits,Child,FencedStore,DeferredPackage
+from schedule_store import ScheduleStore,MAX_RESULT,MAX_SPOOL,iso,ResultSpoolChanged
 from worker import Pending,assemble
 from indexed_journal import IndexedFeedJournal
 from test_publish import MemoryStore
@@ -71,6 +71,39 @@ class FairDriveExecutorTests(unittest.TestCase):
         future=self.Future()
         self.operations.append((fn,args,future))
         return future
+
+    def test_spool_identity_fault_defers_delivery_and_keeps_the_live_loop(self):
+        self.pending.prepare.side_effect=[None,None,self.item]
+        self.loop.assemble.side_effect=[ResultSpoolChanged('result_spool_changed_during_assembly'),None]
+        self.assertTrue(self.loop.tick())
+        self.assertEqual(self.loop.retry_at,2)
+        self.assertEqual(self.operations,[])
+        self.loop.emit.assert_any_call('delivery_package_deferred',category='spool_identity',
+                                       retry_seconds=2,queue_preserved=True)
+        self.pending.acknowledge.assert_not_called()
+        self.now=1
+        self.assertTrue(self.loop.tick())
+        self.assertEqual(self.pending.prepare.call_count,1)
+        self.now=2
+        self.assertTrue(self.loop.tick())
+        self.assertEqual(self.operations[-1][1],(self.item,))
+        self.pending.acknowledge.assert_not_called()
+
+    def test_invalid_pending_package_holds_row_but_does_not_rebuild(self):
+        self.pending.prepare.side_effect=DeferredPackage('pending_checksum')
+        self.assertTrue(self.loop.tick())
+        self.assertEqual(self.operations,[])
+        self.pending.acknowledge.assert_not_called()
+        self.loop.emit.assert_any_call('delivery_package_deferred',category='package_validation',
+                                       retry_seconds=2,queue_preserved=True)
+
+    def test_lost_writer_still_stops_on_package_error(self):
+        self.pending.prepare.side_effect=DeferredPackage('pending_checksum')
+        self.loop.guard.side_effect=[None,RuntimeError('writer_fence_lost')]
+        with self.assertRaisesRegex(RuntimeError,'writer_fence_lost'):
+            self.loop.tick()
+        self.assertEqual(self.operations,[])
+        self.pending.acknowledge.assert_not_called()
 
     def test_due_maintenance_gets_single_slot_under_continuous_post_backlog(self):
         self.loop.tick()
@@ -267,6 +300,8 @@ class ContinuousTests(unittest.TestCase):
         original=self.schedule.pending()
         self.schedule.execute('UPDATE runtime_results SET bytes=?',(MAX_SPOOL//6,));self.db.commit()
         self.assertEqual(self.schedule.claim(time.time(),limit=1),[])
+        # Undo the accounting-only pressure simulation before validating real bodies.
+        self.schedule.execute("UPDATE runtime_results SET bytes=length(CAST(payload AS BLOB))");self.db.commit()
         self.assertEqual(self.schedule.pending(max_bytes=MAX_SPOOL),original)
 
     def test_finishing_one_lane_cannot_release_another_live_lease(self):

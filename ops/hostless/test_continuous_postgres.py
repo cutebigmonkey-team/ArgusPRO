@@ -95,7 +95,13 @@ class ContinuousPostgres(unittest.TestCase):
                         ('sample','lease','{}',2,when))
         rounded=self.db.execute('SELECT created_at::text AS printed FROM runtime_results').fetchone()['printed']
         self.assertNotEqual(float(rounded),when)
-        self.assertEqual(self.queue.pending(),[{}])
+        self.db.execute('INSERT INTO runtime_results VALUES (%s,%s,%s,%s,%s)',
+                        ('earlier-id','lease','{"n":2}',7,when+0.0000002384185791))
+        self.db.execute('INSERT INTO runtime_results VALUES (%s,%s,%s,%s,%s)',
+                        ('a-first-id','lease','{"n":1}',7,when))
+        from unittest.mock import patch
+        with patch('schedule_store.ASSEMBLY_PAGE',1):
+            self.assertEqual(self.queue.pending(),[{'n':1},{},{'n':2}])
 
     def test_retry_payload_uses_exact_utf8_equality_in_postgres(self):
         import copy
