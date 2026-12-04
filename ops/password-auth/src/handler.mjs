@@ -62,7 +62,7 @@ async function readJson(request) {
   return text ? JSON.parse(text) : {};
 }
 
-export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, secureCookies = true}) {
+export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, push = null, secureCookies = true}) {
   const attempts = new Map();
 
   function rateLimited(key) {
@@ -223,6 +223,19 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         }
       }
 
+      if (url.pathname.startsWith('/api/push/')) {
+        // Writes need explicit authorization, never an ambient session cookie.
+        if (!allowedOrigins.includes(origin)) return json({error:'forbidden'},403,headers);
+        if (!request.headers.get('Authorization')?.startsWith('Bearer ')) return json({error:'auth_required'},401,headers);
+        const session = await sessionFrom(request);
+        if (!session) return json({error:'auth_required'},401,headers);
+        if (session.must_change) return json({error:'password_change_required'},403,headers);
+        if (!push) return request.method==='GET' && url.pathname==='/api/push/config'
+          ? json({ready:false},200,headers) : json({error:'push_unavailable'},503,headers);
+        const result=await push({request,path:url.pathname,session});
+        return json(result.data,result.status,headers);
+      }
+
       // Drive proxy requires a full session without forced password change.
       if (url.pathname.startsWith('/api/drive/')) {
         const session = await sessionFrom(request);
@@ -274,6 +287,8 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         404: 'Не знайдено.',
         409: 'Конфлікт даних архіву.',
         413: 'Завеликий запит.',
+        415: 'Непідтримуваний формат запиту.',
+        429: 'Забагато запитів. Спробуйте пізніше.',
         502: 'Сховище тимчасово недоступне.',
       };
       const stage = status === 502 && [

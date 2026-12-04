@@ -79,7 +79,7 @@ export class DriveReader {
     return (await this.credential()).token;
   }
 
-  async fetchDrive(path, limit = MAX_INDEX, signal = AbortSignal.timeout(14000)) {
+  async fetchDrive(path, limit = MAX_INDEX, signal = AbortSignal.timeout(14000), bounded = false) {
     const credential = await this.credential();
     let response;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -110,11 +110,32 @@ export class DriveReader {
       throw Object.assign(new Error(response.status === 404 ? 'not_found' : 'drive_read_failed'), {status: response.status});
     }
     const length = Number(response.headers.get('Content-Length') || 0);
-    if (length > limit) throw Object.assign(new Error('too_large'), {status: 413});
+    if (length > limit) {
+      await response.body?.cancel().catch(()=>{});
+      throw Object.assign(new Error('too_large'), {status: 413});
+    }
     let bytes;
     try {
-      bytes = Buffer.from(await response.arrayBuffer());
-    } catch {
+      if (bounded && response.body) {
+        const reader=response.body.getReader();
+        const chunks=[];
+        let total=0;
+        try {
+          while(true){
+            const {done,value}=await reader.read();
+            if(done)break;
+            total+=value.byteLength;
+            if(total>limit){
+              await reader.cancel().catch(()=>{});
+              throw Object.assign(new Error('too_large'),{status:413});
+            }
+            chunks.push(value);
+          }
+          bytes=Buffer.concat(chunks,total);
+        } finally {reader.releaseLock();}
+      } else bytes = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if(error?.status===413)throw error;
       throw upstreamError('drive_read_transport');
     }
     if (bytes.length > limit) throw Object.assign(new Error('too_large'), {status: 413});
@@ -130,14 +151,14 @@ export class DriveReader {
     this.known.add(this.folderId);
   }
 
-  async named(name) {
+  async named(name, limit=MAX_INDEX) {
     if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw Object.assign(new Error('bad_name'), {status: 400});
     const params = new URLSearchParams({
       q: `'${this.folderId}' in parents and trashed=false and name='${name}'`,
       pageSize: '2',
       fields: 'files(id,size,version,name,mimeType),nextPageToken',
     });
-    const {bytes} = await this.fetchDrive('files?' + params, MAX_INDEX);
+    const {bytes} = await this.fetchDrive('files?' + params, limit, undefined, limit<MAX_INDEX);
     const result = JSON.parse(bytes.toString('utf8'));
     if (result.files?.length > 1 || result.nextPageToken) {
       throw Object.assign(new Error('duplicate_index'), {status: 409});
@@ -158,11 +179,11 @@ export class DriveReader {
     this.known.add(id);
   }
 
-  async media(id, limit = MAX_MEDIA) {
+  async media(id, limit=MAX_MEDIA, {bounded=false}={}) {
     // The parent lookup, body fetch, and its retry share the same wall time.
     const signal = AbortSignal.timeout(14000);
     await this.ensureInFolder(id, signal);
-    return this.fetchDrive(`files/${id}?alt=media`, limit, signal);
+    return this.fetchDrive(`files/${id}?alt=media`, limit, signal, bounded);
   }
 
   async metadata(id, fields = 'id,name,size,version,mimeType') {
