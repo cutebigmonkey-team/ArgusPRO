@@ -5,6 +5,7 @@ import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
 import {assessment} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
+import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
@@ -65,6 +66,8 @@ function showLoginPanel(mode='google') {
     passwordError.textContent = '';
   }
 }
+const pushPost=createPushPostCard(document,location,history);
+pushPost.capture();
 if (location.hash === '#/archive') location.replace('./archive/');
 let generation = 0, booted = false, refreshTimer, response = null, snapshotDate, analysisDate, busy = false;
 let sources=[], sourceRevision=0, currentAnalysis=null;
@@ -252,6 +255,7 @@ window.ArgusCloud = {
     generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
+    pushPost.hide();
     activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
@@ -735,6 +739,7 @@ function syncChrome() {
   if (!ArgusCloud.authenticated) return;
   const app = document.getElementById('app-root');
   if (!app) return;
+  pushPost.render(app,activeSnapshot,{loading:archivePhase==='loading'||feedCatchingUp||initialFeedPending||hydrating,en:control.preferences().language==='en'});
   const en = control.preferences().language === 'en';
   const sidebar = app.querySelector('.sidebar');
   if (sidebar) {
@@ -827,6 +832,7 @@ function scheduleChrome() {
 new MutationObserver(scheduleChrome).observe(document.getElementById('app-root'), {childList:true, subtree:true});
 new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
+  if(pushPost.capture())scheduleChrome();
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
