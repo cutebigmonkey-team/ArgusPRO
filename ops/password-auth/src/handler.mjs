@@ -156,6 +156,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         return json({
           authenticated: true,
           username: identity.display || identity.username,
+          account_id: identity.username,
           role: identity.role,
           must_change_password: identity.must_change,
           session_token: session.token,
@@ -167,6 +168,10 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+        // Trusted non-browser clients may continue to revoke their explicit bearer.
+        if (origin ? !allowedOrigins.includes(origin) : !request.headers.get('Authorization')?.startsWith('Bearer ')) {
+          return json({error:'forbidden'},403,headers);
+        }
         const session = await sessionFrom(request);
         if (session) {
           await store.deleteSessionAsync(session.token);
@@ -176,6 +181,25 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           ...headers,
           'Set-Cookie': cookieHeader('', 0, secureCookies),
         });
+      }
+
+      if (request.method === 'POST' && url.pathname === '/api/auth/resume') {
+        // Dedicated browser operation: an allowlisted Origin, a preflighted JSON
+        // request and the host-only HttpOnly cookie are all required.
+        if (!allowedOrigins.includes(origin) || request.headers.has('Authorization') ||
+            !/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
+          return json({error:'forbidden'},403,headers);
+        }
+        if (!readCookie(request)) return json({authenticated:false},401,headers);
+        const session = await sessionFrom(request);
+        if (!session) return json({authenticated:false},401,headers);
+        const expiresIn = session.expires - Math.floor(Date.now() / 1000);
+        if (expiresIn <= 0) return json({authenticated:false},401,headers);
+        // No Set-Cookie, renewal, or change in privileges. The bearer is
+        // restored into the current document's memory only.
+        return json({authenticated:true, username:session.display || session.username,
+          account_id:session.username, role:session.role, must_change_password:!!session.must_change,
+          session_token:session.token, expires_in:expiresIn},200,headers);
       }
 
       if (request.method === 'GET' && url.pathname === '/api/auth/session') {

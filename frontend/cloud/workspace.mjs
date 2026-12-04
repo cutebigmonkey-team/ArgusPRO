@@ -11,7 +11,7 @@ import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
 import {createRecentFeedRetry} from './journal.mjs';
 
-const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
+const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
 const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
@@ -261,7 +261,7 @@ window.ArgusCloud = {
     feedUnread.reset();
     feedAutoMore.clear();
     comments.clear();
-    generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
+    generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession({revoke:options.revoke===true}); reports.clear(); response = null;
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
     pushPost.hide();
@@ -600,7 +600,7 @@ button.onclick = async () => {
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {stopLoginWait(); syncLoginButtons();}
 };
-document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout();
+document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout('',{revoke:true});
 passwordPanel.addEventListener('submit', async event => {
   event.preventDefault();
   if(!passwordProbeDone || !canUsePassword() || passwordFields.disabled) return;
@@ -615,7 +615,7 @@ passwordPanel.addEventListener('submit', async event => {
       document.getElementById('login-password-input').value,
     );
     if (current !== generation) return;
-    bindArchiveScope('password:' + username.trim().toLocaleLowerCase('uk-UA'));
+    bindArchiveScope('password:' + (result.account_id || username.trim().toLocaleLowerCase('uk-UA')));
     document.getElementById('login-password-input').value = '';
     if (result.must_change_password || drive.requiresPasswordChange()) {
       showLoginPanel('change');
@@ -658,7 +658,7 @@ login.addEventListener('click', event => {
   toggle.setAttribute('aria-pressed',String(show));
 });
 document.getElementById('cloud-alerts').onclick=()=>{location.hash='#/notifications';document.getElementById('cloud-alerts').hidden=true;};
-document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
+document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout('',{revoke:true});
 document.getElementById('cloud-refresh').onclick = refresh;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const menu = document.getElementById('cloud-menu');
@@ -975,7 +975,18 @@ window.addEventListener('hashchange', () => {
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
+async function restorePasswordWorkspace() {
+  const current=generation;
+  const resumed=await drive.resumePasswordSession();
+  if (!resumed || current!==generation || ArgusCloud.authenticated) return;
+  bindArchiveScope('password:'+resumed.account_id);
+  if (resumed.must_change_password) {showLoginPanel('change');return;}
+  try {await openAuthenticatedSession(current);}
+  catch(error) {if(current===generation) ArgusCloud.logout(error.message);}
+}
 window.addEventListener('pagehide', () => ArgusCloud.logout('', {retainArchive:true}));
+window.addEventListener('pageshow',event=>{if(event.persisted)void restorePasswordWorkspace();});
+void restorePasswordWorkspace();
 startRuntimePerf();
 startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();

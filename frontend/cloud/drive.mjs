@@ -24,6 +24,7 @@ let analysisCache=null;
 let descriptiveCache=null;
 let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
 const controllers=new Set(), urls=new Set();
+let passwordResume=null;
 const config=window.ARGUS_CLOUD_CONFIG || {};
 function authBase() {
   try {
@@ -109,7 +110,14 @@ export function prepareSignIn() {
   }).finally(()=>{prepareSignIn.pending=null;});
   return prepareSignIn.pending;
 }
-export function clearSession() {
+export function cancelPasswordResume() {
+  const pending=passwordResume;
+  passwordResume=null;
+  pending?.controller.abort();
+}
+export function clearSession({revoke=false}={}) {
+  const mayHaveCookie=Boolean(token || passwordResume);
+  cancelPasswordResume();
   archiveFlight=null;
   analysisCache=null;
   descriptiveCache=null;
@@ -118,14 +126,16 @@ export function clearSession() {
   generation++; journal=createJournal(); clearLiveReplay(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
-  if(previous && authBase()) {
+  if(revoke && mayHaveCookie && authBase()) {
     void fetch(new URL('/api/auth/logout', authBase()), {
-      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
-      headers:{Authorization:'Bearer '+previous},
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error', keepalive:true,
+      headers:{'Content-Type':'application/json',...(previous?{Authorization:'Bearer '+previous}:{})},
+      body:'{}',
     }).catch(()=>{});
   }
 }
 export function signIn() {
+  cancelPasswordResume();
   if (!secure) return Promise.reject(new Error('Вхід дозволений лише через HTTPS.'));
   if (!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
   if (!window.google?.accounts?.oauth2) return Promise.reject(new Error('Вхід Google ще не завантажився. Спробуйте знову.'));
@@ -145,6 +155,7 @@ export function signIn() {
   });
 }
 export async function passwordSignIn(username, password) {
+  cancelPasswordResume();
   if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
   const base=authBase();
   if (!base) throw new Error('Сервер логіна ще не підключено власником.');
@@ -174,6 +185,43 @@ export async function passwordSignIn(username, password) {
   } finally {
     timed.done();
   }
+}
+export function resumePasswordSession() {
+  const base=authBase();
+  if (!secure || !base || token) return Promise.resolve(null);
+  if (passwordResume) return passwordResume.promise;
+  const current=generation, started=Date.now(), controller=new AbortController();
+  const pending={controller,promise:null};
+  passwordResume=pending;
+  const timeout=setTimeout(()=>controller.abort(),Math.min(AUTH_TIMEOUT_MS,4000));
+  pending.promise=(async()=>{
+    try {
+      const response=await fetch(new URL('/api/auth/resume',base),{
+        method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+        headers:{'Content-Type':'application/json'}, body:'{}', signal:controller.signal,
+      });
+      if (!response.ok) return null;
+      const data=await response.json();
+      if (passwordResume!==pending || controller.signal.aborted || current!==generation || token) return null;
+      if (typeof data?.session_token!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(data.session_token) ||
+          typeof data.account_id!=='string' || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(data.account_id) ||
+          !Number.isSafeInteger(data.expires_in) || data.expires_in<=0 || data.expires_in>3600 ||
+          started+data.expires_in*1000<=Date.now()) return null;
+      passwordIdentity=verifiedPasswordIdentity(data);
+      authMode='password';
+      sessionToken=data.session_token;
+      mustChangePassword=!!data.must_change_password;
+      token='password-session';
+      expires=started+data.expires_in*1000;
+      return {account_id:data.account_id,must_change_password:mustChangePassword};
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      if(passwordResume===pending)passwordResume=null;
+    }
+  })();
+  return pending.promise;
 }
 export async function changePassword(currentPassword, newPassword) {
   const base=authBase();
