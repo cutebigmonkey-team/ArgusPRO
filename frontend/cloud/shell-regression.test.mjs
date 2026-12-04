@@ -228,3 +228,16 @@ test('cabinet generates a report from the authenticated archive independently of
   await assert.rejects(load,e=>e===expired);
   assert.equal(denied,expired);
 });
+
+test('Notifications is a first-class cloud sidebar route and stays compact on phones',()=>{
+  const sidebar=readFileSync(new URL('../src/layout/Sidebar.cpp',import.meta.url),'utf8');
+  const router=readFileSync(new URL('../src/main.cpp',import.meta.url),'utf8');
+  const controls=readFileSync(new URL('./control-center.css',import.meta.url),'utf8');
+  assert.match(sidebar, /\{"Сповіщення", routes::kNotifications, "bell", false\}/);
+  assert.match(sidebar, /if \(active\) dom::setAttr\(row, "aria-current", "page"\)/);
+  assert.match(sidebar, /if \(!deployment::cloud && item\.path == routes::kNotifications\) continue/);
+  assert.match(router, /\{"settings", "personalization", "profile", "help", "notifications"\}/);
+  assert.match(controls, /notifications \.control-grid\s*\{\s*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(controls, /@media \(max-width:560px\)\s*\{\s*\.control-center--notifications \.control-grid\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(controls, /\.control-center--notifications \.settings-card\s*\{[\s\S]*?background:var\(--graphite-raised,var\(--bg-surface\)\)/);
+});
