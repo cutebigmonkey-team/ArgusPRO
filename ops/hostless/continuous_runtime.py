@@ -115,7 +115,7 @@ def run(w):
                 raise StartupCheckFailed('archive_writer_cutover_not_confirmed')
     os.environ['ARGUS_ANONYMOUS_ONLY']='1'
     lock=threading.RLock()
-    store=None;journal=None;feed=None;loop=None;comments=None
+    store=None;journal=None;feed=None;loop=None;comments=None;warm_cache=None
     def guard():
         with lock:journal.check_session()
     try:
@@ -170,7 +170,21 @@ def run(w):
                     return
                 w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,
                        rows=boot['rows'],**w.measurement())
-            try:feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False)
+            warm_options={}
+            if os.getenv('ARGUS_WARM_INDEX_READ')=='1':
+                from warm_index_drive import from_environment as open_warm_cache
+                def read_only_warm_guard():
+                    guard()
+                    raise ValueError('warm_runtime_read_only')
+                guard()
+                try:
+                    warm_cache=open_warm_cache(archive_root=store.root,write_guard=read_only_warm_guard)
+                except Exception as error:
+                    # Optional credentials/configuration cannot block verified canonical replay.
+                    w.emit('warm_index_configuration_unavailable',error_type=error_type(error))
+                if warm_cache is not None:
+                    warm_options={'warm_read':True,'warm_cache':warm_cache}
+            try:feed=IndexedFeedJournal(fenced,observe=index_observe,restore_cursors=False,**warm_options)
             finally:
                 if bootstrap is not None:
                     try:bootstrap.close()
@@ -453,6 +467,8 @@ def run(w):
         w.emit('worker_shutdown',pending_preserved=True)
     finally:
         resources=[('pipeline',loop),('comments',comments),('index',feed),
+                   # The private adapter owns an independent Drive OAuth transport.
+                   ('warm_drive_client',getattr(warm_cache,'_service',None)),
                    ('drive_client',getattr(store,'service',None)),('writer_session',journal)]
         for name,resource in resources:
             if resource is None:continue

@@ -263,9 +263,76 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(set(started),set(PHASES)-{'preflight_archive_read','runtime_import','comments_initialization','comments_synchronization'})
         self.assertEqual(set(started),set(completed))
 
+    def test_warm_index_is_default_off_even_with_cache_env(self):
+        os.environ['ARGUS_WARM_INDEX_DRIVE_OAUTH']=SECRET
+        with patch('warm_index_drive.from_environment') as open_cache, \
+             patch.object(runtime,'IndexedFeedJournal',wraps=runtime.IndexedFeedJournal) as constructor:
+            runtime.run(worker)
+        open_cache.assert_not_called()
+        self.assertNotIn('warm_read',constructor.call_args.kwargs)
+        self.assertEqual(self.store.files,self.before_drive)
+
+    def test_bad_opt_in_cache_runs_verified_canonical_rebuild(self):
+        os.environ['ARGUS_WARM_INDEX_READ']='1'
+        cache=SimpleNamespace(root='fake-private-cache',archive_root=self.store.root,
+                              _service=SimpleNamespace(close=Mock()))
+        def open_cache(*,archive_root,write_guard):
+            self.assertEqual(archive_root,self.store.root)
+            self.journal.check_session.assert_called()
+            before=self.journal.check_session.call_count
+            with self.assertRaisesRegex(ValueError,'warm_runtime_read_only'):
+                write_guard()
+            self.assertEqual(self.journal.check_session.call_count,before+1)
+            return cache
+        from indexed_journal import load_base_snapshot
+        with patch('warm_index_drive.from_environment',side_effect=open_cache), \
+             patch('warm_index.restore_descendant',side_effect=ValueError(SECRET)) as restore, \
+             patch('indexed_journal.load_base_snapshot',wraps=load_base_snapshot) as canonical:
+            runtime.run(worker)
+        restore.assert_called_once()
+        canonical.assert_called_once()
+        cache._service.close.assert_called_once()
+        phases=[e.get('phase') for e in self.events]
+        self.assertIn('index_bootstrap_warm_fallback',phases)
+        self.assertNotIn('index_bootstrap_warm_hit',phases)
+        self.assertIn('startup_completed',[e['event'] for e in self.events])
+        self.assertEqual(self.store.files,self.before_drive)
+        self.assertNotIn(SECRET,json.dumps(self.events))
+
+    def test_existing_verified_warm_index_skips_canonical_rebuild(self):
+        cache=MemoryStore()
+        cache.root='fake-private-cache';cache.archive_root=self.store.root
+        seed=runtime.IndexedFeedJournal(self.store,warm_read=True,warm_cache=cache)
+        try:
+            self.assertTrue(seed.seed_warm_index(enabled=True))
+        finally:
+            seed.close()
+        original=copy.deepcopy(cache.files)
+        os.environ['ARGUS_WARM_INDEX_READ']='1'
+        with patch('warm_index_drive.from_environment',return_value=cache), \
+             patch('indexed_journal.load_base_snapshot',side_effect=AssertionError('unexpected canonical rebuild')) as cold:
+            runtime.run(worker)
+        cold.assert_not_called()
+        self.assertIn('index_bootstrap_warm_hit',[e.get('phase') for e in self.events])
+        self.assertEqual(cache.files,original)
+        self.assertEqual(self.store.files,self.before_drive)
+
+    def test_invalid_opt_in_configuration_does_not_interrupt_startup(self):
+        os.environ['ARGUS_WARM_INDEX_READ']='1'
+        with patch('warm_index_drive.from_environment',side_effect=ValueError(SECRET)):
+            runtime.run(worker)
+        events=[e['event'] for e in self.events]
+        self.assertIn('warm_index_configuration_unavailable',events)
+        self.assertIn('startup_completed',events)
+        self.assertNotIn(SECRET,json.dumps(self.events))
+        self.assertEqual(self.store.files,self.before_drive)
+
     def test_preflight_does_not_acquire_writer_or_mutate(self):
         os.environ['ARGUS_RUNTIME_MODE']='preflight';os.environ.pop('ARGUS_ARCHIVE_WRITER_OWNER')
-        runtime.run(worker);self.open.assert_not_called();self.recover.assert_not_called()
+        os.environ['ARGUS_WARM_INDEX_READ']='1'
+        with patch('warm_index_drive.from_environment') as open_cache:
+            runtime.run(worker)
+        open_cache.assert_not_called();self.open.assert_not_called();self.recover.assert_not_called()
         self.assertEqual(self.store.files,self.before_drive);self.assertEqual(list(self.db.iterdump()),self.before_db)
 
     def test_preflight_read_failure(self):
