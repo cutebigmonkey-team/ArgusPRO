@@ -57,14 +57,15 @@ jobs:
           ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
         run: |
           PYTHONPATH=ops/ai python - <<'PY'
-          import asyncio, io, json, os, re, sys, tempfile, time
+          import asyncio, json, os, re, sqlite3, sys, tempfile, time, zlib
           from worker import Client, LEDGER, POINTER, VERSION, Worker, approved_text, content_hash
           from worker import from_environment, request_body, sha
           from publish import load_base_snapshot
           from drive_store import encoded
           from feed_journal import CHECKPOINT, HEAD, read_page, sequence
-          from stream_json import load as stream_load
           from hashlib import sha256
+          from contextlib import closing
+          from pathlib import Path
           from reporting import timestamp
 
           # Fixed names/codes only: never emit Drive names, IDs, error strings, policy or payloads.
@@ -89,6 +90,7 @@ jobs:
               'typesafe_replay_byte_limit': 'typesafe_replay_byte_limit',
               'typesafe_replay_row_limit': 'typesafe_replay_row_limit',
               'typesafe_replay_time_limit': 'typesafe_replay_time_limit',
+              'typesafe_replay_invalid_package': 'typesafe_replay_invalid_package',
               'feed_checkpoint_inside_page': 'feed_checkpoint_inside_page',
               'feed_checkpoint_mismatch': 'feed_checkpoint_mismatch',
               'feed_page_checksum': 'feed_page_checksum',
@@ -134,70 +136,120 @@ jobs:
           def replay_for_typesafe(store, base, *, page_limit=2048,
                                   byte_limit=512*1024**2, row_limit=250000,
                                   seconds=29*60, clock=time.monotonic):
+              # No raw page spool: keep only compressed rows needed by the
+              # exact archive snapshot, never history that is overwritten later.
+              # The first backward occurrence holds the latest full content;
+              # the last occurrence assigns the earliest sequence for sort order.
               deadline=clock()+seconds
+
+              def guard_time():
+                  if clock()>=deadline:
+                      raise ValueError('typesafe_replay_time_limit')
+
+              def pack(value):
+                  return zlib.compress(encoded(value),level=1)
+
+              def unpack(value):
+                  return json.loads(zlib.decompress(value))
+
               head=store.read_json(HEAD)
               checkpoint=base.get(CHECKPOINT)
               floor=sequence(checkpoint)
-              if sequence(head)<floor:
+              end=sequence(head)
+              if end<floor:
                   raise ValueError('feed_head_rollback')
               if len(base['items'])>row_limit:
                   raise ValueError('typesafe_replay_row_limit')
-              pages=[]
+              if end==floor:
+                  if head!=checkpoint:
+                      raise ValueError('feed_checkpoint_mismatch')
+                  guard_time()
+                  return base
+              if byte_limit<4096:
+                  raise ValueError('typesafe_replay_byte_limit')
+
               cursor=head
               observed_rows=len(base['items'])
-              with tempfile.TemporaryFile(mode='w+b') as spool:
-                  while sequence(cursor)>floor:
-                      if len(pages)>=page_limit:
-                          raise ValueError('typesafe_replay_page_limit')
-                      if clock()>=deadline:
-                          raise ValueError('typesafe_replay_time_limit')
-                      if cursor['first']<=floor:
-                          raise ValueError('feed_checkpoint_inside_page')
-                      observed_rows+=cursor['last']-cursor['first']+1
-                      if observed_rows>row_limit:
-                          raise ValueError('typesafe_replay_row_limit')
-                      page=read_page(store,cursor)
-                      raw=encoded(page)
-                      if spool.tell()+len(raw)>byte_limit:
-                          raise ValueError('typesafe_replay_byte_limit')
-                      pages.append((spool.tell(),len(raw)))
-                      spool.write(raw)
-                      cursor=page.get('previous')
-                      if len(pages)%64==0:
-                          print('typeSafe_verified_live_pages='+str(len(pages)),flush=True)
-                      del page,raw
-                  if cursor!=checkpoint:
-                      raise ValueError('feed_checkpoint_mismatch')
-                  if clock()>=deadline:
-                      raise ValueError('typesafe_replay_time_limit')
-                  if not pages:
-                      return base
-                  items={post['id']:post for post in base['items']}
-                  if len(items)!=len(base['items']):
-                      raise ValueError('duplicate_base_id')
-                  packages=list(base['packages'])
-                  package_ids=set(packages)
-                  deltas=dict(base.get('collection_deltas',{}))
-                  updated=base.get('updated_at')
-                  for offset,size in reversed(pages):
-                      if clock()>=deadline:
-                          raise ValueError('typesafe_replay_time_limit')
-                      spool.seek(offset)
-                      with io.TextIOWrapper(io.BytesIO(spool.read(size)),encoding='utf-8') as text:
-                          page=stream_load(text,item_consumer=lambda item:items.__setitem__(item['id'],item))
-                      package=page.get('package_id')
-                      if package and package not in package_ids:
-                          packages.append(package)
-                          package_ids.add(package)
-                      if package:
-                          deltas[package]=page.get('new_keys',[])
-                      updated=page.get('updated_at',updated)
-                  if clock()>=deadline:
-                      raise ValueError('typesafe_replay_time_limit')
-                  recent={package:deltas[package] for package in packages if package in deltas}
-                  print('typeSafe_verified_live_pages='+str(len(pages)),flush=True)
-                  return {**base,'items':list(items.values()),'packages':packages,'updated_at':updated,
-                          'collection_deltas':dict(list(recent.items())[-8:]),CHECKPOINT:head}
+              pages=0
+              missing=object()
+              updated=missing
+              try:
+                  with tempfile.TemporaryDirectory(prefix='typesafe-replay-') as temp, closing(
+                      sqlite3.connect(Path(temp)/'latest.sqlite')
+                  ) as index:
+                      index.execute('PRAGMA page_size=4096')
+                      index.execute('PRAGMA max_page_count='+str(byte_limit//4096))
+                      index.execute('PRAGMA journal_mode=OFF')  # disposable, never persisted across runs
+                      index.execute('PRAGMA temp_store=MEMORY') # bounded by the explicit row cap
+                      index.execute('PRAGMA cache_size=-8192')
+                      index.execute('CREATE TABLE posts (id TEXT PRIMARY KEY, first_seq INTEGER NOT NULL, payload BLOB NOT NULL)')
+                      index.execute('CREATE TABLE packages (id TEXT PRIMARY KEY, first_seq INTEGER NOT NULL, payload BLOB NOT NULL)')
+                      while sequence(cursor)>floor:
+                          if pages>=page_limit:
+                              raise ValueError('typesafe_replay_page_limit')
+                          guard_time()
+                          first,last=cursor['first'],cursor['last']
+                          if first<=floor:
+                              raise ValueError('feed_checkpoint_inside_page')
+                          observed_rows+=last-first+1
+                          if observed_rows>row_limit:
+                              raise ValueError('typesafe_replay_row_limit')
+                          page=read_page(store,cursor)
+                          for sequence_number,row in zip(range(last,first-1,-1),reversed(page['items'])):
+                              # Do not decompress or compress a superseded row; exact latest content stays untouched.
+                              updated_old=index.execute('UPDATE posts SET first_seq=? WHERE id=?',
+                                  (sequence_number,row['id'])).rowcount
+                              if not updated_old:
+                                  index.execute('INSERT INTO posts VALUES (?,?,?)', (row['id'],sequence_number,pack(row)))
+                          package=page.get('package_id')
+                          if package:
+                              if not isinstance(package,str):
+                                  raise ValueError('typesafe_replay_invalid_package')
+                              updated_old=index.execute('UPDATE packages SET first_seq=? WHERE id=?',
+                                  (first,package)).rowcount
+                              if not updated_old:
+                                  index.execute('INSERT INTO packages VALUES (?,?,?)',(package,first,pack(page.get('new_keys',[]))))
+                          if updated is missing and 'updated_at' in page:
+                              updated=page['updated_at']
+                          cursor=page.get('previous')
+                          pages+=1
+                          if pages%64==0:
+                              print('typeSafe_verified_live_pages='+str(pages),flush=True)
+                          del page
+                      if cursor!=checkpoint:
+                          raise ValueError('feed_checkpoint_mismatch')
+                      guard_time()
+                      items={post['id']:post for post in base['items']}
+                      if len(items)!=len(base['items']):
+                          raise ValueError('duplicate_base_id')
+                      # Overlays update base IDs without reordering them; new IDs append in
+                      # the same order in which a chronological replay first observes them.
+                      for identity,payload in index.execute('SELECT id,payload FROM posts ORDER BY first_seq'):
+                          guard_time()
+                          items[identity]=unpack(payload)
+                      packages=list(base['packages'])
+                      known=set(packages)
+                      packages.extend(identity for (identity,) in index.execute(
+                          'SELECT id FROM packages ORDER BY first_seq') if identity not in known)
+                      old_deltas=base.get('collection_deltas',{})
+                      recent={}
+                      for identity in reversed(tuple(dict.fromkeys(packages))):
+                          guard_time()
+                          row=index.execute('SELECT payload FROM packages WHERE id=?',(identity,)).fetchone()
+                          if row:
+                              recent[identity]=unpack(row[0])
+                          elif identity in old_deltas:
+                              recent[identity]=old_deltas[identity]
+                          if len(recent)>=8:
+                              break
+                      print('typeSafe_verified_live_pages='+str(pages),flush=True)
+                      return {**base,'items':list(items.values()),'packages':packages,
+                              'updated_at':base.get('updated_at') if updated is missing else updated,
+                              'collection_deltas':dict(reversed(tuple(recent.items()))),CHECKPOINT:head}
+              except sqlite3.Error as error:
+                  if getattr(error,'sqlite_errorcode',None)==sqlite3.SQLITE_FULL:
+                      raise ValueError('typesafe_replay_byte_limit') from None
+                  raise
 
           class CappedClient:
               def __init__(self, approved_body):
