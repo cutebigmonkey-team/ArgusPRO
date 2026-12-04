@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createJournal,readRecentJournalPreview} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,createRecentFeedRetry} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
@@ -96,4 +96,32 @@ test('fresh preview emits the first verified page before a slow second page', as
   assert.deepEqual(updates,[['fresh']]);
   release({items:[{...row,id:'old',published_at:new Date(now-86400001).toISOString()}],previous:null});
   assert.deepEqual((await replay).map(p=>p.id),['fresh']);
+});
+
+test('missing compact index recovers during an outstanding archive replay',async()=>{
+  let time=100,calls=0,finish;
+  const compact={sha:'digest',items:[{id:'fresh'}]};
+  const retry=createRecentFeedRetry(()=>{calls++;return calls===1?new Promise(r=>{finish=r;}):compact;},{now:()=>time,retryMs:12000,successMs:30000});
+  const first=retry.tryRead();
+  assert.equal(await retry.tryRead(),null);
+  finish(null);
+  assert.equal(await first,null);
+  time+=11999;
+  assert.equal(await retry.tryRead(),null);
+  time++;
+  assert.equal(await retry.tryRead(),compact);
+  time+=30000;
+  assert.equal(await retry.tryRead(),null,'unchanged data does not redraw the feed');
+  assert.equal(calls,3);
+});
+
+test('stale compact request cannot leak data or interfere after a session change',async()=>{
+  let finish,calls=0;
+  const retry=createRecentFeedRetry(()=>++calls===1?new Promise(r=>{finish=r;}):{sha:'new',items:[{id:'new-session'}]});
+  const old=retry.tryRead();
+  retry.reset();
+  assert.equal((await retry.tryRead()).items[0].id,'new-session');
+  finish({sha:'old',items:[{id:'old-session'}]});
+  assert.equal(await old,null);
+  assert.equal(await retry.tryRead(),null);
 });

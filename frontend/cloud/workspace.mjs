@@ -9,6 +9,7 @@ import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
+import {createRecentFeedRetry} from './journal.mjs';
 
 const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
 const mountControl=control.mount.bind(control);
@@ -264,7 +265,7 @@ window.ArgusCloud = {
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
     pushPost.hide();
-    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;recentIndexAvailable=false;recentStartupAsked=false;lastCompletePostRead=0;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -290,7 +291,7 @@ if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {chil
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
   sources=rows; activeSnapshot=snapshot; analysisWarning='';
   archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;
-  startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartupAsked=false;lastCompletePostRead=0;
+  startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; document.title = 'ARGUS';
@@ -318,6 +319,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   refreshTimer = setInterval(() => {
     if(document.hidden)return;
     if(feedLoad && onFeedRoute())scheduleChrome();
+    if(initialFeedPending||startupFeedBlocked)void requestStartupFeed(current);
     if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
   }, 1000);
   if(pendingArchive) {
@@ -361,7 +363,7 @@ function startupResponse(items) {
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
 }
 function publishStartupFeed(items,current,source,head) {
-  if(current!==generation||!initialFeedPending||!items.length)return;
+  if(current!==generation||!(initialFeedPending||startupFeedBlocked)||!items.length)return;
   const sequence=head?.last||0, prior=startupFeedHead?.last||0;
   if(startupFeedSource && (sequence<prior ||
      sequence===prior && (startupFeedHead?.sha!==head?.sha || source==='journal'&&startupFeedSource==='index')))return;
@@ -374,19 +376,19 @@ function publishStartupFeed(items,current,source,head) {
   if(onFeedRoute()&&booted)redraw();
   scheduleChrome();
 }
+const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
 async function requestStartupFeed(current) {
-  if(recentStartupAsked)return;
-  recentStartupAsked=true;
+  if(current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||!(initialFeedPending||startupFeedBlocked))return;
   try{
-    const index=await drive.readRecentFeed();
-    if(current!==generation)return;
-    if(index){
+    const index=await recentStartup.tryRead();
+    if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
+    if(index?.items?.length){
       recentIndexAvailable=true;
       publishStartupFeed(index.items,current,'index',index.head);
     }
   }catch(e){
     if(current===generation&&e.status===401)ArgusCloud.logout(e.message);
-    // A missing/invalid index must never prevent the verified journal fallback.
+    // Failed, absent or not-yet-published indexes retry independently of archive hydration.
   }
 }
 async function hydrateWorkspace(current) {
@@ -458,7 +460,7 @@ function update(snapshot,analysis,warning='') {
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
 let feedLoad=null, initialFeedPending=false, startupFeedBlocked=false, startupFeedResponse=null, startupFeedCounts=null;
-let startupFeedItems=null,startupFeedSource='',startupFeedHead=null,recentIndexAvailable=false,recentStartupAsked=false,lastCompletePostRead=0;
+let startupFeedItems=null,startupFeedSource='',startupFeedHead=null,recentIndexAvailable=false,lastCompletePostRead=0;
 function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
@@ -969,7 +971,7 @@ new MutationObserver(scheduleChrome).observe(document.getElementById('app-root')
 new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
   if(pushPost.capture())scheduleChrome();
-  if(ArgusCloud.authenticated&&initialFeedPending&&onFeedRoute())void requestStartupFeed(generation);
+  if(ArgusCloud.authenticated&&(initialFeedPending||startupFeedBlocked)&&onFeedRoute())void requestStartupFeed(generation);
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
