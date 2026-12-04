@@ -79,8 +79,9 @@ let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=fals
 const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
 function holdStartupPosts(path,hash,pending) {
-  if(!pending || !['#/','#/feed'].includes(hash) || !path.startsWith('/api/posts?'))return false;
-  return new URLSearchParams(path.split('?')[1]).get('origin')==='general';
+  if(!pending || !path.startsWith('/api/posts?'))return false;
+  const origin=new URLSearchParams(path.split('?')[1]).get('origin');
+  return hash==='#/dsns'?origin==='dsns':['#/','#/feed'].includes(hash)&&origin==='general';
 }
 const unreadMax=5000, unreadAge=24*60*60*1000;
 function createUnreadState(store,now=()=>Date.now()) {
@@ -239,7 +240,8 @@ window.ArgusCloud = {
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
-    if(holdStartupPosts(path,location.hash,initialFeedPending))return JSON.stringify({status:200,body:{posts:[]}});
+    if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked))
+      return startupFeedResponse?.(path)||JSON.stringify({status:200,body:{posts:[]}});
     return response(path);
   },
   archiveSnapshot() {return {snapshot:activeSnapshot, phase:initialFeedPending && onPostsRoute()?'loading':archivePhase, error:archiveError};},
@@ -256,7 +258,7 @@ window.ArgusCloud = {
     hydrating=false; analysisPending=false;
     this.keywords = createKeywords();
     pushPost.hide();
-    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -282,6 +284,7 @@ if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {chil
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
   sources=rows; activeSnapshot=snapshot; analysisWarning='';
   archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;
+  startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; document.title = 'ARGUS';
@@ -349,33 +352,45 @@ async function hydrateWorkspace(current) {
   const load=startFeedLoad(current,true);
   try {
     const basePromise=drive.readVerifiedBase();
+    const livePromise=drive.readArchive(basePromise,load.progress,items=>{
+      if(current!==generation||!initialFeedPending)return;
+      // Feed-only view: never pass this bounded slice to Analytics, reports,
+      // the AI archive or unread processing as a complete archive.
+      startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
+      startupFeedCounts={general:items.filter(p=>p.origin==='general').length,dsns:items.filter(p=>p.origin==='dsns').length};
+      if(onFeedRoute()&&booted)redraw();
+      scheduleChrome();
+    });
+    void livePromise.catch(()=>{});
     const base=await basePromise;
     if(current!==generation) return;
     if(base.items.length) applyInitialArchive(base);
-    const snapshot=await drive.readArchive(basePromise,load.progress);
+    const snapshot=await livePromise;
     load.finish();
     if(current!==generation) return;
     const same=snapshot===activeSnapshot;
     feedCatchingUp=false;initialFeedPending=false;
+    startupFeedBlocked=Boolean(snapshot.live_degraded);
+    if(!startupFeedBlocked){startupFeedResponse=null;startupFeedCounts=null;}
     if(snapshot!==base && !snapshot.live_degraded){
       const prior=new Set(base.items.map(post=>post.id));
       feedUnread.observe(snapshot.items,snapshot.items.filter(post=>!prior.has(post.id)));
     }
     applyInitialArchive(snapshot);
     archivePhase='ready'; archiveError='';
-    if(same){feedUnread.observe(snapshot.items);if(onPostsRoute())redraw();}
+    if(same){feedUnread.observe(snapshot.items);if(onFeedRoute())redraw();}
     scheduleChrome();
     ArgusCloud.syncAiArchive?.(activeSnapshot);
     await refreshAnalysis(activeSnapshot,current);
     void ArgusCloud.keywords.refresh();
   } catch(e) {
     if(current!==generation) return;
-    initialFeedPending=false;feedCatchingUp=false;
+    initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;
     if([401,403,404].includes(e.status)) ArgusCloud.logout(e.message);
     else if(activeSnapshot?.items?.length) {
       feedReadFailed=true;status.textContent=e.message;
       feedUnread.observe(activeSnapshot.items);
-      if(onPostsRoute())redraw();
+      if(onFeedRoute())redraw();
       scheduleChrome();
     }
     else {
@@ -383,7 +398,7 @@ async function hydrateWorkspace(current) {
       archiveError=e.message || 'Не вдалося завантажити архів. Спробуйте «Оновити».';
       status.textContent=archiveError;
       ArgusCloud.syncAiArchive?.(activeSnapshot);
-      if(location.hash==='#/' || location.hash==='#/feed') redraw();
+      if(onFeedRoute())redraw();
     }
   } finally {
     load.finish();
@@ -402,7 +417,7 @@ function update(snapshot,analysis,warning='') {
   scheduleChrome();
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
-let feedLoad=null, initialFeedPending=false;
+let feedLoad=null, initialFeedPending=false, startupFeedBlocked=false, startupFeedResponse=null, startupFeedCounts=null;
 function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
@@ -460,7 +475,11 @@ async function refresh() {
     const details=Date.now()-lastDetails>=60000;
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
-    feedReadFailed=false;scheduleChrome();
+    feedReadFailed=false;
+    const unblock=!!startupFeedBlocked&&!snapshot.live_degraded;
+    if(unblock){startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;}
+    scheduleChrome();
+    if(unblock&&snapshot===activeSnapshot&&onFeedRoute())redraw();
     if(snapshot!==activeSnapshot && (snapshot.items.length || !activeSnapshot?.items?.length)) {
       archivePhase='ready'; archiveError='';
       const ids=new Set((activeSnapshot?.items||[]).map(p=>p.id));
@@ -601,11 +620,12 @@ function syncFeedNotice(app,header) {
   let notice=app.querySelector('.feed-sync-notice');
   if(!header){notice?.remove();return;}
   const failure=activeSnapshot?.live_degraded;
-  const waitingForFirst=initialFeedPending && onPostsRoute();
-  const hasItems=Boolean(activeSnapshot?.items?.length) && !waitingForFirst;
+  const waitingForFirst=initialFeedPending&&onFeedRoute();
+  const previewCount=startupFeedCounts?.[location.hash==='#/dsns'?'dsns':'general']||0;
+  const hasItems=Boolean(activeSnapshot?.items?.length)&&!waitingForFirst&&!startupFeedBlocked;
   const showLoad=feedLoad && (feedLoad.initial || feedLoad.total>0 || Date.now()-feedLoad.started>=2000);
   const state=showLoad || feedCatchingUp || waitingForFirst ? 'catching_up' :
-    hasItems && (failure||feedReadFailed) ? 'degraded' : '';
+    startupFeedBlocked||hasItems&&(failure||feedReadFailed) ? 'degraded' : '';
   if(!state){notice?.remove();return;}
   if(!notice){
     notice=document.createElement('div');notice.className='feed-sync-notice';
@@ -614,16 +634,24 @@ function syncFeedNotice(app,header) {
     const details=document.createElement('small');copy.append(label,details);
     const progress=document.createElement('progress');
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn--secondary';
-    retry.onclick=()=>void refresh();notice.append(copy,progress,retry);
+    retry.onclick=()=>void refresh();
+    const archive=document.createElement('button');archive.type='button';archive.className='btn btn--secondary';
+    archive.onclick=()=>{startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;redraw();scheduleChrome();};
+    notice.append(copy,progress,retry,archive);
   }
   if(header.nextElementSibling!==notice)header.after(notice);
   const en=document.documentElement.lang==='en';
   const loading=state==='catching_up';
   const text=loading ?
-    (hasItems?(en?'Showing verified posts. Checking for newer posts…':'Показано перевірені пости. Шукаю новіші…') :
-      (en?'Loading the latest feed…':'Завантажую актуальну стрічку…')) :
-    (en?'Latest updates are unavailable. Showing the last verified feed.':'Останні оновлення недоступні. Показано останній перевірений стан стрічки.');
-  const [copy,progress,retry]=notice.children;
+    (previewCount&&waitingForFirst
+      ? (en?'Showing fresh verified posts. Loading the rest…':'Показано свіжі перевірені публікації. Завантажую решту…')
+      : hasItems
+        ? (en?'Showing verified posts. Checking for newer posts…':'Показано перевірені пости. Шукаю новіші…')
+        : (en?'Loading the latest feed…':'Завантажую актуальну стрічку…')) :
+    startupFeedBlocked
+      ? (en?'Could not verify the full latest feed. Retry or open the archive.':'Не вдалося перевірити всю актуальну стрічку. Повторіть спробу або відкрийте архів.')
+      : (en?'Latest updates are unavailable. Showing the last verified feed.':'Останні оновлення недоступні. Показано останній перевірений стан стрічки.');
+  const [copy,progress,retry,archive]=notice.children;
   const [label,details]=copy.children;
   if(label.textContent!==text)label.textContent=text;
   const detail=loading&&feedLoad?feedLoadDetails(feedLoad,en):'';
@@ -637,6 +665,9 @@ function syncFeedNotice(app,header) {
   const retryLabel=en?'Retry':'Спробувати ще';
   if(retry.textContent!==retryLabel)retry.textContent=retryLabel;
   retry.hidden=state!=='degraded';
+  archive.hidden=!startupFeedBlocked||loading||!activeSnapshot?.items?.length;
+  const archiveLabel=en?'Show verified archive':'Показати перевірений архів';
+  if(archive.textContent!==archiveLabel)archive.textContent=archiveLabel;
   notice.dataset.liveReason=/^(?:(?:head_lookup|head_read|page_read)_http_[45]\d{2}|checksum|missing_head|bad_checkpoint|gap|incomplete|incomplete_page|changed|(?:head_lookup|head_read|page_read|page_invalid|sequence)_unavailable)$/.test(failure||'')?failure:'';
 }
 // Add section boundaries to the DOM already produced by the selected filters.
@@ -781,7 +812,7 @@ function syncChrome() {
   const expanded = document.body.classList.contains('cloud-menu-open') ? 'true' : 'false';
   if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
   const onFeed = onFeedRoute();
-  const header = onFeed ? app.querySelector('.page-header') : null;
+  const header=onFeed?app.querySelector(location.hash==='#/dsns'?'.dsns-res-header':'.page-header'):null;
   syncFeedNotice(app,header);
   syncUnreadTools(app,header);
   if(header && feedRenderPending && !readingOlder() && !document.querySelector('.modal-overlay')) applyPendingFeed();

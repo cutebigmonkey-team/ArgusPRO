@@ -64,3 +64,42 @@ export function createJournal() {
   }
   return Object.assign(read,{fallback:verified});
 }
+
+// The named live head is the source of this bounded, verified preview. A
+// caller's loader verifies each immutable page's SHA before decoding it.
+// Journal arrival order is not publication order: late historical imports
+// never belong in the first screen.
+export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPages=3}={}) {
+  let cursor=head, expected=head?.last;
+  const rows=new Map();
+  for(let n=0;cursor&&n<maxPages;n++){
+    if(!fileId(cursor.id)||!(/^[a-f0-9]{64}$/).test(cursor.sha)||
+       !Number.isSafeInteger(cursor.first)||!Number.isSafeInteger(cursor.last)||
+       cursor.first<1||cursor.first>cursor.last||cursor.last!==expected)break;
+    let page;
+    try{
+      page=await load(cursor);
+      validateSnapshot({items:page.items,packages:[]},false);
+      if(page.items.length!==cursor.last-cursor.first+1)break;
+    }catch(error){
+      if(error?.status===401)throw error;
+      break;
+    }
+    // Backward traversal: prefer the newest page version of every post. An
+    // update that removes a post from the fresh window cannot revive an old
+    // version in an earlier page.
+    for(let i=page.items.length-1;i>=0;i--){
+      const row=page.items[i];
+      if(row.id&&!rows.has(row.id))rows.set(row.id,row);
+    }
+    expected=cursor.first-1;cursor=page.previous;
+  }
+  const dated=[];
+  for(const p of rows.values()){
+    if(p.sample||p.published_at_is_estimated||p.published_at_precision==='estimated'||!['general','dsns'].includes(p.origin))continue;
+    const date=Date.parse(p.published_at);
+    if(Number.isFinite(date)&&now-86400000<=date&&date<=now)dated.push({p,date});
+  }
+  const counts={general:0,dsns:0};
+  return dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id)).filter(({p})=>++counts[p.origin]<=100).map(({p})=>p);
+}
