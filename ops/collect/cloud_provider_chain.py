@@ -17,6 +17,7 @@ then native — never open a paid Apify plan from this code path.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -169,9 +170,10 @@ def actor_id(platform, provider='apify'):
         if env:
             return env
         return (row.get('crawlee_name') or row.get('id') or '').strip()
-    env = os.getenv('ARGUS_APIFY_ACTOR_' + platform.upper(), '').strip()
-    if env:
-        return env.replace('/', '~')
+    override = os.getenv('ARGUS_APIFY_ACTOR_' + platform.upper())
+    if override is not None:
+        value = override.strip()
+        return value.replace('/', '~') if not value.lower().startswith('apify_api_') and re.fullmatch(r'[A-Za-z0-9_-]+(?:[~/][A-Za-z0-9_-]+)?', value) and 3<=len(value)<=120 else ''
     cloud_env = os.getenv('ARGUS_CLOUD_ACTOR_' + platform.upper(), '').strip()
     if _looks_like_apify_actor(cloud_env):
         return cloud_env.replace('/', '~')
@@ -857,7 +859,7 @@ def _dataset_items(payload):
     raise ValueError('invalid_output')
 
 
-def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=None):
+def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=None, sync_only=False):
     """Prefer Apify sync dataset endpoint; fall back for Crawlee Cloud parity gaps."""
     from source_adapters import http_json
     # Prefer env override so Hostless can finish Apify sync before source_deadline.
@@ -865,7 +867,7 @@ def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=
         timeout = int(os.getenv('ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS') or PINS.get('defaults', {}).get('timeout_seconds', 60))
     except (TypeError, ValueError):
         timeout = 60
-    timeout = max(30, min(timeout, 120))
+    timeout = max(30, min(timeout, 55 if sync_only else 120))
     charge = max_charge_usd if max_charge_usd is not None else max_usd_per_run(platform)
     params = {'timeout': timeout, 'limit': limit}
     # Apify PPE guard: abort the run once this USD ceiling is hit.
@@ -877,7 +879,7 @@ def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=
         return _dataset_items(payload if not isinstance(payload, list) else payload)
     except ValueError as error:
         code = str(error)
-        if code not in {'http_404', 'http_405', 'http_501'}:
+        if sync_only or code not in {'http_404', 'http_405', 'http_501'}:
             raise
     # Crawlee Cloud: POST /runs?waitForFinish then GET /datasets/:id/items.
     run_params = {'waitForFinish': min(timeout, 55), 'timeout': timeout}
@@ -926,6 +928,20 @@ async def try_provider(name, base, token, sources, limit):
     if not actor:
         attempt['status'] = 'actor_not_configured'
         return {s['id']: [] for s in sources}, attempt
+    import apidojo_x_latest
+    pinned_x = name == 'apify' and platform == 'x' and actor in apidojo_x_latest.ACTORS
+    by_source = {s['id']: [] for s in sources}
+    now, floor = None, None
+    try:
+        if pinned_x:
+            import depth
+            now=datetime.now(timezone.utc)
+            body,floor=apidojo_x_latest.prepare(sources,limit,now,backfill=depth.mode.get()=='backfill')
+        else:
+            body=actor_input_many(platform,sources,limit)
+    except (ValueError,TypeError,KeyError):
+        attempt['status']='actor_input_invalid'
+        return by_source,attempt
     reserve = 0.0
     charge = max_usd_per_run(platform) if name == 'apify' else None
     if name == 'apify':
@@ -935,14 +951,13 @@ async def try_provider(name, base, token, sources, limit):
             attempt['status'] = reason or 'budget_exhausted'
             return {s['id']: [] for s in sources}, attempt
     attempt['actor_id'] = actor
-    by_source = {s['id']: [] for s in sources}
     try:
-        body = actor_input_many(platform, sources, limit)
+        options={'sync_only':True} if pinned_x else {}
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
-            platform=platform, max_charge_usd=charge)
-        # Annotate owner from seed when Actor/Oracle omit it (batch-safe matching).
-        if len(sources) == 1:
+            platform=platform, max_charge_usd=charge, **options)
+        # The strict Apidojo path never guesses a publisher from the request.
+        if len(sources) == 1 and not pinned_x:
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -954,9 +969,12 @@ async def try_provider(name, base, token, sources, limit):
                     row.setdefault('ownerUsername', seed_owner)
                     row.setdefault('username', seed_owner)
         for source in sources:
-            matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
-            if not matched and len(sources) == 1:
-                matched = [row for row in data if isinstance(row, dict)]
+            if pinned_x:
+                matched=apidojo_x_latest.rows_for(source,data,now,floor)
+            else:
+                matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
+                if not matched and len(sources) == 1:
+                    matched = [row for row in data if isinstance(row, dict)]
             items = normalize_rows(platform, source, matched, limit, name, actor)
             by_source[source['id']] = items
         posts = sum(len(v) for v in by_source.values())
@@ -966,12 +984,16 @@ async def try_provider(name, base, token, sources, limit):
             status='ok' if posts else 'no_public_posts',
         )
         if name == 'apify':
-            _apify_release(reserve, committed_usd=reserve if posts else 0.0)
+            _apify_release(reserve, committed_usd=reserve if posts or pinned_x else 0.0)
         return by_source, attempt
     except Exception as error:
-        if name == 'apify':
-            _apify_release(reserve)
         status = error_code(error)
+        ambiguous={'timeout','network_error','connection_reset','http_408','http_502',
+                   'http_503','http_504','invalid_output','response_too_large'}
+        # A sync response can disappear after Apify accepted the paid run.
+        # Retain the same-day reservation for a later budget check; never POST again here.
+        if name == 'apify' and not (pinned_x and status in ambiguous):
+            _apify_release(reserve)
         # This is the fixed Actor/dataset gateway HTTP response, not a
         # publisher login wall. Do not retry an auth failure with paid vendors.
         if isinstance(error, ValueError) and str(error) == 'http_401':
