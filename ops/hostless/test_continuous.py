@@ -290,6 +290,18 @@ class ContinuousTests(unittest.TestCase):
         with patch('continuous.time.time',return_value=now+2):loop.tick()
         self.assertEqual({job.sources[0]['id'] for job in loop.jobs.values()},{'tg-one','tg-two','slow'})
 
+    def test_spool_pressure_caps_new_telegram_lanes_before_leases(self):
+        sources=[{'id':name,'url':'https://fixture.example/'+name,'platform':platform}
+                 for name,platform in [('tg-one','telegram'),('tg-two','telegram'),('slow','rss')]]
+        self.schedule.sync({'sources':sources},{},{'rss','telegram'})
+        loop=self.loop()
+        loop.start=lambda rows,**opts:Job(rows,ready=False)
+        with (patch.dict(os.environ,{},clear=True),
+              patch.object(self.schedule,'spool_bytes',return_value=MAX_SPOOL//2),
+              patch('memory.pressure_level',return_value=('ok',{}))):
+            loop.tick()
+        self.assertEqual(set(loop.jobs),{'telegram-0','fast-0'})
+
     def test_wrong_package_ack_never_deletes_source_results(self):
         source=self.schedule.claim(time.time(),limit=1)[0];Job([source]).poll(self.schedule)
         self.stage(1024**2);item=self.pending.prepare()

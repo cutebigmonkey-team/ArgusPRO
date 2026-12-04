@@ -242,8 +242,6 @@ class Loop:
             other_n=0
             if light_ok:
                 other_n=self.limits.other_sources if mem_level=='ok' else 1
-            lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
-            lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
             # Priority platforms for selective cloud (unpaid until token approved).
             allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
             if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
@@ -270,6 +268,8 @@ class Loop:
                 browser_n=0
                 self.emit('pending_spool_backpressure', spool_bytes=spool,
                           max_spool_bytes=MAX_SPOOL, critical=spool_critical)
+            lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
+            lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
             cloud=(os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow)
                    and mem_level in {'ok','warn'} and remote_ready and not spool_critical)
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})

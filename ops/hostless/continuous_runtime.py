@@ -219,6 +219,8 @@ def run(w):
                     guard();w.emit('control_sync_failed',error_type=type(error).__name__)
                 return True
 
+            from pg_space import AdmissionProbe
+            admission_disk=AdmissionProbe(db)
             def can_admit(kind='any'):
                 memory = __import__('memory')
                 level, measured = memory.pressure_level()
@@ -230,11 +232,10 @@ def run(w):
                            child_processes=measured.get('child_processes'))
                     return False
                 try:
-                    from pg_space import inventory as pg_inventory
-                    shared['pg'] = pg_inventory(db)
+                    shared['pg'] = admission_disk.snapshot()
                 except Exception as error:
                     w.emit('pg_space_probe_failed', error_type=error_type(error))
-                    return True
+                    return False
                 if not shared['pg']['admit_collectors']:
                     w.emit('pg_backpressure', level=shared['pg']['level'],
                            utilization=shared['pg']['utilization'], admit_collectors=False)
@@ -312,7 +313,10 @@ def run(w):
             memory=__import__('memory')
             if getattr(feed,'invalid',False) or memory.pressure_level()[0]!='ok' or not memory.can_admit(kind='light'):
                 return False
-            shared['pg']=pg_inventory(db)
+            try: shared['pg']=admission_disk.snapshot()
+            except Exception as error:
+                w.emit('pg_space_probe_failed',error_type=error_type(error))
+                return False
             return shared['pg']['admit_comment_bodies']
         while True:
             if w.STOP_REQUESTED.is_set():loop.stop()
