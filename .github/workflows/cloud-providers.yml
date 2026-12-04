@@ -8,6 +8,14 @@ on:
       - 'ops/collect/validate_cloud_providers.py'
       - 'ops/crawlee-cloud/**'
       - 'ops/apify-actors/**'
+      - 'ops/collect/apify_instagram_pilot.py'
+      - 'ops/collect/apify_store_vk.py'
+      - 'ops/collect/test_apify_instagram_pilot.py'
+      - 'ops/collect/test_apify_store_vk.py'
+      - 'ops/collect/comment_cloud.py'
+      - 'ops/collect/test_comment_cloud.py'
+      - 'ops/drive/publish.py'
+      - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
       - '.github/workflows/cloud-providers.yml'
@@ -19,6 +27,14 @@ on:
       - 'ops/collect/validate_cloud_providers.py'
       - 'ops/crawlee-cloud/**'
       - 'ops/apify-actors/**'
+      - 'ops/collect/apify_instagram_pilot.py'
+      - 'ops/collect/apify_store_vk.py'
+      - 'ops/collect/test_apify_instagram_pilot.py'
+      - 'ops/collect/test_apify_store_vk.py'
+      - 'ops/collect/comment_cloud.py'
+      - 'ops/collect/test_comment_cloud.py'
+      - 'ops/drive/publish.py'
+      - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
       - '.github/workflows/cloud-providers.yml'
@@ -40,7 +56,9 @@ jobs:
         run: python -m pip install -r ops/collect/requirements.txt requests
       - name: Cloud provider unit tests
         working-directory: ops/collect
-        run: python -m unittest test_cloud_provider_chain -v
+        env:
+          PYTHONPATH: .:../drive:../hostless:../local-storage
+        run: python -m unittest -v test_cloud_provider_chain test_apify_instagram_pilot test_apify_store_vk test_comment_cloud test_publish
       - name: Fixture validation matrix
         working-directory: ops/collect
         run: python validate_cloud_providers.py
