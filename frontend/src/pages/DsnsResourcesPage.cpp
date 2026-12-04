@@ -81,10 +81,23 @@ std::string g_search;
 std::string g_dateFrom, g_dateTo;
 std::string g_region = "all";
 int g_page = 1;
+std::string g_cursor, g_moreError;
+size_t g_totalMatched = 0;
+bool g_cursorMode = false, g_loadingMore = false;
 bool g_exporting = false;
 
 void render();
-void fetchPosts(bool showLoading = true, std::function<void()> onFinished = {});
+void fetchPosts(bool showLoading = true, std::function<void()> onFinished = {}, bool append = false, bool keyboard = false);
+std::string encodeFilter(const std::string &value)
+{
+    return val::global("encodeURIComponent")(val(value)).as<std::string>();
+}
+void onFilterChange()
+{
+    g_page = 1;
+    if (deployment::cloud) fetchPosts();
+    else render();
+}
 
 void clearAutoRefreshTimer()
 {
@@ -131,15 +144,16 @@ std::string lower(const std::string &s)
     return val(s).call<std::string>("toLowerCase");
 }
 
-std::vector<const Post *> filteredPosts()
+std::vector<const Post *> filteredPosts(const std::vector<Post> &posts = g_posts, bool prefiltered = false)
 {
     std::vector<const Post *> out;
     const std::string q = lower(g_search);
     const std::string fromDate = g_dateFrom;
     const std::string toDate = g_dateTo;
-    for (const auto &p : g_posts)
+    for (const auto &p : posts)
     {
         if (p.origin != "dsns") continue;
+        if (prefiltered) { out.push_back(&p); continue; }
         if (g_platform != "all" && p.platform != g_platform) continue;
         if (g_region != "all" && p.region != g_region) continue;
         if (!fromDate.empty())
@@ -155,7 +169,7 @@ std::vector<const Post *> filteredPosts()
         }
         out.push_back(&p);
     }
-    std::stable_sort(out.begin(), out.end(),
+    if (!prefiltered) std::stable_sort(out.begin(), out.end(),
                       [](const Post *a, const Post *b) {
                           if (a->publishedAt.empty() || b->publishedAt.empty())
                               return !a->publishedAt.empty() && b->publishedAt.empty();
@@ -244,8 +258,7 @@ val buildFilterCard()
                       components::searchInput("Пошук за ключовими словами, джерелом, регіоном...", g_search,
                                                [](const std::string &q) {
                                                    g_search = q;
-                                                   g_page = 1;
-                                                   render();
+                                                   onFilterChange();
                                                }));
     dom::appendChild(filterRow, searchWrap);
 
@@ -254,22 +267,19 @@ val buildFilterCard()
                                      [](std::string from, std::string to) {
                                          g_dateFrom = std::move(from);
                                          g_dateTo = std::move(to);
-                                         g_page = 1;
-                                         render();
+                                         onFilterChange();
                                      },
                                      []() {
                                          g_dateFrom.clear();
                                          g_dateTo.clear();
-                                         g_page = 1;
-                                         render();
+                                         onFilterChange();
                                      }));
 
     std::vector<components::SelectOption> regionOpts = {{"all", "Всі області"}};
     for (const auto &r : g_regionNames) regionOpts.push_back({r, r});
     dom::appendChild(filterRow, components::selectDropdown(g_region, regionOpts, [](const std::string &v) {
                           g_region = v;
-                          g_page = 1;
-                          render();
+                          onFilterChange();
                       }));
 
     val spacer = dom::createEl("div");
@@ -283,7 +293,19 @@ val buildFilterCard()
     dom::appendChild(exportBtn, exportText);
     if (g_exporting) dom::setAttr(exportBtn, "disabled", "true");
     dom::on(exportBtn, "click", [](val) {
-        exportCsv(filteredPosts());
+        if (g_cursorMode)
+        {
+            // Preserve full filtered export even though the display is paged.
+            std::string url = "/api/posts?origin=dsns";
+            if (g_platform != "all") url += "&platform=" + encodeFilter(g_platform);
+            fetch::getJson(url, [](bool ok, nlohmann::json body, int) {
+                if (!ok || !body.contains("posts")) return;
+                std::vector<Post> posts;
+                for (const auto &item : body["posts"]) posts.push_back(models::parsePost(item));
+                exportCsv(filteredPosts(posts));
+            });
+        }
+        else exportCsv(filteredPosts());
         render();
     });
     dom::appendChild(filterRow, exportBtn);
@@ -395,6 +417,43 @@ val buildCard(const Post &p)
     return card;
 }
 
+val makePagination(int startIdx, int endIdx, size_t total, int totalPages)
+{
+    val paginationBar = dom::createEl("div", "dsns-res-pagination");
+    val summary = dom::createEl("div", "dsns-res-pagination__summary");
+    dom::setAttr(summary, "role", "status");
+    dom::setText(summary, "Показано " + std::to_string(startIdx + 1) + "–" + std::to_string(endIdx) + " з " +
+                               std::to_string(total));
+    dom::appendChild(paginationBar, summary);
+    if (g_cursorMode)
+    {
+        if (!g_moreError.empty()) dom::appendChild(paginationBar, components::errorState("Не вдалося завантажити наступну сторінку", g_moreError));
+        if (!g_cursor.empty())
+        {
+            val more = dom::createEl("button", "btn btn--secondary");
+            dom::setAttr(more, "type", "button");
+            if (g_moreError.empty()) dom::setAttr(more, "data-argus-auto-more", "dsns");
+            dom::setText(more, "Завантажити ще");
+            dom::on(more, "click", [](val event) {
+                if (!g_loadingMore && !g_cursor.empty())
+                    fetchPosts(false, {}, true, event["isTrusted"].as<bool>() && event["detail"].as<int>() == 0);
+            });
+            dom::appendChild(paginationBar, more);
+        }
+    }
+    else
+    {
+        dom::appendChild(paginationBar, components::pagination(g_page, totalPages, [](int p) {
+                              g_page = p;
+                              render();
+                          }));
+        val pageLabel = dom::createEl("div", "dsns-res-pagination__page");
+        dom::setText(pageLabel, "Сторінка " + std::to_string(g_page) + " з " + std::to_string(totalPages));
+        dom::appendChild(paginationBar, pageLabel);
+    }
+    return paginationBar;
+}
+
 void render()
 {
     dom::empty(g_main);
@@ -437,7 +496,7 @@ void render()
     dom::setStyle(body, "margin-top", "20px");
     dom::appendChild(body, buildFilterCard());
 
-    const auto filtered = filteredPosts();
+    const auto filtered = filteredPosts(g_posts, g_cursorMode);
     if (filtered.empty())
     {
         const bool anyFilter = !g_search.empty() || !g_dateFrom.empty() || g_platform != "all" || g_region != "all";
@@ -451,34 +510,25 @@ void render()
 
     const int totalPages = static_cast<int>((filtered.size() + pageSize() - 1) / pageSize());
     g_page = std::min(g_page, std::max(1, totalPages));
-    const int startIdx = (g_page - 1) * pageSize();
-    const int endIdx = std::min(static_cast<int>(filtered.size()), startIdx + pageSize());
+    const int startIdx = g_cursorMode ? 0 : (g_page - 1) * pageSize();
+    const int endIdx = g_cursorMode ? static_cast<int>(filtered.size()) : std::min(static_cast<int>(filtered.size()), startIdx + pageSize());
 
     val grid = dom::createEl("div", "dsns-res-grid");
     for (int i = startIdx; i < endIdx; ++i) dom::appendChild(grid, buildCard(*filtered[i]));
     dom::appendChild(body, grid);
 
-    val paginationBar = dom::createEl("div", "dsns-res-pagination");
-    val summary = dom::createEl("div", "dsns-res-pagination__summary");
-    dom::setText(summary, "Показано " + std::to_string(startIdx + 1) + "–" + std::to_string(endIdx) + " з " +
-                               std::to_string(filtered.size()));
-    dom::appendChild(paginationBar, summary);
-    dom::appendChild(paginationBar, components::pagination(g_page, totalPages, [](int p) {
-                          g_page = p;
-                          render();
-                      }));
-    val pageLabel = dom::createEl("div", "dsns-res-pagination__page");
-    dom::setText(pageLabel, "Сторінка " + std::to_string(g_page) + " з " + std::to_string(totalPages));
-    dom::appendChild(paginationBar, pageLabel);
-    dom::appendChild(body, paginationBar);
+    dom::appendChild(body, makePagination(startIdx, endIdx, g_cursorMode ? g_totalMatched : filtered.size(), totalPages));
 
     dom::appendChild(g_main, body);
 }
 
-void fetchPosts(bool showLoading, std::function<void()> onFinished)
+void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append, bool keyboard)
 {
+    if (append) g_loadingMore = true;
     if (showLoading)
     {
+        g_cursor.clear();
+        g_moreError.clear();
         g_loading = true;
         g_error = false;
         render();
@@ -486,15 +536,31 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
 
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
-    std::string url = "/api/posts?limit=1000&origin=dsns";
+    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=dsns"
+                                        : "/api/posts?limit=1000&origin=dsns";
+    if (deployment::cloud)
+    {
+        if (!g_search.empty()) url += "&search=" + encodeFilter(g_search);
+        if (!g_dateFrom.empty()) url += "&from=" + encodeFilter(g_dateFrom);
+        if (!g_dateTo.empty()) url += "&to=" + encodeFilter(g_dateTo);
+        if (g_region != "all") url += "&region=" + encodeFilter(g_region);
+        if (append) url += "&cursor=" + encodeFilter(g_cursor);
+    }
     if (g_platform != "all") url += "&platform=" + g_platform;
-    fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading,
+    fetch::getJson(url, [myEpoch, myFetchGeneration, showLoading, append, keyboard,
                          onFinished = std::move(onFinished)](bool ok, nlohmann::json body, int) mutable {
         if (onFinished) onFinished();
         if (EventBridge::instance().epoch() != myEpoch ||
             myFetchGeneration != g_fetchGeneration)
             return;
 
+        g_loadingMore = false;
+        if (append && (!ok || body.contains("error") || !body.contains("nextCursor")))
+        {
+            g_moreError = "Спробуйте ще раз або оновіть сторінку.";
+            render();
+            return;
+        }
         if (!ok || !body.contains("posts"))
         {
             if (showLoading)
@@ -508,9 +574,37 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished)
 
         g_loading = false;
         g_error = false;
-        g_posts.clear();
-        for (const auto &item : body["posts"]) g_posts.push_back(models::parsePost(item));
-        render();
+        g_cursorMode = deployment::cloud && body.contains("nextCursor");
+        g_cursor = g_cursorMode && body["nextCursor"].is_string() ? body["nextCursor"].get<std::string>() : "";
+        g_totalMatched = body.value("totalMatched", size_t{0});
+        g_moreError.clear();
+        if (!append) g_posts.clear();
+        const size_t firstNew = g_posts.size();
+        for (const auto &item : body["posts"])
+        {
+            Post post = models::parsePost(item);
+            if (post.origin == "dsns" && (!append || std::none_of(g_posts.begin(), g_posts.end(), [&](const Post &p) { return p.id == post.id; })))
+                g_posts.push_back(std::move(post));
+        }
+        const val existingGrid = dom::query(g_main, ".dsns-res-grid");
+        const val existingPagination = dom::query(g_main, ".dsns-res-pagination");
+        if (append && !existingGrid.isNull() && !existingGrid.isUndefined() &&
+            !existingPagination.isNull() && !existingPagination.isUndefined())
+        {
+            for (size_t i = firstNew; i < g_posts.size(); ++i) dom::appendChild(existingGrid, buildCard(g_posts[i]));
+            existingPagination.call<void>("replaceWith", makePagination(0, static_cast<int>(g_posts.size()), g_totalMatched, 1));
+        }
+        else render();
+        if (keyboard && firstNew < g_posts.size())
+        {
+            const val grid = dom::query(g_main, ".dsns-res-grid");
+            if (!grid.isNull() && !grid.isUndefined())
+            {
+                const val card = grid["children"][static_cast<unsigned>(firstNew)];
+                dom::setAttr(card, "tabindex", "-1");
+                card.call<void>("focus");
+            }
+        }
     });
 }
 
@@ -540,6 +634,11 @@ void mount(val main)
     g_dateTo.clear();
     g_region = "all";
     g_page = 1;
+    g_cursorMode = false;
+    g_cursor.clear();
+    g_moreError.clear();
+    g_loadingMore = false;
+    g_posts.clear();
     render();
 
     const int myEpoch = EventBridge::instance().epoch();
