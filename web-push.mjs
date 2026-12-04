@@ -127,3 +127,74 @@ export function createDevicePush(api, env=globalThis) {
 
   return {check,enable,disable,revokeOnLogout,state:()=>state};
 }
+
+// Mobile browsers require a trusted tap; never open native permissions merely
+// because the signed-in workspace loaded.
+export function mobileDevice(env=globalThis) {
+  const nav=env.navigator;
+  return nav?.userAgentData?.mobile===true || /iP(?:hone|ad|od)|Android/i.test(nav?.userAgent||'') ||
+    nav?.platform==='MacIntel'&&nav?.maxTouchPoints>1;
+}
+
+export function createMobilePushPrompt(devicePush,{env=globalThis,clock=Date.now}={}) {
+  let generation=0,card=null;
+  const snoozeMs=3*86400*1000;
+  const close=()=>{generation++;card?.remove();card=null;};
+  const key=stage=>'argus-mobile-push-snooze:'+stage;
+  function snoozed(stage){
+    try {const until=Number(env.localStorage?.getItem(key(stage)));return until>clock()&&until<=clock()+snoozeMs;}
+    catch{return false;}
+  }
+  function postpone(stage){
+    try{env.localStorage?.setItem(key(stage),String(clock()+snoozeMs));}catch{}
+    close();
+  }
+  function node(tag,label){
+    const element=env.document.createElement(tag);
+    if(label)element.textContent=label;
+    return element;
+  }
+  async function offer({eligible,language='uk'}={}) {
+    if(!eligible||!mobileDevice(env)||!env.document?.body||card)return;
+    const revision=++generation;
+    const state=await devicePush.check({eligible});
+    if(revision!==generation||!['ready','install'].includes(state)||snoozed(state))return;
+    const en=language==='en', t=(uk,english)=>en?english:uk;
+    const install=state==='install';
+    const title=node('h2',install?t('Сповіщення на iPhone або iPad','Notifications on iPhone or iPad'):t('Сповіщення від ARGUS','Notifications from ARGUS'));
+    title.id='argus-mobile-push-title';
+    const panel=node('aside');panel.className='argus-mobile-push';
+    panel.setAttribute('aria-labelledby',title.id);
+    const description=node('p',install
+      ? t('У браузері натисніть «Поділитися» → «На початковий екран». Відкрийте ARGUS з іконки, щоб дозволити сповіщення.','In your browser, tap Share → Add to Home Screen. Open ARGUS from its icon to enable notifications.')
+      : t('Дозвольте повідомлення про нові пости, навіть коли ARGUS закритий.','Allow notifications for new posts even when ARGUS is closed.'));
+    const status=node('p');status.className='argus-mobile-push__status';status.setAttribute('role','status');
+    const actions=node('div');actions.className='argus-mobile-push__actions';
+    const later=node('button',t('Не зараз','Not now'));later.type='button';later.className='btn btn--secondary';
+    later.onclick=()=>postpone(state);
+    if(!install){
+      const enable=node('button',t('Дозволити сповіщення','Allow notifications'));
+      enable.type='button';enable.className='btn btn--primary';
+      // Invoke subscribe directly during the tap. A check/await first would
+      // lose the transient user activation on WebKit.
+      enable.onclick=()=>{
+        enable.disabled=true;
+        void devicePush.enable(language).then(next=>{
+          if(revision!==generation)return;
+          if(next==='active'){close();return;}
+          status.textContent=next==='denied'
+            ? t('Дозвіл вимкнено в налаштуваннях телефона.','Permission is disabled in your device settings.')
+            : t('Не вдалося підключити цей пристрій. Перевірте у вкладці «Сповіщення».','Could not connect this device. Check the Notifications tab.');
+          if(next!=='denied'){
+            const link=node('a',t('Відкрити «Сповіщення»','Open Notifications'));
+            link.href='#/notifications';link.onclick=close;status.append(' ',link);
+          }
+        });
+      };
+      actions.append(enable);
+    }
+    actions.append(later);panel.append(title,description,actions,status);
+    env.document.body.append(panel);card=panel;
+  }
+  return {offer,close};
+}
