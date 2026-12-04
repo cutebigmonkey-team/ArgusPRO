@@ -9,6 +9,7 @@ import sqlite3
 import zlib
 from datetime import datetime, timedelta, timezone
 from drive_store import encoded
+from recent_feed import precise_publication
 from url_identity import identity_keys
 
 
@@ -32,15 +33,19 @@ class ArchiveIndex:
         self.db.execute('PRAGMA mmap_size=0')
         self.db.execute('PRAGMA journal_mode=DELETE')
         self.db.execute('PRAGMA max_page_count='+str(max_bytes//4096))
-        self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL)')
+        self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL,feed_origin TEXT,feed_us INTEGER)')
         self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL)')
         self.db.execute('CREATE INDEX recent_publications ON posts(published)')
+        self.db.execute('CREATE INDEX compact_feed_order ON posts(feed_origin,feed_us DESC,id DESC) WHERE feed_origin IS NOT NULL')
         self.db.execute('CREATE INDEX discovery_order ON posts(discovered DESC,id DESC)')
 
     def put(self,item,*,initial=False):
         sid=item['id']
-        sql='INSERT INTO posts VALUES(?,?,?,?)' if initial else 'INSERT INTO posts VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET discovered=excluded.discovered,published=excluded.published,payload=excluded.payload'
-        self.db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1)))
+        origin, micros=precise_publication(item)
+        sql='INSERT INTO posts VALUES(?,?,?,?,?,?)'
+        if not initial:
+            sql+=' ON CONFLICT(id) DO UPDATE SET discovered=excluded.discovered,published=excluded.published,payload=excluded.payload,feed_origin=excluded.feed_origin,feed_us=excluded.feed_us'
+        self.db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1),origin,micros))
         # Exact legacy IDs take precedence over aliases, independent of load order.
         self.db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id',(sid,sid))
         for key in identity_keys(item):
@@ -62,6 +67,12 @@ class ArchiveIndex:
     def count(self): return self.db.execute('SELECT COUNT(*) FROM posts').fetchone()[0]
     def rows(self):
         for row in self.db.execute('SELECT payload FROM posts ORDER BY discovered DESC,id DESC'): yield decode_payload(row[0])
+    def latest(self,origin,at,limit):
+        for row in self.db.execute('''SELECT payload FROM posts
+            WHERE feed_origin=? AND feed_us<=?
+            ORDER BY feed_us DESC,id DESC LIMIT ?''',(origin,at,limit)):
+            yield decode_payload(row[0])
+
     def news(self):
         cutoff=(datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()
         for row in self.db.execute('SELECT payload FROM posts WHERE published>=?',(cutoff,)): yield decode_payload(row[0])
