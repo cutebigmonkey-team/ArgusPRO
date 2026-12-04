@@ -180,6 +180,15 @@ def merge_catalog(shipped, remote):
     return {**shipped,**remote,'sources':rows}
 
 
+PENDING_STAGED_AT_SQL = """SELECT CASE WHEN octet_length(ts) BETWEEN 1 AND 128 THEN ts END AS staged_at
+FROM (
+    SELECT CASE WHEN pg_catalog.pg_input_is_valid(report, 'pg_catalog.jsonb')
+                THEN CASE WHEN pg_catalog.jsonb_typeof(report::jsonb -> 'pending_staged_at') = 'string'
+                          THEN report::jsonb ->> 'pending_staged_at' END END AS ts
+    FROM runtime_pending WHERE slot=1
+) AS pending_metadata"""
+
+
 class Pending:
     def __init__(self,journal,schedule=None,feed=None):
         self.journal=journal
@@ -199,6 +208,18 @@ class Pending:
         report.setdefault('pending_staged_at',datetime.now(timezone.utc).isoformat())
         self.db.execute('INSERT INTO runtime_pending VALUES (1,%s,%s,%s)',
                         (hashlib.sha256(blob).hexdigest(),blob,encoded(report).decode()))
+
+    def age_seconds(self,*,now=None):
+        # Telemetry only. No delivery authority, mutation, package or full
+        # report leaves PostgreSQL; the existing recovery path is unchanged.
+        row=self.db.execute(PENDING_STAGED_AT_SQL).fetchone()
+        if row is None or not isinstance(row['staged_at'],str):return None
+        try:
+            staged=datetime.fromisoformat(row['staged_at'])
+            if now is None:now=datetime.now(timezone.utc)
+            return max(0,(now-staged).total_seconds())
+        except (ValueError,TypeError,OverflowError):
+            return None
 
     def recover(self,store):
         item=self.prepare()

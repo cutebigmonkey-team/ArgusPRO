@@ -431,13 +431,7 @@ def run(w):
                 now=time.monotonic()
                 if now>=next_metrics:
                     from check_metrics import summarize
-                    package_row=schedule.execute('SELECT report FROM runtime_pending WHERE slot=1').fetchone()
-                    package_age=None
-                    if package_row:
-                        try:
-                            staged=w.datetime.fromisoformat(json.loads(package_row['report'])['pending_staged_at'])
-                            package_age=max(0,(w.datetime.now(w.timezone.utc)-staged).total_seconds())
-                        except (KeyError,ValueError,TypeError):pass
+                    package_age=pending.age_seconds()
                     try:shared['pg']=pg_inventory(db)
                     except Exception:pass
                     mem_level, mem = __import__('memory').pressure_level()

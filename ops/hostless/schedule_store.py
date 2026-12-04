@@ -110,7 +110,7 @@ class ScheduleStore:
             for offset in range(0,len(sources),128):
                 batch=sources[offset:offset+128];ids=[s['id'] for s in batch]
                 marks=','.join('?' for _ in ids)
-                existing={r['id']:r for r in self.execute('SELECT * FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
+                existing={r['id']:r for r in self.execute('SELECT id,source,failures,lease_token,last_completed_at FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
                 pending={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results WHERE source_id IN ('+marks+')',ids).fetchall()}
                 inserts=[];updates=[];intervals=[];restored=[]
                 for source in batch:
@@ -256,7 +256,7 @@ class ScheduleStore:
         live_ids={row['id'] for row in live_remainder}
         rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
-        circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
+        circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
         reader_pacing={}
         for row in first+rest:
@@ -326,9 +326,22 @@ class ScheduleStore:
         size=len(raw.encode())
         if size>MAX_RESULT: raise ValueError('source_result_too_large')
         with self.transaction():
-            existing=self.execute('SELECT token,payload FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
+            lock='' if self.sqlite else ' FOR SHARE'
+            existing=self.execute('SELECT token FROM runtime_results WHERE source_id=?'+lock,(sid,)).fetchone()
             if existing:
-                if existing['token']==token and existing['payload']==raw:return False
+                if existing['token']==token:
+                    # Only bind the payload for an actual retry with the same
+                    # token. The comparison is on encoded bytes, not JSON or
+                    # database text-collation equivalence.
+                    if self.sqlite:
+                        same_token='CAST(token AS BLOB)=CAST(? AS BLOB)'
+                        same_payload='CAST(payload AS BLOB)=CAST(? AS BLOB)'
+                    else:
+                        same_token="convert_to(token,'UTF8')=convert_to(?,'UTF8')"
+                        same_payload="convert_to(payload,'UTF8')=convert_to(?,'UTF8')"
+                    exact=self.execute(f'''SELECT 1 AS identical FROM runtime_results
+                        WHERE source_id=? AND {same_token} AND {same_payload}''',(sid,token,raw)).fetchone()
+                    if exact is not None:return False
                 raise ValueError('source_result_conflict')
             source=self.execute('SELECT source,lease_token,lease_until FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
             if not source or source['lease_token']!=token or source['lease_until']<=now:raise ValueError('expired_source_lease')
@@ -350,7 +363,7 @@ class ScheduleStore:
         # Quota and transient origin failures apply to sibling sources too.
         # Auth/robots failures remain source-specific and never disable a platform.
         key=request_group(source);status=record['status']
-        old=self.execute('SELECT * FROM runtime_circuits WHERE group_key=?',(key,)).fetchone()
+        old=self.execute('SELECT failures,updated_at,until_at FROM runtime_circuits WHERE group_key=?',(key,)).fetchone()
         transient=status in {'timeout','network_error','dns_error','connection_reset','http_502','http_503','http_504'}
         limited=status in {'http_429','rate_limited','gateway_rate_limited'}
         if not transient and not limited:
@@ -453,7 +466,7 @@ class ScheduleStore:
         for record in report['sources']:
             sid=record['source_id']; token=report.get('lease_tokens',{}).get(sid)
             if not token:continue  # backwards-compatible recovery of old batches
-            old=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
+            old=self.execute('SELECT source,health,last_completed_at,latency FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
             result=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
             if not old or not result or result['token']!=token:raise ValueError('ack_lease_mismatch')
             health=json.loads(old['health'])

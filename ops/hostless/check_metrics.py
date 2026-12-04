@@ -1,5 +1,4 @@
 """Compact durable check ledger; unknown historical windows remain null."""
-import json
 from source_health import effective_status,EMPTY,SKIPPED
 
 WINDOWS={'5m':300,'30m':1800,'1h':3600,'24h':86400}
@@ -35,6 +34,16 @@ def record(sql,row,token,checked):
 
 
 def summarize(sql,now):
+    """Periodic worker snapshot: SQL aggregates only, plus existing retention."""
+    return _summarize(sql,now,include_sources=False,prune=True)
+
+
+def summarize_for_audit(sql,now):
+    """Explicit private audit with source detail; SELECT-only."""
+    return _summarize(sql,now,include_sources=True,prune=False)
+
+
+def _summarize(sql,now,*,include_sources,prune):
     since=sql('SELECT since_at FROM runtime_measurement WHERE id=1').fetchone()['since_at']
     # Bound both retention and storage on the free-tier transit DB. Once capped,
     # older windows are explicitly incomplete (null-safe for consumers).
@@ -42,14 +51,19 @@ def summarize(sql,now):
     post_threshold=sql('SELECT archived_at FROM runtime_inserted_posts ORDER BY archived_at DESC LIMIT 1 OFFSET 19999').fetchone()
     floor=max(now-86400,threshold['checked_at'] if threshold else since,
               post_threshold['archived_at'] if post_threshold else since)
-    sql('DELETE FROM runtime_check_events WHERE checked_at<?',(floor,))
-    sql('DELETE FROM runtime_inserted_posts WHERE archived_at<?',(floor,))
-    if floor>since:
-        sql('UPDATE runtime_measurement SET since_at=? WHERE id=1',(floor,));since=floor
+    if prune:
+        sql('DELETE FROM runtime_check_events WHERE checked_at<?',(floor,))
+        sql('DELETE FROM runtime_inserted_posts WHERE archived_at<?',(floor,))
+        if floor>since:sql('UPDATE runtime_measurement SET since_at=? WHERE id=1',(floor,))
+    since=max(since,floor)
     result={}
     for label,seconds in WINDOWS.items():
         complete=since<=now-seconds
         rows=sql('''SELECT platform,COUNT(*) AS attempted,SUM(completed) AS completed,
+            COUNT(DISTINCT source_id) AS distinct_attempted_sources,
+            COUNT(DISTINCT CASE WHEN completed=1 THEN source_id END) AS distinct_completed_sources,
+            COUNT(DISTINCT CASE WHEN verified=1 THEN source_id END) AS distinct_verified_sources,
+            COUNT(DISTINCT CASE WHEN completed=0 THEN source_id END) AS distinct_failed_sources,
             SUM(verified) AS content_verified,SUM(inserted) AS inserted,SUM(duplicates) AS duplicates,
             SUM(rejected) AS rejected,COUNT(inserted) AS inserted_measured,
             COUNT(duplicates) AS duplicates_measured,COUNT(rejected) AS rejected_measured,
@@ -57,9 +71,11 @@ def summarize(sql,now):
             SUM(CASE WHEN status IN ('http_429','rate_limited','gateway_rate_limited') THEN 1 ELSE 0 END) AS rate_limits,
             SUM(CASE WHEN status IN ('robots_denied','login_required','http_401','http_403','challenge_required','unsupported') THEN 1 ELSE 0 END) AS access_restrictions,
             SUM(CASE WHEN status IN ('extraction_failed','unverified_markup','parsing_error') THEN 1 ELSE 0 END) AS parser_errors
-            FROM runtime_check_events WHERE checked_at>? AND checked_at<=? GROUP BY platform''',(now-seconds,now)).fetchall()
+            FROM runtime_check_events WHERE checked_at>? AND checked_at<=? AND checked_at>=? GROUP BY platform''',
+            (now-seconds,now,floor)).fetchall()
         inserted={row['platform']:row['n'] for row in sql('''SELECT platform,COUNT(*) AS n FROM runtime_inserted_posts
-            WHERE archived_at>? AND archived_at<=? GROUP BY platform''',(now-seconds,now)).fetchall()}
+            WHERE archived_at>? AND archived_at<=? AND archived_at>=? GROUP BY platform''',
+            (now-seconds,now,floor)).fetchall()}
         platforms={}
         for raw in rows:
             row=dict(raw);platform=row.pop('platform')
@@ -69,17 +85,22 @@ def summarize(sql,now):
             platforms[platform]={'observed':row,'complete_window':complete,
                 'unique_durable_insertions_observed':inserted.get(platform,0),
                 'api_visible':None,'client_rendered':None,'missing_publications':None}
-        # Per-source success for operator audits (bounded to keep Free PG small).
+        result[label]={'since':since,'complete_window':complete,'platforms':platforms,
+                       'sources':[],'source_detail_included':include_sources,
+                       'scope':'durably staged checks; insertion counts require archive acknowledgement; incomplete windows are not totals'}
+        if not include_sources:
+            continue
+        # Private audit only: keep the original bounded per-source projection.
         source_rows=sql('''SELECT source_id,platform,COUNT(*) AS attempted,
             SUM(completed) AS completed,SUM(verified) AS content_verified,
             SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS ok_checks,
             SUM(CASE WHEN status IN ('robots_denied','login_required','http_401','http_403','challenge_required','unsupported') THEN 1 ELSE 0 END) AS access_restrictions,
             SUM(CASE WHEN status='timeout' THEN 1 ELSE 0 END) AS timeouts,
             MAX(checked_at) AS last_checked_at
-            FROM runtime_check_events WHERE checked_at>? AND checked_at<=?
+            FROM runtime_check_events WHERE checked_at>? AND checked_at<=? AND checked_at>=?
             GROUP BY source_id,platform ORDER BY attempted DESC, source_id LIMIT 400''',
-            (now-seconds,now)).fetchall()
-        sources=[{
+            (now-seconds,now,floor)).fetchall()
+        result[label]['sources']=[{
             'source_id':row['source_id'],'platform':row['platform'],
             'attempted':row['attempted'],'completed':row['completed'],
             'content_verified':row['content_verified'],'ok_checks':row['ok_checks'],
@@ -87,7 +108,4 @@ def summarize(sql,now):
             'last_checked_at':row['last_checked_at'],
             'success_rate':(round(row['ok_checks']/row['attempted'],3) if row['attempted'] else None),
         } for row in source_rows]
-        result[label]={'since':since,'complete_window':complete,'platforms':platforms,
-                       'sources':sources,
-                       'scope':'durably staged checks; insertion counts require archive acknowledgement; incomplete windows are not totals'}
     return result
