@@ -147,7 +147,7 @@ test('recent feed verifies bounded date-partitioned exact bytes and rejects corr
     const payload=JSON.stringify({general:rows,dsns:[]});
     return {schema:1,head:first.page,generated_at:new Date(now).toISOString(),payload,sha256:sha(payload)};
   };
-  assert.deepEqual((await drive.verifyRecentFeed(envelope([fresh,backfill]),now)).items,[fresh]);
+  assert.deepEqual((await drive.verifyRecentFeed(envelope([fresh,backfill]),now)).items,[fresh,backfill]);
   await assert.rejects(drive.verifyRecentFeed({...envelope([fresh]),payload:envelope([]).payload},now),/контрольна сума/);
   await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,origin:'dsns'}]),now),/запис/);
   await assert.rejects(drive.verifyRecentFeed(envelope([{...fresh,published_at_precision:'estimated'}]),now),/запис/);

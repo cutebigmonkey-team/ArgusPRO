@@ -368,7 +368,8 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
         ![null,'source','exact'].includes(post.published_at_precision??null)||!Number.isFinite(date)||date>now+60000||date>prior)
         throw new Error('Невірний запис свіжої публікації.');
       prior=date;ids.add(post.id);
-      if(date>=now-86400000 && date<=now)rows.push(post);
+      // The verified index is the full publication-ranked prefix, not a 24-hour sample.
+      if(date<=now)rows.push(post);
     }
   }
   return {items:rows,head,generatedAt:generated,sha:envelope.sha256};
