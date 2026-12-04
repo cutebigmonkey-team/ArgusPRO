@@ -112,6 +112,8 @@ def collector_environment(run_id):
     # Actor-platform tokens only (Crawlee Cloud / Apify). Never forward social
     # logins, cookies, Drive OAuth, database URLs or X/VK bearer credentials.
     if env.get('ARGUS_CLOUD_PROVIDERS') == '1':
+        if os.environ.get('ARGUS_APIFY_INSTAGRAM_PILOT')=='1':
+            env['ARGUS_APIFY_INSTAGRAM_PILOT']='1'
         base=(os.environ.get('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
         parts=urlsplit(base)
         if parts.scheme=='https' and parts.netloc and not parts.username and not parts.password:
@@ -149,6 +151,8 @@ def collector_environment(run_id):
         budget_dsn=(os.environ.get('ARGUS_APIFY_BUDGET_DSN') or os.environ.get('DATABASE_URL') or '').strip()
         if budget_dsn.startswith(('postgres://','postgresql://','sqlite:')):
             env['ARGUS_APIFY_BUDGET_DSN']=budget_dsn
+        if os.environ.get('ARGUS_APIFY_VK_INCLUDE_COMMENTS')=='1':
+            env['ARGUS_APIFY_VK_INCLUDE_COMMENTS']='1'
         for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
             key='ARGUS_CLOUD_ACTOR_'+platform.upper()
             value=os.environ.get(key)
