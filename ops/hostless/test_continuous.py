@@ -53,6 +53,56 @@ class Job:
     def close(self):self.closed=True
 
 
+class CollectorLaneFairnessTests(unittest.TestCase):
+    def test_single_admission_slot_rotates_due_telegram_fast_browser_and_instagram(self):
+        schedule=Mock(spool_bytes=lambda:0)
+        def claim(*args,**kwargs):
+            default={'fast':'rss','browser':'facebook','regular':'web'}
+            return [{'platform':next(iter(kwargs['platforms'] or {default[next(iter(kwargs['classes']))]}))}]
+        schedule.claim.side_effect=claim
+        started=[]
+        occupied=False
+        def start(sources,**kwargs):
+            nonlocal occupied
+            occupied=True
+            started.append(kwargs['lane'])
+            return Mock(sources=sources,started=0,poll=Mock(return_value=True))
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=lambda *a,**k:not occupied)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+             patch('memory.pressure_level',return_value=('ok',{})), \
+             patch('continuous.time.time',return_value=20):
+            for _ in range(10):
+                occupied=False
+                self.assertTrue(loop.tick())
+        # The old fixed order would start only Telegram. No extra starts are
+        # allowed even when the position of the first eligible lane changes.
+        self.assertEqual(started[:5],['telegram-0','fast-0','browser-0','instagram','other'])
+        self.assertEqual(started[5:],started[:5])
+
+    def test_failed_admission_never_claims_and_warn_still_excludes_browser(self):
+        schedule=Mock(spool_bytes=lambda:0)
+        schedule.claim.return_value=[]
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=Mock(),deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=lambda *a,**k:False)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+             patch('memory.pressure_level',return_value=('warn',{})):
+            self.assertTrue(loop.tick())
+            schedule.claim.assert_not_called()
+            loop.can_admit=lambda *a,**k:True
+            self.assertTrue(loop.tick())
+            self.assertTrue(schedule.claim.called)
+            self.assertFalse(any('browser' in call.kwargs['classes'] for call in schedule.claim.call_args_list))
+            self.assertEqual(loop._served,{})
+            loop.start.assert_not_called()
+
+
 class FairDriveExecutorTests(unittest.TestCase):
     def setUp(self):
         from concurrent.futures import Future

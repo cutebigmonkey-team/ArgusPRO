@@ -163,6 +163,13 @@ class Child:
         finally:self.directory.cleanup()
 
 
+def admission_group(lane):
+    if lane.startswith('telegram-'):return 'telegram'
+    if lane.startswith('fast-'):return 'fast'
+    if lane.startswith('browser-') or lane in {'cloud-browser','cloud-http-fallback'}:return 'browser'
+    return lane
+
+
 class Loop:
     def __init__(self,*,schedule,pending,start,deliver,assemble,guard,emit,
                  maintenance=lambda:None,on_delivery=lambda:None,limits=Limits(),
@@ -173,6 +180,7 @@ class Loop:
         self.lock=sql_lock or threading.RLock()
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='argus-drive')
         self.jobs={};self.future=None;self.item=None;self.kind=None
+        self._admission_turn=0;self._served={}
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
         self.can_admit=can_admit
@@ -258,9 +266,8 @@ class Loop:
                     self.kind='delivery';self.future=self.executor.submit(self.deliver,self.item)
         legacy_recovery=self.item is not None and len(self.item.get('blob',b''))>8*1024**2
         if not self.stopping and not legacy_recovery:
-            # Fast lane always has a reserved process slot. Browser social
-            # (facebook/vk/ok/threads) keeps its own slot so X/TikTok regular
-            # polls are not starved by a single slow Facebook render.
+            # Build eligible lanes using the existing caps; actual headroom may
+            # permit only one child, so lane order must not always favor Telegram.
             import memory as memory_mod
             mem_level,_measured=memory_mod.pressure_level()
             # Under critical pressure keep only one light lane so delivery can reclaim RAM.
@@ -352,6 +359,10 @@ class Loop:
                     self.emit('schedule_coverage',**self.schedule.metrics(time.time()))
                 except Exception as error:
                     self.emit('schedule_coverage_failed',error_type=type(error).__name__)
+            # Least-recently started group gets the next scarce slot. Stable
+            # ties retain policy order, including the existing regular lane
+            # phases. Empty claims, denied gates and active jobs earn no turn.
+            lanes.sort(key=lambda spec:self._served.get(admission_group(spec[0]),0))
             for lane,classes,limit,platforms,excluded in lanes:
                 if lane in self.jobs:continue
                 kind='browser' if ('browser' in classes and not lane.startswith('cloud-')) else 'light'
@@ -380,6 +391,8 @@ class Loop:
                         self.jobs[lane]=self.start(sources)
                     except BaseException:
                         self.schedule.release_sources(sources);raise
+                    self._admission_turn+=1
+                    self._served[admission_group(lane)]=self._admission_turn
                     self.emit('collection_started',lane=lane,selected=len(sources),
                               platforms=sorted({s['platform'] for s in sources}),
                               memory_level=mem_level,catchup=catchup)
