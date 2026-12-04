@@ -7,6 +7,8 @@ workers_dev = true
 [vars]
 ARGUS_ALLOWED_ORIGINS = "https://argusnews.online"
 ARGUS_DRIVE_FOLDER_ID = "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn"
+ARGUS_PUSH_ARCHIVE_STAGING = "0"
+ARGUS_PUSH_SEND_ENABLED = "0"
 
 # D1 binding id is filled by scripts/cf-prepare.mjs during Actions deploy.
 [[d1_databases]]
@@ -19,3 +21,13 @@ migrations_dir = "migrations"
 # ARGUS_SESSION_SECRET
 # ARGUS_BOOTSTRAP_TOKEN
 # ARGUS_DRIVE_OAUTH
+
+
+# Private namespace; there is deliberately no cron or public staging route.
+[[durable_objects.bindings]]
+name = "ARGUS_PUSH_COORDINATOR"
+class_name = "ArgusPushCoordinator"
+
+[[migrations]]
+tag = "argus-push-coordinator-v1"
+new_sqlite_classes = ["ArgusPushCoordinator"]
