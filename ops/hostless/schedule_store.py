@@ -211,12 +211,16 @@ class ScheduleStore:
             first.append(picked)
             if live and picked['id']!=live[0]['id']:
                 live_remainder.append(live[0])
-        platform_reserved={}
-        for row in self.execute('SELECT source,last_reserved_at FROM runtime_schedule WHERE enabled=1').fetchall():
-            platform=json.loads(row['source'])['platform']
-            platform_reserved[platform]=max(platform_reserved.get(platform,0),row['last_reserved_at'])
-        first.sort(key=lambda row:(not collection_requested(row,now),
-            platform_reserved.get(json.loads(row['source'])['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
+        if len(first)>1:
+            # A single-platform lane already has its first choice. For mixed
+            # lanes, transfer only one reservation timestamp per platform; a
+            # recently leased (not currently due) peer must still count.
+            platform_sql = "json_extract(source,'$.platform')" if self.sqlite else "source::jsonb->>'platform'"
+            platform_reserved={r['platform']:max(0,r['last_reserved_at']) for r in self.execute(f'''
+                SELECT {platform_sql} AS platform, MAX(last_reserved_at) AS last_reserved_at
+                FROM runtime_schedule WHERE enabled=1 GROUP BY 1''').fetchall()}
+            first.sort(key=lambda row:(not collection_requested(row,now),
+                platform_reserved.get(json.loads(row['source'])['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
         reserved={row['id'] for row in first}
         live_ids={row['id'] for row in live_remainder}
         rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
