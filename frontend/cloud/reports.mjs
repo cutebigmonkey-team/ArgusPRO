@@ -9,6 +9,24 @@ const number = value => Number.isFinite(value) ? String(value) : REVIEW;
 const staticDaily = '.doc-title,.doc-org,.sec-title,.card-lbl,.top5-label,.post-num,thead th,.rank,.spk-row-lbl,.pn-head,.pn-head-icon,.inno-row-icon,.inno-row-lbl,.partner-row-lbl,.enemy-sec-title,.enemy-row-icon,.enemy-row-lbl,.prop-num,.sm-platform-head,.sm-stat-lbl';
 const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead th,.lbl,.ev-n,.risk-hd,.box-hd';
 
+// Reload through the authenticated Drive client independently of feed progress UI.
+export function workspaceReportInputs(drive, onUnauthorized) {
+  return async () => {
+    try {
+      const snapshot = await drive.readArchive();
+      try {
+        return {snapshot, analysis:await drive.readAnalysis(snapshot)};
+      } catch (error) {
+        if (error.status === 401) throw error;
+        return {snapshot, analysis:null, warning:'Оцінки TypeSafe не вдалося прочитати. Довідку сформовано за архівом.'};
+      }
+    } catch (error) {
+      if (error.status === 401) onUnauthorized(error);
+      throw error;
+    }
+  };
+}
+
 // Keep the source templates, CSS, heading text and DOM element structure.
 // Replace EVERY non-label text node before the document can be displayed;
 // otherwise the sample template contains plausible but fictitious incidents.

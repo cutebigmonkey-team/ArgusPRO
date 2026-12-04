@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {workspaceReportInputs} from './reports.mjs';
 
 const html = readFileSync(new URL('./workspace.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('./workspace.css', import.meta.url), 'utf8');
@@ -204,4 +205,26 @@ test('inline unread boundaries follow visible sort and filters without moving ca
   assert.deepEqual(list.children,posts);
   assert.match(workspace,/if\(!header \|\| !onPostsRoute\(\) \|\| initialFeedPending\)/);
   assert.match(css,/html\.dark #app-root \.feed-read-divider--new/);
+});
+
+test('cabinet generates a report from the authenticated archive independently of feed loading', async () => {
+  assert.match(workspace,/createReportsController\(workspaceReportInputs\(drive,/);
+  const snapshot={snapshot_sha256:'a'.repeat(64),items:[{id:'test:1'}]}, analysis={assessments:{}};
+  let denied=null;
+  const drive={
+    async readArchive(...args) {assert.deepEqual(args,[]);return snapshot;},
+    async readAnalysis(s) {assert.equal(s,snapshot);return analysis;}
+  };
+  const load=workspaceReportInputs(drive,e=>{denied=e;});
+  assert.deepEqual(await load(),{snapshot,analysis});
+  drive.readAnalysis=async()=>{throw Object.assign(new Error('unavailable'),{status:503});};
+  assert.match((await load()).warning,/Довідку сформовано за архівом/);
+  const expired=Object.assign(new Error('expired'),{status:401});
+  drive.readAnalysis=async()=>{throw expired;};
+  await assert.rejects(load,e=>e===expired);
+  assert.equal(denied,expired);
+  denied=null;
+  drive.readArchive=async()=>{throw expired;};
+  await assert.rejects(load,e=>e===expired);
+  assert.equal(denied,expired);
 });
