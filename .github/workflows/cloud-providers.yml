@@ -89,6 +89,21 @@ jobs:
                   assert 'playwright' not in runtime.lower(), docker
           print('actor packages ok')
           PY
+      - name: Oracle light public-post and comment fixtures (no network)
+        working-directory: ops/crawlee-cloud/light-http
+        run: |
+          python - <<'PYTEST'
+          import socket
+          import unittest
+          def forbidden(*args, **kwargs):
+              raise AssertionError('Network disabled for Oracle collector fixtures')
+          socket.create_connection = forbidden
+          socket.socket.connect = forbidden
+          suite = unittest.defaultTestLoader.discover('.', pattern='test_*.py')
+          assert suite.countTestCases() >= 18
+          ok = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
+          raise SystemExit(0 if ok else 1)
+          PYTEST
       - name: Oracle compose syntax
         run: |
           docker compose -f ops/crawlee-cloud/deploy/oracle/docker-compose.oracle.yml config >/dev/null \
