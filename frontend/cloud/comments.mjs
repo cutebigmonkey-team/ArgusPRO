@@ -39,8 +39,22 @@ export function sameCommentPages(a,b){
   return a.length===b.length&&a.every((p,i)=>p.sha256===b[i].sha256);
 }
 
+function commentLoading(){
+  const notice=el('div','feed-sync-notice comments-sync-notice');
+  const copy=el('div','feed-sync-copy');
+  const label=el('span');label.setAttribute('role','status');
+  const progress=el('progress');progress.setAttribute('aria-label','Завантаження коментарів');
+  copy.append(label);notice.append(copy,progress);notice.hidden=true;
+  return {node:notice,show(text){notice.hidden=false;label.textContent=text;},hide(){notice.hidden=true;label.textContent='';}};
+}
+function commentSection(){
+  const section=el('section','cloud-comments');
+  section.append(el('h1','page-header__title','Коментарі'));
+  return section;
+}
+
 export function createComments(drive){
-  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,rendered=false,pages=[],offset=0,shown=0,list,summary,more,filters={};
+  let main=null,catalog=null,epoch=0,loading=false,refreshing=false,rendered=false,pages=[],offset=0,shown=0,list,summary,more,loader,filters={};
   const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
   function comment(row,depth){
@@ -85,7 +99,10 @@ export function createComments(drive){
     }}
   }
   async function next({live=false}={}){
-    if(loading||!alive())return;loading=true;more.disabled=true;const current=epoch;let scanned=0;
+    if(loading||!alive())return;
+    loading=true;more.disabled=true;const current=epoch;let scanned=0;
+    loader.show(live?'Завантажую нові коментарі…':shown?'Завантажую наступні коментарі…':'Завантажую коментарі…');
+    list.setAttribute('aria-busy','true');
     try{
       // Bound each interaction to three server-generated pages, never the archive.
       while(offset<pages.length&&scanned<3){
@@ -107,11 +124,14 @@ export function createComments(drive){
       more.hidden=offset>=pages.length;
       if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли.'));
     }catch(e){if(current===epoch){summary.textContent='Не вдалося прочитати коментарі: '+e.message;more.hidden=false;}}
-    finally{if(current===epoch){loading=false;more.disabled=false;}}
+    finally{if(current===epoch){
+      loading=false;more.disabled=false;
+      loader.hide();list.setAttribute('aria-busy','false');
+    }}
   }
   function render(){
     if(!alive())return;epoch++;loading=false;refreshing=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
-    const section=el('section','cloud-comments');section.append(el('h1','page-header__title','Коментарі'));
+    const section=commentSection();
     const controls=el('div','filter-row');
     function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
     function select(label,key,options){const n=el('select','form-select');n.setAttribute('aria-label',label);n.add(new Option(label,''));for(const [v,t] of options)n.add(new Option(t,v));n.value=filters[key]||'';n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
@@ -120,15 +140,17 @@ export function createComments(drive){
     select('Будь-яка тональність','sentiment',[['positive','Позитивна'],['neutral','Нейтральна'],['negative','Негативна'],['unknown','Не оцінено']]);
     const reset=el('button','comments-load-more','Скинути фільтри');reset.onclick=()=>{filters={};render();};controls.append(reset);section.append(controls);
     if(filters.post)section.append(el('p','','Обговорення вибраного допису'));
-    summary=el('p','query-state__label','Завантаження коментарів…');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more','Завантажити наступні коментарі');more.onclick=next;
-    section.append(summary,list,more);
+    loader=commentLoading();summary=el('p','query-state__label');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more','Завантажити наступні коментарі');more.onclick=next;
+    section.append(loader.node,summary,list,more);
     section.append(el('p','query-state__label','Показано зібрані коментарі. Обговорення може містити більше відповідей.'));
     main.replaceChildren(section);rendered=true;
     if(!catalog){summary.textContent='Хмарний модуль ще не опублікував індекс коментарів.';more.hidden=true;return;}
     pages=candidatePages(catalog,filters);void next();
   }
   return {
-    async mount(target){main=target;rendered=false;const current=++epoch;main.replaceChildren(el('p','query-state','Завантаження коментарів…'));
+    async mount(target){main=target;rendered=false;const current=++epoch;
+      const section=commentSection(),initialLoader=commentLoading();
+      section.append(initialLoader.node);main.replaceChildren(section);initialLoader.show('Завантажую коментарі…');
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;catalog=value;render();}
       catch(e){if(current===epoch)main.replaceChildren(el('p','query-state','Коментарі тимчасово недоступні: '+e.message));}},
     async refresh(){if(!alive()||loading||refreshing)return;refreshing=true;const current=epoch;
