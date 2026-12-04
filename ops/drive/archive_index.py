@@ -26,13 +26,14 @@ class Rows(list):
 
 
 class ArchiveIndex:
-    def __init__(self,path,*,max_bytes=384*1024**2):
+    def __init__(self,path,*,max_bytes=384*1024**2,restored=False):
         self.db=sqlite3.connect(path,check_same_thread=False)
         self.db.execute('PRAGMA cache_size=-2048')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
         self.db.execute('PRAGMA journal_mode=DELETE')
         self.db.execute('PRAGMA max_page_count='+str(max_bytes//4096))
+        if restored:return  # disposable verified file already has exact schema
         self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL,feed_origin TEXT,feed_us INTEGER)')
         self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL)')
         self.db.execute('CREATE INDEX recent_publications ON posts(published)')
@@ -40,16 +41,20 @@ class ArchiveIndex:
         self.db.execute('CREATE INDEX discovery_order ON posts(discovered DESC,id DESC)')
 
     def put(self,item,*,initial=False):
+        self.put_on(self.db,item,initial=initial)
+
+    @staticmethod
+    def put_on(db,item,*,initial=False):
         sid=item['id']
         origin, micros=precise_publication(item)
         sql='INSERT INTO posts VALUES(?,?,?,?,?,?)'
         if not initial:
             sql+=' ON CONFLICT(id) DO UPDATE SET discovered=excluded.discovered,published=excluded.published,payload=excluded.payload,feed_origin=excluded.feed_origin,feed_us=excluded.feed_us'
-        self.db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1),origin,micros))
+        db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1),origin,micros))
         # Exact legacy IDs take precedence over aliases, independent of load order.
-        self.db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id',(sid,sid))
+        db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id',(sid,sid))
         for key in identity_keys(item):
-            self.db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO NOTHING',(key,sid))
+            db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO NOTHING',(key,sid))
 
     def after(self,cursor=None,limit=128):
         for row in self.db.execute('SELECT id,payload FROM posts WHERE id>? ORDER BY id LIMIT ?',

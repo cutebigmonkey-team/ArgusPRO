@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from archive_index import ArchiveIndex,Rows
+import warm_index
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
@@ -24,15 +25,18 @@ MAX_BOOTSTRAP_PAGES=2048
 
 
 class IndexedFeedJournal(FeedJournal):
-    def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True):
+    def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True,warm_read=False,warm_cache=None):
         self.store=store
         self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
         self.index=None
         self._analytics=None
         self._analytics_sources=None
         self._recent_verified=None
+        self._warm_read=warm_read
+        self._warm_cache=warm_cache
+        self._warm_verified_base=None
         try:
-            self.index=ArchiveIndex(str(Path(self.directory.name)/'archive.sqlite'))
+            path=Path(self.directory.name)/'archive.sqlite'
             observe('index_bootstrap_before')
             self.base=store.read_json('catalog.json')
             self.head=store.read_json(HEAD)
@@ -47,50 +51,64 @@ class IndexedFeedJournal(FeedJournal):
                 if rows_put%2500==0 or now-last_beat>=15:
                     observe('index_bootstrap_progress',rows=rows_put,pages=0)
                     last_beat=now
-            with self.index.db:
-                meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
-                floor=sequence(meta.get(CHECKPOINT));cursor=self.head
-                self.compaction_base_sequence=floor
-                # Walk the chain backwards, but apply every page in chronological
-                # order. Keep one bounded scratch window; if it fills, retain
-                # only the immutable references for older pages and re-verify
-                # those on readback. Small archives still fetch each page once.
-                boot_pages=0
-                older=[]
-                def apply_page(page):
-                    for row in page['items']:consume(row)
-                    package=page.get('package_id')
-                    if package and package not in meta['packages']:meta['packages'].append(package)
-                    if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
-                    meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
-                with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
-                    while sequence(cursor)>floor:
-                        if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
-                        page=read_page(store,cursor)
-                        if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
-                        if not older:
-                            try:
-                                pages.append(page)
-                            except ValueError as error:
-                                if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
-                                    raise
+            restored=self._restore_warm(path,observe) if warm_read else None
+            if restored is not None:
+                self.index=ArchiveIndex(str(path),restored=True)
+                meta=restored.meta;checkpoint=restored.base_checkpoint
+                boot_pages=restored.replayed_pages;rows_put=self.index.count()
+                observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
+            else:
+                self.index=ArchiveIndex(str(path))
+                with self.index.db:
+                    meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
+                    checkpoint=meta.get(CHECKPOINT)
+                    floor=sequence(checkpoint);cursor=self.head
+                    # Walk the chain backwards, but apply every page in chronological
+                    # order. Keep one bounded scratch window; if it fills, retain
+                    # only the immutable references for older pages and re-verify
+                    # those on readback. Small archives still fetch each page once.
+                    boot_pages=0
+                    older=[]
+                    def apply_page(page):
+                        for row in page['items']:consume(row)
+                        package=page.get('package_id')
+                        if package and package not in meta['packages']:meta['packages'].append(package)
+                        if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+                        meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+                    with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+                        while sequence(cursor)>floor:
+                            if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
+                            page=read_page(store,cursor)
+                            if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+                            if not older:
+                                try:
+                                    pages.append(page)
+                                except ValueError as error:
+                                    if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
+                                        raise
+                                    older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                            else:
                                 older.append({key:cursor[key] for key in ('id','sha','first','last')})
-                        else:
-                            older.append({key:cursor[key] for key in ('id','sha','first','last')})
-                        cursor=page.get('previous')
-                        boot_pages+=1
-                        observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
-                        del page
-                    if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
-                    for reference in reversed(older):
-                        apply_page(read_page(store,reference))
-                    for page in pages:
-                        apply_page(page)
-                        del page
+                            cursor=page.get('previous')
+                            boot_pages+=1
+                            observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
+                            del page
+                        if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                        for reference in reversed(older):
+                            apply_page(read_page(store,reference))
+                        for page in pages:
+                            apply_page(page)
+                            del page
+            # A warm cache may already contain a descendant of the canonical
+            # compacted base. Diagnostics count from the verified base, not the
+            # cache manifest head or from this worker's startup head.
+            self.compaction_base_sequence=sequence(checkpoint)
             meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
             self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
             self.verify_head()
+            if warm_read and self.base:
+                self._warm_verified_base=(warm_index.catalog_digest(self.base),checkpoint)
             # Historical live pages are already durable on Drive. Counting them
             # toward compaction forced a full catalog rewrite before collectors
             # could deliver and exhausted the single Free-tier archive writer.
@@ -106,6 +124,58 @@ class IndexedFeedJournal(FeedJournal):
             observe('index_bootstrap_after',rows=rows_put,pages=boot_pages)
         except BaseException:
             self.close();raise
+
+    def _warm_binding(self,base,head,schema):
+        return {'folder':self.store.root,'catalog_sha':warm_index.catalog_digest(base),
+                'head':head,'schema_sha':schema}
+
+    @staticmethod
+    def _apply_warm_page(db,meta,page):
+        for item in page['items']:ArchiveIndex.put_on(db,item)
+        package=page.get('package_id')
+        if package and package not in meta['packages']:meta['packages'].append(package)
+        if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+        meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+
+    def _warm_cache_store(self):
+        cache=self._warm_cache
+        if cache is None:return None
+        if cache.root==self.store.root or cache.archive_root!=self.store.root:
+            raise ValueError('warm_cache_folder_mismatch')
+        return cache
+
+    def _restore_warm(self,path,observe):
+        if not self.base:return None
+        try:
+            cache=self._warm_cache_store()
+            if cache is None:return None
+            schema_index=ArchiveIndex(':memory:')
+            try:schema=warm_index.sqlite_schema_digest(schema_index.db)
+            finally:schema_index.close()
+            binding=self._warm_binding(self.base,self.head,schema)
+            current=lambda:self._warm_binding(self.store.read_json('catalog.json'),self.store.read_json(HEAD),schema)
+            return warm_index.restore_descendant(cache,path,binding,current,archive=self.store,
+                                                 apply_page=self._apply_warm_page,enabled=True)
+        except Exception as error:
+            # Cache is strictly optional; full canonical replay remains unchanged.
+            observe('index_bootstrap_warm_fallback',code=type(error).__name__)
+            return None
+
+    def seed_warm_index(self,*,enabled=False):
+        """Proposed manual fenced maintenance step; never called by startup/delivery."""
+        if not enabled or not self._warm_verified_base or self.index_head!=self.head:
+            return False
+        cache=self._warm_cache_store()
+        if cache is None:return False
+        catalog_sha,checkpoint=self._warm_verified_base
+        schema=warm_index.sqlite_schema_digest(self.index.db)
+        binding=self._warm_binding(self.base,self.head,schema)
+        if catalog_sha!=binding['catalog_sha']:return False
+        self.verify_head()
+        current=lambda:self._warm_binding(self.store.read_json('catalog.json'),self.store.read_json(HEAD),schema)
+        meta={k:v for k,v in self.snapshot.items() if k!='items'}
+        return warm_index.publish(cache,self.index.db,meta,binding,current,
+                                  verified_catalog=self.base,base_checkpoint=checkpoint,enabled=True)
 
     @property
     def analytics(self):
@@ -149,7 +219,7 @@ class IndexedFeedJournal(FeedJournal):
         # only the verified tail since our last committed local index checkpoint.
         if self.store.read_json('catalog.json')!=self.base:
             # A genuinely different compacted base requires full verification.
-            store=self.store;catalog=self.catalog;self.close();self.__init__(store);self.catalog=catalog
+            store=self.store;catalog=self.catalog;self.close();self.__init__(store,warm_read=self._warm_read,warm_cache=self._warm_cache);self.catalog=catalog
             self.invalid=False;self.reconciled=True;return
         head=self.store.read_json(HEAD);cursor=head;meta=dict(self.index_snapshot)
         with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
