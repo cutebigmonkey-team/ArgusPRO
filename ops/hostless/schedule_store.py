@@ -283,6 +283,7 @@ class ScheduleStore:
         return chosen
 
     def stage(self, payload, now):
+        """Return True only for a newly durable result; False for an exact retry."""
         row=payload['record']; sid=row['source_id']; token=payload['token']
         posts=payload.get('posts')
         if not isinstance(posts,list) or any(not isinstance(p,dict) or any(not isinstance(p.get(k),str)
@@ -296,7 +297,7 @@ class ScheduleStore:
         with self.transaction():
             existing=self.execute('SELECT token,payload FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
             if existing:
-                if existing['token']==token and existing['payload']==raw:return
+                if existing['token']==token and existing['payload']==raw:return False
                 raise ValueError('source_result_conflict')
             source=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
             if not source or source['lease_token']!=token or source['lease_until']<=now:raise ValueError('expired_source_lease')
@@ -311,6 +312,8 @@ class ScheduleStore:
                     DO UPDATE SET finished_at=excluded.finished_at''',('instagram',now))
             if row.get('started_at'):
                 self.execute('UPDATE runtime_schedule SET last_attempt_at=? WHERE id=?',(stamp(row['started_at']),sid))
+
+        return True
 
     def observe_circuit(self,source,record,now):
         # Quota and transient origin failures apply to sibling sources too.
