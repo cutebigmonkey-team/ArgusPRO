@@ -4,15 +4,18 @@ One delivery lane owns this instance and its Drive client. SQL pending/leases
 remain exclusively owned by the supervisor, never by the delivery thread.
 """
 import copy
+import json
 import os
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from archive_index import ArchiveIndex,Rows
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
 from verified_replay import VerifiedReplay
+from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate
 
 # The online write/compaction budget is not a startup limit. Previous
 # runtimes did not count inherited pages toward their write budget. Keep a
@@ -27,6 +30,7 @@ class IndexedFeedJournal(FeedJournal):
         self.index=None
         self._analytics=None
         self._analytics_sources=None
+        self._recent_verified=None
         try:
             self.index=ArchiveIndex(str(Path(self.directory.name)/'archive.sqlite'))
             observe('index_bootstrap_before')
@@ -200,6 +204,30 @@ class IndexedFeedJournal(FeedJournal):
         return {'state':copy.deepcopy(self.verified_state),'changed':self.changed,
                 'archive_posts':self.index.count(),'feed_sequence':sequence(self.head)}
 
+    def publish_recent_feed(self):
+        """Run on the fenced maintenance lane, never in delivery acknowledgement."""
+        value,raw=recent_candidate(self.index,self.index_head,datetime.now(timezone.utc))
+        stamp=(value['head'],value['sha256'])
+        if stamp==self._recent_verified:
+            return False
+        self.verify_head()
+        old=self.store.read_bytes(RECENT_FEED,MAX_RECENT_BYTES)
+        if old is not None:
+            try:
+                existing=json.loads(old)
+                if (isinstance(existing,dict) and existing.get('schema')==1
+                        and isinstance(existing.get('generated_at'),str)
+                        and all(existing.get(key)==value[key] for key in ('head','payload','sha256'))):
+                    self._recent_verified=stamp
+                    return False
+            except (ValueError,TypeError):
+                pass
+        self.store.put(RECENT_FEED,raw,mutable=True)
+        if self.store.read_bytes(RECENT_FEED,MAX_RECENT_BYTES)!=raw:
+            raise ValueError('recent_feed_readback')
+        self._recent_verified=stamp
+        return True
+
     def maintenance(self,report):
         # Throttled separately from microbatch delivery; streams rows from disk.
         # Compact/analytics must never block the sole archive writer: historical
@@ -207,6 +235,12 @@ class IndexedFeedJournal(FeedJournal):
         # from this process makes them necessary and safe.
         from publish_incremental import write_monitor
         skipped=[]
+        try:
+            self.publish_recent_feed()
+        except Exception:
+            # This optional read model must never govern archival acknowledgement.
+            # A later maintenance cycle retries from the same verified index.
+            skipped.append('recent_feed_unavailable')
         for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
             try:action()
             except ValueError as error:
