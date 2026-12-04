@@ -79,3 +79,21 @@ test('recent preview cannot cross an invalid head, gap or unverified page',async
   assert.deepEqual(seen,[3]);
   assert.deepEqual(result,[post]);
 });
+
+test('fresh preview emits the first verified page before a slow second page', async()=>{
+  const {readRecentJournalPreview}=await import('./journal.mjs');
+  const now=Date.UTC(2026,11,4,12);
+  const row={id:'fresh',origin:'general',platform:'rss',text:'fixture',files:[],published_at:new Date(now-1000).toISOString()};
+  const first={id:'fixtureOlder1',first:1,last:1,sha:'a'.repeat(64)};
+  const head={id:'fixtureLatest2',first:2,last:2,sha:'b'.repeat(64)};
+  let release;
+  const slow=new Promise(r=>release=r), updates=[];
+  let firstReady;const emitted=new Promise(r=>firstReady=r);
+  const replay=readRecentJournalPreview(head,async descriptor=>descriptor===head
+    ? {items:[row],previous:first} : slow,
+  {now,onReady:items=>{updates.push(items.map(p=>p.id));firstReady();}});
+  await emitted;
+  assert.deepEqual(updates,[['fresh']]);
+  release({items:[{...row,id:'old',published_at:new Date(now-86400001).toISOString()}],previous:null});
+  assert.deepEqual((await replay).map(p=>p.id),['fresh']);
+});
