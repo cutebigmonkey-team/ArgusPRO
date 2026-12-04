@@ -1,6 +1,7 @@
 import {topicLabels} from './analysis.mjs';
 import {archiveReport} from './archive-report.mjs';
-const REVIEW = '—*';
+const REVIEW = 'Не підтверджено*';
+const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
 const text = value => typeof value === 'string' ? value : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
 const date = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'}) : REVIEW;
@@ -83,10 +84,9 @@ export function fillReport(doc,template,report,snapshot) {
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
     const recent=!report.topics?.length && report.recent?.length;
-    if(recent) set(doc,'.top5-label','Останні публікації за вибраний період',0);
     [...doc.querySelectorAll('.post-card')].forEach((card,i)=>{
       const topic=report.topics?.[i], p=items.get(recent?report.recent[i]:topic?.post_id);if(!p)return;
-      set(card,'.post-title',recent?(text(p.title)||'Публікація архіву'):(topicLabels[topic.topic] || REVIEW));
+      set(card,'.post-title',recent?('Без оцінки теми: '+(text(p.title)||'публікація архіву')):(topicLabels[topic.topic] || REVIEW));
       set(card,'.post-text',excerpt(p));set(card,'.post-source',text(p.source_name)||p.platform);
       set(card,'.post-date',date(p.published_at));set(card,'.post-mentions',recent?p.platform:topic.count+' публікацій');
       set(card,'.post-footer span:last-child',safeUrl(p.url)?new URL(p.url).hostname:REVIEW);
@@ -94,13 +94,37 @@ export function fillReport(doc,template,report,snapshot) {
     });
     const columns=doc.querySelectorAll('.pn-col');
     for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'excerpt','.pn-card-text':'excerpt','.pn-date':'date'});
-    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt'});
+    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt','.inno-country':'source'});
+    const innovation=items.get(report.evidence.innovation[0]);
+    set(doc,'.inno-summary',innovation?excerpt(innovation):'За цей період немає оцінених матеріалів про рятувальні інновації.');
+    fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-donor':'source','.partner-sum-what':'excerpt'});
     fillCards(doc,'.partner-card',report.evidence.partners,items,{'.partner-org':'source'});
     const crisis=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
-    fillCards(doc,'.crisis-card',crisis,items,{'.crisis-quote':'excerpt'});
-    set(doc,'.pn-priority',`Оцінено ${s.assessed} з ${s.posts} публікацій. `+(s.assessed?`Серед оцінених: критичні — ${s.critical}, скарги — ${s.complaints}, сигнали резонансу — ${s.resonance}.`:'Оцінок TypeSafe для цієї вибірки поки немає.'));
+    fillCards(doc,'.crisis-card',crisis,items,{'.crisis-quote':'excerpt','.crisis-platform-badge':'source'});
+    for(const [selector,platform,keys] of [
+      ['.sm-tg','telegram',['likes','comments','views']],
+      ['.sm-fb','facebook',['likes','comments','shares']],
+      ['.sm-ig','instagram',['likes','comments',null]],
+      ['.sm-tw','x',['likes','comments','shares']],
+      ['.sm-th','threads',['likes','comments','shares']],
+    ]){
+      const card=doc.querySelector(selector)?.closest('.sm-platform-card');
+      const row=report.platform_metrics?.[platform];
+      if(!card||!row)continue;
+      keys.forEach((key,i)=>{
+        const stat=row[key];
+        if(stat?.known) set(card,'.sm-stat-val',(stat.known<row.posts?'≥ ':'')+stat.total,i);
+      });
+      const partial=keys.filter(key=>['likes','comments','shares'].includes(key)).map(key=>row[key]).filter(stat=>stat?.known);
+      if(partial.length)set(card,'.sm-total','Відомі взаємодії: ≥ '+partial.reduce((n,s)=>n+s.total,0));
+    }
+    set(doc,'.pn-priority',(recent?'Картки без оцінки теми показують останні публікації. ':'')+`Оцінено ${s.assessed} з ${s.posts} публікацій. `+(s.assessed?`Серед оцінених: критичні — ${s.critical}, скарги — ${s.complaints}, сигнали резонансу — ${s.resonance}.`:'Оцінок TypeSafe для цієї вибірки поки немає.'));
     for(const [i,key,label] of [[0,'positive','Позитивний'],[1,'neutral','Нейтральний'],[2,'negative','Негативний']])
       set(doc,'.sent-lbl',`${label} — ${s.sentiment_classified ? s[key]+' / '+s.sentiment_classified : REVIEW}`,i);
+    for(const [selector,key] of [['.sent-pos','positive'],['.sent-neu','neutral'],['.sent-neg','negative']]){
+      const bar=doc.querySelector(selector);
+      if(bar&&s.sentiment_classified>0)bar.style.width=(100*s[key]/s.sentiment_classified)+'%';
+    }
   } else {
     set(doc,'.ph-date',period+' | * — перевірити');
     set(doc,'.m-val',number(s.posts),1);set(doc,'.m-val',number(s.engagement),2);
@@ -108,6 +132,13 @@ export function fillReport(doc,template,report,snapshot) {
     set(doc,'.m-val',s.sentiment_classified ? number(s.negative) : REVIEW,4);
     // Distinct incidents, disinformation and named-person activity have no
     // verified structured evidence. Their existing slots remain marked.
+    const highlights=[...new Set([...(report.evidence.top||[]),...(report.evidence.critical||[]),...(report.recent||[])])];
+    [...doc.querySelectorAll('.ev > div:last-child')].forEach((el,i)=>{
+      const p=items.get(highlights[i]);if(p)direct(el,[excerpt(p),date(p.published_at),safeUrl(p.url)].join(' · '));
+    });
+    const tv=(report.platforms||[]).find(p=>p.platform==='youtube');
+    const descriptions=doc.querySelectorAll('.page:last-of-type .txt');
+    if(descriptions[0])direct(descriptions[0],(tv?`У вибірці ${tv.posts} публікацій YouTube. `:'У вибірці немає публікацій YouTube. ')+'Кількість сюжетів та включень телеефіру не підтверджено.');
     const risks=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
   }
@@ -115,45 +146,28 @@ export function fillReport(doc,template,report,snapshot) {
 }
 
 export function createReportsController(loadInputs) {
-  let snapshot=null, analysis=null, session=0, mountedTitle, refreshChoices;
-  const drafts=new Map(), templateEdits=new Map();
+  let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
+  const drafts=new Map();
   return {
-    update(s,a) {snapshot=s;analysis=a;if(mountedTitle?.isConnected) refreshChoices?.();},
+    update(s,a) {snapshot=s;analysis=a;},
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;refreshChoices=null;mountedTitle=null;drafts.clear();templateEdits.clear();session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;drafts.clear();session++;},
     mount(main) {
       const current=session;
       const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
       const title=el('h1','page-header__title','Аналітична довідка');main.append(title);mountedTitle=title;
       if(!snapshot) {main.append(el('p','empty-state','Увійдіть, щоб відкрити архів.'));return;}
-      const choices=field=>[...new Set(snapshot.items.filter(p=>!p.sample).map(p=>p[field]).filter(Boolean))].sort().map(v=>[v,v]);
-      const grid=el('div','reports-new-grid'), panel=el('div','report-param-panel'), card=el('div','section-card');
+      const grid=el('div','reports-one-click'), card=el('div','report-generation-actions');
       const preview=el('div','section-card'), header=el('div','report-preview-header'), tools=el('div','report-preview-header__toolbar');
       header.append(el('div','report-preview-header__title','Попередній перегляд довідки'),tools);preview.append(header);
-      const notice=el('p','report-summary-box');preview.append(notice);
-      const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;min-height:1150px;border:0';
+      const notice=el('p','report-summary-box','Довідка за останні 24 години та огляд за 7 днів.');
+      notice.setAttribute('role','status');preview.append(notice);
+      const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;border:0';frame.hidden=true;
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
-      card.style.padding='20px';card.append(el('div','report-param-panel__title','Параметри довідки'));
-      panel.append(card);grid.append(preview,panel);main.append(grid);
-      const choose=(label,values)=>{const wrap=el('label','form-field'),select=el('select','form-input');wrap.style.cssText='display:flex;flex-direction:column;gap:6px;margin:14px 0';select.style.cssText='width:100%;padding:8px';wrap.append(el('span','form-field__label',label),select);for(const [id,name] of values){const o=el('option','',name);o.value=id;select.append(o);}card.append(wrap);return select;};
-      const template=choose('Шаблон',[['daily','Щоденна аналітична довідка'],['zvit','Моніторинг відкритих джерел']]);
-      const period=choose('Період',[['7d','7 днів'],['today','Сьогодні'],['24h','24 години'],['48h','48 годин'],['30d','30 днів'],['all','Весь період']]);
-      const region=choose('Регіон',[['all','Усі регіони']]);
-      const platform=choose('Платформа джерел',[['all','Усі платформи']]);
-      const origin=choose('Джерела',[['all','Усі'],['dsns','Тільки офіційні ресурси ДСНС']]);
-      const customPeriod=f=>'custom:'+f.start+':'+f.end;
-      const addChoices=(select,values)=>{
-        const known=new Set([...select.options].map(o=>o.value));
-        for(const [id,label] of values) if(!known.has(id)) {select.add(new Option(label,id));known.add(id);}
-      };
-      refreshChoices=()=>{
-        addChoices(region,choices('region'));addChoices(platform,choices('platform'));
-        const custom=(analysis?.reports||[]).map(r=>r.filters).filter(f=>f.period==='custom');
-        addChoices(period,custom.map(f=>[customPeriod(f),f.customFrom+' — '+f.customTo]));
-      };
-      refreshChoices();
+      tools.hidden=true;
+      grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
-      let active=null, activeKey='', editable=false, ready=false, request=0;
+      let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
       const capture=()=>{if(ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
       const editState=()=>{
         edit.disabled=!ready || active?.status==='approved';
@@ -164,6 +178,7 @@ export function createReportsController(loadInputs) {
       const begin=()=>{
         capture();request++;active=null;ready=false;editable=false;
         edit.disabled=approve.disabled=print.disabled=true;edit.textContent='Редагувати';edit.setAttribute('aria-pressed','false');
+        previewSize?.disconnect(); frame.style.removeProperty('height');
         frame.hidden=true;return request;
       };
       const loadTemplate=async name=>{
@@ -171,7 +186,7 @@ export function createReportsController(loadInputs) {
         if(!response.ok)throw new Error('Шаблон недоступний. Оновіть сторінку та спробуйте ще раз.');
         return new DOMParser().parseFromString(await response.text(),'text/html');
       };
-      const show=(doc,seq,applyEdits)=>{
+      const show=(doc,seq)=>{
         // Both template and generated document have the same element order.
         // Stable addresses let a heading, table cell or mixed-text row retain
         // its edits without making the row's markup itself editable.
@@ -193,10 +208,6 @@ export function createReportsController(loadInputs) {
           });
           doc.documentElement.dataset.editorFields='true';
         }
-        const edits=applyEdits && templateEdits.get(template.value);
-        if(edits) for(const field of doc.querySelectorAll('[data-report-field]')) {
-          if(edits.has(field.dataset.reportField)) direct(field,edits.get(field.dataset.reportField));
-        }
         doc.documentElement.dataset.previewRequest=String(seq);
         if(!doc.getElementById('report-edit-style')) {
           const style=doc.createElement('style');style.id='report-edit-style';
@@ -208,44 +219,69 @@ export function createReportsController(loadInputs) {
       frame.onload=()=>{
         const doc=frame.contentDocument;
         if(current!==session || !title.isConnected || doc?.documentElement?.dataset.previewRequest!==String(request))return;
+        previewSize?.disconnect();
+        const resize=()=>{
+          if(!frame.isConnected||doc!==frame.contentDocument){previewSize?.disconnect();return;}
+          const view=doc.defaultView;
+          if(!view?.matchMedia('(max-width: 800px)').matches){frame.style.removeProperty('height');return;}
+          const height=Math.ceil(doc.body.getBoundingClientRect().height)+12;
+          const value=Math.max(280,Math.min(100000,height))+'px';
+          if(frame.style.height!==value)frame.style.height=value;
+        };
+        if(typeof ResizeObserver==='function'){previewSize=new ResizeObserver(resize);previewSize.observe(doc.body);}
+        resize();
         ready=true;editState();approve.disabled=!active || active.status==='approved';print.disabled=false;
         doc.addEventListener('input',event=>{
           const field=event.target;
           if(!editable || !field.dataset.reportField)return;
           field.dataset.review=String(!field.textContent.trim()||field.textContent.includes(REVIEW));
           if(active)capture();
-          else {
-            if(!templateEdits.has(template.value))templateEdits.set(template.value,new Map());
-            templateEdits.get(template.value).set(field.dataset.reportField,field.textContent);
-          }
         });
       };
       const generate=async()=>{
+        if(generateButton.disabled)return;
+        generateButton.disabled=true;
         const seq=begin();
-        notice.textContent='Читаємо актуальний архів…';
+        notice.textContent='Читаємо актуальний архів та перевірені оцінки TypeSafe…';
         try {
-          const inputs=loadInputs?await loadInputs():{snapshot,analysis};
+          const [inputs,dailyDoc,zvitDoc]=await Promise.all([
+            loadInputs?loadInputs():{snapshot,analysis},loadTemplate('daily'),loadTemplate('zvit'),
+          ]);
           if(current!==session||seq!==request||!title.isConnected)return;
-          const selection={period:period.value,platform:platform.value,region:region.value,dsns:origin.value==='dsns'};
-          let r;
-          if(period.value.startsWith('custom:')) {
-            r=inputs.analysis?.reports.find(r=>r.filters.period==='custom' && customPeriod(r.filters)===period.value &&
-              r.filters.platform===selection.platform && r.filters.region===selection.region && r.filters.dsns===selection.dsns);
-            if(!r)throw new Error('В архіві немає актуальної довідки для цих параметрів.');
-          } else r=archiveReport(inputs.snapshot,inputs.analysis,selection);
-          const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
-          const key=JSON.stringify([digest,template.value,[...(templateEdits.get(template.value)||[])],selection,inputs.analysis?.updated_at,
-            r.statistics,r.recent,r.filters.period==='custom'?[r.filters.start,r.filters.end]:null]);
-          const saved=drafts.get(key);
-          if(saved) r=saved.report;
-          const doc=saved?new DOMParser().parseFromString(saved.html,'text/html'):
-            fillReport(await loadTemplate(template.value),template.value,r,inputs.snapshot);
-          if(current!==session||seq!==request||!title.isConnected)return;
-          active={report:r,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};activeKey=key;show(doc,seq,!saved);
-          notice.textContent=inputs.warning || '';
-        }catch(e){if(seq===request && current===session){active=null;frame.removeAttribute('srcdoc');notice.textContent=e.message;}}
+          const now=new Date();
+          const summary={};
+          for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
+            const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
+            const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now);
+            summary[name]={report:r,doc:fillReport(doc,name,r,inputs.snapshot)};
+          }
+          generated={inputs,summary};
+          showGenerated('daily',seq);
+        }catch(e){if(seq===request && current===session){
+          active=null; frame.removeAttribute('srcdoc');notice.textContent=e.message;
+          tools.hidden=!generated;
+        }} finally {generateButton.disabled=false;}
       };
-      button(card,'Згенерувати довідку',generate);
+      const showGenerated=(name,seq=begin())=>{
+        if(!generated)return;
+        const {inputs,summary}=generated;
+        const {report,doc}=summary[name];
+        const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
+        const key=JSON.stringify([digest,inputs.snapshot.live_sha256,name,inputs.analysis?.updated_at,report.generated_at]);
+        const saved=drafts.get(key);
+        const html=saved?.html||doc.documentElement.outerHTML;
+        active={report:saved?.report||report,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};
+        activeKey=key;
+        show(new DOMParser().parseFromString(html,'text/html'),seq);
+        tools.hidden=false;
+        dailyButton.setAttribute('aria-pressed',String(name==='daily'));
+        weekButton.setAttribute('aria-pressed',String(name==='zvit'));
+        const count=report.statistics;
+        notice.textContent=(inputs.warning?inputs.warning+' ':'')+`Оцінки TypeSafe: ${count.assessed} з ${count.posts} публікацій.`;
+      };
+      const generateButton=button(card,'Згенерувати довідку',generate);
+      const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
+      const weekButton=button(tools,'Огляд за тиждень',()=>{if(!generateButton.disabled)showGenerated('zvit');});
       const edit=button(tools,'Редагувати',()=>{editable=!editable;editState();capture();});
       const print=button(tools,'Друк',()=>{if(ready)frame.contentWindow.print();});
       const approve=button(tools,'Затвердити та завантажити',()=>{
@@ -265,18 +301,7 @@ export function createReportsController(loadInputs) {
         notice.textContent='Затверджений знімок завантажено. Файл містить джерела, параметри розрахунку та поля для перевірки.';
         approve.disabled=true;
       });
-      const resetPreview=async()=>{
-        const seq=begin(), name=template.value;
-        notice.textContent='Завантажуємо шаблон…';
-        try {
-          const doc=await loadTemplate(name);
-          if(seq!==request || current!==session || !title.isConnected)return;
-          show(cleanTemplate(doc,name),seq,true);
-          notice.textContent='Це бланк довідки. Натисніть «Редагувати», щоб змінити поля, або «Згенерувати довідку», щоб заповнити їх даними архіву.';
-        } catch(e) {if(seq===request && current===session)notice.textContent=e.message;}
-      };
-      for(const select of [template,period,region,platform,origin])select.onchange=resetPreview;
-      resetPreview();
+      if(generated)showGenerated('daily');
     }
   };
 }

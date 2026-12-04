@@ -99,3 +99,22 @@ test('missing source identity is not replaced with a fictitious platform source'
     {...p,id:'three',platform:'youtube',source_name:'',url:'https://youtube.com/watch?v=unknown'}]})('/api/analytics/summary')).body;
   assert.equal(body.uniqueSources,1);
 });
+
+test('verified TypeSafe reconciliation bounds concurrent hashes and retains only matching rows',async()=>{
+  const rows=Array.from({length:41},(_,i)=>({...p,id:'batch:'+i}));
+  const real=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const records=Object.fromEntries(rows.map(item=>[item.id,{...a.assessments.one,
+    content_sha256:real(JSON.stringify(Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b)))))}]));
+  let running=0, peak=0;
+  const checksum=async bytes=>{
+    peak=Math.max(++running,peak);
+    await new Promise(resolve=>setImmediate(resolve));
+    running--;
+    return real(bytes);
+  };
+  rows[17].text+=' updated';
+  const verified=await analysisForArchive({...a,assessments:records},{items:rows,liveSequence:1},checksum);
+  assert.equal(peak,16);
+  assert.equal(Object.keys(verified.assessments).length,40);
+  assert.equal(Object.hasOwn(verified.assessments,'batch:17'),false);
+});
