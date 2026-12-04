@@ -1,4 +1,5 @@
 """Required image gate: existing build-only Unix-socket test database, never prod."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -58,6 +59,33 @@ class ContinuousPostgres(unittest.TestCase):
         source,record=self.staged();restarted=ScheduleStore(self.db);restarted.release_abandoned()
         self.assertEqual(restarted.pending()[0]['record'],record)
         self.assertEqual(restarted.claim(time.time()+1000),[])
+
+    def test_scheduler_query_egress_preserves_postgres_claim_and_metrics(self):
+        now=50_000.
+        youtube={'id':'yt','platform':'youtube','url':'https://www.youtube.com/@fixture'}
+        telegram={'id':'tg','platform':'telegram','url':'https://t.me/demo'}
+        enabled={'rss','youtube','telegram'}
+        self.queue.sync({'sources':[self.source,youtube,telegram]}, {}, enabled)
+        self.db.execute('UPDATE runtime_schedule SET next_check_at=%s WHERE id=%s',(now-1800.,'tg'))
+        checked=iso(now-63)
+        repaired={**youtube,'repaired_timeout_retry':{'requested_at':iso(now-1),'failed_check_at':checked}}
+        health={'url':youtube['url'],'collector_status':'timeout','last_checked_at':checked,
+                'host_cooldown_until':iso(now-2),'not_needed':1000*'x'}
+        self.db.execute('UPDATE runtime_schedule SET source=%s,health=%s,next_check_at=%s WHERE id=%s',
+                        (json.dumps(repaired),json.dumps(health),now+300,'yt'))
+        stats=self.queue.metrics(now)
+        self.assertEqual(stats['registered'],3)
+        self.assertEqual(stats['due'],2)  # legacy global counts uninitialized RSS
+        self.assertEqual(stats['platform_queues']['rss']['due'],0)
+        self.assertEqual(stats['platform_queues']['telegram']['overdue_30m'],1)
+        self.assertEqual(stats['oldest_due_seconds'],1800)
+        claimed,=self.queue.claim(now,limit=1,platforms={'youtube'},exclude_platforms={'rss'},
+                                  allowed_sources={'yt':repaired})
+        self.assertEqual({k:v for k,v in claimed.items() if k!='_lease_token'},repaired)
+        self.assertFalse(self.queue.claim(now,limit=1,platforms={'youtube'}))
+        stats=self.queue.metrics(now)
+        self.assertEqual(stats['platform_queues']['youtube']['leased'],1)
+        self.assertEqual(stats['platform_queues']['telegram']['leased'],0)
 
     def test_auxiliary_transaction_cannot_commit_coordinator_work(self):
         wrapped=Connection(self.db,threading.RLock());started=threading.Event();finished=threading.Event()
