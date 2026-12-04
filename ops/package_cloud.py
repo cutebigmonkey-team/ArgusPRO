@@ -82,6 +82,26 @@ if ai_url:
 if auth_url:
     origin=html_module.escape(auth_url.rstrip('/'),quote=True)
     html=html.replace("connect-src 'self'", "connect-src 'self' "+origin)
+# Preload exactly the static, same-origin workspace graph. These modules
+# already have to evaluate before resumePasswordSession can start. Moving
+# discovery into HTML flattens network latency without executing code early
+# or fetching anything from the private archive before authentication.
+static_module=re.compile(r'''(?m)^[ \t]*import[ \t]+(?:[^\r\n;]+?[ \t]+from[ \t]+)?["']\./([a-z0-9-]+\.mjs)["']''')
+boot_modules=[]
+def visit_boot_module(name):
+    if name in boot_modules:
+        return
+    if name not in assets:
+        raise ValueError('Missing static workspace module: '+name)
+    boot_modules.append(name)
+    for child in static_module.findall((out/name).read_text(encoding='utf-8')):
+        visit_boot_module(child)
+visit_boot_module('workspace.mjs')
+theme_script='<script src="./login-theme.js">'
+if html.count(theme_script)!=1:
+    raise ValueError('Workspace module preload insertion point changed')
+hints=''.join('<link rel="modulepreload" href="./'+name+'" crossorigin="anonymous">\n' for name in boot_modules)
+html=html.replace(theme_script,hints+theme_script)
 for name in assets:
     copy(out/name,bundle+name)
     html=html.replace('"./'+name+'"','"./'+bundle+name+'"')
