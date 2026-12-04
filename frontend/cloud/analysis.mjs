@@ -18,11 +18,20 @@ export async function analysisForArchive(result,snapshot,checksum) {
   const assessments=Object.create(null), encoder=new TextEncoder();
   const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?
     Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  let pending=[];
+  const flush=async()=>{
+    const checked=await Promise.all(pending.map(async([item,row])=>
+      await checksum(encoder.encode(JSON.stringify(canonical(item))))===row.content_sha256?[item.id,row]:null));
+    for(const match of checked) if(match)assessments[match[0]]=match[1];
+    pending=[];
+  };
   for(const item of snapshot.items) {
     const row=result.assessments[item.id];
-    if(row?.status==='completed' && await checksum(encoder.encode(JSON.stringify(canonical(item))))===row.content_sha256)
-      assessments[item.id]=row;
+    if(row?.status!=='completed')continue;
+    pending.push([item,row]);
+    if(pending.length===16)await flush();
   }
+  if(pending.length)await flush();
   return {...result,snapshot_sha256:snapshot.snapshot_sha256,reports:[],assessments};
 }
 export function enrichSummary(body, posts, analysis) {

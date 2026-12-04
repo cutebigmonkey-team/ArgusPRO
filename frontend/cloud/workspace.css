@@ -172,3 +172,31 @@ html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;c
   #app-root .feed-read-divider--new{border-color:Highlight}
   #app-root .post-card.post-card--unread{outline:1px solid Highlight;outline-offset:-1px}
 }
+
+.reports-one-click { display: grid; gap: 1rem; }
+.report-generation-actions { display: flex; }
+.report-generation-actions .report-toolbar-btn { min-height: 44px; }
+.reports-one-click [hidden] { display: none !important; }
+@media(max-width: 600px) {
+  .report-generation-actions .report-toolbar-btn { width: 100%; }
+}
+
+.reports-one-click { grid-template-columns: minmax(0, 1fr); }
+.reports-one-click > .section-card { min-width: 0; }
+.reports-one-click .report-preview-frame { min-height: 1150px; }
+@media screen and (max-width: 800px) {
+  .reports-one-click .report-preview-frame { min-height: 280px; }
+  .reports-one-click .report-preview-header { padding: 12px; }
+  .reports-one-click .report-preview-header__toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .reports-one-click .report-toolbar-btn {
+    min-width: 0;
+    min-height: 44px;
+    line-height: 1.25;
+    justify-content: center;
+    white-space: normal;
+  }
+}
