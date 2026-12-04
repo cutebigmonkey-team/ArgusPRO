@@ -52,6 +52,7 @@ jobs:
           node --test frontend/cloud/site-sources.test.mjs
           node --test frontend/cloud/keywords.test.mjs
           node --test frontend/cloud/analysis.test.mjs
+          node --test frontend/cloud/typesafe-artifact.test.mjs
           node --test ops/password-auth/test/auth.test.mjs
           node --test frontend/cloud/analytics-recovery.test.mjs
           node --test frontend/cloud/rag-chat.test.mjs

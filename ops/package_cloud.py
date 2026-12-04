@@ -55,7 +55,7 @@ for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 for name in ('product-skin.css','login-globe.svg'): copy(source/name,name)
 copy(source/'argus-ai.mjs','argus-ai.mjs')
-for name in ('workspace.mjs','workspace-data.mjs','workspace.css','mobile.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css','shell-load.mjs','runtime-perf.mjs','json-parse.mjs','archive-cache.mjs'): copy(source/name,name)
+for name in ('workspace.mjs','workspace-data.mjs','workspace.css','mobile.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','typesafe-artifact.mjs','reports.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css','shell-load.mjs','runtime-perf.mjs','json-parse.mjs','archive-cache.mjs'): copy(source/name,name)
 for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv-catalog.json','tv-hls.js','tv-shaka.js'): copy(source/name,name)
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
 for name in ('maps.mjs','maps.css','maps-catalog.mjs','maps-core.mjs','maps-geo.mjs','media-map.mjs','maplibre-gl.js','maplibre-gl.css'): copy(source/name,name)
@@ -88,7 +88,7 @@ for name in assets:
 (out/'index.html').write_text(html,encoding='utf-8')
 for relative in ('archive','monitor'):
     target=out/relative;target.mkdir(exist_ok=True)
-    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs','json-parse.mjs','archive-cache.mjs'):
+    for name in ('index.html','cloud.css','app.mjs','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','typesafe-artifact.mjs','analytics-date.mjs','coverage.mjs','publication-check.mjs','preferences.mjs','json-parse.mjs','archive-cache.mjs'):
         copy(source/name,relative+'/'+name)
     for name in ('login-scene.css','login-theme.js'):
         copy(web/name,relative+'/'+name)
