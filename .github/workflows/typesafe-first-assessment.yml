@@ -7,6 +7,10 @@ on:
         description: Diagnose Drive, policy, ledger and pointer without reserving or calling TypeSafe
         type: boolean
         default: true
+      reconcile_only:
+        description: Publish an already completed eligible grade from the durable ledger, without inference
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,8 +54,10 @@ jobs:
         run: python -m pip install -r ops/drive/requirements.txt
       - name: Diagnose archive or assess one policy-eligible publication
         env:
-          TYPESAFE_API_KEY: ${{ inputs.read_only == false && secrets.TYPESAFE_API_KEY || '' }}
+          TYPESAFE_API_KEY: ${{ inputs.read_only == false && inputs.reconcile_only != true && secrets.TYPESAFE_API_KEY || '' }}
           ARGUS_TYPESAFE_READ_ONLY: ${{ inputs.read_only }}
+          ARGUS_TYPESAFE_RECONCILE_ONLY: ${{ inputs.reconcile_only }}
+          ARGUS_TYPESAFE_PARTS_READER_READY: ${{ vars.ARGUS_TYPESAFE_PARTS_READER_READY }}
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
           ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
@@ -61,7 +67,7 @@ jobs:
           from worker import Client, LEDGER, POINTER, VERSION, Worker, approved_text, content_hash
           from worker import from_environment, request_body, sha
           from publish import load_base_snapshot
-          from drive_store import encoded
+          from drive_store import encoded, encoded_file, valid_id
           from feed_journal import CHECKPOINT, HEAD, read_page, sequence
           from hashlib import sha256
           from contextlib import closing
@@ -105,6 +111,11 @@ jobs:
               'Invalid budget or rate limit': 'budget_or_rate_invalid',
               'typesafe_readback_failed': 'derived_readback_mismatch',
               'typesafe_pointer_readback_failed': 'candidate_pointer_readback_mismatch',
+              'typesafe_parts_limit': 'typesafe_parts_limit',
+              'typesafe_part_invalid': 'typesafe_part_invalid',
+              'typesafe_part_checksum': 'typesafe_part_checksum',
+              'typesafe_full_checksum': 'typesafe_full_checksum',
+              'typesafe_reader_not_ready': 'typesafe_reader_not_ready',
               'missing_api_key': 'provider_key_invalid',
               'request_scope': 'provider_request_scope',
               'write_scope': 'write_scope',
@@ -277,9 +288,96 @@ jobs:
                   print('typeSafe_provider_call_returned=true',flush=True)
                   return response
 
+          LEGACY_SIZE = 20*1024**2
+          PART_SIZE = 8*1024**2
+          PARTS_MAX = 16
+          TYPESAFE_V2 = 'argus-typesafe-catalog-v2'
+
+          def digest_string(value):
+              return isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value)
+
+          def read_derived(store,pointer):
+              if (not isinstance(pointer,dict) or not digest_string(pointer.get('sha256')) or
+                  not digest_string(pointer.get('snapshot_sha256'))):
+                  raise ValueError('typesafe_part_invalid')
+              if pointer.get('format')=='argus-typesafe-catalog-v1':
+                  valid_id(pointer.get('id'))
+                  value=store.read_json('typesafe-'+pointer['sha256']+'.json')
+                  if not isinstance(value,dict) or sha(value)!=pointer['sha256']:
+                      raise ValueError('typesafe_full_checksum')
+              elif pointer.get('format')==TYPESAFE_V2:
+                  parts=pointer.get('parts')
+                  size=pointer.get('size')
+                  if (not isinstance(parts,list) or not 1<=len(parts)<=PARTS_MAX or type(size) is not int or
+                      not LEGACY_SIZE < size <= PART_SIZE*PARTS_MAX):
+                      raise ValueError('typesafe_parts_limit')
+                  for part in parts:
+                      if (not isinstance(part,dict) or not digest_string(part.get('sha256')) or
+                          type(part.get('size')) is not int or not 1<=part['size']<=PART_SIZE):
+                          raise ValueError('typesafe_part_invalid')
+                      valid_id(part.get('id'))
+                  if sum(part['size'] for part in parts)!=size:
+                      raise ValueError('typesafe_parts_limit')
+                  whole=sha256()
+                  with tempfile.TemporaryFile(mode='w+b') as spool:
+                      for part in parts:
+                          name='typesafe-part-'+part['sha256']+'.bin'
+                          entry=store.find(name)
+                          if not entry or entry.get('id')!=part['id']:
+                              raise ValueError('typesafe_part_invalid')
+                          raw=store.read_bytes(name,part['size'])
+                          if raw is None or len(raw)!=part['size'] or sha256(raw).hexdigest()!=part['sha256']:
+                              raise ValueError('typesafe_part_checksum')
+                          whole.update(raw)
+                          spool.write(raw)
+                      if whole.hexdigest()!=pointer['sha256']:
+                          raise ValueError('typesafe_full_checksum')
+                      spool.seek(0)
+                      value=json.load(spool)
+              else:
+                  raise ValueError('typesafe_part_invalid')
+              if (not isinstance(value,dict) or value.get('format')!='argus-typesafe-v1' or
+                  value.get('snapshot_sha256')!=pointer['snapshot_sha256']):
+                  raise ValueError('typesafe_full_checksum')
+              return value
+
+          def write_derived(store,name,value,parts_allowed):
+              with tempfile.TemporaryFile(mode='w+b') as spool:
+                  class Bounded:
+                      @staticmethod
+                      def write(raw):
+                          if spool.tell()+len(raw)>PART_SIZE*PARTS_MAX:
+                              raise ValueError('typesafe_parts_limit')
+                          return spool.write(raw)
+                  digest,size=encoded_file(value,Bounded())
+                  if name!='typesafe-'+digest+'.json':
+                      raise ValueError('typesafe_full_checksum')
+                  if size<=LEGACY_SIZE:
+                      return store.json(name,value),None
+                  if not parts_allowed:
+                      raise ValueError('typesafe_reader_not_ready')
+                  if size>PART_SIZE*PARTS_MAX:
+                      raise ValueError('typesafe_parts_limit')
+                  parts=[]
+                  spool.seek(0)
+                  while raw:=spool.read(PART_SIZE):
+                      part_sha=sha256(raw).hexdigest()
+                      part_id=store.put('typesafe-part-'+part_sha+'.bin',raw)
+                      parts.append({'id':valid_id(part_id),'size':len(raw),'sha256':part_sha})
+                  # The worker uses a file id for its internal v1 pointer;
+                  # no v1 pointer for this chunk set may ever reach Drive.
+                  return parts[0]['id'],{'format':TYPESAFE_V2,'size':size,'parts':parts,'sha256':digest,
+                                         'snapshot_sha256':value['snapshot_sha256'],'updated_at':value['updated_at']}
+
+          class NoProviderRequest:
+              def call(self, body):
+                  raise RuntimeError('reconciliation_provider_call_forbidden')
+
           class CandidateStore:
-              def __init__(self, store):
+              def __init__(self, store, reconcile, parts_allowed):
                   self.store, self.candidate = store, None
+                  self.reconcile,self.parts_allowed = reconcile,parts_allowed
+                  self.sharded = {}
 
               def assert_private(self):
                   self.store.assert_private()
@@ -287,6 +385,8 @@ jobs:
               def read_json(self, name):
                   if name == POINTER and self.candidate is not None:
                       return self.candidate
+                  if name in self.sharded:
+                      return trace('derived_readback',read_derived,self.store,self.sharded[name])
                   phase = 'ledger_read_for_run' if name == LEDGER else 'derived_readback'
                   return trace(phase, self.store.read_json, name)
 
@@ -294,9 +394,15 @@ jobs:
                   if name == POINTER and mutable:
                       self.candidate = value
                       return None
-                  if (mutable and name == LEDGER) or (not mutable and re.fullmatch(r'typesafe-[a-f0-9]{64}\.json', name)):
-                      phase = 'ledger_checkpoint' if name == LEDGER else 'derived_artifact_write'
-                      return trace(phase, self.store.json, name, value, mutable=mutable)
+                  if mutable and name==LEDGER and not self.reconcile:
+                      return trace('ledger_checkpoint',self.store.json,name,value,mutable=True)
+                  if not mutable and re.fullmatch(r'typesafe-[a-f0-9]{64}\.json',name):
+                      if not self.reconcile:
+                          return trace('derived_artifact_write',self.store.json,name,value,mutable=False)
+                      id,parts=trace('derived_artifact_write',write_derived,self.store,name,value,self.parts_allowed)
+                      if parts:
+                          self.sharded[name]=parts
+                      return id
                   raise ValueError('write_scope')
 
           def main():
@@ -304,8 +410,9 @@ jobs:
               config.update(concurrency=1, max_posts=1)
               config['max_request_bytes'] = min(int(config.get('max_request_bytes',8000)),8000)
               read_only = os.environ.get('ARGUS_TYPESAFE_READ_ONLY') != 'false'
-              print('typeSafe_mode='+('read_only' if read_only else 'assessment'),flush=True)
-              if not os.environ.get('ARGUS_DRIVE_OAUTH') or (not read_only and not os.environ.get('TYPESAFE_API_KEY')):
+              reconcile = not read_only and os.environ.get('ARGUS_TYPESAFE_RECONCILE_ONLY')=='true'
+              print('typeSafe_mode='+('read_only' if read_only else 'reconcile_only' if reconcile else 'assessment'),flush=True)
+              if not os.environ.get('ARGUS_DRIVE_OAUTH') or (not read_only and not reconcile and not os.environ.get('TYPESAFE_API_KEY')):
                   return 'missing_existing_binding'
               store = trace('drive_setup', from_environment)
               trace('archive_privacy', store.assert_private)
@@ -314,32 +421,34 @@ jobs:
               ledger = trace('ledger_initial_read', store.read_json, LEDGER) or {}
               if not isinstance(ledger,dict) or (ledger and ledger.get('format') != 'argus-typesafe-ledger-v1'):
                   return 'invalid_existing_ledger'
-              if read_only:
-                  jobs = ledger.get('jobs', {})
-                  if not isinstance(jobs,dict) or not all(isinstance(job,dict) for job in jobs.values()):
-                      return 'invalid_existing_ledger_jobs'
+              jobs = ledger.get('jobs',{})
+              if not isinstance(jobs,dict) or not all(isinstance(job,dict) for job in jobs.values()):
+                  return 'invalid_existing_ledger_jobs'
+              existing={}
+              if read_only or reconcile:
                   completed = sum(job.get('status') == 'completed' for job in jobs.values())
                   unresolved = sum(job.get('status') in ('inflight','uncertain') for job in jobs.values())
                   print('typeSafe_ledger_completed='+str(completed)+' typeSafe_ledger_unresolved='+str(unresolved),flush=True)
                   if begin is not None:
-                      if not isinstance(begin,dict) or begin.get('format') != 'argus-typesafe-catalog-v1' or not isinstance(begin.get('sha256'),str) or not re.fullmatch(r'[a-f0-9]{64}',begin['sha256']):
-                          return 'existing_production_pointer_invalid'
-                      active = trace('existing_production_artifact_read', store.read_json, 'typesafe-'+begin['sha256']+'.json')
-                      if not isinstance(active,dict) or sha(active) != begin['sha256']:
-                          return 'existing_production_artifact_checksum_mismatch'
+                      active = trace('existing_production_artifact_read', read_derived, store, begin)
+                      existing=active.get('assessments',{})
+                      if not isinstance(existing,dict):
+                          return 'existing_production_assessment_index_invalid'
                   print('typeSafe_existing_pointer='+('verified' if begin is not None else 'missing'),flush=True)
               base = trace('archive_base_read', load_base_snapshot, store)
               snapshot = trace('archive_live_replay', replay_for_typesafe, store, base)
               if read_only:
                   print('typeSafe_read_only_verified=true provider_requests=0 writes=0',flush=True)
                   return None
-              scope = CandidateStore(store)
+              scope = CandidateStore(store,reconcile,os.environ.get('ARGUS_TYPESAFE_PARTS_READER_READY')=='true')
               worker = trace('worker_configuration', Worker, scope, None, config)
               now = time.time()
               selected = None
               for item in snapshot['items']:
                   published = timestamp(item.get('published_at'))
-                  if not published or not now-86400 <= published <= now or not item.get('id') or item['id'].startswith('comment:'):
+                  if not item.get('id') or item['id'].startswith('comment:'):
+                      continue
+                  if not reconcile and (not published or not now-86400 <= published <= now):
                       continue
                   text = approved_text(item, policy, now, worker.public_dsns_consent, worker.channels, worker.public_archive_consent)
                   if text is None:
@@ -348,17 +457,30 @@ jobs:
                       body = request_body(text, worker.model, worker.max_bytes)
                   except ValueError:
                       continue
-                  job = (ledger.get('jobs') or {}).get(sha256(body + VERSION.encode()).hexdigest(),{})
-                  if job and not (job.get('status') == 'retry' and job.get('retry_at',0) <= now):
-                      continue
-                  if selected is None or published > selected[0]:
-                      selected = published, item, body
+                  job = jobs.get(sha256(body + VERSION.encode()).hexdigest(),{})
+                  if reconcile:
+                      if job.get('status')!='completed':
+                          continue
+                      current=existing.get(item['id'],{})
+                      if (current.get('status')=='completed' and current.get('version')==VERSION and
+                          current.get('content_sha256')==content_hash(item)):
+                          continue
+                      rank=job.get('updated_at') or 0
+                      if not isinstance(rank,(int,float)):
+                          return 'invalid_completed_ledger_timestamp'
+                  else:
+                      if job and not (job.get('status') == 'retry' and job.get('retry_at',0) <= now):
+                          continue
+                      rank=published
+                  if selected is None or rank > selected[0]:
+                      selected = rank, item, body
               if selected is None:
-                  return 'no_new_policy_eligible_publication'
+                  return 'no_unpublished_completed_assessment' if reconcile else 'no_new_policy_eligible_publication'
               _, item, body = selected
-              worker.client = CappedClient(body)
-              result = trace('assessment_run', asyncio.run,
-                  worker.run(snapshot, policy,{item['id']},max_seconds=80,request_seconds=45))
+              expected = 0 if reconcile else 1
+              worker.client = NoProviderRequest() if reconcile else CappedClient(body)
+              result = trace('assessment_reconcile' if reconcile else 'assessment_run', asyncio.run,
+                  worker.run(snapshot, policy,set() if reconcile else {item['id']},max_seconds=80,request_seconds=45))
               # Never log an untrusted provider error string; report fixed categories only.
               statuses = result.get('request_errors', {})
               category = next((name for name, codes in (
@@ -368,23 +490,23 @@ jobs:
               print('typeSafe_request_reserved='+str(result['requests_this_run'])+
                     ' typeSafe_new_completed='+str(result['new_completed'])+
                     ' typeSafe_provider_error_category='+category,flush=True)
-              if result['new_completed'] != 1 or result['requests_this_run'] != 1 or not scope.candidate:
-                  return 'no_new_completed_assessment'
+              if result['new_completed'] != expected or result['requests_this_run'] != expected or not scope.candidate:
+                  return 'no_verified_completed_assessment'
               pointer = scope.candidate
               if pointer.get('sha256') != result['sha256']:
                   return 'candidate_identity_mismatch'
-              product = trace('verified_candidate_read', store.read_json, 'typesafe-'+pointer['sha256']+'.json')
-              if not isinstance(product,dict) or sha(product) != pointer['sha256']:
-                  return 'candidate_checksum_mismatch'
+              pointer = scope.sharded.get('typesafe-'+pointer['sha256']+'.json',pointer)
+              product = trace('verified_candidate_read', read_derived, store, pointer)
               evidence = product.get('assessments',{}).get(item['id'],{})
-              if evidence.get('status') != 'completed' or evidence.get('content_sha256') != content_hash(item):
+              if evidence.get('status') != 'completed' or evidence.get('version') != VERSION or evidence.get('content_sha256') != content_hash(item):
                   return 'assessment_readback_failed'
               if trace('production_pointer_conflict_check', store.read_json, POINTER) != begin:
                   return 'concurrent_analysis_pointer_change'
               trace('production_pointer_publish', store.json, POINTER, pointer, mutable=True)
               if trace('production_pointer_readback', store.read_json, POINTER) != pointer:
                   return 'production_pointer_readback_failed'
-              print('typeSafe_new_assessments=1 production_pointer_verified=true',flush=True)
+              print('typeSafe_new_assessments='+str(expected)+' typeSafe_reconciled='+str(reconcile).lower()+
+                    ' production_pointer_verified=true',flush=True)
               return None
 
           try:
