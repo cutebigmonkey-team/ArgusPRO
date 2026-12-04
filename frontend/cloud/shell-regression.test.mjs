@@ -248,3 +248,35 @@ test('Notifications is a first-class cloud sidebar route and stays compact on ph
   assert.match(controls, /@media \(max-width:560px\)\s*\{\s*\.control-center--notifications \.control-grid\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
   assert.match(controls, /\.control-center--notifications \.settings-card\s*\{[\s\S]*?background:var\(--graphite-raised,var\(--bg-surface\)\)/);
 });
+
+test('home skeleton clears when the general feed-only preview is verified',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('  archiveSnapshot() {');
+  const end=workspace.indexOf('\n  logout(',start);
+  const context={initialFeedPending:true,onPostsRoute:()=>true,startupFeedCounts:null,activeSnapshot:{items:[]},archivePhase:'loading',archiveError:''};
+  const archiveSnapshot=runInNewContext('({'+workspace.slice(start,end)+'}).archiveSnapshot',context);
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.startupFeedCounts={general:0,dsns:4};
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.startupFeedCounts={general:2,dsns:0};
+  assert.equal(archiveSnapshot().phase,'ready');
+  context.onPostsRoute=()=>false;
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.initialFeedPending=false;
+  context.archivePhase='error';
+  assert.equal(archiveSnapshot().phase,'error');
+});
+
+test('global feed notice removal cannot remove the loader owned by Comments',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('function syncFeedNotice(');
+  const end=workspace.indexOf('function syncChrome(',start);
+  const sync=runInNewContext(workspace.slice(start,end)+'\nsyncFeedNotice');
+  const removed=[];
+  const comments={remove:()=>removed.push('comments')};
+  const feed={remove:()=>removed.push('feed')};
+  const app={querySelector:selector=>selector==='.feed-sync-notice'?comments:
+    selector==='.feed-sync-notice:not(.comments-sync-notice)'?feed:null};
+  sync(app,null);
+  assert.deepEqual(removed,['feed']);
+});

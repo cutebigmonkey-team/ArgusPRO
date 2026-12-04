@@ -244,7 +244,12 @@ window.ArgusCloud = {
       return startupFeedResponse?.(path)||JSON.stringify({status:200,body:{posts:[]}});
     return response(path);
   },
-  archiveSnapshot() {return {snapshot:activeSnapshot, phase:initialFeedPending && onPostsRoute()?'loading':archivePhase, error:archiveError};},
+  archiveSnapshot() {
+    // HomePage renders a skeleton for 'loading'. The verified feed-only
+    // preview can render without unlocking the compact archive or other tabs.
+    const phase=initialFeedPending&&onPostsRoute()?(startupFeedCounts?.general?'ready':'loading'):archivePhase;
+    return {snapshot:activeSnapshot,phase,error:archiveError};
+  },
   logout(message = '', options = {}) {
     if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
     ragChat?.clear();
@@ -617,7 +622,7 @@ document.addEventListener('click', event => {
 });
 const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
 function syncFeedNotice(app,header) {
-  let notice=app.querySelector('.feed-sync-notice');
+  let notice=app.querySelector('.feed-sync-notice:not(.comments-sync-notice)');
   if(!header){notice?.remove();return;}
   const failure=activeSnapshot?.live_degraded;
   const waitingForFirst=initialFeedPending&&onFeedRoute();
