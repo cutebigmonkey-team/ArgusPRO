@@ -45,6 +45,24 @@ class CommentMaintenanceTests(unittest.TestCase):
         maintenance.guard.side_effect=RuntimeError('lost session')
         with self.assertRaises(RuntimeError):maintenance.step([])
 
+    def test_opt_in_public_pump_respects_maintenance_shutdown_pressure_and_interval(self):
+        maintenance,_,clock=self.fixture()
+        comments=Mock();maintenance.comments=comments;maintenance.status='partial'
+        gate=Mock(return_value=True)
+        maintenance.poll_public(gate,maintenance_active=True,stopping=False)
+        maintenance.poll_public(gate,maintenance_active=False,stopping=True)
+        gate.assert_not_called()
+        maintenance.poll_public(gate,maintenance_active=False,stopping=False)
+        maintenance.poll_public(gate,maintenance_active=False,stopping=False)
+        comments.tick.assert_called_once_with(maintenance.emit,public_only=True)
+        maintenance.guard.assert_called_once()
+        clock.return_value=115;gate.return_value=False
+        maintenance.poll_public(gate,maintenance_active=False,stopping=False)
+        self.assertEqual(comments.tick.call_count,1)
+        clock.return_value=130;gate.return_value=True;maintenance.status='degraded'
+        maintenance.poll_public(gate,maintenance_active=False,stopping=False)
+        self.assertEqual(comments.tick.call_count,1)
+
     def test_empty_delivery_does_not_make_completed_comments_partial(self):
         maintenance,_,_=self.fixture(0)
         with patch('comments_store.Comments',return_value=Mock()):maintenance.step([])

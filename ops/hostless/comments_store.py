@@ -26,6 +26,9 @@ from comment_schedule import delay, retry_seconds
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
 PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit',
            'x','vk','ok','max','mailru','rutube','whatsapp')
+# Existing native, anonymous readers only. Cloud-eligible social platforms
+# continue using the ordinary maintenance schedule and provider gates.
+PUBLIC_POLL_PLATFORMS=frozenset({'telegram','youtube','rss','wordpress','reddit'})
 # Bound in-flight comment bodies retained in PostgreSQL before Drive archival.
 MAX_LIVE_COMMENT_BYTES=32*1024**2
 MAX_PUBLISH_COMMENTS=500
@@ -252,9 +255,9 @@ class Comments:
         self.synced.update(fingerprints)
         while len(self.synced)>4096:self.synced.pop(next(iter(self.synced)))
 
-    def due(self,limit=4):
+    def due(self,limit=4,*,platforms=PLATFORMS):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
-        platforms=sorted(PLATFORMS,key=lambda p:turns.get(p,0))
+        platforms=sorted((p for p in PLATFORMS if p in platforms),key=lambda p:turns.get(p,0))
         date="json_extract(j.post,'$.published_at')" if self.sqlite else "j.post::jsonb->>'published_at'"
         platform_expr="json_extract(j.post,'$.platform')" if self.sqlite else "j.post::jsonb->>'platform'"
         lanes={r['platform']:r['turns'] for r in self.sql('SELECT * FROM comment_lane_turns').fetchall()}
@@ -312,7 +315,7 @@ class Comments:
             self.sql('INSERT INTO comment_lane_turns VALUES(?,1) ON CONFLICT(platform) DO UPDATE SET turns=comment_lane_turns.turns+1',(post['platform'],))
         return changed
 
-    def tick(self,emit):
+    def tick(self,emit,*,public_only=False):
         # A child overlaps the news cycle. Never wait for comment networking here.
         if self.running:
             proc,job,started,output=self.running
@@ -329,9 +332,12 @@ class Comments:
             changed=self.acknowledge(job,answer)
             emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),reason=answer.get('reason'),platform=json.loads(job['post'])['platform'])
         if self.clock()<self.next_scan:return
-        self.next_scan=self.clock()+15
-        for job in self.due(16):
+        if not public_only:self.next_scan=self.clock()+15
+        jobs=self.due(16,platforms=PUBLIC_POLL_PLATFORMS) if public_only else self.due(16)
+        for job in jobs:
             post=json.loads(job['post'])
+            if public_only and post['platform'] not in PUBLIC_POLL_PLATFORMS:
+                continue
             circuit=self.sql('SELECT until_at FROM comment_circuits WHERE platform=?',(post['platform'],)).fetchone()
             if circuit and circuit['until_at']>self.clock():
                 self.sql('UPDATE comment_jobs SET due=? WHERE id=?',(circuit['until_at'],job['id']))
@@ -342,13 +348,16 @@ class Comments:
             else:
                 # Anonymous-only blocks social logins/sessions, not public Oracle/Apify tokens.
                 allowed={'PATH','HOME','LANG','SSL_CERT_FILE'}
-                allowed.update(CLOUD_COMMENT_ENV)
-                if os.getenv('ARGUS_ANONYMOUS_ONLY')!='1':
+                if not public_only:allowed.update(CLOUD_COMMENT_ENV)
+                if not public_only and os.getenv('ARGUS_ANONYMOUS_ONLY')!='1':
                     allowed.update({'ARGUS_YOUTUBE_API_KEY','YOUTUBE_API_KEY',
                         'ARGUS_TELEGRAM_API_ID','ARGUS_TELEGRAM_API_HASH','ARGUS_TELEGRAM_SESSION'})
                     from comment_official import ENVIRONMENT
                     allowed.update(ENVIRONMENT)
                 env={k:v for k,v in os.environ.items() if k in allowed}
+                if public_only:
+                    env['ARGUS_ANONYMOUS_ONLY']='1'
+                    self.next_scan=self.clock()+15  # shared launch throttle; empty fast polls do not delay normal polls
                 try:
                     output=tempfile.TemporaryFile()
                     proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve().parents[1]/'collect/comment_adapters.py')],
@@ -357,7 +366,8 @@ class Comments:
                     proc.stdin.close();proc.stdin=None
                     self.running=(proc,job,time.monotonic(),output)
                     self.sql('INSERT INTO comment_turns VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET reserved=excluded.reserved',(post['platform'],self.clock()))
-                    emit('comments_started',platform=post['platform'])
+                    details={'poll_mode':'public_supervisor'} if public_only else {}
+                    emit('comments_started',platform=post['platform'],**details)
                 except (ValueError,OSError):
                     if 'output' in locals():output.close()
                     self.acknowledge(job,dict(status='failed',reason='adapter_process_failed'))

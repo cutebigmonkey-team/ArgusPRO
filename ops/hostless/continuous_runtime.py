@@ -307,6 +307,13 @@ def run(w):
             raise
         w.emit('runtime_recovery_completed')
         next_metrics=0
+        public_comment_polling=os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')=='1'
+        def can_poll_public_comments():
+            memory=__import__('memory')
+            if getattr(feed,'invalid',False) or memory.pressure_level()[0]!='ok' or not memory.can_admit(kind='light'):
+                return False
+            shared['pg']=pg_inventory(db)
+            return shared['pg']['admit_comment_bodies']
         while True:
             if w.STOP_REQUESTED.is_set():loop.stop()
             if next_metrics==0:
@@ -319,6 +326,9 @@ def run(w):
                     schedule.sync(shared['catalog'],shared['state'],
                                   {r['platform'] for r in shared['registry']['collectors'] if r['enabled']})
                     shared['refresh']=False
+                if public_comment_polling:
+                    comments.poll_public(can_poll_public_comments,maintenance_active=loop.kind=='maintenance',
+                                         stopping=loop.stopping)
                 now=time.monotonic()
                 if now>=next_metrics:
                     from check_metrics import summarize
