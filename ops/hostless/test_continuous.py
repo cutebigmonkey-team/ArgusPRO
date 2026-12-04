@@ -398,6 +398,32 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual(self.schedule.metrics(time.time())['dead_letters'],1)
         self.assertIsNone(child.emit.call_args.kwargs['rejected_publications'])
 
+    def test_child_reports_only_new_durable_provider_receipts_on_close(self):
+        now=time.time()
+        source,=self.schedule.claim(now,limit=1,platforms={'facebook'})
+        emit=Mock()
+        with patch('continuous.subprocess.Popen',return_value=Mock()):
+            child=Child([source],{}, {},lambda _: {},OPS,emit=emit)
+            child.proc.poll.return_value=0
+            root=child.root/'result/spool';root.mkdir(parents=True)
+            path=root/(next(iter(child.owners))+'.json')
+            row={'source_id':source['id'],'platform':'facebook','url':source['url'],
+                 'checked_at':iso(now),'status':'no_public_posts','canonical_keys':[],
+                 'attempts':[{'tool':'apify','provider':'apify','status':'provider_auth_rejected',
+                              'batch_size':1,'url':'private-receipt.example'}]}
+            raw=json.dumps({'record':row,'posts':[],'token':source['_lease_token']})
+            for _ in range(2):
+                path.write_text(raw)
+                self.assertTrue(child.poll(self.schedule))
+            self.assertEqual(len(self.schedule.pending()),1)
+            child.close()
+        outcomes=[call.kwargs for call in emit.call_args_list if call.args[0]=='collector_provider_outcomes']
+        self.assertEqual(len(outcomes),1)
+        self.assertEqual(outcomes[0]['scope'],'durably_staged_source_attempt_reports')
+        [rollup]=outcomes[0]['rows']
+        self.assertEqual(rollup['outcomes'],{'provider_auth':1})
+        self.assertNotIn('private-receipt.example',json.dumps(rollup))
+
     def test_cloud_providers_raise_claim_and_lane_limits_for_batching(self):
         with patch.dict('os.environ', {'ARGUS_CLOUD_PROVIDERS': '1', 'ARGUS_CLOUD_PLATFORMS': 'facebook,x,ok',
                                        'ARGUS_CLOUD_ACTOR_BATCH_SIZE': '8',
