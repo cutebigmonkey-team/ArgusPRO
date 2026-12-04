@@ -1126,6 +1126,38 @@ body {
   body { background: #fff; }
   .page { margin: 0; box-shadow: none; }
 }
+
+/* Phone reading view; the A4 layout remains the print layout. */
+@media screen and (max-width: 800px) {
+  body { background: #fff; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .page { width: 100%; min-height: 0; margin: 0; padding: 18px 14px 24px; box-shadow: none; }
+  .doc-header { gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+  .doc-logo { width: 42px; height: 42px; }
+  .doc-header-text { min-width: 0; }
+  .doc-title { font-size: clamp(18px, 5.5vw, 25px); line-height: 1.18; letter-spacing: 0; }
+  .doc-org, .doc-date { font-size: 12px; line-height: 1.45; }
+  .doc-date { text-align: left; margin-bottom: 18px; }
+  .sec { padding-left: 9px; border-left-width: 3px; margin-bottom: 22px; }
+  .sec-title { font-size: 17px; line-height: 1.3; margin-bottom: 10px; }
+  .top5-label, .enemy-sec-title { font-size: 14px; line-height: 1.4; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card { border-bottom: 1px solid #e2e8f0; }
+  .card:nth-child(2n) { border-right: 0; }
+  .card:nth-last-child(-n+2) { border-bottom: 0; }
+  .card-val { font-size: 16px; }
+  .card-lbl { font-size: 12px; }
+  .post-grid, .pn-grid, .inno-grid, .partner-summary, .sm-platforms { grid-template-columns: minmax(0, 1fr); }
+  :is(.post-card,.pn-card,.inno-card,.partner-card,.enemy-card,.prop-card,.spk-card,.crisis-card) { min-width: 0; }
+  :is(.post-title,.pn-card-title,.inno-title,.partner-donor-name,.enemy-event-title,.spk-name,.sm-platform-head) { font-size: 15px; line-height: 1.35; }
+  :is(.post-text,.pn-card-text,.pn-priority,.inno-summary,.inno-row,.partner-sum-card,.partner-row,.enemy-row,.enemy-narrative,.spk-row,.spk-theses,.sm-stat-row,.sm-total,.sent-lbl,.crisis-quote,.crisis-meta) { font-size: 13px; line-height: 1.5; }
+  :is(.partner-row,.enemy-row,.spk-row,.crisis-meta,.post-footer,.post-meta,.sentiment-legend,.crisis-card-head) { flex-wrap: wrap; }
+  :is(.partner-row-lbl,.enemy-row-lbl,.spk-row-lbl,.spk-sources a,.sm-stat-val,.crisis-meta span) { min-width: 0; white-space: normal; }
+  .spk-rating { width: 100%; table-layout: fixed; font-size: 12px; }
+  .spk-rating :is(th,td) { font-size: 11px; padding: 5px 3px; white-space: normal; }
+  .spk-rating :is(th,td):first-child { width: 8%; }
+  .spk-rating :is(th,td):last-child { width: 18% !important; }
+  .spk-bar-wrap { min-width: 0; }
+}
 </style>
 </head>
 <body>
