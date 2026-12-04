@@ -1,8 +1,10 @@
+import hashlib
 import json
 import sqlite3
+import struct
 import unittest
 
-from schedule_store import ScheduleStore, iso
+from schedule_store import ResultSpoolChanged, ScheduleStore, iso
 
 
 class ScheduleEgressTests(unittest.TestCase):
@@ -59,3 +61,60 @@ class ScheduleEgressTests(unittest.TestCase):
     def test_empty_and_excluded_lane_cannot_admit(self):
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms=set()))
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms={'rss'},exclude_platforms={'rss'}))
+
+
+    def test_postgres_pending_uses_float_only_for_resume(self):
+        from types import SimpleNamespace
+        when=1796405076.1234567
+        queries=[]
+        class Transport:
+            def execute(self,sql,args=()):
+                queries.append((sql,args))
+                if 'WITH page AS' in sql:
+                    if len(args)>1:
+                        self_outer.assertEqual(args,(when,'one',1))
+                        return SimpleNamespace(fetchall=lambda:[])
+                    self_outer.assertIn("encode(float8send(p.created_at),'hex') AS created_bits",sql)
+                    return SimpleNamespace(fetchall=lambda:[{'source_id':'one','token':'lease','bytes':2,
+                        'payload_sha256':hashlib.sha256(b'{}').hexdigest(),
+                        'created_bits':struct.pack('!d',when).hex(),'bootstrap':None}])
+                if 'SELECT source_id,payload' in sql:
+                    self_outer.assertEqual(args,('one','lease',2))
+                    return SimpleNamespace(fetchall=lambda:[{'source_id':'one','payload':'{}'}])
+                self_outer.fail('Unexpected query')
+        self_outer=self
+        queue=ScheduleStore(Transport(),initialize=False)
+        from unittest.mock import patch
+        with patch('schedule_store.ASSEMBLY_PAGE',1):
+            self.assertEqual(queue.pending(),[{}])
+        self.assertEqual(len(queries),3)
+        self.assertNotEqual(when,float(format(when,'.15g')))
+
+    def test_selected_body_rejects_replacement_but_not_timestamp_change(self):
+        from unittest.mock import patch
+        original='{"post":"ñ"}'
+        new='{"post":"é"}'
+        for replacement,error in (
+            (('lease',original,50_001),None),
+            (('other',original,50_000),'result_spool_changed_during_assembly'),
+            (('lease',new,50_000),'result_spool_payload_integrity_failed'),
+            (('lease',original+' ',50_000),'result_spool_changed_during_assembly'),
+        ):
+            with self.subTest(error=error,replacement=replacement):
+                size=len(original.encode('utf-8'))
+                self.db.execute('DELETE FROM runtime_results')
+                self.db.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',
+                                ('fresh','lease',original,size,self.now))
+                meta=self.schedule._pending_metadata
+                def replace_after_snapshot(after):
+                    rows=meta(after)
+                    self.db.execute('UPDATE runtime_results SET token=?,payload=?,created_at=? WHERE source_id=?',
+                                    (*replacement,'fresh'))
+                    return rows
+                with patch.object(self.schedule,'_pending_metadata',side_effect=replace_after_snapshot):
+                    if error:
+                        with self.assertRaisesRegex(ResultSpoolChanged,error):
+                            self.schedule.pending()
+                    else:
+                        self.assertEqual(self.schedule.pending(),[{'post':'ñ'}])
+                self.assertEqual(self.db.execute('SELECT count(*) FROM runtime_results').fetchone()[0],1)

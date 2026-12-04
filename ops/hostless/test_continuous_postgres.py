@@ -87,6 +87,22 @@ class ContinuousPostgres(unittest.TestCase):
         self.assertEqual(stats['platform_queues']['youtube']['leased'],1)
         self.assertEqual(stats['platform_queues']['telegram']['leased'],0)
 
+    def test_fifo_assembles_even_when_session_formats_float8_with_loss(self):
+        # No production role/session; setUp enforces disposable comments DB.
+        self.db.execute('SET extra_float_digits TO 0')
+        when=1796405076.1234567
+        self.db.execute('INSERT INTO runtime_results VALUES (%s,%s,%s,%s,%s)',
+                        ('sample','lease','{}',2,when))
+        rounded=self.db.execute('SELECT created_at::text AS printed FROM runtime_results').fetchone()['printed']
+        self.assertNotEqual(float(rounded),when)
+        self.db.execute('INSERT INTO runtime_results VALUES (%s,%s,%s,%s,%s)',
+                        ('earlier-id','lease','{"n":2}',7,when+0.0000002384185791))
+        self.db.execute('INSERT INTO runtime_results VALUES (%s,%s,%s,%s,%s)',
+                        ('a-first-id','lease','{"n":1}',7,when))
+        from unittest.mock import patch
+        with patch('schedule_store.ASSEMBLY_PAGE',1):
+            self.assertEqual(self.queue.pending(),[{'n':1},{},{'n':2}])
+
     def test_retry_payload_uses_exact_utf8_equality_in_postgres(self):
         import copy
         now=time.time()

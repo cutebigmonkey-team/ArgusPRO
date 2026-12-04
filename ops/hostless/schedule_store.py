@@ -7,6 +7,7 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 import hashlib
 import json
 import os
+import struct
 import time
 import uuid
 from datetime import datetime, timezone
@@ -66,9 +67,16 @@ def repaired_timeout_retry(row, now):
         return False
 
 
+class ResultSpoolChanged(ValueError):
+    """The bounded spool snapshot could not be read back intact."""
+
+
 class ScheduleStore:
     def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        if sqlite:
+            connection.create_function('argus_sha256_hex',1,lambda raw: hashlib.sha256(raw.encode('utf-8')).hexdigest(),
+                                       deterministic=True)
         if not initialize:return
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_schedule (
             id TEXT PRIMARY KEY, source TEXT NOT NULL, health TEXT NOT NULL,
@@ -381,24 +389,36 @@ class ScheduleStore:
     def _pending_metadata(self, after):
         """Bounded FIFO metadata; JSON bodies for held rows stay on the server."""
         if self.sqlite:
+            created='p.created_at'
+            digest='argus_sha256_hex(p.payload)'
             marked="""instr(p.payload,'"bootstrap_stage_only"')>0"""
             bootstrap="""json_object('marked',json_extract(p.payload,'$.record.bootstrap_stage_only'),
                     'staged_url',json_extract(p.payload,'$.record.url'),'enabled',s.enabled,
                     'current_url',json_extract(s.source,'$.url'))"""
         else:
+            # Text-mode psycopg depends on extra_float_digits. Returning the
+            # 8-byte IEEE value encoded as hex preserves the exact timestamp for
+            # the FIFO keyset only, never for body identification.
+            created="encode(float8send(p.created_at),'hex') AS created_bits"
+            digest="encode(sha256(convert_to(p.payload,'UTF8')),'hex')"
             marked="""strpos(p.payload,'"bootstrap_stage_only"')>0"""
             bootstrap="""jsonb_build_object('marked',p.payload::jsonb->'record'->'bootstrap_stage_only',
                     'staged_url',p.payload::jsonb->'record'->>'url','enabled',s.enabled,
                     'current_url',s.source::jsonb->>'url')::text"""
         resume='WHERE (created_at,source_id)>(?,?)' if after is not None else ''
         args=(*after,ASSEMBLY_PAGE) if after is not None else (ASSEMBLY_PAGE,)
-        return self.execute(f"""WITH page AS (
+        rows=self.execute(f"""WITH page AS (
                 SELECT source_id,token,bytes,created_at,payload FROM runtime_results
                 {resume} ORDER BY created_at,source_id LIMIT ?)
-            SELECT p.source_id,p.token,p.bytes,p.created_at,
+            SELECT p.source_id,p.token,p.bytes,{created},{digest} AS payload_sha256,
                 CASE WHEN {marked} THEN {bootstrap} ELSE NULL END AS bootstrap
             FROM page p LEFT JOIN runtime_schedule s ON s.id=p.source_id
             ORDER BY p.created_at,p.source_id""",args).fetchall()
+        if self.sqlite:return rows
+        for row in rows:
+            bits=row.pop('created_bits')
+            row['created_at']=struct.unpack('!d',bytes.fromhex(bits))[0]
+        return rows
 
     def pending(self,max_bytes=16*1024**2):
         result=[];size=0;after=None
@@ -419,18 +439,23 @@ class ScheduleStore:
                 selected.append(row)
                 size+=row['bytes']
             if selected:
-                marks=','.join('(?,?,?,?)' for _ in selected)
-                identity=('source_id','token','bytes','created_at')
+                marks=','.join('(?,?,?)' for _ in selected)
+                identity=('source_id','token','bytes')
+                byte_length=('length(CAST(payload AS BLOB))' if self.sqlite
+                             else "octet_length(convert_to(payload,'UTF8'))")
                 args=tuple(row[key] for row in selected for key in identity)
                 bodies={row['source_id']:row for row in self.execute(f"""
                     SELECT source_id,payload FROM runtime_results
-                    WHERE (source_id,token,bytes,created_at) IN ({marks})""",args).fetchall()}
+                    WHERE (source_id,token,bytes) IN ({marks}) AND {byte_length}=bytes""",args).fetchall()}
                 for row in selected:
                     body=bodies.get(row['source_id'])
                     if body is None:
                         # The owned SQL session normally excludes this. Never
                         # assemble a different lease or body after the bounded read.
-                        raise ValueError('result_spool_changed_during_assembly')
+                        raise ResultSpoolChanged('result_spool_changed_during_assembly')
+                    raw=body['payload'].encode('utf-8')
+                    if len(raw)!=row['bytes'] or hashlib.sha256(raw).hexdigest()!=row['payload_sha256']:
+                        raise ResultSpoolChanged('result_spool_payload_integrity_failed')
                     result.append(json.loads(body['payload']))
             if stop or len(page)<ASSEMBLY_PAGE:break
             last=page[-1]

@@ -18,9 +18,13 @@ import tempfile
 import threading
 import time
 import uuid
-from schedule_store import MAX_RESULT,MAX_SPOOL
+from schedule_store import MAX_RESULT,MAX_SPOOL,ResultSpoolChanged
 from retry_after import retry_after
 from provider_outcomes import ProviderOutcomes
+
+
+class DeferredPackage(ValueError):
+    """An invalid durable package that must be held, never acknowledged."""
 
 
 def cloud_platforms():
@@ -233,10 +237,23 @@ class Loop:
                 # are continuously ready or in their independent retry delay.
                 self.kind='maintenance';self.future=self.executor.submit(self.maintenance)
             elif now>=self.retry_at:
-                self.item=self.pending.prepare()
-                if self.item is None and not self.stopping:
-                    self.assemble(self.limits.delivery_bytes)
+                try:
                     self.item=self.pending.prepare()
+                    if self.item is None and not self.stopping:
+                        self.assemble(self.limits.delivery_bytes)
+                        self.item=self.pending.prepare()
+                except (ResultSpoolChanged,DeferredPackage) as error:
+                    # Only retry explicitly recognized package faults, never a lost
+                    # writer fence or a generic database error. Keep the bad package
+                    # and its cursor unchanged; a retry need not rebuild the index.
+                    self.guard()
+                    self.item=None
+                    self.failures+=1
+                    delay=min(300,2**min(self.failures,8))
+                    self.retry_at=now+delay
+                    self.emit('delivery_package_deferred',
+                              category='spool_identity' if isinstance(error,ResultSpoolChanged) else 'package_validation',
+                              retry_seconds=delay,queue_preserved=True)
                 if self.item is not None:
                     self.kind='delivery';self.future=self.executor.submit(self.deliver,self.item)
         legacy_recovery=self.item is not None and len(self.item.get('blob',b''))>8*1024**2
