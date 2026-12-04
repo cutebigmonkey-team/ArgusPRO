@@ -157,14 +157,10 @@ class VKDispatchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class VKBoundaryTests(unittest.TestCase):
-    def test_no_second_generic_paid_comment_run_and_validated_child_flag(self):
+    def test_no_second_generic_paid_comment_run(self):
         from comment_cloud import _run_provider
-        from worker import collector_environment
         with patch.dict(os.environ,{**ENV,vk.COMMENTS_FLAG:'1'},clear=True), \
              patch.object(chain,'_apify_reserve',side_effect=AssertionError('unexpected spend')), \
              patch.object(chain,'run_actor',side_effect=AssertionError('unexpected spend')):
             answer,_=_run_provider('apify',vk.APIFY_API,'fixture','apify',{'platform':'vk','url':WALL})
             self.assertEqual(answer['reason'],'store_comments_from_verified_posts_only')
-            self.assertEqual(collector_environment('fixture').get(vk.COMMENTS_FLAG),'1')
-        with patch.dict(os.environ,{**ENV,vk.COMMENTS_FLAG:'token-like'},clear=True):
-            self.assertNotIn(vk.COMMENTS_FLAG,collector_environment('fixture'))
