@@ -134,20 +134,27 @@ test('deferred feed updates remain visible while reading and apply at the top wi
   assert.equal(context.pendingCount,0);
 });
 
-test('initial news feed waits for LIVE without withholding data from other routes',async()=>{
+test('both feeds use a verified preview without withholding other routes',async()=>{
   const {runInNewContext}=await import('node:vm');
   const gate=runInNewContext(workspace.slice(workspace.indexOf('function holdStartupPosts'),workspace.indexOf('const readingOlder'))+'\nholdStartupPosts',{URLSearchParams});
   const posts='/api/posts?limit=1000&origin=general&balance=platform';
   assert.equal(gate(posts,'#/',true),true);
   assert.equal(gate(posts,'#/feed',true),true);
   assert.equal(gate(posts,'#/analytics',true),false);
-  assert.equal(gate('/api/posts?origin=dsns','#/dsns',true),false);
+  assert.equal(gate('/api/posts?origin=dsns','#/dsns',true),true);
+  assert.equal(gate('/api/posts?origin=general','#/dsns',true),false);
+  assert.equal(gate('/api/posts?origin=dsns','#/analytics',true),false);
   assert.equal(gate('/api/platforms','#/',true),false);
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
-  assert.match(body,/await drive\.readArchive\([^;]+;[\s\S]+initialFeedPending=false;[\s\S]+applyInitialArchive\(snapshot\)/);
-  assert.match(body,/if\(same\)\{feedUnread\.observe\(snapshot\.items\);if\(onPostsRoute\(\)\)redraw\(\)/);
-  assert.match(body,/catch\(e\)[\s\S]+initialFeedPending=false;[\s\S]+feedReadFailed=true;[\s\S]+if\(onPostsRoute\(\)\)redraw\(\)/);
+  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,items=>')<body.indexOf('const base=await basePromise'));
+  assert.ok(body.includes('startupFeedResponse=createWorkspaceData({items,packages:[]},null'));
+  assert.ok(body.indexOf('const snapshot=await livePromise;')<body.lastIndexOf('applyInitialArchive(snapshot)'));
+  assert.ok(body.includes('initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;'));
+  assert.ok(workspace.includes('initialFeedPending||startupFeedBlocked'));
+  assert.ok(workspace.includes('startupFeedResponse?.(path)'));
+  assert.ok(workspace.includes(".dsns-res-header':'.page-header"));
+  assert.ok(workspace.includes('archive.hidden=!startupFeedBlocked||loading'));
   assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
 });
 

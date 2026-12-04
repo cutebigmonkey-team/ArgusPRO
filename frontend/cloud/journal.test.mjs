@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createJournal} from './journal.mjs';
+import {createJournal,readRecentJournalPreview} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
@@ -46,4 +46,36 @@ test('disconnect midway through catch-up, retry, duplicate and late publication'
   assert.deepEqual(JSON.parse(api('/api/posts?origin=general')).body.posts.map(p=>p.id),['a','b']);
   assert.deepEqual(JSON.parse(api('/api/posts?origin=dsns')).body.posts.map(p=>p.id),['c']);
   assert.equal(await journal(base,ref(3),()=>assert.fail()),snap);
+});
+
+test('both cold feeds exclude November imports and sort by actual publication time',async()=>{
+  const now=Date.parse('2026-12-04T10:00:00Z');
+  const ref=(first,last)=>({first,last,id:'drivefile000'+last,sha:String(last).padStart(64,'0')});
+  const post=(id,date,origin='general',extra={})=>({id,origin,text:id,platform:'rss',files:[],published_at:date,observed_at:'2026-12-04T10:00:00Z',...extra});
+  const r1=ref(1,2),r2=ref(3,6),r3=ref(7,10);
+  const chain=new Map([
+    [10,{items:[post('history','2026-11-05T12:00:00Z'),post('live-general','2026-12-04T09:30:00Z'),post('estimate','2026-12-04T09:55:00Z','dsns',{published_at_is_estimated:true}),post('sample','2026-12-04T09:58:00Z','general',{sample:true})],previous:r2}],
+    [6,{items:[post('dsns-live','2026-12-04T09:42:00Z','dsns'),post('history-dsns','2026-11-20T07:00:00Z','dsns'),post('live-general','2026-12-04T09:45:00Z'),post('older','2026-12-04T09:01:00Z')],previous:r1}],
+    [2,{items:[post('extra','2026-12-04T09:50:00Z'),post('future','2026-12-04T10:30:00Z')],previous:null}]
+  ]);
+  const seen=[];
+  const preview=await readRecentJournalPreview(r3,async r=>{seen.push(r.last);return chain.get(r.last);},{now,maxPages:2});
+  assert.deepEqual(seen,[10,6]);
+  assert.deepEqual(preview.map(p=>p.id),['dsns-live','live-general','older']);
+  const route=createWorkspaceData({items:preview,packages:[]});
+  assert.deepEqual(JSON.parse(route('/api/posts?origin=general')).body.posts.map(p=>p.id),['live-general','older']);
+  assert.deepEqual(JSON.parse(route('/api/posts?origin=dsns')).body.posts.map(p=>p.id),['dsns-live']);
+});
+
+test('recent preview cannot cross an invalid head, gap or unverified page',async()=>{
+  const now=Date.parse('2026-12-04T10:00:00Z');
+  const ref=n=>({first:n,last:n,id:'drivefile000'+n,sha:String(n).padStart(64,'0')});
+  const post={id:'fresh',origin:'general',text:'fresh',platform:'rss',files:[],published_at:'2026-12-04T09:30:00Z'};
+  assert.deepEqual(await readRecentJournalPreview({...ref(3),sha:'invalid'},()=>assert.fail('untrusted head'),{now}),[]);
+  assert.deepEqual(await readRecentJournalPreview(ref(3),()=>{throw new Error('checksum failed');},{now}),[]);
+  await assert.rejects(readRecentJournalPreview(ref(3),()=>{throw Object.assign(new Error('unauthorized'),{status:401});},{now}),{status:401});
+  const seen=[];
+  const result=await readRecentJournalPreview(ref(3),r=>{seen.push(r.last);return {items:[post],previous:ref(1)};},{now});
+  assert.deepEqual(seen,[3]);
+  assert.deepEqual(result,[post]);
 });
