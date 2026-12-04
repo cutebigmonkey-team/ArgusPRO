@@ -223,10 +223,16 @@ class ScheduleStore:
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
         probed=set()
+        reader_pacing={}
         for row in first+rest:
+            if len(chosen)>=limit:break
             source=json.loads(row['source'])
-            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(source['platform'],0)
-            last=self.execute('SELECT * FROM runtime_reader_pacing WHERE group_key=?',(source['platform'],)).fetchone() if spacing else None
+            platform=source['platform']
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(platform,0)
+            if spacing and platform not in reader_pacing:
+                reader_pacing[platform]=self.execute(
+                    'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
+            last=reader_pacing.get(platform)
             # Instagram finished spacing kept short so 628 due sources rotate.
             if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
             group_key=request_group(source)
@@ -251,7 +257,7 @@ class ScheduleStore:
             group=platform if pacing else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
-            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>500): continue
+            if len(chosen)>=8 and estimated+cost>500: continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select
             # the same candidate but cannot obtain the same live lease.
@@ -265,7 +271,8 @@ class ScheduleStore:
                 chosen.append({**source,'_lease_token':token})
                 if spacing:
                     self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
-                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(source['platform'],now))
+                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(platform,now))
+                    reader_pacing[platform]={'finished_at':last['finished_at'] if last else 0,'reserved_at':now}
                 estimated+=cost;browser_count+=int(browser)
                 platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
                 probed.add(group_key)

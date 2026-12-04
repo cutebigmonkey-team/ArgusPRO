@@ -80,6 +80,27 @@ class DurableSchedule(unittest.TestCase):
     def tearDown(self):
         self.db.close();self.temp.cleanup()
 
+    def test_large_instagram_backlog_reads_pacing_once_and_keeps_spacing(self):
+        catalog={'sources':[source('ig'+str(i),'instagram') for i in range(628)]}
+        self.queue.sync(catalog,{}, {'instagram'})
+        self.queue.execute('INSERT INTO runtime_reader_pacing VALUES(?,?,?)',('instagram',999,998))
+        reads=[]
+        def trace(statement):
+            if 'FROM runtime_reader_pacing WHERE' in statement:
+                reads.append(statement)
+        self.db.set_trace_callback(trace)
+        # Finished delay remains in effect regardless of reservation pacing.
+        self.assertEqual(self.queue.claim(1000,limit=1,pace=False),[])
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        # The in-claim update acts like the row just written to the database.
+        self.assertEqual(len(self.queue.claim(1002,limit=8,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        self.assertEqual(len(self.queue.claim(1004,limit=1,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        self.db.set_trace_callback(None)
+
     def test_priority_has_bounded_advantage_over_overdue_sources(self):
         self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
         high={**source('high','rss'),'priority':10}
