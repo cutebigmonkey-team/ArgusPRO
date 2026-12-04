@@ -126,3 +126,45 @@ test('failed remount recovers even when next valid catalog has the same revision
   await controller.refresh();await settle();
   assert.equal(main.querySelectorAll('.comment-row').length,1);
 });
+
+const loaderOf=main=>main.querySelectorAll('.comments-sync-notice')[0];
+const emptyOf=main=>main.descendants().find(n=>/Коментарі ще не надійшли|поки немає/.test(n.textContent||''));
+
+test('the same visible loader covers the catalog and first page without showing an empty state',async t=>{
+  const main=dom(t);let catalogReady,pageReady;
+  const controller=createComments({
+    readCommentsCatalog:()=>new Promise(resolve=>{catalogReady=resolve;}),
+    readCommentsPage:()=>new Promise(resolve=>{pageReady=resolve;})
+  });
+  const mounting=controller.mount(main);
+  assert.equal(loaderOf(main).hidden,false);
+  assert.equal(loaderOf(main).descendants().find(n=>n.tag==='progress').attrs['aria-label'],'Завантаження коментарів');
+  assert.equal(emptyOf(main),undefined);
+  catalogReady({revision:'1',pages:[descriptor('a')],metrics:{comments:0},sources:{}});
+  await mounting;
+  assert.equal(loaderOf(main).hidden,false);
+  assert.equal(main.querySelectorAll('.cloud-comments__list')[0].attrs['aria-busy'],'true');
+  assert.equal(emptyOf(main),undefined);
+  pageReady([]);await settle();
+  assert.equal(loaderOf(main).hidden,true);
+  assert.equal(main.querySelectorAll('.cloud-comments__list')[0].attrs['aria-busy'],'false');
+  assert.ok(emptyOf(main));
+});
+
+test('pagination keeps visible comments and clears the indicator on error or retry',async t=>{
+  const main=dom(t);let complete,fail;
+  const controller=createComments({
+    readCommentsCatalog:async()=>({revision:'1',pages:['a','b','c','d'].map(descriptor),metrics:{comments:4},sources:{}}),
+    readCommentsPage:async p=>p.id==='d'?new Promise((resolve,reject)=>{complete=resolve;fail=reject;}):[{...row,id:p.id}]
+  });
+  await controller.mount(main);await settle();
+  const more=main.descendants().find(n=>n.textContent==='Завантажити наступні коментарі');
+  const first=more.onclick();
+  assert.equal(loaderOf(main).hidden,false);assert.equal(more.disabled,true);
+  assert.equal(main.querySelectorAll('.comment-row').length,3);
+  fail(new Error('temporary'));await first;
+  assert.equal(loaderOf(main).hidden,true);assert.equal(more.disabled,false);
+  assert.equal(main.querySelectorAll('.comment-row').length,3);
+  const retry=more.onclick();complete([{...row,id:'d'}]);await retry;
+  assert.equal(loaderOf(main).hidden,true);assert.equal(main.querySelectorAll('.comment-row').length,4);
+});
