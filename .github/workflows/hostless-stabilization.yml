@@ -25,6 +25,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-16
           python -m pip install -r ops/drive/requirements.txt 'psycopg[binary]==3.2.10' beautifulsoup4==4.14.3 feedparser==6.0.12 'urllib3==2.8.0'
+          python -m pip install 'https://github.com/cutebigmonkey-team/ARGUS-Collectors/archive/54af59c52e5da9d64069dd31eabab3a2ff198fe9.tar.gz'
       - name: Verify recovery and scheduler with a private Unix socket
         shell: bash
         run: |
