@@ -19,7 +19,7 @@ jobs:
   run:
     if: github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 36
     steps:
       - uses: actions/checkout@v6
         with:
@@ -57,11 +57,13 @@ jobs:
           ARGUS_TYPESAFE_CONFIG: ${{ vars.ARGUS_TYPESAFE_CONFIG }}
         run: |
           PYTHONPATH=ops/ai python - <<'PY'
-          import asyncio, json, os, re, sys, time
+          import asyncio, io, json, os, re, sys, tempfile, time
           from worker import Client, LEDGER, POINTER, VERSION, Worker, approved_text, content_hash
           from worker import from_environment, request_body, sha
           from publish import load_base_snapshot
-          from feed_journal import replay
+          from drive_store import encoded
+          from feed_journal import CHECKPOINT, HEAD, read_page, sequence
+          from stream_json import load as stream_load
           from hashlib import sha256
           from reporting import timestamp
 
@@ -83,6 +85,10 @@ jobs:
               'Archive folder is not writable': 'archive_not_writable',
               'Archive must be private and shared only with individual accounts': 'archive_privacy_guard',
               'feed_compaction_required': 'feed_compaction_required',
+              'typesafe_replay_page_limit': 'typesafe_replay_page_limit',
+              'typesafe_replay_byte_limit': 'typesafe_replay_byte_limit',
+              'typesafe_replay_row_limit': 'typesafe_replay_row_limit',
+              'typesafe_replay_time_limit': 'typesafe_replay_time_limit',
               'feed_checkpoint_inside_page': 'feed_checkpoint_inside_page',
               'feed_checkpoint_mismatch': 'feed_checkpoint_mismatch',
               'feed_page_checksum': 'feed_page_checksum',
@@ -122,6 +128,76 @@ jobs:
                   raise
               print('typeSafe_stage='+phase+' status=ok elapsed_seconds='+str(round(time.monotonic()-start,1)),flush=True)
               return value
+
+          # TypeSafe reads an immutable point-in-time chain. The global writer's
+          # 512-page compaction guard is deliberately left unchanged.
+          def replay_for_typesafe(store, base, *, page_limit=2048,
+                                  byte_limit=512*1024**2, row_limit=250000,
+                                  seconds=29*60, clock=time.monotonic):
+              deadline=clock()+seconds
+              head=store.read_json(HEAD)
+              checkpoint=base.get(CHECKPOINT)
+              floor=sequence(checkpoint)
+              if sequence(head)<floor:
+                  raise ValueError('feed_head_rollback')
+              if len(base['items'])>row_limit:
+                  raise ValueError('typesafe_replay_row_limit')
+              pages=[]
+              cursor=head
+              observed_rows=len(base['items'])
+              with tempfile.TemporaryFile(mode='w+b') as spool:
+                  while sequence(cursor)>floor:
+                      if len(pages)>=page_limit:
+                          raise ValueError('typesafe_replay_page_limit')
+                      if clock()>=deadline:
+                          raise ValueError('typesafe_replay_time_limit')
+                      if cursor['first']<=floor:
+                          raise ValueError('feed_checkpoint_inside_page')
+                      observed_rows+=cursor['last']-cursor['first']+1
+                      if observed_rows>row_limit:
+                          raise ValueError('typesafe_replay_row_limit')
+                      page=read_page(store,cursor)
+                      raw=encoded(page)
+                      if spool.tell()+len(raw)>byte_limit:
+                          raise ValueError('typesafe_replay_byte_limit')
+                      pages.append((spool.tell(),len(raw)))
+                      spool.write(raw)
+                      cursor=page.get('previous')
+                      if len(pages)%64==0:
+                          print('typeSafe_verified_live_pages='+str(len(pages)),flush=True)
+                      del page,raw
+                  if cursor!=checkpoint:
+                      raise ValueError('feed_checkpoint_mismatch')
+                  if clock()>=deadline:
+                      raise ValueError('typesafe_replay_time_limit')
+                  if not pages:
+                      return base
+                  items={post['id']:post for post in base['items']}
+                  if len(items)!=len(base['items']):
+                      raise ValueError('duplicate_base_id')
+                  packages=list(base['packages'])
+                  package_ids=set(packages)
+                  deltas=dict(base.get('collection_deltas',{}))
+                  updated=base.get('updated_at')
+                  for offset,size in reversed(pages):
+                      if clock()>=deadline:
+                          raise ValueError('typesafe_replay_time_limit')
+                      spool.seek(offset)
+                      with io.TextIOWrapper(io.BytesIO(spool.read(size)),encoding='utf-8') as text:
+                          page=stream_load(text,item_consumer=lambda item:items.__setitem__(item['id'],item))
+                      package=page.get('package_id')
+                      if package and package not in package_ids:
+                          packages.append(package)
+                          package_ids.add(package)
+                      if package:
+                          deltas[package]=page.get('new_keys',[])
+                      updated=page.get('updated_at',updated)
+                  if clock()>=deadline:
+                      raise ValueError('typesafe_replay_time_limit')
+                  recent={package:deltas[package] for package in packages if package in deltas}
+                  print('typeSafe_verified_live_pages='+str(len(pages)),flush=True)
+                  return {**base,'items':list(items.values()),'packages':packages,'updated_at':updated,
+                          'collection_deltas':dict(list(recent.items())[-8:]),CHECKPOINT:head}
 
           class CappedClient:
               def __init__(self, approved_body):
@@ -193,7 +269,7 @@ jobs:
                           return 'existing_production_artifact_checksum_mismatch'
                   print('typeSafe_existing_pointer='+('verified' if begin is not None else 'missing'),flush=True)
               base = trace('archive_base_read', load_base_snapshot, store)
-              snapshot = trace('archive_live_replay', replay, store, base)
+              snapshot = trace('archive_live_replay', replay_for_typesafe, store, base)
               if read_only:
                   print('typeSafe_read_only_verified=true provider_requests=0 writes=0',flush=True)
                   return None
