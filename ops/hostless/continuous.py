@@ -22,6 +22,12 @@ from schedule_store import MAX_RESULT,MAX_SPOOL
 from retry_after import retry_after
 
 
+def cloud_platforms():
+    supported={'facebook','threads','tiktok','vk','x','ok','instagram'}
+    configured=os.getenv('ARGUS_CLOUD_PLATFORMS')
+    return supported if configured is None else supported & {p.strip().lower() for p in configured.split(',')}
+
+
 @dataclass(frozen=True)
 class Limits:
     fast_sources:int=1
@@ -36,9 +42,7 @@ class Limits:
     def environment(cls):
         values={}
         # Selective cloud batching may raise lane caps; native-only stays tight.
-        platforms={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
-        if not platforms and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-            platforms={'facebook','threads','tiktok','vk','x','ok','instagram'}
+        platforms=cloud_platforms()
         cloud=os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(platforms)
         other_high=4 if cloud and platforms & {'x','tiktok','threads','instagram'} else 2
         browser_high=4 if cloud and platforms & {'facebook','threads','vk','ok','whatsapp'} else 2
@@ -249,9 +253,7 @@ class Loop:
             if light_ok:
                 other_n=self.limits.other_sources if mem_level=='ok' else 1
             # Priority platforms for selective cloud (unpaid until token approved).
-            allow={p.strip().lower() for p in (os.getenv('ARGUS_CLOUD_PLATFORMS') or '').split(',') if p.strip()}
-            if not allow and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
-                allow={'facebook','threads','tiktok','vk','x','ok','instagram'}
+            allow=cloud_platforms()
             # Cloud Actor batches are light (no local Chromium) — admit under warn/ok.
             crawlee_base=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip())
             crawlee_token=bool((os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
