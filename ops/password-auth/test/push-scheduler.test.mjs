@@ -84,3 +84,47 @@ test('concurrent private staging requests coalesce behind one write task',async(
   assert.deepEqual(await (await b).json(),{status:'staged',pages:1});
   assert.deepEqual(f.phases,['slow']);
 });
+
+test('canary config is exact-account-only and needs current verified staging and valid private transport',async()=>{
+  const {canaryPushSender}=await import('../src/push-scheduler.mjs');
+  const base={ARGUS_PUSH_ARCHIVE_STAGING:'1',ARGUS_PUSH_SEND_ENABLED:'1',
+    ARGUS_PUSH_CANARY_ENROLLMENT:'1',ARGUS_PUSH_CANARY_ACCOUNT:'franchuk',
+    ARGUS_PUSH_ARCHIVE_FOLDER_ID:'private-fixture-folder',ARGUS_DRIVE_FOLDER_ID:'private-fixture-folder',
+    ARGUS_PUSH_ARCHIVE_BASELINE_SHA:'1'.repeat(64)};
+  const f=fixture(base);
+  let phase={status:'baselined',pages:0}, valid=false;
+  f.actions.stage=async()=>{if(phase instanceof Error)throw phase;return phase;};
+  f.actions.transport=async()=>({ready:async()=>valid,deliver:async()=>assert.fail('send prohibited')});
+  let coordinator=createPushCoordinator(f.storage,f.env,f.actions);
+  f.env.ARGUS_PUSH_COORDINATOR.get=()=>({fetch:(u,o)=>coordinator.fetch(new Request(u,o))});
+  const sender=canaryPushSender(f.env), owner={username:'franchuk'};
+  assert.equal(await sender.ready(owner),false);
+  await worker.scheduled({},f.env);
+  phase={status:'unchanged',pages:0};
+  await worker.scheduled({},f.env);
+  assert.equal(await sender.ready(owner),false);
+  phase={status:'staged',pages:1};
+  await worker.scheduled({},f.env);
+  assert.equal(await sender.ready(owner),false);
+  valid=true;
+  assert.equal(await sender.ready(owner),true);
+  assert.equal(await sender.ready({username:'another-reader',role:'admin'}),false);
+  assert.equal(await sender.ready({...owner,must_change:true}),false);
+  coordinator=createPushCoordinator(f.storage,f.env,f.actions);
+  assert.equal(await sender.ready(owner),true);
+  const publicProbe=await worker.fetch(new Request('https://auth.example/canary-readiness',{method:'POST'}),f.env);
+  assert.notEqual(publicProbe.status,200);
+  f.advance(180001);
+  assert.equal(await sender.ready(owner),false);
+  phase={status:'unchanged',pages:0};
+  await worker.scheduled({},f.env);
+  assert.equal(await sender.ready(owner),true);
+  phase=new Error('archive unavailable');
+  await scheduledPush(f.env);
+  assert.equal(await sender.ready(owner),false);
+  f.env.ARGUS_PUSH_CANARY_ACCOUNT='another-reader';
+  assert.equal(canaryPushSender(f.env),null);
+  f.env.ARGUS_PUSH_CANARY_ACCOUNT='franchuk';
+  f.env.ARGUS_PUSH_SEND_ENABLED='0';
+  assert.equal(canaryPushSender(f.env),null);
+});
