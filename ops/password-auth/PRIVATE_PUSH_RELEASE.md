@@ -67,3 +67,25 @@ reverting application code. Existing alarms check both flags on every run and
 cancel without delivery when gated off; an already transmitted request cannot
 be recalled. Keep D1 migrations, subscriptions, cursor and private page data
 intact. Monitor only fixed health/failure labels, not secrets or raw responses.
+
+### Private owner enrollment canary
+
+Keep `ARGUS_PUSH_CANARY_ENROLLMENT=0` and `ARGUS_PUSH_CANARY_ACCOUNT=""` until the
+stage-only deployment has an anchored baseline and at least one subsequent
+nonempty verified archive replay. A baseline by itself never qualifies. Keep the
+configured archive folder and baseline SHA pinned. Use the existing production
+D1 schema and private Coordinator binding, configure valid matching VAPID keys
+and subject, then explicitly enable archive staging, send, and canary enrollment,
+and set the canary account to the one built-in password account's canonical
+username. No role, arbitrary username, account display name, frontend flag, or
+standalone public endpoint grants enrollment. The phone still must sign into
+that account, open the installed app where required, and explicitly opt in.
+The readiness check requires a private stage receipt no older than three minutes
+and a validated signing transport. Schedule stage probes more frequently than
+this window, within existing budget, if intentionally enabling the canary.
+If a probe fails the gate closes; a successful unchanged probe can refresh only
+a previously confirmed replay on the same pinned scope. No external push delivery
+is performed by enrollment readiness. Confirm visible phone delivery with a
+genuinely fresh verified publication created after subscription, then disable
+canary enrollment and sending unless independently approved. This gate does not
+authorize general enrollment.
