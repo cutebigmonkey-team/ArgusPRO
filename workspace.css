@@ -200,3 +200,14 @@ html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;c
     white-space: normal;
   }
 }
+
+.argus-push-post {
+  margin: .75rem 1rem;
+  padding: 1rem;
+  border: 1px solid currentColor;
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+.argus-push-post h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+.argus-push-post p { margin: .4rem 0; white-space: pre-wrap; }
+.argus-push-post a { margin-inline-end: 1rem; }

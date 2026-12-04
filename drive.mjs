@@ -200,7 +200,15 @@ export async function changePassword(currentPassword, newPassword) {
     timed.done();
   }
 }
-async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
+// Calls only the fixed authenticated push routes. No arbitrary remote URLs.
+export function devicePushRequest(action, data) {
+  if(authMode!=='password') return Promise.reject(Object.assign(new Error('Not supported for this sign-in method.'),{status:501}));
+  const routes={config:['GET','config'],status:['POST','status'],subscribe:['POST','subscribe'],unsubscribe:['POST','unsubscribe']};
+  if(!Object.hasOwn(routes,action))return Promise.reject(new Error('Invalid Web Push action.'));
+  const [method,path]=routes[action];
+  return authFetch('/api/push/'+path,{method,payload:method==='GET'?undefined:data,limit:8*1024});
+}
+async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload}={}) {
   const base=authBase();
   if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   if (mustChangePassword && !path.startsWith('/api/auth/')) {
@@ -211,8 +219,9 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX}={}) {
     path.startsWith('/api/auth/')?'auth':'drive');
   try {
     const response=await fetch(new URL(path, base), {
-      credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
-      headers:{Authorization:'Bearer '+sessionToken}, signal:timed.signal,
+      method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+      headers:{Authorization:'Bearer '+sessionToken,...(payload===undefined?{}:{'Content-Type':'application/json'})},
+      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:timed.signal,
     });
     if (!response.ok) {
       if (response.status===401) clearSession();

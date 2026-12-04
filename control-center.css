@@ -183,3 +183,18 @@ html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!i
 @media (max-width:560px) {
   .control-facts {grid-template-columns:minmax(0,1fr)}
 }
+
+/* Use the same workspace surfaces as Settings, without another global bar. */
+.control-notifications{display:grid;gap:14px;min-width:0}
+.control-notifications-card{min-width:0;display:grid;gap:10px;background:var(--graphite-raised,var(--bg-surface));border:1px solid var(--border-default);border-radius:14px;padding:clamp(14px,2.5vw,24px)}
+.control-notifications-card :is(h2,p){margin:0}
+.control-notifications-card>p{color:var(--text-secondary)}
+.control-notifications-card .control-actions{margin-top:2px}
+.control-push-status{font-weight:650}
+.control-push-status[data-state=active]{color:var(--text-primary)}
+.control-notifications-card .btn[hidden]{display:none}
+@media(max-width:560px){
+  .control-notifications-card .control-actions .btn{width:100%;min-height:44px}
+  .control-notifications-card .control-grid{grid-template-columns:minmax(0,1fr)}
+  .control-notifications-card :is(input:not([type=checkbox]),select){font-size:16px;min-height:44px}
+}
