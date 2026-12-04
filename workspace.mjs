@@ -5,7 +5,7 @@ import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
 import {assessment} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
-import {createReportsController} from './reports.mjs';
+import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
 
@@ -13,17 +13,7 @@ const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(
 const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
-const reports = createReportsController(async()=>{
-  try {
-    const snapshot=await drive.readArchive(undefined,load.progress);
-    load.finish();
-    try {return {snapshot,analysis:await drive.readAnalysis(snapshot)};}
-    catch(e) {
-      if(e.status===401) throw e;
-      return {snapshot,analysis:null,warning:'Оцінки TypeSafe не вдалося прочитати. Довідку сформовано за архівом.'};
-    }
-  } catch(e) {if(e.status===401) ArgusCloud.logout(e.message);throw e;}
-});
+const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message)));
 
 let ragChat=null;
 let television=null;
