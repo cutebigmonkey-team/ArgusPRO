@@ -389,7 +389,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
-                if items or status == 'no_new_posts' or status in CLOUD_WALL or status.startswith('robots_'):
+                if items or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
                 if status == PROVIDER_AUTH_REJECTED:
                     # Failed runner auth may use existing anonymous native
@@ -854,6 +854,7 @@ async def run(args):
                             'platform':source['platform'],'status':status,'posts':0,'seconds':0,
                             'canonical_keys':[],'attempts':[],'full_history_verified':False})
 
+        free_reads={}
         started_sources=[]
         started_at={}
         async def collect_one(source):
@@ -895,7 +896,10 @@ async def run(args):
             group=request_group(source)
             can_request=group not in paused_platforms
             use_x_api = bool(x_bearer and (incremental or backfill) and x_target(source))
-            if not can_request:
+            if source['id'] in free_reads:
+                items,status,attempts,started_at[source['id']],begin=free_reads[source['id']]
+                can_request=False  # Only stage this receipt; no additional native enrichment.
+            elif not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
                 if source['id'] in head_errors:
                     status=head_errors[source['id']]
@@ -909,6 +913,21 @@ async def run(args):
                     attempts=[attempt]
                     if items or attempt['status'] in WALL:
                         status=attempt['status']
+            elif source.get('resolve_archived_publisher'):
+                from archive_publisher_probe import probe
+                try:
+                    publisher=await asyncio.to_thread(probe,source['platform'],source['url'])
+                    status='publisher_identified' if publisher else 'publisher_unverified'
+                except Exception as error:
+                    publisher=None;status=error_code(error)
+                skipped(source,status)
+                record=results[-1]
+                attempt={'tool':'archive_publisher_resolution','status':status,'posts':0}
+                if publisher:attempt['publisher_url']=publisher
+                record.update(checked_at=now(),started_at=started_at[source['id']],
+                              seconds=round(time.monotonic()-begin,3),attempts=[attempt],new_keys=[])
+                if hints:record['retry_after']=max(hints,key=instant)
+                return
             elif use_x_api:
                 first_since=since
                 last_success=health(source).get('last_success_at')
@@ -1097,6 +1116,8 @@ async def run(args):
             record['parser_exclusions']=dict(normalization)
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
+            if source['id'] in free_reads:
+                record['free_probe_until']=source['_free_probe_until']
             record['checked_at']=checked_at
             record['started_at']=started_at[source['id']]
             hints.extend(a['retry_after'] for a in attempts if a.get('retry_after'))
@@ -1133,7 +1154,7 @@ async def run(args):
                 depth.attempt_trace.set(trace)
                 try:
                     async with semaphore:
-                        if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
+                        if source['id'] not in free_reads and source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
                             return skipped(source,'deferred_budget')
                         timeout=source_time_budget(args,source['platform'])
                         depth.source_deadline.set(time.monotonic()+timeout)
@@ -1161,7 +1182,10 @@ async def run(args):
                 if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:
                     async with browser_gate:return await bounded()
                 return await bounded()
-            async with admission.enter(platform):await admitted()
+            if source['id'] in free_reads:
+                await bounded()
+            else:
+                async with admission.enter(platform):await admitted()
         selected=[];summaries=[]
         for platform in PLATFORMS:
             candidates=[s for s in sources if s.get('platform')==platform]
@@ -1221,11 +1245,40 @@ async def run(args):
             for source in group:
                 await one(source)
 
+        async def free_groups(group):
+            from cloud_provider_chain import batch_size,profile_head,recover_free_group
+            size=max(1,min(12,batch_size()))
+            for offset in range(0,len(group),size):
+                part=group[offset:offset+size]
+                if request_group(part[0]) in paused_platforms:
+                    for source in part:
+                        skipped(source, 'deferred_rate_limit')
+                        stream_result(source)
+                    continue
+                stamp=now();started=time.monotonic()
+                heads={s['id']:h for s in part if (h:=profile_head(s,health(s)))}
+                try:
+                    async with semaphore,asyncio.timeout(source_time_budget(args,part[0]['platform'])):
+                        prepared=await recover_free_group(part,args.posts,heads,crawlee_token)
+                except Exception as error:
+                    code=error_code(error)
+                    prepared={s['id']:([],code,[{'tool':'crawlee_cloud','status':code,'posts':0}]) for s in part}
+                for s in part:
+                    free_reads[s['id']]=(*prepared[s['id']],stamp,started)
+                    await one(s)
+
+        recovering=collections.defaultdict(list)
+        normal=[]
+        for s in ready:
+            if s.get('_free_probe_until') and s['platform'] in ('facebook','instagram'):
+                recovering[s['platform']].append(s)
+            else:normal.append(s)
         batch_x = not (x_bearer and (incremental or backfill)) and 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
-        x_group = [s for s in ready if batch_x and s['platform'] == 'x']
+        x_group = [s for s in normal if batch_x and s['platform'] == 'x']
         from platform_workers import run_workers
-        jobs = [run_workers([s for s in ready if not batch_x or s['platform'] != 'x'],one,
+        jobs = [run_workers([s for s in normal if not batch_x or s['platform'] != 'x'],one,
             {'telegram':2,'youtube':2,'rss':concurrency,'mailru':min(2,concurrency)})]
+        jobs.extend(free_groups(group) for group in recovering.values())
         if x_group:
             jobs.append(collect_x_batch(x_group))
         try:

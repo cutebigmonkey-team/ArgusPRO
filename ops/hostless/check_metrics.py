@@ -22,9 +22,33 @@ def initialize(sql,now):
     sql('INSERT INTO runtime_measurement VALUES(1,?) ON CONFLICT(id) DO NOTHING',(now,))
 
 
+# Local admission and configuration failures cannot prove a publisher was contacted.
+LOCAL_ONLY = frozenset({
+    'local_only',
+    'unsupported', 'invalid_source', 'not_configured', 'actor_not_configured',
+    'budget_exhausted', 'usd_budget_exhausted', 'source_interval',
+    'usage_unavailable', 'not_applicable', 'skipped', 'deferred_budget',
+    'deferred_rate_limit', 'not_due', 'disabled_by_registry',
+})
+
+
+def ledger_status(row):
+    status = effective_status(row)
+    attempts = {attempt.get('status') for attempt in row.get('attempts', [])}
+    if (attempts and attempts <= LOCAL_ONLY and not row.get('canonical_keys')
+            and not (row.get('pooled_http') or {}).get('requests')):
+        return 'local_only'
+    if status in LOCAL_ONLY and attempts - LOCAL_ONLY:
+        # An admitted reader did run before another provider declined locally.
+        # Preserve the local reason in source health, and the attempt in the ledger.
+        if status not in {'invalid_source','unsupported'}:
+            return 'partial_results'
+    return status
+
+
 def record(sql,row,token,checked):
-    status=effective_status(row)
-    if status in SKIPPED:return
+    if row.get('status') in SKIPPED:return
+    status=ledger_status(row)
     delivery=row.get('delivery') or {}
     verified=delivery.get('saved_ids')
     inserted=delivery.get('inserted_ids')
@@ -37,24 +61,59 @@ def record(sql,row,token,checked):
          int(bool(verified)),inserted,duplicate,rejected,row.get('seconds')))
 
 
-def site_cycle(sql, roster, end):
+def roster_at_end(history,start,end):
+    """Keep established members measurable when one registration changes mid-cycle."""
+    current={}
+    since={}
+    removed=set()
+    complete=False
+    for at,roster in history:
+        if at>end:break
+        if at<=start:
+            current=roster
+            since={}
+            complete=True
+            continue
+        removed.update(current.keys()-roster.keys())
+        for sid,value in roster.items():
+            if current.get(sid)!=value:since[sid]=at
+        current=roster
+    return current,{sid:at for sid,at in since.items() if sid in current},sorted(removed-current.keys()),complete
+
+
+def site_cycle(sql, roster, end, eligible_since=None):
     """One disjoint five-minute interval. Keep raw source IDs in owner-only evidence."""
     start=end-300
-    events=sql('SELECT DISTINCT source_id,status FROM runtime_check_events WHERE checked_at>? AND checked_at<=?',
+    events=sql('SELECT source_id,status,MAX(checked_at) AS checked_at FROM runtime_check_events WHERE checked_at>? AND checked_at<=? GROUP BY source_id,status',
                (start,end)).fetchall()
-    seen={r['source_id'] for r in events if r['status'] not in {'invalid_source','unsupported'}}
+    seen={r['source_id'] for r in events if r['status'] not in LOCAL_ONLY}
     local={r['source_id'] for r in events}-seen
-    checked=sorted(roster.keys() & seen)
-    missing=sorted(roster.keys() - seen)
+    # The use of the same publisher receipt for multiple archive labels is
+    # explicit in the owner's report. A multi-owner label needs every target.
+    expected={sid:({'platform':value,'target_ids':[sid]} if isinstance(value,str) else value)
+              for sid,value in roster.items()}
+    targets={sid:set(row['target_ids']) for sid,row in expected.items()}
+    latest={}
+    for entry in events:
+        if entry['status'] not in LOCAL_ONLY:
+            target=entry['source_id']
+            latest[target]=max(latest.get(target,0),entry['checked_at'])
+    entered=eligible_since or {}
+    checked=sorted(sid for sid,ids in targets.items() if ids and not expected[sid].get('reason')
+                   and all(key in latest and latest[key]>=entered.get(sid,start) for key in ids))
+    missing=sorted(expected.keys()-set(checked))
+    local_ids=sorted(sid for sid,ids in targets.items() if ids and ids<=local)
+    checked_targets={target for ids in targets.values() for target in ids}
     def digest(ids):
         return hashlib.sha256(json.dumps(sorted(ids),separators=(',',':')).encode()).hexdigest()
-    summary={'start_epoch':start,'end_epoch':end,'registered':len(roster),'checked':len(checked),
-             'missing':len(missing),'local_only':len(roster.keys() & local),
-             'checked_by_platform':dict(Counter(roster[sid] for sid in checked)),
-             'missing_by_platform':dict(Counter(roster[sid] for sid in missing)),
-             'roster_sha256':digest(roster),'checked_sha256':digest(checked)}
+    summary={'start_epoch':start,'end_epoch':end,'registered':len(expected),'checked':len(checked),
+             'missing':len(missing),'local_only':len(local_ids),
+             'checked_by_platform':dict(Counter(expected[sid]['platform'] for sid in checked)),
+             'missing_by_platform':dict(Counter(expected[sid]['platform'] for sid in missing)),
+             'roster_sha256':digest(expected),'checked_sha256':digest(checked)}
     return summary,{'start_epoch':start,'end_epoch':end,'checked_ids':checked,'missing_ids':missing,
-                    'local_only_ids':sorted(roster.keys() & local),'outside_roster_ids':sorted(seen-roster.keys())}
+                    'local_only_ids':local_ids,'observed_target_ids':sorted(seen & checked_targets),
+                    'outside_roster_ids':sorted(seen-checked_targets)}
 
 
 def summarize(sql,now):

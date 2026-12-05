@@ -203,7 +203,11 @@ def run(w):
         with phases.phase('source_configuration'):
             shipped=json.loads((w.OPS/'collect/sources.json').read_bytes())
             remote=w.with_submissions(store,store.read_json('sources.json') or {'sources':[]})
-            merged=w.merge_catalog(shipped,remote)
+            from archive_source_roster import site_roster
+            def reconcile_roster(remote):
+                return site_roster(remote['sources'],w.merge_catalog(shipped,remote),feed.index.source_index.groups(),
+                                   (feed.verified_state or {}).get('incremental_polling',{}))
+            merged,initial_roster=reconcile_roster(remote)
             prior_monitor=store.read_json('monitor.json') or {}
         db=Connection(journal.db.connection,lock)
         # Roll back scheduler/comments initialization if ANY later startup phase
@@ -227,12 +231,15 @@ def run(w):
             enabled={row['platform'] for row in registry['collectors'] if row['enabled']}
             with phases.phase('source_registry_reconciliation'):
                 schedule.sync(catalog,state,enabled)
+                from cloud_provider_chain import free_recovery_platforms
+                resumed=schedule.resume_free_readers(time.time(),free_recovery_platforms() & enabled)
+                if resumed:w.emit('free_reader_recovery_scheduled',sources=resumed)
             feed.catalog=catalog
             last_report={'run_id':'startup','updated_at':w.datetime.now(w.timezone.utc).isoformat(),
                          'sources':[],'new_to_archive':0,'incremental':True}
-            site_roster={r['id']:r['platform'] for r in remote['sources']}
+            control.site_roster=initial_roster
             shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False,
-                    'site_roster':site_roster,'roster_since':time.time()}
+                    'site_roster':initial_roster,'roster_history':[(time.time(),initial_roster)]}
 
             def start(sources, catchup=False, concurrency=1, lane='collector'):
                 return Child(sources, shared['state'], shared['registry'], w.collector_environment, w.OPS,
@@ -304,11 +311,14 @@ def run(w):
                 try:
                     remote=w.with_submissions(fenced,fenced.read_json('sources.json') or {'sources':[]})
                     fresh_registry=load_hostless_registry(w)
-                    fresh_roster={r['id']:r['platform'] for r in remote['sources']}
+                    merged,fresh_roster=reconcile_roster(remote)
+                    control.site_roster=fresh_roster
                     if fresh_roster!=shared['site_roster']:
                         shared['site_roster']=fresh_roster
-                        shared['roster_since']=time.time()
-                    merged=w.merge_catalog(shipped,remote)
+                        at=time.time()
+                        history=shared['roster_history']+[(at,fresh_roster)]
+                        while len(history)>1 and history[1][0]<at-3900:history.pop(0)
+                        shared['roster_history']=history
                     control.sync(fenced,merged)
                     _,settings=control.current()
                     updated=apply_catalog(merged,settings)
@@ -450,15 +460,19 @@ def run(w):
                     windows=summarize(schedule.execute,time.time())
                     cycle_end=int(time.time())//300*300
                     if cycle_end>last_cycle_end:
-                        from check_metrics import site_cycle
-                        if shared['roster_since']<=cycle_end-300:
+                        from check_metrics import roster_at_end,site_cycle
+                        for end in range(max(last_cycle_end+300,cycle_end-3300),cycle_end+1,300):
+                            roster,entered,removed,complete=roster_at_end(shared['roster_history'],end-300,end)
                             try:
-                                summary,details=site_cycle(schedule.execute,shared['site_roster'],cycle_end)
+                                summary,details=site_cycle(schedule.execute,roster,end,entered)
+                                details.update(roster_observed_full_window=complete,changed_members=entered,removed_ids=removed)
                                 control.site_cycles=(control.site_cycles+[details])[-12:]
-                                w.emit('site_source_cycle',**summary)
+                                w.emit('site_source_cycle',**summary,roster_observed_full_window=complete,
+                                       members_changed=len(entered),members_removed=len(removed))
+                                last_cycle_end=end
                             except Exception as error:
                                 w.emit('site_source_cycle_unavailable',error_type=type(error).__name__)
-                        last_cycle_end=cycle_end
+                                break
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,

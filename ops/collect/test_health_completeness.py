@@ -9,7 +9,7 @@ class CompletenessTests(unittest.TestCase):
             row={'platform':platform,'status':'no_public_posts','canonical_keys':[],
                  'attempts':[{'tool':'crawlee_cloud','status':'no_public_posts','posts':0}]}
             self.assertEqual(effective_status(row),'partial_results')
-            self.assertEqual(effective_status({**row,'status':'no_new_posts'}),'no_new_posts')
+            self.assertEqual(effective_status({**row,'status':'no_new_posts'}),'partial_results')
 
     def test_deferred_siblings_prevent_success_claim(self):
         for status in ('deferred_budget','deferred_rate_limit','not_due'):
@@ -32,3 +32,21 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(health['quiet_checks'],0)
         self.assertEqual(health['remaining_ranges'],2)
         self.assertEqual(health['next_check_at'],'2026-11-13T13:00:00+00:00')
+
+    def test_social_transient_retries_keep_publisher_and_operator_deadlines(self):
+        from datetime import timedelta
+        from source_health import instant
+        when='2026-11-13T12:00:00Z'
+        old={'url':'https://example.org/publisher','consecutive_errors':12}
+        row={'url':old['url'],'platform':'instagram','checked_at':when,'new_keys':[],
+             'canonical_keys':[],'attempts':[],'seconds':3}
+        for status in ('collection_failed','partial_results','stale_feed_only','timeout'):
+            result=update(old,{**row,'status':status},target_seconds=300)
+            self.assertLessEqual(instant(result['next_check_at'])-instant(when),timedelta(minutes=5))
+            self.assertEqual(result['consecutive_errors'],13)
+            retry='2026-11-14T12:00:00Z'
+            delayed=update(old,{**row,'status':status,'retry_after':retry},target_seconds=300)
+            self.assertEqual(instant(delayed['next_check_at']),instant(retry))
+        for status in ('robots_denied','login_required','http_429'):
+            result=update(old,{**row,'status':status},target_seconds=300)
+            self.assertGreaterEqual(instant(result['next_check_at'])-instant(when),timedelta(hours=1))

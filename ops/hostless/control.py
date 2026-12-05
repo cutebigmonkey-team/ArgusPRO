@@ -54,6 +54,7 @@ def validate_patch(patch, sources):
 class Control:
     def __init__(self, schedule):
         self.site_cycles=[]
+        self.site_roster={}
         self.sql, self.transaction = schedule.execute, schedule.transaction
         self.unpublished = True
         self.sql('CREATE TABLE IF NOT EXISTS runtime_control (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)')
@@ -157,10 +158,25 @@ class Control:
         revision, config = self.current()
         audit = [dict(r) for r in self.sql('SELECT id,actor,at,status,detail,revision FROM runtime_control_audit ORDER BY at DESC LIMIT 50').fetchall()]
         sources=schedule.control_sources()
+        by_id={row['id']:row for row in sources}
+        next_resolution=time.time()+int(os.getenv('ARGUS_CONTINUOUS_MAINTENANCE_SECONDS','60'))
+        site_targets={}
+        for sid,binding in self.site_roster.items():
+            target=dict(binding)
+            resolver=by_id.get(binding.get('resolver_id'))
+            if resolver:
+                target['resolution_status']=resolver.get('status') or 'queued'
+                target['next_resolution_epoch']=resolver.get('next_check_at') or next_resolution
+            elif binding.get('reason'):
+                target['next_registry_reconciliation_epoch']=next_resolution
+            site_targets[sid]=target
         try:ai_config=json.loads(os.getenv('ARGUS_TYPESAFE_CONFIG','{}'))
         except ValueError:ai_config={}
         state={'format':'argus-control-state-v1','updated_at':datetime.now(timezone.utc).isoformat(),
             'revision':revision,'config':config,'audit':audit,'sources':sources,'site_source_cycles':self.site_cycles,
+            'site_source_targets':site_targets,
+            'publisher_resolution':{'checked_at':datetime.now(timezone.utc).isoformat(),
+                'next_resolution_at':datetime.fromtimestamp(next_resolution,timezone.utc).isoformat()},
             'platforms':[{'platform':r['platform'],'enabled':bool(r['enabled'])} for r in registry['collectors']],
             'ai':{'provider':'TypeSafe','model':config.get('ai',{}).get('model',ai_config.get('model','jev-1.14.0')),
                 'available_models':config.get('available_models',[]),'configured':bool(os.getenv('TYPESAFE_API_KEY')),

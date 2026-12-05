@@ -27,6 +27,33 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_legacy_empty_free_reader_keeps_native_deadline_and_does_not_override_a_wall(self):
+        sources=[source(i,'instagram') for i in range(4)]
+        sources[3]['control_retry_delay']=3600
+        self.queue.sync({'sources':sources},{},{'instagram'})
+        checked=iso(100)
+        for i,s in enumerate(sources):
+            engines={'crawlee_cloud':{'last_checked_at':checked,'last_status':'no_public_posts'},
+                     'playwright':{'last_checked_at':checked,'last_status':'collection_failed'}}
+            if i==1:engines['native']={'last_checked_at':checked,'last_status':'http_429'}
+            health={'url':s['url'],'last_checked_at':checked,'collector_status':'collection_failed','engines':engines}
+            if i==2:health['host_cooldown_until']=iso(8000)
+            self.queue.execute('UPDATE runtime_schedule SET health=?,next_check_at=9000,failures=5 WHERE id=?',
+                               (json.dumps(health),s['id']))
+        self.db.commit()
+        self.assertEqual(self.queue.resume_free_readers(1000,set()),0)
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),1)
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),0)
+        picked=self.queue.claim(1300,limit=6)
+        self.assertEqual([(s['id'],s['_free_probe_until']) for s in picked],[('0',9000)])
+        record=payload(picked[0],1305,'partial_results')
+        record['record']['free_probe_until']=9000
+        self.queue.stage(record,1305)
+        acknowledge(self.queue,[record])
+        saved=self.queue.execute('SELECT health,next_check_at FROM runtime_schedule WHERE id=?',('0',)).fetchone()
+        self.assertEqual(json.loads(saved['health'])['free_probe_until'],9000)
+        self.assertLessEqual(saved['next_check_at'],1605)
+
     def test_repaired_timeout_retry_still_obeys_shared_circuit_and_pending_result(self):
         requested={**source('z','telegram'),'collection_requested_at':iso(1000),
             'repaired_timeout_retry':{'failed_check_at':iso(900),'requested_at':iso(1000)}}

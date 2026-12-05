@@ -19,7 +19,7 @@ MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
 ASSEMBLY_PAGE = 16
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
-                 'collector_status','url','last_checked_at','host_cooldown_until')
+                 'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
 
 
 def scheduling_class(source):
@@ -145,6 +145,42 @@ class ScheduleStore:
                     for query,values in operations:
                         if values:cursor.executemany(query if self.sqlite else query.replace('?','%s'),values)
                 finally:cursor.close()
+
+    def resume_free_readers(self,now,platforms):
+        """Only the free provider that actually returned an unproven empty page may
+        retry early. Preserve the old deadline for native and paid requests."""
+        if not platforms:return 0
+        expr=lambda field: f"json_extract(health,'$.{field}')" if self.sqlite else f"health::jsonb->>'{field}'"
+        allowed={'collection_failed','no_public_posts','unsupported_embed','not_configured',
+                 'actor_not_configured','budget_exhausted','usd_budget_exhausted','usage_unavailable',
+                 'source_interval','not_applicable','skipped'}
+        marks=','.join('?' for _ in platforms)
+        rows=self.execute(f"""SELECT id,source,next_check_at,{expr('engines')} AS engines,
+            {expr('last_checked_at')} AS checked,{expr('host_cooldown_until')} AS host_hold
+            FROM runtime_schedule WHERE enabled=1 AND failures>0 AND next_check_at>? AND lease_token IS NULL
+            AND {self._platform_sql()} IN ({marks}) AND {expr('collector_status')}='collection_failed'
+            AND {expr('free_probe_until')} IS NULL AND id NOT IN (SELECT source_id FROM runtime_results)""",
+            [now+300,*sorted(platforms)]).fetchall()
+        count=0
+        with self.transaction():
+            for row in rows:
+                source=json.loads(row['source'])
+                if ('control_retry_delay' in source or 'control_retry_limit' in source or
+                        stamp(row['host_hold'])>now or source.get('resolve_archived_publisher')):continue
+                recent={key:value.get('last_status') for key,value in json.loads(row['engines'] or '{}').items()
+                        if value.get('last_checked_at')==row['checked']}
+                if recent.get('crawlee_cloud')!='no_public_posts' or set(recent.values())-allowed:continue
+                # A stable stagger prevents a restart from issuing a simultaneous catalog sweep.
+                offset=int.from_bytes(hashlib.sha256(row['id'].encode()).digest()[:2],'big')%300
+                new_due=max(now+offset,stamp(row['checked'])+300)
+                modify=("json_set(health,'$.free_probe_until',?)" if self.sqlite else
+                        "jsonb_set(health::jsonb,'{free_probe_until}',to_jsonb(CAST(? AS double precision)))::text")
+                changed=self.execute(f"""UPDATE runtime_schedule SET health={modify},next_check_at=?
+                    WHERE id=? AND enabled=1 AND next_check_at=? AND lease_token IS NULL
+                    AND id NOT IN (SELECT source_id FROM runtime_results)""",
+                    (row['next_check_at'],new_due,row['id'],row['next_check_at']))
+                count+=changed.rowcount
+        return count
 
     def release_abandoned(self):
         # Called only after acquiring the archive-wide session lock: the prior
@@ -310,7 +346,10 @@ class ScheduleStore:
                     (token,now+lease_seconds,now,row['id'],now,
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
-                chosen.append({**source,'_lease_token':token})
+                leased={**source,'_lease_token':token}
+                hold=json.loads(row['health']).get('free_probe_until') or 0
+                if hold>now:leased['_free_probe_until']=hold
+                chosen.append(leased)
                 if spacing:
                     self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
                         ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(platform,now))

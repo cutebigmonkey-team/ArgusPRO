@@ -9,13 +9,19 @@ SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_b
 LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
 EMPTY = {'no_public_posts', 'no_new_posts'}
+SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok'}
+TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',
+                    'unverified_markup','parsing_error','network_error','timeout','dns_error',
+                    'publisher_unverified','connection_reset','http_500','http_502','http_503','http_504','x_incomplete_response'}
 
 
 def effective_status(record):
     status=record['status']
-    if (status in ('ok','no_public_posts') and not record.get('canonical_keys')
-            and record.get('platform') in {'facebook','instagram','threads','tiktok','x','vk','ok'}
-            and any(a.get('tool') in {'apify','crawlee_cloud'} for a in record.get('attempts',[]))):
+    if (status in EMPTY | {'ok'} and not record.get('canonical_keys')
+            and record.get('platform') in SOCIAL
+            and any(a.get('tool') in {'apify','crawlee_cloud'} for a in record.get('attempts',[]))
+            and not any(a.get('status') == 'no_new_posts' and a.get('tool') == 'x_api_v2'
+                        and a.get('pages') for a in record.get('attempts',[]))):
         return 'partial_results'
     if status in EMPTY|{'ok'} and (record.get('fetch_complete') is False or
             (record.get('remaining_ranges') and not record.get('canonical_keys'))):
@@ -73,6 +79,9 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         return previous
     checked = instant(when)
     new = set(record['new_keys'])
+    resolver = next((a for a in record['attempts'] if a.get('tool') == 'archive_publisher_resolution'), {})
+    publisher = resolver.get('publisher_url') if status == 'publisher_identified' else None
+    free_until = record.get('free_probe_until') or previous.get('free_probe_until') or 0
     success = status == 'ok' or status in EMPTY or (status=='publisher_only' and bool(record.get('canonical_keys')))
     platform = record.get('platform')
     # This bounded TikTok poll verified public rows but not the fresh head.
@@ -80,7 +89,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     tiktok_partial = platform=='tiktok' and status=='partial_results' and any(
         a.get('tool')=='tiktok_embed_evidence' and a.get('status') in {'stale_or_known','date_unconfirmed'}
         for a in record['attempts'])
-    failures = 0 if success or tiktok_partial else previous.get('consecutive_errors', 0) + 1
+    failures = 0 if success or publisher or tiktok_partial else previous.get('consecutive_errors', 0) + 1
     quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
     base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
     interval = min(base * 2**min(quiet,3), base * 5)
@@ -125,6 +134,11 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         # A verified playlist with deferred details is unfinished work, not an
         # origin outage. Do not strand its durable queue in exponential backoff.
         interval=1
+    # A failed or incomplete anonymous read should not park an otherwise
+    # eligible social source for days. Access restrictions and explicit
+    # provider/owner deadlines still gate the next request.
+    if target_seconds is not None and (platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL:
+        interval=min(interval,target_seconds/60)
     next_check=checked+timedelta(minutes=interval)
     host_until=None
     if record.get('retry_after'):
@@ -225,5 +239,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                         'new_keys':len(new),
                         'archive_verified_keys':len(set(record.get('canonical_keys',[])))},
 
+            **({'verified_archive_publisher': publisher} if publisher else {}),
+            **({'free_probe_until': free_until} if free_until > checked.timestamp() else {}),
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

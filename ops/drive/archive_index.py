@@ -26,14 +26,24 @@ class Rows(list):
 
 
 class ArchiveIndex:
-    def __init__(self,path,*,max_bytes=384*1024**2,restored=False):
+    def __init__(self,path,*,max_bytes=384*1024**2,restored=False,track_sources=False):
         self.db=sqlite3.connect(path,check_same_thread=False)
         self.db.execute('PRAGMA cache_size=-2048')
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
         self.db.execute('PRAGMA journal_mode=DELETE')
         self.db.execute('PRAGMA max_page_count='+str(max_bytes//4096))
-        if restored:return  # disposable verified file already has exact schema
+        self.source_index=None
+        if track_sources:
+            from archive_source_roster import ArchiveSourceIndex
+            self.source_index=ArchiveSourceIndex(self.db)
+        if restored:
+            # The cache contains only the existing durable archive schema. Its
+            # temporary publisher projection can be rebuilt from verified rows.
+            if self.source_index is not None:
+                with self.db:
+                    for item in self.rows():self.source_index.put(item,initial=True)
+            return
         self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL,feed_origin TEXT,feed_us INTEGER)')
         self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL)')
         self.db.execute('CREATE INDEX recent_publications ON posts(published)')
@@ -42,6 +52,7 @@ class ArchiveIndex:
 
     def put(self,item,*,initial=False):
         self.put_on(self.db,item,initial=initial)
+        if self.source_index is not None:self.source_index.put(item,initial=initial)
 
     @staticmethod
     def put_on(db,item,*,initial=False):

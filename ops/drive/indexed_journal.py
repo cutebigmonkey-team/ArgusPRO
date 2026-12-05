@@ -75,12 +75,12 @@ class IndexedFeedJournal(FeedJournal):
                     last_beat=now
             restored=self._restore_warm(path,observe) if warm_read else None
             if restored is not None:
-                self.index=ArchiveIndex(str(path),restored=True)
+                self.index=ArchiveIndex(str(path),restored=True,track_sources=True)
                 meta=restored.meta;checkpoint=restored.base_checkpoint
                 boot_pages=restored.replayed_pages;rows_put=self.index.count()
                 observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
             else:
-                self.index=ArchiveIndex(str(path))
+                self.index=ArchiveIndex(str(path),track_sources=True)
                 if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':self._platform_open()
                 with self.index.db:
                     meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
