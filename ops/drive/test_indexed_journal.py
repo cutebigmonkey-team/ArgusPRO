@@ -35,6 +35,49 @@ class IndexedJournalTests(unittest.TestCase):
         return package
     def report(self):return {'run_id':'test','updated_at':'2026-11-13T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
 
+    def test_fenced_typesafe_evidence_only_for_verified_fresh_first_insert(self):
+        from assessment_evidence import epoch, verified_page
+        from feed_journal import read_page
+        stamp='2026-12-05T05:55:00Z'
+        checked='2026-12-05T05:56:00Z'
+        authored='2026-12-05T05:57:00Z'
+        src={'id':'public_owner','url':'https://t.me/example_owner','platform':'telegram','origin':'general'}
+        self.store.json('sources.json',{'sources':[self.source,src]},mutable=True)
+
+        def deliver(number, enabled, *, text='Fixture public post.', owner='example_owner', before=None):
+            key=f'telegram:example_owner/{number}'
+            post={'canonical_key':key,'platform':'telegram','post_url':f'https://t.me/{owner}/{number}',
+                'text':text,'published_at':stamp,'observed_at':checked,'source_id':src['id'],
+                'source_url':src['url'],'media':[]}
+            items=self.root/'tg-items.jsonl'
+            items.write_text(json.dumps(post)+'\n')
+            package=self.root/'tg-package.zip'
+            pack(items,self.root/'media',package)
+            report={'run_id':f'tg-{number}','updated_at':checked,'incremental':True,
+                'archive_attempt_at':authored,'state_updates':{},'sources':[{
+                    'platform':'telegram','url':src['url'],'source_id':src['id'],'checked_at':checked,
+                    'status':'ok','seconds':1,'canonical_keys':[key],'new_keys':[],
+                    'push_collection_mode':'live','attempts':[{'tool':'telegram_public_history','status':'ok',
+                        'pages':[{'before':before,'candidates':[{'key':key,'published_at':stamp,'reason':None}]}]}]}]}
+            with patch.dict('os.environ',ARGUS_TYPESAFE_ARCHIVE_EVIDENCE='1' if enabled else '',
+                            ARGUS_PUSH_ARCHIVE_PROVENANCE=''):
+                self.feed.deliver(package,report)
+            head=self.store.read_json(HEAD)
+            return key,read_page(self.store,head)
+
+        key,page=deliver(201,True)
+        self.assertEqual(verified_page(page,epoch(authored)),{key:epoch(stamp)})
+        row=next(x for x in page['items'] if x['id']==key)
+        row['text']='Tampered body.'
+        with self.assertRaisesRegex(ValueError,'invalid_assessment_attestation'):
+            verified_page(page,epoch(authored))
+        _,page=deliver(201,True,text='Edited same post.')
+        self.assertEqual(verified_page(page,epoch(authored)),{})
+        for number,enabled,kwargs in ((202,False,{}),(203,True,{'owner':'wrong_owner'}),(204,True,{'before':42})):
+            with self.subTest(number=number):
+                _,page=deliver(number,enabled,**kwargs)
+                self.assertEqual(verified_page(page,epoch(authored)),{})
+
     def test_normal_delivery_never_loads_archive_and_preserves_old_records(self):
         before=load_snapshot(self.store)['items'][0];base=self.store.read_json('catalog.json')
         package=self.package(1);report=self.report()
