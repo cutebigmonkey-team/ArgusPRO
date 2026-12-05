@@ -49,6 +49,8 @@ USER 10001:10001
 # A failed check prevents creation of the final worker image. PostgreSQL exists
 # only in this disposable build stage and never connects to the production DB.
 FROM worker-source AS comments-backend-check
+# The provider contract test loads the Oracle handler; production does not use it.
+COPY ops/crawlee-cloud/light-http/server.py /app/ops/crawlee-cloud/light-http/server.py
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
     && rm -rf /var/lib/apt/lists/*
