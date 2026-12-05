@@ -120,6 +120,7 @@ export function clearSession({revoke=false}={}) {
   cancelPasswordResume();
   archiveFlight=null;
   hotFeedMemo=null;
+  platformFeedMemo.clear();
   analysisCache=null;
   descriptiveCache=null;
   const previous=sessionToken;
@@ -480,6 +481,66 @@ export async function readHotFeed() {
   const result=await verifyHotFeed(await parseJson(new TextDecoder().decode(bytes)));
   if(!allowed())throw new Error('Сеанс завершено.');
   if(version)hotFeedMemo={version,result,credential,mode};
+  return result;
+}
+const MAX_PLATFORM_FEED=1024*1024;
+const platformFeedMemo=new Map();
+export function hasPlatformFeed(platform) {return HOT_STARTUP_PLATFORMS.has(platform);}
+export async function verifyPlatformFeed(platform,envelope,now=Date.now()) {
+  if(!hasPlatformFeed(platform))throw new Error('Невідома платформа покажчика.');
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_PLATFORM_FEED);
+  if(!payload||Object.keys(payload).length!==2)throw new Error('Невірна сторінка платформи.');
+  const ids=new Set(),items=[];
+  for(const origin of ['general','dsns']){
+    const list=payload[origin];
+    if(!Array.isArray(list)||list.length>150)throw new Error('Невірна сторінка платформи.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity, priorId='';
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      const fraction=typeof post.published_at==='string'
+        ?post.published_at.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'':'';
+      const micros=date*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
+      const id=typeof post.id==='string'?post.id:'';
+      // Python/SQLite use lexicographic UTF-8 byte order on timestamp ties.
+      const follows=id&&priorId&&micros===prior&&utf8IdOrder(id,priorId)>=0;
+      if(post.platform!==platform||post.origin!==origin||!id||ids.has(id)||
+         post.sample||post.published_at_is_estimated||![null,'source','exact'].includes(post.published_at_precision??null)||
+         !Number.isSafeInteger(micros)||date>now||micros>prior||follows)
+        throw new Error('Невірний запис свіжої публікації платформи.');
+      ids.add(id);items.push(post);prior=micros;priorId=id;
+    }
+  }
+  return {items,...meta};
+}
+function utf8IdOrder(left,right) {
+  if(!/[\uD800-\uDFFF]/.test(left+right))return left<right?-1:left>right?1:0;
+  const a=[...left],b=[...right];
+  for(let i=0;i<Math.min(a.length,b.length);i++){
+    const cmp=a[i].codePointAt(0)-b[i].codePointAt(0);
+    if(cmp)return cmp;
+  }
+  return a.length-b.length;
+}
+export async function readPlatformFeed(platform) {
+  if(!hasPlatformFeed(platform))return null;
+  const current=generation, mode=authMode, credential=mode==='password'?sessionToken:token;
+  const check=()=>{
+    if(current!==generation||mode!==authMode||credential!==(mode==='password'?sessionToken:token))
+      throw new Error('Сеанс завершено.');
+  };
+  const record=await named('platform-feed-'+platform+'.json');
+  check();
+  if(!record)return null;
+  if(!fileId(record.id)||Number(record.size||0)>MAX_PLATFORM_FEED)
+    throw new Error('Завеликий або невірний покажчик платформи.');
+  const version=record.version?record.id+':'+record.version:null;
+  const memo=platformFeedMemo.get(platform);
+  if(version&&memo?.version===version&&memo.credential===credential&&memo.mode===mode)return memo.result;
+  const bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_PLATFORM_FEED);
+  const result=await verifyPlatformFeed(platform,await parseJson(new TextDecoder().decode(bytes)));
+  check();
+  if(version)platformFeedMemo.set(platform,{version,result,credential,mode});
   return result;
 }
 export async function readRecentFeed() {

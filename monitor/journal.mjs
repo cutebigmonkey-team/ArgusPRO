@@ -166,3 +166,34 @@ export function createRecentFeedRetry(read,{now=Date.now,retryMs=12000,successMs
     },
   };
 }
+
+// A dedicated lane has its own verified writer checkpoint. Global publishing
+// can continue advancing without changing a quieter platform's payload.
+export function createPlatformPreviewCache(read,{now=Date.now,revalidateMs=30000}={}) {
+  const rows=new Map(), attemptAt=new Map(), flights=new Map();
+  let epoch=0;
+  const headKey=head=>head?[head.id,head.first,head.last,head.sha].join(':'):'';
+  function request(platform,onReady,onError) {
+    if(flights.has(platform))return flights.get(platform);
+    if(now()-(attemptAt.get(platform)??-Infinity)<revalidateMs)return null;
+    attemptAt.set(platform,now());
+    const current=epoch;
+    const task=Promise.resolve().then(()=>current===epoch?read(platform):null).then(feed=>{
+      if(!feed||current!==epoch)return;
+      const previous=rows.get(platform);
+      const nextSeq=feed.head?.last??0, previousSeq=previous?.head?.last??0;
+      if(previous&&(nextSeq<previousSeq||feed.generatedAt<previous.generatedAt||
+         nextSeq===previousSeq&&headKey(feed.head)!==headKey(previous.head)))return;
+      rows.set(platform,feed);
+      if(!previous||previous.sha!==feed.sha)onReady?.();
+    }).catch(error=>{if(current===epoch)onError?.(error);})
+      .finally(()=>{if(flights.get(platform)===task)flights.delete(platform);});
+    flights.set(platform,task);
+    return task;
+  }
+  return {
+    request,
+    peek:platform=>rows.get(platform)||null,
+    reset(){++epoch;rows.clear();attemptAt.clear();flights.clear();}
+  };
+}
