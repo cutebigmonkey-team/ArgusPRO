@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 from drive_catalog_access import SCOPE, Stop
-from drive_catalog_backup import main, request_uri
+from drive_catalog_backup import BackupTransport, main, request_uri
 
 ARCHIVE = 'private_folder_fixture'
 POINTER = 'private_pointer_fixture'
@@ -54,6 +54,8 @@ class Google:
         self.external_location = False
         self.ambiguous_commit = False
         self.private_digest = sha256(self.pointer).hexdigest()
+        self.recovery_lookup_status = 200
+        self.recovery_lookup_incomplete = False
 
     def connection(self, host, **options):
         outer = self
@@ -98,7 +100,10 @@ class Google:
             if "name = 'typesafe-catalog.json'" in fields['q'][0]:
                 return Response(200, enc({'files':[{'id':POINTER,'name':'typesafe-catalog.json'}]}))
             self.assert_ok("'root' in parents" in fields['q'][0])
-            return Response(200, enc({'files':[{'id':BACKUP,'name':self.name}] if self.backup is not None else []}))
+            if self.recovery_lookup_status != 200:
+                return Response(self.recovery_lookup_status)
+            return Response(200, enc({'incompleteSearch':self.recovery_lookup_incomplete,
+                                      'files':[{'id':BACKUP,'name':self.name}] if self.backup is not None else []}))
         if path.endswith('/permissions'):
             ident = path.split('/')[-2]
             self.assert_ok(ident in (ARCHIVE, POINTER, PRODUCT, BACKUP))
@@ -138,8 +143,9 @@ class Google:
         if not good: raise AssertionError('unexpected fake Drive request')
 
 class TestCatalogBackup(unittest.TestCase):
-    def run_fake(self, google, *, armed=True):
+    def run_fake(self, google, *, armed=True, recovery=False):
         config={'ARGUS_TYPESAFE_CATALOG_BACKUP':'1' if armed else '0',
+                'ARGUS_TYPESAFE_CATALOG_VERIFY_ONLY':'1' if recovery else '',
                 'ARGUS_TYPESAFE_CATALOG_BINDING':json.dumps(google.binding),
                 'ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID':CLIENT,
                 'ARGUS_DRIVE_OAUTH':json.dumps({'client_id':CLIENT,'client_secret':'fake_secret','refresh_token':'fake_refresh'})}
@@ -214,6 +220,75 @@ class TestCatalogBackup(unittest.TestCase):
             request_uri('PUT','/upload/drive/v2/files/' + POINTER + '?uploadType=media')
         with self.assertRaises(Stop):
             request_uri('POST','/drive/v3/files/' + POINTER + '/permissions')
+
+    def assert_no_drive_mutations(self, google):
+        self.assertTrue(all(m == 'GET' and not urlsplit(p).path.endswith('/generateIds')
+                            for h,m,p in google.calls if h == 'www.googleapis.com'))
+        self.assertTrue(all(m == 'POST' and p in ('/token','/tokeninfo')
+                            for h,m,p in google.calls if h == 'oauth2.googleapis.com'))
+
+    def test_recovery_verifies_existing_zip_with_only_reads(self):
+        google = Google()
+        self.assertEqual(self.run_fake(google)[0], 0)
+        google.calls.clear()
+        code, report = self.run_fake(google, armed=False, recovery=True)
+        self.assertEqual((code,report['status'],report['backup']), (0,'catalog_backup_verified','existing'))
+        self.assertTrue(report['owner_only'])
+        self.assertTrue(report['exact_pointer_and_ratings_readback'])
+        self.assertTrue(report['recovery_read_only'])
+        self.assertFalse(report['backup_write_attempted'])
+        self.assert_no_drive_mutations(google)
+
+    def test_recovery_empty_scope_denial_and_ambiguity_never_write(self):
+        scenarios = [({}, ('catalog_backup_not_found','backup_not_found_in_scoped_root')),
+                     ({'recovery_lookup_status':403},
+                      ('catalog_backup_access_unconfirmed','backup_recovery_access_denied')),
+                     ({'recovery_lookup_status':404},
+                      ('catalog_backup_recovery_ambiguous','backup_lookup_not_authorized_or_missing')),
+                     ({'recovery_lookup_incomplete':True},
+                      ('catalog_backup_recovery_ambiguous','backup_lookup_not_unique'))]
+        for change, expected in scenarios:
+            with self.subTest(change=change):
+                google = Google()
+                for key,value in change.items():setattr(google,key,value)
+                code, report = self.run_fake(google, armed=False, recovery=True)
+                self.assertNotEqual(code, 0)
+                self.assertEqual((report['status'], report['reason']), expected)
+                self.assertFalse(report['backup_write_attempted'])
+                self.assert_no_drive_mutations(google)
+
+    def test_recovery_invalid_or_nonprivate_copy_is_not_verified(self):
+        for issue in ('confirm_with_bad_copy','shared_copy'):
+            with self.subTest(issue=issue):
+                google = Google()
+                self.assertEqual(self.run_fake(google)[0], 0)
+                google.calls.clear()
+                setattr(google,issue,True)
+                code, report = self.run_fake(google, armed=False, recovery=True)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(report['status'],'catalog_backup_recovery_ambiguous')
+                self.assertFalse(report['backup_write_attempted'])
+                self.assert_no_drive_mutations(google)
+
+    def test_recovery_and_creation_cannot_be_armed_together(self):
+        google = Google()
+        code, report = self.run_fake(google, armed=True, recovery=True)
+        self.assertNotEqual(code,0)
+        self.assertEqual(report['reason'],'backup_recovery_forbids_arming_writes')
+        self.assertEqual(google.calls,[])
+
+    def test_recovery_transport_refuses_generation_upload_patch_and_get_overrides(self):
+        transport = BackupTransport(TOKEN, verify_only=True)
+        cases = [('GET','/drive/v3/files/generateIds?count=1&space=drive',{}),
+                 ('POST','/upload/drive/v3/files?uploadType=resumable',{}),
+                 ('PUT','/upload/drive/v3/files?uploadType=resumable&upload_id=fixtureupload',{}),
+                 ('PATCH','/drive/v3/files/'+POINTER,{}),
+                 ('GET','/drive/v3/files/'+POINTER,{'data':b'fake'}),
+                 ('GET','/drive/v3/files/'+POINTER,{'headers':{'X-HTTP-Method-Override':'PATCH'}})]
+        with patch('http.client.HTTPSConnection', side_effect=AssertionError('network forbidden')):
+            for method,path,opts in cases:
+                with self.subTest(method=method,path=path),self.assertRaisesRegex(Stop,'backup_recovery_write_forbidden'):
+                    transport(method,path,**opts)
 
 if __name__ == '__main__':
     unittest.main()
