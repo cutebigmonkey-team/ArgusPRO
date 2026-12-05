@@ -1,0 +1,72 @@
+name: Verify existing TypeSafe catalog writer access (read-only)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/typesafe-drive-catalog-access.yml'
+      - 'ops/ai/drive_catalog_access.py'
+      - 'ops/ai/test_drive_catalog_access.py'
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main SHA.
+        required: true
+        type: string
+      oauth_client_id:
+        description: Existing independently verified Drive writer OAuth client ID.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify read-only catalog binding with networking disabled
+        run: |
+          python3 -IB - <<'PY'
+          import socket
+          import unittest
+          def forbidden(*args, **kw):
+              raise AssertionError("no networking in catalog access tests")
+          socket.create_connection = forbidden
+          socket.socket.connect = forbidden
+          suite = unittest.defaultTestLoader.discover("ops/ai", pattern="test_drive_catalog_access.py")
+          assert suite.countTestCases() >= 8
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha
+    environment: typesafe-runtime-preflight
+    concurrency:
+      group: argus-typesafe-runtime-preflight
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Confirm reviewed code
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Read only the pinned private catalog and verify writer access
+        env:
+          ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: timeout --kill-after=5s 115s python3 -IB ops/ai/drive_catalog_access.py
