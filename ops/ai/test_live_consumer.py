@@ -150,6 +150,40 @@ class Tests(unittest.TestCase):
         self.db.execute=execute
         self.assertEqual(self.tick()['status'],'reserved_no_transport')
         self.assertEqual((self.db.permits,self.sent),(1,[]))
+    def recurring(self,status='ready',deny=False):
+        from psycopg import DatabaseError
+        class BudgetStop(DatabaseError):sqlstate='PZ005'
+        self.review.update(format='argus-typesafe-consumer-recurring-v1',recurring_review_sha256='a'*64)
+        original=self.db.execute
+        def execute(query,args=()):
+            if 'typesafe_recurring_budget_status_v1' in query:
+                self.assertEqual(args,(EPOCH,'d'*64,'a'*64))
+                return Shim((status,))
+            if deny and 'typesafe_reserve_permit' in query:raise BudgetStop()
+            return original(query,args)
+        self.db.execute=execute
+    def test_recurring_wait_does_not_claim_or_construct_transport(self):
+        self.recurring('wait')
+        self.assertEqual(self.tick()['status'],'recurring_budget_wait')
+        self.assertEqual((self.db.current,self.db.permits,self.sent),(None,0,[]))
+    def test_recurring_changed_authority_does_not_connect_archive(self):
+        self.recurring('blocked')
+        with self.assertRaisesRegex(consumer.Blocked,'recurring_scope_off'):self.tick()
+        self.assertEqual((self.called_archive,self.db.permits,self.sent),(0,0,[]))
+    def test_recurring_concurrent_budget_denial_never_constructs_transport(self):
+        self.recurring(deny=True)
+        self.assertEqual(self.tick()['status'],'recurring_budget_wait')
+        self.assertEqual((self.db.permits,self.sent),(0,[]))
+    def test_recurring_review_replaced_after_permit_aborts_transport(self):
+        self.recurring()
+        original=self.db.execute
+        checks=iter(('ready','ready','blocked'))
+        def execute(query,args=()):
+            if 'typesafe_recurring_budget_status_v1' in query:return Shim((next(checks),))
+            return original(query,args)
+        self.db.execute=execute
+        self.assertEqual(self.tick()['status'],'reserved_no_transport')
+        self.assertEqual((self.db.permits,self.sent),(1,[]))
     def test_exact_version_one_call_private_verified_receipt(self):
         self.assertEqual(self.tick()['status'],'completed')
         self.assertEqual(self.tick()['status'],'no_eligible_job')

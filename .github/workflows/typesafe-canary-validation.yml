@@ -54,6 +54,12 @@ jobs:
           "$py" ops/ai/live_admission_runner.py --once
           "$py" ops/ai/live_consumer.py --once
           PYTHONPATH=ops/ai "$py" -m unittest discover -s ops/ai -p 'test_live_*.py'
+      - name: Build the independent runtime and smoke-test it without network
+        run: |
+          docker build -f ops/ai/Dockerfile.runtime -t argus-typesafe-ci .
+          test "$(docker run --rm --network none argus-typesafe-ci admission)" = '{"status":"disabled"}'
+          test "$(docker run --rm --network none argus-typesafe-ci consumer-canary)" = '{"status":"disabled"}'
+          test "$(docker run --rm --network none -e ARGUS_TYPESAFE_CONSUMER_RECURRING=1 argus-typesafe-ci consumer-recurring)" = '{"status":"disabled"}'
       - name: Exercise one-canary caps on disposable PostgreSQL
         env:
           PGPORT: ${{ job.services.pg.ports[5432] }}
@@ -65,3 +71,31 @@ jobs:
             -f ops/ai/install_legacy_isolation_on_0042.sql \
             -f ops/ai/install_one_canary_on_existing_hold.sql \
             -f ops/ai/test_one_canary_on_existing_hold.sql
+      - name: Verify independent recurring spending and renewal on a clean database
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+        run: |
+          createdb --host 127.0.0.1 --user postgres recurring_fixture
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname recurring_fixture \
+            -f fixture-schema/migrations/0041_typesafe_live_queue.sql \
+            -f fixture-schema/migrations/0042_typesafe_atomic_permit.sql \
+            -f ops/ai/install_legacy_isolation_on_0042.sql \
+            -f ops/ai/install_recurring_spend_guard.sql \
+            -f ops/ai/test_recurring_spend_guard.sql \
+            -f ops/ai/install_recurring_spend_renewal.sql \
+            -f ops/ai/test_recurring_spend_renewal.sql
+      - name: Verify owner handoff without an import or hold mutation
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+        run: |
+          createdb --host 127.0.0.1 --user postgres owner_fixture
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname owner_fixture \
+            -f fixture-schema/migrations/0041_typesafe_live_queue.sql \
+            -f fixture-schema/migrations/0042_typesafe_atomic_permit.sql \
+            -f ops/ai/install_legacy_isolation_on_0042.sql \
+            -f ops/ai/install_one_canary_on_existing_hold.sql \
+            -f ops/ai/install_recurring_spend_guard.sql \
+            -f ops/ai/install_recurring_on_existing_hold.sql \
+            -f ops/ai/test_recurring_on_existing_hold.sql

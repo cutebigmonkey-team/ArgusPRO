@@ -1,0 +1,96 @@
+name: TypeSafe sealed runtime preflight (no provider calls)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/typesafe-runtime-preflight.yml'
+      - 'ops/ai/live_no_spend_preflight.py'
+      - 'ops/ai/test_live_no_spend_preflight.py'
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main SHA. No provider key or writes are allowed.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      # Same pinned checkout action as the protected legacy isolation workflow.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise no-spend preflight with networking blocked
+        env:
+          PYTHONPATH: ops/ai
+        run: |
+          python3 - <<'PY'
+          import socket
+          import unittest
+          def forbidden(*args, **kwargs):
+              raise AssertionError('Network forbidden in TypeSafe preflight fixtures')
+          socket.create_connection = forbidden
+          socket.socket.connect = forbidden
+          suite = unittest.defaultTestLoader.discover('ops/ai', pattern='test_live_no_spend_preflight.py')
+          assert suite.countTestCases() >= 4
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          raise SystemExit(not result.wasSuccessful())
+          PY
+
+  read-only:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha
+    concurrency:
+      group: argus-typesafe-runtime-preflight
+      cancel-in-progress: false
+    environment: typesafe-runtime-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact release and install pinned dependencies
+        env:
+          EXPECTED: ${{ vars.ARGUS_TYPESAFE_PREFLIGHT_RELEASE_SHA }}
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$WORKFLOW" = "$GITHUB_SHA"
+          test "$EXPECTED" = "$GITHUB_SHA"
+          python3 -m venv "$RUNNER_TEMP/argus-typesafe-preflight"
+          "$RUNNER_TEMP/argus-typesafe-preflight/bin/python" -m pip --disable-pip-version-check --no-cache-dir --quiet install -r ops/ai/requirements-isolation.txt
+          "$RUNNER_TEMP/argus-typesafe-preflight/bin/python" -m unittest discover -s ops/ai -p test_live_no_spend_preflight.py
+      - name: Read-only DB and private Drive preflight
+        env:
+          ARGUS_TYPESAFE_ADMISSION_DSN: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DSN }}
+          ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
+          ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+          ARGUS_TYPESAFE_ADMISSION_DRIVE_OAUTH: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_ADMISSION_DRIVE_FOLDER_ID: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DRIVE_FOLDER_ID }}
+          ARGUS_TYPESAFE_ADMISSION_POLICY_SHA256: ${{ vars.ARGUS_TYPESAFE_ADMISSION_POLICY_SHA256 }}
+          ARGUS_TYPESAFE_ADMISSION_MODEL_SHA256: ${{ vars.ARGUS_TYPESAFE_ADMISSION_MODEL_SHA256 }}
+          ARGUS_TYPESAFE_CONSUMER_DSN: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_DSN }}
+          ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
+          ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+          ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CONSUMER_ARCHIVE_FOLDER_ID: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_ARCHIVE_FOLDER_ID }}
+          ARGUS_TYPESAFE_CONSUMER_RECEIPTS_FOLDER_ID: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_RECEIPTS_FOLDER_ID }}
+          ARGUS_TYPESAFE_CONSUMER_SEAL: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_SEAL }}
+          ARGUS_TYPESAFE_CONSUMER_SEAL_SHA256: ${{ vars.ARGUS_TYPESAFE_CONSUMER_SEAL_SHA256 }}
+          ARGUS_TYPESAFE_CONSUMER_MODEL_CONFIG: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_MODEL_CONFIG }}
+          ARGUS_TYPESAFE_CONSUMER_RECURRING: ${{ vars.ARGUS_TYPESAFE_CONSUMER_RECURRING }}
+        run: |
+          timeout --kill-after=3s 105s "$RUNNER_TEMP/argus-typesafe-preflight/bin/python" ops/ai/live_no_spend_preflight.py
