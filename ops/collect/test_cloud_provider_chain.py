@@ -392,6 +392,99 @@ class CloudProviderChainTests(unittest.TestCase):
                 elif provider == 'crawlee_cloud':
                     reserve.assert_not_called()
 
+    def test_clockworks_invalid_peers_do_not_poison_paid_source_mapping(self):
+        sources = [
+            {'platform': 'tiktok', 'id': 'short', 'url': 'https://vt.tiktok.com/fixture'},
+            {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'},
+            {'platform': 'tiktok', 'id': 'tag', 'url': 'https://www.tiktok.com/tag/fixture'},
+            {'platform': 'tiktok', 'id': 'def', 'url': 'https://www.tiktok.com/@bob'},
+        ]
+        def row(owner, post_id):
+            return {'webVideoUrl': f'https://www.tiktok.com/@{owner}/video/{post_id}',
+                    'authorMeta': {'name': owner}, 'id': post_id, 'text': f'{owner} post',
+                    'createTimeISO': '2026-11-26T16:06:05.000Z'}
+        rows = [row('bob', '7291459844571036583'), row('foreign', '7291459844571036584'),
+                row('alice', '7291459844571036582')]
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
+                patch.object(chain, 'max_usd_per_run', return_value=0.05), \
+                patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)) as reserve, \
+                patch.object(chain, '_apify_release'), patch.object(chain, 'run_actor', return_value=rows) as run:
+            by_source, attempt = asyncio.run(
+                chain.try_provider('apify', chain.apify_base(), 'fixture', sources, 3))
+            self.assertEqual(run.call_args.args[3]['profiles'], ['alice', 'bob'])
+            self.assertEqual(run.call_args.args[3]['commentsPerPost'], 0)
+            reserve.assert_called_once_with('fixture', ['abc', 'def'], charge=0.05)
+        self.assertEqual(set(by_source), {'abc', 'def', 'short', 'tag'})
+        self.assertEqual(by_source['abc'][0]['canonical_key'], 'tiktok:7291459844571036582')
+        self.assertEqual(by_source['def'][0]['canonical_key'], 'tiktok:7291459844571036583')
+        self.assertEqual(by_source['short'], [])
+        self.assertEqual(by_source['tag'], [])
+        self.assertEqual(attempt['source_statuses'], {'short': 'actor_input_invalid', 'tag': 'actor_input_invalid'})
+        _, status, attempts = chain._source_result('short', by_source, 'ok', [attempt])
+        self.assertEqual((status, attempts[0]['status']), ('actor_input_invalid', 'actor_input_invalid'))
+
+    def test_clockworks_all_rejected_do_not_reserve_or_call(self):
+        source = {'platform': 'tiktok', 'id': 'tag', 'url': 'https://www.tiktok.com/tag/fixture'}
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
+                patch.object(chain, '_apify_reserve') as reserve, patch.object(chain, 'run_actor') as run:
+            by_source, attempt = asyncio.run(
+                chain.try_provider('apify', chain.apify_base(), 'fixture', [source], 3))
+        self.assertEqual((by_source, attempt['status']), ({'tag': []}, 'actor_input_invalid'))
+        reserve.assert_not_called()
+        run.assert_not_called()
+
+    def test_clockworks_oversized_direct_batch_cannot_send_or_reserve_over_budget(self):
+        sources = [{'platform': 'tiktok', 'id': str(i), 'url': f'https://www.tiktok.com/@profile_{i}'}
+                   for i in range(18)]
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
+                patch.object(chain, 'max_usd_per_run', return_value=0.05), patch.object(chain, 'batch_size', return_value=50), \
+                patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)) as reserve, \
+                patch.object(chain, '_apify_release'), patch.object(chain, 'run_actor', return_value=[]) as run:
+            by_source, attempt = asyncio.run(
+                chain.try_provider('apify', chain.apify_base(), 'fixture', sources, 3))
+        self.assertEqual(set(by_source), {s['id'] for s in sources})
+        self.assertEqual(attempt['batch_size'], 16)
+        self.assertEqual(attempt['source_statuses'], {'16': 'actor_input_invalid', '17': 'actor_input_invalid'})
+        reserve.assert_called_once_with('fixture', [str(i) for i in range(16)], charge=0.05)
+        self.assertEqual(len(run.call_args.args[3]['profiles']), 16)
+        self.assertEqual(run.call_args.args[3]['resultsPerPage'], 1)
+        self.assertEqual(run.call_args.kwargs['max_charge_usd'], 0.05)
+
+    def test_clockworks_seals_capped_groups_and_routes_every_waiter(self):
+        sources = [{'platform': 'tiktok', 'id': str(i), 'url': f'https://www.tiktok.com/@profile_{i}'}
+                   for i in range(12)]
+        tag = {'platform': 'tiktok', 'id': 'tag', 'url': 'https://www.tiktok.com/tag/fixture'}
+
+        for configured, charge, expected in ((4, 0.05, [4, 4, 4]), (12, 0.01, [3, 3, 3, 3])):
+            with self.subTest(configured=configured, charge=charge):
+                seen = []
+                async def fake_batch(batch, _limit, **_tokens):
+                    ids = [source['id'] for source in batch]
+                    seen.append(ids)
+                    await asyncio.sleep(0)
+                    return {sid: [{'source_id': sid}] for sid in ids}, 'ok', []
+                async def gather():
+                    return await asyncio.wait_for(
+                        asyncio.gather(*(chain.collect(s, 3) for s in [tag, sources[0], *sources])), 2)
+                env = {
+                    'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1',
+                    'ARGUS_CLOUD_PROVIDERS': '1',
+                    'ARGUS_CLOUD_PLATFORMS': 'tiktok',
+                    'ARGUS_CLOUD_ACTOR_BATCH_SIZE': str(configured),
+                    'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS': '0.05',
+                }
+                with patch.dict(os.environ, env), patch.object(chain, '_BATCH_LOCK', asyncio.Lock()), \
+                        patch.object(chain, '_BATCH_WAITERS', {}), \
+                        patch.object(chain, 'max_usd_per_run', return_value=charge), \
+                        patch.object(chain, 'collect_batch', side_effect=fake_batch):
+                    results = asyncio.run(gather())
+                    self.assertEqual(chain._BATCH_WAITERS, {})
+                self.assertIn(['tag'], seen)
+                self.assertEqual(sorted(len(v) for v in seen if v != ['tag']), expected)
+                self.assertEqual(sorted(x for v in seen if v != ['tag'] for x in v), sorted(s['id'] for s in sources))
+                self.assertEqual([r[0][0]['source_id'] for r in results], ['tag', '0', *(s['id'] for s in sources)])
+                self.assertTrue(all(r[1] == 'ok' for r in results))
+
     def test_clockworks_keeps_ambiguous_charge_reserved(self):
         source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
         with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
