@@ -354,7 +354,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
-            PROVIDER_AUTH_REJECTED,
+            PROVIDER_AUTH_REJECTED, actor_id, _uses_clockworks_tiktok_posts,
         )
         if applies(source):
             mode = platform_mode(source.get('platform'))
@@ -384,12 +384,16 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     else:
         items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
         attempts = prior + attempts
-    if source.get('platform') == 'x' and cloud and cloud[2] == 'fallback' and (
+    platform = source.get('platform')
+    if cloud and cloud[2] == 'fallback' and (
+        platform == 'x' or (platform == 'tiktok' and _uses_clockworks_tiktok_posts(platform, actor_id(platform)))
+    ) and (
         status in cloud[1] or status.startswith('robots_')
         or any(a.get('status','') in cloud[1] or a.get('status','').startswith('robots_') for a in attempts)
     ):
         # An explicit publisher wall or rate limit is not a reason to pay
-        # another reader to try that X target.
+        # another reader to try that same target. Fallback starts with native
+        # evidence here, not a provider API authentication response.
         return items, status, attempts
     if cloud and cloud[2] == 'fallback' and cloud[3](status, items):
         cloud_collect, CLOUD_WALL, _, _ = cloud
