@@ -17,12 +17,18 @@ TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','ext
 
 def effective_status(record):
     status=record['status']
-    if (status in EMPTY | {'ok'} and not record.get('canonical_keys')
-            and record.get('platform') in SOCIAL
-            and any(a.get('tool') in {'apify','crawlee_cloud'} for a in record.get('attempts',[]))
-            and not any(a.get('status') == 'no_new_posts' and a.get('tool') == 'x_api_v2'
-                        and a.get('pages') for a in record.get('attempts',[]))):
-        return 'partial_results'
+    attempts=record.get('attempts') or []
+    if status in EMPTY | {'ok'} and not record.get('canonical_keys') and attempts:
+        # An empty HTML page, embed or Actor response cannot establish source silence.
+        # Preserve a conditional feed read and an exhausted official response.
+        validated=any(
+            (a.get('tool')=='x_api_v2' and a.get('status')=='no_new_posts' and a.get('pages'))
+            or (a.get('tool')=='public_feed_history' and isinstance(a.get('pages'),list)
+                and any(isinstance(page,dict) and page.get('not_modified') for page in a['pages']))
+            for a in attempts)
+        if not validated and (status=='no_public_posts' or record.get('platform') in SOCIAL or
+                              any(a.get('tool') in {'apify','crawlee_cloud'} for a in attempts)):
+            return 'partial_results'
     if status in EMPTY|{'ok'} and (record.get('fetch_complete') is False or
             (record.get('remaining_ranges') and not record.get('canonical_keys'))):
         return 'partial_results'
