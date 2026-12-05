@@ -6,6 +6,16 @@ from youtube_feed import parse
 from test_youtube_feed import feed, OWNER
 
 class EngagementTests(unittest.TestCase):
+    def test_instagram_excerpts_use_observation_time_and_existing_limit(self):
+        old = {'platform':'instagram', 'observed_at':'2026-12-01T00:00:00Z',
+               'instagram_comments':[{'id':i, 'text':f'old {i}'} for i in range(21)]}
+        new = {'platform':'instagram', 'observed_at':'2026-12-02T00:00:00Z',
+               'instagram_comments':[{'id':'19', 'text':'edited'}, {'text':'legacy'}]}
+        merged = merge_observations(new, old)['instagram_comments']
+        self.assertEqual(len(merged), 20)
+        self.assertEqual(merged[:2], new['instagram_comments'])
+        self.assertEqual([c['id'] for c in merged[2:]], list(range(18)))
+
     def test_telegram_public_counters_and_missing_are_distinct(self):
         source={'platform':'telegram','id':'example','url':'https://t.me/example'}
         card='<div class="tgme_widget_message" data-post="example/12"><div class="tgme_widget_message_text">Public post</div>{}</div>'
