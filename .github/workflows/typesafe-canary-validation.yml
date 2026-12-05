@@ -99,3 +99,33 @@ jobs:
             -f ops/ai/install_recurring_spend_guard.sql \
             -f ops/ai/install_recurring_on_existing_hold.sql \
             -f ops/ai/test_recurring_on_existing_hold.sql
+
+      - name: Verify first recurring debit and concurrency in the disposable service
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+          ARGUS_CI_DISPOSABLE_PG: '1'
+        run: |
+          export ARGUS_CI_PY="$RUNNER_TEMP/typesafe-fixtures/bin/python"
+          bridge="$PWD/ops/ai/test_native_pg_bridge.mjs"
+          fixture() {
+            node ops/ai/test_native_recurring_roles.mjs "$bridge" \
+              fixture-schema/migrations/0041_typesafe_live_queue.sql \
+              fixture-schema/migrations/0042_typesafe_atomic_permit.sql \
+              ops/ai/install_legacy_isolation_on_0042.sql \
+              ops/ai/install_one_canary_on_existing_hold.sql \
+              ops/ai/install_recurring_spend_guard.sql \
+              ops/ai/install_recurring_on_existing_hold.sql \
+              ops/ai/install_native_recurring_roles.sql "$@"
+          }
+          createdb --host 127.0.0.1 --user postgres recurring_acl_fixture
+          fixture
+          dropdb --host 127.0.0.1 --user postgres recurring_acl_fixture
+          # Roles are cluster-wide; drop only the synthetic roles after the
+          # fixture closed its sessions and the disposable database dropped.
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname postgres \
+            -c 'DROP ROLE native_test_bystander;' \
+            -c 'DROP ROLE argus_ts_recurring_consume;' \
+            -c 'DROP ROLE argus_ts_recurring_admit;'
+          createdb --host 127.0.0.1 --user postgres recurring_acl_fixture
+          ARGUS_TEST_ROLL_AFTER=1 fixture ops/ai/install_recurring_epoch_rollover.sql
