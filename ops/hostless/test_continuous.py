@@ -158,16 +158,20 @@ class CollectorLaneFairnessTests(unittest.TestCase):
                     loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
                               guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=lambda *a,**k:not started)
                     self.addCleanup(loop.close)
-                    with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+                    with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'instagram,facebook',
+                                               'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://cloud.invalid',
+                                               'ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture'}), \
                          patch('memory.pressure_level',return_value=('ok',{})), \
                          patch('continuous.time.time',return_value=phase):
                         loop.tick()
                     fallback=[c for c in schedule.claim.call_args_list if 'x' in (c.kwargs['platforms'] or ())]
                     if fast_platform is None:
-                        self.assertEqual(started,[('other','x')])
+                        self.assertEqual(started,[('idle-social-http','x')])
+                        self.assertEqual(set(loop.jobs),{'other'})
                         [call]=fallback
                         self.assertEqual(call.kwargs['limit'],1)
                         self.assertTrue(call.kwargs['pace'])
+                        self.assertTrue({'x','tiktok'} <= call.kwargs['platforms'])
                         self.assertNotIn('reddit',call.kwargs['platforms'])
                     else:
                         self.assertEqual(started,[('telegram-0' if fast_platform=='telegram' else 'fast-0',fast_platform)])
@@ -444,7 +448,7 @@ class ContinuousTests(unittest.TestCase):
     def test_http_fallback_child_keeps_chromium_disabled_explicitly(self):
         with patch('continuous.subprocess.Popen',return_value=Mock()) as spawn:
             child=Child([self.catalog['sources'][0]],{}, {},lambda _: {},OPS,
-                        lane='cloud-http-fallback')
+                        lane='idle-social-http')
             try:
                 self.assertIn('--http-only',spawn.call_args.args[0])
                 child.proc.poll.return_value=0
