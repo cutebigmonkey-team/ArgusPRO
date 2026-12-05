@@ -10,7 +10,7 @@ import time
 from datetime import timedelta
 
 from drive_store import encoded
-from recent_feed import ORIGINS, _card, epoch_us, precise_publication
+from recent_feed import ORIGINS, _card, epoch_us, precise_publication, undated_cards, include_undated
 
 PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru')
 MAX_BYTES = 1024**2
@@ -100,6 +100,7 @@ def candidate(order, archive, platform, head, now):
     """Do not fall back to a global ranking; only exact platform top-N."""
     name(platform)
     rows = {}
+    undated=undated_cards(archive,now,platform)
     at = epoch_us(now)
     for origin in ORIGINS:
         checked = []
@@ -129,6 +130,7 @@ def candidate(order, archive, platform, head, now):
         payload = encoded({origin:cards(items) for origin,items in rows.items()})
         envelope = {'schema':1,'head':head,'generated_at':now.isoformat(),
                     'payload':payload.decode('utf-8'),'sha256':hashlib.sha256(payload).hexdigest()}
+        include_undated(envelope,undated)
         raw = encoded(envelope)
         if len(raw) <= MAX_BYTES:
             return envelope, raw

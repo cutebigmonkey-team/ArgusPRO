@@ -1084,6 +1084,9 @@ def _source_attempt_status(sid, items, attempt):
         return explicit
     if items:
         return 'ok'
+    if explicit == 'no_new_posts' or (not explicit and attempt['status'] == 'no_new_posts'):
+        # An Actor label carries no publisher-head validator.
+        return 'partial_results'
     if explicit:
         return explicit
     status = attempt['status']
@@ -1091,7 +1094,7 @@ def _source_attempt_status(sid, items, attempt):
 
 
 def _stop_provider_fallback(status):
-    return status in WALL or status in {PROVIDER_AUTH_REJECTED, 'no_new_posts'} or status.startswith('robots_')
+    return status in WALL or status == PROVIDER_AUTH_REJECTED or status.startswith('robots_')
 
 
 def _verified_oracle_tiktok_rows(source, rows):
@@ -1314,10 +1317,31 @@ def _free_reserve(base):
     return bool(host and host != 'apify.com' and not host.endswith('.apify.com'))
 
 
+def free_recovery_platforms():
+    if not enabled() or not os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or not _free_reserve(crawlee_base()):
+        return set()
+    return {'instagram','facebook'} & selective_platforms()
+
+
+async def recover_free_group(group,limit,heads,token=None):
+    """Read one admitted group. The original native and paid deadlines stay in force."""
+    rows,status,attempts=await collect_batch(group,limit,crawlee_token=token,allow_paid=False,live_heads=heads)
+    result={}
+    for source in group:
+        sid=source['id']
+        items,outcome,own=_source_result(sid,rows,status,attempts)
+        if items and outcome=='ok':
+            outcome=profile_rows_status(items,heads.get(sid),recovering=bool(heads.get(sid)))
+        elif not items and outcome in ('ok','no_new_posts','no_public_posts','batch_not_returned'):
+            outcome='partial_results'
+        result[sid]=(items,outcome,own)
+    return result
+
+
 def profile_head(source, health):
     """Return the same publisher's acknowledged timestamp for a bounded live poll."""
     if (not depth.bounded_poll.get() or depth.mode.get() != 'live'
-            or source.get('platform') not in {'facebook', 'threads', 'vk', 'x'}
+            or source.get('platform') not in {'facebook', 'instagram', 'threads', 'vk', 'x'}
             or health.get('url') != source['url']):
         return None
     stamp = date(health.get('last_post_published_at'))

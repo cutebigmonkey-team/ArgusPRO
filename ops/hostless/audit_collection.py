@@ -60,9 +60,14 @@ def source_cycles(sql, site_ids, end):
     end=int(end)//300*300
     start=end-12*300
     floor=sql('SELECT since_at FROM runtime_measurement WHERE id=1').fetchone()['since_at']
+    bindings=site_ids if isinstance(site_ids,dict) else {sid:{'target_ids':[sid]} for sid in site_ids}
+    site_ids=set(bindings)
+    from check_metrics import LOCAL_ONLY
+    local_marks=','.join('?' for _ in LOCAL_ONLY)
+    physical={target for row in bindings.values() for target in row.get('target_ids',[])}
     previous={row['source_id']:row['checked_at'] for row in sql(
         'SELECT source_id,MAX(checked_at) AS checked_at FROM runtime_check_events '
-        "WHERE checked_at<=? AND checked_at>=? AND status NOT IN ('unsupported','invalid_source') GROUP BY source_id",(start,floor)).fetchall()}
+        f"WHERE checked_at<=? AND checked_at>=? AND status NOT IN ({local_marks}) GROUP BY source_id",(start,floor,*sorted(LOCAL_ONLY))).fetchall()}
     cycles=[{'start_epoch':start+n*300,'end_epoch':start+(n+1)*300,
              'ledger_complete':floor<=start+n*300,'checked':{},'outside_roster':[],'local_only':{}}
             for n in range(12)]
@@ -73,10 +78,10 @@ def source_cycles(sql, site_ids, end):
         sid=row['source_id']
         checked=row['checked_at']
         cycle=cycles[math.ceil((checked-start)/300)-1]
-        if sid not in site_ids:
+        if sid not in physical:
             if sid not in cycle['outside_roster']:cycle['outside_roster'].append(sid)
             continue
-        if row['status'] in {'unsupported','invalid_source'}:
+        if row['status'] in LOCAL_ONLY:
             cycle['local_only'][sid]=row['status']
             continue
         gap=checked-previous[sid] if sid in previous else None
@@ -84,6 +89,12 @@ def source_cycles(sql, site_ids, end):
         cycle['checked'].setdefault(sid,[]).append({'at_epoch':checked,'interval_seconds':gap,
             'status':row['status'],'inserted':row['inserted']})
     for cycle in cycles:
+        actual=cycle['checked']
+        cycle['observed_target_ids']=sorted(actual)
+        cycle['checked']={
+            sid:[{**event,'target_id':target} for target in binding['target_ids'] for event in actual[target]]
+            for sid,binding in bindings.items() if not binding.get('reason') and binding.get('target_ids')
+                and all(target in actual for target in binding['target_ids'])}
         absent=sorted(site_ids-cycle['checked'].keys())
         cycle['checked_count']=len(cycle['checked'])
         cycle['missing_ids']=absent if cycle['ledger_complete'] else None
@@ -93,6 +104,23 @@ def source_cycles(sql, site_ids, end):
                                         for row in checks))
     return {'site_ids_at_observation':sorted(site_ids),'site_count':len(site_ids),'cycles':cycles,
             'roster_scope':'Observed roster at report time. Historical membership changes require independent snapshots.'}
+
+
+def owner_site_roster(store,file_id):
+    import hashlib
+    from drive_store import MAX_JSON
+    files=store.service.files()
+    meta=files.get(fileId=file_id,fields='name,size,md5Checksum,ownedByMe,shared,trashed').execute(num_retries=3)
+    if (meta.get('name')!='argus-owner-control-state-v1.json' or not meta.get('ownedByMe') or
+            meta.get('shared') or meta.get('trashed') or int(meta.get('size',MAX_JSON+1))>MAX_JSON):
+        raise ValueError('private_source_roster_unavailable')
+    raw=files.get_media(fileId=file_id).execute(num_retries=3)
+    if hashlib.md5(raw,usedforsecurity=False).hexdigest()!=meta.get('md5Checksum'):
+        raise ValueError('private_source_roster_changed')
+    data=json.loads(raw)
+    if data.get('format')!='argus-control-state-v1' or not isinstance(data.get('site_source_targets'),dict):
+        raise ValueError('full_site_roster_not_yet_published')
+    return data
 
 
 def audit(catalog, state, monitor, schedule, pending, now):
@@ -187,8 +215,14 @@ def main():
         if args.source_cycles or args.check_windows:
             db.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(args.schema)))
         if args.source_cycles:
+            pointer=db.execute('SELECT file_id FROM runtime_control_files WHERE id=1').fetchone()
+            if not pointer:raise ValueError('full_site_roster_not_yet_published')
+            owner=owner_site_roster(store,pointer['file_id'])
             cycles=source_cycles(lambda query,params=():db.execute(query.replace('?','%s'),params),
-                                 {row['id'] for row in remote['sources']},now.timestamp())
+                                 owner['site_source_targets'],now.timestamp())
+            cycles['target_bindings']=owner['site_source_targets']
+            cycles['roster_observed_at']=owner.get('updated_at')
+            cycles['worker_cycles_at_observation']=owner.get('site_source_cycles',[])
         if args.check_windows:
             from check_metrics import summarize_for_audit
             check_windows=summarize_for_audit(lambda query,params=():db.execute(query.replace('?','%s'),params),

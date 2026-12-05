@@ -55,6 +55,19 @@ class ContinuousPostgres(unittest.TestCase):
         self.db.execute('DROP TRIGGER interrupt_ack ON runtime_pending');pending.acknowledge(item)
         self.assertEqual(self.queue.pending(),[])
 
+    def test_free_retry_preserves_native_deadline_in_postgres(self):
+        source={'id':'ig','platform':'instagram','url':'https://www.instagram.com/river.news'}
+        self.queue.sync({'sources':[source]}, {}, {'instagram'})
+        checked=iso(100)
+        health={'url':source['url'],'last_checked_at':checked,'collector_status':'collection_failed',
+                'engines':{'crawlee_cloud':{'last_checked_at':checked,'last_status':'no_public_posts'}}}
+        self.db.execute('UPDATE runtime_schedule SET next_check_at=9000, failures=2,health=%s WHERE id=%s',
+                        (json.dumps(health),source['id']))
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),1)
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),0)
+        claimed,=self.queue.claim(1300,platforms={'instagram'})
+        self.assertEqual(claimed['_free_probe_until'],9000)
+
     def test_restart_preserves_staged_result_and_lease(self):
         source,record=self.staged();restarted=ScheduleStore(self.db);restarted.release_abandoned()
         self.assertEqual(restarted.pending()[0]['record'],record)

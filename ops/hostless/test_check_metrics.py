@@ -25,6 +25,30 @@ class CheckMetricsTests(unittest.TestCase):
             ('p1','rss',99900),('p2','rss',99900),('p3','rss',99700),('p4','rss',8000),
         ])
 
+    def test_local_budget_refusal_never_counts_as_a_network_check(self):
+        from check_metrics import record,site_cycle
+        row={'source_id':'local','platform':'instagram','status':'partial_results',
+             'attempts':[{'tool':'apify','status':'budget_exhausted'}], 'canonical_keys':[]}
+        record(self.db.execute,row,'local-token',99999)
+        summary,details=site_cycle(self.db.execute,{'local':'instagram'},100000)
+        self.assertEqual((summary['checked'],details['local_only_ids']),(0,['local']))
+        contacted={**row,'status':'budget_exhausted','attempts':row['attempts']+
+                   [{'tool':'crawlee_cloud','status':'no_public_posts'}]}
+        record(self.db.execute,contacted,'other-token',99999.5)
+        summary,details=site_cycle(self.db.execute,{'local':'instagram'},100000)
+        self.assertEqual((summary['checked'],details['local_only_ids']),(1,[]))
+
+    def test_new_member_cannot_reuse_a_pre_registration_receipt(self):
+        from check_metrics import roster_at_end,site_cycle
+        stable={'rss:old':{'platform':'rss','target_ids':['a']}}
+        alias={'rss:new':{'platform':'rss','target_ids':['a']}}
+        rows,entered,removed,complete=roster_at_end([(98000,stable),(99999,{**stable,**alias})],99700,100000)
+        self.assertTrue(complete)
+        self.assertEqual((entered,removed),({'rss:new':99999},[]))
+        summary,details=site_cycle(self.db.execute,rows,100000,entered)
+        self.assertEqual(summary['registered'],2)
+        self.assertEqual(details['checked_ids'],['rss:old'])
+
     def test_site_cycle_uses_distinct_receipts_and_keeps_raw_ids_private(self):
         from check_metrics import site_cycle
         self.db.execute('INSERT INTO runtime_check_events VALUES(?,?,?,?,?,?,?,?,?,?,?)',

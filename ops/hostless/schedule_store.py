@@ -6,6 +6,7 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 """
 import hashlib
 import json
+import math
 import os
 import struct
 import time
@@ -19,7 +20,7 @@ MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
 ASSEMBLY_PAGE = 16
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
-                 'collector_status','url','last_checked_at','host_cooldown_until')
+                 'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
 
 
 def scheduling_class(source):
@@ -74,6 +75,7 @@ class ResultSpoolChanged(ValueError):
 class ScheduleStore:
     def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        self.changed_cycles = set()
         if sqlite:
             connection.create_function('argus_sha256_hex',1,lambda raw: hashlib.sha256(raw.encode('utf-8')).hexdigest(),
                                        deterministic=True)
@@ -103,6 +105,14 @@ class ScheduleStore:
         # Persistent Apify spend ledger (survives Hostless restarts).
         from apify_budget_store import ensure_schema
         ensure_schema(self, sqlite=sqlite)
+
+    def record_check(self, row, token, checked):
+        from check_metrics import record
+        record(self.execute, row, token, checked)
+        if checked > 0 and row.get('status') not in SKIPPED:
+            # A slow child can stage a receipt after its window was published.
+            # Invalidations after a rolled-back transaction only trigger a read.
+            self.changed_cycles.add(math.ceil(checked / 300) * 300)
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -145,6 +155,42 @@ class ScheduleStore:
                     for query,values in operations:
                         if values:cursor.executemany(query if self.sqlite else query.replace('?','%s'),values)
                 finally:cursor.close()
+
+    def resume_free_readers(self,now,platforms):
+        """Only the free provider that actually returned an unproven empty page may
+        retry early. Preserve the old deadline for native and paid requests."""
+        if not platforms:return 0
+        expr=lambda field: f"json_extract(health,'$.{field}')" if self.sqlite else f"health::jsonb->>'{field}'"
+        allowed={'collection_failed','no_public_posts','unsupported_embed','not_configured',
+                 'actor_not_configured','budget_exhausted','usd_budget_exhausted','usage_unavailable',
+                 'source_interval','not_applicable','skipped'}
+        marks=','.join('?' for _ in platforms)
+        rows=self.execute(f"""SELECT id,source,next_check_at,{expr('engines')} AS engines,
+            {expr('last_checked_at')} AS checked,{expr('host_cooldown_until')} AS host_hold
+            FROM runtime_schedule WHERE enabled=1 AND failures>0 AND next_check_at>? AND lease_token IS NULL
+            AND {self._platform_sql()} IN ({marks}) AND {expr('collector_status')}='collection_failed'
+            AND {expr('free_probe_until')} IS NULL AND id NOT IN (SELECT source_id FROM runtime_results)""",
+            [now+300,*sorted(platforms)]).fetchall()
+        count=0
+        with self.transaction():
+            for row in rows:
+                source=json.loads(row['source'])
+                if ('control_retry_delay' in source or 'control_retry_limit' in source or
+                        stamp(row['host_hold'])>now or source.get('resolve_archived_publisher')):continue
+                recent={key:value.get('last_status') for key,value in json.loads(row['engines'] or '{}').items()
+                        if value.get('last_checked_at')==row['checked']}
+                if recent.get('crawlee_cloud')!='no_public_posts' or set(recent.values())-allowed:continue
+                # A stable stagger prevents a restart from issuing a simultaneous catalog sweep.
+                offset=int.from_bytes(hashlib.sha256(row['id'].encode()).digest()[:2],'big')%300
+                new_due=max(now+offset,stamp(row['checked'])+300)
+                modify=("json_set(health,'$.free_probe_until',?)" if self.sqlite else
+                        "jsonb_set(health::jsonb,'{free_probe_until}',to_jsonb(CAST(? AS double precision)))::text")
+                changed=self.execute(f"""UPDATE runtime_schedule SET health={modify},next_check_at=?
+                    WHERE id=? AND enabled=1 AND next_check_at=? AND lease_token IS NULL
+                    AND id NOT IN (SELECT source_id FROM runtime_results)""",
+                    (row['next_check_at'],new_due,row['id'],row['next_check_at']))
+                count+=changed.rowcount
+        return count
 
     def release_abandoned(self):
         # Called only after acquiring the archive-wide session lock: the prior
@@ -266,6 +312,8 @@ class ScheduleStore:
         circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
         reader_pacing={}
+        free_counts={}
+        free_batch_size=None
         for row in first+rest:
             if len(chosen)>=limit:break
             source=sources[row['id']]
@@ -296,7 +344,18 @@ class ScheduleStore:
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
-            group=platform if pacing else urlsplit(source['url']).hostname
+            hold=json.loads(row['health']).get('free_probe_until') or 0
+            free_batch=hold>now and platform in ('facebook','instagram') and not pace
+            if free_batch:
+                if free_batch_size is None:
+                    from cloud_provider_chain import batch_size
+                    free_batch_size=max(1,min(12,batch_size()))
+                # These leases share the actual single free request in run.free_groups.
+                # Cost a new request at each batch boundary and keep all spool reservations.
+                if free_counts.get(platform,0)%free_batch_size:
+                    cost=1
+                    pacing=0
+            group=platform if pacing or free_batch else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
             if len(chosen)>=8 and estimated+cost>500: continue
@@ -310,7 +369,10 @@ class ScheduleStore:
                     (token,now+lease_seconds,now,row['id'],now,
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
-                chosen.append({**source,'_lease_token':token})
+                leased={**source,'_lease_token':token}
+                if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
+                if hold>now:leased['_free_probe_until']=hold
+                chosen.append(leased)
                 if spacing:
                     self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
                         ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(platform,now))
@@ -355,8 +417,7 @@ class ScheduleStore:
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
             self.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',(sid,token,raw,size,now))
-            from check_metrics import record as record_check
-            record_check(self.execute,row,token,stamp(row.get('checked_at')) or now)
+            self.record_check(row,token,stamp(row.get('checked_at')) or now)
             self.observe_circuit(json.loads(source['source']),row,now)
             if row['platform']=='instagram' and row['status'] not in SKIPPED:
                 self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at) VALUES(?,?) ON CONFLICT(group_key)
@@ -516,8 +577,7 @@ class ScheduleStore:
                 (json.dumps(health),stamp(health.get('next_check_at')),completed,
                  .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
             self.execute('DELETE FROM runtime_results WHERE source_id=? AND token=?',(sid,token))
-            from check_metrics import record as record_check
-            record_check(self.execute,record,token,completed)
+            self.record_check(record,token,completed)
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
 
     def control_sources(self):

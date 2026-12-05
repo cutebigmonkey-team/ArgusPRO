@@ -838,13 +838,15 @@ class CloudProviderChainTests(unittest.TestCase):
         with patch.object(chain, 'applies', return_value=True), patch.object(chain, 'provider_order', return_value=order), \
                 patch.object(chain, 'try_provider', side_effect=attempts) as call:
             by_source, status, history = asyncio.run(chain.collect_batch(sources, 3))
-        self.assertEqual(call.await_args_list[1].args[3], [sources[1]])
+        self.assertEqual(call.await_args_list[1].args[3], [sources[1],sources[3]])
         self.assertEqual(status, 'ok')
         self.assertEqual(chain._source_result('found', by_source, status, history)[2],
                          [{'tool': 'apify', 'status': 'ok', 'posts': 1, 'comments': 1}])
-        for sid, expected in [('blocked', 'login_required'), ('robots', 'robots_disallowed'), ('quiet', 'no_new_posts')]:
+        for sid, expected in [('blocked', 'login_required'), ('robots', 'robots_disallowed')]:
             items, actual, receipt = chain._source_result(sid, by_source, status, history)
             self.assertEqual((items, actual, len(receipt)), ([], expected, 1))
+        quiet=chain._source_result('quiet', by_source, status, history)[2]
+        self.assertEqual([a['status'] for a in quiet], ['partial_results','batch_not_returned'])
         receipt = chain._source_result('missing', by_source, status, history)[2]
         self.assertEqual([(a['status'], a['posts'], a['comments']) for a in receipt],
                          [('batch_not_returned', 0, 0), ('ok', 1, 0)])
