@@ -365,6 +365,94 @@ def actor_input(platform, source, limit):
     return actor_input_many(platform, [source], limit)
 
 
+_CLOCKWORKS_TIKTOK_ACTORS = frozenset({'clockworks~free-tiktok-scraper', 'OtzYfK1ndEGdwWFKQ'})
+_CLOCKWORKS_TIKTOK_PATH = re.compile(r'/@([A-Za-z0-9_.]{1,24})(?:/(video|photo)/([0-9]{1,22}))?/?')
+
+
+def _clockworks_tiktok_address(value):
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme != 'https' or url.netloc.lower() not in {'www.tiktok.com', 'tiktok.com'}:
+        return None
+    match = _CLOCKWORKS_TIKTOK_PATH.fullmatch(url.path)
+    return match.groups() if match else None
+
+
+def _clockworks_tiktok_posts_input(sources, limit, charge):
+    """Exact Clockworks Free Actor schema. Posts only; no charged add-ons."""
+    profiles, posts = {}, {}
+    for source in sources:
+        address = _clockworks_tiktok_address(source.get('url'))
+        if not address:
+            raise ValueError('invalid_source')
+        owner, content, post_id = address
+        if post_id:
+            posts[post_id] = f'https://www.tiktok.com/@{owner}/{content}/{post_id}'
+        else:
+            profiles[owner.lower()] = owner
+    # Free-plan primary result is $0.003; the Actor also receives the hard cap.
+    # A generous operator override must not exceed the pinned $0.05 ceiling here.
+    capacity = math.floor(min(charge, 0.05) / 0.003)
+    available = capacity - len(posts)
+    count = min(limit, 3, available // len(profiles)) if profiles else 0
+    if available < 0 or (profiles and count < 1):
+        raise ValueError('tiktok_input_budget_too_small')
+    body = {'shouldDownloadVideos': False, 'shouldDownloadCovers': False, 'commentsPerPost': 0}
+    if profiles:
+        body.update(profiles=list(profiles.values()), resultsPerPage=count,
+                    profileScrapeSections=['videos'], profileSorting='latest',
+                    excludePinnedPosts=True)
+    if posts:
+        body.update(postURLs=list(posts.values()), scrapeRelatedVideos=False)
+    return body
+
+
+def _clockworks_tiktok_rows(source, rows, now):
+    requested_owner, _, requested_id = _clockworks_tiktok_address(source['url'])
+    out = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('error') or row.get('isAd') is True:
+            continue
+        actual = _clockworks_tiktok_address(row.get('webVideoUrl'))
+        if not actual or actual[0].lower() != requested_owner.lower() or not actual[2]:
+            continue
+        owner, kind, post_id = actual
+        if (requested_id and requested_id != post_id) or (
+                row.get('id') is not None and str(row['id']) != post_id):
+            continue
+        author = row.get('authorMeta')
+        if isinstance(author, dict) and author.get('privateAccount') is True:
+            continue
+        names = [row.get('authorMeta.name')]
+        if isinstance(author, dict):
+            names.append(author.get('name'))
+        if any(name is not None and (not isinstance(name, str) or name.lstrip('@').lower() != owner.lower())
+               for name in names):
+            continue
+        value = row.get('createTimeISO')
+        if not isinstance(value, str) or len(value) > 64:
+            continue
+        try:
+            published = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            if published.tzinfo is None or published > now or published.year < 2016:
+                continue
+            stamp = published.astimezone(timezone.utc).isoformat()
+        except (ValueError, OverflowError):
+            continue
+        # Public caption plus exact permalink; do not promote comment counts or
+        # dataset links to text or trust unverified nested replies.
+        caption = row.get('text')
+        if not isinstance(caption, str) or not caption.strip():
+            continue
+        out.setdefault(post_id, {'id': post_id, 'text': caption, 'timestamp': stamp,
+                                 'url': f'https://www.tiktok.com/@{owner}/{kind}/{post_id}'})
+    return sorted(out.values(), key=lambda r: (r['timestamp'], r['id']), reverse=True)
+
+
 def actor_input_many(platform, sources, limit):
     """Build one Actor input covering many catalog sources (batched incremental)."""
     if not sources:
@@ -1010,6 +1098,10 @@ async def try_provider(name, base, token, sources, limit):
         return {s['id']: [] for s in sources}, attempt
     import apidojo_x_latest
     pinned_x = name == 'apify' and platform == 'x' and actor in apidojo_x_latest.ACTORS
+    pinned_tiktok = (name == 'apify' and base == apify_base() and platform == 'tiktok'
+                     and actor.replace('/', '~') in _CLOCKWORKS_TIKTOK_ACTORS
+                     and os.getenv('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS') == '1')
+    charge = max_usd_per_run(platform) if name == 'apify' else None
     by_source = {s['id']: [] for s in sources}
     now, floor = None, None
     try:
@@ -1017,13 +1109,19 @@ async def try_provider(name, base, token, sources, limit):
             import depth
             now=datetime.now(timezone.utc)
             body,floor=apidojo_x_latest.prepare(sources,limit,now,backfill=depth.mode.get()=='backfill')
+        elif pinned_tiktok:
+            charge = min(charge, 0.05)
+            if not math.isfinite(charge) or charge <= 0:
+                attempt['status'] = 'usd_budget_exhausted'
+                return by_source, attempt
+            now = datetime.now(timezone.utc)
+            body = _clockworks_tiktok_posts_input(sources, limit, charge)
         else:
             body=actor_input_many(platform,sources,limit)
     except (ValueError,TypeError,KeyError):
         attempt['status']='actor_input_invalid'
         return by_source,attempt
     reserve = 0.0
-    charge = max_usd_per_run(platform) if name == 'apify' else None
     if name == 'apify':
         # The pinned Facebook cap already includes PPE startup. Never raise an explicit limit.
         allowed, reason, reserve = _apify_reserve(token, [s.get('id') for s in sources], charge=charge)
@@ -1039,9 +1137,8 @@ async def try_provider(name, base, token, sources, limit):
         outcomes = {}
         if name == 'crawlee_cloud':
             data, outcomes = _oracle_source_outcomes(platform, sources, data)
-        # The strict Apidojo path never guesses a publisher from the request.
-        # The strict Apidojo path never guesses a publisher from the request.
-        if len(sources) == 1 and not pinned_x:
+        # Exact vendors must prove publisher identity from output, not the request.
+        if len(sources) == 1 and not (pinned_x or pinned_tiktok):
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -1055,6 +1152,8 @@ async def try_provider(name, base, token, sources, limit):
         for source in sources:
             if pinned_x:
                 matched=apidojo_x_latest.rows_for(source,data,now,floor)
+            elif pinned_tiktok:
+                matched = _clockworks_tiktok_rows(source, data, now)
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
                 if (not matched and len(sources) == 1 and not (
@@ -1077,7 +1176,7 @@ async def try_provider(name, base, token, sources, limit):
             if len(sources) == 1 and not posts:
                 attempt['status'] = outcomes.get(sources[0]['id'], attempt['status'])
         if name == 'apify':
-            _apify_release(reserve, committed_usd=reserve if posts or pinned_x else 0.0)
+            _apify_release(reserve, committed_usd=reserve if posts or pinned_x or pinned_tiktok else 0.0)
         return by_source, attempt
     except Exception as error:
         status = error_code(error)
@@ -1085,7 +1184,8 @@ async def try_provider(name, base, token, sources, limit):
                    'http_503','http_504','invalid_output','response_too_large'}
         # A sync response can disappear after Apify accepted the paid run.
         # Retain the same-day reservation for a later budget check; never POST again here.
-        if name == 'apify' and not (pinned_x and status in ambiguous):
+        uncertain_tiktok = pinned_tiktok and (status in ambiguous or status == 'collection_failed')
+        if name == 'apify' and not (pinned_x and status in ambiguous) and not uncertain_tiktok:
             _apify_release(reserve)
         # This is the fixed Actor/dataset gateway HTTP response, not a
         # publisher login wall. Do not retry an auth failure with paid vendors.

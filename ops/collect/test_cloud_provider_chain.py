@@ -342,6 +342,88 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual((items,status),([], 'http_403'))
         native.assert_not_awaited()
 
+    def test_clockworks_input_is_bounded_and_does_not_request_add_ons(self):
+        def seed(path):
+            return {'platform': 'tiktok', 'id': path, 'url': f'https://www.tiktok.com/{path}'}
+        sources = [seed(f'@profile_{i}') for i in range(6)] + [
+            seed('@alice/video/7291459844571036582?tracking=ignored')]
+        body = chain._clockworks_tiktok_posts_input(sources, 200, 0.5)
+        self.assertEqual(body, {
+            'profiles': [f'profile_{i}' for i in range(6)], 'resultsPerPage': 2,
+            'profileScrapeSections': ['videos'], 'profileSorting': 'latest',
+            'excludePinnedPosts': True,
+            'postURLs': ['https://www.tiktok.com/@alice/video/7291459844571036582'],
+            'scrapeRelatedVideos': False, 'shouldDownloadVideos': False,
+            'shouldDownloadCovers': False, 'commentsPerPost': 0,
+        })
+        with self.assertRaisesRegex(ValueError, 'budget_too_small'):
+            chain._clockworks_tiktok_posts_input(sources, 3, 0.01)
+        for url in ('http://www.tiktok.com/@alice', 'https://vm.tiktok.com/r',
+                    'https://www.tiktok.com@elsewhere.test/@alice', 'https://www.tiktok.com/@alice/live'):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, 'invalid_source'):
+                chain._clockworks_tiktok_posts_input([{'url': url}], 3, 0.05)
+
+    def test_clockworks_opt_in_uses_existing_transport_and_caps(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        for enabled, provider, actor, cap, specialized in (
+            ('1', 'apify', 'clockworks~free-tiktok-scraper', 0.5, True),
+            ('1', 'apify', 'OtzYfK1ndEGdwWFKQ', 0.01, True),
+            ('', 'apify', 'clockworks~free-tiktok-scraper', 0.5, False),
+            ('1', 'apify', 'vendor~custom-tiktok', 0.5, False),
+            ('1', 'crawlee_cloud', 'argus-tiktok-public', 0.5, False),
+        ):
+            with self.subTest(enabled=enabled, provider=provider, actor=actor), \
+                    patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': enabled}), \
+                    patch.object(chain, 'actor_id', return_value=actor), \
+                    patch.object(chain, 'max_usd_per_run', return_value=cap), \
+                    patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)) as reserve, \
+                    patch.object(chain, '_apify_release') as release, \
+                    patch.object(chain, 'run_actor', return_value=[]) as run:
+                base = chain.apify_base() if provider == 'apify' else 'https://fixture.invalid/v2'
+                asyncio.run(chain.try_provider(provider, base, 'fixture', [source], 3))
+                body = run.call_args.args[3]
+                self.assertEqual('profiles' in body, specialized)
+                self.assertEqual('startUrls' in body, not specialized)
+                self.assertNotIn('sync_only', run.call_args.kwargs)
+                if specialized:
+                    self.assertEqual(reserve.call_args.kwargs['charge'], min(cap, 0.05))
+                    self.assertEqual(run.call_args.kwargs['max_charge_usd'], min(cap, 0.05))
+                    release.assert_called_once_with(0.05, committed_usd=0.05)
+                elif provider == 'crawlee_cloud':
+                    reserve.assert_not_called()
+
+    def test_clockworks_keeps_ambiguous_charge_reserved(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
+                patch.object(chain, 'actor_id', return_value='clockworks~free-tiktok-scraper'), \
+                patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)), \
+                patch.object(chain, '_apify_release') as release, \
+                patch.object(chain, 'run_actor', side_effect=TimeoutError()) as run:
+            posts, attempt = asyncio.run(chain.try_provider('apify', chain.apify_base(), 'fixture', [source], 3))
+        self.assertEqual((posts, attempt['status']), ({'abc': []}, 'timeout'))
+        release.assert_not_called()
+        run.assert_called_once()
+
+    def test_clockworks_attaches_publisher_and_real_creation_date(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        correct = {'webVideoUrl': 'https://www.tiktok.com/@alice/video/7291459844571036582',
+                   'authorMeta': {'name': 'alice', 'privateAccount': False},
+                   'createTimeISO': '2026-11-26T16:06:05.000Z', 'text': 'Caption', 'commentCount': 42}
+        rows = [{**correct, 'webVideoUrl': 'https://www.tiktok.com/@foreign/video/7291459844571036582'},
+                {**correct, 'createTimeISO': None}, {**correct, 'id': '1'},
+                {**correct, 'authorMeta': {'name': 'alice', 'privateAccount': True}},
+                {**correct, 'authorMeta.name': 'foreign'}, correct]
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}), \
+                patch.object(chain, 'actor_id', return_value='clockworks~free-tiktok-scraper'), \
+                patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)), \
+                patch.object(chain, '_apify_release'), patch.object(chain, 'run_actor', return_value=rows):
+            posts, attempt = asyncio.run(chain.try_provider('apify', chain.apify_base(), 'fixture', [source], 3))
+        self.assertEqual((attempt['posts'], attempt['comments']), (1, 0))
+        row, = posts['abc']
+        self.assertEqual(row['canonical_key'], 'tiktok:7291459844571036582')
+        self.assertEqual(row['published_at'], '2026-11-26T16:06:05+00:00')
+        self.assertEqual(row['public_comments'], [])
+
     def test_actor_input_is_anonymous_and_url_bound(self):
         for platform, url in (
             ('x', 'https://x.com/alice'),
