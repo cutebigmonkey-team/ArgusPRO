@@ -115,7 +115,7 @@ class CloudProviderChainTests(unittest.TestCase):
                 remote.assert_not_called()
 
     def test_fallback_skips_apify_when_native_succeeds(self):
-        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1/topic/2'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
@@ -218,7 +218,7 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempt['status'], 'skipped_platform_policy')
 
     def test_apify_budget_blocks_secondary_provider(self):
-        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1/topic/2'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
@@ -241,7 +241,7 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[1]['status'], 'not_configured')
 
     def test_apify_usd_budget_blocks_secondary_provider(self):
-        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1'}
+        source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1/topic/2'}
         env = {
             **self.base_env,
             'ARGUS_CLOUD_PROVIDERS': '1',
