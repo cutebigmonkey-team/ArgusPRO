@@ -1074,13 +1074,18 @@ def _oracle_source_outcomes(platform, sources, rows):
     return posts, outcomes
 
 
-def _source_batch_status(sid, items, batch_status, attempts):
+def _source_attempt_status(sid, items, attempt):
     if items:
         return 'ok'
-    for attempt in reversed(attempts):
-        if sid in (attempt.get('source_statuses') or {}):
-            return attempt['source_statuses'][sid]
-    return 'batch_not_returned' if batch_status == 'ok' else batch_status
+    explicit = (attempt.get('source_statuses') or {}).get(sid)
+    if explicit:
+        return explicit
+    status = attempt['status']
+    return 'batch_not_returned' if status == 'ok' else status
+
+
+def _stop_provider_fallback(status):
+    return status in WALL or status in {PROVIDER_AUTH_REJECTED, 'no_new_posts'} or status.startswith('robots_')
 
 
 async def try_provider(name, base, token, sources, limit):
@@ -1228,6 +1233,11 @@ async def try_provider(name, base, token, sources, limit):
         return by_source, attempt
 
 
+def _free_reserve(base):
+    host = (urlsplit(base).hostname or '').lower().rstrip('.')
+    return bool(host and host != 'apify.com' and not host.endswith('.apify.com'))
+
+
 async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None):
     """Collect many same-platform sources in one Actor run when possible."""
     sources = [s for s in sources if applies(s)]
@@ -1253,47 +1263,59 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         providers.append((name, base, token))
     remaining = sources
     for name, base, token in providers:
-        chunk_map, attempt = await try_provider(name, base, token, remaining, limit)
-        attempts.append(attempt)
-        for sid, items in chunk_map.items():
-            if items:
-                by_source[sid] = items
-        # Success or hard wall stops the chain. Budget/empty results continue to
-        # Oracle/native reserves so free-credit exhaustion never blanks a lane.
-        if any(by_source.values()):
-            # Leave unresolved sources to their normal caller path, rather than
-            # launching more paid requests for a partly successful batch.
-            return by_source, 'ok', attempts
-        if attempt['status'] == PROVIDER_AUTH_REJECTED:
-            return by_source, PROVIDER_AUTH_REJECTED, attempts
-        outcomes = attempt.get('source_statuses') or {}
-        if attempt['status'] in WALL or attempt['status'].startswith('robots_'):
-            return by_source, attempt['status'], attempts
-        remaining = [source for source in remaining if outcomes.get(source['id']) not in WALL]
-        if not remaining:
-            break
-        if attempt['status'] in BUDGET_STOP:
+        # A partly successful batch may use its existing free reserve. Do not
+        # open an extra paid run solely because another source returned posts.
+        if any(by_source.values()) and (name == 'apify' or not _free_reserve(base)):
             continue
+        chunk_map, attempt = await try_provider(name, base, token, remaining, limit)
+        # Attribute each attempt before narrowing the next dispatch. A peer's
+        # rows, access wall or missing result must never become this source's.
+        receipts = {}
+        pending = []
+        for source in remaining:
+            sid = source['id']
+            rows = chunk_map.get(sid, [])
+            outcome = _source_attempt_status(sid, rows, attempt)
+            receipts[sid] = {
+                'status': outcome, 'posts': len(rows),
+                'comments': sum(len(row.get('public_comments') or row.get('instagram_comments') or [])
+                                for row in rows),
+            }
+            if rows:
+                by_source[sid] = rows
+            elif not _stop_provider_fallback(outcome):
+                pending.append(source)
+        attempts.append({**attempt, 'source_receipts': receipts})
+        remaining = pending
+        if not remaining or _stop_provider_fallback(attempt['status']):
+            break
     status = attempts[-1]['status'] if attempts else 'not_configured'
+    if any(by_source.values()):
+        status = 'ok'
     return by_source, status, attempts
 
 
 def _source_result(sid, by_source, status, attempts):
     items = by_source.get(sid, [])
-    status = _source_batch_status(sid, items, status, attempts)
     own_attempts = []
     for attempt in attempts:
-        own = {k: v for k, v in attempt.items() if k != 'source_statuses'}
-        outcome = (attempt.get('source_statuses') or {}).get(sid)
-        if outcome is not None:
-            own.update(status=outcome, posts=0, comments=0)
-        elif not items and own.get('status') == 'ok':
-            own.update(status='batch_not_returned', posts=0, comments=0)
+        receipts = attempt.get('source_receipts')
+        if receipts is not None and sid not in receipts:
+            continue
+        own = {k: v for k, v in attempt.items() if k not in {'source_statuses', 'source_receipts'}}
+        if receipts is not None:
+            own.update(receipts[sid])
+            own_attempts.append(own)
+            continue
+        if not items:
+            own.update(status=_source_attempt_status(sid, [], attempt), posts=0, comments=0)
         own_attempts.append(own)
+    if own_attempts:
+        status = own_attempts[-1]['status']
     return items, status, own_attempts
 
 
-async def _fail_tiktok_gate(key, gate, status):
+async def _fail_batch_gate(key, gate, status):
     # A source deadline can cancel the leader both before dispatch and after
     # the synchronous paid request has moved to a background thread. Retire
     # only this cohort. No retry or budget reconciliation belongs here.
@@ -1329,6 +1351,17 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             capacity = _clockworks_tiktok_capacity(max_usd_per_run(platform))
             if capacity > 0:
                 size = min(size, capacity)
+    if platform == 'x':
+        import apidojo_x_latest
+        if actor_id(platform) in apidojo_x_latest.ACTORS:
+            # The Latest actor rejects a payload mixing handles and direct posts.
+            try:
+                _, post_id = apidojo_x_latest.target(source)
+            except ValueError:
+                size = 1
+            else:
+                batch_key = (platform, 'post' if post_id else 'profile')
+                size = min(size, 12)
     if platform=='instagram':
         from apify_instagram_pilot import target as ig_pilot_target
         if ig_pilot_target([source]):
@@ -1353,17 +1386,15 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             is_leader = True
         else:
             is_leader = False
-        future = gate['futures'].get(source['id']) if pinned_tiktok else None
+        future = gate['futures'].get(source['id'])
         if future is None:
             future = loop.create_future()
             gate['sources'].append(source)
             gate['futures'][source['id']] = future
         ready = len(gate['sources']) >= size
         if ready:
-            if pinned_tiktok:
-                # Seal under the admission lock, before another waiter can
-                # overfill the cap while the leader is still waking up.
-                gate['closed'] = True
+            # Seal before another waiter can overfill this batch.
+            gate['closed'] = True
             gate['event'].set()
 
     if is_leader:
@@ -1394,10 +1425,10 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             failure = 'timeout'
             raise
         finally:
-            if pinned_tiktok and not settled:
+            if not settled:
                 # Preserve leader cancellation; a second cancel must not stop
                 # the cleanup that releases shielded peer waiters.
-                await asyncio.shield(_fail_tiktok_gate(batch_key, gate, failure))
+                await asyncio.shield(_fail_batch_gate(batch_key, gate, failure))
 
-    items, status, attempts = await (asyncio.shield(future) if pinned_tiktok else future)
+    items, status, attempts = await asyncio.shield(future)
     return items, status, attempts

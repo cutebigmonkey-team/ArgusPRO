@@ -823,6 +823,67 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(attempts[0]['batch_size'], 2)
 
 
+    def test_partial_batch_retries_only_unresolved_sources_on_free_reserve(self):
+        sources = [{'id': sid, 'platform': 'facebook', 'url': f'https://www.facebook.com/{sid}'}
+                   for sid in ('found', 'missing', 'blocked', 'quiet', 'robots')]
+        first = {'found': [{'public_comments': [{'text': 'A comment'}]}]}
+        attempts = [
+            (first, {'tool': 'apify', 'status': 'ok', 'posts': 1, 'comments': 1,
+                     'source_statuses': {'blocked': 'login_required', 'quiet': 'no_new_posts',
+                                         'robots': 'robots_disallowed'}}),
+            ({'missing': [{'public_comments': []}]}, {'tool': 'crawlee_cloud', 'status': 'ok',
+                                                      'posts': 1, 'comments': 0}),
+        ]
+        order = (('apify', chain.apify_base(), 'test'), ('crawlee_cloud', 'https://oracle.example', 'test'))
+        with patch.object(chain, 'applies', return_value=True), patch.object(chain, 'provider_order', return_value=order), \
+                patch.object(chain, 'try_provider', side_effect=attempts) as call:
+            by_source, status, history = asyncio.run(chain.collect_batch(sources, 3))
+        self.assertEqual(call.await_args_list[1].args[3], [sources[1]])
+        self.assertEqual(status, 'ok')
+        self.assertEqual(chain._source_result('found', by_source, status, history)[2],
+                         [{'tool': 'apify', 'status': 'ok', 'posts': 1, 'comments': 1}])
+        for sid, expected in [('blocked', 'login_required'), ('robots', 'robots_disallowed'), ('quiet', 'no_new_posts')]:
+            items, actual, receipt = chain._source_result(sid, by_source, status, history)
+            self.assertEqual((items, actual, len(receipt)), ([], expected, 1))
+        receipt = chain._source_result('missing', by_source, status, history)[2]
+        self.assertEqual([(a['status'], a['posts'], a['comments']) for a in receipt],
+                         [('batch_not_returned', 0, 0), ('ok', 1, 0)])
+
+    def test_partial_free_batch_does_not_launch_an_extra_paid_run(self):
+        sources = [{'id': sid, 'platform': 'threads', 'url': f'https://www.threads.com/@{sid}'}
+                   for sid in ('first', 'second')]
+        result = ({'first': [{}]}, {'tool': 'crawlee_cloud', 'status': 'ok', 'posts': 1})
+        for label, base in [('apify', chain.apify_base()), ('crawlee_cloud', 'https://api.apify.com/v2')]:
+            order = (('crawlee_cloud', 'https://oracle.example', ''), (label, base, ''))
+            with self.subTest(label=label), patch.object(chain, 'applies', return_value=True), \
+                    patch.object(chain, 'provider_order', return_value=order), \
+                    patch.object(chain, 'try_provider', return_value=result) as call:
+                by_source, status, attempts = asyncio.run(chain.collect_batch(sources, 3))
+                self.assertEqual(chain._source_result('second', by_source, status, attempts)[1], 'batch_not_returned')
+                call.assert_awaited_once()
+
+    def test_x_batches_never_mix_recent_profiles_and_exact_posts_or_lose_a_waiter(self):
+        sources = [{'platform': 'x', 'id': str(i), 'url': f'https://x.com/user{i}'}
+                   for i in range(5)]
+        source_post = {'platform': 'x', 'id': 'post', 'url': 'https://x.com/user2/status/123'}
+        inputs = [sources[0], sources[0], source_post, *sources[1:]]
+        batches = []
+        async def dispatch(group, limit, **tokens):
+            from apidojo_x_latest import prepare
+            body, _ = prepare(group, limit, datetime.now(timezone.utc))
+            batches.append((body, len(group)))
+            return {s['id']: [{'source_id': s['id']}] for s in group}, 'ok', []
+        async def collect_all():
+            return await asyncio.wait_for(asyncio.gather(*(chain.collect(s, 3) for s in inputs)), 2)
+        with patch.object(chain, 'applies', return_value=True), patch.object(chain, 'batch_size', return_value=2), \
+                patch.object(chain, 'batch_wait_seconds', return_value=.01), \
+                patch.object(chain, 'actor_id', return_value='apidojo~tweet-scraper'), \
+                patch.object(chain, '_BATCH_LOCK', asyncio.Lock()), patch.object(chain, 'collect_batch', side_effect=dispatch):
+            results = asyncio.run(collect_all())
+        self.assertEqual([r[0][0]['source_id'] for r in results], [s['id'] for s in inputs])
+        self.assertEqual(sorted(n for _, n in batches), [1, 1, 2, 2])
+        self.assertEqual(sum('startUrls' in body for body, _ in batches), 1)
+
     def test_skip_local_browser_keeps_fallback_native_then_cloud(self):
         source = {'platform': 'x', 'url': 'https://x.com/nasa', 'id': 'x1'}
         env = {
