@@ -143,6 +143,36 @@ class WorkerSafety(unittest.TestCase):
         merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'id':'new'}]})
         self.assertEqual(len(merged['sources']),1)
 
+    def test_stale_mail_portal_default_uses_approved_publisher_feed(self):
+        mail={'id':'sheet-2ee07aff1d7a6cb7fecbde0e','platform':'mailru',
+              'url':'https://news.mail.ru/rss/','enabled':True}
+        for old_url in ('https://mail.ru/', 'https://mail.ru'):
+            with self.subTest(old_url=old_url):
+                old={**mail,'url':old_url,'enabled':False,'name':'Private name',
+                     'references':[{'sheet':'private'}],'priority':23}
+                remote={'sources':[old],'revision':1}
+                merged=worker.merge_catalog({'sources':[mail]},remote)
+                self.assertEqual(merged,{'sources':[{**old,'url':mail['url']}],'revision':1})
+                self.assertEqual(remote['sources'][0]['url'],old_url)
+                self.assertEqual(worker.merge_catalog({'sources':[mail]},merged),merged)
+
+    def test_mail_feed_migration_preserves_custom_sources_and_needs_builtin_approval(self):
+        mail={'id':'sheet-2ee07aff1d7a6cb7fecbde0e','platform':'mailru',
+              'url':'https://news.mail.ru/rss/','enabled':True}
+        old={**mail,'url':'https://mail.ru/'}
+        for custom in ({**old,'url':'https://mail.ru/?owner=1'},
+                       {**old,'url':'https://finance.mail.ru/'},
+                       {**old,'platform':'rss'},
+                       {**old,'id':'other'}):
+            with self.subTest(custom=custom):
+                self.assertEqual(worker.merge_catalog({'sources':[mail]}, {'sources':[custom]})
+                                 ['sources'][0],custom)
+        self.assertEqual(worker.merge_catalog({'sources':[old]}, {'sources':[old]})
+                         ['sources'],[old])
+        opted={'id':'other','platform':'mailru','url':mail['url'],'enabled':False}
+        self.assertEqual(worker.merge_catalog({'sources':[mail]}, {'sources':[old,opted]})
+                         ['sources'],[old,opted])
+
     def pending(self):
         journal=MagicMock()
         pending=worker.Pending(journal)

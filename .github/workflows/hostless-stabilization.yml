@@ -51,7 +51,7 @@ jobs:
           import unittest
           patterns = {
               'ops/hostless': ('test_bootstrap_stage.py','test_schedule*.py','test_continuous_postgres.py','test_continuous.py','test_startup_postgres.py','test_pipeline_timing.py'),
-              'ops/drive': ('test_warm_index*.py','test_indexed_journal.py','test_recent_feed.py'),
+              'ops/drive': ('test_warm_index*.py','test_indexed_journal.py','test_recent_feed.py','test_platform_feed.py'),
           }
           for path, names in patterns.items():
               for name in names:

@@ -175,6 +175,18 @@ def collector_environment(run_id):
 def merge_catalog(shipped, remote):
     # Existing private edits, including disabled sources, take precedence.
     rows=list(remote.get('sources',[]))
+    mail_id='sheet-2ee07aff1d7a6cb7fecbde0e'
+    mail_feed='https://news.mail.ru/rss/'
+    # The approved built-in source moved from the denied Mail.ru portal root
+    # to its publisher-advertised RSS. Migrate only that exact stale default
+    # in the effective registry, not the private owner's data or other edits.
+    if (any(r.get('id')==mail_id and r.get('platform')=='mailru' and r.get('url')==mail_feed
+            for r in shipped['sources'])
+            and not any(r.get('url')==mail_feed for r in rows)):
+        rows=[{**r,'url':mail_feed}
+              if r.get('id')==mail_id and r.get('platform')=='mailru'
+              and r.get('url') in ('https://mail.ru','https://mail.ru/') else r
+              for r in rows]
     ids={r['id'] for r in rows}; urls={r['url'] for r in rows}
     rows.extend(r for r in shipped['sources'] if r['id'] not in ids and r['url'] not in urls)
     return {**shipped,**remote,'sources':rows}

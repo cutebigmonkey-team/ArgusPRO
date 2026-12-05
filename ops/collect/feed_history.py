@@ -13,6 +13,7 @@ from source_health import instant
 
 _FINANCE_HOME='https://finance.mail.ru/'
 _FINANCE_NEWS='https://finance.mail.ru/news/'
+_FINANCE_DISCOVERY_TTL=timedelta(minutes=30)
 _FINANCE_ARTICLE=re.compile(r'/article/[a-z0-9_-]+-\d{6,12}/?\Z')
 
 
@@ -21,11 +22,24 @@ def finance_mail_head(crawl, previous, cutoff, deadline):
     from bs4 import BeautifulSoup
     from article_enrichment import row_post
     from candidate_audit import publisher_candidate,sample_candidates
-    home,final=crawl.read(_FINANCE_HOME)
-    if final!=_FINANCE_HOME or time.monotonic()>=deadline:return None
-    soup=BeautifulSoup(home,'html.parser')
-    if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in soup.select('a[href]')):
-        return None
+    # Cache only the fixed, same-source link after a successful listing poll
+    # has reached its durable cursor. This is not a cache of articles or policy.
+    discovered=previous.get('finance_news_link_verified_at') if previous.get('url')==_FINANCE_HOME else None
+    reuse=False
+    try:
+        if isinstance(discovered,str):
+            age=datetime.now(timezone.utc)-datetime.fromisoformat(discovered.replace('Z','+00:00'))
+            reuse=timedelta(0)<=age<_FINANCE_DISCOVERY_TTL
+    except (ValueError,TypeError,OverflowError):
+        pass
+    if not reuse:
+        home,final=crawl.read(_FINANCE_HOME)
+        if final!=_FINANCE_HOME or time.monotonic()>=deadline:return None
+        soup=BeautifulSoup(home,'html.parser')
+        if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in soup.select('a[href]')):
+            return None
+        discovered=now()
+    if time.monotonic()>=deadline:return None
     body,final=crawl.read(_FINANCE_NEWS)
     if final!=_FINANCE_NEWS:return None
     now_utc=datetime.now(timezone.utc)
@@ -64,7 +78,8 @@ def finance_mail_head(crawl, previous, cutoff, deadline):
     status='ok' if fresh else 'no_new_posts'
     evidence=sample_candidates([publisher_candidate('mailru',url,stamp.isoformat())
                for url,(stamp,_headline) in ordered])
-    update={**previous,'url':_FINANCE_HOME,'updated_at':now()}
+    update={**previous,'url':_FINANCE_HOME,'updated_at':now(),
+            'finance_news_link_verified_at':discovered}
     return fresh,status,[{'tool':'publisher_dated_headlines','status':status,'posts':len(fresh),
                          'publisher_sample':evidence,'discovered_links':len(items)}],update
 
