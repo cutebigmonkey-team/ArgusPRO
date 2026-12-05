@@ -13107,7 +13107,7 @@
     {
       "id": "sheet-2ee07aff1d7a6cb7fecbde0e",
       "name": "mail.ru",
-      "url": "https://mail.ru/",
+      "url": "https://news.mail.ru/rss/",
       "platform": "mailru",
       "origin": "general",
       "enabled": true,
@@ -13119,6 +13119,11 @@
         {
           "sheet": "MailRU",
           "cell": "A1"
+        },
+        {
+          "kind": "discovered_public_feed",
+          "url": "https://news.mail.ru/",
+          "verified_at": "2026-12-05T07:24:04Z"
         }
       ]
     },

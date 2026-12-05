@@ -337,6 +337,15 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     # Native HTTP collectors stay first in fallback mode. Local Chromium is skipped when
     # Crawlee BASE_URL is configured so Hostless Free cannot orphan Playwright children.
     # Do not force cloud primary until Oracle returns real publications.
+    if source.get('platform') == 'ok' and source_valid(source):
+        from ok_public import collect as collect_ok, group_id
+        if group_id(source):
+            # The configured paid OK actor accepts direct posts, not group feeds.
+            # Do not retry a public access wall through another provider.
+            import depth
+            items, status, attempt = await asyncio.to_thread(
+                collect_ok, source, limit, progress=depth.browser_progress.get())
+            return items, status, [attempt]
     prior = []
     cloud = None
     skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)

@@ -7,6 +7,52 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_mail_finance_binds_public_dates_to_exact_cards(self):
+        from datetime import timedelta
+        from hashlib import sha256
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        newer=datetime.now(timezone.utc)-timedelta(minutes=3)
+        older=newer-timedelta(minutes=5)
+        stale=newer-timedelta(days=5)
+        future=newer+timedelta(hours=4)
+        def card(article, stamp):
+            return f'<div><header><time datetime="{stamp}"></time></header>{article}</div>'
+        def article(slug):
+            return f'<a href="/article/news-{slug}/">Published headline {slug}</a>'
+        html=card(article('10000122'),older.isoformat())+card(article('10000311'),newer.isoformat())
+        html+=card(article('10000412'),stale.isoformat())+card(article('10000413'),future.isoformat())
+        html+=card(article('10000414'),newer.replace(tzinfo=None).isoformat())
+        html+=card(article('10000415')+article('10000416'),newer.isoformat())
+        html+='<div>'+article('10000417')+'</div>'
+        html+=card('<a href="https://unrelated.example/article/news-10000419/">Wrong owner</a>',newer.isoformat())
+        html+=card(article('10000420'),newer.isoformat())+card(article('10000420'),older.isoformat())
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                side_effect=[(b'<a href="/news/">All news</a>',root),(html.encode(),root+'news/')]) as read:
+            rows,status,attempts,checkpoint=collect(source,{},window_hours=24,max_pages=3,max_posts=50)
+        self.assertEqual((status,len(rows),read.call_count),('ok',2,2))
+        self.assertEqual([r['published_at'] for r in rows],[newer.isoformat(),older.isoformat()])
+        self.assertEqual([r['canonical_key'] for r in rows],
+                         ['mailru:'+sha256((root+'article/news-'+slug+'/').encode()).hexdigest()
+                          for slug in ('10000311','10000122')])
+        self.assertTrue(all(r['text_may_be_truncated'] for r in rows))
+        self.assertEqual(attempts[0]['tool'],'publisher_dated_headlines')
+        self.assertEqual(checkpoint['url'],root)
+
+    def test_mail_finance_public_access_denial_stops_listing(self):
+        from urllib.error import HTTPError
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        def denied(crawl,url):
+            crawl.stopped=True
+            raise HTTPError(url,403,'forbidden',None,None)
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                autospec=True,side_effect=denied) as read,patch('news_sitemap.declared') as fallback:
+            rows,status,_,checkpoint=collect(source,{},max_pages=3)
+        self.assertEqual((rows,status,checkpoint),([],'http_403',None))
+        self.assertEqual(read.call_count,1)
+        fallback.assert_not_called()
+
     def test_channel_cache_is_scoped_expires_and_still_validates_atom(self):
         import youtube_history as history
         from datetime import timedelta
