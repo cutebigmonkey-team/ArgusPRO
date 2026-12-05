@@ -332,8 +332,33 @@ def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
     return platform_mode(platform) == 'primary' and has_remote
 
 
+def _tiktok_embed_evidence(items, head, checked_at):
+    # --window-hours=0 must keep archive rows, not mistake every embed row
+    # for a live publication. Reuse the same-source, Drive-acknowledged head.
+    def exact_time(raw):
+        normalized = date(raw)
+        return dt.datetime.fromisoformat(normalized) if normalized else None
+    head_time = exact_time(head.get('last_post_published_at'))
+    if head_time and head_time > checked_at:
+        head_time = None
+    last_id = head.get('last_post_id')
+    floor = checked_at - dt.timedelta(hours=48)
+    incomplete = False
+    for row in items:
+        published = exact_time(row.get('published_at'))
+        if not published or published > checked_at or row.get('published_at_is_estimated'):
+            incomplete = True
+            continue
+        if (row.get('canonical_key') != last_id and published >= floor
+                and (not head_time or published >= head_time)):
+            return 'fresh'
+    if not items:
+        return 'unproven_empty'
+    return 'date_unconfirmed' if incomplete else 'stale_or_known'
+
+
 async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
-                         crawlee_token=None):
+                         crawlee_token=None,tiktok_head=None):
     # Native HTTP collectors stay first in fallback mode. Local Chromium is skipped when
     # Crawlee BASE_URL is configured so Hostless Free cannot orphan Playwright children.
     # Do not force cloud primary until Oracle returns real publications.
@@ -348,17 +373,19 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             return items, status, [attempt]
     prior = []
     cloud = None
+    pinned_tiktok = False
     skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)
     if skip_browser:
         browser = None
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
-            PROVIDER_AUTH_REJECTED, actor_id, _uses_clockworks_tiktok_posts,
+            PROVIDER_AUTH_REJECTED, actor_id, _uses_clockworks_tiktok_posts, _clockworks_tiktok_address,
         )
         if applies(source):
             mode = platform_mode(source.get('platform'))
             cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
+            pinned_tiktok = source['platform'] == 'tiktok' and _uses_clockworks_tiktok_posts('tiktok', actor_id('tiktok'))
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
@@ -386,7 +413,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         attempts = prior + attempts
     platform = source.get('platform')
     if cloud and cloud[2] == 'fallback' and (
-        platform == 'x' or (platform == 'tiktok' and _uses_clockworks_tiktok_posts(platform, actor_id(platform)))
+        platform == 'x' or pinned_tiktok
     ) and (
         status in cloud[1] or status.startswith('robots_')
         or any(a.get('status','') in cloud[1] or a.get('status','').startswith('robots_') for a in attempts)
@@ -395,6 +422,42 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         # another reader to try that same target. Fallback starts with native
         # evidence here, not a provider API authentication response.
         return items, status, attempts
+    if (pinned_tiktok and cloud[2] == 'fallback' and status == 'ok' and items
+            and _clockworks_tiktok_address(source['url'])
+            and all(row.get('capture_mode') == 'public_creator_embed' for row in items)
+            and any(a.get('tool') == 'public_embed' and a.get('status') == 'ok' for a in attempts)
+            and not any(a.get('status') in ('rate_limited','forbidden','auth_required') for a in attempts)):
+        import depth
+        deadline = depth.source_deadline.get()
+        if (depth.bounded_poll.get() and depth.mode.get() == 'live' and deadline is not None
+                and candidate_audit.publication_window.get() is None):
+            stamp = dt.datetime.now(dt.timezone.utc)
+            head = tiktok_head or {}
+            # Preserve prior observations without treating a populated but
+            # old or undated public embed as a successful freshness check.
+            evidence = _tiktok_embed_evidence(items, head, stamp)
+            if evidence in ('stale_or_known','date_unconfirmed'):
+                attempts.append({'tool':'tiktok_embed_evidence','status':evidence,'posts':0})
+                seconds = deadline - time.monotonic() - 5
+                if seconds <= 0:
+                    return items, 'partial_results', attempts
+                try:
+                    async with asyncio.timeout(seconds):
+                        cloud_items, cloud_status, cloud_attempts = await cloud[0](
+                            source, limit, crawlee_token=crawlee_token, allow_paid=False)
+                except Exception as error:
+                    # Leave the normal cancellation/deadline behavior intact.
+                    attempts.append({'tool':'tiktok_freshness_fallback','status':error_code(error),'posts':0})
+                    return items, 'partial_results', attempts
+                attempts += cloud_attempts
+                if cloud_status in cloud[1] or cloud_status.startswith('robots_'):
+                    return items, cloud_status, attempts
+                merged = {p['canonical_key']:p for p in items}
+                for row in cloud_items:
+                    key = row['canonical_key']
+                    merged[key] = merge_observations(merged.get(key), row)
+                fresh = _tiktok_embed_evidence(list(merged.values()), head, dt.datetime.now(dt.timezone.utc)) == 'fresh'
+                return list(merged.values()), 'ok' if fresh else 'partial_results', attempts
     if cloud and cloud[2] == 'fallback' and cloud[3](status, items):
         cloud_collect, CLOUD_WALL, _, _ = cloud
         # Native already failed/empty; one selective cloud attempt may recover public posts.
@@ -852,7 +915,10 @@ async def run(args):
                     seconds=seconds,reuse_channel=depth.bounded_poll.get())
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
-                items,status,attempts=await collect_source(None if getattr(args,'http_only',False) else browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token)
+                items,status,attempts=await collect_source(
+                    None if getattr(args,'http_only',False) else browser,source,args.posts,args.media_fallback,
+                    actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token,
+                    **({'tiktok_head':health(source)} if source['platform']=='tiktok' else {}))
                 for wall in ('http_401','http_403','http_429','challenge_required','login_required','timeout',
                              'unexpected_destination','http_503','http_502','http_504','collection_failed'):
                     if normalization.get('browser_stop_'+wall):
