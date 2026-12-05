@@ -17,6 +17,34 @@ _FINANCE_DISCOVERY_TTL=timedelta(minutes=30)
 _FINANCE_ARTICLE=re.compile(r'/article/[a-z0-9_-]+-\d{6,12}/?\Z')
 
 
+def _finance_dated_cards(soup, page_url, now_utc, items, conflicts):
+    for t in soup.select('time[datetime]'):
+        try:published=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
+        except (ValueError,OverflowError):continue
+        if published.utcoffset() is None or published>now_utc:continue
+        # Time and link must belong to the same smallest unambiguous card.
+        # Never bind a listing timestamp to an adjacent or recommended link.
+        for count,node in enumerate(t.parents):
+            if count>=6 or node.name in ('main','html','body') or len(node.select('time[datetime]'))!=1:break
+            links={}
+            for a in node.select('a[href]'):
+                headline=a.get_text(' ',strip=True)
+                try:url=urlsplit(urljoin(page_url,a['href']))
+                except ValueError:continue
+                if (url.scheme,url.netloc)!=('https','finance.mail.ru') or not _FINANCE_ARTICLE.fullmatch(url.path):continue
+                permalink=_FINANCE_HOME.rstrip('/')+url.path.rstrip('/')+'/'
+                links.setdefault(permalink,'')
+                if len(headline)>len(links[permalink]):links[permalink]=headline
+            if not links:continue
+            if len(links)!=1:break
+            permalink,headline=next(iter(links.items()))
+            if not headline:continue
+            prior=items.get(permalink)
+            if prior and prior[0]!=published:conflicts.add(permalink)
+            else:items[permalink]=(published,headline)
+            break
+
+
 def finance_mail_head(crawl, previous, cutoff, deadline):
     """Use publisher-dated article cards, not a pinned or undated homepage link."""
     from bs4 import BeautifulSoup
@@ -32,11 +60,12 @@ def finance_mail_head(crawl, previous, cutoff, deadline):
             reuse=timedelta(0)<=age<_FINANCE_DISCOVERY_TTL
     except (ValueError,TypeError,OverflowError):
         pass
+    home_soup=None
     if not reuse:
         home,final=crawl.read(_FINANCE_HOME)
         if final!=_FINANCE_HOME or time.monotonic()>=deadline:return None
-        soup=BeautifulSoup(home,'html.parser')
-        if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in soup.select('a[href]')):
+        home_soup=BeautifulSoup(home,'html.parser')
+        if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in home_soup.select('a[href]')):
             return None
         discovered=now()
     if time.monotonic()>=deadline:return None
@@ -44,31 +73,9 @@ def finance_mail_head(crawl, previous, cutoff, deadline):
     if final!=_FINANCE_NEWS:return None
     now_utc=datetime.now(timezone.utc)
     items={};conflicts=set();soup=BeautifulSoup(body,'html.parser')
-    for t in soup.select('time[datetime]'):
-        try:published=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
-        except (ValueError,OverflowError):continue
-        if published.utcoffset() is None or published>now_utc:continue
-        # Time and link must belong to the same smallest unambiguous card.
-        # Never bind a listing timestamp to an adjacent or recommended link.
-        for count,node in enumerate(t.parents):
-            if count>=6 or node.name in ('main','html','body') or len(node.select('time[datetime]'))!=1:break
-            links={}
-            for a in node.select('a[href]'):
-                headline=a.get_text(' ',strip=True)
-                try:url=urlsplit(urljoin(final,a['href']))
-                except ValueError:continue
-                if (url.scheme,url.netloc)!=('https','finance.mail.ru') or not _FINANCE_ARTICLE.fullmatch(url.path):continue
-                permalink=_FINANCE_HOME.rstrip('/')+url.path.rstrip('/')+'/'
-                links.setdefault(permalink,'')
-                if len(headline)>len(links[permalink]):links[permalink]=headline
-            if not links:continue
-            if len(links)!=1:break
-            permalink,headline=next(iter(links.items()))
-            if not headline:continue
-            prior=items.get(permalink)
-            if prior and prior[0]!=published:conflicts.add(permalink)
-            else:items[permalink]=(published,headline)
-            break
+    if home_soup is not None:
+        _finance_dated_cards(home_soup,_FINANCE_HOME,now_utc,items,conflicts)
+    _finance_dated_cards(soup,final,now_utc,items,conflicts)
     for url in conflicts:items.pop(url,None)
     if not items:return None
     ordered=sorted(items.items(),key=lambda r:(r[1][0],r[0]),reverse=True)
