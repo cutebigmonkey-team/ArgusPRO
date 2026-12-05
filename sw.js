@@ -1,4 +1,4 @@
-const SHELL = 'argus-shell-v1';
+const SHELL = 'argus-shell-v2';
 
 self.addEventListener('install', () => {
   // Wait for the open page to accept the new version.

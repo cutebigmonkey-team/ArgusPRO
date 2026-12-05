@@ -435,9 +435,10 @@ export async function readRecentFeed() {
     if(!record)return null;
     bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_RECENT_FEED);
   }
-  const result=await verifyRecentFeed(await parseJson(new TextDecoder().decode(bytes)));
+  const envelope=await parseJson(new TextDecoder().decode(bytes));
+  const result=await verifyRecentFeed(envelope);
   if(current!==generation)throw new Error('Сеанс завершено.');
-  return result;
+  return {...result,envelope};
 }
 async function loadArchive(basePromise,onProgress,onRecent) {
   const read=journal, current=generation;
@@ -485,7 +486,7 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     return parseJson(new TextDecoder().decode(bytes));
   }
   if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
-    onReady:items=>{if(current===generation&&items.length)onRecent(items,head);},
+    onReady:(items,platforms)=>{if(current===generation&&items.length)onRecent(items,head,platforms);},
   })).catch(()=>{});
   const base=await basePromise;
   try {
