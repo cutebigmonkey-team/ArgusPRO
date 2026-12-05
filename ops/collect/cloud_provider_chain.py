@@ -49,7 +49,7 @@ PINS = json.loads(Path(__file__).with_name('cloud-provider-actors.json').read_te
 _APIFY_LOCK = threading.Lock()
 _APIFY_USD_CACHE = {'fetched_at': 0.0, 'spent': None, 'error': ''}
 _BATCH_LOCK = asyncio.Lock()
-_BATCH_WAITERS = {}  # platform -> {'sources': [...], 'event': Event, 'result': ...}
+_BATCH_WAITERS = {}  # platform/admission key -> open coalescing gate
 
 
 def enabled():
@@ -366,6 +366,8 @@ def actor_input(platform, source, limit):
 
 
 _CLOCKWORKS_TIKTOK_ACTORS = frozenset({'clockworks~free-tiktok-scraper', 'OtzYfK1ndEGdwWFKQ'})
+_CLOCKWORKS_TIKTOK_MAX_USD = 0.05
+_CLOCKWORKS_TIKTOK_USD_PER_RESULT = 0.003
 _CLOCKWORKS_TIKTOK_PATH = re.compile(r'/@([A-Za-z0-9_.]{1,24})(?:/(video|photo)/([0-9]{1,22}))?/?')
 
 
@@ -382,6 +384,17 @@ def _clockworks_tiktok_address(value):
     return match.groups() if match else None
 
 
+def _uses_clockworks_tiktok_posts(platform, actor):
+    return (platform == 'tiktok' and actor.replace('/', '~') in _CLOCKWORKS_TIKTOK_ACTORS
+            and os.getenv('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS') == '1')
+
+
+def _clockworks_tiktok_capacity(charge):
+    if not math.isfinite(charge) or charge <= 0:
+        return 0
+    return math.floor(min(charge, _CLOCKWORKS_TIKTOK_MAX_USD) / _CLOCKWORKS_TIKTOK_USD_PER_RESULT)
+
+
 def _clockworks_tiktok_posts_input(sources, limit, charge):
     """Exact Clockworks Free Actor schema. Posts only; no charged add-ons."""
     profiles, posts = {}, {}
@@ -396,7 +409,7 @@ def _clockworks_tiktok_posts_input(sources, limit, charge):
             profiles[owner.lower()] = owner
     # Free-plan primary result is $0.003; the Actor also receives the hard cap.
     # A generous operator override must not exceed the pinned $0.05 ceiling here.
-    capacity = math.floor(min(charge, 0.05) / 0.003)
+    capacity = _clockworks_tiktok_capacity(charge)
     available = capacity - len(posts)
     count = min(limit, 3, available // len(profiles)) if profiles else 0
     if available < 0 or (profiles and count < 1):
@@ -1098,9 +1111,8 @@ async def try_provider(name, base, token, sources, limit):
         return {s['id']: [] for s in sources}, attempt
     import apidojo_x_latest
     pinned_x = name == 'apify' and platform == 'x' and actor in apidojo_x_latest.ACTORS
-    pinned_tiktok = (name == 'apify' and base == apify_base() and platform == 'tiktok'
-                     and actor.replace('/', '~') in _CLOCKWORKS_TIKTOK_ACTORS
-                     and os.getenv('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS') == '1')
+    pinned_tiktok = (name == 'apify' and base == apify_base()
+                     and _uses_clockworks_tiktok_posts(platform, actor))
     charge = max_usd_per_run(platform) if name == 'apify' else None
     by_source = {s['id']: [] for s in sources}
     now, floor = None, None
@@ -1110,10 +1122,26 @@ async def try_provider(name, base, token, sources, limit):
             now=datetime.now(timezone.utc)
             body,floor=apidojo_x_latest.prepare(sources,limit,now,backfill=depth.mode.get()=='backfill')
         elif pinned_tiktok:
-            charge = min(charge, 0.05)
+            charge = min(charge, _CLOCKWORKS_TIKTOK_MAX_USD)
             if not math.isfinite(charge) or charge <= 0:
                 attempt['status'] = 'usd_budget_exhausted'
                 return by_source, attempt
+            # Keep failed source entries in by_source but never send or reserve
+            # against them. A direct try_provider call must also remain bounded.
+            eligible, rejected = [], {}
+            capacity = min(max(1, batch_size()), _clockworks_tiktok_capacity(charge))
+            for source in sources:
+                if not _clockworks_tiktok_address(source.get('url')) or len(eligible) >= capacity:
+                    rejected[source['id']] = 'actor_input_invalid'
+                else:
+                    eligible.append(source)
+            if rejected:
+                attempt['source_statuses'] = rejected
+            if not eligible:
+                attempt['status'] = 'actor_input_invalid'
+                return by_source, attempt
+            sources = eligible
+            attempt['batch_size'] = len(sources)
             now = datetime.now(timezone.utc)
             body = _clockworks_tiktok_posts_input(sources, limit, charge)
         else:
@@ -1274,7 +1302,20 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     if not applies(source):
         return [], 'skipped', []
     size = max(1, batch_size())
-    if source.get('platform')=='instagram':
+    platform = source['platform']
+    batch_key = platform
+    pinned_tiktok = (platform == 'tiktok'
+                     and _uses_clockworks_tiktok_posts(platform, actor_id(platform)))
+    if pinned_tiktok:
+        compatible = _clockworks_tiktok_address(source.get('url')) is not None
+        # An unsupported seed still uses the existing provider order, but
+        # cannot fill a paid-capable group's slots or short-circuit its fallback.
+        batch_key = (platform, compatible)
+        if compatible:
+            capacity = _clockworks_tiktok_capacity(max_usd_per_run(platform))
+            if capacity > 0:
+                size = min(size, capacity)
+    if platform=='instagram':
         from apify_instagram_pilot import target as ig_pilot_target
         if ig_pilot_target([source]):
             size=1
@@ -1284,9 +1325,8 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
         return _source_result(source['id'], by_source, status, attempts)
 
     loop = asyncio.get_running_loop()
-    platform = source['platform']
     async with _BATCH_LOCK:
-        gate = _BATCH_WAITERS.get(platform)
+        gate = _BATCH_WAITERS.get(batch_key)
         if gate is None or gate.get('closed'):
             gate = {
                 'sources': [],
@@ -1295,15 +1335,21 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
                 'closed': False,
                 'leader': True,
             }
-            _BATCH_WAITERS[platform] = gate
+            _BATCH_WAITERS[batch_key] = gate
             is_leader = True
         else:
             is_leader = False
-        future = loop.create_future()
-        gate['sources'].append(source)
-        gate['futures'][source['id']] = future
+        future = gate['futures'].get(source['id']) if pinned_tiktok else None
+        if future is None:
+            future = loop.create_future()
+            gate['sources'].append(source)
+            gate['futures'][source['id']] = future
         ready = len(gate['sources']) >= size
         if ready:
+            if pinned_tiktok:
+                # Seal under the admission lock, before another waiter can
+                # overfill the cap while the leader is still waking up.
+                gate['closed'] = True
             gate['event'].set()
 
     if is_leader:
@@ -1316,7 +1362,8 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             batch_sources = list(gate['sources'])
             futures = dict(gate['futures'])
             gate['closed'] = True
-            _BATCH_WAITERS.pop(platform, None)
+            if _BATCH_WAITERS.get(batch_key) is gate:
+                _BATCH_WAITERS.pop(batch_key)
         gate['event'].set()
         by_source, status, attempts = await collect_batch(
             batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
@@ -1325,5 +1372,5 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
                 fut.set_result(_source_result(sid, by_source, status, attempts))
         return _source_result(source['id'], by_source, status, attempts)
 
-    items, status, attempts = await future
+    items, status, attempts = await (asyncio.shield(future) if pinned_tiktok else future)
     return items, status, attempts
