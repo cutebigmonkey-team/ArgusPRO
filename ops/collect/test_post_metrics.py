@@ -50,6 +50,55 @@ class PostMetricsTests(unittest.TestCase):
         self.assertEqual(tiktok_metrics(self.body(identity='999999999'),self.item()),{})
         self.assertEqual(tiktok_metrics(b'<html>unavailable</html>',self.item()),{})
 
+    def test_tiktok_refresh_confirms_creation_time_without_an_extra_request(self):
+        import asyncio
+        from datetime import datetime, timezone
+        from post_metrics import bounded_refresh
+        from record_quality import merge_observations
+        from unittest.mock import patch
+        now = 1700000000
+        created = now - 3600
+        expected = datetime.fromtimestamp(created, timezone.utc).isoformat()
+        row = {'id': '123456789', 'author': {'uniqueId': 'dsns'}, 'createTime': str(created)}
+        body = ('<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">' +
+                json.dumps({'__DEFAULT_SCOPE__': {'webapp.video-detail': {'itemInfo': {'itemStruct': row}}}}) +
+                '</script>').encode()
+        item = {**self.item(), 'observed_at': expected, 'published_at': None}
+        reader = Mock(return_value=(body, self.url))
+        with patch('run.fetch', reader):
+            updated, (attempt, checkpoint) = asyncio.run(bounded_refresh(self.source, [item], {}, seconds=3))
+        self.assertEqual(updated[0]['published_at'], expected)
+        self.assertEqual(updated[0]['date_source'], 'public_permalink_metadata')
+        self.assertTrue(attempt['confirmed_publication_time'])
+        self.assertEqual(attempt['status'], 'ok')
+        self.assertIsNone(item['published_at'])
+        self.assertEqual(merge_observations(item, updated[0])['published_at'], expected)
+        self.assertIsNone(refresh(self.source, [item], checkpoint, reader))
+        reader.assert_called_once()
+
+    def test_tiktok_refresh_requires_exact_permalink_owner_id_and_creation_time(self):
+        now = 1800000000
+        base = {'id': '123456789', 'author': {'uniqueId': 'dsns'}, 'createTime': now - 300}
+        for change, final, source, status in [
+            ({'id': '987654321'}, self.url, self.source, 0),
+            ({'author': {'uniqueId': 'other'}}, self.url, self.source, 0),
+            ({'createTime': now + 1}, self.url, self.source, 0),
+            ({'createTime': False}, self.url, self.source, 0),
+            ({'createTime': None, 'updateTime': now - 300}, self.url, self.source, 0),
+            ({'privateItem': True}, self.url, self.source, 0),
+            ({}, self.url, self.source, 10216),
+            ({}, self.url.replace('123456789', '987654321'), self.source, 0),
+            ({}, self.url, {**self.source, 'url': 'https://www.tiktok.com/@other'}, 0),
+        ]:
+            with self.subTest(change=change, final=final, source=source, status=status):
+                item = self.item()
+                detail = {'statusCode': status, 'itemInfo': {'itemStruct': {**base, **change}},
+                          'recommended': [base]}
+                body = ('<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">' +
+                        json.dumps({'__DEFAULT_SCOPE__': {'webapp.video-detail': detail}}) + '</script>').encode()
+                refresh(source, [item], {}, Mock(return_value=(body, final)), clock=lambda: now)
+                self.assertIsNone(item.get('published_at'))
+
     def test_counters_survive_both_tiktok_adapter_boundaries(self):
         stats={'digg_count':12,'comment_count':0,'share_count':3,'play_count':150}
         rows=tiktok_rows(self.source,[{'url':self.url,'id':'123456789','author':'dsns','desc':'Post','statistics':stats}],5)
