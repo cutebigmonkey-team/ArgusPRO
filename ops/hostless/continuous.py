@@ -180,7 +180,7 @@ class Loop:
         self.lock=sql_lock or threading.RLock()
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='argus-drive')
         self.jobs={};self.future=None;self.item=None;self.kind=None
-        self._admission_turn=0;self._served={}
+        self._admission_turn=0;self._served={};self._idle_regular_after=0
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
         self.can_admit=can_admit
@@ -341,6 +341,7 @@ class Loop:
                         lanes.append(('cloud-http-fallback',{'browser'},1,http_only,()))
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
+            idle_regular=None
             if other_n:
                 # Rotate scarce Free-tier slots so IG (628) cannot starve X/OK/TikTok/
                 # Threads/RuTube. Cloud batches still raise claim size when ready.
@@ -353,6 +354,10 @@ class Loop:
                 elif tick%5 in {1,3}:
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
                     lanes.append(('other',{'regular'},other_claim,None,{'instagram'}|starved))
+                    if hard_cloud and now>=self._idle_regular_after:
+                        # The priority lane is absent in this phase. Use the
+                        # same slot only after all normal lanes have had a turn.
+                        idle_regular=('other',{'regular'},1,hard_cloud,())
                 else:
                     lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
@@ -369,7 +374,9 @@ class Loop:
             # ties retain policy order, including the existing regular lane
             # phases. Empty claims, denied gates and active jobs earn no turn.
             lanes.sort(key=lambda spec:self._served.get(admission_group(spec[0]),0))
-            for lane,classes,limit,platforms,excluded in lanes:
+            if idle_regular is not None:lanes.append(idle_regular)
+            for spec in lanes:
+                lane,classes,limit,platforms,excluded=spec
                 if lane in self.jobs:continue
                 kind='browser' if ('browser' in classes and not lane.startswith('cloud-')) else 'light'
                 try:
@@ -382,7 +389,9 @@ class Loop:
                     break
                 # pace=True spaces native readers; selective cloud batches need
                 # several same-platform sources in one claim.
-                use_pace=not ((browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes))
+                if spec is idle_regular:self._idle_regular_after=now+10
+                use_pace=(spec is idle_regular or not (
+                    (browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes)))
                 claim_platforms=platforms if isinstance(platforms,set) or platforms is None else set(platforms)
                 sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
                                             platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
