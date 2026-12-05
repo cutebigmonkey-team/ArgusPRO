@@ -881,7 +881,15 @@ async def run(args):
             metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
             metrics_fit=(not getattr(args,'stream_results',False) or
                          time.monotonic()-begin+10 < source_time_budget(args,source['platform']))
-            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45) and metrics_fit:
+            # A partial TikTok embed may already have valid permalinks but no
+            # creation dates. Allow the same bounded detail refresh in that case.
+            partial_tiktok = (source['platform'] == 'tiktok' and status == 'partial_results'
+                              and any(not p.get('published_at') for p in items)
+                              and not any(a.get('status', '').startswith('robots_')
+                                          or a.get('status') in {'deferred_rate_limit', 'rate_limited',
+                                                                 'forbidden', 'auth_required', 'unexpected_destination'}
+                                          for a in attempts))
+            if (incremental or backfill) and can_request and items and (status in ('ok','no_new_posts') or partial_tiktok) and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45) and metrics_fit:
                 from post_metrics import refresh,bounded_refresh
                 from source_adapters import WALL
                 if not any(a.get('status') in WALL for a in attempts):
