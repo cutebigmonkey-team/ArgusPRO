@@ -44,8 +44,10 @@ def session_path(value):
     return route(UPLOAD, uploadType='resumable', upload_id=fields['upload_id'][0])
 
 
-def request_uri(method, path):
+def request_uri(method, path, *, verify_only=False):
     url = urlsplit(path)
+    if verify_only:
+        require(method == 'GET' and url.path != FILES + '/generateIds', 'backup_recovery_write_forbidden')
     require(not url.scheme and not url.netloc and not url.fragment, 'backup_http_unsafe_route')
     fields = parse_qs(url.query, strict_parsing=True, max_num_fields=8)
     if method == 'GET':
@@ -62,15 +64,18 @@ def request_uri(method, path):
 
 
 class BackupTransport:
-    def __init__(self, token):
+    def __init__(self, token, *, verify_only=False):
         require(isinstance(token, str) and TOKEN.fullmatch(token), 'scoped_runner_token_missing')
         self.token, self.calls, self.end = token, 0, time.monotonic() + 140
+        self.verify_only = verify_only
 
     def __call__(self, method, path, *, limit=META_CAP, data=None, headers=None):
         self.calls += 1
         require(self.calls <= 24 and time.monotonic() < self.end and 0 <= limit <= ZIP_CAP,
                 'backup_request_bound')
-        request_uri(method, path)
+        request_uri(method, path, verify_only=self.verify_only)
+        if self.verify_only:
+            require(data is None and headers is None, 'backup_recovery_write_forbidden')
         info = {'Authorization': 'Bearer ' + self.token, 'Accept-Encoding': 'identity'}
         info.update(headers or {})
         timeout = 20 if method == 'PUT' or limit > META_CAP else 8
@@ -99,7 +104,7 @@ def package(pointer, product):
     return data
 
 
-def backup(probe, req, binding, client, state):
+def backup(probe, req, binding, client, state, *, verify_only=False):
     pointer, parent = binding['pointer'], binding['folder']
     require(binding['expected_sha'] is None, 'backup_semantic_pins_required')
     captured = {}
@@ -116,6 +121,8 @@ def backup(probe, req, binding, client, state):
         )
         require(permitted, 'backup_catalog_probe_route')
         status, raw = probe(method, path, **flags)
+        if verify_only and status in (401, 403):
+            raise Stop('backup_recovery_access_denied')
         if method == 'GET' and status == 200:
             if target.path == v2_pointer and query == {'alt': ['media']}:
                 captured['raw'] = raw
@@ -133,7 +140,11 @@ def backup(probe, req, binding, client, state):
     product_name = 'typesafe-' + product_sha + '.json'
 
     def get(path, label, *, limit=META_CAP, **kwargs):
+        if verify_only:
+            require(path != FILES + '/generateIds', 'backup_recovery_write_forbidden')
         status, raw, _ = req('GET', route(path, **kwargs), limit=limit)
+        if verify_only and status in (401, 403):
+            raise Stop('backup_recovery_access_denied')
         require(status == 200, label + ('_not_authorized_or_missing' if status in (403, 404) else '_unavailable'))
         return raw
 
@@ -214,6 +225,8 @@ def backup(probe, req, binding, client, state):
     require(not listing.get('nextPageToken') and listing.get('incompleteSearch') is not True
             and isinstance(rows, list) and len(rows) <= 1, 'backup_lookup_not_unique')
     recovered = bool(rows)
+    if verify_only and not recovered:
+        raise Stop('backup_not_found_in_scoped_root')
     if recovered:
         require(isinstance(rows[0], dict) and rows[0].get('name') == name, 'backup_lookup_identity')
         ident = rows[0].get('id')
@@ -224,6 +237,7 @@ def backup(probe, req, binding, client, state):
     require(isinstance(ident, str) and IDENT.fullmatch(ident) and ident not in (parent, pointer, product_id),
             'backup_generated_id_unconfirmed')
     if not recovered:
+        require(not verify_only, 'backup_recovery_write_forbidden')
         state['write_attempted'] = True
         status, _, location = req('POST', route(UPLOAD, uploadType='resumable'),
                                   limit=0, data=json.dumps({'id': ident, 'name': name, 'mimeType': MIME}).encode(),
@@ -252,19 +266,40 @@ def backup(probe, req, binding, client, state):
 
 def main():
     state = {'write_attempted': False}
+    recovery = os.environ.get('ARGUS_TYPESAFE_CATALOG_VERIFY_ONLY', '')
+    verify_only = recovery == '1'
     try:
-        require(os.environ.get('ARGUS_TYPESAFE_CATALOG_BACKUP') == '1', 'backup_not_armed')
+        require(recovery in ('', '1'), 'backup_recovery_mode_invalid')
+        if verify_only:
+            require(os.environ.get('ARGUS_TYPESAFE_CATALOG_BACKUP', '') in ('', '0'),
+                    'backup_recovery_forbids_arming_writes')
+        else:
+            require(os.environ.get('ARGUS_TYPESAFE_CATALOG_BACKUP') == '1', 'backup_not_armed')
         binding = binding_input(os.environ.get('ARGUS_TYPESAFE_CATALOG_BINDING', ''))
         client = os.environ.get('ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID', '')
         require(binding['expected_sha'] is None, 'backup_semantic_pins_required')
         pins(binding['folder'], binding['pointer'], None, client,
              binding['expected_artifact_sha'], binding['expected_snapshot_sha'])
         token = refresh_runner(os.environ.get('ARGUS_DRIVE_OAUTH', ''), client)
-        result = backup(Transport(token), BackupTransport(token), binding, client, state)
+        result = backup(Transport(token), BackupTransport(token, verify_only=verify_only),
+                        binding, client, state, verify_only=verify_only)
     except Stop as err:
-        result = {'status': 'backup_not_verified', 'reason': str(err)}
+        reason = str(err)
+        status = 'backup_not_verified'
+        if verify_only:
+            if reason == 'backup_not_found_in_scoped_root':
+                status = 'catalog_backup_not_found'
+            elif reason in ('backup_recovery_access_denied', 'runner_scope_or_client', 'runner_oauth_binding',
+                             'runner_scope_unconfirmed', 'runner_refresh_rejected'):
+                status = 'catalog_backup_access_unconfirmed'
+            else:
+                status = 'catalog_backup_recovery_ambiguous'
+        result = {'status': status, 'reason': reason}
     except Exception:
-        result = {'status': 'backup_not_verified', 'reason': 'backup_transport_or_shape_unconfirmed'}
+        result = {'status': 'catalog_backup_recovery_ambiguous' if verify_only else 'backup_not_verified',
+                  'reason': 'backup_transport_or_shape_unconfirmed'}
+    if verify_only:
+        result['recovery_read_only'] = True
     result.update(backup_write_attempted=state['write_attempted'], archive_mutations=0, provider_requests=0)
     print(json.dumps(result, sort_keys=True))
     return 0 if result['status'] == 'catalog_backup_verified' else 1

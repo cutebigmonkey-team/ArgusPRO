@@ -16,6 +16,11 @@ on:
         description: Independently verified existing Drive writer OAuth client ID.
         required: true
         type: string
+      verify_only:
+        description: Verify an existing backup without creating one (uncheck only to authorize a new backup).
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -39,7 +44,7 @@ jobs:
           socket.create_connection = forbidden
           socket.socket.connect = forbidden
           suite = unittest.defaultTestLoader.discover("ops/ai", pattern="test_drive_catalog_backup.py")
-          assert suite.countTestCases() >= 6
+          assert suite.countTestCases() >= 11
           raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
           PY
 
@@ -64,7 +69,16 @@ jobs:
           persist-credentials: false
       - name: Confirm reviewed code
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify an existing private backup without creating anything
+        if: ${{ inputs.verify_only == true }}
+        env:
+          ARGUS_TYPESAFE_CATALOG_VERIFY_ONLY: '1'
+          ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: timeout --kill-after=5s 230s python3 -IB ops/ai/drive_catalog_backup.py
       - name: Back up the exact live catalog and its immutable ratings to owner-only Drive
+        if: ${{ inputs.verify_only == false }}
         env:
           ARGUS_TYPESAFE_CATALOG_BACKUP: '1'
           ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
