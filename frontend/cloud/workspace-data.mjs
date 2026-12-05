@@ -87,14 +87,15 @@ export function toPost(item) {
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
 }
-// Opaque, filter-scoped keyset; no offset and no dependence on ingest time.
+// Opaque, filter-scoped keyset; an undated original uses its recorded discovery.
 const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
 function cursorTime(post) {
-  const ms=publicationTime(post.publicationAt);
+  const time=post.publicationAt || (post.url && post.discoveredAt);
+  const ms=publicationTime(time);
   if(!Number.isFinite(ms))return null;
   // Drive's bounded writer selects in exact microseconds, not rounded JS
   // milliseconds. Preserve that precision before ordering/encoding the key.
-  const fraction=post.publicationAt.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'';
+  const fraction=time.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'';
   const micros=ms*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
   return Number.isSafeInteger(micros)?micros:null;
 }

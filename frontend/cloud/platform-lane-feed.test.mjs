@@ -115,3 +115,31 @@ test('existing platform route prefers authenticated dedicated page without globa
   assert.ok(workspace.includes('const scoped=startupResponse(lane.items);'));
   assert.ok(workspace.includes('if(!startupSelectedPlatform||'));
 });
+
+test('verified undated originals reach both feeds by discovery time and keep publication unknown',async()=>{
+  const known=row('dated','tiktok',15000);
+  const unknown=row('later-discovery','tiktok',0,{published_at:null,discovered_at:stamp(1000)});
+  const withExtra=(extraRows,transform=x=>x)=>{
+    const envelope=create({general:[known],dsns:[]});
+    const payload=JSON.stringify(transform({base:envelope.sha256,head:envelope.head,items:extraRows}));
+    return {...envelope,undated:{payload,sha256:sha(payload)}};
+  };
+  for(const verify of [e=>drive.verifyPlatformFeed('tiktok',e,now),e=>drive.verifyRecentFeed(e,now)]){
+    const feed=await verify(withExtra([unknown]));
+    const api=createWorkspaceData({items:feed.items,packages:[]});
+    const first=JSON.parse(api('/api/posts?pagination=cursor&limit=1&origin=general&platform=tiktok')).body;
+    assert.equal(first.posts[0].id,unknown.id);
+    assert.equal(first.posts[0].publishedAt,'');
+    assert.equal(first.posts[0].discoveredAt,unknown.discovered_at);
+    const next=JSON.parse(api('/api/posts?pagination=cursor&limit=1&origin=general&platform=tiktok&cursor='+encodeURIComponent(first.nextCursor))).body;
+    assert.deepEqual(next.posts.map(p=>p.id),[known.id]);
+    assert.notEqual(feed.sha,withExtra([unknown]).sha256);
+    await assert.rejects(verify(withExtra([{...unknown,id:known.id}])));
+    await assert.rejects(verify(withExtra([{...unknown,discovered_at:stamp(-5000)}])));
+    await assert.rejects(verify(withExtra([unknown],g=>({...g,head:{...g.head,last:501}}))));
+    await assert.rejects(verify(withExtra([unknown],g=>({...g,base:'0'.repeat(64)}))));
+    const corrupted=withExtra([unknown]);corrupted.undated.sha256='0'.repeat(64);
+    await assert.rejects(verify(corrupted));
+  }
+  await assert.rejects(drive.verifyPlatformFeed('tiktok',withExtra([{...unknown,platform:'vk'}]),now));
+});
