@@ -25,7 +25,7 @@ from pathlib import Path
 import re
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from run import error_code, post, source_valid, url_ok
 import apify_budget_store
@@ -552,6 +552,27 @@ def _vk_owner_id(path):
     return ''
 
 
+def _facebook_numeric_identity(url):
+    parts = urlsplit(url)
+    if _canonical_host(parts.netloc) != 'facebook.com':
+        return None
+    if parts.path in ('/profile.php', '/permalink.php', '/story.php'):
+        if len(parts.query) > 2048 or parts.query.count('&') >= 24:
+            return None
+        params = parse_qs(parts.query, keep_blank_values=True, max_num_fields=24)
+        owner = params.get('id', [])
+        post = params.get('story_fbid', [])
+        if len(owner) != 1 or not re.fullmatch(r'[0-9]{1,30}', owner[0]):
+            return None
+        if parts.path == '/profile.php':
+            return (owner[0], '') if not post else None
+        if len(post) == 1 and re.fullmatch(r'[0-9]{1,30}', post[0]):
+            return (owner[0], post[0])
+        return None
+    match = re.fullmatch(r'/([0-9]{1,30})/posts/([A-Za-z0-9_-]{3,150})/?', parts.path)
+    return match.groups() if match else None
+
+
 def _row_matches_source(platform, source, raw):
     url = _raw_post_url(raw)
     if not url:
@@ -588,6 +609,12 @@ def _row_matches_source(platform, source, raw):
             return True
         return False
     if platform == 'facebook':
+        target = _facebook_numeric_identity(source['url'])
+        if target:
+            actual = _facebook_numeric_identity(_raw_post_url(raw) or '')
+            return bool(actual and actual[1] and actual[0] == target[0] and (not target[1] or target == actual))
+        if source_path in {'/profile.php', '/story.php', '/permalink.php'}:
+            return False
         slug = source_path.strip('/').split('/')[0].lower()
         if slug and (slug in row_path or slug in owners):
             return True
@@ -689,12 +716,13 @@ def normalize_rows(platform, source, data, limit, tool, actor):
             return rows
     if platform == 'threads':
         from cloud_social import threads_rows
-        rows = []
+        by_key = {}
         for raw in data:
-            username = (raw.get('author') or {}).get('username') or raw.get('username')
+            author = raw.get('author')
+            username = (author.get('username') if isinstance(author, dict) else None) or raw.get('username')
             if raw.get('isReply') or not username:
                 continue
-            rows.append({
+            row = {
                 'permalink': raw.get('url') or raw.get('permalink'),
                 'username': username,
                 'text': raw.get('text') or raw.get('caption'),
@@ -704,16 +732,20 @@ def normalize_rows(platform, source, data, limit, tool, actor):
                 **{k: raw[v] for k, v in (
                     ('like_count', 'likeCount'), ('reply_count', 'replyCount'), ('repost_count', 'repostCount')
                 ) if type(raw.get(v)) is int},
-            })
-        items = threads_rows(source, rows, limit, tool, actor)
-        for index, item in enumerate(items):
+            }
+            accepted = threads_rows(source, [row], 1, tool, actor)
+            if not accepted:
+                continue
+            item = accepted[0]
             item['capture_mode'] = tool
             item['actor_id'] = actor
             item['provider'] = _provider_label(tool)
             item['tool'] = tool
-            if index < len(rows):
-                item['public_comments'] = rows[index].get('public_comments') or []
-        return items
+            item['public_comments'] = row['public_comments']
+            by_key[item['canonical_key']] = item
+            if len(by_key) >= limit:
+                break
+        return list(by_key.values())
     items = []
     for raw in data:
         if not isinstance(raw, dict):
@@ -909,6 +941,47 @@ def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=
     return _dataset_items(items_payload if not isinstance(items_payload, list) else items_payload)
 
 
+_ORACLE_DIAGNOSTIC_KIND = {
+    'instagram': 'argus_instagram_public_diagnostic_v1',
+    'facebook': 'argus_public_structured_diagnostic_v1',
+    'threads': 'argus_public_structured_diagnostic_v1',
+}
+_ORACLE_DIAGNOSTIC_STATUS = frozenset({
+    'http_401', 'http_403', 'http_429', 'login_required', 'unexpected_destination',
+    'public_fetch_failed', 'public_post_markup_not_exposed', 'unsupported_public_url_shape',
+})
+
+
+def _oracle_source_outcomes(platform, sources, rows):
+    kind = _ORACLE_DIAGNOSTIC_KIND.get(platform)
+    if not kind:
+        return rows, {}
+    posts, outcomes = [], {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('kind') not in _ORACLE_DIAGNOSTIC_KIND.values():
+            posts.append(row)
+            continue
+        status = row.get('status')
+        if row.get('kind') != kind or not isinstance(status, str) or status not in _ORACLE_DIAGNOSTIC_STATUS:
+            continue
+        if 'inputUrl' not in row and len(sources) == 1:
+            outcomes[sources[0]['id']] = status
+        else:
+            for source in sources:
+                if row.get('inputUrl') == source['url']:
+                    outcomes[source['id']] = status
+    return posts, outcomes
+
+
+def _source_batch_status(sid, items, batch_status, attempts):
+    if items:
+        return 'ok'
+    for attempt in reversed(attempts):
+        if sid in (attempt.get('source_statuses') or {}):
+            return attempt['source_statuses'][sid]
+    return 'batch_not_returned' if batch_status == 'ok' else batch_status
+
+
 async def try_provider(name, base, token, sources, limit):
     if isinstance(sources, dict):
         sources = [sources]
@@ -963,6 +1036,10 @@ async def try_provider(name, base, token, sources, limit):
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge, **options)
+        outcomes = {}
+        if name == 'crawlee_cloud':
+            data, outcomes = _oracle_source_outcomes(platform, sources, data)
+        # The strict Apidojo path never guesses a publisher from the request.
         # The strict Apidojo path never guesses a publisher from the request.
         if len(sources) == 1 and not pinned_x:
             seed = sources[0]
@@ -980,7 +1057,10 @@ async def try_provider(name, base, token, sources, limit):
                 matched=apidojo_x_latest.rows_for(source,data,now,floor)
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
-                if not matched and len(sources) == 1:
+                if (not matched and len(sources) == 1 and not (
+                    platform == 'facebook' and urlsplit(source['url']).path.rstrip('/').lower()
+                    in {'/profile.php', '/story.php', '/permalink.php'}
+                ) and not (platform == 'facebook' and _facebook_numeric_identity(source['url']))):
                     matched = [row for row in data if isinstance(row, dict)]
             items = normalize_rows(platform, source, matched, limit, name, actor)
             by_source[source['id']] = items
@@ -990,6 +1070,12 @@ async def try_provider(name, base, token, sources, limit):
             posts=posts, comments=comments,
             status='ok' if posts else 'no_public_posts',
         )
+        if outcomes:
+            attempt['source_statuses'] = {
+                sid: status for sid, status in outcomes.items() if not by_source[sid]
+            }
+            if len(sources) == 1 and not posts:
+                attempt['status'] = outcomes.get(sources[0]['id'], attempt['status'])
         if name == 'apify':
             _apify_release(reserve, committed_usd=reserve if posts or pinned_x else 0.0)
         return by_source, attempt
@@ -1037,8 +1123,9 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         token = apify_token if name == 'apify' else crawlee_token
         token = token or default_token
         providers.append((name, base, token))
+    remaining = sources
     for name, base, token in providers:
-        chunk_map, attempt = await try_provider(name, base, token, sources, limit)
+        chunk_map, attempt = await try_provider(name, base, token, remaining, limit)
         attempts.append(attempt)
         for sid, items in chunk_map.items():
             if items:
@@ -1046,15 +1133,36 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         # Success or hard wall stops the chain. Budget/empty results continue to
         # Oracle/native reserves so free-credit exhaustion never blanks a lane.
         if any(by_source.values()):
+            # Leave unresolved sources to their normal caller path, rather than
+            # launching more paid requests for a partly successful batch.
             return by_source, 'ok', attempts
         if attempt['status'] == PROVIDER_AUTH_REJECTED:
             return by_source, PROVIDER_AUTH_REJECTED, attempts
+        outcomes = attempt.get('source_statuses') or {}
         if attempt['status'] in WALL or attempt['status'].startswith('robots_'):
             return by_source, attempt['status'], attempts
+        remaining = [source for source in remaining if outcomes.get(source['id']) not in WALL]
+        if not remaining:
+            break
         if attempt['status'] in BUDGET_STOP:
             continue
     status = attempts[-1]['status'] if attempts else 'not_configured'
     return by_source, status, attempts
+
+
+def _source_result(sid, by_source, status, attempts):
+    items = by_source.get(sid, [])
+    status = _source_batch_status(sid, items, status, attempts)
+    own_attempts = []
+    for attempt in attempts:
+        own = {k: v for k, v in attempt.items() if k != 'source_statuses'}
+        outcome = (attempt.get('source_statuses') or {}).get(sid)
+        if outcome is not None:
+            own.update(status=outcome, posts=0, comments=0)
+        elif not items and own.get('status') == 'ok':
+            own.update(status='batch_not_returned', posts=0, comments=0)
+        own_attempts.append(own)
+    return items, status, own_attempts
 
 
 async def collect(source, limit, *, crawlee_token=None, apify_token=None):
@@ -1073,7 +1181,7 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     if size <= 1:
         by_source, status, attempts = await collect_batch([source], limit,
                                                           crawlee_token=crawlee_token, apify_token=apify_token)
-        return by_source.get(source['id'], []), status, attempts
+        return _source_result(source['id'], by_source, status, attempts)
 
     loop = asyncio.get_running_loop()
     platform = source['platform']
@@ -1114,8 +1222,8 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
         for sid, fut in futures.items():
             if not fut.done():
-                fut.set_result((by_source.get(sid, []), status, attempts))
-        return by_source.get(source['id'], []), status, attempts
+                fut.set_result(_source_result(sid, by_source, status, attempts))
+        return _source_result(source['id'], by_source, status, attempts)
 
     items, status, attempts = await future
     return items, status, attempts

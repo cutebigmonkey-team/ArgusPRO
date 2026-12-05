@@ -617,6 +617,79 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(media_only['canonical_key'], 'vk:1_2')
         self.assertEqual(media_only['text'], '[media]')
 
+    def test_oracle_live_handler_contract_keeps_mixed_batch_outcomes_per_source(self):
+        import importlib.util
+        import io
+        from contextlib import ExitStack
+
+        path = Path(chain.__file__).resolve().parents[1] / 'crawlee-cloud/light-http/server.py'
+        spec = importlib.util.spec_from_file_location('argus_oracle_http_fixture', path)
+        oracle = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, ARGUS_LIGHT_TOKEN='offline-fixture'):
+            spec.loader.exec_module(oracle)
+        wall = {'id': 'blocked', 'platform':'facebook', 'url':'https://www.facebook.com/profile.php?id=1000456'}
+        visible = {'id': 'visible', 'platform':'facebook', 'url':'https://www.facebook.com/profile.php?id=1000123'}
+        url = 'https://www.facebook.com/permalink.php?story_fbid=2000123&id=1000123'
+        stamp = '2026-12-04T21:20:15Z'
+        card = {'@type':'SocialMediaPosting', 'datePublished':stamp, 'url':url, 'articleBody':'Public fixture post.',
+                'comment':[{'@type':'Comment', 'datePublished':stamp, 'url':url+'&comment_id=44', 'text':'Bound comment.'}]}
+        payload = '<script type="application/ld+json">' + json.dumps(card) + '</script>'
+        def offline_actor(base, token, actor, body, limit, **kwargs):
+            raw = json.dumps(body).encode()
+            handler = oracle.Handler.__new__(oracle.Handler)
+            handler.path = f'/v2/acts/{actor}/run-sync-get-dataset-items'
+            handler.headers = {'Authorization': 'Bearer offline-fixture', 'Content-Length': str(len(raw))}
+            handler.rfile = io.BytesIO(raw)
+            with patch.object(handler, '_send') as send:
+                handler.do_POST()
+            code, rows = send.call_args.args
+            self.assertEqual(code, 201)
+            return rows
+
+        async def run():
+            return await asyncio.gather(chain.collect(wall, 3), chain.collect(visible, 3))
+
+        with ExitStack() as guard:
+            guard.enter_context(patch.object(chain, 'applies', return_value=True))
+            guard.enter_context(patch.object(chain, 'batch_size', return_value=2))
+            guard.enter_context(patch.object(chain, 'provider_order', return_value=(('crawlee_cloud','fixture','fixture'),)))
+            guard.enter_context(patch.object(chain, 'actor_id', return_value='argus-facebook-public'))
+            guard.enter_context(patch.object(oracle, '_fetch', side_effect=[
+                ('', 'https://www.facebook.com/login.php'), (payload, visible['url'])
+            ]))
+            runner = guard.enter_context(patch.object(chain, 'run_actor', side_effect=offline_actor))
+            guard.enter_context(patch('socket.socket.connect', side_effect=AssertionError('network disabled')))
+            failed, success = asyncio.run(run())
+        self.assertEqual(failed[:2], ([], 'login_required'))
+        self.assertEqual((failed[2][0]['status'], failed[2][0]['posts']), ('login_required', 0))
+        self.assertEqual(success[1], 'ok')
+        self.assertEqual(len(success[0]), 1)
+        self.assertEqual(success[0][0]['canonical_key'], 'facebook:2000123')
+        self.assertEqual(success[0][0]['public_comments'][0]['text'], 'Bound comment.')
+        runner.assert_called_once()
+
+    def test_threads_rejected_row_cannot_donate_its_comment_to_another_post(self):
+        source = {'id':'t', 'platform':'threads', 'url':'https://www.threads.com/@verified'}
+        rows = [
+            {'url':'https://www.threads.com/@other/post/Foreign', 'username':'other',
+             'text':'Foreign parent.', 'comments':[{'id':'c1','text':'Unrelated reply.'}]},
+            {'url':'https://www.threads.com/@verified/post/Correct', 'username':'verified',
+             'text':'Verified parent.', 'comments':[{'id':'c2','text':'Correct reply.'}]},
+        ]
+        items = chain.normalize_rows('threads', source, rows, 3, 'crawlee_cloud', 'fixture')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['canonical_key'], 'threads:Correct')
+        self.assertEqual([c['text'] for c in items[0]['public_comments']], ['Correct reply.'])
+
+    def test_numeric_facebook_never_uses_single_source_owner_guess(self):
+        source = {'id':'alpha', 'platform':'facebook', 'url':'https://www.facebook.com/profile.php?id=1000123'}
+        row = {'id':'2000123','url':'https://www.facebook.com/permalink.php?story_fbid=2000123&id=1000456',
+               'timestamp':'2026-12-04T21:20:15Z', 'text':'Foreign publisher fixture.'}
+        with patch.object(chain, 'actor_id', return_value='argus-facebook-public'), \
+             patch.object(chain, 'run_actor', return_value=[row]):
+            result, _ = asyncio.run(chain.try_provider('crawlee_cloud','fixture','fixture',[source],3))
+        self.assertEqual(result, {'alpha': []})
+
     def test_provider_label_mapping(self):
         self.assertEqual(chain._provider_label('apify'), 'apify')
         self.assertEqual(chain._provider_label('crawlee_cloud'), 'oracle')
