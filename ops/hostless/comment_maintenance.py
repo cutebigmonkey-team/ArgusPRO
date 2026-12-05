@@ -33,16 +33,18 @@ class CommentMaintenance:
             hints=list(self.hints)[:128]
             if hints:
                 with Startup(self.emit).phase('comments_synchronization'):
-                    self.comments.sync([row for sid in hints if (row:=self.feed.index.get(sid))],sources)
-                for sid in hints:self.hints.pop(sid,None)
+                    deferred=self.comments.sync([row for sid in hints if (row:=self.feed.index.get(sid))],sources)
+                for sid in hints:
+                    if sid not in deferred:self.hints.pop(sid,None)
             if not self.complete:
                 if self.cursor is None:self.sweeping_generation=self.generation
                 with Startup(self.emit).phase('comments_synchronization'):
                     rows=list(self.feed.index.after(self.cursor,128))
+                    deferred=set()
                     if rows:
-                        self.comments.sync([row for _,row in rows],sources)
-                        self.cursor=rows[-1][0]
-                    if len(rows)<128:
+                        deferred=self.comments.sync([row for _,row in rows],sources)
+                        if not deferred:self.cursor=rows[-1][0]
+                    if not deferred and len(rows)<128:
                         self.cursor=None;self.complete=self.sweeping_generation==self.generation
                 self.emit('comments_sync_progress',rows=len(rows),sweep_complete=self.complete)
             self.failures=0;self.retry_at=0;self.status='ok' if self.complete else 'partial'

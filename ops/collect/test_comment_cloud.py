@@ -86,5 +86,85 @@ class CommentCloudTests(unittest.TestCase):
         self.assertEqual(answer['status'], 'auth_required')
 
 
+class StrictParentTests(unittest.TestCase):
+    targets={
+        'facebook':('https://www.facebook.com/newsroom/posts/123','123','https://www.facebook.com/other/posts/8123'),
+        'x':('https://x.com/newsroom/status/123','123','https://x.com/newsroom/status/8123'),
+        'vk':('https://vk.com/wall-11_123','-11_123','https://vk.com/wall-11_1238'),
+        'ok':('https://ok.ru/group/12/topic/123','123','https://ok.ru/group/12/topic/8123'),
+    }
+    def test_exact_permalinks_and_explicit_parent_fields(self):
+        for platform,(url,key,other) in self.targets.items():
+            post={'url':url,'id':'local-key','platform':platform}
+            for row in ({'url':other,'inputUrl':url,'id':key},{'inputUrl':url},
+                        {'url':'https://outside.invalid'+url.split('/',3)[-1]},
+                        {'postUrl':other,'postId':key}):
+                with self.subTest(platform=platform,row=row):
+                    self.assertFalse(cloud._row_matches_post(platform,post,row))
+            self.assertTrue(cloud._row_matches_post(platform,post,{'postUrl':url}))
+            self.assertTrue(cloud._row_matches_post(platform,post,{'postId':key}))
+            self.assertFalse(cloud._row_matches_post(platform,post,{'postId':key+'8'}))
+
+    def test_x_separate_public_reply_needs_exact_nonconflicting_parent(self):
+        post={'url':self.targets['x'][0],'id':'local-key','platform':'x'}
+        data=[
+            {'id':'9','text':'bound reply','isReply':True,'inReplyToStatusId':'123'},
+            {'id':'10','text':'wrong post','isReply':True,'inReplyToStatusId':'8123',
+             'postUrl':post['url']},
+        ]
+        with patch.object(cloud,'_resolve_actor',return_value='fixture-actor'), \
+                patch('cloud_provider_chain.actor_input_many',return_value={}), \
+                patch('cloud_provider_chain.run_actor',return_value=data):
+            answer,_=cloud._run_provider('oracle','https://fixture.invalid','fixture-token','crawlee_cloud',post)
+        self.assertEqual([row['text'] for row in answer['rows']],['bound reply'])
+
+    def test_real_apify_sync_http_respects_cap_and_keeps_ambiguous_reservation(self):
+        post={'url':self.targets['x'][0],'id':'local-key','platform':'x','source_id':'source'}
+        fake='https://api.apify.com/v2'
+        with patch.object(cloud,'_provider_chain',return_value=(
+                    ('apify',fake,'fixture-token','apify'),('unexpected',fake,'fixture-token','apify'))), \
+                patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1'}), \
+                patch.object(cloud,'_resolve_actor',return_value='fixture-actor'), \
+                patch('cloud_provider_chain.actor_input_many',return_value={}), \
+                patch('cloud_provider_chain.max_usd_per_run',return_value=.08), \
+                patch('cloud_provider_chain.apify_reserve_usd',return_value=.05), \
+                patch('cloud_provider_chain._apify_reserve',return_value=(True,None,.05)) as reserve, \
+                patch('cloud_provider_chain._apify_release') as release, \
+                patch('source_adapters.http_json',side_effect=ValueError('http_502')) as http:
+            answer=cloud.cloud_collect(post)
+        reserve.assert_called_once_with('fixture-token',['source'],charge=.05)
+        release.assert_not_called()
+        http.assert_called_once()
+        self.assertEqual(http.call_args.args[0],fake+'/acts/fixture-actor/run-sync-get-dataset-items')
+        self.assertEqual(http.call_args.kwargs['params']['maxTotalChargeUsd'],.05)
+        self.assertEqual(answer['reason'],'apify_comment_charge_uncertain')
+
+    def test_provider_singleton_without_proof_returns_no_comments(self):
+        for platform,(url,_,other) in self.targets.items():
+            post={'url':url,'id':'local-key','platform':platform}
+            data=[{'url':other,'inputUrl':url,'comments':[{'id':'c1','text':'sibling comment'}]}]
+            with self.subTest(platform=platform), patch.object(cloud,'_resolve_actor',return_value='fixture-actor'), \
+                    patch('cloud_provider_chain.actor_input_many',return_value={}), \
+                    patch('cloud_provider_chain.run_actor',return_value=data):
+                result,attempt=cloud._run_provider('oracle','https://fixture.invalid','fixture-token','crawlee_cloud',post)
+            self.assertEqual(result['rows'],[])
+            self.assertEqual(result['reason'],'comment_parent_not_verified')
+            self.assertEqual(attempt['comments'],0)
+
+    def test_provider_exact_root_preserves_bound_public_comment_and_auth_wall(self):
+        post={'url':self.targets['vk'][0],'id':'local-key','platform':'vk'}
+        data=[{'url':post['url'],'comments':[{'id':'c1','text':'bound comment'}]}]
+        with patch.object(cloud,'_resolve_actor',return_value='fixture-actor'), \
+                patch('cloud_provider_chain.actor_input_many',return_value={}), \
+                patch('cloud_provider_chain.run_actor',return_value=data):
+            result,_=cloud._run_provider('oracle','https://fixture.invalid','fixture-token','crawlee_cloud',post)
+        self.assertEqual([row['text'] for row in result['rows']],['bound comment'])
+        with patch.object(cloud,'cloud_collect') as vendor:
+            for reason in ('login_required','challenge_required','robots_denied','http_403','http_429'):
+                for status in ('auth_required','forbidden','rate_limited'):
+                    cloud.collect_with_cloud(post,{'status':status,'reason':reason,'rows':[]})
+        vendor.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

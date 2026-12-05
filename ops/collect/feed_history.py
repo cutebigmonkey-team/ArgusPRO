@@ -1,13 +1,72 @@
 """Refresh the head and resume same-site RSS/Atom continuations after archive acknowledgement."""
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import feedparser
+import re
 import time
 
 from crawl_common import CrawlState
 from run import error_code, feed_entries, now
 from source_health import instant
+
+
+_FINANCE_HOME='https://finance.mail.ru/'
+_FINANCE_NEWS='https://finance.mail.ru/news/'
+_FINANCE_ARTICLE=re.compile(r'/article/[a-z0-9_-]+-\d{6,12}/?\Z')
+
+
+def finance_mail_head(crawl, previous, cutoff, deadline):
+    """Use publisher-dated article cards, not a pinned or undated homepage link."""
+    from bs4 import BeautifulSoup
+    from article_enrichment import row_post
+    from candidate_audit import publisher_candidate,sample_candidates
+    home,final=crawl.read(_FINANCE_HOME)
+    if final!=_FINANCE_HOME or time.monotonic()>=deadline:return None
+    soup=BeautifulSoup(home,'html.parser')
+    if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in soup.select('a[href]')):
+        return None
+    body,final=crawl.read(_FINANCE_NEWS)
+    if final!=_FINANCE_NEWS:return None
+    now_utc=datetime.now(timezone.utc)
+    items={};conflicts=set();soup=BeautifulSoup(body,'html.parser')
+    for t in soup.select('time[datetime]'):
+        try:published=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
+        except (ValueError,OverflowError):continue
+        if published.utcoffset() is None or published>now_utc:continue
+        # Time and link must belong to the same smallest unambiguous card.
+        # Never bind a listing timestamp to an adjacent or recommended link.
+        for count,node in enumerate(t.parents):
+            if count>=6 or node.name in ('main','html','body') or len(node.select('time[datetime]'))!=1:break
+            links={}
+            for a in node.select('a[href]'):
+                headline=a.get_text(' ',strip=True)
+                try:url=urlsplit(urljoin(final,a['href']))
+                except ValueError:continue
+                if (url.scheme,url.netloc)!=('https','finance.mail.ru') or not _FINANCE_ARTICLE.fullmatch(url.path):continue
+                permalink=_FINANCE_HOME.rstrip('/')+url.path.rstrip('/')+'/'
+                links.setdefault(permalink,'')
+                if len(headline)>len(links[permalink]):links[permalink]=headline
+            if not links:continue
+            if len(links)!=1:break
+            permalink,headline=next(iter(links.items()))
+            if not headline:continue
+            prior=items.get(permalink)
+            if prior and prior[0]!=published:conflicts.add(permalink)
+            else:items[permalink]=(published,headline)
+            break
+    for url in conflicts:items.pop(url,None)
+    if not items:return None
+    ordered=sorted(items.items(),key=lambda r:(r[1][0],r[0]),reverse=True)
+    fresh=[row_post(crawl.source,{'url':url,'text':headline,'published_at':stamp.isoformat(),
+                'capture_mode':'public_article_excerpt'})
+           for url,(stamp,headline) in ordered if stamp>=cutoff][:crawl.limit]
+    status='ok' if fresh else 'no_new_posts'
+    evidence=sample_candidates([publisher_candidate('mailru',url,stamp.isoformat())
+               for url,(stamp,_headline) in ordered])
+    update={**previous,'url':_FINANCE_HOME,'updated_at':now()}
+    return fresh,status,[{'tool':'publisher_dated_headlines','status':status,'posts':len(fresh),
+                         'publisher_sample':evidence,'discovered_links':len(items)}],update
 
 
 def backfill_article(source):
@@ -124,6 +183,17 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if conditional:crawl.conditional[head]=conditional
     from news_sitemap import declared,collect as sitemap_posts
     crawl.robots_allowed(head)
+    if source['platform']=='mailru' and head==_FINANCE_HOME and window_hours and max_pages>=2:
+        try:
+            finance_result=finance_mail_head(crawl,previous,cutoff,deadline)
+            if finance_result is not None:return finance_result
+        except Exception as exc:
+            code=error_code(exc)
+            if not isinstance(exc,(ValueError,TimeoutError)) and not hasattr(exc,'reason'):raise
+            if crawl.stopped:
+                return [],code,[{'tool':'publisher_dated_headlines','status':code,'posts':0}],None
+        # Ordinary origin-checked feed/sitemap recovery remains available for
+        # a missing or changed listing, within this same request budget.
     explicit_feed = any(ref.get('kind') == 'discovered_public_feed' for ref in source.get('references', []))
     from import_sheet import is_operator_source
     from urllib.parse import urlsplit

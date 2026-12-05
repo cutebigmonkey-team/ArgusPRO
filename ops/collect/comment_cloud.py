@@ -6,9 +6,10 @@ platforms return an explicit status instead of invented empty successes.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 def result(rows=(), status='success', reason='', cursor=None, retry_after=0):
@@ -178,9 +179,87 @@ def _post_identity_tokens(post):
     return tokens
 
 
+_SCOPED_COMMENT_PLATFORMS = frozenset({'facebook','x','vk','ok'})
+_POST_HOSTS = {
+    'facebook':frozenset({'facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'}),
+    'x':frozenset({'x.com','www.x.com','twitter.com','www.twitter.com'}),
+    'vk':frozenset({'vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'}),
+    'ok':frozenset({'ok.ru','www.ok.ru','m.ok.ru'}),
+}
+
+
+def _specific_post_reference(platform, value):
+    """Exact publisher permalink; inputs and source-profile echoes are not evidence."""
+    if not isinstance(value,str) or not value.isascii() or not 0<len(value)<=2048:
+        return None
+    try:
+        split=urlsplit(value)
+        if (split.scheme!='https' or split.hostname not in _POST_HOSTS[platform]
+                or split.username or split.password or split.port is not None or split.fragment):
+            return None
+    except ValueError:
+        return None
+    query=parse_qs(split.query)
+    if {'comment_id','reply_comment_id'}.intersection(k.lower() for k in query):
+        return None
+    if platform=='facebook':
+        match=re.fullmatch(r'/(?:(?P<owner>[A-Za-z0-9.]+)/)?(?:posts|permalink|reel|videos)/(?P<id>[A-Za-z0-9_-]+)/?',split.path)
+        if match:
+            return ((match['owner'] or '').lower(),match['id'])
+        if split.path.lower() in ('/permalink.php','/story.php') and all(len(query.get(k,[]))==1 for k in ('id','story_fbid')):
+            owner,ident=query['id'][0],query['story_fbid'][0]
+            if re.fullmatch(r'\d{1,30}',owner) and re.fullmatch(r'[A-Za-z0-9_-]{1,200}',ident):
+                return owner,ident
+    elif platform=='x':
+        match=re.fullmatch(r'/(?:[A-Za-z0-9_]+|i/web|i)/status/(\d{1,30})/?',split.path)
+        if match:return '',match[1]
+    elif platform=='vk':
+        match=re.fullmatch(r'/wall(-?\d{1,30}_\d{1,30})/?',split.path)
+        if match:return '',match[1]
+    elif platform=='ok':
+        match=re.fullmatch(r'/(?:(group/\d+|profile/\d+)/)?(?:topic|statuses)/(\d{1,30})/?',split.path)
+        if match:return (match[1] or '',match[2])
+    return None
+
+
+def _scoped_row_matches_post(platform, post, raw):
+    target=_specific_post_reference(platform,post.get('url'))
+    if target is None:
+        return False
+    formal=[_specific_post_reference(platform,raw.get(k)) for k in ('postUrl','post_url','permalink')]
+    if any(reference is not None and reference!=target for reference in formal):
+        return False
+    # Explicit provider parent/root fields only. Own comment IDs, owner-only
+    # matches, and inputUrl echoes can describe another thread completely.
+    parent_fields=('postId','post_id','rootPostId','root_post_id')
+    if platform=='x':
+        parent_fields+=('inReplyToStatusId','inReplyToTweetId','in_reply_to_status_id')
+    if platform=='ok':
+        parent_fields+=('topicId','topic_id')
+    parents=[]
+    for key in parent_fields:
+        value=raw.get(key)
+        if value is None:
+            continue
+        if type(value) not in (str,int):
+            return False
+        reference=str(value)
+        if platform=='vk':
+            reference=reference.removeprefix('wall')
+        parents.append(reference)
+    if any(reference!=target[1] for reference in parents):
+        return False
+    if target in formal or parents:
+        return True
+    own=[_specific_post_reference(platform,raw.get(k)) for k in ('url','link')]
+    return target in own and all(reference in (None,target) for reference in own)
+
+
 def _row_matches_post(platform, post, raw):
     if not isinstance(raw, dict):
         return False
+    if platform in _SCOPED_COMMENT_PLATFORMS:
+        return _scoped_row_matches_post(platform,post,raw)
     tokens = _post_identity_tokens(post)
     if not tokens:
         return True
@@ -260,7 +339,8 @@ def _resolve_actor(platform, tool):
 def _run_provider(label, base, token, tool, post):
     """Synchronously run one cloud provider for a single post URL."""
     from cloud_provider_chain import (
-        _apify_release, _apify_reserve, actor_input_many, run_actor,
+        _apify_release, _apify_reserve, actor_input_many, apify_reserve_usd,
+        max_usd_per_run, run_actor,
     )
     from run import error_code
 
@@ -278,13 +358,9 @@ def _run_provider(label, base, token, tool, post):
         return result(status='failed', reason=f'{label}_actor_not_configured'), {}
     source = _synthetic_source(post)
     reserve = 0.0
+    sent = False
     attempt = {'provider': label, 'tool': tool, 'actor_id': actor}
     try:
-        if tool == 'apify':
-            allowed, reason, reserve = _apify_reserve(token)
-            if not allowed:
-                return result(status='rate_limited' if 'budget' in (reason or '') else 'failed',
-                              reason=reason or 'budget_exhausted'), attempt
         body = actor_input_many(platform, [source], 1)
         # Prefer comment-bearing knobs without inventing results when Actors ignore them.
         if isinstance(body, dict):
@@ -292,9 +368,30 @@ def _run_provider(label, base, token, tool, post):
             body.setdefault('commentsLimit', 50)
             body.setdefault('maxComments', 50)
             body.setdefault('commentsPerPost', 50)
-        data = run_actor(base, token, actor, body, 5)
+        if tool == 'apify':
+            if base.rstrip('/') != 'https://api.apify.com/v2':
+                return result(status='failed', reason='apify_comment_endpoint_invalid'), attempt
+            caps = (max_usd_per_run(platform), apify_reserve_usd())
+            if any(not math.isfinite(value) or value <= 0 for value in caps):
+                return result(status='rate_limited', reason='apify_comment_budget_invalid'), attempt
+            charge = math.floor(min(*caps, 0.05)*10000)/10000
+            if charge <= 0:
+                return result(status='rate_limited', reason='apify_comment_budget_invalid'), attempt
+            allowed, reason, reserve = _apify_reserve(token, [source['id']], charge=charge)
+            if not allowed or reserve < charge:
+                if allowed and reserve > 0:
+                    _apify_release(reserve)
+                return result(status='rate_limited' if allowed or 'budget' in (reason or '') else 'failed',
+                              reason=reason or 'apify_comment_budget_invalid'), attempt
+            sent = True
+            data = run_actor(base.rstrip('/'), token, actor, body, 5, platform=platform,
+                             max_charge_usd=charge, sync_only=True)
+            _apify_release(reserve, committed_usd=charge)
+            reserve = 0.0
+        else:
+            data = run_actor(base, token, actor, body, 5)
         matched = [row for row in data if _row_matches_post(platform, post, row)]
-        if not matched and len(data) == 1 and isinstance(data[0], dict):
+        if platform not in _SCOPED_COMMENT_PLATFORMS and not matched and len(data)==1 and isinstance(data[0],dict):
             matched = data
         rows = []
         for raw in matched:
@@ -309,16 +406,20 @@ def _run_provider(label, base, token, tool, post):
                     if item:
                         rows.append(item)
         attempt.update(posts=len(matched), comments=len(rows))
-        if tool == 'apify':
-            _apify_release(reserve, committed_usd=reserve if rows else 0.0)
         if rows:
             return result(rows, 'partial', f'{label}_public_comments', None), attempt
-        return result(status='partial', reason=f'{label}_comments_not_exposed'), attempt
+        reason = 'comment_parent_not_verified' if data and not matched else f'{label}_comments_not_exposed'
+        return result(status='partial',reason=reason),attempt
     except Exception as error:
-        if tool == 'apify':
-            _apify_release(reserve)
-        attempt['error'] = error_code(error)
-        return result(status='failed', reason=error_code(error)), attempt
+        code = error_code(error)
+        attempt['error'] = code
+        if tool == 'apify' and reserve > 0:
+            if not sent or code in {'http_401','http_403','http_404','http_405'}:
+                _apify_release(reserve)
+            else:
+                attempt['charge_uncertain'] = True
+                return result(status='failed', reason='apify_comment_charge_uncertain'), attempt
+        return result(status='failed', reason=code), attempt
 
 
 def cloud_collect(post):
@@ -344,7 +445,8 @@ def cloud_collect(post):
             answer['attempts'] = attempts
             return answer
         # Hard walls stop the chain; budget/empty continue to the next provider.
-        if answer.get('status') in ('auth_required', 'forbidden', 'unsupported'):
+        if (attempt.get('charge_uncertain') or
+                answer.get('status') in ('auth_required', 'forbidden', 'unsupported')):
             answer['attempts'] = attempts
             return answer
     last['attempts'] = attempts
@@ -396,4 +498,3 @@ def collect_with_cloud(post, native):
     # Disabled/unconfigured cloud must not rewrite a native platform outcome.
     tagged['cloud_reason'] = cloud.get('reason')
     return tagged
-
