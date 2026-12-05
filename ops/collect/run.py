@@ -362,7 +362,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             if cloud[2] == 'primary':
                 items, status, prior = await cloud_collect(
                     source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
-                if items or status in CLOUD_WALL or status.startswith('robots_'):
+                if items or status == 'no_new_posts' or status in CLOUD_WALL or status.startswith('robots_'):
                     return items, status, prior
                 if status == PROVIDER_AUTH_REJECTED:
                     # Failed runner auth may use existing anonymous native
