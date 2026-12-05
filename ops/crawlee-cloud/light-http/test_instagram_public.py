@@ -25,6 +25,14 @@ def page(*cards):
     return '<script type="application/ld+json">' + json.dumps({'@graph': cards}) + '</script>'
 
 
+def serving(page):
+    def read(url, **options):
+        if url.endswith('/robots.txt'):
+            return 'User-agent: *\nAllow: /',url
+        return page
+    return read
+
+
 def request(method, path, payload=None):
     handler = server.Handler.__new__(server.Handler)
     body = json.dumps(payload or {}).encode()
@@ -38,7 +46,7 @@ def request(method, path, payload=None):
 
 class InstagramPublicTests(unittest.TestCase):
     def test_actual_run_and_dataset_handlers(self):
-        with patch.object(server, '_fetch', return_value=(page(CARD), PROFILE)) as fetch:
+        with patch.object(server, '_fetch', side_effect=serving((page(CARD), PROFILE))) as fetch:
             code, result = request('do_POST', '/v2/acts/owner~argus-instagram-public/runs',
                                    {'startUrls': [{'url': PROFILE}], 'includeComments': True})
             self.assertEqual(code, 201)
@@ -49,10 +57,18 @@ class InstagramPublicTests(unittest.TestCase):
                              ('TestCanonical1', POST, STAMP))
             self.assertEqual([c['id'] for c in posts[0]['comments']], ['123'])
             self.assertEqual(server._RUNS[result['data']['id']]['usable'], 1)
-            fetch.assert_called_once_with(PROFILE)
+            self.assertEqual([c.args[0] for c in fetch.call_args_list],['https://www.instagram.com/robots.txt',PROFILE])
+
+    def test_owner_prefixed_card_requires_matching_author(self):
+        post = PROFILE + 'p/TestCanonical1/'
+        foreign = dict(CARD,url='https://www.instagram.com/different/p/TestCanonical1/')
+        for seed in (PROFILE,post):
+            with patch.object(server,'_fetch',side_effect=serving((page(foreign,dict(CARD,url=post)),seed))):
+                rows = server.scrape_platform('instagram',{'startUrls':[seed]})
+                self.assertEqual([(row['id'],row['url']) for row in rows],[('TestCanonical1',post)])
 
     def test_diagnostic_not_counted_as_post(self):
-        with patch.object(server, '_fetch', return_value=('<meta property="og:updated_time" content="'+STAMP+'">', PROFILE)):
+        with patch.object(server, '_fetch', side_effect=serving(('<meta property="og:updated_time" content="'+STAMP+'">', PROFILE))):
             _, result = request('do_POST', '/v2/acts/argus-instagram-public/runs', {'startUrls': [PROFILE]})
             _, data = request('do_GET', '/v2/datasets/' + result['data']['defaultDatasetId'] + '/items')
             self.assertEqual(data, [{'kind': server._IG_DIAGNOSTIC, 'status': 'public_post_markup_not_exposed'}])
@@ -63,13 +79,13 @@ class InstagramPublicTests(unittest.TestCase):
             dict(CARD, datePublished='2026-11-31T21:20:15Z'), dict(CARD, datePublished='2026-12-04T21:20:15'),
             dict(CARD, author={'url': 'https://instagram.com/different/'}), dict(CARD, url='https://instagram.com.evil/p/Forged/'),
         ]
-        with patch.object(server, '_fetch', return_value=(page(*invalid), PROFILE)):
+        with patch.object(server, '_fetch', side_effect=serving((page(*invalid), PROFILE))):
             out = server.scrape_platform('instagram', {'startUrls': [PROFILE]})
             self.assertEqual(out[0]['status'], 'public_post_markup_not_exposed')
-        with patch.object(server, '_fetch', return_value=(page(CARD), 'https://www.instagram.com/accounts/login/')):
+        with patch.object(server, '_fetch', side_effect=serving((page(CARD), 'https://www.instagram.com/accounts/login/'))):
             out = server.scrape_platform('instagram', {'startUrls': [PROFILE]})
             self.assertEqual(out[0]['status'], 'login_required')
-        with patch.object(server, '_fetch', return_value=(page(CARD), 'https://www.instagram.com/different/')):
+        with patch.object(server, '_fetch', side_effect=serving((page(CARD), 'https://www.instagram.com/different/'))):
             out = server.scrape_platform('instagram', {'startUrls': [PROFILE]})
             self.assertEqual(out[0]['status'], 'unexpected_destination')
 
@@ -77,14 +93,14 @@ class InstagramPublicTests(unittest.TestCase):
         error = HTTPError(PROFILE, 429, '', None, None)
         with patch.object(server, '_fetch', side_effect=error) as fetch:
             self.assertEqual(server.scrape_platform('instagram', {'startUrls': [PROFILE]})[0]['status'], 'http_429')
-            fetch.assert_called_once_with(PROFILE)
+            fetch.assert_called_once_with('https://www.instagram.com/robots.txt',timeout=8,retry_rate_limit=False)
         with patch.object(server, '_fetch') as fetch:
             self.assertEqual(server.scrape_platform('instagram', {'startUrls': ['https://instagram.com.evil/p/Forged/']})[0]['status'],
                              'unexpected_destination')
             fetch.assert_not_called()
 
     def test_exact_direct_post_and_comments_off(self):
-        with patch.object(server, '_fetch', return_value=(page(dict(CARD, author=None), CARD), POST)):
+        with patch.object(server, '_fetch', side_effect=serving((page(dict(CARD, author=None), CARD), POST))):
             out = server.scrape_platform('instagram', {'startUrls': [POST], 'includeComments': False})
             self.assertEqual(len(out), 1)
             self.assertEqual(out[0]['comments'], [])

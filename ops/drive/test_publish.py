@@ -84,6 +84,28 @@ class PublicationTests(unittest.TestCase):
         create(self.root/'old.zip');publish(self.store,self.root/'old.zip',True)
         self.assertTrue(all(p['text']=='updated' for p in load_snapshot(self.store)['items']))
         self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_instagram_partial_comment_excerpts_survive_archive_refresh(self):
+        media = self.root / 'empty-media'
+        media.mkdir()
+        post = {'platform':'instagram', 'canonical_key':'instagram:ExamplePost',
+                'post_url':'https://www.instagram.com/p/ExamplePost/', 'text':'Fixture',
+                'published_at':None, 'media':[]}
+        excerpts = [
+            [{'id':'111', 'text':'First', 'published_at':'2026-12-01T00:00:00Z'}],
+            [{'id':'222', 'text':'Second'}],
+            [{'id':'111', 'text':'Edited'}],
+            [],
+        ]
+        for day, comments in enumerate(excerpts, 1):
+            post.update(observed_at=f'2026-12-0{day}T12:00:00Z', instagram_comments=comments)
+            source = self.root / 'posts.jsonl'
+            source.write_text(json.dumps(post) + '\n')
+            package = self.root / f'comments-{day}.zip'
+            pack(source, media, package)
+            publish(self.store, package)
+        saved = load_snapshot(self.store)['items'][0]['instagram_comments']
+        self.assertEqual(saved, [dict(excerpts[0][0], text='Edited'), excerpts[1][0]])
+
     def test_tiktok_analysis_retained_once_when_caption_refreshes(self):
         media = self.root / 'empty-media'
         media.mkdir()

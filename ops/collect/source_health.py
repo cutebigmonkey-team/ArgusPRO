@@ -70,9 +70,14 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     checked = instant(when)
     new = set(record['new_keys'])
     success = status == 'ok' or status in EMPTY or (status=='publisher_only' and bool(record.get('canonical_keys')))
-    failures = 0 if success else previous.get('consecutive_errors', 0) + 1
-    quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
     platform = record.get('platform')
+    # This bounded TikTok poll verified public rows but not the fresh head.
+    # It is incomplete, not an outage and not a reason to defer a live lane.
+    tiktok_partial = platform=='tiktok' and status=='partial_results' and any(
+        a.get('tool')=='tiktok_embed_evidence' and a.get('status') in {'stale_or_known','date_unconfirmed'}
+        for a in record['attempts'])
+    failures = 0 if success or tiktok_partial else previous.get('consecutive_errors', 0) + 1
+    quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
     base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
     interval = min(base * 2**min(quiet,3), base * 5)
     # A quiet poll immediately after a publication is common for a live publisher.
@@ -84,7 +89,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     # Keep the existing platform base interval for a verified populated wall.
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
-    if success and target_seconds is not None:
+    if (success or tiktok_partial) and target_seconds is not None:
         # The scheduler target is a ceiling, not a replacement for adaptive
         # freshness. Preserve Telegram's existing cloud interval.
         interval = ((target_seconds-headroom_seconds) / 60 if platform=='telegram'
