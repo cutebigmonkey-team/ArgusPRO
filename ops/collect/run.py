@@ -422,6 +422,22 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         # another reader to try that same target. Fallback starts with native
         # evidence here, not a provider API authentication response.
         return items, status, attempts
+    if cloud and cloud[2] == 'fallback' and items and status == 'ok':
+        import depth
+        from cloud_provider_chain import merge_profile_rows, profile_rows_status
+        head = (depth.browser_progress.get() or {}).get('social_archive_head')
+        if head and profile_rows_status(items, head) == 'stale_feed_only':
+            for attempt in attempts:
+                stop = attempt.get('status', '')
+                if stop in cloud[1] or stop.startswith('robots_') or stop in (PROVIDER_AUTH_REJECTED, 'rate_limited', 'forbidden', 'auth_required'):
+                    return items, stop, attempts
+            attempts.append({'tool':'profile_checkpoint','status':'stale_feed_only','posts':0})
+            reserve, outcome, receipt = await cloud[0](source, limit, crawlee_token=crawlee_token, allow_paid=False)
+            if outcome == 'ok':
+                outcome = profile_rows_status(reserve, head, recovering=True) if reserve else 'partial_results'
+            elif not (outcome in cloud[1] or outcome.startswith('robots_') or outcome in ('no_new_posts', 'stale_feed_only')):
+                outcome = 'partial_results'
+            return merge_profile_rows(items, reserve), outcome, attempts + receipt
     if (pinned_tiktok and cloud[2] == 'fallback' and status == 'ok' and items
             and _clockworks_tiktok_address(source['url'])
             and all(row.get('capture_mode') == 'public_creator_embed' for row in items)
@@ -863,6 +879,9 @@ async def run(args):
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
                       'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
                       'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}
+            if depth.bounded_poll.get() and source['platform'] in {'facebook', 'threads', 'vk', 'x'}:
+                from cloud_provider_chain import profile_head
+                progress['social_archive_head'] = profile_head(source, health(source))
             if incremental and source['platform']=='instagram':
                 progress['instagram_last_post_id']=health(source).get('last_post_id')
                 progress['instagram_last_post_date']=health(source).get('last_post_published_at')
