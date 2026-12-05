@@ -102,7 +102,7 @@ class Child:
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
             '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
-        if lane in {'cloud-http-fallback','bootstrap-rss','idle-social-http'}:
+        if lane in {'cloud-http-fallback','browser-native-http','bootstrap-rss','idle-social-http'}:
             command.append('--http-only')
         if catchup:
             command.append('--backfill')
@@ -166,7 +166,7 @@ class Child:
 def admission_group(lane):
     if lane.startswith('telegram-'):return 'telegram'
     if lane.startswith('fast-'):return 'fast'
-    if lane.startswith('browser-') or lane in {'cloud-browser','cloud-http-fallback'}:return 'browser'
+    if lane.startswith('browser-') or lane in {'cloud-browser','cloud-http-fallback','browser-native-http'}:return 'browser'
     return lane
 
 
@@ -181,6 +181,7 @@ class Loop:
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='argus-drive')
         self.jobs={};self.future=None;self.item=None;self.kind=None
         self._admission_turn=0;self._served={};self._idle_regular_after=0
+        self._last_browser_lane=None
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
         self.can_admit=can_admit
@@ -334,11 +335,16 @@ class Loop:
             if (browser_cloud or skip_local_browser) and cloud_browser_plats:
                 browser_n=0
                 if browser_cloud:
-                    lanes.append(('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,()))
+                    remote_lane=('cloud-browser',{'browser'},browser_claim,cloud_browser_plats,())
+                    native_lane=('browser-native-http',{'browser'},1,None,cloud_browser_plats)
+                    # Share one process slot. A busy cloud platform must still
+                    # leave turns for sources outside its configured allowlist.
+                    if self._last_browser_lane=='cloud-browser':
+                        lanes.extend((native_lane,remote_lane))
+                    else:
+                        lanes.extend((remote_lane,native_lane))
                 elif crawlee_base and not remote_ready and mem_level in {'ok','warn'} and not spool_critical:
-                    http_only=cloud_browser_plats & {'facebook','threads','vk','ok'}
-                    if http_only:
-                        lanes.append(('cloud-http-fallback',{'browser'},1,http_only,()))
+                    lanes.append(('cloud-http-fallback',{'browser'},1,None,()))
             else:
                 lanes.extend(('browser-'+str(i),{'browser'},browser_claim,None,()) for i in range(browser_n))
             idle_regular=None
@@ -378,8 +384,9 @@ class Loop:
             if idle_regular is not None:lanes.append(idle_regular)
             for spec in lanes:
                 lane,classes,limit,platforms,excluded=spec
-                if lane in self.jobs:continue
-                kind='browser' if ('browser' in classes and not lane.startswith('cloud-')) else 'light'
+                job_slot='cloud-browser' if lane=='browser-native-http' else lane
+                if job_slot in self.jobs:continue
+                kind='browser' if ('browser' in classes and lane.startswith('browser-') and lane!='browser-native-http') else 'light'
                 try:
                     admitted=self.can_admit(kind)
                 except TypeError:
@@ -391,7 +398,7 @@ class Loop:
                 # pace=True spaces native readers; selective cloud batches need
                 # several same-platform sources in one claim.
                 if spec is idle_regular:self._idle_regular_after=now+10
-                use_pace=(spec is idle_regular or not (
+                use_pace=(spec is idle_regular or lane=='browser-native-http' or not (
                     (browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes)))
                 claim_platforms=platforms if isinstance(platforms,set) or platforms is None else set(platforms)
                 sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
@@ -405,12 +412,13 @@ class Loop:
                         # source; the existing paced idle slot stays HTTP-only.
                         child_lane=('idle-social-http' if spec is idle_regular and cloud
                                     and sources[0]['platform'] not in hard_cloud else lane)
-                        self.jobs[lane]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=child_lane)
+                        self.jobs[job_slot]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=child_lane)
                     except TypeError:
                         # Older start() callables (tests) only accept sources.
-                        self.jobs[lane]=self.start(sources)
+                        self.jobs[job_slot]=self.start(sources)
                     except BaseException:
                         self.schedule.release_sources(sources);raise
+                    if job_slot=='cloud-browser':self._last_browser_lane=lane
                     self._admission_turn+=1
                     self._served[admission_group(lane)]=self._admission_turn
                     self.emit('collection_started',lane=lane,selected=len(sources),

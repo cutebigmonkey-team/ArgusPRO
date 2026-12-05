@@ -125,7 +125,6 @@ class ScheduleStore:
                     old=existing.get(source['id']);current=health.get(source['id'],{})
                     if current.get('url')!=source['url']:current={}
                     active=int(source.get('enabled',True) and source['platform'] in enabled)
-                    if old and old['failures']>source.get('control_retry_limit',1000000):active=0
                     priority=max(-10,min(10,int(source.get('priority',0))))
                     if old is None:
                         inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
@@ -504,8 +503,13 @@ class ScheduleStore:
                 # scheduler's freshness ceiling. Never shorten server cooldowns.
                 if not health.get('consecutive_errors') and 'control_interval' in source:
                     health['next_check_at']=iso(max(stamp(record['checked_at'])+source['control_interval'],stamp(record.get('retry_after'))))
-                if health.get('consecutive_errors') and 'control_retry_delay' in source:
-                    health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+source['control_retry_delay']))
+                if health.get('consecutive_errors'):
+                    delay=source.get('control_retry_delay',0)
+                    if 'control_retry_limit' in source and health['consecutive_errors']>source['control_retry_limit']:
+                        # After the rapid-retry allowance, keep a timed recovery
+                        # probe. A failed source cannot require a manual reset.
+                        delay=max(delay,3600)
+                    health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+delay))
             completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
             self.execute('''UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
                 lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?''',
@@ -515,6 +519,22 @@ class ScheduleStore:
             from check_metrics import record as record_check
             record_check(self.execute,record,token,completed)
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
+
+    def control_sources(self):
+        # Control needs timestamps and settings, never the full per-reader
+        # health history or references for every source on every refresh.
+        source='source' if self.sqlite else 'source::jsonb'
+        health='health' if self.sqlite else 'health::jsonb'
+        rows=self.execute(f"""SELECT id,enabled,priority,next_check_at,failures,
+            COALESCE({source}->>'name',id) AS name,{source}->>'platform' AS platform,
+            {health}->>'last_checked_at' AS last_checked_at,
+            {health}->>'last_success_at' AS last_success_at,{health}->>'collector_status' AS status,
+            CAST({health}->>'actual_interval_seconds' AS DOUBLE PRECISION) AS actual_interval_seconds,
+            COALESCE(CAST({source}->>'control_interval' AS INTEGER),300) AS "interval",
+            COALESCE(CAST({source}->>'control_retry_limit' AS INTEGER),20) AS retry_limit,
+            COALESCE(CAST({source}->>'control_retry_delay' AS INTEGER),60) AS retry_delay
+            FROM runtime_schedule""").fetchall()
+        return [{**dict(row),'enabled':bool(row['enabled'])} for row in rows]
 
     def metrics(self, now):
         # Aggregate on the server, returning one compact row per platform

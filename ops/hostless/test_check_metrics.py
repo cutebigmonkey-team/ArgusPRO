@@ -25,6 +25,19 @@ class CheckMetricsTests(unittest.TestCase):
             ('p1','rss',99900),('p2','rss',99900),('p3','rss',99700),('p4','rss',8000),
         ])
 
+    def test_site_cycle_uses_distinct_receipts_and_keeps_raw_ids_private(self):
+        from check_metrics import site_cycle
+        self.db.execute('INSERT INTO runtime_check_events VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                        ('private-local','1','whatsapp',99900,'unsupported',0,0,None,None,None,0.))
+        roster={'a':'rss','c':'tiktok','missing':'rss','private-local':'whatsapp'}
+        summary,detail=site_cycle(self.db.execute,roster,self.now)
+        self.assertEqual((summary['registered'],summary['checked'],summary['missing'],summary['local_only']),
+                         (4,2,2,1))
+        self.assertNotIn('private-local',str(summary))
+        self.assertEqual(detail['checked_ids'],['a','c'])
+        self.assertEqual(detail['missing_ids'],['missing','private-local'])
+        self.assertEqual(detail['outside_roster_ids'],['b'])
+
     def test_summary_preserves_aggregates_and_transfers_no_source_rows(self):
         queries=[]
         def sql(query,params=()):

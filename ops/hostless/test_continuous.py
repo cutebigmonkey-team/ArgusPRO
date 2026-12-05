@@ -83,6 +83,40 @@ class CollectorLaneFairnessTests(unittest.TestCase):
         self.assertEqual(started[:5],['telegram-0','fast-0','browser-0','instagram','other'])
         self.assertEqual(started[5:],started[:5])
 
+    def test_cloud_allowlist_shares_one_slot_with_remaining_browser_sources(self):
+        db=sqlite3.connect(':memory:')
+        db.row_factory=sqlite3.Row
+        self.addCleanup(db.close)
+        schedule=ScheduleStore(db,sqlite=True)
+        rows=[{'id':str(i),'platform':platform,'url':f'https://example.org/{i}'}
+              for i,platform in enumerate(('facebook','facebook','vk','whatsapp'))]
+        schedule.sync({'sources':rows},{},{'facebook','vk','whatsapp'})
+        jobs=[]
+        def start(sources,**kwargs):
+            job=Job(sources,ready=False)
+            jobs.append((kwargs['lane'],job))
+            return job
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'facebook',
+                                    'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://oracle.example',
+                                    'ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture'}), \
+             patch('memory.pressure_level',return_value=('ok',{})):
+            loop.tick()
+            loop.tick()
+            self.assertEqual([lane for lane,_ in jobs],['cloud-browser'])
+            jobs[-1][1].ready=True
+            loop.tick()
+            self.assertEqual(jobs[-1][0],'browser-native-http')
+            self.assertEqual(len(loop.jobs),1)
+            for _ in range(3):
+                jobs[-1][1].ready=True
+                loop.tick()
+            self.assertEqual({r['id'] for _,job in jobs for r in job.sources},{s['id'] for s in rows})
+
     def test_soft_critical_shared_fast_slot_keeps_telegram_youtube_rss_and_pacing(self):
         db=sqlite3.connect(':memory:')
         db.row_factory=sqlite3.Row

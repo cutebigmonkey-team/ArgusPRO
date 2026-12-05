@@ -1,4 +1,8 @@
 """Compact durable check ledger; unknown historical windows remain null."""
+from collections import Counter
+import hashlib
+import json
+
 from source_health import effective_status,EMPTY,SKIPPED
 
 WINDOWS={'5m':300,'30m':1800,'1h':3600,'24h':86400}
@@ -31,6 +35,26 @@ def record(sql,row,token,checked):
         inserted=excluded.inserted,duplicates=excluded.duplicates,rejected=excluded.rejected,seconds=excluded.seconds''',
         (row['source_id'],token,row['platform'],checked,status,int(status in EMPTY|{'ok'}),
          int(bool(verified)),inserted,duplicate,rejected,row.get('seconds')))
+
+
+def site_cycle(sql, roster, end):
+    """One disjoint five-minute interval. Keep raw source IDs in owner-only evidence."""
+    start=end-300
+    events=sql('SELECT DISTINCT source_id,status FROM runtime_check_events WHERE checked_at>? AND checked_at<=?',
+               (start,end)).fetchall()
+    seen={r['source_id'] for r in events if r['status'] not in {'invalid_source','unsupported'}}
+    local={r['source_id'] for r in events}-seen
+    checked=sorted(roster.keys() & seen)
+    missing=sorted(roster.keys() - seen)
+    def digest(ids):
+        return hashlib.sha256(json.dumps(sorted(ids),separators=(',',':')).encode()).hexdigest()
+    summary={'start_epoch':start,'end_epoch':end,'registered':len(roster),'checked':len(checked),
+             'missing':len(missing),'local_only':len(roster.keys() & local),
+             'checked_by_platform':dict(Counter(roster[sid] for sid in checked)),
+             'missing_by_platform':dict(Counter(roster[sid] for sid in missing)),
+             'roster_sha256':digest(roster),'checked_sha256':digest(checked)}
+    return summary,{'start_epoch':start,'end_epoch':end,'checked_ids':checked,'missing_ids':missing,
+                    'local_only_ids':sorted(roster.keys() & local),'outside_roster_ids':sorted(seen-roster.keys())}
 
 
 def summarize(sql,now):
