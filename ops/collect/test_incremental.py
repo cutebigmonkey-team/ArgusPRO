@@ -39,6 +39,31 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(attempts[0]['tool'],'publisher_dated_headlines')
         self.assertEqual(checkpoint['url'],root)
 
+    def test_finance_home_card_survives_listing_rotation(self):
+        from datetime import timedelta
+        root='https://finance.mail.ru/'
+        source={'id':'sheet-d0dc59e920c0cddb256f82a4','platform':'mailru','url':root}
+        article=root+'article/top-5-bankovskih-vkladov-srokom-na-3-mesyaca-na-5-dekabrya-2026-69240814/'
+        key='mailru:1b7d47fa298ebb65e39c5ccee0623e0cc31036694334671a159db14d9ad6144a'
+        stamp=datetime.now(timezone.utc)-timedelta(minutes=10)
+        def card(url, date):
+            return (f'<div data-qa="ArticleTeaserContent"><div><div><span><span>'
+                    f'<time datetime="{date.isoformat()}"></time></span></span></div></div>'
+                    f'<h3><a href="{url}">Headline</a></h3></div>')
+        common=root+'article/shared-69240930/'
+        conflict=root+'article/conflict-69240931/'
+        home=('<a href="/news/">Все новости</a>'+card(article,stamp)+card(common,stamp)
+              +card(conflict,stamp)+card(root+'deposits/69240814/',stamp)
+              +card('https://news.mail.ru/article/other-69240932/',stamp))
+        news=card(common,stamp)+card(conflict,stamp-timedelta(minutes=1))
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                side_effect=[(home.encode(),root),(news.encode(),root+'news/')]) as read:
+            rows,status,attempts,checkpoint=collect(source,{},max_pages=2,max_posts=2)
+        self.assertEqual((status,read.call_count,attempts[0]['discovered_links']),('ok',2,2))
+        self.assertEqual({r['post_url'] for r in rows},{article,common})
+        self.assertEqual(next(r['canonical_key'] for r in rows if r['post_url']==article),key)
+        self.assertEqual(checkpoint['url'],root)
+
     def test_mail_finance_verified_link_reuses_one_reader_without_refreshing_ttl(self):
         from datetime import timedelta
         version_time=datetime.now(timezone.utc)-timedelta(minutes=4)
