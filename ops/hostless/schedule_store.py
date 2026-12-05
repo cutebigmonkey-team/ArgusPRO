@@ -312,6 +312,8 @@ class ScheduleStore:
         circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
         reader_pacing={}
+        free_counts={}
+        free_batch_size=None
         for row in first+rest:
             if len(chosen)>=limit:break
             source=sources[row['id']]
@@ -342,7 +344,18 @@ class ScheduleStore:
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
-            group=platform if pacing else urlsplit(source['url']).hostname
+            hold=json.loads(row['health']).get('free_probe_until') or 0
+            free_batch=hold>now and platform in ('facebook','instagram') and not pace
+            if free_batch:
+                if free_batch_size is None:
+                    from cloud_provider_chain import batch_size
+                    free_batch_size=max(1,min(12,batch_size()))
+                # These leases share the actual single free request in run.free_groups.
+                # Cost a new request at each batch boundary and keep all spool reservations.
+                if free_counts.get(platform,0)%free_batch_size:
+                    cost=1
+                    pacing=0
+            group=platform if pacing or free_batch else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
             if len(chosen)>=8 and estimated+cost>500: continue
@@ -357,7 +370,7 @@ class ScheduleStore:
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
                 leased={**source,'_lease_token':token}
-                hold=json.loads(row['health']).get('free_probe_until') or 0
+                if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
                 if hold>now:leased['_free_probe_until']=hold
                 chosen.append(leased)
                 if spacing:

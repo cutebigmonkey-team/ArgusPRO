@@ -30,7 +30,9 @@ class ExactPlatformTests(TestCase):
         unknown={**row('tiktok:fixture',published=None),'platform':'tiktok','discovered_at':'2026-01-20T16:00:00Z'}
         bad={**unknown,'id':'future','discovered_at':'2027-01-01T00:00:00Z'}
         with archive.db:
-            for item in (unknown,bad,{**unknown,'id':'sample','sample':True}):
+            for item in (unknown,bad,{**unknown,'id':'sample','sample':True},
+                         {**unknown,'id':'bad-time','discovered_at':'2026-01-20T16:00:00+0000'},
+                         {**unknown,'id':'too-long','url':'https://example.org/'+'x'*2050}):
                 archive.put(item)
         self.assertTrue(self.order.advance(archive))
         def documents():

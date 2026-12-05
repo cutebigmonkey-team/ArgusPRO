@@ -97,11 +97,14 @@ def projection(item):
 
 
 def discovered_undated(item):
+    url=item.get('url')
     if (item.get('published_at') or item.get('sample') or item.get('published_at_is_estimated')
-            or item.get('origin') not in ('general','dsns') or not url_ok(item.get('url'))):
+            or item.get('origin') not in ('general','dsns') or not url_ok(url)
+            or len(url)>2048 or any(ord(c)<32 for c in url)):
         return None
     stamp=item.get('discovered_at')
-    if not isinstance(stamp,str) or 'T' not in stamp:
+    if (not isinstance(stamp,str) or len(stamp)>64 or not re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})',stamp)):
         return None
     try:
         from recent_feed import epoch_us

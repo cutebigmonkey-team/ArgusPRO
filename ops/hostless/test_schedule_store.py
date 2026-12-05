@@ -27,6 +27,18 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_grouped_free_reserve_is_charged_once_per_network_batch(self):
+        from unittest.mock import patch
+        rows=[source(i,'instagram') for i in range(6)]
+        self.queue.sync({'sources':rows},{},{'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET health=?,latency=60',
+                           (json.dumps({'free_probe_until':9000}),))
+        self.db.commit()
+        with patch.dict('os.environ',{'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'4'}):
+            claimed=self.queue.claim(1000,limit=6,pace=False)
+        self.assertEqual(len(claimed),4)
+        self.assertTrue(all(s['_free_probe_until']==9000 for s in claimed))
+
     def test_late_staging_invalidates_the_completed_source_window(self):
         from check_metrics import site_cycle
         self.queue.sync({'sources':[source()]},{},{'rss'})
