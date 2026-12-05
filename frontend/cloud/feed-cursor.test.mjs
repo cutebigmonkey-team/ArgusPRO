@@ -18,9 +18,9 @@ test('descending true publication order, stable id ties, default 50 and dedup',(
   const a=read(respond), b=read(respond,{cursor:a.nextCursor});
   assert.equal(a.posts.length,50);
   assert.equal(a.totalMatched,86);
-  assert.equal(a.posts[0].id,'row-000');
-  assert.equal(a.posts.at(-1).id,'row-049');
-  assert.equal(b.posts[0].id,'row-050');
+  assert.equal(a.posts[0].id,'row-082');
+  assert.equal(a.posts.at(-1).id,'row-033');
+  assert.equal(b.posts[0].id,'row-032');
   assert.deepEqual(b.posts.slice(-3).map(p=>p.id),['old','estimated','undated']);
   assert.equal(b.nextCursor,null);
   assert.equal(new Set([...a.posts,...b.posts].map(p=>p.id)).size,86);
@@ -35,7 +35,7 @@ test('filters happen before slicing; cursor cannot cross origin or filters',()=>
   const q={search:'важливо',platform:'rss',from:'2026-02-12',to:'2026-02-12',keyword:'вибране',limit:1};
   const first=read(respond,q);
   assert.equal(first.totalMatched,2);
-  assert.deepEqual(read(respond,{...q,cursor:first.nextCursor}).posts.map(p=>p.id),['b']);
+  assert.deepEqual(read(respond,{...q,cursor:first.nextCursor}).posts.map(p=>p.id),['a']);
   assert.equal(read(respond,{...q,origin:'dsns',cursor:first.nextCursor}).error,'invalid_cursor');
   assert.equal(read(respond,{...q,platform:'telegram',cursor:first.nextCursor}).error,'invalid_cursor');
   assert.equal(read(respond,{...q,cursor:'malformed@'}).error,'invalid_cursor');
@@ -48,5 +48,20 @@ test('cursor is independent of retained anchor record and never repeats newer in
   const a=item('a'), b=item('b'), c=item('c');
   const first=read(model([a,b,c]),{limit:2});
   const changed=model([item('new',{published_at:'2026-02-13T00:00:00Z'}),a,c]);
-  assert.deepEqual(read(changed,{cursor:first.nextCursor,limit:2}).posts.map(p=>p.id),['c']);
+  assert.deepEqual(read(changed,{cursor:first.nextCursor,limit:2}).posts.map(p=>p.id),['a']);
+});
+
+test('compact, HOT and full archive select identical ties and preserve microseconds',()=>{
+  const tied=Array.from({length:630},(_,i)=>item('b'+String(i).padStart(4,'0'))).reverse();
+  const newer=item('a',{published_at:'2026-02-12T08:00:00.000001+00:00'});
+  const compact=read(model([newer,...tied.slice(0,149)]));
+  const hot=read(model([newer,...tied]));
+  assert.deepEqual(compact.posts.map(p=>p.id),hot.posts.map(p=>p.id));
+  assert.equal(hot.posts[0].id,'a');
+  assert.deepEqual(read(model([newer,...tied]),{cursor:compact.nextCursor}).posts.map(p=>p.id),tied.slice(49,99).map(p=>p.id));
+  const unicode=read(model([item('post:\uE000'),item('post:😀')]));
+  assert.deepEqual(unicode.posts.map(p=>p.id),['post:😀','post:\uE000']);
+  const oldCursor=compact.nextCursor;
+  const bits=JSON.parse(Buffer.from(oldCursor,'base64url').toString());bits[0]=1;
+  assert.equal(read(model(tied),{cursor:Buffer.from(JSON.stringify(bits)).toString('base64url')}).error,'invalid_cursor');
 });
