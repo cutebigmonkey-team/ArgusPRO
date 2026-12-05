@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from archive_index import ArchiveIndex,Rows
 import warm_index
+import platform_feed
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
@@ -35,6 +36,10 @@ class IndexedFeedJournal(FeedJournal):
         self._recent_verified=None
         self._hot_verified=None
         self._hot_checked_bucket=None
+        self._platform_order=None
+        self._platform_slot=0
+        self._platform_verified={}
+        self._platform_failed_until=0
         self._warm_read=warm_read
         self._warm_cache=warm_cache
         self._warm_verified_base=None
@@ -44,10 +49,24 @@ class IndexedFeedJournal(FeedJournal):
             self.base=store.read_json('catalog.json')
             self.head=store.read_json(HEAD)
             rows_put=0
+            # Only narrow tuples, not a second copy of canonical article data.
+            platform_bootstrap=[]
+            def flush_platform_bootstrap():
+                if self._platform_order is not None and platform_bootstrap:
+                    try:self._platform_order.apply_ranks(platform_bootstrap)
+                    except Exception:self._platform_reset()
+                platform_bootstrap.clear()
             last_beat=time.monotonic()
             def consume(row,*,initial=False):
                 nonlocal rows_put,last_beat
                 self.index.put(row,initial=initial)
+                if self._platform_order is not None:
+                    try:
+                        platform_bootstrap.append(self._platform_order.rank(row))
+                        if len(platform_bootstrap)>=1024:flush_platform_bootstrap()
+                    except Exception:
+                        platform_bootstrap.clear()
+                        self._platform_reset()
                 rows_put+=1
                 now=time.monotonic()
                 # Heartbeat every 2500 rows or 15s so Hostless logs show progress.
@@ -62,6 +81,7 @@ class IndexedFeedJournal(FeedJournal):
                 observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
             else:
                 self.index=ArchiveIndex(str(path))
+                if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':self._platform_open()
                 with self.index.db:
                     meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
                     checkpoint=meta.get(CHECKPOINT)
@@ -110,6 +130,12 @@ class IndexedFeedJournal(FeedJournal):
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
             self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
             self.verify_head()
+            # Cold replay already handled every canonical row; never decode
+            # those rows again for the optional projection. Do not mark the
+            # sidecar in sync until archive HEAD has actually been verified.
+            flush_platform_bootstrap()
+            if restored is None and self._platform_order is not None:
+                self._platform_order.ready=True
             if warm_read and self.base:
                 self._warm_verified_base=(warm_index.catalog_digest(self.base),checkpoint)
             # Historical live pages are already durable on Drive. Counting them
@@ -207,6 +233,7 @@ class IndexedFeedJournal(FeedJournal):
         self.snapshot={**self.snapshot,'items':Rows(self.index)}
         self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
         self._analytics=None
+        self._platform_apply(snapshot['items'])
 
     def deliver(self,package,report):
         if getattr(self,'invalid',False):
@@ -239,6 +266,10 @@ class IndexedFeedJournal(FeedJournal):
                 if self.store.read_json(HEAD)!=head or self.store.read_json('catalog.json')!=self.base:
                     raise ValueError('feed_changed_during_recovery')
             self.pages+=len(pages);self.bytes+=pages.size
+            # Only replay projections for pages already checksum verified and
+            # committed to the canonical index. The sidecar cannot affect ACK.
+            if self._platform_order is not None:
+                self._platform_apply(row for page in pages for row in page['items'])
         meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
         self.head=head;self.index_head=head
         self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:head}
@@ -338,6 +369,85 @@ class IndexedFeedJournal(FeedJournal):
         self._hot_checked_bucket=bucket
         return True
 
+    def _platform_reset(self):
+        order=self._platform_order
+        self._platform_order=None
+        self._platform_failed_until=time.monotonic()+300
+        # A broken optional sidecar must never govern archive ACK/recovery.
+        try:
+            if order is not None:order.close()
+        except Exception:
+            pass
+
+    def _platform_apply(self, rows):
+        if self._platform_order is None:
+            return
+        try:self._platform_order.apply(rows)
+        except Exception:self._platform_reset()
+
+    def _platform_open(self):
+        path=Path(self.directory.name)/'platform.sqlite'
+        try:
+            path.unlink(missing_ok=True)
+            self._platform_order=platform_feed.PlatformFeedOrder(path)
+        except Exception:
+            self._platform_reset()
+
+    def publish_platform_feeds(self):
+        if time.monotonic()<self._platform_failed_until:
+            return 'platform_feed_unavailable'
+        if self._platform_order is None:self._platform_open()
+        order=self._platform_order
+        if order is None:return 'platform_feed_unavailable'
+        try:
+            if not order.advance(self.index):
+                return 'platform_feed_backfill'
+        except Exception:
+            self._platform_reset()
+            return 'platform_feed_unavailable'
+
+        instant=datetime.now(timezone.utc)
+        failure=None
+        # At most two candidates/uploads/readbacks per shared writer turn.
+        # Rotate past any failing platform so other slices remain independent.
+        for _ in range(platform_feed.PUBLISH_PER_CYCLE):
+            platform=platform_feed.PLATFORMS[self._platform_slot]
+            self._platform_slot=(self._platform_slot+1)%len(platform_feed.PLATFORMS)
+            try:
+                value,raw=platform_feed.candidate(order,self.index,platform,self.index_head,instant)
+            except ValueError as exc:
+                if str(exc)=='platform_feed_projection_mismatch':
+                    self._platform_reset()
+                    return 'platform_feed_unavailable'
+                failure='platform_feed_unavailable'
+                continue
+            stamp=self._platform_verified.get(platform)
+            if stamp and stamp[0]==value['sha256'] and instant<stamp[1]+platform_feed.RENEW_AFTER:
+                continue
+            try:
+                self.verify_head()
+                filename=platform_feed.name(platform)
+                if stamp is None:
+                    old=self.store.read_bytes(filename,platform_feed.MAX_BYTES)
+                    if old is not None:
+                        try:
+                            prior=json.loads(old)
+                            published=datetime.fromisoformat(prior['generated_at'].replace('Z','+00:00'))
+                            if (prior.get('schema')==1 and published.utcoffset() is not None
+                                    and published<=instant<published+platform_feed.RENEW_AFTER
+                                    and all(prior.get(k)==value[k] for k in ('head','payload','sha256'))):
+                                self._platform_verified[platform]=(value['sha256'],published)
+                                continue
+                        except (TypeError,ValueError,AttributeError,KeyError):
+                            pass
+                self.store.put(filename,raw,mutable=True)
+                if self.store.read_bytes(filename,platform_feed.MAX_BYTES)!=raw:
+                    raise ValueError('platform_feed_readback')
+                self._platform_verified[platform]=(value['sha256'],instant)
+            except Exception:
+                failure='platform_feed_unavailable'
+        return failure
+
     def maintenance(self,report):
         # Throttled separately from microbatch delivery; streams rows from disk.
         # Compact/analytics must never block the sole archive writer: historical
@@ -355,6 +465,12 @@ class IndexedFeedJournal(FeedJournal):
             try:self.publish_hot_feed()
             except Exception:
                 skipped.append('hot_feed_unavailable')
+        if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':
+            try:
+                outcome=self.publish_platform_feeds()
+                if outcome:skipped.append(outcome)
+            except Exception:
+                skipped.append('platform_feed_unavailable')
 
         for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
             try:action()
@@ -379,5 +495,6 @@ class IndexedFeedJournal(FeedJournal):
         return self.monitor
 
     def close(self):
+        if self._platform_order is not None:self._platform_reset()
         if self.index is not None:self.index.close()
         self.directory.cleanup()

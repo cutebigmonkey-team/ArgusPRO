@@ -39,6 +39,47 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(attempts[0]['tool'],'publisher_dated_headlines')
         self.assertEqual(checkpoint['url'],root)
 
+    def test_mail_finance_verified_link_reuses_one_reader_without_refreshing_ttl(self):
+        from datetime import timedelta
+        version_time=datetime.now(timezone.utc)-timedelta(minutes=4)
+        root='https://finance.mail.ru/'
+        listing=root+'news/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        known={'url':root,'finance_news_link_verified_at':version_time.isoformat()}
+        head=(b'<a href="/news/">All news</a>',root)
+        article=(f'<div><time datetime="{version_time.isoformat()}">Publication</time>'
+                 '<a href="/article/latest-news-10000122/">New publication</a></div>').encode()
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                return_value=(article,listing)) as read:
+            rows,status,_,update=collect(source,known,window_hours=24,max_pages=5,max_posts=50)
+        self.assertEqual((status,len(rows)),('ok',1))
+        read.assert_called_once_with(listing)
+        self.assertEqual(update['finance_news_link_verified_at'],known['finance_news_link_verified_at'])
+        for malformed in (known|{'url':'https://example.test/'},known|{'finance_news_link_verified_at':'invalid'},
+                 known|{'finance_news_link_verified_at':(version_time-timedelta(minutes=31)).isoformat()},
+                 known|{'finance_news_link_verified_at':(version_time+timedelta(hours=1)).isoformat()}):
+            with self.subTest(malformed=malformed),patch('crawl_common.CrawlState.robots_allowed'), \
+                 patch('crawl_common.CrawlState.read',side_effect=[head,(article,listing)]) as read:
+                rows,status,_,update=collect(source,malformed,window_hours=24,max_pages=5,max_posts=50)
+                self.assertEqual((status,len(rows)),('ok',1))
+                self.assertEqual([c.args[0] for c in read.call_args_list],[root,listing])
+                self.assertNotEqual(update['finance_news_link_verified_at'],malformed['finance_news_link_verified_at'])
+
+    def test_mail_finance_warm_reader_does_not_retry_against_denial(self):
+        from urllib.error import HTTPError
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        known={'url':root,'finance_news_link_verified_at':datetime.now(timezone.utc).isoformat()}
+        def denied(crawl,url):
+            crawl.stopped=True
+            raise HTTPError(url,429,'rate limited',None,None)
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                autospec=True,side_effect=denied) as read,patch('news_sitemap.declared') as fallback:
+            rows,status,_,checkpoint=collect(source,known,max_pages=3)
+        self.assertEqual((rows,status,checkpoint),([],'http_429',None))
+        self.assertEqual([c.args[1] for c in read.call_args_list],[root+'news/'])
+        fallback.assert_not_called()
+
     def test_mail_finance_public_access_denial_stops_listing(self):
         from urllib.error import HTTPError
         root='https://finance.mail.ru/'
