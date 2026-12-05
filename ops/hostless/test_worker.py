@@ -88,6 +88,17 @@ class WorkerSafety(unittest.TestCase):
         self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',env)
         self.assertNotIn('ARGUS_CRAWLEE_CLOUD_TOKEN',env)
 
+    def test_hostless_forwards_clockworks_posts_flag_only_in_explicit_cloud_mode(self):
+        flag='ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS'
+        for cloud, value, expected in [('1','1','1'),('0','1',None),('1','0',None),
+                                       ('1','true',None),('1','private',None),('1',None,None)]:
+            with self.subTest(cloud=cloud,value=value):
+                settings={'ARGUS_CLOUD_PROVIDERS':cloud}
+                if value is not None:settings[flag]=value
+                with patch.dict(os.environ,settings,clear=True):
+                    env=worker.collector_environment('clockworks')
+                self.assertEqual(env.get(flag),expected)
+
     def test_hostless_forwards_verified_vk_comment_flag_only(self):
         from apify_store_vk import ACTOR, COMMENTS_FLAG
         settings={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_ACTOR_VK':ACTOR}

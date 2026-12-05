@@ -112,6 +112,9 @@ def collector_environment(run_id):
     # Actor-platform tokens only (Crawlee Cloud / Apify). Never forward social
     # logins, cookies, Drive OAuth, database URLs or X/VK bearer credentials.
     if env.get('ARGUS_CLOUD_PROVIDERS') == '1':
+        # The existing, budget-guarded Clockworks Free posts adapter is opt-in.
+        if os.environ.get('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS')=='1':
+            env['ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS']='1'
         if os.environ.get('ARGUS_APIFY_INSTAGRAM_PILOT')=='1':
             env['ARGUS_APIFY_INSTAGRAM_PILOT']='1'
         base=(os.environ.get('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()

@@ -102,7 +102,7 @@ class Child:
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
             '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
-        if lane in {'cloud-http-fallback','bootstrap-rss'}:
+        if lane in {'cloud-http-fallback','bootstrap-rss','idle-social-http'}:
             command.append('--http-only')
         if catchup:
             command.append('--backfill')
@@ -354,10 +354,11 @@ class Loop:
                 elif tick%5 in {1,3}:
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
                     lanes.append(('other',{'regular'},other_claim,None,{'instagram'}|starved))
-                    if hard_cloud and now>=self._idle_regular_after:
+                    idle_platforms=hard_cloud | {'x','tiktok'}
+                    if now>=self._idle_regular_after:
                         # The priority lane is absent in this phase. Use the
                         # same slot only after all normal lanes have had a turn.
-                        idle_regular=('other',{'regular'},1,hard_cloud,())
+                        idle_regular=('other',{'regular'},1,idle_platforms,())
                 else:
                     lanes.append(('other',{'regular'},other_claim,None,{'instagram'}))
                     lanes.append(('instagram',{'regular'},other_claim,{'instagram'},()))
@@ -400,7 +401,11 @@ class Loop:
                     catchup=catchup_for_lane(classes,memory_level=mem_level)
                     concurrency=2 if platforms=={'telegram'} and len(sources)>1 and mem_level=='ok' else 1
                     try:
-                        self.jobs[lane]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=lane)
+                        # Selective cloud must not strand a due native X/TikTok
+                        # source; the existing paced idle slot stays HTTP-only.
+                        child_lane=('idle-social-http' if spec is idle_regular and cloud
+                                    and sources[0]['platform'] not in hard_cloud else lane)
+                        self.jobs[lane]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=child_lane)
                     except TypeError:
                         # Older start() callables (tests) only accept sources.
                         self.jobs[lane]=self.start(sources)
