@@ -6,6 +6,9 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 """
 import hashlib
 import json
+import math
+import os
+import struct
 import time
 import uuid
 from datetime import datetime, timezone
@@ -15,6 +18,17 @@ from source_health import update, SKIPPED
 
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
+ASSEMBLY_PAGE = 16
+_CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
+                 'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
+
+
+def scheduling_class(source):
+    value=source.get('scheduling_class')
+    if value in {'fast','regular','browser'}:return value
+    if source['platform'] in {'telegram','youtube','rss','reddit','gdelt','mailru','rutube'}:return 'fast'
+    if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:return 'browser'
+    return 'regular'
 
 
 def stamp(value):
@@ -54,9 +68,18 @@ def repaired_timeout_retry(row, now):
         return False
 
 
+class ResultSpoolChanged(ValueError):
+    """The bounded spool snapshot could not be read back intact."""
+
+
 class ScheduleStore:
-    def __init__(self, connection, *, sqlite=False):
+    def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        self.changed_cycles = set()
+        if sqlite:
+            connection.create_function('argus_sha256_hex',1,lambda raw: hashlib.sha256(raw.encode('utf-8')).hexdigest(),
+                                       deterministic=True)
+        if not initialize:return
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_schedule (
             id TEXT PRIMARY KEY, source TEXT NOT NULL, health TEXT NOT NULL,
             next_check_at DOUBLE PRECISION NOT NULL, last_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -68,6 +91,7 @@ class ScheduleStore:
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_results (
             source_id TEXT PRIMARY KEY, token TEXT NOT NULL, payload TEXT NOT NULL,
             bytes INTEGER NOT NULL, created_at DOUBLE PRECISION NOT NULL)''')
+        self.execute('CREATE INDEX IF NOT EXISTS runtime_result_assembly_order ON runtime_results(created_at,source_id)')
         self.execute('CREATE INDEX IF NOT EXISTS runtime_due ON runtime_schedule(enabled,next_check_at,lease_until)')
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_dead_letters (
             source_id TEXT PRIMARY KEY, category TEXT NOT NULL, failures INTEGER NOT NULL,
@@ -75,6 +99,20 @@ class ScheduleStore:
         self.execute('''CREATE TABLE IF NOT EXISTS runtime_circuits (
             group_key TEXT PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL,
             failures INTEGER NOT NULL, updated_at DOUBLE PRECISION NOT NULL)''')
+        from check_metrics import initialize
+        initialize(self.execute,time.time())
+        self.execute('CREATE TABLE IF NOT EXISTS runtime_reader_pacing (group_key TEXT PRIMARY KEY,finished_at DOUBLE PRECISION NOT NULL,reserved_at DOUBLE PRECISION NOT NULL DEFAULT 0)')
+        # Persistent Apify spend ledger (survives Hostless restarts).
+        from apify_budget_store import ensure_schema
+        ensure_schema(self, sqlite=sqlite)
+
+    def record_check(self, row, token, checked):
+        from check_metrics import record
+        record(self.execute, row, token, checked)
+        if checked > 0 and row.get('status') not in SKIPPED:
+            # A slow child can stage a receipt after its window was published.
+            # Invalidations after a rolled-back transaction only trigger a read.
+            self.changed_cycles.add(math.ceil(checked / 300) * 300)
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -86,27 +124,73 @@ class ScheduleStore:
         health = state.get('incremental_polling', {})
         with self.transaction():
             self.execute('UPDATE runtime_schedule SET enabled=0')
-            for source in catalog['sources']:
-                old = self.execute('SELECT * FROM runtime_schedule WHERE id=?', (source['id'],)).fetchone()
-                current = health.get(source['id'], {})
-                if current.get('url') != source['url']: current = {}
-                active = int(source.get('enabled', True) and source['platform'] in enabled)
-                if old and old['failures'] > source.get('control_retry_limit',1000000):active=0
-                if old is None:
-                    self.execute('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',
-                                 (source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),source.get('priority',0)))
-                else:
-                    # A changed URL must never inherit the previous URL's cursor/health.
-                    changed = json.loads(old['source'])['url'] != source['url']
-                    self.execute('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',
-                                 (json.dumps(source),active,max(-10,min(10,int(source.get('priority',0)))),source['id']))
-                    if not old['failures'] and not old['lease_token'] and json.loads(old['source']).get('control_interval') != source.get('control_interval'):
-                        self.execute('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',
-                                     (old['last_completed_at']+source.get('control_interval',300),source['id']))
-                    pending = self.execute('SELECT source_id FROM runtime_results WHERE source_id=?',(source['id'],)).fetchone()
-                    if not pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
-                        self.execute('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',
-                                     (json.dumps(current),stamp(current.get('next_check_at')),stamp(current.get('last_checked_at')),stamp(current.get('last_checked_at')),source['id']))
+            sources=catalog['sources']
+            for offset in range(0,len(sources),128):
+                batch=sources[offset:offset+128];ids=[s['id'] for s in batch]
+                marks=','.join('?' for _ in ids)
+                existing={r['id']:r for r in self.execute('SELECT id,source,failures,lease_token,last_completed_at FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
+                pending={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results WHERE source_id IN ('+marks+')',ids).fetchall()}
+                inserts=[];updates=[];intervals=[];restored=[]
+                for source in batch:
+                    old=existing.get(source['id']);current=health.get(source['id'],{})
+                    if current.get('url')!=source['url']:current={}
+                    active=int(source.get('enabled',True) and source['platform'] in enabled)
+                    priority=max(-10,min(10,int(source.get('priority',0))))
+                    if old is None:
+                        inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
+                        continue
+                    previous=json.loads(old['source']);changed=previous['url']!=source['url']
+                    updates.append((json.dumps(source),active,priority,source['id']))
+                    if not old['failures'] and not old['lease_token'] and previous.get('control_interval')!=source.get('control_interval'):
+                        intervals.append((old['last_completed_at']+source.get('control_interval',300),source['id']))
+                    if source['id'] not in pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
+                        restored.append((json.dumps(current),stamp(current.get('next_check_at')),stamp(current.get('last_checked_at')),stamp(current.get('last_checked_at')),source['id']))
+                operations=[
+                    ('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',inserts),
+                    ('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',updates),
+                    ('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',intervals),
+                    ('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',restored)]
+                cursor=self.db.cursor()
+                try:
+                    for query,values in operations:
+                        if values:cursor.executemany(query if self.sqlite else query.replace('?','%s'),values)
+                finally:cursor.close()
+
+    def resume_free_readers(self,now,platforms):
+        """Only the free provider that actually returned an unproven empty page may
+        retry early. Preserve the old deadline for native and paid requests."""
+        if not platforms:return 0
+        expr=lambda field: f"json_extract(health,'$.{field}')" if self.sqlite else f"health::jsonb->>'{field}'"
+        allowed={'collection_failed','no_public_posts','unsupported_embed','not_configured',
+                 'actor_not_configured','budget_exhausted','usd_budget_exhausted','usage_unavailable',
+                 'source_interval','not_applicable','skipped'}
+        marks=','.join('?' for _ in platforms)
+        rows=self.execute(f"""SELECT id,source,next_check_at,{expr('engines')} AS engines,
+            {expr('last_checked_at')} AS checked,{expr('host_cooldown_until')} AS host_hold
+            FROM runtime_schedule WHERE enabled=1 AND failures>0 AND next_check_at>? AND lease_token IS NULL
+            AND {self._platform_sql()} IN ({marks}) AND {expr('collector_status')}='collection_failed'
+            AND {expr('free_probe_until')} IS NULL AND id NOT IN (SELECT source_id FROM runtime_results)""",
+            [now+300,*sorted(platforms)]).fetchall()
+        count=0
+        with self.transaction():
+            for row in rows:
+                source=json.loads(row['source'])
+                if ('control_retry_delay' in source or 'control_retry_limit' in source or
+                        stamp(row['host_hold'])>now or source.get('resolve_archived_publisher')):continue
+                recent={key:value.get('last_status') for key,value in json.loads(row['engines'] or '{}').items()
+                        if value.get('last_checked_at')==row['checked']}
+                if recent.get('crawlee_cloud')!='no_public_posts' or set(recent.values())-allowed:continue
+                # A stable stagger prevents a restart from issuing a simultaneous catalog sweep.
+                offset=int.from_bytes(hashlib.sha256(row['id'].encode()).digest()[:2],'big')%300
+                new_due=max(now+offset,stamp(row['checked'])+300)
+                modify=("json_set(health,'$.free_probe_until',?)" if self.sqlite else
+                        "jsonb_set(health::jsonb,'{free_probe_until}',to_jsonb(CAST(? AS double precision)))::text")
+                changed=self.execute(f"""UPDATE runtime_schedule SET health={modify},next_check_at=?
+                    WHERE id=? AND enabled=1 AND next_check_at=? AND lease_token IS NULL
+                    AND id NOT IN (SELECT source_id FROM runtime_results)""",
+                    (row['next_check_at'],new_due,row['id'],row['next_check_at']))
+                count+=changed.rowcount
+        return count
 
     def release_abandoned(self):
         # Called only after acquiring the archive-wide session lock: the prior
@@ -114,14 +198,67 @@ class ScheduleStore:
         self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0
             WHERE id NOT IN (SELECT source_id FROM runtime_results)''')
 
-    def claim(self, now, *, limit=32, lease_seconds=600):
-        if self.spool_bytes() >= MAX_SPOOL - MAX_RESULT: return []
-        rows = self.execute('''SELECT * FROM runtime_schedule WHERE enabled=1
+    def release_sources(self,sources):
+        # A finished child must never release a sibling lane's live lease.
+        with self.transaction():
+            for source in sources:
+                self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0
+                    WHERE id=? AND lease_token=? AND id NOT IN (SELECT source_id FROM runtime_results)''',
+                    (source['id'],source['_lease_token']))
+
+    def renew_sources(self,sources,until):
+        with self.transaction():
+            for source in sources:
+                self.execute('''UPDATE runtime_schedule SET lease_until=? WHERE id=? AND lease_token=?''',
+                             (until,source['id'],source['_lease_token']))
+
+    def _platform_sql(self,column='source'):
+        return f"json_extract({column},'$.platform')" if self.sqlite else f"{column}::jsonb->>'platform'"
+
+    def _claim_health_sql(self):
+        values=[]
+        for key in _CLAIM_HEALTH:
+            value=f"json_extract(health,'$.{key}')" if self.sqlite else f"health::jsonb->'{key}'"
+            values.extend((f"'{key}'",value))
+        function='json_object' if self.sqlite else 'jsonb_build_object'
+        suffix='' if self.sqlite else '::text'
+        return function+'('+','.join(values)+')'+suffix
+
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None):
+        # Reserve the worst-case result size BEFORE starting a source. A Drive
+        # outage cannot overfill SQL while an admitted child finishes its work.
+        reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
+            AND id NOT IN (SELECT source_id FROM runtime_results)''',(now,)).fetchone()['n']
+        limit=min(limit,max(0,(MAX_SPOOL-self.spool_bytes())//MAX_RESULT-reserved))
+        if not limit:return []
+        platform_sql=self._platform_sql()
+        filters=[]
+        params=[now,'%"repaired_timeout_retry"%',now]
+        for matches,operator in ((platforms,'IN'),(exclude_platforms,'NOT IN')):
+            if matches:
+                filters.append(f" AND {platform_sql} {operator} ("+','.join('?' for _ in matches)+')')
+                params.extend(sorted(matches))
+        # Exact source configuration integrity and all scheduling policy remain
+        # with the original Python checks; SQL only pre-filters known lanes.
+        rows = self.execute(f"""SELECT id,source,{self._claim_health_sql()} AS health,
+            next_check_at,last_reserved_at,last_completed_at,priority,latency
+            FROM runtime_schedule WHERE enabled=1
             AND (next_check_at<=? OR source LIKE ?)
             AND lease_until<=? AND id NOT IN (SELECT source_id FROM runtime_results)
-            ORDER BY priority DESC, last_reserved_at, next_check_at, id''',
-            (now,'%"repaired_timeout_retry"%',now)).fetchall()
-        rows=[row for row in rows if row['next_check_at']<=now or repaired_timeout_retry(row,now)]
+            {''.join(filters)}
+            ORDER BY priority DESC, last_reserved_at, next_check_at, id""",params).fetchall()
+        sources={row['id']:json.loads(row['source']) for row in rows}
+        rows=[row for row in rows if (row['next_check_at']<=now or repaired_timeout_retry(row,now))
+              and (classes is None or scheduling_class(sources[row['id']]) in classes)
+              and (platforms is None or sources[row['id']]['platform'] in platforms)
+              and sources[row['id']]['platform'] not in exclude_platforms
+              and (allowed_sources is None or allowed_sources.get(row['id']) == sources[row['id']])]
+        if not rows:return []
+        # Priority grants a bounded head start, never permanent precedence over
+        # an older eligible reservation. Stored Retry-After/circuits still gate
+        # eligibility above/below; no deadline is shortened by this ordering.
+        rows.sort(key=lambda row: (max(row['last_reserved_at'],row['next_check_at'])
+                                   - 30*max(-10,min(10,row['priority'])),row['id']))
         # Requests reorder only eligible work. Leases, retry deadlines, shared
         # circuits and acknowledgement remain authoritative, including retries.
         rows = sorted(rows, key=lambda row: not collection_requested(row, now))
@@ -131,9 +268,9 @@ class ScheduleStore:
         # Eligibility/cooldowns above and circuits below remain authoritative.
         groups = {}
         for row in rows:
-            platform=json.loads(row['source'])['platform']
+            platform=sources[row['id']]['platform']
             groups.setdefault(platform,[]).append(row)
-        first=[]
+        first=[];live_remainder=[]
         for candidates in groups.values():
             live=[]
             for row in candidates:
@@ -145,19 +282,61 @@ class ScheduleStore:
                         health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
                     live.append(row)
             requested=[row for row in candidates if collection_requested(row, now)]
-            first.append((requested or live or candidates)[0])
+            overdue=[row for row in candidates
+                     if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
+            # When a platform can afford only one reader, alternate an aged
+            # source with its fresh publisher. Persistent reservation times
+            # survive restart; admitting a live peer must not consume every
+            # turn while older eligible work waits forever.
+            last_turn=max(row['last_reserved_at'] for row in candidates)
+            last_live=max((row['last_reserved_at'] for row in live),default=-1)
+            aged=overdue if live and last_live>=last_turn else []
+            picked=(requested or aged or live or candidates)[0]
+            first.append(picked)
+            if live and picked['id']!=live[0]['id']:
+                live_remainder.append(live[0])
+        if len(first)>1:
+            # A single-platform lane already has its first choice. For mixed
+            # lanes, transfer only one reservation timestamp per platform; a
+            # recently leased (not currently due) peer must still count.
+            platform_sql=self._platform_sql()
+            platform_reserved={r['platform']:max(0,r['last_reserved_at']) for r in self.execute(f'''
+                SELECT {platform_sql} AS platform, MAX(last_reserved_at) AS last_reserved_at
+                FROM runtime_schedule WHERE enabled=1 GROUP BY 1''').fetchall()}
+            first.sort(key=lambda row:(not collection_requested(row,now),
+                platform_reserved.get(sources[row['id']]['platform'],0)-30*max(-10,min(10,row['priority'])),row['id']))
         reserved={row['id'] for row in first}
-        rest=[row for row in rows if row['id'] not in reserved]
+        live_ids={row['id'] for row in live_remainder}
+        rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
-        circuits={r['group_key']:r for r in self.execute('SELECT * FROM runtime_circuits').fetchall()}
+        circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
+        reader_pacing={}
+        free_counts={}
+        free_batch_size=None
         for row in first+rest:
-            source=json.loads(row['source'])
+            if len(chosen)>=limit:break
+            source=sources[row['id']]
+            platform=source['platform']
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(platform,0)
+            if spacing and platform not in reader_pacing:
+                reader_pacing[platform]=self.execute(
+                    'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
+            last=reader_pacing.get(platform)
+            # Instagram finished spacing kept short so 628 due sources rotate.
+            if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
             group_key=request_group(source)
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
-            if browser and browser_count>=3: continue
+            # Native browser contexts stay capped at 3. Cloud Actor batches may
+            # reserve more browser-class sources in one claim without local Playwright.
+            browser_cap=3
+            if os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+                raw=os.getenv('ARGUS_CLOUD_ACTOR_BATCH_SIZE')
+                try:browser_cap=max(3, min(12, int(raw) if raw is not None else 12))
+                except ValueError:browser_cap=12
+            if browser and browser_count>=browser_cap: continue
             cost=max(1,min(60,row['latency']))
             # Platform admission limits apply even with spare global slots.
             # Reserve their pacing cost before filling a batch; otherwise a
@@ -165,10 +344,21 @@ class ScheduleStore:
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
-            group=platform if pacing else urlsplit(source['url']).hostname
+            hold=json.loads(row['health']).get('free_probe_until') or 0
+            free_batch=hold>now and platform in ('facebook','instagram') and not pace
+            if free_batch:
+                if free_batch_size is None:
+                    from cloud_provider_chain import batch_size
+                    free_batch_size=max(1,min(12,batch_size()))
+                # These leases share the actual single free request in run.free_groups.
+                # Cost a new request at each batch boundary and keep all spool reservations.
+                if free_counts.get(platform,0)%free_batch_size:
+                    cost=1
+                    pacing=0
+            group=platform if pacing or free_batch else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
-            if len(chosen)>=limit or (len(chosen)>=8 and estimated+cost>500): continue
+            if len(chosen)>=8 and estimated+cost>500: continue
             token=uuid.uuid4().hex
             # Compare-and-set is the reservation. Another claimant can select
             # the same candidate but cannot obtain the same live lease.
@@ -179,13 +369,21 @@ class ScheduleStore:
                     (token,now+lease_seconds,now,row['id'],now,
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
-                chosen.append({**source,'_lease_token':token})
+                leased={**source,'_lease_token':token}
+                if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
+                if hold>now:leased['_free_probe_until']=hold
+                chosen.append(leased)
+                if spacing:
+                    self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
+                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(platform,now))
+                    reader_pacing[platform]={'finished_at':last['finished_at'] if last else 0,'reserved_at':now}
                 estimated+=cost;browser_count+=int(browser)
                 platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
                 probed.add(group_key)
         return chosen
 
     def stage(self, payload, now):
+        """Return True only for a newly durable result; False for an exact retry."""
         row=payload['record']; sid=row['source_id']; token=payload['token']
         posts=payload.get('posts')
         if not isinstance(posts,list) or any(not isinstance(p,dict) or any(not isinstance(p.get(k),str)
@@ -197,24 +395,43 @@ class ScheduleStore:
         size=len(raw.encode())
         if size>MAX_RESULT: raise ValueError('source_result_too_large')
         with self.transaction():
-            existing=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
+            lock='' if self.sqlite else ' FOR SHARE'
+            existing=self.execute('SELECT token FROM runtime_results WHERE source_id=?'+lock,(sid,)).fetchone()
             if existing:
-                if existing['token']==token:return
+                if existing['token']==token:
+                    # Only bind the payload for an actual retry with the same
+                    # token. The comparison is on encoded bytes, not JSON or
+                    # database text-collation equivalence.
+                    if self.sqlite:
+                        same_token='CAST(token AS BLOB)=CAST(? AS BLOB)'
+                        same_payload='CAST(payload AS BLOB)=CAST(? AS BLOB)'
+                    else:
+                        same_token="convert_to(token,'UTF8')=convert_to(?,'UTF8')"
+                        same_payload="convert_to(payload,'UTF8')=convert_to(?,'UTF8')"
+                    exact=self.execute(f'''SELECT 1 AS identical FROM runtime_results
+                        WHERE source_id=? AND {same_token} AND {same_payload}''',(sid,token,raw)).fetchone()
+                    if exact is not None:return False
                 raise ValueError('source_result_conflict')
-            source=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
-            if not source or source['lease_token']!=token:raise ValueError('expired_source_lease')
+            source=self.execute('SELECT source,lease_token,lease_until FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
+            if not source or source['lease_token']!=token or source['lease_until']<=now:raise ValueError('expired_source_lease')
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
             self.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',(sid,token,raw,size,now))
+            self.record_check(row,token,stamp(row.get('checked_at')) or now)
             self.observe_circuit(json.loads(source['source']),row,now)
+            if row['platform']=='instagram' and row['status'] not in SKIPPED:
+                self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at) VALUES(?,?) ON CONFLICT(group_key)
+                    DO UPDATE SET finished_at=excluded.finished_at''',('instagram',now))
             if row.get('started_at'):
                 self.execute('UPDATE runtime_schedule SET last_attempt_at=? WHERE id=?',(stamp(row['started_at']),sid))
+
+        return True
 
     def observe_circuit(self,source,record,now):
         # Quota and transient origin failures apply to sibling sources too.
         # Auth/robots failures remain source-specific and never disable a platform.
         key=request_group(source);status=record['status']
-        old=self.execute('SELECT * FROM runtime_circuits WHERE group_key=?',(key,)).fetchone()
+        old=self.execute('SELECT failures,updated_at,until_at FROM runtime_circuits WHERE group_key=?',(key,)).fetchone()
         transient=status in {'timeout','network_error','dns_error','connection_reset','http_502','http_503','http_504'}
         limited=status in {'http_429','rate_limited','gateway_rate_limited'}
         if not transient and not limited:
@@ -229,23 +446,101 @@ class ScheduleStore:
             DO UPDATE SET until_at=excluded.until_at,failures=excluded.failures,updated_at=excluded.updated_at''',
             (key,until,failures,now))
 
+    def _pending_metadata(self, after):
+        """Bounded FIFO metadata; JSON bodies for held rows stay on the server."""
+        if self.sqlite:
+            created='p.created_at'
+            digest='argus_sha256_hex(p.payload)'
+            marked="""instr(p.payload,'"bootstrap_stage_only"')>0"""
+            bootstrap="""json_object('marked',json_extract(p.payload,'$.record.bootstrap_stage_only'),
+                    'staged_url',json_extract(p.payload,'$.record.url'),'enabled',s.enabled,
+                    'current_url',json_extract(s.source,'$.url'))"""
+        else:
+            # Text-mode psycopg depends on extra_float_digits. Returning the
+            # 8-byte IEEE value encoded as hex preserves the exact timestamp for
+            # the FIFO keyset only, never for body identification.
+            created="encode(float8send(p.created_at),'hex') AS created_bits"
+            digest="encode(sha256(convert_to(p.payload,'UTF8')),'hex')"
+            marked="""strpos(p.payload,'"bootstrap_stage_only"')>0"""
+            bootstrap="""jsonb_build_object('marked',p.payload::jsonb->'record'->'bootstrap_stage_only',
+                    'staged_url',p.payload::jsonb->'record'->>'url','enabled',s.enabled,
+                    'current_url',s.source::jsonb->>'url')::text"""
+        resume='WHERE (created_at,source_id)>(?,?)' if after is not None else ''
+        args=(*after,ASSEMBLY_PAGE) if after is not None else (ASSEMBLY_PAGE,)
+        rows=self.execute(f"""WITH page AS (
+                SELECT source_id,token,bytes,created_at,payload FROM runtime_results
+                {resume} ORDER BY created_at,source_id LIMIT ?)
+            SELECT p.source_id,p.token,p.bytes,{created},{digest} AS payload_sha256,
+                CASE WHEN {marked} THEN {bootstrap} ELSE NULL END AS bootstrap
+            FROM page p LEFT JOIN runtime_schedule s ON s.id=p.source_id
+            ORDER BY p.created_at,p.source_id""",args).fetchall()
+        if self.sqlite:return rows
+        for row in rows:
+            bits=row.pop('created_bits')
+            row['created_at']=struct.unpack('!d',bytes.fromhex(bits))[0]
+        return rows
+
     def pending(self,max_bytes=16*1024**2):
-        result=[];size=0
-        for row in self.execute('SELECT source_id,bytes FROM runtime_results ORDER BY created_at,source_id').fetchall():
-            if result and size+row['bytes']>max_bytes:break
-            raw=self.execute('SELECT payload FROM runtime_results WHERE source_id=?',(row['source_id'],)).fetchone()
-            if raw:result.append(json.loads(raw['payload']));size+=row['bytes']
+        result=[];size=0;after=None
+        while True:
+            page=self._pending_metadata(after)
+            if not page:break
+            selected=[];stop=False
+            for row in page:
+                # Preserve original FIFO cap, including its first-item exception
+                # and the cap check before skipping a held later item.
+                if (result or selected) and size+row['bytes']>max_bytes:
+                    stop=True
+                    break
+                bootstrap=json.loads(row['bootstrap']) if row['bootstrap'] is not None else None
+                if bootstrap and bootstrap['marked'] and (not bootstrap['enabled']
+                        or bootstrap['current_url']!=bootstrap['staged_url']):
+                    continue
+                selected.append(row)
+                size+=row['bytes']
+            if selected:
+                marks=','.join('(?,?,?)' for _ in selected)
+                identity=('source_id','token','bytes')
+                byte_length=('length(CAST(payload AS BLOB))' if self.sqlite
+                             else "octet_length(convert_to(payload,'UTF8'))")
+                args=tuple(row[key] for row in selected for key in identity)
+                bodies={row['source_id']:row for row in self.execute(f"""
+                    SELECT source_id,payload FROM runtime_results
+                    WHERE (source_id,token,bytes) IN ({marks}) AND {byte_length}=bytes""",args).fetchall()}
+                for row in selected:
+                    body=bodies.get(row['source_id'])
+                    if body is None:
+                        # The owned SQL session normally excludes this. Never
+                        # assemble a different lease or body after the bounded read.
+                        raise ResultSpoolChanged('result_spool_changed_during_assembly')
+                    raw=body['payload'].encode('utf-8')
+                    if len(raw)!=row['bytes'] or hashlib.sha256(raw).hexdigest()!=row['payload_sha256']:
+                        raise ResultSpoolChanged('result_spool_payload_integrity_failed')
+                    result.append(json.loads(body['payload']))
+            if stop or len(page)<ASSEMBLY_PAGE:break
+            last=page[-1]
+            after=last['created_at'],last['source_id']
         return result
 
     def quarantine(self,source,category,now):
         # A bounded failure ledger (one row/source), never a successful cursor.
         # Retrying from the last archive checkpoint is safe after partial loss.
         with self.transaction():
+            from source_health import update
+            old=self.execute('SELECT health FROM runtime_schedule WHERE id=?',(source['id'],)).fetchone()
+            previous=json.loads(old['health']) if old else {}
+            rejected={'source_id':source['id'],'platform':source['platform'],'url':source['url'],
+                'status':category,'checked_at':iso(now),'new_keys':[],'canonical_keys':[],
+                'attempts':[{'tool':'result_transport','status':category,'posts':0}],'seconds':0,
+                'remaining_ranges':previous.get('remaining_ranges')}
+            health=update(previous,rejected,target_seconds=300)
+            next_check=max(now+3600,stamp(health.get('next_check_at')))
+            health['next_check_at']=iso(next_check)
             self.execute('''INSERT INTO runtime_dead_letters VALUES(?,?,1,?) ON CONFLICT(source_id)
                 DO UPDATE SET category=excluded.category, failures=runtime_dead_letters.failures+1,
                 last_failed_at=excluded.last_failed_at''',(source['id'],category,now))
-            self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0,next_check_at=?,failures=failures+1
-                WHERE id=? AND lease_token=?''',(now+3600,source['id'],source['_lease_token']))
+            self.execute('''UPDATE runtime_schedule SET lease_token=NULL,lease_until=0,next_check_at=?,failures=failures+1,health=?
+                WHERE id=? AND lease_token=?''',(next_check,json.dumps(health),source['id'],source['_lease_token']))
 
     def spool_bytes(self):
         return self.execute('SELECT COALESCE(SUM(bytes),0) AS n FROM runtime_results').fetchone()['n']
@@ -256,7 +551,7 @@ class ScheduleStore:
         for record in report['sources']:
             sid=record['source_id']; token=report.get('lease_tokens',{}).get(sid)
             if not token:continue  # backwards-compatible recovery of old batches
-            old=self.execute('SELECT * FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
+            old=self.execute('SELECT source,health,last_completed_at,latency FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
             result=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
             if not old or not result or result['token']!=token:raise ValueError('ack_lease_mismatch')
             health=json.loads(old['health'])
@@ -269,34 +564,77 @@ class ScheduleStore:
                 # scheduler's freshness ceiling. Never shorten server cooldowns.
                 if not health.get('consecutive_errors') and 'control_interval' in source:
                     health['next_check_at']=iso(max(stamp(record['checked_at'])+source['control_interval'],stamp(record.get('retry_after'))))
-                if health.get('consecutive_errors') and 'control_retry_delay' in source:
-                    health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+source['control_retry_delay']))
+                if health.get('consecutive_errors'):
+                    delay=source.get('control_retry_delay',0)
+                    if 'control_retry_limit' in source and health['consecutive_errors']>source['control_retry_limit']:
+                        # After the rapid-retry allowance, keep a timed recovery
+                        # probe. A failed source cannot require a manual reset.
+                        delay=max(delay,3600)
+                    health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+delay))
             completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
             self.execute('''UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
                 lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?''',
                 (json.dumps(health),stamp(health.get('next_check_at')),completed,
                  .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
             self.execute('DELETE FROM runtime_results WHERE source_id=? AND token=?',(sid,token))
+            self.record_check(record,token,completed)
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
 
+    def control_sources(self):
+        # Control needs timestamps and settings, never the full per-reader
+        # health history or references for every source on every refresh.
+        source='source' if self.sqlite else 'source::jsonb'
+        health='health' if self.sqlite else 'health::jsonb'
+        rows=self.execute(f"""SELECT id,enabled,priority,next_check_at,failures,
+            COALESCE({source}->>'name',id) AS name,{source}->>'platform' AS platform,
+            {health}->>'last_checked_at' AS last_checked_at,
+            {health}->>'last_success_at' AS last_success_at,{health}->>'collector_status' AS status,
+            CAST({health}->>'actual_interval_seconds' AS DOUBLE PRECISION) AS actual_interval_seconds,
+            COALESCE(CAST({source}->>'control_interval' AS INTEGER),300) AS "interval",
+            COALESCE(CAST({source}->>'control_retry_limit' AS INTEGER),20) AS retry_limit,
+            COALESCE(CAST({source}->>'control_retry_delay' AS INTEGER),60) AS retry_delay
+            FROM runtime_schedule""").fetchall()
+        return [{**dict(row),'enabled':bool(row['enabled'])} for row in rows]
+
     def metrics(self, now):
-        rows=self.execute('SELECT * FROM runtime_schedule').fetchall()
-        pending=self.execute('SELECT COUNT(*) AS n,MIN(created_at) AS oldest FROM runtime_results').fetchone()
-        pending_ids={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results').fetchall()}
-        platforms={}
-        for row in rows:
-            p=platforms.setdefault(json.loads(row['source'])['platform'],dict(registered=0,active=0,due=0,leased=0,pending_results=0))
-            p['registered']+=1;p['active']+=row['enabled']
-            p['due']+=int(bool(row['enabled']) and row['next_check_at']<=now)
-            p['leased']+=int(row['lease_until']>now)
-            p['pending_results']+=int(row['id'] in pending_ids)
-        return {'registered':len(rows),'active':sum(r['enabled'] for r in rows),
+        # Aggregate on the server, returning one compact row per platform
+        # rather than transmitting every source/configuration/health object.
+        platform=self._platform_sql('s.source')
+        rows=self.execute(f"""WITH queued AS (
+            SELECT {platform} AS platform,s.enabled,s.last_attempt_at,
+                CASE WHEN s.next_check_at<=? THEN 1 ELSE 0 END AS due_any,
+                CASE WHEN s.enabled=1 AND s.next_check_at>0 AND s.next_check_at<=?
+                     THEN ?-s.next_check_at ELSE -1 END AS due_lag,
+                CASE WHEN s.lease_until>? THEN 1 ELSE 0 END AS leased,
+                CASE WHEN r.source_id IS NOT NULL THEN 1 ELSE 0 END AS pending_result
+            FROM runtime_schedule s LEFT JOIN runtime_results r ON r.source_id=s.id)
+            SELECT platform,COUNT(*) AS registered,SUM(enabled) AS active,
+                SUM(enabled*due_any) AS due_any,SUM(CASE WHEN due_lag>=0 THEN 1 ELSE 0 END) AS due,
+                SUM(leased) AS leased,SUM(pending_result) AS pending_results,
+                SUM(CASE WHEN due_lag>=300 THEN 1 ELSE 0 END) AS overdue_5m,
+                SUM(CASE WHEN due_lag>=1800 THEN 1 ELSE 0 END) AS overdue_30m,
+                SUM(CASE WHEN due_lag>=3600 THEN 1 ELSE 0 END) AS overdue_60m,
+                MAX(due_lag) AS oldest_due_seconds,MAX(last_attempt_at) AS last_attempt_at
+            FROM queued GROUP BY platform ORDER BY platform""",(now,now,now,now)).fetchall()
+        platforms={}; due_any=0; last_attempts=[]
+        for raw in rows:
+            row=dict(raw)
+            platform=row.pop('platform')
+            due_any+=row.pop('due_any')
+            last_attempts.append(row.pop('last_attempt_at'))
+            row['oldest_due_seconds']=max(0,row['oldest_due_seconds'])
+            platforms[platform]=row
+        pending=self.execute('''SELECT COUNT(*) AS n,MIN(created_at) AS oldest,
+            COALESCE(SUM(bytes),0) AS bytes FROM runtime_results''').fetchone()
+        def total(key):return sum(row[key] for row in platforms.values())
+        return {'registered':total('registered'),'active':total('active'),
                 'platform_queues':platforms,
                 'dead_letters':self.execute('SELECT COUNT(*) AS n FROM runtime_dead_letters').fetchone()['n'],
-                'pending_results':pending['n'],'pending_bytes':self.spool_bytes(),
+                'pending_results':pending['n'],'pending_bytes':pending['bytes'],
                 'oldest_pending_seconds':max(0,now-pending['oldest']) if pending['oldest'] else 0,
-                'leased':sum(r['lease_until']>now for r in rows),
+                'leased':total('leased'),
                 'open_circuits':self.execute('SELECT COUNT(*) AS n FROM runtime_circuits WHERE until_at>?',(now,)).fetchone()['n'],
-                'oldest_due_seconds':max((max(0,now-r['next_check_at']) for r in rows if r['enabled'] and r['next_check_at']>0),default=0),
-                'due':sum(r['enabled'] and r['next_check_at']<=now for r in rows),
-                'last_attempt_at':max((r['last_attempt_at'] for r in rows),default=0)}
+                'oldest_due_seconds':max((row['oldest_due_seconds'] for row in platforms.values()),default=0),
+                'due':due_any,'overdue_5m':total('overdue_5m'),'overdue_30m':total('overdue_30m'),
+                'overdue_60m':total('overdue_60m'),
+                'last_attempt_at':max(last_attempts,default=0)}

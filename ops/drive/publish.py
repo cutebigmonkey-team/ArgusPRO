@@ -28,22 +28,51 @@ def load_snapshot(store, catalog=None):
     return replay(store,load_base_snapshot(store,catalog))
 
 
-def load_base_snapshot(store, catalog=None):
+def load_base_snapshot(store, catalog=None, *, item_consumer=None):
     if catalog is None:
         catalog = store.read_json('catalog.json')
     if not catalog: return {'items':[], 'packages':[], 'updated_at':None}
     if catalog.get('format') == PARTITIONED_FORMAT:
-        snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'])
-        if len(snapshot['items'])!=catalog['posts'] or len(snapshot['packages'])!=catalog['packages']:
+        count=0
+        def consume(item):
+            nonlocal count
+            count+=1;item_consumer(item)
+        snapshot=read_parts(store,catalog['snapshot_parts'],catalog['snapshot_sha256'],
+                            item_consumer=consume if item_consumer is not None else None)
+        if (count if item_consumer is not None else len(snapshot['items']))!=catalog['posts'] or len(snapshot['packages'])!=catalog['packages']:
             raise ValueError('Archive catalog count mismatch')
         return snapshot
     if catalog.get('format') != FORMAT: raise ValueError('Unsupported cloud catalog')
-    snapshot = store.read_json(catalog['snapshot_name'])
-    if snapshot is None or hashlib.sha256(encoded(snapshot)).hexdigest() != catalog['snapshot_sha256']:
+    import io
+    from stream_json import load
+    raw=store.read_bytes(catalog['snapshot_name'],MAX_JSON)
+    if raw is None or hashlib.sha256(raw).hexdigest()!=catalog['snapshot_sha256']:
         raise ValueError('Stored snapshot integrity check failed')
-    return snapshot
+    with io.TextIOWrapper(io.BytesIO(raw),encoding='utf-8') as text:
+        return load(text,item_consumer=item_consumer)
 
-def commit_snapshot(store, snapshot, raw, *, base=None, previous=None):
+
+def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None, compaction_observe=None):
+    if raw is None:
+        from drive_store import encoded_file,write_file_parts
+        with tempfile.TemporaryFile(mode='w+b') as spool:
+            sha,size=encoded_file(snapshot,spool)
+            if compaction_observe is not None:
+                from drive_store import PART_BYTES, MAX_PARTS
+                cap=PART_BYTES*MAX_PARTS
+                compaction_observe('feed_compaction_serialized',snapshot_bytes=size,
+                                   cap_bytes=cap,over_cap=size>cap)
+            catalog={'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
+                     'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
+            if size>MAX_JSON:
+                catalog.update(format=PARTITIONED_FORMAT,snapshot_parts=write_file_parts(store,spool,size))
+            else:
+                spool.seek(0);name='snapshot-'+sha+'.json'
+                catalog.update(format=FORMAT,snapshot_name=name,snapshot_id=store.put(name,spool.read()))
+            if base is not None and store.read_json('catalog.json')!=base:
+                raise ValueError('Archive changed during import; retry collected package')
+            store.json('catalog.json',catalog,mutable=True)
+        return
     sha = hashlib.sha256(raw).hexdigest()
     catalog = {'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],
                'posts':len(snapshot['items']),'packages':len(snapshot['packages'])}
@@ -61,7 +90,8 @@ def commit_snapshot(store, snapshot, raw, *, base=None, previous=None):
     store.json('catalog.json',catalog,mutable=True)
 
 def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False,
-            previous_snapshot=None,commit_callback=None):
+            previous_snapshot=None,commit_callback=None,import_time=None):
+    imported=timestamp(import_time) if import_time is not None else now()
     store.assert_private()
     base = store.read_json('catalog.json')
     previous = previous_snapshot if previous_snapshot is not None else load_snapshot(store, base)
@@ -72,8 +102,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             origins = catalog_origins(store,register=not manifest['sample'])
             package_id = manifest['package_id']
             if package_id in previous['packages']:
+                # Retried packages must still expose a concrete delta list. Missing
+                # collection_deltas used to raise archive_delta_unavailable and
+                # permanently stall Hostless pending_results / RAM drain.
+                keys = (previous.get('collection_deltas') or {}).get(package_id)
                 return {'status':'already_imported','posts':len(previous['items']),
-                        'new_keys':previous.get('collection_deltas', {}).get(package_id)}
+                        'new_keys':[] if keys is None else list(keys)}
             observations = posts
             if changes_only:
                 from publish_hourly import changes
@@ -106,16 +140,24 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     'text':post['text'],'published_at':post['published_at'],'observed_at':post['observed_at'],
                     'discovered_at':timestamp(post.get('discovered_at') or post['observed_at']),
                     'collected_at':timestamp(post.get('collected_at') or post['observed_at']),
-                    'imported_at':now(),'sample':manifest['sample'],'tool':post.get('tool') or post.get('capture_mode',''), 'files':files,
+                    'imported_at':imported,'sample':manifest['sample'],'tool':post.get('tool') or post.get('capture_mode',''), 'files':files,
                     'source_id':post.get('source_id',''),'source_url':post.get('source_url',''),
                     'source_name':str(post.get('source_name',''))[:1000],
                     'outbound_social_links':validated_urls(post.get('outbound_social_links',[])),
                     'outbound_profile_links':profile_links(post.get('outbound_profile_links',[])),
                     'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
-                for field in ('source_match','capture_mode','publisher_embed_url'):
+                for field in ('source_match','capture_mode','provider','publisher_embed_url','gdelt_seen_at'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
+                if not items[archive_id].get('provider'):
+                    mode = str(post.get('capture_mode') or post.get('tool') or '')
+                    if mode == 'apify':
+                        items[archive_id]['provider'] = 'apify'
+                    elif mode in {'crawlee_cloud', 'oracle'}:
+                        items[archive_id]['provider'] = 'oracle'
+                    elif mode:
+                        items[archive_id]['provider'] = 'native'
                 # Keep verified API identities across archive normalization and
                 # subsequent observations which omit optional metadata.
                 for field in ('platform_post_id','conversation_id'):
@@ -136,6 +178,10 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     if isinstance(analysis_text, str) and analysis_text.strip():
                         saved['video_analysis_text'] = analysis_text[:20000]
                         saved['text'] = video_caption(saved['text'], saved['video_analysis_text'])
+                if post['platform']=='vk' and post.get('apify_store_contract') and post.get('public_comments'):
+                    from apify_store_vk import archived_comments
+                    if comments := archived_comments(post):
+                        items[archive_id]['public_comments']=comments
                 if post['platform']=='facebook':
                     saved=items[archive_id]
                     if post.get('public_comments'):
@@ -177,12 +223,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                 changed = not old or any(old.get(f) != merged.get(f) for f in
                     ('text','published_at','url','files','media_urls','origin','public_comments',
                      'instagram_comments','outbound_social_links','outbound_profile_links','text_may_be_truncated','video_analysis_text'))
-                merged['updated_at'] = now() if changed else old.get('updated_at') or old.get('imported_at') or old['observed_at']
+                merged['updated_at'] = imported if changed else old.get('updated_at') or old.get('imported_at') or old['observed_at']
                 items[archive_id] = merged
             # The archive view is ordered by first retained discovery. Refetching
             # old material must not reorder unchanged records and their chunks.
             snapshot = {'items':sorted(items.values(),key=lambda p:(p.get('discovered_at') or p['observed_at'],p['id']),reverse=True),
-                        'packages':previous['packages']+[package_id],'updated_at':now()}
+                        'packages':previous['packages']+[package_id],'updated_at':imported}
             if previous.get('live_checkpoint'):snapshot['live_checkpoint']=previous['live_checkpoint']
             # Couple insertion deltas to the same atomic catalog pointer as the posts.
             deltas = previous.get('collection_deltas', {}).copy()
@@ -194,7 +240,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             # Keep original validated publication metadata, including historical versions.
             store.json('package-'+package_id+'.json', {'manifest':manifest,'posts':posts})
             if commit_callback:commit_callback(snapshot,previous,base)
-            else:commit_snapshot(store, snapshot, encoded(snapshot), base=base, previous=previous)
+            else:commit_snapshot(store, snapshot, base=base, previous=previous)
             return {'status':'imported','posts':len(items),'packages':len(snapshot['packages']), 'new_keys':new_keys}
 
 def monitor(store, results, state):
@@ -228,6 +274,13 @@ def confirm_collection(snapshot, result, report):
     aliases = archive_identities(snapshot['items'])
     index = {p['id']:p for p in snapshot['items']}
     verified_at = dt.datetime.now(dt.timezone.utc)
+    report['archive_verified_at']=verified_at.isoformat()
+    report['platform_insertions']={}
+    for sid in inserted:
+        item=index[sid]
+        # A retry may start hours after normalization. Only readback attests
+        # durable visibility; first_archived_at is legacy import-attempt metadata.
+        report['platform_insertions'].setdefault(item['platform'],{})[sid]=verified_at.isoformat()
     for row in report['sources']:
         row['new_keys'] = [k for k in row['canonical_keys'] if aliases[k] in inserted]
         saved_ids = {aliases[k] for k in row['canonical_keys']}

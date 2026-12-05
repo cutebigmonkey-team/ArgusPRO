@@ -1,0 +1,500 @@
+"""Existing journal protocol with a disposable disk index instead of a RAM archive.
+
+One delivery lane owns this instance and its Drive client. SQL pending/leases
+remain exclusively owned by the supervisor, never by the delivery thread.
+"""
+import copy
+import json
+import os
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from archive_index import ArchiveIndex,Rows
+import warm_index
+import platform_feed
+from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
+from publish import load_base_snapshot,publish,confirm_collection,now
+from storage import validate_package
+from verified_replay import VerifiedReplay
+from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate, feed_digest
+from recent_feed import HOT_NAME as HOT_FEED, HOT_MAX_BYTES, hot_candidate
+
+# The online write/compaction budget is not a startup limit. Previous
+# runtimes did not count inherited pages toward their write budget. Keep a
+# separate bound for cold recovery while preserving the same scratch cap.
+MAX_BOOTSTRAP_PAGES=2048
+
+
+class IndexedFeedJournal(FeedJournal):
+    def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True,warm_read=False,warm_cache=None):
+        self.store=store
+        self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
+        self.index=None
+        self._analytics=None
+        self._analytics_sources=None
+        self._recent_verified=None
+        self._hot_verified=None
+        self._hot_checked_bucket=None
+        self._platform_order=None
+        self._platform_slot=0
+        self._platform_verified={}
+        self._platform_failed_until=0
+        self._warm_read=warm_read
+        self._warm_cache=warm_cache
+        self._warm_verified_base=None
+        try:
+            path=Path(self.directory.name)/'archive.sqlite'
+            observe('index_bootstrap_before')
+            self.base=store.read_json('catalog.json')
+            self.head=store.read_json(HEAD)
+            rows_put=0
+            # Only narrow tuples, not a second copy of canonical article data.
+            platform_bootstrap=[]
+            def flush_platform_bootstrap():
+                if self._platform_order is not None and platform_bootstrap:
+                    try:self._platform_order.apply_ranks(platform_bootstrap)
+                    except Exception:self._platform_reset()
+                platform_bootstrap.clear()
+            last_beat=time.monotonic()
+            def consume(row,*,initial=False):
+                nonlocal rows_put,last_beat
+                self.index.put(row,initial=initial)
+                if self._platform_order is not None:
+                    try:
+                        platform_bootstrap.append(self._platform_order.rank(row))
+                        if len(platform_bootstrap)>=1024:flush_platform_bootstrap()
+                    except Exception:
+                        platform_bootstrap.clear()
+                        self._platform_reset()
+                rows_put+=1
+                now=time.monotonic()
+                # Heartbeat every 2500 rows or 15s so Hostless logs show progress.
+                if rows_put%2500==0 or now-last_beat>=15:
+                    observe('index_bootstrap_progress',rows=rows_put,pages=0)
+                    last_beat=now
+            restored=self._restore_warm(path,observe) if warm_read else None
+            if restored is not None:
+                self.index=ArchiveIndex(str(path),restored=True,track_sources=True)
+                meta=restored.meta;checkpoint=restored.base_checkpoint
+                boot_pages=restored.replayed_pages;rows_put=self.index.count()
+                observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
+            else:
+                self.index=ArchiveIndex(str(path),track_sources=True)
+                if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':self._platform_open()
+                with self.index.db:
+                    meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
+                    checkpoint=meta.get(CHECKPOINT)
+                    floor=sequence(checkpoint);cursor=self.head
+                    # Walk the chain backwards, but apply every page in chronological
+                    # order. Keep one bounded scratch window; if it fills, retain
+                    # only the immutable references for older pages and re-verify
+                    # those on readback. Small archives still fetch each page once.
+                    boot_pages=0
+                    older=[]
+                    def apply_page(page):
+                        for row in page['items']:consume(row)
+                        package=page.get('package_id')
+                        if package and package not in meta['packages']:meta['packages'].append(package)
+                        if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+                        meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+                    with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+                        while sequence(cursor)>floor:
+                            if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
+                            page=read_page(store,cursor)
+                            if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+                            if not older:
+                                try:
+                                    pages.append(page)
+                                except ValueError as error:
+                                    if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
+                                        raise
+                                    older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                            else:
+                                older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                            cursor=page.get('previous')
+                            boot_pages+=1
+                            observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
+                            del page
+                        if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                        for reference in reversed(older):
+                            apply_page(read_page(store,reference))
+                        for page in pages:
+                            apply_page(page)
+                            del page
+            # A warm cache may already contain a descendant of the canonical
+            # compacted base. Diagnostics count from the verified base, not the
+            # cache manifest head or from this worker's startup head.
+            self.compaction_base_sequence=sequence(checkpoint)
+            meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
+            self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
+            self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
+            self.verify_head()
+            # Cold replay already handled every canonical row; never decode
+            # those rows again for the optional projection. Do not mark the
+            # sidecar in sync until archive HEAD has actually been verified.
+            flush_platform_bootstrap()
+            if restored is None and self._platform_order is not None:
+                self._platform_order.ready=True
+            if warm_read and self.base:
+                self._warm_verified_base=(warm_index.catalog_digest(self.base),checkpoint)
+            # Historical live pages are already durable on Drive. Counting them
+            # toward compaction forced a full catalog rewrite before collectors
+            # could deliver and exhausted the single Free-tier archive writer.
+            self.compacted=time.monotonic();self.pages=0;self.bytes=0
+            self.last_write_seconds=None;self.verified_state=None;self.monitor=None;self.catalog=None
+            self.cursor=None
+            if restore_cursors:self.restore_cursors()
+            # Analytics is deferred until first maintenance publish — startup only
+            # needs the dedup identity index for safe fresh collection.
+            self._analytics_sources=(store.read_json('sources.json') or {}).get('sources',[])
+            self._analytics_ready=False
+            self.changed=[];self.reconciled=False
+            observe('index_bootstrap_after',rows=rows_put,pages=boot_pages)
+        except BaseException:
+            self.close();raise
+
+    def _warm_binding(self,base,head,schema):
+        return {'folder':self.store.root,'catalog_sha':warm_index.catalog_digest(base),
+                'head':head,'schema_sha':schema}
+
+    @staticmethod
+    def _apply_warm_page(db,meta,page):
+        for item in page['items']:ArchiveIndex.put_on(db,item)
+        package=page.get('package_id')
+        if package and package not in meta['packages']:meta['packages'].append(package)
+        if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+        meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+
+    def _warm_cache_store(self):
+        cache=self._warm_cache
+        if cache is None:return None
+        if cache.root==self.store.root or cache.archive_root!=self.store.root:
+            raise ValueError('warm_cache_folder_mismatch')
+        return cache
+
+    def _restore_warm(self,path,observe):
+        if not self.base:return None
+        try:
+            cache=self._warm_cache_store()
+            if cache is None:return None
+            schema_index=ArchiveIndex(':memory:')
+            try:schema=warm_index.sqlite_schema_digest(schema_index.db)
+            finally:schema_index.close()
+            binding=self._warm_binding(self.base,self.head,schema)
+            current=lambda:self._warm_binding(self.store.read_json('catalog.json'),self.store.read_json(HEAD),schema)
+            return warm_index.restore_descendant(cache,path,binding,current,archive=self.store,
+                                                 apply_page=self._apply_warm_page,enabled=True)
+        except Exception as error:
+            # Cache is strictly optional; full canonical replay remains unchanged.
+            observe('index_bootstrap_warm_fallback',code=type(error).__name__)
+            return None
+
+    def seed_warm_index(self,*,enabled=False):
+        """Proposed manual fenced maintenance step; never called by startup/delivery."""
+        if not enabled or not self._warm_verified_base or self.index_head!=self.head:
+            return False
+        cache=self._warm_cache_store()
+        if cache is None:return False
+        catalog_sha,checkpoint=self._warm_verified_base
+        schema=warm_index.sqlite_schema_digest(self.index.db)
+        binding=self._warm_binding(self.base,self.head,schema)
+        if catalog_sha!=binding['catalog_sha']:return False
+        self.verify_head()
+        current=lambda:self._warm_binding(self.store.read_json('catalog.json'),self.store.read_json(HEAD),schema)
+        meta={k:v for k,v in self.snapshot.items() if k!='items'}
+        return warm_index.publish(cache,self.index.db,meta,binding,current,
+                                  verified_catalog=self.base,base_checkpoint=checkpoint,enabled=True)
+
+    @property
+    def analytics(self):
+        if self._analytics is None:
+            from analytics_snapshot import AnalyticsIndex
+            sources=self.catalog.get('sources') if isinstance(self.catalog,dict) else None
+            self._analytics=AnalyticsIndex(self.index.rows(),sources or self._analytics_sources or [])
+        return self._analytics
+
+    @analytics.setter
+    def analytics(self,value):
+        self._analytics=value
+
+    def restore_cursors(self):
+        from cursor_journal import CursorJournal
+        self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
+        # Historical cursor pages are durable; compact only growth from this process.
+        self.cursor.pages=0;self.cursor.bytes=0;self.cursor.compacted=time.monotonic()
+
+    def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None):
+        # Existing upload, page integrity, fencing and final HEAD readback protocol.
+        FeedJournal.commit(self,snapshot,previous,base,push_receipt=push_receipt,assessment=assessment)
+        with self.index.db:
+            for item in snapshot['items']:self.index.put(item)
+        self.changed=snapshot['items']
+        self.snapshot={**self.snapshot,'items':Rows(self.index)}
+        self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
+        self._analytics=None
+        self._platform_apply(snapshot['items'])
+
+    def deliver(self,package,report):
+        if getattr(self,'invalid',False):
+            self.reconcile()
+        try:return self._deliver(package,report)
+        except BaseException:
+            # A lost HEAD acknowledgement is ambiguous: rebuild from Drive
+            # before retry, never advance SQL or guess that the upload failed.
+            self.invalid=True;raise
+
+    def reconcile(self):
+        # Failed upload/readback does not imply the remote write failed. Reconcile
+        # only the verified tail since our last committed local index checkpoint.
+        if self.store.read_json('catalog.json')!=self.base:
+            # A genuinely different compacted base requires full verification.
+            store=self.store;catalog=self.catalog;self.close();self.__init__(store,warm_read=self._warm_read,warm_cache=self._warm_cache);self.catalog=catalog
+            self.invalid=False;self.reconciled=True;return
+        head=self.store.read_json(HEAD);cursor=head;meta=dict(self.index_snapshot)
+        with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+            while sequence(cursor)>sequence(self.index_head):
+                page=read_page(self.store,cursor);pages.append(page);cursor=page.get('previous')
+            if cursor!=self.index_head:raise ValueError('feed_recovery_checkpoint_mismatch')
+            with self.index.db:
+                for page in pages:
+                    for row in page['items']:self.index.put(row)
+                    package=page.get('package_id')
+                    if package and package not in meta['packages']:meta['packages']=[*meta['packages'],package]
+                    if package:meta['collection_deltas']={**meta.get('collection_deltas',{}),package:page.get('new_keys',[])}
+                    meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
+                if self.store.read_json(HEAD)!=head or self.store.read_json('catalog.json')!=self.base:
+                    raise ValueError('feed_changed_during_recovery')
+            self.pages+=len(pages);self.bytes+=pages.size
+            # Only replay projections for pages already checksum verified and
+            # committed to the canonical index. The sidecar cannot affect ACK.
+            if self._platform_order is not None:
+                self._platform_apply(row for page in pages for row in page['items'])
+        meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
+        self.head=head;self.index_head=head
+        self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:head}
+        self.index_snapshot=dict(self.snapshot)
+        from cursor_journal import CursorJournal
+        self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
+        self._analytics=None
+        self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
+        self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
+
+    def _deliver(self,package,report):
+        from collection_state import commit
+        if self.pages>=MAX_REPLAY_PAGES-4:self.compact(force=True)
+        self.verify_head();self.changed=[]
+        report.setdefault('archive_attempt_at',now())
+        push_receipt=None
+        assessment=None
+        # Normalization/dedup touches only identities in this bounded package.
+        with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (manifest,posts,_):
+            previous={**self.snapshot,'items':self.index.touched(posts)}
+            package_id=manifest['package_id']
+            if os.getenv('ARGUS_PUSH_ARCHIVE_PROVENANCE')=='1':
+                from push_provenance import provenance
+                push_receipt=provenance(report,posts,sample=manifest['sample'])
+            if not manifest['sample'] and os.getenv('ARGUS_TYPESAFE_ARCHIVE_EVIDENCE')=='1':
+                from assessment_evidence import candidates
+                assessment=candidates(report)
+        result=publish(self.store,package,measure=True,changes_only=True,
+                       previous_snapshot=previous,
+                       commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt,assessment=assessment),
+                       import_time=report['archive_attempt_at'])
+        self.verify_head()
+        with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (_,posts,_):
+            touched={**self.snapshot,'items':self.index.touched(posts)}
+        confirm_collection(touched,result,report)
+        if not report.get('permalink_backfill'):
+            self.verified_state=commit(self.store,report,snapshot=self.snapshot,return_state=True,
+                                       identities=self.index,news_items=self.index.news(),
+                                       previous_state=self.cursor.state,persist=self.cursor.commit,commit_key=package_id)
+        self._analytics_ready=True
+        return {'state':copy.deepcopy(self.verified_state),'changed':self.changed,
+                'archive_posts':self.index.count(),'feed_sequence':sequence(self.head)}
+
+    def publish_recent_feed(self):
+        """Run on the fenced maintenance lane, never in delivery acknowledgement."""
+        value,raw=recent_candidate(self.index,self.index_head,datetime.now(timezone.utc))
+        stamp=(value['head'],feed_digest(value))
+        if stamp==self._recent_verified:
+            return False
+        self.verify_head()
+        old=self.store.read_bytes(RECENT_FEED,MAX_RECENT_BYTES)
+        if old is not None:
+            try:
+                existing=json.loads(old)
+                if (isinstance(existing,dict) and existing.get('schema')==1
+                        and isinstance(existing.get('generated_at'),str)
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
+                    self._recent_verified=stamp
+                    return False
+            except (ValueError,TypeError):
+                pass
+        self.store.put(RECENT_FEED,raw,mutable=True)
+        if self.store.read_bytes(RECENT_FEED,MAX_RECENT_BYTES)!=raw:
+            raise ValueError('recent_feed_readback')
+        self._recent_verified=stamp
+        return True
+
+    def publish_hot_feed(self):
+        """Run on the fenced maintenance lane, never in delivery acknowledgement."""
+        instant=datetime.now(timezone.utc)
+        bucket=int(instant.timestamp())//60
+        if (self._hot_verified is not None and self._hot_verified[0]==self.index_head
+                and self._hot_checked_bucket==bucket):
+            return False
+        value,raw=hot_candidate(self.index,self.index_head,instant)
+        stamp=(value['head'],feed_digest(value))
+        if stamp==self._hot_verified:
+            self._hot_checked_bucket=bucket
+            return False
+        self.verify_head()
+        old=self.store.read_bytes(HOT_FEED,HOT_MAX_BYTES) if self._hot_verified is None else None
+        if old is not None:
+            try:
+                existing=json.loads(old)
+                if (isinstance(existing,dict) and existing.get('schema')==1
+                        and isinstance(existing.get('generated_at'),str)
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
+                    self._hot_verified=stamp
+                    self._hot_checked_bucket=bucket
+                    return False
+            except (ValueError,TypeError):
+                pass
+        self.store.put(HOT_FEED,raw,mutable=True)
+        if self.store.read_bytes(HOT_FEED,HOT_MAX_BYTES)!=raw:
+            raise ValueError('hot_feed_readback')
+        self._hot_verified=stamp
+        self._hot_checked_bucket=bucket
+        return True
+
+    def _platform_reset(self):
+        order=self._platform_order
+        self._platform_order=None
+        self._platform_failed_until=time.monotonic()+300
+        # A broken optional sidecar must never govern archive ACK/recovery.
+        try:
+            if order is not None:order.close()
+        except Exception:
+            pass
+
+    def _platform_apply(self, rows):
+        if self._platform_order is None:
+            return
+        try:self._platform_order.apply(rows)
+        except Exception:self._platform_reset()
+
+    def _platform_open(self):
+        path=Path(self.directory.name)/'platform.sqlite'
+        try:
+            path.unlink(missing_ok=True)
+            self._platform_order=platform_feed.PlatformFeedOrder(path)
+        except Exception:
+            self._platform_reset()
+
+    def publish_platform_feeds(self):
+        if time.monotonic()<self._platform_failed_until:
+            return 'platform_feed_unavailable'
+        if self._platform_order is None:self._platform_open()
+        order=self._platform_order
+        if order is None:return 'platform_feed_unavailable'
+        try:
+            if not order.advance(self.index):
+                return 'platform_feed_backfill'
+        except Exception:
+            self._platform_reset()
+            return 'platform_feed_unavailable'
+
+        instant=datetime.now(timezone.utc)
+        failure=None
+        # At most two candidates/uploads/readbacks per shared writer turn.
+        # Rotate past any failing platform so other slices remain independent.
+        for _ in range(platform_feed.PUBLISH_PER_CYCLE):
+            platform=platform_feed.PLATFORMS[self._platform_slot]
+            self._platform_slot=(self._platform_slot+1)%len(platform_feed.PLATFORMS)
+            try:
+                value,raw=platform_feed.candidate(order,self.index,platform,self.index_head,instant)
+            except ValueError as exc:
+                if str(exc)=='platform_feed_projection_mismatch':
+                    self._platform_reset()
+                    return 'platform_feed_unavailable'
+                failure='platform_feed_unavailable'
+                continue
+            stamp=self._platform_verified.get(platform)
+            if stamp and stamp[0]==feed_digest(value) and instant<stamp[1]+platform_feed.RENEW_AFTER:
+                continue
+            try:
+                self.verify_head()
+                filename=platform_feed.name(platform)
+                if stamp is None:
+                    old=self.store.read_bytes(filename,platform_feed.MAX_BYTES)
+                    if old is not None:
+                        try:
+                            prior=json.loads(old)
+                            published=datetime.fromisoformat(prior['generated_at'].replace('Z','+00:00'))
+                            if (prior.get('schema')==1 and published.utcoffset() is not None
+                                    and published<=instant<published+platform_feed.RENEW_AFTER
+                                    and all(prior.get(k)==value.get(k) for k in ('head','payload','sha256','undated'))):
+                                self._platform_verified[platform]=(feed_digest(value),published)
+                                continue
+                        except (TypeError,ValueError,AttributeError,KeyError):
+                            pass
+                self.store.put(filename,raw,mutable=True)
+                if self.store.read_bytes(filename,platform_feed.MAX_BYTES)!=raw:
+                    raise ValueError('platform_feed_readback')
+                self._platform_verified[platform]=(feed_digest(value),instant)
+            except Exception:
+                failure='platform_feed_unavailable'
+        return failure
+
+    def maintenance(self,report):
+        # Throttled separately from microbatch delivery; streams rows from disk.
+        # Compact/analytics must never block the sole archive writer: historical
+        # rebuilds and oversized analytics snapshots are skipped until growth
+        # from this process makes them necessary and safe.
+        from publish_incremental import write_monitor
+        skipped=[]
+        try:
+            self.publish_recent_feed()
+        except Exception:
+            # This optional read model must never govern archival acknowledgement.
+            # A later maintenance cycle retries from the same verified index.
+            skipped.append('recent_feed_unavailable')
+        if os.getenv('ARGUS_HOT_FEED_ENABLED')=='1':
+            try:self.publish_hot_feed()
+            except Exception:
+                skipped.append('hot_feed_unavailable')
+        if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':
+            try:
+                outcome=self.publish_platform_feeds()
+                if outcome:skipped.append(outcome)
+            except Exception:
+                skipped.append('platform_feed_unavailable')
+
+        for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
+            try:action()
+            except ValueError as error:
+                code=str(error) or type(error).__name__
+                if code in {'compaction_readback','feed_compaction_required','cursor_compaction_readback'}:
+                    skipped.append(code);continue
+                raise
+        if self._analytics_ready:
+            try:self.publish_analytics()
+            except ValueError as error:
+                code=str(error) or type(error).__name__
+                if code in {'analytics_snapshot_too_large','analytics_readback_failed',
+                            'analytics_pointer_readback_failed'}:
+                    skipped.append(code)
+                else:raise
+        else:
+            skipped.append('analytics_deferred_until_delivery')
+        self.monitor=write_monitor(self.store,report,self.snapshot,
+                                   verified_state=self.verified_state,catalog=self.catalog)
+        if skipped:self.monitor={**(self.monitor or {}), 'maintenance_skipped':skipped}
+        return self.monitor
+
+    def close(self):
+        if self._platform_order is not None:self._platform_reset()
+        if self.index is not None:self.index.close()
+        self.directory.cleanup()

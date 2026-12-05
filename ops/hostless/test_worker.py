@@ -44,9 +44,105 @@ class WorkerSafety(unittest.TestCase):
                 'ARGUS_JSONBIN_KEY':'private','TYPESAFE_API_KEY':'private','PATH':'bin','ARGUS_X_BEARER_TOKEN':'api'},clear=True):
             env=worker.collector_environment('cloud-test')
         self.assertEqual(set(env)&{'DATABASE_URL','ARGUS_DRIVE_OAUTH','ARGUS_JSONBIN_KEY'},set())
-        self.assertEqual(env['ARGUS_X_BEARER_TOKEN'],'api')
+        self.assertNotIn('ARGUS_X_BEARER_TOKEN',env)
+        self.assertEqual(env['ARGUS_ANONYMOUS_ONLY'],'1')
         self.assertNotIn('GITHUB_ACTIONS',env)
         self.assertNotIn('TYPESAFE_API_KEY',env)
+
+    def test_configured_readers_reach_child_without_enabling_other_adapters(self):
+        settings={'ARGUS_SOCIAL_COLLECTION':'1','ARGUS_SOURCE_ADAPTERS':'0',
+                  'ARGUS_FACEBOOK_GRAPH':'invalid','ARGUS_FACEBOOK_BROWSER_ONLY':'true',
+                  'ARGUS_DRIVE_FOLDER_ID':'private','ARGUS_SOURCE_ACTOR_TOKEN':'private'}
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('test')
+        self.assertEqual(env['ARGUS_SOCIAL_COLLECTION'],'1')
+        self.assertEqual(env['ARGUS_SOURCE_ADAPTERS'],'0')
+        self.assertEqual(env['ARGUS_FACEBOOK_BROWSER_ONLY'],'true')
+        for name in ('ARGUS_FACEBOOK_GRAPH','ARGUS_ENHANCED_COLLECTION',
+                     'ARGUS_DRIVE_FOLDER_ID','ARGUS_SOURCE_ACTOR_TOKEN'):
+            self.assertNotIn(name,env)
+
+    def test_cloud_provider_tokens_forward_only_when_explicitly_enabled(self):
+        settings={
+            'ARGUS_CLOUD_PROVIDERS':'1',
+            'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://crawlee.example/v2',
+            'ARGUS_CRAWLEE_CLOUD_TOKEN':'cc-token',
+            'ARGUS_SOURCE_ACTOR_TOKEN':'apify-token',
+            'ARGUS_APIFY_MONTHLY_USD_BUDGET':'83',
+            'ARGUS_CLOUD_ACTOR_THREADS':'team~threads',
+            'ARGUS_X_BEARER_TOKEN':'social-secret',
+            'ARGUS_VK_TOKEN':'social-secret',
+            'DATABASE_URL':'private',
+        }
+        with patch.dict(os.environ,settings,clear=True):
+            env=worker.collector_environment('cloud')
+        self.assertEqual(env['ARGUS_CLOUD_PROVIDERS'],'1')
+        self.assertEqual(env['ARGUS_CRAWLEE_CLOUD_TOKEN'],'cc-token')
+        self.assertEqual(env['ARGUS_SOURCE_ACTOR_TOKEN'],'apify-token')
+        self.assertEqual(env['ARGUS_APIFY_MONTHLY_USD_BUDGET'],'83')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_THREADS'],'team~threads')
+        for name in ('ARGUS_X_BEARER_TOKEN','ARGUS_VK_TOKEN','DATABASE_URL'):
+            self.assertNotIn(name,env)
+        with patch.dict(os.environ,{**settings,'ARGUS_CLOUD_PROVIDERS':'0'},clear=True):
+            env=worker.collector_environment('off')
+        self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',env)
+        self.assertNotIn('ARGUS_CRAWLEE_CLOUD_TOKEN',env)
+
+    def test_hostless_forwards_clockworks_posts_flag_only_in_explicit_cloud_mode(self):
+        flag='ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS'
+        for cloud, value, expected in [('1','1','1'),('0','1',None),('1','0',None),
+                                       ('1','true',None),('1','private',None),('1',None,None)]:
+            with self.subTest(cloud=cloud,value=value):
+                settings={'ARGUS_CLOUD_PROVIDERS':cloud}
+                if value is not None:settings[flag]=value
+                with patch.dict(os.environ,settings,clear=True):
+                    env=worker.collector_environment('clockworks')
+                self.assertEqual(env.get(flag),expected)
+
+    def test_hostless_forwards_verified_vk_comment_flag_only(self):
+        from apify_store_vk import ACTOR, COMMENTS_FLAG
+        settings={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_ACTOR_VK':ACTOR}
+        with patch.dict(os.environ,{**settings,COMMENTS_FLAG:'1'},clear=True):
+            self.assertEqual(worker.collector_environment('fixture').get(COMMENTS_FLAG),'1')
+        with patch.dict(os.environ,{**settings,COMMENTS_FLAG:'token-like'},clear=True):
+            self.assertNotIn(COMMENTS_FLAG,worker.collector_environment('fixture'))
+
+    def test_hostless_forwards_only_valid_provider_specific_routing(self):
+        config={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':' x,apify_api_do_not_copy ',
+                'ARGUS_CLOUD_PLATFORMS':'','ARGUS_CLOUD_MODE_X':'PRIMARY',
+                'ARGUS_CLOUD_MODE_OK':'arbitrary','ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS':'44',
+                'ARGUS_CLOUD_ACTOR_X':'argus-x-public','ARGUS_APIFY_ACTOR_X':'apidojo/tweet-scraper',
+                'ARGUS_APIFY_ACTOR_OK':'apify_api_do_not_copy','ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'0',
+                'ARGUS_LOGIOVER_ENABLED':'true','ARGUS_SOCIALDATAAPI_REELS_ENABLED':'true'}
+        with patch.dict(os.environ,config,clear=True):
+            env=worker.collector_environment('routing')
+        self.assertEqual(env['ARGUS_CLOUD_APIFY_PRIMARY'],'x')
+        self.assertEqual(env['ARGUS_CLOUD_PLATFORMS'],'')
+        self.assertEqual(env['ARGUS_CLOUD_MODE_X'],'primary')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_TIMEOUT_SECONDS'],'44')
+        self.assertEqual(env['ARGUS_CLOUD_ACTOR_X'],'argus-x-public')
+        self.assertEqual(env['ARGUS_APIFY_ACTOR_X'],'apidojo/tweet-scraper')
+        self.assertEqual(env['ARGUS_APIFY_ACTOR_OK'],'')
+        for key in ('ARGUS_CLOUD_MODE_OK','ARGUS_CLOUD_SKIP_LOCAL_BROWSER',
+                    'ARGUS_LOGIOVER_ENABLED','ARGUS_SOCIALDATAAPI_REELS_ENABLED'):
+            self.assertNotIn(key,env)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_APIFY_PRIMARY':''},clear=True):
+            self.assertEqual(worker.collector_environment('routing')['ARGUS_CLOUD_APIFY_PRIMARY'],'')
+
+    def test_every_supported_public_reader_switch_preserves_explicit_on_and_off(self):
+        names=('ARGUS_SOURCE_ADAPTERS','ARGUS_FACEBOOK_GRAPH','ARGUS_REVIEWED_FACEBOOK_CLI',
+               'ARGUS_FACEBOOK_X','ARGUS_PUBLIC_SOCIAL_ADAPTERS','ARGUS_SOCIAL_COLLECTION',
+               'ARGUS_EMBED_COLLECTION','ARGUS_REMAINING_COLLECTION','ARGUS_CANDIDATE_FEEDS',
+               'ARGUS_ENHANCED_COLLECTION','ARGUS_CLOUD_PROVIDERS')
+        for value in ('0','1'):
+            with self.subTest(value=value),patch.dict(os.environ,{k:value for k in names},clear=True):
+                env=worker.collector_environment('flags')
+                self.assertEqual({k:env[k] for k in names},{k:value for k in names})
+        for value in ('true','false'):
+            with patch.dict(os.environ,{'ARGUS_FACEBOOK_BROWSER_ONLY':value},clear=True):
+                self.assertEqual(worker.collector_environment('flags')['ARGUS_FACEBOOK_BROWSER_ONLY'],value)
+        with patch.dict(os.environ,{},clear=True):
+            self.assertFalse(set(names)&set(worker.collector_environment('flags')))
 
     def test_existing_disabled_source_overrides_shipped_enabled_source(self):
         source={'id':'1','url':'https://example.com/feed','enabled':True}
@@ -58,6 +154,36 @@ class WorkerSafety(unittest.TestCase):
         merged=worker.merge_catalog({'sources':[source]}, {'sources':[{**source,'id':'new'}]})
         self.assertEqual(len(merged['sources']),1)
 
+    def test_stale_mail_portal_default_uses_approved_publisher_feed(self):
+        mail={'id':'sheet-2ee07aff1d7a6cb7fecbde0e','platform':'mailru',
+              'url':'https://news.mail.ru/rss/','enabled':True}
+        for old_url in ('https://mail.ru/', 'https://mail.ru'):
+            with self.subTest(old_url=old_url):
+                old={**mail,'url':old_url,'enabled':False,'name':'Private name',
+                     'references':[{'sheet':'private'}],'priority':23}
+                remote={'sources':[old],'revision':1}
+                merged=worker.merge_catalog({'sources':[mail]},remote)
+                self.assertEqual(merged,{'sources':[{**old,'url':mail['url']}],'revision':1})
+                self.assertEqual(remote['sources'][0]['url'],old_url)
+                self.assertEqual(worker.merge_catalog({'sources':[mail]},merged),merged)
+
+    def test_mail_feed_migration_preserves_custom_sources_and_needs_builtin_approval(self):
+        mail={'id':'sheet-2ee07aff1d7a6cb7fecbde0e','platform':'mailru',
+              'url':'https://news.mail.ru/rss/','enabled':True}
+        old={**mail,'url':'https://mail.ru/'}
+        for custom in ({**old,'url':'https://mail.ru/?owner=1'},
+                       {**old,'url':'https://finance.mail.ru/'},
+                       {**old,'platform':'rss'},
+                       {**old,'id':'other'}):
+            with self.subTest(custom=custom):
+                self.assertEqual(worker.merge_catalog({'sources':[mail]}, {'sources':[custom]})
+                                 ['sources'][0],custom)
+        self.assertEqual(worker.merge_catalog({'sources':[old]}, {'sources':[old]})
+                         ['sources'],[old])
+        opted={'id':'other','platform':'mailru','url':mail['url'],'enabled':False}
+        self.assertEqual(worker.merge_catalog({'sources':[mail]}, {'sources':[old,opted]})
+                         ['sources'],[old,opted])
+
     def pending(self):
         journal=MagicMock()
         pending=worker.Pending(journal)
@@ -65,8 +191,31 @@ class WorkerSafety(unittest.TestCase):
         journal.db.connection.execute.return_value.fetchone.return_value={
             'package':blob,'digest':hashlib.sha256(blob).hexdigest(),
             'report':json.dumps({'run_id':'one','sources':[]})}
+        journal.db.connection.execute.return_value.rowcount=1
         journal.db.connection.execute.reset_mock()
         return pending,journal
+
+    def test_pending_metrics_only_read_bounded_timestamp_projection(self):
+        pending,journal=self.pending()
+        execute=journal.db.connection.execute
+        now=worker.datetime.fromisoformat('2026-12-04T10:00:05+00:00')
+        for row, expected in (
+            (None,None), ({'staged_at':None},None), ({'staged_at':'broken'},None),
+            ({'staged_at':'2026-12-04T10:00:00'},None),
+            ({'staged_at':'2026-12-04T10:00:00Z'},5),
+            ({'staged_at':'2026-12-04T12:00:04+02:00'},1),
+            ({'staged_at':'2026-12-04T10:00:10+00:00'},0),
+        ):
+            execute.reset_mock()
+            execute.return_value.fetchone.return_value=row
+            self.assertEqual(pending.age_seconds(now=now),expected)
+            execute.assert_called_once_with(worker.PENDING_STAGED_AT_SQL)
+            self.assertNotIn('package',execute.call_args.args[0].lower())
+            self.assertNotIn('select *',execute.call_args.args[0].lower())
+        journal.check_session.assert_not_called()
+        execute.side_effect=RuntimeError('lost session')
+        with self.assertRaisesRegex(RuntimeError,'lost session'):
+            pending.age_seconds(now=now)
 
     def test_failed_archive_ack_keeps_pending_package(self):
         pending,journal=self.pending()
@@ -76,8 +225,11 @@ class WorkerSafety(unittest.TestCase):
 
     def test_pending_removed_only_after_successful_archive_ack(self):
         pending,journal=self.pending()
-        with patch.object(worker,'drain') as drain, patch.object(worker,'emit'):
+        with patch.object(worker,'drain') as drain, patch.object(worker,'emit') as emit:
             self.assertTrue(pending.recover(Mock()))
+        names=[call.args[0] for call in emit.call_args_list]
+        self.assertLess(names.index('drive_delivery_verified'),names.index('pending_acknowledged'))
+        self.assertLess(names.index('pending_acknowledged'),names.index('temporary_package_cleaned'))
         drain.assert_called_once()
         self.assertIn('DELETE',journal.db.connection.execute.call_args.args[0])
 

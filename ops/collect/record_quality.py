@@ -15,6 +15,27 @@ def video_caption(text, analysis):
     return combined if len(combined) <= 100000 else text
 
 
+def merge_instagram_comments(older, newer):
+    """Keep the newest excerpt first, then previously observed comments that fit."""
+    merged = []
+    positions = {}
+    for row in newer + older:
+        identity = row.get('id') if isinstance(row, dict) else None
+        if type(identity) not in (str, int) or not str(identity).strip():
+            # Older archive records may contain entries without a stable ID.
+            if len(merged) < 20 and row not in merged:
+                merged.append(row)
+            continue
+        key = str(identity)
+        if key in positions:
+            recent = merged[positions[key]]
+            merged[positions[key]] = {**row, **{k: v for k, v in recent.items() if v is not None and v != ''}}
+        elif len(merged) < 20:
+            positions[key] = len(merged)
+            merged.append(row)
+    return merged
+
+
 def merge_observations(previous, incoming):
     def strip_adapter_defaults(row):
         # The pinned X adapter emits 0 for absent fields. Clean old observations
@@ -71,8 +92,17 @@ def merge_observations(previous, incoming):
     for field, limit in (('media_urls', 12), ('outbound_social_links', 100), ('outbound_profile_links', 100), ('media', 100), ('identity_aliases',100)):
         if field in newer or field in older:
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
-    for field in ('source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool', 'instagram_comments', 'x_references'):
+    for field in (
+        'source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool',
+        'capture_mode', 'provider', 'actor_id', 'instagram_comments', 'x_references',
+    ):
         if older.get(field) and not newer.get(field):
+            result[field] = older[field]
+    # Prefer a concrete collection provider over a blank/native placeholder when merging.
+    for field in ('provider', 'capture_mode', 'tool', 'actor_id'):
+        if newer.get(field) and (not older.get(field) or older.get(field) == 'native'):
+            result[field] = newer[field]
+        elif older.get(field) and newer.get(field) == 'native' and older.get(field) != 'native':
             result[field] = older[field]
     if (newer.get('platform')=='x' and urlsplit(newer.get('source_url') or '').path.rstrip('/')=='/search'
             and older.get('source_url') and urlsplit(older['source_url']).path.rstrip('/')!='/search'):
@@ -82,6 +112,10 @@ def merge_observations(previous, incoming):
                 result[field]=older[field]
     if older.get('files'):
         result['files'] = list({f['sha256']: f for f in older['files'] + newer.get('files', [])}.values())
+    prior_comments = older.get('instagram_comments')
+    recent_comments = newer.get('instagram_comments')
+    if newer.get('platform') == 'instagram' and isinstance(prior_comments, list) and isinstance(recent_comments, list):
+        result['instagram_comments'] = merge_instagram_comments(prior_comments, recent_comments)
     if older.get('public_comments') or newer.get('public_comments'):
         result['public_comments']=list({c['id']:c for c in
             older.get('public_comments',[])+newer.get('public_comments',[])}.values())[:20]

@@ -29,6 +29,19 @@ class SiteSourceTests(unittest.TestCase):
         api.execute.side_effect = [{'files':[submission('abcdefghij3')]}]
         self.assertEqual(with_submissions(store,catalog),catalog)
 
+    def test_distinct_site_ids_survive_collector_aliases_and_page_boundaries(self):
+        channel='UC'+'A'*22
+        profile='https://www.youtube.com/channel/'+channel
+        feed='https://www.youtube.com/feeds/videos.xml?channel_id='+channel
+        initial={'sources':[{'id':'existing','platform':'youtube','url':profile}]}
+        store=Mock()
+        store.service.files.return_value.list.return_value.execute.side_effect=[
+            {'files':[submission('unique00001',feed)],'nextPageToken':'page2'},
+            {'files':[submission('unique00002',feed+'&utm_source=ref')]}]
+        result=with_submissions(store,initial)
+        self.assertEqual([(r['id'],r['url']) for r in result['sources']],
+                         [('existing',profile),('web-unique00001',feed)])
+
     def test_reject_uncollectable_submissions(self):
         for url in ('http://127.0.0.1', 'https://node.local', 'https://t.me/+secret',
                     'https://web.telegram.org/a/#-100123', 'https://user:pass@example.org'):

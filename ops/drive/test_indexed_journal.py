@@ -1,0 +1,295 @@
+"""Failure injection uses only the in-memory Drive fixture and disposable SQLite."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from test_publish import MemoryStore
+from storage import pack
+from publish import publish,load_snapshot,load_base_snapshot
+from feed_journal import HEAD
+from indexed_journal import IndexedFeedJournal
+
+
+class IndexedJournalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);(self.root/'media').mkdir()
+        self.store=MemoryStore()
+        self.source={'id':'feed','url':'https://example.com/rss','platform':'rss','origin':'general'}
+        self.store.json('sources.json',{'sources':[self.source]})
+        publish(self.store,self.package(0),measure=True)
+        self.feed=IndexedFeedJournal(self.store);self.addCleanup(lambda:self.feed.close())
+
+    def package(self,n,*,text=None,published=None):
+        post={'canonical_key':'rss:item'+str(n),'platform':'rss','post_url':'https://example.com/'+str(n),
+              'text':text or 'article '+str(n),'published_at':published,
+              'observed_at':'2026-11-13T10:00:01Z','source_id':'feed','source_url':self.source['url'],'media':[],
+              'public_comments':[{'id':'c1','text':'retained comment'}]}
+        path=self.root/(str(n)+'.jsonl');path.write_text(json.dumps(post)+'\n')
+        package=self.root/(str(n)+'.zip');pack(path,self.root/'media',package)
+        self.record={'source_id':'feed','platform':'rss','url':self.source['url'],
+            'canonical_keys':[post['canonical_key']],'status':'ok','new_keys':[],
+            'checked_at':'2026-11-13T10:00:02Z','seconds':1,'attempts':[]}
+        return package
+    def report(self):return {'run_id':'test','updated_at':'2026-11-13T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
+
+    def test_fenced_typesafe_evidence_only_for_verified_fresh_first_insert(self):
+        from assessment_evidence import epoch, verified_page
+        from feed_journal import read_page
+        stamp='2026-12-05T05:55:00Z'
+        checked='2026-12-05T05:56:00Z'
+        authored='2026-12-05T05:57:00Z'
+        src={'id':'public_owner','url':'https://t.me/example_owner','platform':'telegram','origin':'general'}
+        self.store.json('sources.json',{'sources':[self.source,src]},mutable=True)
+
+        def deliver(number, enabled, *, text='Fixture public post.', owner='example_owner', before=None):
+            key=f'telegram:example_owner/{number}'
+            post={'canonical_key':key,'platform':'telegram','post_url':f'https://t.me/{owner}/{number}',
+                'text':text,'published_at':stamp,'observed_at':checked,'source_id':src['id'],
+                'source_url':src['url'],'media':[]}
+            items=self.root/'tg-items.jsonl'
+            items.write_text(json.dumps(post)+'\n')
+            package=self.root/'tg-package.zip'
+            pack(items,self.root/'media',package)
+            report={'run_id':f'tg-{number}','updated_at':checked,'incremental':True,
+                'archive_attempt_at':authored,'state_updates':{},'sources':[{
+                    'platform':'telegram','url':src['url'],'source_id':src['id'],'checked_at':checked,
+                    'status':'ok','seconds':1,'canonical_keys':[key],'new_keys':[],
+                    'push_collection_mode':'live','attempts':[{'tool':'telegram_public_history','status':'ok',
+                        'pages':[{'before':before,'candidates':[{'key':key,'published_at':stamp,'reason':None}]}]}]}]}
+            with patch.dict('os.environ',ARGUS_TYPESAFE_ARCHIVE_EVIDENCE='1' if enabled else '',
+                            ARGUS_PUSH_ARCHIVE_PROVENANCE=''):
+                self.feed.deliver(package,report)
+            head=self.store.read_json(HEAD)
+            return key,read_page(self.store,head)
+
+        key,page=deliver(201,True)
+        self.assertEqual(verified_page(page,epoch(authored)),{key:epoch(stamp)})
+        row=next(x for x in page['items'] if x['id']==key)
+        row['text']='Tampered body.'
+        with self.assertRaisesRegex(ValueError,'invalid_assessment_attestation'):
+            verified_page(page,epoch(authored))
+        _,page=deliver(201,True,text='Edited same post.')
+        self.assertEqual(verified_page(page,epoch(authored)),{})
+        for number,enabled,kwargs in ((202,False,{}),(203,True,{'owner':'wrong_owner'}),(204,True,{'before':42})):
+            with self.subTest(number=number):
+                _,page=deliver(number,enabled,**kwargs)
+                self.assertEqual(verified_page(page,epoch(authored)),{})
+
+    def test_normal_delivery_never_loads_archive_and_preserves_old_records(self):
+        before=load_snapshot(self.store)['items'][0];base=self.store.read_json('catalog.json')
+        package=self.package(1);report=self.report()
+        with patch('publish.load_snapshot',side_effect=AssertionError('full archive load')):
+            self.feed.deliver(package,report)
+        self.assertEqual(report['new_to_archive'],1)
+        self.assertEqual(self.store.read_json('catalog.json'),base)
+        after=load_snapshot(self.store)
+        self.assertEqual(len(after['items']),2)
+        self.assertEqual(next(p for p in after['items'] if p['id']==before['id']),before)
+        self.assertIsNone(next(p for p in after['items'] if p['id']=='rss:item1')['published_at'])
+        self.assertEqual(self.feed.index.get('rss:item1')['id'],'rss:item1')
+
+    def test_upload_then_lost_head_ack_retries_without_duplicate(self):
+        package=self.package(1);report=self.report();original=self.store.json;lost=[False]
+        def upload(name,value,mutable=False):
+            answer=original(name,value,mutable)
+            if name==HEAD and not lost[0]:lost[0]=True;raise TimeoutError('lost ack')
+            return answer
+        with patch.object(self.store,'json',side_effect=upload):
+            with self.assertRaises(TimeoutError):self.feed.deliver(package,report)
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+        self.feed.deliver(package,self.report())
+        head=self.store.read_json(HEAD)
+        self.feed.deliver(package,self.report())
+        self.assertEqual(head,self.store.read_json(HEAD))
+        self.assertEqual(len(load_snapshot(self.store)['items']),2)
+
+    def test_insert_telemetry_uses_readback_not_old_upload_attempt(self):
+        package=self.package(1);report=self.report()
+        report['archive_attempt_at']='2020-01-01T00:00:00+00:00'
+        self.feed.deliver(package,report)
+        self.assertEqual(report['platform_insertions']['rss']['rss:item1'],report['archive_verified_at'])
+        self.assertNotEqual(report['archive_verified_at'],report['archive_attempt_at'])
+
+    def test_page_failure_never_advances_cursor(self):
+        package=self.package(1);self.store.fail='live-'
+        with self.assertRaises(RuntimeError):self.feed.deliver(package,self.report())
+        self.assertIsNone(self.store.read_json(HEAD))
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+        self.store.fail=None;self.feed.deliver(package,self.report())
+        self.assertEqual(len(load_snapshot(self.store)['items']),2)
+
+    def test_remote_checksum_failure_prevents_ack(self):
+        package=self.package(1);original=self.store.read_bytes
+        with patch.object(self.store,'read_bytes',side_effect=lambda name,limit:b'{}' if name.startswith('live-') else original(name,limit)):
+            with self.assertRaises(ValueError):self.feed.deliver(package,self.report())
+        self.assertIsNone(self.store.read_json(HEAD))
+
+    def test_streamed_compaction_restarts_without_losing_metadata(self):
+        self.feed.deliver(self.package(1),self.report())
+        before=load_snapshot(self.store)
+        self.assertTrue(self.feed.compact(force=True))
+        after=load_snapshot(self.store)
+        self.assertEqual({p['id']:p for p in after['items']},{p['id']:p for p in before['items']})
+        self.assertEqual({k:v for k,v in after.items() if k!='items'},{k:v for k,v in before.items() if k!='items'})
+        self.feed.close();self.feed=IndexedFeedJournal(self.store)
+        self.assertEqual(self.feed.index.count(),2)
+        self.assertEqual(list(self.feed.snapshot['items']),load_base_snapshot(self.store)['items'])
+
+    def test_large_normalized_result_splits_before_visibility(self):
+        package=self.package(1,text='я'*4000)
+        with patch('feed_journal.MAX_JSON',1000):
+            with self.assertRaisesRegex(ValueError,'feed_item_too_large'):self.feed.deliver(package,self.report())
+        self.assertIsNone(self.store.read_json(HEAD))
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))
+
+    def test_startup_can_verify_more_than_512_immutable_pages(self):
+        import hashlib
+        from drive_store import encoded
+        from feed_journal import MAX_REPLAY_PAGES
+        base=self.store.read_json('catalog.json')
+        row=dict(next(iter(self.feed.index.rows())))
+        self.feed.close()
+        previous=None
+        for n in range(1,MAX_REPLAY_PAGES+5):
+            row['text']='verified revision '+str(n)
+            raw=encoded({'items':[row],'previous':previous,'updated_at':f'page-{n}'})
+            digest=hashlib.sha256(raw).hexdigest()
+            previous={'id':self.store.put('live-'+digest+'.json',raw),'sha':digest,'first':n,'last':n}
+        self.store.json(HEAD,previous,mutable=True)
+        self.feed=IndexedFeedJournal(self.store,restore_cursors=False)
+        self.assertEqual(self.feed.index.get(row['id'])['text'],row['text'])
+        self.assertEqual(self.feed.snapshot['updated_at'],f'page-{MAX_REPLAY_PAGES+4}')
+        self.assertEqual(self.store.read_json('catalog.json'),base)
+        self.assertEqual(self.store.read_json(HEAD),previous)
+        self.feed.close()
+        with patch('indexed_journal.MAX_BOOTSTRAP_PAGES',MAX_REPLAY_PAGES):
+            with self.assertRaisesRegex(ValueError,'feed_compaction_required'):
+                IndexedFeedJournal(self.store,restore_cursors=False)
+        self.assertEqual(self.store.read_json(HEAD),previous)
+
+    def test_over_online_limit_preserves_latest_edits_and_metadata(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 11):
+            post_id=1 if n==10 else n
+            package=self.package(post_id,text='article '+str(n)+' '+('x'*400))
+            report=self.report()
+            report['archive_attempt_at']=f'2026-11-13T10:{n:02d}:00Z'
+            self.feed.deliver(package,report)
+        expected=load_snapshot(self.store)
+        self.assertEqual(len(expected['collection_deltas']),8)
+        self.assertTrue(next(row for row in expected['items'] if row['id']=='rss:item1')['text'].startswith('article 10 '))
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512):
+                super().__init__(max_pages=max_pages,max_bytes=3000)
+        with patch('indexed_journal.VerifiedReplay',Tiny), patch('indexed_journal.MAX_REPLAY_PAGES',4):
+            self.feed=IndexedFeedJournal(self.store)
+        self.assertTrue(self.feed.index.get('rss:item1')['text'].startswith('article 10 '))
+        self.assertEqual({p['id']:p for p in self.feed.snapshot['items']},
+                         {p['id']:p for p in expected['items']})
+        self.assertEqual(self.feed.snapshot['updated_at'],expected['updated_at'])
+        self.assertEqual(list(self.feed.snapshot['collection_deltas'].items()),
+                         list(expected['collection_deltas'].items()))
+
+
+    def test_windowed_bootstrap_survives_verified_replay_byte_cap(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 10):
+            package=self.package(n); report=self.report()
+            report['sources'][0]['canonical_keys']=['rss:item'+str(n)]
+            self.feed.deliver(package, report)
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512, max_bytes=256*1024**2):
+                super().__init__(max_pages=max_pages, max_bytes=2500)
+        with patch('indexed_journal.VerifiedReplay', Tiny):
+            restored=IndexedFeedJournal(self.store)
+            self.addCleanup(restored.close)
+            self.assertGreaterEqual(restored.index.count(), 10)
+
+    def test_windowed_bootstrap_preserves_ids_without_duplicates(self):
+        from verified_replay import VerifiedReplay
+        for n in range(1, 12):
+            package=self.package(n); report=self.report()
+            report['sources'][0]['canonical_keys']=['rss:item'+str(n)]
+            self.feed.deliver(package, report)
+        expected={item['id'] for item in load_snapshot(self.store)['items']}
+        self.feed.close()
+        class Tiny(VerifiedReplay):
+            def __init__(self, max_pages=512, max_bytes=256*1024**2):
+                super().__init__(max_pages=max_pages, max_bytes=1800)
+        with patch('indexed_journal.VerifiedReplay', Tiny):
+            restored=IndexedFeedJournal(self.store)
+            self.addCleanup(restored.close)
+            got={item['id'] for item in restored.snapshot['items']}
+            self.assertEqual(got, expected)
+            self.assertEqual(restored.index.count(), len(expected))
+            self.assertEqual(restored.head, self.store.read_json(HEAD))
+
+    def test_bootstrap_fetches_each_verified_page_once(self):
+        from collections import Counter
+        for n in range(1,4):self.feed.deliver(self.package(n),self.report())
+        read=self.store.read_bytes;calls=Counter()
+        def count(name,limit):
+            if name.startswith('live-'):calls[name]+=1
+            return read(name,limit)
+        with patch.object(self.store,'read_bytes',side_effect=count):
+            restored=IndexedFeedJournal(self.store)
+            try:
+                self.assertEqual(restored.index.count(),4)
+                # Historical pages must not force compact before fresh delivery.
+                self.assertEqual(restored.pages,0)
+                self.assertFalse(restored._analytics_ready)
+            finally:restored.close()
+        self.assertEqual(len(calls),3);self.assertTrue(all(n==1 for n in calls.values()))
+
+    def test_maintenance_skips_deferred_analytics_before_delivery(self):
+        for n in range(1,3):self.feed.deliver(self.package(n),self.report())
+        restored=IndexedFeedJournal(self.store,restore_cursors=True)
+        try:
+            restored.catalog={'sources':[]}
+            with patch.object(restored,'publish_analytics') as publish,\
+                 patch('publish_incremental.write_monitor',return_value={'format':'argus-monitor-v1'}):
+                monitor=restored.maintenance(self.report())
+            publish.assert_not_called()
+            self.assertIn('analytics_deferred_until_delivery',monitor.get('maintenance_skipped',[]))
+        finally:restored.close()
+
+    def test_ambiguous_head_retry_never_reloads_full_archive(self):
+        package=self.package(1);report=self.report();write=self.store.json;lost=[False]
+        def lose(name,value,mutable=False):
+            answer=write(name,value,mutable)
+            if name==HEAD and not lost[0]:lost[0]=True;raise TimeoutError('lost acknowledgement')
+            return answer
+        with patch.object(self.store,'json',side_effect=lose):
+            with self.assertRaises(TimeoutError):self.feed.deliver(package,report)
+        with patch('indexed_journal.load_base_snapshot',side_effect=AssertionError('unnecessary archive reload')):
+            self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),2)
+        self.assertTrue(self.feed.reconciled)  # recovered edits/posts require a bounded comments resweep
+        self.assertEqual(report['new_to_archive'],1)
+
+    def test_failed_local_index_after_remote_commit_reconciles_tail(self):
+        package=self.package(1);report=self.report()
+        with patch.object(self.feed.index,'put',side_effect=OSError('local transaction interrupted')):
+            with self.assertRaises(OSError):self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),1)
+        with patch('indexed_journal.load_base_snapshot',side_effect=AssertionError('unnecessary archive reload')):
+            self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),2)
+        self.assertEqual(report['new_to_archive'],1)
+
+    def test_corrupted_recovery_page_is_never_skipped(self):
+        package=self.package(1);report=self.report();write=self.store.json
+        def lose(name,value,mutable=False):
+            answer=write(name,value,mutable)
+            if name==HEAD:raise TimeoutError('lost acknowledgement')
+            return answer
+        with patch.object(self.store,'json',side_effect=lose):
+            with self.assertRaises(TimeoutError):self.feed.deliver(package,report)
+        head=self.store.read_json(HEAD);self.store.files['live-'+head['sha']+'.json']=b'corrupt'
+        with self.assertRaisesRegex(ValueError,'checksum'):self.feed.deliver(package,report)
+        self.assertEqual(self.feed.index.count(),1)

@@ -1,6 +1,8 @@
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import types
 import urllib.error
@@ -13,6 +15,35 @@ from test_publish import MemoryStore
 
 
 class CommentTests(unittest.TestCase):
+    def test_bounded_sync_restart_preserves_cursor_and_url_change_resets_only_changed_job(self):
+        posts=[{**self.post,'id':str(i),'url':self.post['url']+'/'+str(i)} for i in range(300)]
+        self.c.sync(posts)
+        self.db.execute("UPDATE comment_jobs SET cursor='saved',checked=123,status='partial' WHERE id='150'")
+        self.db.commit()
+        queries=[];self.db.set_trace_callback(queries.append)
+        resumed=Comments(self.db,sqlite=True,clock=lambda:self.now)
+        resumed.sync(iter(posts))
+        row=self.db.execute("SELECT * FROM comment_jobs WHERE id='150'").fetchone()
+        self.assertEqual((row['cursor'],row['checked'],row['status']),('saved',123,'partial'))
+        reads=[q for q in queries if q.startswith('SELECT id,post FROM comment_jobs')]
+        self.assertEqual(len(reads),3)
+        self.assertTrue(all('WHERE id IN (' in q for q in reads))
+        resumed.sync([{**posts[150],'url':'https://example.com/changed'}])
+        row=self.db.execute("SELECT * FROM comment_jobs WHERE id='150'").fetchone()
+        self.assertIsNone(row['cursor'])
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],301)
+
+    def test_later_chunk_failure_rolls_back_all_jobs_and_cache(self):
+        posts=[{**self.post,'id':str(i)} for i in range(300)]
+        self.db.execute("CREATE TRIGGER fail_chunk BEFORE INSERT ON comment_jobs WHEN NEW.id='200' BEGIN SELECT RAISE(ABORT,'injected'); END")
+        self.db.commit();before=dict(self.c.synced)
+        with self.assertRaises(sqlite3.IntegrityError):self.c.sync(posts)
+        self.assertEqual(self.c.synced,before)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],1)
+        self.db.execute('DROP TRIGGER fail_chunk');self.db.commit()
+        self.c.sync(posts)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_jobs').fetchone()[0],301)
+
     def setUp(self):
         self.db=sqlite3.connect(':memory:');self.db.row_factory=sqlite3.Row;self.addCleanup(self.db.close)
         self.now=1793880000;self.c=Comments(self.db,sqlite=True,clock=lambda:self.now)
@@ -27,6 +58,30 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(row['parent_id'],key('facebook','p1','a'))
         self.c.acknowledge(self.db.execute('SELECT * FROM comment_jobs').fetchone(),self.answer([dict(id='a',text='Edited')]))
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],3)
+    def test_fast_poll_is_native_only_and_shares_the_existing_single_child(self):
+        self.c.sync([{**self.post,'id':'native1','platform':'youtube','url':'https://www.youtube.com/watch?v=abc12345678'}])
+        emit=Mock()
+        proc=Mock();proc.poll.return_value=None
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',
+                'ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture','ARGUS_YOUTUBE_API_KEY':'fixture',
+                'ARGUS_TELEGRAM_SESSION':'fixture'},clear=True),patch('comments_store.subprocess.Popen',return_value=proc) as spawn:
+            self.c.tick(emit,public_only=True)
+            self.addCleanup(self.c.running[3].close)
+            self.assertEqual(self.c.running[1]['id'],'native1')
+            self.assertEqual(spawn.call_args.kwargs['env'],{'ARGUS_ANONYMOUS_ONLY':'1'})
+            self.assertEqual(self.c.next_scan,self.now+15)
+            self.c.tick(emit)
+            self.c.tick(emit,public_only=True)
+            spawn.assert_called_once()
+        emit.assert_called_once_with('comments_started',platform='youtube',poll_mode='public_supervisor')
+
+    def test_fast_poll_with_no_native_job_does_not_delay_the_regular_poll(self):
+        with patch('comments_store.subprocess.Popen') as spawn:
+            self.c.tick(Mock(),public_only=True)
+            spawn.assert_not_called()
+        self.assertEqual(self.c.next_scan,0)
+        self.assertEqual(self.c.due()[0]['id'],self.post['id'])
+
     def test_old_post_new_reply_restart_and_cursor(self):
         self.c.acknowledge(self.job,dict(rows=[dict(id='a',text='One')],status='partial',cursor={'page':'next'}))
         self.now+=31
@@ -41,6 +96,43 @@ class CommentTests(unittest.TestCase):
         self.c.acknowledge(job,dict(status='rate_limited',retry_after=9000))
         row=self.db.execute('SELECT * FROM comment_jobs').fetchone()
         self.assertEqual(row['cursor'],job['cursor']);self.assertGreaterEqual(row['due'],self.now+9000)
+    def test_capacity_preserves_input_cursor_and_replays_fetched_page_after_drive_drain(self):
+        from comments_store import encoded,normalize
+        rows=[dict(id='a',text='Перший 🟢'),dict(id='b',text='Другий 🟢')]
+        single=max(len(encoded({**normalize(self.post,r,self.now),'collection_status':'collected'})) for r in rows)
+        self.db.execute('UPDATE comment_jobs SET cursor=?',(json.dumps({'page':'input'}),));self.db.commit()
+        job=self.c.due()[0];answer=self.answer(rows,cursor={'page':'next'});emit=Mock()
+        store=MemoryStore()
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',single),patch('comments_store.subprocess.Popen') as network:
+            self.c._accept_page(job,answer,emit)
+            self.assertEqual(json.loads(self.db.execute('SELECT cursor FROM comment_jobs').fetchone()[0]),{'page':'input'})
+            self.assertEqual(self.c.metrics()['comments'],1)
+            self.assertGreater(self.c.live_comment_bytes(),0)
+            self.now+=60;self.c.tick(emit)
+            network.assert_not_called()
+            self.assertTrue(self.c.publish(store))
+            self.assertEqual(self.c.live_comment_bytes(),0)
+            self.c.tick(emit)
+            network.assert_not_called()
+        self.assertEqual(json.loads(self.db.execute('SELECT cursor FROM comment_jobs').fetchone()[0]),{'page':'next'})
+        self.assertEqual(self.c.metrics()['comments'],2)
+        self.assertIsNone(self.c.deferred_page)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],1)
+    def test_utf8_bytes_and_embedded_fingerprint_are_not_advanced_at_capacity(self):
+        from comments_store import encoded,normalize
+        raw=dict(id='a',text='Київ 🟢')
+        row={**normalize(self.post,raw,self.now),'collection_status':'partial'}
+        full=encoded(row);post={**self.post,'public_comments':[raw]}
+        self.assertGreater(len(full),len(full.decode()))
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',len(full)-1):
+            self.assertEqual(self.c.sync([post]),{'p1'})
+            self.assertEqual(self.c.live_comment_bytes(),0)
+            self.assertEqual(self.c.metrics()['comments'],0)
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',len(full)):
+            self.assertEqual(self.c.sync([post]),set())
+            self.assertEqual(self.c.live_comment_bytes(),len(full))
+            self.assertEqual(self.c.sync([post]),set())
+            self.assertEqual(self.c.metrics()['comments'],1)
     def test_failed_publish_retains_pointer_then_recovers(self):
         store=MemoryStore();self.c.acknowledge(self.job,self.answer([dict(id='a',text='One')]))
         self.c.publish(store);old=store.read_json('comments-catalog.json')
@@ -138,6 +230,25 @@ class CommentTests(unittest.TestCase):
         self.c.sync([{**self.post,'id':'p2','platform':'unsupported-platform'}])
         with patch('comments_store.subprocess.Popen',side_effect=OSError('test')):self.c.tick(lambda *a,**k:None)
         self.assertNotIn('pending',self.c.metrics()['statuses'])
+
+    def test_anonymous_mode_keeps_cloud_tokens_not_social_sessions(self):
+        captured={}
+        def fake_popen(cmd,stdin=None,stdout=None,stderr=None,env=None,start_new_session=None):
+            captured['env']=env
+            class Proc:
+                def __init__(self):
+                    self.stdin=tempfile.TemporaryFile();self.pid=1;self.returncode=0
+                def poll(self):return 0
+                def communicate(self):return b'',b''
+            return Proc()
+        with patch.dict(os.environ,{
+            'ARGUS_ANONYMOUS_ONLY':'1','ARGUS_APIFY_TOKEN':'apify-tok',
+            'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_FACEBOOK_COMMENTS_TOKEN':'graph-tok',
+        },clear=False),patch('comments_store.subprocess.Popen',side_effect=fake_popen):
+            self.c.tick(lambda *a,**k:None)
+        self.assertEqual(captured['env'].get('ARGUS_APIFY_TOKEN'),'apify-tok')
+        self.assertNotIn('ARGUS_FACEBOOK_COMMENTS_TOKEN',captured['env'])
+
     def test_upgrade_enables_public_platform_jobs_without_losing_limits(self):
         self.c.sync([{**self.post,'id':'tg','platform':'telegram'},{**self.post,'id':'th','platform':'threads'}])
         self.db.execute("UPDATE comment_jobs SET status='auth_required',reason='telegram_user_session_required',due=? WHERE id='tg'",(self.now+86400,))

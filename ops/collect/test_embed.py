@@ -72,7 +72,9 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(social.normalize(source('facebook'),[row],5,'gallery-dl','test')[0]['canonical_key'],'facebook:42')
 
     def test_cloud_only(self):
-        with patch.dict(os.environ,{'GITHUB_ACTIONS':'false'}):
+        # Image sets ARGUS_COLLECTOR_RUNTIME=hostless; access checks must still
+        # reject callers that are neither GitHub-hosted nor explicitly Hostless.
+        with patch.dict(os.environ,{'GITHUB_ACTIONS':'false','ARGUS_COLLECTOR_RUNTIME':''}):
             with self.assertRaises(RuntimeError): asyncio.run(social.collect(source(),5))
 
     def test_block_stops_other_engines(self):

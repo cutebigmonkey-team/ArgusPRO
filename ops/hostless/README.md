@@ -5,14 +5,23 @@ catalogs, logs and credentials private. The public ARGUS-Collectors dependency
 is pinned to commit 54af59c; it supplies the verified-TLS PostgreSQL session lock.
 The binary libpq/OpenSSL package needs `SSL_CERT_FILE` pointing at Debian's
 public CA bundle. The image sets it explicitly; keep `verify-full` enabled.
+Postgres Session Pooler TLS uses a separate `ARGUS_PG_SSLROOTCERT` (official
+Supabase Root 2021 CA) so Drive/HTTPS trust is not replaced. For Supabase
+Session Pooler (`*.pooler.supabase.com:5432`) the username must be
+`postgres.<project_ref>`; port `6543` (transaction mode) is rejected.
 
 Use one worker replica, 0.25 vCPU / 512 MB RAM, no local volume. PostgreSQL must
 use session pooling; combined database+worker consumption must fit the account's
 free limits before deployment. This configuration's throughput across all sources
 must be measured; no promise of the old GitHub runner's throughput is implied.
 
-Environment: DATABASE_URL, ARGUS_DRIVE_OAUTH, ARGUS_DRIVE_FOLDER_ID,
-ARGUS_JSONBIN_BIN_ID, ARGUS_JSONBIN_KEY, ARGUS_JSONBIN_KEY_TYPE (access or master).
+Environment: DATABASE_URL, ARGUS_DRIVE_OAUTH, ARGUS_DRIVE_FOLDER_ID.
+Hostless always loads `load_registry(source='builtin')` (schema-locked
+`default_registry()` from this repository) at startup and on refresh; it does
+not require `ARGUS_REGISTRY_SOURCE` or JSONBin keys in the Hostless Environment.
+GitHub Actions registry fetch is unchanged and still uses JSONBin when configured.
+The authorized source catalog remains `ops/collect/sources.json` (merged with
+Drive `sources.json`); that catalog is not a registry document.
 Default ARGUS_RUNTIME_MODE=preflight reads the existing private archive and
 registry, checks the state DB, then stays idle. It does not publish posts.
 
@@ -72,3 +81,20 @@ does not mean collection succeeded. No secrets or post bodies are logged.
 
 Rollback: stop Hostless first, confirm it stopped, then restore old writers.
 Leave the durable pending package for replay; do not discard the state database.
+
+
+### Optional native public comment cadence
+
+Set `ARGUS_PUBLIC_COMMENT_POLLING=1` on the existing continuous Hostless worker to
+let its supervisor check for already-due native public comment jobs every 15
+seconds, separate from fenced Drive maintenance. The fast path is off by default
+and uses the same one child, 15-second launch throttle, existing per-post due times
+and upstream Retry-After. It considers only Telegram, YouTube, RSS, WordPress and
+Reddit, passes no provider/official credentials, and does not increase Apify or
+Oracle attempts. It pauses during Drive maintenance, recovery, shutdown, or
+memory/database pressure. Archive publication remains on its normal cadence.
+
+`comments_started` with `poll_mode: public_supervisor` confirms a fast-path launch
+only. Compare `comments_checked` with the verified private comments catalog/page
+before attributing any change in real throughput or feed latency. Access walls,
+source pacing, queue pressure and publication scheduling still apply.

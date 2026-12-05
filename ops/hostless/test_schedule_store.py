@@ -27,6 +27,55 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_grouped_free_reserve_is_charged_once_per_network_batch(self):
+        from unittest.mock import patch
+        rows=[source(i,'instagram') for i in range(6)]
+        self.queue.sync({'sources':rows},{},{'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET health=?,latency=60',
+                           (json.dumps({'free_probe_until':9000}),))
+        self.db.commit()
+        with patch.dict('os.environ',{'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'4'}):
+            claimed=self.queue.claim(1000,limit=6,pace=False)
+        self.assertEqual(len(claimed),4)
+        self.assertTrue(all(s['_free_probe_until']==9000 for s in claimed))
+
+    def test_late_staging_invalidates_the_completed_source_window(self):
+        from check_metrics import site_cycle
+        self.queue.sync({'sources':[source()]},{},{'rss'})
+        self.assertEqual(site_cycle(self.queue.execute,{'0':'rss'},1200)[0]['checked'],0)
+        claimed,=self.queue.claim(1150)
+        receipt=payload(claimed,1199)
+        self.queue.stage(receipt,1201)
+        self.assertIn(1200,self.queue.changed_cycles)
+        self.assertEqual(site_cycle(self.queue.execute,{'0':'rss'},1200)[0]['checked'],1)
+
+    def test_legacy_empty_free_reader_keeps_native_deadline_and_does_not_override_a_wall(self):
+        sources=[source(i,'instagram') for i in range(4)]
+        sources[3]['control_retry_delay']=3600
+        self.queue.sync({'sources':sources},{},{'instagram'})
+        checked=iso(100)
+        for i,s in enumerate(sources):
+            engines={'crawlee_cloud':{'last_checked_at':checked,'last_status':'no_public_posts'},
+                     'playwright':{'last_checked_at':checked,'last_status':'collection_failed'}}
+            if i==1:engines['native']={'last_checked_at':checked,'last_status':'http_429'}
+            health={'url':s['url'],'last_checked_at':checked,'collector_status':'collection_failed','engines':engines}
+            if i==2:health['host_cooldown_until']=iso(8000)
+            self.queue.execute('UPDATE runtime_schedule SET health=?,next_check_at=9000,failures=5 WHERE id=?',
+                               (json.dumps(health),s['id']))
+        self.db.commit()
+        self.assertEqual(self.queue.resume_free_readers(1000,set()),0)
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),1)
+        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),0)
+        picked=self.queue.claim(1300,limit=6)
+        self.assertEqual([(s['id'],s['_free_probe_until']) for s in picked],[('0',9000)])
+        record=payload(picked[0],1305,'partial_results')
+        record['record']['free_probe_until']=9000
+        self.queue.stage(record,1305)
+        acknowledge(self.queue,[record])
+        saved=self.queue.execute('SELECT health,next_check_at FROM runtime_schedule WHERE id=?',('0',)).fetchone()
+        self.assertEqual(json.loads(saved['health'])['free_probe_until'],9000)
+        self.assertLessEqual(saved['next_check_at'],1605)
+
     def test_repaired_timeout_retry_still_obeys_shared_circuit_and_pending_result(self):
         requested={**source('z','telegram'),'collection_requested_at':iso(1000),
             'repaired_timeout_retry':{'failed_check_at':iso(900),'requested_at':iso(1000)}}
@@ -80,13 +129,81 @@ class DurableSchedule(unittest.TestCase):
     def tearDown(self):
         self.db.close();self.temp.cleanup()
 
+    def test_large_instagram_backlog_reads_pacing_once_and_keeps_spacing(self):
+        catalog={'sources':[source('ig'+str(i),'instagram') for i in range(628)]}
+        self.queue.sync(catalog,{}, {'instagram'})
+        self.queue.execute('INSERT INTO runtime_reader_pacing VALUES(?,?,?)',('instagram',999,998))
+        reads=[]
+        def trace(statement):
+            if 'FROM runtime_reader_pacing WHERE' in statement:
+                reads.append(statement)
+        self.db.set_trace_callback(trace)
+        # Finished delay remains in effect regardless of reservation pacing.
+        self.assertEqual(self.queue.claim(1000,limit=1,pace=False),[])
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        # The in-claim update acts like the row just written to the database.
+        self.assertEqual(len(self.queue.claim(1002,limit=8,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        reads.clear()
+        self.assertEqual(len(self.queue.claim(1004,limit=1,pace=True)),1)
+        self.assertEqual(len(reads),1)
+        self.db.set_trace_callback(None)
+
+    def test_priority_has_bounded_advantage_over_overdue_sources(self):
+        self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+        high={**source('high','rss'),'priority':10}
+        low={**source('low','rss'),'priority':-10}
+        self.queue.sync({'sources':[high,low]}, {}, {'rss'})
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1000,last_reserved_at=1000 WHERE id=?',('low',))
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1700,last_reserved_at=1700 WHERE id=?',('high',))
+        self.db.commit()
+        self.assertEqual(self.queue.claim(1701,limit=1)[0]['id'],'low')
+
+    def test_old_platform_gets_turn_despite_fresh_high_priority_platform(self):
+        self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+        self.queue.sync({'sources':[{**source('rss','rss'),'priority':10},
+                                    {**source('tg','telegram'),'priority':0}]}, {}, {'rss','telegram'})
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1000,last_reserved_at=1000 WHERE id=?',('tg',))
+        self.queue.execute('UPDATE runtime_schedule SET next_check_at=1400,last_reserved_at=1400 WHERE id=?',('rss',))
+        self.db.commit()
+        self.assertEqual(self.queue.claim(1401,limit=1)[0]['platform'],'telegram')
+
+    def test_single_platform_claim_skips_platform_reservation_inventory(self):
+        catalog={'sources':[source('ig'+str(i),'instagram') for i in range(628)]}
+        self.queue.sync(catalog,{}, {'instagram'})
+        reads=[]
+        self.db.set_trace_callback(reads.append)
+        try:
+            self.assertEqual(len(self.queue.claim(1000,limit=1,platforms={'instagram'})),1)
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertFalse(any('GROUP BY 1' in sql or 'SELECT source,last_reserved_at' in sql for sql in reads))
+
+    def test_mixed_claim_aggregates_reservations_including_not_due_peers(self):
+        catalog={'sources':[source('telegram-due','telegram'),source('rss-due'),
+                            source('telegram-not-due','telegram')]}
+        self.queue.sync(catalog,{}, {'telegram','rss'})
+        self.queue.execute("UPDATE runtime_schedule SET last_reserved_at=900,next_check_at=1400 WHERE id=?",
+                           ('telegram-not-due',))
+        self.queue.execute("UPDATE runtime_schedule SET last_reserved_at=100 WHERE id=?",('rss-due',))
+        self.db.commit()
+        reads=[]
+        self.db.set_trace_callback(reads.append)
+        try:
+            self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'rss-due')
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertEqual(sum('MAX(last_reserved_at)' in sql and 'GROUP BY 1' in sql for sql in reads),1)
+        self.assertFalse(any('SELECT source,last_reserved_at' in sql for sql in reads))
+
     def test_two_connections_cannot_claim_same_source(self):
         first=self.queue.claim(1000,limit=10)
         other=self.open()
         try:
             second=ScheduleStore(other,sqlite=True).claim(1000,limit=20)
             self.assertFalse({s['id'] for s in first}&{s['id'] for s in second})
-            self.assertEqual(len(first)+len(second),20)
+            self.assertEqual(len(first)+len(second),6)  # six worst-case 8 MiB reservations
         finally:other.close()
 
     def test_requested_retry_precedes_unvisited_backlog_then_is_consumed(self):
@@ -163,7 +280,12 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual(self.queue.pending(),[p])
         self.assertNotIn(s['id'],{s['id'] for s in self.queue.claim(2000,limit=32)})
         acknowledge(self.queue,[p]);self.assertEqual(self.queue.pending(),[])
-        self.assertIn(s['id'],{s['id'] for s in self.queue.claim(2000,limit=32)})
+        seen=set()
+        for _ in range(20):
+            chosen=self.queue.claim(2000,limit=1)
+            seen.update(row['id'] for row in chosen)
+            self.queue.release_sources(chosen)
+        self.assertIn(s['id'],seen)
 
     def test_late_result_cannot_replace_new_lease(self):
         old=self.queue.claim(1000,limit=1,lease_seconds=1)[0]
@@ -206,7 +328,7 @@ class DurableSchedule(unittest.TestCase):
         catalog={'sources':[source('a'+str(i),'instagram') for i in range(30)]+[
             {**source('z'+str(i),'rss'),'url':f'https://host{i}.example/feed'} for i in range(20)]}
         self.queue.sync(catalog,{}, {'instagram','rss'})
-        selected=self.queue.claim(1000,limit=32)
+        selected=self.queue.claim(1000,limit=32,classes={'fast'})
         self.assertLessEqual(sum(s['platform']=='instagram' for s in selected),7)  # 100s / (10s estimate + actual 3s pacing)
         self.assertGreater(sum(s['platform']=='rss' for s in selected),1)
 
@@ -233,6 +355,38 @@ class DurableSchedule(unittest.TestCase):
         self.assertIn('rss',{s['id'] for s in selected})
         self.assertEqual(sum(s['id'].startswith('a') for s in selected),2)
 
+    def test_overdue_source_gets_turn_when_live_peer_exhausts_platform_budget(self):
+        live=source('z','instagram');old=source('old','instagram')
+        health={'url':live['url'],'last_checked_at':iso(1900),'last_success_at':iso(1900),
+                'last_post_published_at':iso(1900),'collector_status':'ok','next_check_at':iso(1990)}
+        self.queue.sync({'sources':[old,live]}, {'incremental_polling':{'z':health}}, {'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=60')
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=1900 WHERE id=?',('z',))
+        self.db.commit()
+        self.assertIn('old',{s['id'] for s in self.queue.claim(2000,limit=64)})
+
+    def test_aged_turn_does_not_starve_live_news_or_discard_history_after_restart(self):
+        live=source('z','instagram');old=source('old','instagram')
+        health={'url':live['url'],'last_checked_at':iso(1900),'last_success_at':iso(1900),
+                'last_post_published_at':iso(1900),'collector_status':'ok','next_check_at':iso(1990)}
+        self.queue.sync({'sources':[old,live]}, {'incremental_polling':{'z':health,
+                        'old':{'url':old['url'],'remaining_ranges':7,'next_check_at':iso(1000)}}}, {'instagram'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=60')
+        self.queue.execute('UPDATE runtime_schedule SET last_reserved_at=1900 WHERE id=?',('z',))
+        self.db.commit()
+        first=self.queue.claim(2000,limit=64)
+        self.assertEqual([s['id'] for s in first],['old'])
+        # A restart releases the old lease under the existing writer lock;
+        # the reservation timestamp, pending data and source health survive.
+        self.queue.release_abandoned();self.db.commit()
+        restarted=ScheduleStore(self.db,sqlite=True)
+        self.assertEqual([s['id'] for s in restarted.claim(2001,limit=64)],['z'])
+        row=self.queue.execute('SELECT health FROM runtime_schedule WHERE id=?',('z',)).fetchone()
+        self.assertEqual(json.loads(row['health'])['last_post_published_at'],iso(1900))
+
+        old_row=self.queue.execute('SELECT health FROM runtime_schedule WHERE id=?',('old',)).fetchone()
+        self.assertEqual(json.loads(old_row['health'])['remaining_ranges'],7)
+
     def test_live_preference_never_bypasses_retry_after(self):
         live=source('z','instagram')
         health={'url':live['url'],'last_checked_at':iso(900),'last_success_at':iso(900),
@@ -248,6 +402,18 @@ class DurableSchedule(unittest.TestCase):
         self.queue.sync({'sources':[source('a','instagram'),live]},
                         {'incremental_polling':{'z':health}},{'instagram'})
         self.assertEqual([s['id'] for s in self.queue.claim(1000,limit=1)],['a'])
+
+    def test_registry_reconciliation_prefetches_bounded_chunks_and_preserves_leases(self):
+        sources=[source(str(i),'rss') for i in range(1000)]
+        self.queue.sync({'sources':sources},{},{'rss'})
+        leased=self.queue.claim(1000,limit=1)[0]
+        statements=[];self.db.set_trace_callback(statements.append)
+        self.queue.sync({'sources':sources},{},{'rss'})
+        self.db.set_trace_callback(None)
+        selects=[q for q in statements if q.startswith('SELECT')]
+        self.assertEqual(len(selects),16)  # two prefetches for each 128-source chunk
+        row=self.queue.execute('SELECT lease_token FROM runtime_schedule WHERE id=?',(leased['id'],)).fetchone()
+        self.assertEqual(row['lease_token'],leased['_lease_token'])
 
 
 if __name__=='__main__':unittest.main()

@@ -1,0 +1,238 @@
+"""Publisher identities displayed by Sources, including rows from legacy Drive posts."""
+from collections import defaultdict
+from datetime import datetime
+from functools import lru_cache
+import hashlib
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from site_sources import site_address_key
+from source_discovery import profile
+from url_identity import url_ok
+
+
+@lru_cache(maxsize=4096)
+def _address(platform, url):
+    if not url_ok(url) or len(url)>2048:
+        return ''
+    try:
+        parts=urlsplit(url)
+        host=(parts.hostname or '').lower()
+        if (parts.port or not re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z]{2,63}',host)
+                or host.endswith(('.localhost','.local','.internal','.invalid','.test'))
+                or any(re.search(r'token|secret|password|auth|session|email|api.?key',key,re.I)
+                       for key in parse_qs(parts.query,keep_blank_values=True))):
+            return ''
+        if platform in ('rss','mailru'):
+            if platform=='mailru' and host!='mail.ru' and not host.endswith('.mail.ru'):
+                return ''
+            return url
+        if platform=='facebook' and host in ('facebook.com','www.facebook.com','m.facebook.com'):
+            group=re.fullmatch(r'/groups/([A-Za-z0-9_.-]+)/?',parts.path)
+            if group:return 'https://www.facebook.com/groups/'+group[1]
+        identity=profile(url)
+        return identity[1] if identity and identity[0]==platform else ''
+    except (TypeError,ValueError,UnicodeError):
+        return ''
+
+
+def publisher_url(platform, url):
+    """Derive a publisher only from an owner-bearing public permalink."""
+    if not url_ok(url):return ''
+    parts=urlsplit(url)
+    host=(parts.hostname or '').lower().removeprefix('www.')
+    path=parts.path
+    if platform=='telegram' and host in ('t.me','telegram.me'):
+        match=re.fullmatch(r'/(?:s/)?([A-Za-z][\w]{2,63})/\d+/?',path,re.ASCII)
+        return _address(platform,'https://t.me/'+match[1]) if match else ''
+    if platform=='facebook' and host in ('facebook.com','m.facebook.com'):
+        group=re.fullmatch(r'/groups/([A-Za-z0-9_.-]+)/(?:posts|permalink)/[^/]+/?',path)
+        if group:return _address(platform,'https://www.facebook.com/groups/'+group[1])
+        owner=re.fullmatch(r'/([A-Za-z0-9_.-]+)/(?:posts|videos|photos)/[^/]+/?',path)
+        if owner:return _address(platform,'https://www.facebook.com/'+owner[1])
+        params=parse_qs(parts.query)
+        if path in ('/permalink.php','/story.php') and len(params.get('id',[]))==1 and params.get('story_fbid'):
+            uid=params['id'][0]
+            if re.fullmatch(r'[0-9]{1,30}',uid):
+                return _address(platform,'https://www.facebook.com/profile.php?id='+uid)
+    if platform in ('tiktok','threads'):
+        match=re.fullmatch(r'/(@[A-Za-z0-9_.]+)/(?:video|post)/[A-Za-z0-9_-]+/?',path)
+        if match:return _address(platform,'https://'+host+'/'+match[1])
+    if platform=='ok' and host=='ok.ru':
+        match=re.fullmatch(r'/(group|profile)/(\d+)/(?:topic|status)/\d+/?',path)
+        if match:return _address(platform,'https://ok.ru/'+match[1]+'/'+match[2])
+    if platform in ('rss','mailru') and parts.scheme in ('http','https'):
+        return _address(platform,parts.scheme+'://'+parts.netloc+'/')
+    if platform=='vk' and host in ('vk.ru','vk.com'):
+        match=re.fullmatch(r'/wall(-?)(\d+)_\d+/?',path)
+        if match:return _address(platform,'https://vk.com/'+('public' if match[1] else 'id')+match[2])
+    return ''
+
+
+def projection(item):
+    if item.get('sample'):return None
+    platform=item['platform']
+    url=item.get('url') or ''
+    source_url=item.get('source_url') or ''
+    identity=item.get('source_id') or (source_url if url_ok(source_url) else '') or item.get('source_name') or ''
+    if not identity and url_ok(url):
+        parts=urlsplit(url)
+        if platform in ('rss','web','website'):identity=parts.hostname or ''
+        elif platform=='telegram' and publisher_url(platform,url):identity=site_address_key(publisher_url(platform,url))
+    label=item.get('source_name') or identity or platform
+    address=_address(platform,source_url)
+    owner=''
+    # Search results can quote another publisher. Their article URL cannot
+    # establish ownership of the source that initiated discovery.
+    publisher_post = item.get('source_match') != 'search_query_only' and item.get('capture_mode') != 'search_preview'
+    if publisher_post:
+        owner=publisher_url(platform,url)
+    if platform in ('rss','mailru') and owner and address and urlsplit(owner).hostname!=urlsplit(address).hostname:
+        owner=''  # A syndicated article is not the address of its feed.
+    address=address or owner
+    origin=item.get('origin') if item.get('origin') in ('general','dsns') else 'unknown'
+    from archive_publisher_probe import sample_url
+    sample=sample_url(platform,url) if publisher_post and not address and not item.get('source_id') else ''
+    return platform,identity,label,address,origin,owner,sample
+
+
+def discovered_undated(item):
+    url=item.get('url')
+    if (item.get('published_at') or item.get('sample') or item.get('published_at_is_estimated')
+            or item.get('origin') not in ('general','dsns') or not url_ok(url)
+            or len(url)>2048 or any(ord(c)<32 for c in url)):
+        return None
+    stamp=item.get('discovered_at')
+    if (not isinstance(stamp,str) or len(stamp)>64 or not re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})',stamp)):
+        return None
+    try:
+        from recent_feed import epoch_us
+        moment=datetime.fromisoformat(stamp.replace('Z','+00:00'))
+        return epoch_us(moment) if moment.utcoffset() is not None else None
+    except (ValueError,OverflowError):
+        return None
+
+
+class ArchiveSourceIndex:
+    """Connection-local metadata. The verified archive and warm-cache format stay intact."""
+    def __init__(self,db):
+        self.db=db
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, discovered INTEGER) WITHOUT ROWID')
+        db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
+        db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
+        db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(platform,identity,address)')
+
+    def put(self,item,initial=False):
+        row=projection(item)
+        if row:
+            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?)',(item['id'],*row,discovered_undated(item)))
+        elif not initial:
+            self.db.execute('DELETE FROM archive_source_posts WHERE post_id=?',(item['id'],))
+
+    def undated(self, origin, at, platform=None):
+        scope = ' AND platform=?' if platform else ''
+        args = (origin,at,platform) if platform else (origin,at)
+        return self.db.execute('SELECT post_id FROM archive_source_posts WHERE origin=? AND discovered<=?'
+                               +scope+' ORDER BY discovered DESC,post_id DESC LIMIT 50',args)
+
+    def groups(self):
+        return self.db.execute("SELECT platform,identity,MIN(label),address,MIN(origin),MAX(origin),owner,MIN(NULLIF(sample,'')) "
+                               'FROM archive_source_posts GROUP BY platform,identity,address,owner')
+
+
+def _key(platform,url):
+    key=site_address_key(url)
+    return key.casefold() if platform in ('facebook','telegram','instagram','threads','tiktok','vk','ok','x') else key
+
+
+def site_roster(registered, catalog, groups, polling=None):
+    """Return distinct visible IDs, their actual target leases and unresolved reasons."""
+    targets=list(catalog['sources'])
+    physical={(r['platform'],r['id']):r for r in targets}
+    used={r['id'] for r in targets}
+    addresses=defaultdict(set)
+    for r in targets:
+        addresses[r['platform'],_key(r['platform'],r['url'])].add(r['id'])
+    roster={r['platform']+':'+r['id']:{'platform':r['platform'],'target_ids':[r['id']]} for r in registered}
+    archive=defaultdict(list)
+    samples=defaultdict(set)
+    for p,sid,label,url,origin,other_origin,owner,sample in groups:
+        if sample:samples[p,sid].add(sample)
+        entry=physical.get((p,sid))
+        if (entry and owner and url and _key(p,entry['url'])==_key(p,url)
+                and p not in ('rss','mailru')):
+            # The same archived record contains both the catalog source
+            # identity and an owner-bearing original URL, including numeric VK IDs.
+            addresses[p,_key(p,owner)].add(sid)
+        archive[p,sid].append((label,url,origin if origin==other_origin else 'unknown'))
+    by_name=defaultdict(list)
+    for r in targets:by_name[r['platform'],' '.join(r.get('name','').casefold().split())].append(r)
+    for (p,sid),evidence in sorted(archive.items()):
+        site_id=p+':'+sid
+        if site_id in roster:continue
+        row={'platform':p,'target_ids':[]}
+        roster[site_id]=row
+        if (p,sid) in physical:
+            row['target_ids']=[sid]
+            continue
+        options={url for _,url,_ in evidence if url}
+        candidates={r['id'] for label,_,_ in evidence
+                    for r in by_name[p,' '.join(label.casefold().split())]}
+        if candidates:row['candidate_ids']=sorted(candidates)
+        resolved_publisher = None
+        if not options and samples[p,sid]:
+            sample=min(samples[p,sid])
+            token=hashlib.sha256((p+'\0'+sid+'\0'+sample).encode()).hexdigest()
+            resolver='owner-probe-'+token
+            health=(polling or {}).get(resolver,{})
+            publisher=_address(p,health.get('verified_archive_publisher','')) if health.get('url')==sample else ''
+            if publisher:
+                resolved_publisher = publisher
+                options.add(publisher)
+                evidence=[(label,publisher,origin) for label,_,origin in evidence]
+            elif resolver not in used:
+                targets.append({'id':resolver,'platform':p,'url':sample,'name':min(e[0] for e in evidence),
+                                'origin':'unknown','region':'','enabled':True,'resolve_archived_publisher':True})
+                used.add(resolver)
+                row['resolver_id']=resolver
+        if not options:
+            row['reason']='archive_publisher_address_unverified'
+            continue
+        # A shared display label (e.g. a generic profile path) can denote
+        # multiple publisher accounts. Each proven target needs a receipt.
+        leases=set()
+        for url in sorted(options):
+            key=(p,_key(p,url))
+            matched=addresses[key]
+            if not matched and p in ('rss','mailru'):
+                # A publication host alone cannot identify one of several feeds.
+                same_host=[r for r in targets if r['platform']==p and
+                           (urlsplit(r['url']).hostname or '').lower().removeprefix('www.')==
+                           (urlsplit(url).hostname or '').lower().removeprefix('www.')]
+                by_publisher=[r for r in same_host if r['id'] in candidates]
+                if len(same_host)==len(by_publisher)==1:matched={by_publisher[0]['id']}
+                elif same_host:
+                    row['reason']='archive_feed_identity_unverified'
+                    continue
+            if not matched and candidates and url != resolved_publisher:
+                row['reason']='archive_publisher_alias_unverified'
+                continue
+            if not matched:
+                stable=hashlib.sha256((p+'\0'+key[1]).encode()).hexdigest()
+                safe_id=sid and len(sid)<=160 and re.fullmatch(r'[\w. -]+',sid) and not sid.startswith('.')
+                new_id=sid if safe_id and len(options)==1 and sid not in used else 'archive-'+stable
+                if new_id in used:
+                    row['reason']='archive_target_id_conflict'
+                    continue
+                names={label for label,addr,_ in evidence if addr==url}
+                origins={origin for _,addr,origin in evidence if addr==url}
+                added={'id':new_id,'platform':p,'url':url,'name':min(names),'origin':next(iter(origins)) if len(origins)==1 else 'unknown',
+                       'region':'','enabled':True,'references':[{'kind':'archived_public_publisher'}]}
+                targets.append(added)
+                used.add(new_id)
+                addresses[key].add(new_id)
+            leases.update(matched)
+        row['target_ids']=sorted(leases)
+        if any(not url for _,url,_ in evidence):row['reason']='archive_publisher_evidence_incomplete'
+    return {**catalog,'sources':targets},roster

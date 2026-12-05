@@ -1,0 +1,92 @@
+{
+  "name": "argus-apify-x-ok-pilot",
+  "status": "awaiting_explicit_cost_approval",
+  "code_deployed_sha": "1dc78e5c4475f653aafaf71aecff4b718e0b09a6",
+  "policy": {
+    "native_primary": true,
+    "native_target_interval_minutes": 5,
+    "apify_fallback_min_interval_seconds": 3600,
+    "cloud_mode": "fallback",
+    "platforms": ["x", "ok"],
+    "apify_only_after_native_failure": true,
+    "persistent_budget_backend": "supabase_postgres",
+    "budget_dsn_env": "ARGUS_APIFY_BUDGET_DSN",
+    "no_social_accounts_cookies_or_sessions": true
+  },
+  "actors": {
+    "x": {
+      "id": "apidojo~tweet-scraper",
+      "free_tier_usd_per_tweet": 0.0004,
+      "maxTotalChargeUsd": 0.01,
+      "anonymous_public": true
+    },
+    "ok": {
+      "id": "codenest~ok-ru-post-scraper",
+      "free_tier_usd_per_post": 0.02,
+      "maxTotalChargeUsd": 0.12,
+      "anonymous_public": true
+    }
+  },
+  "selective_expansion_prepared_not_activated": {
+    "platforms": ["facebook", "instagram", "tiktok", "vk"],
+    "mode": "fallback_after_native_failure",
+    "hostless_env_when_approved": {
+      "ARGUS_CLOUD_PLATFORMS": "x,ok,facebook,instagram,tiktok,vk",
+      "ARGUS_CLOUD_ACTOR_FACEBOOK": "apify~facebook-posts-scraper",
+      "ARGUS_CLOUD_ACTOR_INSTAGRAM": "apify~instagram-scraper",
+      "ARGUS_CLOUD_ACTOR_TIKTOK": "clockworks~free-tiktok-scraper",
+      "ARGUS_CLOUD_ACTOR_VK": "apify~vk-scraper"
+    },
+    "approval_phrase_required": "approve apify selective facebook,instagram,tiktok,vk",
+    "note": "Actors already pinned in cloud-provider-actors.json; do not enable until X/OK $1 pilot proves Drive+UI and spend ledger."
+  },
+  "cost_estimate_usd": {
+    "monthly_hard_cap": 1.0,
+    "daily_run_budget": 6,
+    "reserve_usd_per_run": 0.05,
+    "approval_phrase_required": "approve apify x/ok pilot $1"
+  },
+  "hostless_env_pilot_standby_no_token": {
+    "ARGUS_CLOUD_PROVIDERS": "1",
+    "ARGUS_CLOUD_MODE": "fallback",
+    "ARGUS_CLOUD_PLATFORMS": "x,ok",
+    "ARGUS_CLOUD_ACTOR_X": "apidojo~tweet-scraper",
+    "ARGUS_CLOUD_ACTOR_OK": "codenest~ok-ru-post-scraper",
+    "ARGUS_APIFY_DAILY_RUN_BUDGET": "6",
+    "ARGUS_APIFY_MONTHLY_USD_BUDGET": "1.00",
+    "ARGUS_APIFY_RESERVE_USD_PER_RUN": "0.05",
+    "ARGUS_APIFY_MAX_USD_PER_RUN_X": "0.01",
+    "ARGUS_APIFY_MAX_USD_PER_RUN_OK": "0.12",
+    "ARGUS_CLOUD_ACTOR_BATCH_SIZE": "4",
+    "ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS": "2",
+    "ARGUS_APIFY_MIN_INTERVAL_SECONDS": "3600",
+    "ARGUS_APIFY_BUDGET_DSN": "<same-as-DATABASE_URL-session-pooler>",
+    "ARGUS_CATCHUP_SINCE": "2026-11-14T00:00:00+00:00"
+  },
+  "hostless_env_after_approval_only": {
+    "ARGUS_APIFY_TOKEN": "<set-only-after-approval-phrase>"
+  },
+  "crawlee_cloud_free_path": {
+    "hostable_on_hostless_worker": false,
+    "recommended_free_infra": "Oracle Always Free Ampere A1 (2 OCPU / 12 GB) — ops/crawlee-cloud/deploy/oracle/",
+    "cheerio_actors_only_on_a1": true,
+    "playwright_chrome_blocked_on_arm64": true,
+    "operator_steps": "ops/crawlee-cloud/deploy/oracle/CREATE_INSTANCE.txt",
+    "then_set_on_hostless": ["ARGUS_CRAWLEE_CLOUD_BASE_URL", "ARGUS_CRAWLEE_CLOUD_TOKEN"],
+    "keep_ARGUS_CLOUD_PROVIDERS": "0_until_validation"
+  },
+  "live_test_checklist": [
+    "Reconnect Hostless connector with workers:write (env set currently blocked)",
+    "Set hostless_env_pilot_standby_no_token WITHOUT ARGUS_APIFY_TOKEN; redeploy or restart once",
+    "Confirm cloud_providers_status shows enabled=true, apify_configured=false, no Actor spend",
+    "After approval phrase: set ARGUS_APIFY_TOKEN; dry-run ≤2 sources (1 x + 1 ok); daily budget 2 for that day",
+    "Assert drive_delivery_verified + platform_verified for x and ok; ARGUS UI canonical keys match",
+    "Only then consider selective_expansion_prepared_not_activated"
+  ],
+  "pre_activation_blockers": [
+    "Hostless API token lacks workers:write — cannot set pilot env from this agent",
+    "Explicit user approval of $1 pilot spend not given",
+    "Optional: Oracle A1 Crawlee Cloud instance not created yet (free path)",
+    "Production dry-run of X/OK Apify posts+comments+Drive not done"
+  ]
+}

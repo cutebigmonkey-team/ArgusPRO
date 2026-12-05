@@ -1,0 +1,132 @@
+{
+  "platforms": [
+    "facebook",
+    "threads",
+    "tiktok",
+    "x",
+    "vk",
+    "ok"
+  ],
+  "actors": {
+    "instagram": {
+      "id": "apify~instagram-scraper",
+      "actor_id": "shu8hvrXbJbY3Eb9W",
+      "crawlee_name": "argus-instagram-public",
+      "apify_secondary": "apify/instagram-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Native + Oracle only. Never spend Apify credits on Instagram posts or comments. Retained pin is not in the Apify primary set."
+    },
+    "facebook": {
+      "id": "apify~facebook-posts-scraper",
+      "actor_id": "KoJrdxJCTtpon81KY",
+      "crawlee_name": "argus-facebook-public",
+      "apify_secondary": "apify/facebook-posts-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.005,
+      "max_usd_per_run": 0.05,
+      "notes": "Official public posts Actor. Apify-first; Oracle/native reserve. Free plan ~$0.005/post."
+    },
+    "threads": {
+      "id": "logiover~threads-scraper",
+      "actor_id": "aJ3YkjI9lFva5zbFe",
+      "crawlee_name": "argus-threads-public",
+      "apify_secondary": "logiover/threads-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Public Threads posts/replies without login. Apify-first after native/Oracle underperform."
+    },
+    "tiktok": {
+      "id": "clockworks~free-tiktok-scraper",
+      "actor_id": "OtzYfK1ndEGdwWFKQ",
+      "crawlee_name": "argus-tiktok-public",
+      "apify_secondary": "clockworks/free-tiktok-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Native TikTok collector stays primary. Apify/Oracle only escalate on native failure."
+    },
+    "x": {
+      "id": "apidojo~tweet-scraper",
+      "actor_id": "61RPP7dywgiy0JPD0",
+      "crawlee_name": "argus-x-public",
+      "apify_secondary": "apidojo/tweet-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.0004,
+      "max_usd_per_run": 0.02,
+      "notes": "Anonymous startUrls/twitterHandles. Free plan may throttle; budget fail-closed to Oracle/native."
+    },
+    "vk": {
+      "id": "piotrv1001~vk-posts-scraper",
+      "actor_id": "bUcMrU3xeDZXF3JfP",
+      "crawlee_name": "argus-vk-public",
+      "apify_secondary": "piotrv1001/vk-posts-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Public wall posts/comments. Apify-first; Oracle/native reserve."
+    },
+    "ok": {
+      "id": "codenest~ok-ru-post-scraper",
+      "actor_id": "Pk58pt7CWSQ4fOcsW",
+      "crawlee_name": "argus-ok-public",
+      "apify_secondary": "codenest/ok-ru-post-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.02,
+      "max_usd_per_run": 0.12,
+      "notes": "Anonymous OK.ru posts. Apify-first within free monthly USD cap."
+    }
+  },
+  "apify_base": "https://api.apify.com/v2",
+  "defaults": {
+    "mode": "fallback",
+    "max_posts": 3,
+    "timeout_seconds": 90,
+    "daily_apify_run_budget": 48,
+    "monthly_apify_usd_budget": 4.5,
+    "reserve_usd_per_run": 0.05,
+    "batch_size": 6,
+    "batch_wait_seconds": 1.5,
+    "min_interval_seconds": 600,
+    "max_usd_per_run": 0.08,
+    "platforms_allowlist": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads",
+      "instagram"
+    ],
+    "apify_primary_platforms": [
+      "facebook",
+      "x",
+      "vk",
+      "ok",
+      "threads"
+    ],
+    "apify_comment_platforms": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads"
+    ]
+  },
+  "coverage_math": {
+    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace 48 daily runs shared by posts and comments. TikTok stays native-first. Instagram uses Native+Oracle only (no Apify). Exhausted credits fail closed to Oracle then native. Comments never get a separate Apify purse."
+  }
+}

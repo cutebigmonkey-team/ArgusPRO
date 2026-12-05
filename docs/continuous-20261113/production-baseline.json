@@ -1,0 +1,27 @@
+{
+  "observed_at": "2026-11-13T14:05:03.146590+00:00",
+  "observed_at_kyiv": "2026-11-13T16:05:03.146590+02:00",
+  "status": "BLOCKED",
+  "github_connector": "404 Not Found",
+  "git_ls_remote": "Could not resolve host: github.com",
+  "public_site": "not accessible through web tool",
+  "hostless_connection": "NOT_AVAILABLE_IN_SESSION",
+  "current_deployment_sha": null,
+  "current_image_digest": null,
+  "current_registry": null,
+  "current_database_state": null,
+  "current_hostless_memory_bytes": null,
+  "current_hostless_cpu": null,
+  "current_provider_restarts": null,
+  "archive_new_posts_5m": null,
+  "read_only_production_verified": false,
+  "production_modified": false,
+  "historical_evidence_only": {
+    "file": "ARGUS/recovery-handoff/hostless-live-2026-11-10.json",
+    "capture_at": "2026-11-10T13:10:13Z",
+    "restarts": 66,
+    "reason": "OOMKilled",
+    "exit_code": 137,
+    "active_sources": 1317
+  }
+}

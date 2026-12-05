@@ -12,6 +12,7 @@ ENGINES={'telegram':'telegram_public_html','youtube':'youtube_rss','rutube':'rut
          'rss':'feedparser_jsonld','mailru':'feedparser_jsonld','facebook':'playwright',
          'instagram':'playwright','x':'playwright','tiktok':'playwright','threads':'playwright',
          'vk':'playwright','ok':'playwright','max':'unsupported','reddit':'reddit_rss','whatsapp':'unsupported'}
+EXTENSIONS={'gdelt':'gdelt_public_json'}
 OPTIONAL={'x':'twscrape','instagram':'instagrapi'}
 MAX_BYTES=60000
 
@@ -34,12 +35,12 @@ def validate(value):
         if not isinstance(item,dict):raise ValueError('Invalid collector')
         p=item.get('platform')
         expected={'platform','engine','enabled'}|({'optional_adapter'} if p in OPTIONAL else set())
-        if set(item)!=expected or p not in ENGINES or p in seen or item['engine']!=ENGINES[p] or type(item['enabled']) is not bool:
+        if set(item)!=expected or p not in ENGINES|EXTENSIONS or p in seen or item['engine']!=(ENGINES|EXTENSIONS)[p] or type(item['enabled']) is not bool:
             raise ValueError('Unsupported collector configuration')
         if p in OPTIONAL and item['optional_adapter']!={'name':OPTIONAL[p],'enabled':False,'state':'not_installed_requires_account_session'}:
             raise ValueError('Authenticated adapter is not installed; configuration cannot grant authorization')
         seen.add(p)
-    if seen!=set(ENGINES):raise ValueError('Missing collector configuration')
+    if not set(ENGINES)<=seen:raise ValueError('Missing collector configuration')
     return value
 
 def encode(value):return json.dumps(validate(value),ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
@@ -59,6 +60,48 @@ def fetch_registry(bin_id,key,key_type='access'):
     envelope=json.loads(raw)
     if envelope.get('metadata',{}).get('private') is not True:raise ValueError('Registry must be private')
     return validate(envelope['record'])
+
+def load_registry_file(path):
+    """Validate a local JSON registry. Never treat a source catalog as a registry."""
+    raw=Path(path).read_bytes()
+    if len(raw)>MAX_BYTES:raise ValueError('Registry response too large')
+    return validate(json.loads(raw))
+
+def load_registry(source=None,*,bin_id=None,key=None,key_type=None,path=None):
+    """Load the collector registry without requiring JSONBin when source is builtin/file.
+
+    Sources:
+    - jsonbin (default): private JSONBin bin via fetch_registry
+    - builtin: schema-locked default_registry() from this repository
+    - file: ARGUS_REGISTRY_PATH / path, validated with the current schema
+
+    The authorized source *catalog* remains ops/collect/sources.json (and Drive
+    sources.json merge). That catalog is not a registry document.
+    """
+    source=(source if source is not None else os.environ.get('ARGUS_REGISTRY_SOURCE','jsonbin')).strip().lower()
+    if source in ('','jsonbin'):
+        return fetch_registry(
+            bin_id if bin_id is not None else os.environ.get('ARGUS_JSONBIN_BIN_ID',''),
+            key if key is not None else os.environ.get('ARGUS_JSONBIN_KEY',''),
+            key_type if key_type is not None else os.environ.get('ARGUS_JSONBIN_KEY_TYPE','access'),
+        )
+    if source=='builtin':
+        return validate(default_registry())
+    if source=='file':
+        registry_path=path if path is not None else os.environ.get('ARGUS_REGISTRY_PATH','')
+        if not registry_path:raise ValueError('Invalid registry credentials')
+        return load_registry_file(registry_path)
+    raise ValueError('Invalid registry credentials')
+
+def required_registry_env(source=None):
+    source=(source if source is not None else os.environ.get('ARGUS_REGISTRY_SOURCE','jsonbin')).strip().lower() or 'jsonbin'
+    if source=='jsonbin':
+        return ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID')
+    if source=='file':
+        return ('ARGUS_REGISTRY_PATH',)
+    if source=='builtin':
+        return ()
+    return ('ARGUS_JSONBIN_KEY','ARGUS_JSONBIN_BIN_ID')
 
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':raise RuntimeError('Registry fetch requires GitHub-hosted Actions')

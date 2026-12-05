@@ -1,11 +1,21 @@
 import asyncio
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock,MagicMock,patch
+
+# Hostless/dev images may omit Playwright; stub before run.py imports browser APIs.
+if 'playwright.async_api' not in sys.modules:
+    playwright = ModuleType('playwright')
+    async_api = ModuleType('playwright.async_api')
+    async_api.async_playwright = None
+    sys.modules['playwright'] = playwright
+    sys.modules['playwright.async_api'] = async_api
+
 import run
 
 

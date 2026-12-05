@@ -7,6 +7,118 @@ from feed_history import collect
 
 
 class IncrementalTests(unittest.TestCase):
+    def test_mail_finance_binds_public_dates_to_exact_cards(self):
+        from datetime import timedelta
+        from hashlib import sha256
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        newer=datetime.now(timezone.utc)-timedelta(minutes=3)
+        older=newer-timedelta(minutes=5)
+        stale=newer-timedelta(days=5)
+        future=newer+timedelta(hours=4)
+        def card(article, stamp):
+            return f'<div><header><time datetime="{stamp}"></time></header>{article}</div>'
+        def article(slug):
+            return f'<a href="/article/news-{slug}/">Published headline {slug}</a>'
+        html=card(article('10000122'),older.isoformat())+card(article('10000311'),newer.isoformat())
+        html+=card(article('10000412'),stale.isoformat())+card(article('10000413'),future.isoformat())
+        html+=card(article('10000414'),newer.replace(tzinfo=None).isoformat())
+        html+=card(article('10000415')+article('10000416'),newer.isoformat())
+        html+='<div>'+article('10000417')+'</div>'
+        html+=card('<a href="https://unrelated.example/article/news-10000419/">Wrong owner</a>',newer.isoformat())
+        html+=card(article('10000420'),newer.isoformat())+card(article('10000420'),older.isoformat())
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                side_effect=[(b'<a href="/news/">All news</a>',root),(html.encode(),root+'news/')]) as read:
+            rows,status,attempts,checkpoint=collect(source,{},window_hours=24,max_pages=3,max_posts=50)
+        self.assertEqual((status,len(rows),read.call_count),('ok',2,2))
+        self.assertEqual([r['published_at'] for r in rows],[newer.isoformat(),older.isoformat()])
+        self.assertEqual([r['canonical_key'] for r in rows],
+                         ['mailru:'+sha256((root+'article/news-'+slug+'/').encode()).hexdigest()
+                          for slug in ('10000311','10000122')])
+        self.assertTrue(all(r['text_may_be_truncated'] for r in rows))
+        self.assertEqual(attempts[0]['tool'],'publisher_dated_headlines')
+        self.assertEqual(checkpoint['url'],root)
+
+    def test_finance_home_card_survives_listing_rotation(self):
+        from datetime import timedelta
+        root='https://finance.mail.ru/'
+        source={'id':'sheet-d0dc59e920c0cddb256f82a4','platform':'mailru','url':root}
+        article=root+'article/top-5-bankovskih-vkladov-srokom-na-3-mesyaca-na-5-dekabrya-2026-69240814/'
+        key='mailru:1b7d47fa298ebb65e39c5ccee0623e0cc31036694334671a159db14d9ad6144a'
+        stamp=datetime.now(timezone.utc)-timedelta(minutes=10)
+        def card(url, date):
+            return (f'<div data-qa="ArticleTeaserContent"><div><div><span><span>'
+                    f'<time datetime="{date.isoformat()}"></time></span></span></div></div>'
+                    f'<h3><a href="{url}">Headline</a></h3></div>')
+        common=root+'article/shared-69240930/'
+        conflict=root+'article/conflict-69240931/'
+        home=('<a href="/news/">Все новости</a>'+card(article,stamp)+card(common,stamp)
+              +card(conflict,stamp)+card(root+'deposits/69240814/',stamp)
+              +card('https://news.mail.ru/article/other-69240932/',stamp))
+        news=card(common,stamp)+card(conflict,stamp-timedelta(minutes=1))
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                side_effect=[(home.encode(),root),(news.encode(),root+'news/')]) as read:
+            rows,status,attempts,checkpoint=collect(source,{},max_pages=2,max_posts=2)
+        self.assertEqual((status,read.call_count,attempts[0]['discovered_links']),('ok',2,2))
+        self.assertEqual({r['post_url'] for r in rows},{article,common})
+        self.assertEqual(next(r['canonical_key'] for r in rows if r['post_url']==article),key)
+        self.assertEqual(checkpoint['url'],root)
+
+    def test_mail_finance_verified_link_reuses_one_reader_without_refreshing_ttl(self):
+        from datetime import timedelta
+        version_time=datetime.now(timezone.utc)-timedelta(minutes=4)
+        root='https://finance.mail.ru/'
+        listing=root+'news/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        known={'url':root,'finance_news_link_verified_at':version_time.isoformat()}
+        head=(b'<a href="/news/">All news</a>',root)
+        article=(f'<div><time datetime="{version_time.isoformat()}">Publication</time>'
+                 '<a href="/article/latest-news-10000122/">New publication</a></div>').encode()
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                return_value=(article,listing)) as read:
+            rows,status,_,update=collect(source,known,window_hours=24,max_pages=5,max_posts=50)
+        self.assertEqual((status,len(rows)),('ok',1))
+        read.assert_called_once_with(listing)
+        self.assertEqual(update['finance_news_link_verified_at'],known['finance_news_link_verified_at'])
+        for malformed in (known|{'url':'https://example.test/'},known|{'finance_news_link_verified_at':'invalid'},
+                 known|{'finance_news_link_verified_at':(version_time-timedelta(minutes=31)).isoformat()},
+                 known|{'finance_news_link_verified_at':(version_time+timedelta(hours=1)).isoformat()}):
+            with self.subTest(malformed=malformed),patch('crawl_common.CrawlState.robots_allowed'), \
+                 patch('crawl_common.CrawlState.read',side_effect=[head,(article,listing)]) as read:
+                rows,status,_,update=collect(source,malformed,window_hours=24,max_pages=5,max_posts=50)
+                self.assertEqual((status,len(rows)),('ok',1))
+                self.assertEqual([c.args[0] for c in read.call_args_list],[root,listing])
+                self.assertNotEqual(update['finance_news_link_verified_at'],malformed['finance_news_link_verified_at'])
+
+    def test_mail_finance_warm_reader_does_not_retry_against_denial(self):
+        from urllib.error import HTTPError
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        known={'url':root,'finance_news_link_verified_at':datetime.now(timezone.utc).isoformat()}
+        def denied(crawl,url):
+            crawl.stopped=True
+            raise HTTPError(url,429,'rate limited',None,None)
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                autospec=True,side_effect=denied) as read,patch('news_sitemap.declared') as fallback:
+            rows,status,_,checkpoint=collect(source,known,max_pages=3)
+        self.assertEqual((rows,status,checkpoint),([],'http_429',None))
+        self.assertEqual([c.args[1] for c in read.call_args_list],[root+'news/'])
+        fallback.assert_not_called()
+
+    def test_mail_finance_public_access_denial_stops_listing(self):
+        from urllib.error import HTTPError
+        root='https://finance.mail.ru/'
+        source={'platform':'mailru','id':'mail-finance','url':root}
+        def denied(crawl,url):
+            crawl.stopped=True
+            raise HTTPError(url,403,'forbidden',None,None)
+        with patch('crawl_common.CrawlState.robots_allowed'),patch('crawl_common.CrawlState.read',
+                autospec=True,side_effect=denied) as read,patch('news_sitemap.declared') as fallback:
+            rows,status,_,checkpoint=collect(source,{},max_pages=3)
+        self.assertEqual((rows,status,checkpoint),([],'http_403',None))
+        self.assertEqual(read.call_count,1)
+        fallback.assert_not_called()
+
     def test_channel_cache_is_scoped_expires_and_still_validates_atom(self):
         import youtube_history as history
         from datetime import timedelta
@@ -33,7 +145,7 @@ class IncrementalTests(unittest.TestCase):
         recent={'published_at':datetime.now(timezone.utc).isoformat()}
         token=publication_window.set(datetime(2026,1,1,tzinfo=timezone.utc))
         try:
-            with patch('rss_gateway.collect',return_value=[old]),patch('run.social',new=AsyncMock(return_value=[recent])):
+            with patch('rss_gateway.collect',return_value=[old]),patch('public_embeds.collect',return_value=[]),patch('run.social',new=AsyncMock(return_value=[recent])):
                 rows,status,attempts=asyncio.run(collect_existing(object(),source,100))
             self.assertEqual((rows,status),([recent],'ok'))
             self.assertEqual(attempts[0]['status'],'stale_feed_only')
