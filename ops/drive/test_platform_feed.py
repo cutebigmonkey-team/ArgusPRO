@@ -23,6 +23,34 @@ class ExactPlatformTests(TestCase):
         self.addCleanup(self.order.close)
         self.now=datetime(2026,2,1,tzinfo=timezone.utc)
 
+    def test_undated_original_is_visible_at_discovery_and_moves_once_when_dated(self):
+        from recent_feed import candidate, hot_candidate
+        archive=ArchiveIndex(str(self.root/'with-sources.sqlite'),track_sources=True)
+        self.addCleanup(archive.close)
+        unknown={**row('tiktok:fixture',published=None),'platform':'tiktok','discovered_at':'2026-01-20T16:00:00Z'}
+        bad={**unknown,'id':'future','discovered_at':'2027-01-01T00:00:00Z'}
+        with archive.db:
+            for item in (unknown,bad,{**unknown,'id':'sample','sample':True}):
+                archive.put(item)
+        self.assertTrue(self.order.advance(archive))
+        def documents():
+            return [candidate(archive,None,self.now)[0],hot_candidate(archive,None,self.now)[0],
+                    platform_feed.candidate(self.order,archive,'tiktok',None,self.now)[0]]
+        for envelope in documents():
+            import hashlib
+            extra=envelope['undated']
+            self.assertEqual(hashlib.sha256(extra['payload'].encode()).hexdigest(),extra['sha256'])
+            payload=json.loads(extra['payload'])
+            self.assertEqual(payload['base'],envelope['sha256'])
+            self.assertEqual([(v['id'],v['published_at'],v['discovered_at']) for v in payload['items']],
+                             [(unknown['id'],None,unknown['discovered_at'])])
+        dated={**unknown,'published_at':'2026-01-20T12:06:00Z'}
+        with archive.db:archive.put(dated)
+        self.order.apply([dated])
+        for envelope in documents():
+            self.assertNotIn('undated',envelope)
+            self.assertEqual(json.loads(envelope['payload'])['general'][0]['id'],dated['id'])
+
     def test_rare_50_are_exact_beyond_busy_global_1500(self):
         original_schema=sqlite_schema_digest(self.index.db)
         with self.index.db:

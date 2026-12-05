@@ -1,5 +1,6 @@
 """Publisher identities displayed by Sources, including rows from legacy Drive posts."""
 from collections import defaultdict
+from datetime import datetime
 from functools import lru_cache
 import hashlib
 import re
@@ -95,19 +96,42 @@ def projection(item):
     return platform,identity,label,address,origin,owner,sample
 
 
+def discovered_undated(item):
+    if (item.get('published_at') or item.get('sample') or item.get('published_at_is_estimated')
+            or item.get('origin') not in ('general','dsns') or not url_ok(item.get('url'))):
+        return None
+    stamp=item.get('discovered_at')
+    if not isinstance(stamp,str) or 'T' not in stamp:
+        return None
+    try:
+        from recent_feed import epoch_us
+        moment=datetime.fromisoformat(stamp.replace('Z','+00:00'))
+        return epoch_us(moment) if moment.utcoffset() is not None else None
+    except (ValueError,OverflowError):
+        return None
+
+
 class ArchiveSourceIndex:
     """Connection-local metadata. The verified archive and warm-cache format stay intact."""
     def __init__(self,db):
         self.db=db
-        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT) WITHOUT ROWID')
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, discovered INTEGER) WITHOUT ROWID')
+        db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
+        db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
         db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(platform,identity,address)')
 
     def put(self,item,initial=False):
         row=projection(item)
         if row:
-            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?)',(item['id'],*row))
+            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?)',(item['id'],*row,discovered_undated(item)))
         elif not initial:
             self.db.execute('DELETE FROM archive_source_posts WHERE post_id=?',(item['id'],))
+
+    def undated(self, origin, at, platform=None):
+        scope = ' AND platform=?' if platform else ''
+        args = (origin,at,platform) if platform else (origin,at)
+        return self.db.execute('SELECT post_id FROM archive_source_posts WHERE origin=? AND discovered<=?'
+                               +scope+' ORDER BY discovered DESC,post_id DESC LIMIT 50',args)
 
     def groups(self):
         return self.db.execute("SELECT platform,identity,MIN(label),address,MIN(origin),MAX(origin),owner,MIN(NULLIF(sample,'')) "

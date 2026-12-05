@@ -17,7 +17,7 @@ from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
 from verified_replay import VerifiedReplay
-from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate
+from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate, feed_digest
 from recent_feed import HOT_NAME as HOT_FEED, HOT_MAX_BYTES, hot_candidate
 
 # The online write/compaction budget is not a startup limit. Previous
@@ -316,7 +316,7 @@ class IndexedFeedJournal(FeedJournal):
     def publish_recent_feed(self):
         """Run on the fenced maintenance lane, never in delivery acknowledgement."""
         value,raw=recent_candidate(self.index,self.index_head,datetime.now(timezone.utc))
-        stamp=(value['head'],value['sha256'])
+        stamp=(value['head'],feed_digest(value))
         if stamp==self._recent_verified:
             return False
         self.verify_head()
@@ -326,7 +326,7 @@ class IndexedFeedJournal(FeedJournal):
                 existing=json.loads(old)
                 if (isinstance(existing,dict) and existing.get('schema')==1
                         and isinstance(existing.get('generated_at'),str)
-                        and all(existing.get(key)==value[key] for key in ('head','payload','sha256'))):
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
                     self._recent_verified=stamp
                     return False
             except (ValueError,TypeError):
@@ -345,7 +345,7 @@ class IndexedFeedJournal(FeedJournal):
                 and self._hot_checked_bucket==bucket):
             return False
         value,raw=hot_candidate(self.index,self.index_head,instant)
-        stamp=(value['head'],value['sha256'])
+        stamp=(value['head'],feed_digest(value))
         if stamp==self._hot_verified:
             self._hot_checked_bucket=bucket
             return False
@@ -356,7 +356,7 @@ class IndexedFeedJournal(FeedJournal):
                 existing=json.loads(old)
                 if (isinstance(existing,dict) and existing.get('schema')==1
                         and isinstance(existing.get('generated_at'),str)
-                        and all(existing.get(key)==value[key] for key in ('head','payload','sha256'))):
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
                     self._hot_verified=stamp
                     self._hot_checked_bucket=bucket
                     return False
@@ -422,7 +422,7 @@ class IndexedFeedJournal(FeedJournal):
                 failure='platform_feed_unavailable'
                 continue
             stamp=self._platform_verified.get(platform)
-            if stamp and stamp[0]==value['sha256'] and instant<stamp[1]+platform_feed.RENEW_AFTER:
+            if stamp and stamp[0]==feed_digest(value) and instant<stamp[1]+platform_feed.RENEW_AFTER:
                 continue
             try:
                 self.verify_head()
@@ -435,15 +435,15 @@ class IndexedFeedJournal(FeedJournal):
                             published=datetime.fromisoformat(prior['generated_at'].replace('Z','+00:00'))
                             if (prior.get('schema')==1 and published.utcoffset() is not None
                                     and published<=instant<published+platform_feed.RENEW_AFTER
-                                    and all(prior.get(k)==value[k] for k in ('head','payload','sha256'))):
-                                self._platform_verified[platform]=(value['sha256'],published)
+                                    and all(prior.get(k)==value.get(k) for k in ('head','payload','sha256','undated'))):
+                                self._platform_verified[platform]=(feed_digest(value),published)
                                 continue
                         except (TypeError,ValueError,AttributeError,KeyError):
                             pass
                 self.store.put(filename,raw,mutable=True)
                 if self.store.read_bytes(filename,platform_feed.MAX_BYTES)!=raw:
                     raise ValueError('platform_feed_readback')
-                self._platform_verified[platform]=(value['sha256'],instant)
+                self._platform_verified[platform]=(feed_digest(value),instant)
             except Exception:
                 failure='platform_feed_unavailable'
         return failure
