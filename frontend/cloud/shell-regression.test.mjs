@@ -61,10 +61,10 @@ test('the Graphite login shows password fields before Google regardless of servi
   const google = html.indexOf('id="login-google"');
   assert.ok(password > 0 && google > password);
   assert.match(html, /<form id="login-password" method="post">/);
-  assert.match(html, /<fieldset id="password-fields" disabled/);
+  assert.doesNotMatch(html, /<fieldset[^>]*disabled/);
   assert.doesNotMatch(workspace, /passwordPanel\.hidden\s*=/);
-  assert.match(workspace, /passwordFields\.disabled = !enabled/);
-  assert.match(workspace, /if\(!passwordProbeDone \|\| !canUsePassword\(\)/);
+  assert.match(workspace, /passwordSubmit\.disabled = passwordSubmitting \|\| !canUsePassword\(\)/);
+  assert.doesNotMatch(workspace, /probePasswordAuth|passwordFields\.disabled/);
   assert.match(html, /href="\.\/product-skin\.css"/);
   assert.match(html, /class="login-skin__globe" src="\.\/login-globe\.svg"/);
   const graphite = readFileSync(new URL('./product-skin.css', import.meta.url), 'utf8');
