@@ -1,0 +1,90 @@
+name: Verify or create the private TypeSafe backup as two files
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/typesafe-drive-catalog-backup-pair.yml'
+      - 'ops/ai/drive_catalog_backup_pair.py'
+      - 'ops/ai/test_drive_catalog_backup_pair.py'
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main SHA.
+        required: true
+        type: string
+      oauth_client_id:
+        description: Independently verified existing Drive writer OAuth client ID.
+        required: true
+        type: string
+      create_reviewed:
+        description: Allow copying only after the ZIP attempt is terminal and absence was reviewed.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify native-copy-only entrypoint with sockets blocked
+        run: |
+          python3 -IB - <<'PY'
+          import socket
+          import unittest
+          def forbidden(*args, **kw):
+              raise AssertionError("network forbidden")
+          socket.create_connection = forbidden
+          socket.socket.connect = forbidden
+          suite = unittest.defaultTestLoader.discover("ops/ai", pattern="test_drive_catalog_backup_pair.py")
+          assert suite.countTestCases() >= 6
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+
+  owner-private-backup:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha
+    environment: typesafe-runtime-preflight
+    concurrency:
+      group: argus-typesafe-runtime-preflight
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Confirm reviewed code
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Reject rerun that would allow new copies
+        if: ${{ inputs.create_reviewed == true && github.run_attempt != '1' }}
+        run: exit 1
+      - name: Read back the exact owner-only copy pair
+        if: ${{ inputs.create_reviewed == false }}
+        env:
+          ARGUS_TYPESAFE_BACKUP_PAIR_MODE: verify
+          ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: timeout --kill-after=5s 235s python3 -IB ops/ai/drive_catalog_backup_pair.py
+      - name: Copy only the two pinned files and independently verify both
+        if: ${{ inputs.create_reviewed == true && github.run_attempt == '1' }}
+        env:
+          ARGUS_TYPESAFE_BACKUP_PAIR_MODE: create
+          ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: timeout --kill-after=5s 235s python3 -IB ops/ai/drive_catalog_backup_pair.py
