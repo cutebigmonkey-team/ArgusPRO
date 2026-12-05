@@ -467,8 +467,9 @@ function startupHotPosts(path) {
     startupHot.responses.clear();
   }
   if(!startupHot.responses.has(scopeKey)){
-    const compact=startupFeedItems.filter(post=>post.origin===origin);
-    const hot=items.filter(post=>post.origin===origin);
+    const compact=startupFeedItems.filter(post=>post.origin===origin&&post.published_at);
+    const hot=items.filter(post=>post.origin===origin&&post.published_at);
+    const undated=items.filter(post=>post.origin===origin&&!post.published_at);
     // Any issued compact cursor must have the same anchor and predecessor
     // sequence in HOT. Check the whole visible prefix per origin: a shorter
     // DSNS extension cannot invalidate a compatible General extension.
@@ -478,7 +479,7 @@ function startupHotPosts(path) {
     const journal=hotHeadKey(startupJournalPlatforms?.head)===startupHot.key
       ?startupJournalPlatforms.rows.get(scope)||[]:[];
     const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin);
-    const main=hot.length>=compact.length?hot:compact;
+    const main=[...(hot.length>=compact.length?hot:compact),...undated];
     const rows=scope==='all'?main:startupPlatformRows(main,supplemental,scope);
     if(!rows.length)return null;
     startupHot.responses.set(scopeKey,startupResponse(rows));
