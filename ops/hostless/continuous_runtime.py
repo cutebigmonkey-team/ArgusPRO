@@ -230,7 +230,9 @@ def run(w):
             feed.catalog=catalog
             last_report={'run_id':'startup','updated_at':w.datetime.now(w.timezone.utc).isoformat(),
                          'sources':[],'new_to_archive':0,'incremental':True}
-            shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False}
+            site_roster={r['id']:r['platform'] for r in remote['sources']}
+            shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False,
+                    'site_roster':site_roster,'roster_since':time.time()}
 
             def start(sources, catchup=False, concurrency=1, lane='collector'):
                 return Child(sources, shared['state'], shared['registry'], w.collector_environment, w.OPS,
@@ -302,13 +304,22 @@ def run(w):
                 try:
                     remote=w.with_submissions(fenced,fenced.read_json('sources.json') or {'sources':[]})
                     fresh_registry=load_hostless_registry(w)
+                    fresh_roster={r['id']:r['platform'] for r in remote['sources']}
+                    if fresh_roster!=shared['site_roster']:
+                        shared['site_roster']=fresh_roster
+                        shared['roster_since']=time.time()
                     merged=w.merge_catalog(shipped,remote)
                     control.sync(fenced,merged)
                     _,settings=control.current()
                     updated=apply_catalog(merged,settings)
-                    if updated!=shared['catalog']:comments.rescan()
+                    catalog_changed=updated!=shared['catalog']
+                    if catalog_changed:comments.rescan()
+                    # Acknowledgement already updates each leased row in SQL.
+                    # Reload all Drive pages, but reconcile the scheduler only
+                    # after a catalog, setting, or collector registry change.
+                    if catalog_changed or fresh_registry!=shared['registry']:
+                        shared['refresh']=True
                     shared['catalog']=updated;shared['registry']=fresh_registry;feed.catalog=updated
-                    shared['refresh']=True
                     control.publish(fenced,schedule,fresh_registry)
                 except Exception as error:
                     guard();w.emit('control_sync_failed',error_type=type(error).__name__)
@@ -403,6 +414,7 @@ def run(w):
             raise
         w.emit('runtime_recovery_completed')
         next_metrics=0
+        last_cycle_end=int(time.time())//300*300
         public_comment_polling=os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')=='1'
         def can_poll_public_comments():
             memory=__import__('memory')
@@ -436,6 +448,17 @@ def run(w):
                     except Exception:pass
                     mem_level, mem = __import__('memory').pressure_level()
                     windows=summarize(schedule.execute,time.time())
+                    cycle_end=int(time.time())//300*300
+                    if cycle_end>last_cycle_end:
+                        from check_metrics import site_cycle
+                        if shared['roster_since']<=cycle_end-300:
+                            try:
+                                summary,details=site_cycle(schedule.execute,shared['site_roster'],cycle_end)
+                                control.site_cycles=(control.site_cycles+[details])[-12:]
+                                w.emit('site_source_cycle',**summary)
+                            except Exception as error:
+                                w.emit('site_source_cycle_unavailable',error_type=type(error).__name__)
+                        last_cycle_end=cycle_end
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,

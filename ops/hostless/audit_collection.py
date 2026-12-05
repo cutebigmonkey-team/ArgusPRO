@@ -8,6 +8,7 @@ import argparse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -54,6 +55,46 @@ def coverage_windows(entries,now):
     return result
 
 
+def source_cycles(sql, site_ids, end):
+    """Compare a supplied site roster with twelve completed wall-clock windows."""
+    end=int(end)//300*300
+    start=end-12*300
+    floor=sql('SELECT since_at FROM runtime_measurement WHERE id=1').fetchone()['since_at']
+    previous={row['source_id']:row['checked_at'] for row in sql(
+        'SELECT source_id,MAX(checked_at) AS checked_at FROM runtime_check_events '
+        "WHERE checked_at<=? AND checked_at>=? AND status NOT IN ('unsupported','invalid_source') GROUP BY source_id",(start,floor)).fetchall()}
+    cycles=[{'start_epoch':start+n*300,'end_epoch':start+(n+1)*300,
+             'ledger_complete':floor<=start+n*300,'checked':{},'outside_roster':[],'local_only':{}}
+            for n in range(12)]
+    events=sql('SELECT source_id,checked_at,status,inserted FROM runtime_check_events '
+               'WHERE checked_at>? AND checked_at<=? AND checked_at>=? ORDER BY checked_at,source_id',
+               (start,end,floor)).fetchall()
+    for row in events:
+        sid=row['source_id']
+        checked=row['checked_at']
+        cycle=cycles[math.ceil((checked-start)/300)-1]
+        if sid not in site_ids:
+            if sid not in cycle['outside_roster']:cycle['outside_roster'].append(sid)
+            continue
+        if row['status'] in {'unsupported','invalid_source'}:
+            cycle['local_only'][sid]=row['status']
+            continue
+        gap=checked-previous[sid] if sid in previous else None
+        previous[sid]=checked
+        cycle['checked'].setdefault(sid,[]).append({'at_epoch':checked,'interval_seconds':gap,
+            'status':row['status'],'inserted':row['inserted']})
+    for cycle in cycles:
+        absent=sorted(site_ids-cycle['checked'].keys())
+        cycle['checked_count']=len(cycle['checked'])
+        cycle['missing_ids']=absent if cycle['ledger_complete'] else None
+        cycle['unobserved_ids']=absent
+        cycle['late_ids']=sorted(sid for sid,checks in cycle['checked'].items()
+                                 if any(row['interval_seconds'] is not None and row['interval_seconds']>300
+                                        for row in checks))
+    return {'site_ids_at_observation':sorted(site_ids),'site_count':len(site_ids),'cycles':cycles,
+            'roster_scope':'Observed roster at report time. Historical membership changes require independent snapshots.'}
+
+
 def audit(catalog, state, monitor, schedule, pending, now):
     rows={r['id']:r for r in schedule}
     effective=[];polling={};sources=[];platform_entries={}
@@ -68,7 +109,7 @@ def audit(catalog, state, monitor, schedule, pending, now):
             'configured_enabled':source.get('enabled',True),'runtime_enabled':bool(r['enabled']) if r else None,
             'last_success_at':h.get('last_success_at'),'last_new_archived_at':h.get('last_new_post_at'),
             'next_check_epoch':r['next_check_at'] if r else None,
-            'last_status':h.get('collector_status'),'consecutive_errors':r['failures'] if r else None,
+            'last_status':h.get('collector_status'),'actual_interval_seconds':h.get('actual_interval_seconds'),'consecutive_errors':r['failures'] if r else None,
             'lease_until_epoch':r['lease_until'] if r else None,
             'pending_result':pending_by_id.get(sid),
             'checkpoint':state.get('sources',{}).get(sid),
@@ -113,6 +154,8 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--check-windows',action='store_true',
                         help='Include private per-source durable check details (up to 400 rows per window)')
+    parser.add_argument('--source-cycles',action='store_true',
+                        help='Compare site registry IDs against all retained checks in twelve closed 5-minute windows')
     args=parser.parse_args()
     if not re.fullmatch(r'argus_drive_[a-f0-9]{24}',args.schema):parser.error('Invalid existing schema')
     from drive_store import from_environment
@@ -134,19 +177,25 @@ def main():
     # Use the existing writer's connection settings, with a fresh read-only
     # session. Never instantiate PostgresJournal or acquire its writer lock.
     check_windows=None
+    cycles=None
     with psycopg.connect(os.environ['DATABASE_URL'],row_factory=dict_row,
                          options='-c default_transaction_read_only=on -c statement_timeout=15000') as db:
-        db.execute('SET TRANSACTION READ ONLY')
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         schedule=db.execute(sql.SQL('SELECT id,source,health,next_check_at,enabled,failures,lease_until FROM {}.runtime_schedule').format(sql.Identifier(args.schema))).fetchall()
         pending=db.execute(sql.SQL('SELECT source_id,bytes,created_at FROM {}.runtime_results').format(sql.Identifier(args.schema))).fetchall()
         now=datetime.now(timezone.utc)
-        if args.check_windows:
+        if args.source_cycles or args.check_windows:
             db.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(args.schema)))
+        if args.source_cycles:
+            cycles=source_cycles(lambda query,params=():db.execute(query.replace('?','%s'),params),
+                                 {row['id'] for row in remote['sources']},now.timestamp())
+        if args.check_windows:
             from check_metrics import summarize_for_audit
             check_windows=summarize_for_audit(lambda query,params=():db.execute(query.replace('?','%s'),params),
                                              now.timestamp())
     result=audit(catalog,state,monitor,schedule,pending,now)
     if check_windows is not None:result['durable_check_windows']=check_windows
+    if cycles is not None:result['site_source_cycles']=cycles
     result['collector_registry_source']=HOSTLESS_REGISTRY_SOURCE
     result['collector_registry']=[{'platform':r['platform'],'enabled':r['enabled'],'engine':r['engine']} for r in registry['collectors']]
     args.output.parent.mkdir(parents=True,exist_ok=True)

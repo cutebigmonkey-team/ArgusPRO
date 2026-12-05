@@ -53,6 +53,7 @@ def validate_patch(patch, sources):
 
 class Control:
     def __init__(self, schedule):
+        self.site_cycles=[]
         self.sql, self.transaction = schedule.execute, schedule.transaction
         self.unpublished = True
         self.sql('CREATE TABLE IF NOT EXISTS runtime_control (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL)')
@@ -155,19 +156,11 @@ class Control:
             raise ValueError('control_requires_archive_owner_worker')
         revision, config = self.current()
         audit = [dict(r) for r in self.sql('SELECT id,actor,at,status,detail,revision FROM runtime_control_audit ORDER BY at DESC LIMIT 50').fetchall()]
-        sources = []
-        for row in self.sql('SELECT id,source,health,enabled,priority,next_check_at,failures FROM runtime_schedule').fetchall():
-            source, health = json.loads(row['source']), json.loads(row['health'])
-            sources.append({'id':row['id'],'name':source.get('name',row['id']),'platform':source['platform'],
-                'enabled':bool(row['enabled']),'priority':row['priority'],'next_check_at':row['next_check_at'],
-                'failures':row['failures'],'last_checked_at':health.get('last_checked_at'),
-                'last_success_at':health.get('last_success_at'),'status':health.get('collector_status'),
-                'interval':source.get('control_interval',300),'retry_limit':source.get('control_retry_limit',20),
-                'retry_delay':source.get('control_retry_delay',60)})
+        sources=schedule.control_sources()
         try:ai_config=json.loads(os.getenv('ARGUS_TYPESAFE_CONFIG','{}'))
         except ValueError:ai_config={}
         state={'format':'argus-control-state-v1','updated_at':datetime.now(timezone.utc).isoformat(),
-            'revision':revision,'config':config,'audit':audit,'sources':sources,
+            'revision':revision,'config':config,'audit':audit,'sources':sources,'site_source_cycles':self.site_cycles,
             'platforms':[{'platform':r['platform'],'enabled':bool(r['enabled'])} for r in registry['collectors']],
             'ai':{'provider':'TypeSafe','model':config.get('ai',{}).get('model',ai_config.get('model','jev-1.14.0')),
                 'available_models':config.get('available_models',[]),'configured':bool(os.getenv('TYPESAFE_API_KEY')),

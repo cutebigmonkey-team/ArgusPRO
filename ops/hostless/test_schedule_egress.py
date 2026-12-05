@@ -20,6 +20,17 @@ class ScheduleEgressTests(unittest.TestCase):
                       {'id':'disabled','platform':'rss','url':'https://example.test/disabled','enabled':False}]
         self.schedule.sync({'sources':self.sources},{},{'youtube','rss'})
 
+    def test_control_projection_omits_large_receipts_and_preserves_settings(self):
+        health={'recent_checks':['large'*20000],'last_checked_at':'2026-12-05T00:00:00Z',
+                'collector_status':'timeout','actual_interval_seconds':359.5}
+        self.db.execute('UPDATE runtime_schedule SET health=? WHERE id=?',(json.dumps(health),'fresh'))
+        row=next(row for row in self.schedule.control_sources() if row['id']=='fresh')
+        self.assertEqual(row['status'],'timeout')
+        self.assertEqual(row['name'],'fresh')
+        self.assertIs(row['enabled'],True)
+        self.assertEqual((row['actual_interval_seconds'],row['interval'],row['retry_limit']),(359.5,300,20))
+        self.assertNotIn('large',str(row))
+
     def test_metrics_keeps_due_unknown_distinct_from_top_level(self):
         db=self.db
         db.execute('UPDATE runtime_schedule SET next_check_at=?,lease_until=?,last_attempt_at=? WHERE id=?',

@@ -13,6 +13,10 @@ EMPTY = {'no_public_posts', 'no_new_posts'}
 
 def effective_status(record):
     status=record['status']
+    if (status in ('ok','no_public_posts') and not record.get('canonical_keys')
+            and record.get('platform') in {'facebook','instagram','threads','tiktok','x','vk','ok'}
+            and any(a.get('tool') in {'apify','crawlee_cloud'} for a in record.get('attempts',[]))):
+        return 'partial_results'
     if status in EMPTY|{'ok'} and (record.get('fetch_complete') is False or
             (record.get('remaining_ranges') and not record.get('canonical_keys'))):
         return 'partial_results'

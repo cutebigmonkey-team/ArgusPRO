@@ -1,9 +1,32 @@
 import json
+import sqlite3
 import unittest
 from datetime import datetime,timezone,timedelta
 from audit_collection import audit,coverage_windows
 
 class AuditTests(unittest.TestCase):
+    def test_cycles_keep_all_ids_and_cross_window_intervals(self):
+        from audit_collection import source_cycles
+        from check_metrics import initialize
+        db=sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        initialize(db.execute,100)
+        ids={str(n) for n in range(705)}
+        db.executemany('INSERT INTO runtime_check_events VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                       [(sid,'one','rss',330,'ok',1,1,1,0,0,1) for sid in ids]+[
+                        ('0','two','rss',640,'timeout',0,0,None,None,0,1),
+                        ('other','one','rss',600,'ok',1,1,1,0,0,1)])
+        result=source_cycles(db.execute,ids|{'absent'},3610)
+        first,second,third=result['cycles'][:3]
+        self.assertIsNone(first['missing_ids'])  # first bucket predates ledger retention
+        self.assertEqual(second['checked_count'],705)
+        self.assertEqual(second['missing_ids'],['absent'])
+        self.assertEqual(second['outside_roster'],['other'])  # exact upper boundary
+        self.assertEqual(third['late_ids'],['0'])
+        self.assertEqual(third['checked']['0'][0]['interval_seconds'],310)
+        self.assertEqual(len(result['cycles']),12)
+
     def test_stale_archive_is_unknown_while_database_health_is_current(self):
         now=datetime(2026,11,11,tzinfo=timezone.utc)
         source={'id':'a','url':'https://example.org/rss','platform':'rss'}

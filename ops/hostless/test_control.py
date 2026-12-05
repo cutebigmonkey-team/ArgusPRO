@@ -51,12 +51,16 @@ class ControlTests(unittest.TestCase):
         item=next(s for s in self.schedule.claim(2201) if s['id']=='1');p=payload(item,when=2300,status='timeout')
         self.schedule.stage(p,2301);acknowledge(self.schedule,[p])
         self.assertGreaterEqual(self.db.execute("SELECT next_check_at FROM runtime_schedule WHERE id='1'").fetchone()[0],9500)
-    def test_retry_limit_pauses_repeated_failure(self):
+    def test_retry_limit_pauses_then_retries_without_manual_reactivation(self):
         self.command({'sources':{'1':{'retry_limit':0}}})
         catalog=apply_catalog(self.catalog,self.control.current()[1]);self.schedule.sync(catalog,{},{'rss'})
         item=next(s for s in self.schedule.claim(1000) if s['id']=='1')
         p=payload(item,status='timeout');self.schedule.stage(p,1001);acknowledge(self.schedule,[p]);self.schedule.sync(catalog,{},{'rss'})
-        self.assertEqual(self.db.execute("SELECT enabled FROM runtime_schedule WHERE id='1'").fetchone()[0],0)
+        active,due=self.db.execute("SELECT enabled,next_check_at FROM runtime_schedule WHERE id='1'").fetchone()
+        self.assertEqual(active,1)
+        self.assertGreaterEqual(due,4600)
+        self.assertNotIn('1',[s['id'] for s in self.schedule.claim(due-1)])
+        self.assertIn('1',[s['id'] for s in self.schedule.claim(due)])
     def test_validator_rejects_unknown_source_invalid_ranges_and_boolean_numbers(self):
         for p in [{'sources':{'missing':{'enabled':True}}},{'sources':{'1':{'interval':True}}},{'sources':{'1':{'interval':59}}},
                   {'ai':{'concurrency':3}},{'ai':{'model':'arbitrary'}},{'role':'owner'},{'sources':{'1':{'enabled':1}}}]:

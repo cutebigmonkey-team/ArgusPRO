@@ -3,6 +3,14 @@ from source_health import platform_status,update
 
 
 class CompletenessTests(unittest.TestCase):
+    def test_empty_provider_dataset_is_incomplete_without_a_confirmed_head(self):
+        from source_health import effective_status
+        for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
+            row={'platform':platform,'status':'no_public_posts','canonical_keys':[],
+                 'attempts':[{'tool':'crawlee_cloud','status':'no_public_posts','posts':0}]}
+            self.assertEqual(effective_status(row),'partial_results')
+            self.assertEqual(effective_status({**row,'status':'no_new_posts'}),'no_new_posts')
+
     def test_deferred_siblings_prevent_success_claim(self):
         for status in ('deferred_budget','deferred_rate_limit','not_due'):
             with self.subTest(status=status):
