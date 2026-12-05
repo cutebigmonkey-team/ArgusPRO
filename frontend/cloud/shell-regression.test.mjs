@@ -147,8 +147,8 @@ test('both feeds use a verified preview without withholding other routes',async(
   assert.equal(gate('/api/platforms','#/',true),false);
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
-  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,(items,head)=>')<body.indexOf('const base=await basePromise'));
-  assert.ok(body.includes("publishStartupFeed(items,current,'journal',head)"));
+  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,(items,head,platforms)=>')<body.indexOf('const base=await basePromise'));
+  assert.ok(body.includes("publishStartupFeed(items,current,'journal',head,platforms)"));
   assert.ok(workspace.includes('return createWorkspaceData({items,packages:[]},null'));
   const enter=workspace.slice(workspace.indexOf('async function enterWorkspace'),workspace.indexOf('function optionalReadError'));
   assert.ok(enter.indexOf('void requestStartupFeed(current)')>=0 && enter.indexOf('void requestStartupFeed(current)')<enter.indexOf('await ensureApp()'));
