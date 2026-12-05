@@ -11,6 +11,16 @@ class CompletenessTests(unittest.TestCase):
             self.assertEqual(effective_status(row),'partial_results')
             self.assertEqual(effective_status({**row,'status':'no_new_posts'}),'partial_results')
 
+    def test_native_empty_response_is_not_a_verified_quiet_source(self):
+        from source_health import effective_status
+        for platform in ('rss','youtube','instagram','facebook'):
+            row={'platform':platform,'status':'no_public_posts','canonical_keys':[],
+                 'attempts':[{'tool':'public_embed','status':'no_public_posts','posts':0}]}
+            self.assertEqual(effective_status(row),'partial_results')
+        conditional={**row,'platform':'rss','status':'no_new_posts',
+                     'attempts':[{'tool':'public_feed_history','pages':[{'not_modified':True}]}]}
+        self.assertEqual(effective_status(conditional),'no_new_posts')
+
     def test_deferred_siblings_prevent_success_claim(self):
         for status in ('deferred_budget','deferred_rate_limit','not_due'):
             with self.subTest(status=status):
