@@ -849,6 +849,98 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual([(a['status'], a['posts'], a['comments']) for a in receipt],
                          [('batch_not_returned', 0, 0), ('ok', 1, 0)])
 
+    def test_stale_profile_reaches_free_reserve_with_exact_owner_and_keeps_first_rows(self):
+        import depth
+        from contextlib import ExitStack
+        from datetime import timedelta
+        from time import monotonic
+        from unittest.mock import Mock
+        current = datetime.now(timezone.utc)
+        stamp = lambda minutes: (current - timedelta(minutes=minutes)).isoformat()
+        for platform, seed, prefix, foreign in (
+            ('facebook', 'https://www.facebook.com/news', 'https://www.facebook.com/news/posts/', 'https://www.facebook.com/newsroom/posts/'),
+            ('x', 'https://x.com/news', 'https://x.com/news/status/', 'https://x.com/newsroom/status/'),
+            ('vk', 'https://vk.com/club123', 'https://vk.com/wall-123_', 'https://vk.com/wall123_'),
+            ('threads', 'https://www.threads.com/@news', 'https://www.threads.com/@news/post/', 'https://www.threads.com/@newsroom/post/'),
+        ):
+            with self.subTest(platform=platform), ExitStack() as stack:
+                source = {'platform': platform, 'id': 'publisher', 'url': seed}
+                for var, val in ((depth.bounded_poll, True), (depth.source_deadline, monotonic()+30)):
+                    stack.callback(var.reset, var.set(val))
+                health = {'url': seed, 'last_post_published_at': stamp(5)}
+                head = chain.profile_head(source, health)
+                self.assertEqual(head, health['last_post_published_at'])
+                self.assertIsNone(chain.profile_head(source, {**health, 'url': foreign}))
+                stack.callback(depth.browser_progress.reset, depth.browser_progress.set({'social_archive_head':head}))
+                def row(prefix, key, minutes, text):
+                    return {'url':prefix+key, 'id':key, 'text':text, 'timestamp':stamp(minutes),
+                            'username':'news', 'ownerUsername':'news', 'inputUrl':seed}
+                data = [[row(prefix,'123',10,'older')], [row(foreign,'223',1,'wrong publisher'),
+                        row(prefix,'125',1,'fresh'), row(prefix,'123',10,'older')]]
+                transport = Mock(side_effect=data)
+                calls = [('apify', 'https://api.apify.com/v2', 'fixture'),
+                         ('crawlee_cloud','https://oracle.example/v2', 'fixture')]
+                for name, kwargs in (
+                    ('applies', {'return_value':True}), ('provider_order', {'return_value':calls}),
+                    ('batch_size', {'return_value':1}), ('actor_id', {'return_value':'fixture~reader'}),
+                    ('_apify_reserve', {'return_value':(True, '', 0.01)}),
+                    ('_apify_release', {}), ('run_actor', {'side_effect':transport}),
+                ):
+                    stack.enter_context(patch.object(chain, name, **kwargs))
+                items, status, attempts = asyncio.run(chain.collect(source, 3))
+                self.assertEqual([r['text'] for r in items], ['older', 'fresh'])
+                self.assertEqual(status, 'ok')
+                self.assertEqual([a['status'] for a in attempts], ['stale_feed_only','ok'])
+                self.assertEqual(transport.call_count, 2)
+
+    def test_stale_results_keep_their_receipt_on_timeout_and_never_authorize_a_paid_retry(self):
+        import depth
+        import time
+        source = {'platform':'facebook','id':'s','url':'https://www.facebook.com/news'}
+        checkpoint = '2025-01-02T00:00:00+00:00'
+        old = {'canonical_key':'facebook:123', 'published_at':'2025-01-01T00:00:00+00:00'}
+        received = ({'s':[old]}, {'status':'ok','tool':'first','posts':1})
+        for second, expected, attempt_count in [
+            (('apify','https://api.apify.com/v2','token'),'stale_feed_only',1),
+            (('crawlee_cloud','https://oracle.example/v2','token'),'partial_results',2),
+        ]:
+            order = (('crawlee_cloud','https://first.example/v2','token'), second)
+            token = depth.source_deadline.set(time.monotonic()+1)
+            try:
+                with patch.object(chain, 'applies', return_value=True), patch.object(chain, 'provider_order', return_value=order), \
+                        patch.object(chain,'try_provider',return_value=received) as call:
+                    batch = asyncio.run(chain.collect_batch([source], 1, live_heads={'s':checkpoint}))
+                    items, status, attempts = chain._source_result('s', *batch)
+                call.assert_awaited_once()
+                self.assertEqual((items,status,len(attempts)), ([old],expected,attempt_count))
+            finally:
+                depth.source_deadline.reset(token)
+
+    def test_native_stale_profile_uses_only_free_reader_and_respects_publisher_stop(self):
+        import depth
+        from run import post
+        source = {'id':'one','platform':'facebook','url':'https://www.facebook.com/news'}
+        old = post(source,'facebook:123',source['url']+'/posts/123','earlier','2025-01-01T04:00:00Z')
+        fresh = post(source,'facebook:124',source['url']+'/posts/124','later','2025-01-02T12:00:00Z')
+        head = '2025-01-02T09:00:00+00:00'
+        token = depth.browser_progress.set({'social_archive_head':head})
+        try:
+            for status in ('ok','http_429','robots_denied'):
+                with self.subTest(status=status), patch.object(chain,'applies',return_value=True), \
+                        patch.object(chain,'platform_mode',return_value='fallback'), \
+                        patch('run.collect_existing',return_value=([old], 'ok', [{'tool':'public','status':status}])), \
+                        patch.object(chain,'collect',return_value=([fresh], 'ok', [])) as reserve:
+                    items, outcome, _ = asyncio.run(collect_source(None,source,3,crawlee_token='free',actor_token='paid'))
+                if status == 'ok':
+                    reserve.assert_awaited_once_with(source,3,crawlee_token='free',allow_paid=False)
+                    self.assertEqual(items, [old,fresh])
+                else:
+                    reserve.assert_not_awaited()
+                    self.assertEqual(items, [old])
+                self.assertEqual(outcome, status)
+        finally:
+            depth.browser_progress.reset(token)
+
     def test_partial_free_batch_does_not_launch_an_extra_paid_run(self):
         sources = [{'id': sid, 'platform': 'threads', 'url': f'https://www.threads.com/@{sid}'}
                    for sid in ('first', 'second')]

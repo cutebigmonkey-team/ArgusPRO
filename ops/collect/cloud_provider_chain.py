@@ -27,8 +27,10 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from run import error_code, post, source_valid, url_ok
+from run import date, error_code, post, source_valid, url_ok
+from record_quality import merge_observations
 import apify_budget_store
+import depth
 
 TARGET_PLATFORMS = frozenset({'facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'})
 WALL = frozenset({
@@ -1129,7 +1131,34 @@ def _verified_oracle_tiktok_rows(source, rows):
     return verified
 
 
-async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False):
+def _owns_reserve_post(source, raw):
+    """A retry narrowed to one source still needs independent publisher evidence."""
+    if not isinstance(raw, dict):
+        return False
+    url = raw.get('url') or raw.get('permalink') or raw.get('postUrl')
+    if not isinstance(url, str) or not source_valid({'url': url, 'platform': source['platform']}):
+        return False
+    if source['platform'] == 'facebook':
+        from browser_public import facebook_owned
+        from social_links import identity
+        return bool(identity(url) and facebook_owned(source, {}, url))
+    if source['platform'] == 'vk':
+        from apify_store_vk import matches, target
+        seed, wall = target(source['url']), target(url)
+        return bool(seed and wall and wall[1] == 'post' and matches(seed, wall, raw))
+    if source['platform'] == 'x':
+        from apidojo_x_latest import rows_for
+        return bool(rows_for(source, [raw], datetime.now(timezone.utc), None))
+    from cloud_social import threads_target as target
+    try:
+        owner, post_id = target({**source, 'url': url})
+        expected, _ = target(source)
+        return bool(post_id and owner.lower() == expected.lower())
+    except ValueError:
+        return False
+
+
+async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False, recovering_ids=()):
     if isinstance(sources, dict):
         sources = [sources]
     platform = sources[0]['platform']
@@ -1214,7 +1243,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
         if name == 'crawlee_cloud':
             data, outcomes = _oracle_source_outcomes(platform, sources, data)
         # Exact vendors must prove publisher identity from output, not the request.
-        if len(sources) == 1 and not (pinned_x or pinned_tiktok or strict_oracle_tiktok):
+        if len(sources) == 1 and not (pinned_x or pinned_tiktok or strict_oracle_tiktok or recovering_ids):
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -1232,6 +1261,8 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 matched = _clockworks_tiktok_rows(source, data, now)
             elif strict_oracle_tiktok:
                 matched = _verified_oracle_tiktok_rows(source, data)
+            elif source['id'] in recovering_ids:
+                matched = [row for row in data if _owns_reserve_post(source, row)]
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
                 if (not matched and len(sources) == 1 and not (
@@ -1283,7 +1314,48 @@ def _free_reserve(base):
     return bool(host and host != 'apify.com' and not host.endswith('.apify.com'))
 
 
-async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None, allow_paid=True):
+def profile_head(source, health):
+    """Return the same publisher's acknowledged timestamp for a bounded live poll."""
+    if (not depth.bounded_poll.get() or depth.mode.get() != 'live'
+            or source.get('platform') not in {'facebook', 'threads', 'vk', 'x'}
+            or health.get('url') != source['url']):
+        return None
+    stamp = date(health.get('last_post_published_at'))
+    if not stamp or datetime.fromisoformat(stamp) > datetime.now(timezone.utc):
+        return None
+    if source['platform'] == 'vk':
+        from apify_store_vk import target
+        address = target(source['url'])
+        return stamp if address and address[1] != 'post' else None
+    from source_discovery import profile
+    address = profile(source['url'])
+    return stamp if address and address[0] == source['platform'] else None
+
+
+def merge_profile_rows(previous, observed):
+    by_key = {row['canonical_key']: row for row in previous}
+    for row in observed:
+        key = row['canonical_key']
+        by_key[key] = merge_observations(by_key.get(key), row)
+    return list(by_key.values())
+
+
+def profile_rows_status(rows, head, *, recovering=False):
+    if head and rows:
+        checkpoint = datetime.fromisoformat(head)
+        now = datetime.now(timezone.utc)
+        dates = [datetime.fromisoformat(stamp) for row in rows
+                 if not row.get('published_at_is_estimated') and (stamp := date(row.get('published_at')))]
+        # Only dated posts strictly behind the checkpoint prove the provider
+        # missed an already archived post. Undated results alone do not trigger a read.
+        if len(dates) == len(rows) and max(dates) < checkpoint:
+            return 'stale_feed_only'
+        if recovering and not any(checkpoint < stamp <= now for stamp in dates):
+            return 'partial_results'
+    return 'ok'
+
+
+async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None, allow_paid=True, live_heads=None):
     """Collect many same-platform sources in one Actor run when possible."""
     sources = [s for s in sources if applies(s)]
     if not sources:
@@ -1314,6 +1386,7 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
             token = apify_token if name == 'apify' else crawlee_token
             token = token or default_token
             providers.append((name, base, token))
+    live_heads = live_heads or {}
     remaining = sources
     for name, base, token in providers:
         # A partly successful batch may use its existing free reserve. Do not
@@ -1321,7 +1394,24 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
         if any(by_source.values()) and (name == 'apify' or not _free_reserve(base)):
             continue
         proof = {'strict_oracle_tiktok': True} if not allow_paid and platform == 'tiktok' else {}
-        chunk_map, attempt = await try_provider(name, base, token, remaining, limit, **proof)
+        deadline = depth.source_deadline.get()
+        recovering = {s['id'] for s in remaining if by_source[s['id']]}
+        if not allow_paid and live_heads:
+            proof['recovering_ids'] = set(live_heads)
+        elif recovering:
+            proof['recovering_ids'] = recovering
+        try:
+            # Reserve time to stage the first result even when the free server stalls.
+            seconds = None
+            if proof.get('recovering_ids') and deadline is not None:
+                seconds = deadline - time.monotonic() - 5
+                if seconds <= 0:
+                    raise TimeoutError
+            async with asyncio.timeout(seconds):
+                chunk_map, attempt = await try_provider(name, base, token, remaining, limit, **proof)
+        except TimeoutError:
+            chunk_map, attempt = {}, {'tool': name, 'status': 'timeout', 'posts': 0}
+
         # Attribute each attempt before narrowing the next dispatch. A peer's
         # rows, access wall or missing result must never become this source's.
         receipts = {}
@@ -1330,14 +1420,19 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
             sid = source['id']
             rows = chunk_map.get(sid, [])
             outcome = _source_attempt_status(sid, rows, attempt)
+            if outcome == 'ok' and rows:
+                outcome = profile_rows_status(rows, live_heads.get(sid), recovering=bool(by_source[sid]))
             receipts[sid] = {
                 'status': outcome, 'posts': len(rows),
                 'comments': sum(len(row.get('public_comments') or row.get('instagram_comments') or [])
                                 for row in rows),
             }
             if rows:
-                by_source[sid] = rows
-            elif not _stop_provider_fallback(outcome):
+                if by_source[sid]:
+                    by_source[sid] = merge_profile_rows(by_source[sid], rows)
+                else:
+                    by_source[sid] = rows
+            if (not rows and not _stop_provider_fallback(outcome)) or outcome == 'stale_feed_only':
                 pending.append(source)
         attempts.append({**attempt, 'source_receipts': receipts})
         remaining = pending
@@ -1366,6 +1461,9 @@ def _source_result(sid, by_source, status, attempts):
         own_attempts.append(own)
     if own_attempts:
         status = own_attempts[-1]['status']
+        if (items and not own_attempts[-1]['posts'] and not _stop_provider_fallback(status)
+                and any(a['status'] == 'stale_feed_only' for a in own_attempts)):
+            status = 'partial_results'
     return items, status, own_attempts
 
 
@@ -1421,12 +1519,15 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
         if ig_pilot_target([source]):
             size=1
     # Never join a paid leader when the caller has disallowed paid work.
-    no_paid = {'allow_paid': False} if not allow_paid else {}
+    options = {'allow_paid': False} if not allow_paid else {}
     if not allow_paid:
         batch_key = (batch_key, 'oracle_only')
+    head = (depth.browser_progress.get() or {}).get('social_archive_head')
     if size <= 1:
+        if head:
+            options['live_heads'] = {source['id']: head}
         by_source, status, attempts = await collect_batch([source], limit,
-                                                          crawlee_token=crawlee_token, apify_token=apify_token, **no_paid)
+                                                          crawlee_token=crawlee_token, apify_token=apify_token, **options)
         return _source_result(source['id'], by_source, status, attempts)
 
     loop = asyncio.get_running_loop()
@@ -1436,6 +1537,7 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
             gate = {
                 'sources': [],
                 'futures': {},
+                'live_heads': {},
                 'event': asyncio.Event(),
                 'closed': False,
                 'leader': True,
@@ -1466,13 +1568,15 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
                     pass
             async with _BATCH_LOCK:
                 batch_sources = list(gate['sources'])
+                if gate['live_heads']:
+                    options['live_heads'] = dict(gate['live_heads'])
                 futures = dict(gate['futures'])
                 gate['closed'] = True
                 if _BATCH_WAITERS.get(batch_key) is gate:
                     _BATCH_WAITERS.pop(batch_key)
             gate['event'].set()
             by_source, status, attempts = await collect_batch(
-                batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token, **no_paid)
+                batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token, **options)
             own = _source_result(source['id'], by_source, status, attempts)
             for sid, fut in futures.items():
                 if not fut.done():
