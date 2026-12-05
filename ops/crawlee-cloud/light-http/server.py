@@ -21,6 +21,8 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from datetime import datetime
+from itertools import islice
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
@@ -691,6 +693,299 @@ def _rewrite_public_url(platform: str, url: str) -> list[str]:
     return ordered
 
 
+_IG_CARD = re.compile(r'/(?:p|reel|tv)/([A-Za-z0-9_-]{3,40})/?')
+_IG_HANDLE = re.compile(r'/([A-Za-z0-9_.]{1,30})/?')
+_IG_STAMP = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})')
+_IG_DIAGNOSTIC = 'argus_instagram_public_diagnostic_v1'
+
+
+def _ig_url(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme == 'https' and parsed.netloc.lower() in {'instagram.com', 'www.instagram.com'} and not parsed.params:
+            return parsed
+    except ValueError:
+        pass
+    return None
+
+
+def _ig_owner(url):
+    match = _IG_HANDLE.fullmatch(url.path) if url else None
+    if match and match[1].lower() not in {'accounts', 'challenge', 'checkpoint', 'explore', 'reels', 'p', 'reel', 'tv'}:
+        return match[1].lower()
+    return ''
+
+
+def _ig_id(url):
+    match = _IG_CARD.fullmatch(url.path) if url else None
+    return match[1] if match else ''
+
+
+def _ig_stamp(value):
+    if not isinstance(value, str) or not _IG_STAMP.fullmatch(value):
+        return ''
+    try:
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return value if dt.utcoffset() is not None else ''
+    except ValueError:
+        return ''
+
+
+def _ig_nodes(raw):
+    scripts = re.finditer(
+        r"""<script\b[^>]*\btype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>""",
+        raw, re.I | re.S,
+    )
+    for match in islice(scripts, 24):
+        if match.end(1) - match.start(1) > 262144:
+            continue
+        try:
+            doc = json.loads(match[1])
+        except (ValueError, RecursionError):
+            continue
+        for entry in (doc if isinstance(doc, list) else [doc])[:64]:
+            if isinstance(entry, dict):
+                yield entry
+                graph = entry.get('@graph')
+                if isinstance(graph, list):
+                    yield from (node for node in graph[:64] if isinstance(node, dict))
+
+
+def _ig_comments(card, parent, limit):
+    comments, seen = [], set()
+    values = card.get('comment')
+    if not limit or not isinstance(values, (list, dict)):
+        return comments
+    for value in (values if isinstance(values, list) else [values])[:80]:
+        if not isinstance(value, dict) or value.get('@type') != 'Comment':
+            continue
+        url = _ig_url(value.get('url'))
+        # A concrete comment permalink binds both the stable ID and its parent.
+        path = re.fullmatch(r'/(?:p|reel|tv)/([A-Za-z0-9_-]{3,40})/c/([0-9]{1,30})/?', url.path) if url else None
+        stamp = _ig_stamp(value.get('datePublished'))
+        body = value.get('text')
+        if not path or path[1] != parent or path[2] in seen or not stamp or not isinstance(body, str) or not body.strip():
+            continue
+        seen.add(path[2])
+        comments.append({'id': path[2], 'text': body.strip()[:2000], 'timestamp': stamp, 'public': True})
+        if len(comments) == limit:
+            break
+    return comments
+
+
+def _ig_rows(raw, seed, final, limit, comment_limit):
+    requested, landed = _ig_url(seed), _ig_url(final)
+    owner, direct = _ig_owner(requested), _ig_id(requested)
+    if landed and re.match(r'/(?:accounts/login|challenge|checkpoint)(?:/|$)', landed.path):
+        return [], 'login_required'
+    if (not direct and (not owner or _ig_owner(landed) != owner)) or (direct and _ig_id(landed) != direct):
+        return [], 'unexpected_destination'
+    rows = []
+    for card in _ig_nodes(raw):
+        if card.get('@type') not in ('SocialMediaPosting', 'ImageObject', 'VideoObject'):
+            continue
+        url = _ig_url(card.get('url'))
+        post = _ig_id(url)
+        author = card.get('author')
+        author = _ig_owner(_ig_url(author.get('url'))) if isinstance(author, dict) else ''
+        stamp = _ig_stamp(card.get('datePublished'))
+        body = card.get('articleBody') or card.get('caption') or card.get('description')
+        if not post or not stamp or not isinstance(body, str) or not body.strip():
+            continue
+        if (direct and post != direct) or (not direct and owner != author):
+            continue
+        safe_url = 'https://www.instagram.com' + url.path.rstrip('/') + '/'
+        result = _item('instagram', safe_url, body.strip()[:12000], stamp, 'cheerio-light-ig-public-card',
+                       comments=_ig_comments(card, post, comment_limit), seed=seed)
+        result.pop('ownerUsername', None)
+        result.pop('username', None)
+        if author:
+            result.update(ownerUsername=author, username=author)
+        rows.append(result)
+        if len(rows) >= limit:
+            break
+    return rows, 'public_post_markup_not_exposed'
+
+
+def _scrape_instagram(seeds, limit, comment_limit):
+    rows, outcomes = {}, []
+
+    def outcome(seed, status):
+        row = {'kind': _IG_DIAGNOSTIC, 'status': status}
+        if len(seeds) > 1:
+            row['inputUrl'] = seed
+        outcomes.append(row)
+
+    for seed in seeds:
+        if not (_ig_id(_ig_url(seed)) or _ig_owner(_ig_url(seed))):
+            outcome(seed, 'unexpected_destination')
+            continue
+        try:
+            raw, final = _fetch(seed)
+        except HTTPError as error:
+            outcome(seed, f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
+            continue
+        except (URLError, TimeoutError, ValueError):
+            outcome(seed, 'public_fetch_failed')
+            continue
+        parsed, status = _ig_rows(raw, seed, final, limit, comment_limit)
+        if not parsed:
+            outcome(seed, status)
+        for row in parsed:
+            rows.setdefault(row['id'], row)
+        if len(rows) >= limit:
+            break
+    return outcomes + list(rows.values())[:limit]
+
+
+_PUBLIC_CARD_DIAGNOSTIC = 'argus_public_structured_diagnostic_v1'
+_PUBLIC_CARD_HOSTS = {
+    'threads': {'threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'},
+    'facebook': {'facebook.com', 'www.facebook.com', 'm.facebook.com'},
+}
+_PUBLIC_CARD_OWNER = {
+    'threads': r'/@([A-Za-z0-9_.]{1,30})/?',
+    'facebook': r'/([A-Za-z0-9_.]{1,100})/?',
+}
+_PUBLIC_CARD_POST = {
+    'threads': r'/@([A-Za-z0-9_.]{1,30})/post/([A-Za-z0-9_-]{3,80})/?',
+    'facebook': r'/([A-Za-z0-9_.]{1,100})/posts/([A-Za-z0-9_-]{3,150})/?',
+}
+
+
+def _public_card_url(platform, value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme == 'https' and parsed.netloc.lower() in _PUBLIC_CARD_HOSTS[platform] and not parsed.params:
+            return parsed
+    except ValueError:
+        pass
+    return None
+
+
+def _public_card_identity(platform, value):
+    path = _public_card_url(platform, value)
+    if not path:
+        return None
+    if platform == 'facebook' and path.path in {'/profile.php', '/permalink.php', '/story.php'}:
+        if len(path.query) > 2048 or path.query.count('&') >= 24:
+            return None
+        params = parse_qs(path.query, keep_blank_values=True, max_num_fields=24)
+        owner = params.get('id', [])
+        post = params.get('story_fbid', [])
+        if len(owner) != 1 or not re.fullmatch(r'[0-9]{1,30}', owner[0]):
+            return None
+        if path.path == '/profile.php':
+            return (owner[0], '') if not post else None
+        if len(post) == 1 and re.fullmatch(r'[0-9]{1,30}', post[0]):
+            return (owner[0], post[0])
+        return None
+    match = re.fullmatch(_PUBLIC_CARD_POST[platform], path.path)
+    if match:
+        return (match[1].lower(), match[2])
+    match = re.fullmatch(_PUBLIC_CARD_OWNER[platform], path.path)
+    if match and match[1].lower() not in {
+        'login', 'login.php', 'story.php', 'permalink.php', 'checkpoint', 'challenge', 'accounts', 'profile.php', 'share', 'watch', 'reels',
+    }:
+        return (match[1].lower(), '')
+    return None
+
+
+def _structured_comments(platform, card, parent, limit):
+    values = card.get('comment')
+    if not limit or not isinstance(values, (list, dict)):
+        return []
+    out, seen = [], set()
+    for value in (values if isinstance(values, list) else [values])[:80]:
+        if not isinstance(value, dict) or value.get('@type') != 'Comment':
+            continue
+        url = _public_card_url(platform, value.get('url'))
+        stamp = _ig_stamp(value.get('datePublished'))
+        body = value.get('text')
+        if not url or not stamp or not isinstance(body, str) or not body.strip():
+            continue
+        identity = _public_card_identity(platform, url.geturl())
+        if platform == 'facebook':
+            ids = parse_qs(url.query, max_num_fields=24).get('comment_id', []) if len(url.query) <= 2048 and url.query.count('&') < 24 else []
+            cid = ids[0] if identity == parent and len(ids) == 1 and re.fullmatch(r'[0-9]{1,30}', ids[0]) else ''
+        else:
+            # A standalone Threads URL alone does not prove it is a reply to this post.
+            linked = value.get('parentItem')
+            linked = linked.get('url') if isinstance(linked, dict) else linked
+            cid = identity[1] if identity and identity != parent and _public_card_identity(platform, linked) == parent else ''
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        out.append({'id': cid, 'text': body.strip()[:2000], 'timestamp': stamp, 'public': True})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _structured_public(platform, seeds, limit, comment_limit):
+    rows, outcomes = {}, []
+    def outcome(seed, status):
+        row = {'kind': _PUBLIC_CARD_DIAGNOSTIC, 'status': status}
+        if len(seeds) > 1:
+            row['inputUrl'] = seed
+        outcomes.append(row)
+
+    for seed in seeds:
+        count_before = len(rows)
+        requested = _public_card_identity(platform, seed)
+        if not requested:
+            outcome(seed, 'unsupported_public_url_shape')
+            continue
+        try:
+            raw, final = _fetch(seed)
+        except HTTPError as error:
+            outcome(seed, f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
+            continue
+        except (URLError, TimeoutError, ValueError):
+            outcome(seed, 'public_fetch_failed')
+            continue
+        final_url = _public_card_url(platform, final)
+        if final_url and re.match(r'/(?:login(?:\.php)?|accounts/login|checkpoint|challenge)(?:/|$)', final_url.path):
+            outcome(seed, 'login_required')
+            continue
+        if _public_card_identity(platform, final) != requested:
+            outcome(seed, 'unexpected_destination')
+            continue
+        for card in _ig_nodes(raw):
+            if card.get('@type') != 'SocialMediaPosting':
+                continue
+            identity = _public_card_identity(platform, card.get('url'))
+            author = card.get('author')
+            author_identity = _public_card_identity(platform, author.get('url')) if isinstance(author, dict) else None
+            if not identity or not identity[1] or identity[0] != requested[0] or (requested[1] and requested != identity):
+                continue
+            if author_identity and author_identity != (requested[0], ''):
+                continue
+            stamp = _ig_stamp(card.get('datePublished'))
+            body = card.get('articleBody') or card.get('caption') or card.get('description')
+            if not stamp or not isinstance(body, str) or not body.strip():
+                continue
+            owner, ext_id = identity
+            canonical = (f'https://www.threads.com/@{owner}/post/{ext_id}' if platform == 'threads'
+                         else f'https://www.facebook.com/{owner}/posts/{ext_id}/')
+            if platform == 'facebook' and owner.isdigit() and ext_id.isdigit():
+                canonical = f'https://www.facebook.com/permalink.php?story_fbid={ext_id}&id={owner}'
+            comments = _structured_comments(platform, card, identity, comment_limit)
+            row = _item(platform, canonical, body.strip()[:12000], stamp, 'cheerio-light-public-card',
+                        comments=comments, seed=seed)
+            row.update(id=ext_id, ownerUsername=owner, username=owner)
+            rows.setdefault((owner, ext_id), row)
+            if len(rows) >= limit:
+                return outcomes + list(rows.values())
+        if count_before == len(rows) and not any(row.get('inputUrl') == seed for row in rows.values()):
+            outcome(seed, 'public_post_markup_not_exposed')
+    return outcomes + list(rows.values())
+
+
 def scrape_platform(platform: str, payload: dict) -> list[dict]:
     limit = int(
         payload.get('resultsLimit')
@@ -706,6 +1001,11 @@ def scrape_platform(platform: str, payload: dict) -> list[dict]:
     seed_urls = _collect_urls(payload)[: max(1, limit)]
     if not seed_urls:
         raise ValueError('No public start URLs provided')
+
+    if platform == 'instagram':
+        return _scrape_instagram(seed_urls, limit, max(0, min(20, max_comments)) if include_comments else 0)
+    if platform in _PUBLIC_CARD_HOSTS:
+        return _structured_public(platform, seed_urls, limit, max(0, min(20, max_comments)) if include_comments else 0)
 
     items: list[dict] = []
     seen_ids: set[str] = set()
@@ -886,6 +1186,12 @@ class Handler(BaseHTTPRequestHandler):
             _SEM.release()
             self._send(500, {'error': type(error).__name__})
             return
+        # The synchronous API returns its items in this response and exposes
+        # no dataset ID. Do not keep an unreachable copy in process memory.
+        if action.startswith('run-sync'):
+            _SEM.release()
+            self._send(201, items)
+            return
         dataset_id = 'ds_' + uuid.uuid4().hex[:16]
         run_id = 'run_' + uuid.uuid4().hex[:16]
         with _LOCK:
@@ -895,14 +1201,10 @@ class Handler(BaseHTTPRequestHandler):
                 'status': 'SUCCEEDED',
                 'defaultDatasetId': dataset_id,
                 'finishedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                'usable': len(items),
+                'usable': sum(row.get('kind') not in {_IG_DIAGNOSTIC, _PUBLIC_CARD_DIAGNOSTIC} for row in items),
             }
         _SEM.release()
         elapsed = time.time() - started
-        # sync convenience endpoint returns items directly
-        if action.startswith('run-sync'):
-            self._send(201, items)
-            return
         # wait loop already finished inline
         _ = elapsed
         self._send(201, {'data': {

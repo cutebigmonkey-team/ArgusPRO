@@ -25,7 +25,7 @@ from pathlib import Path
 import re
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from run import error_code, post, source_valid, url_ok
 import apify_budget_store
@@ -365,6 +365,94 @@ def actor_input(platform, source, limit):
     return actor_input_many(platform, [source], limit)
 
 
+_CLOCKWORKS_TIKTOK_ACTORS = frozenset({'clockworks~free-tiktok-scraper', 'OtzYfK1ndEGdwWFKQ'})
+_CLOCKWORKS_TIKTOK_PATH = re.compile(r'/@([A-Za-z0-9_.]{1,24})(?:/(video|photo)/([0-9]{1,22}))?/?')
+
+
+def _clockworks_tiktok_address(value):
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme != 'https' or url.netloc.lower() not in {'www.tiktok.com', 'tiktok.com'}:
+        return None
+    match = _CLOCKWORKS_TIKTOK_PATH.fullmatch(url.path)
+    return match.groups() if match else None
+
+
+def _clockworks_tiktok_posts_input(sources, limit, charge):
+    """Exact Clockworks Free Actor schema. Posts only; no charged add-ons."""
+    profiles, posts = {}, {}
+    for source in sources:
+        address = _clockworks_tiktok_address(source.get('url'))
+        if not address:
+            raise ValueError('invalid_source')
+        owner, content, post_id = address
+        if post_id:
+            posts[post_id] = f'https://www.tiktok.com/@{owner}/{content}/{post_id}'
+        else:
+            profiles[owner.lower()] = owner
+    # Free-plan primary result is $0.003; the Actor also receives the hard cap.
+    # A generous operator override must not exceed the pinned $0.05 ceiling here.
+    capacity = math.floor(min(charge, 0.05) / 0.003)
+    available = capacity - len(posts)
+    count = min(limit, 3, available // len(profiles)) if profiles else 0
+    if available < 0 or (profiles and count < 1):
+        raise ValueError('tiktok_input_budget_too_small')
+    body = {'shouldDownloadVideos': False, 'shouldDownloadCovers': False, 'commentsPerPost': 0}
+    if profiles:
+        body.update(profiles=list(profiles.values()), resultsPerPage=count,
+                    profileScrapeSections=['videos'], profileSorting='latest',
+                    excludePinnedPosts=True)
+    if posts:
+        body.update(postURLs=list(posts.values()), scrapeRelatedVideos=False)
+    return body
+
+
+def _clockworks_tiktok_rows(source, rows, now):
+    requested_owner, _, requested_id = _clockworks_tiktok_address(source['url'])
+    out = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('error') or row.get('isAd') is True:
+            continue
+        actual = _clockworks_tiktok_address(row.get('webVideoUrl'))
+        if not actual or actual[0].lower() != requested_owner.lower() or not actual[2]:
+            continue
+        owner, kind, post_id = actual
+        if (requested_id and requested_id != post_id) or (
+                row.get('id') is not None and str(row['id']) != post_id):
+            continue
+        author = row.get('authorMeta')
+        if isinstance(author, dict) and author.get('privateAccount') is True:
+            continue
+        names = [row.get('authorMeta.name')]
+        if isinstance(author, dict):
+            names.append(author.get('name'))
+        if any(name is not None and (not isinstance(name, str) or name.lstrip('@').lower() != owner.lower())
+               for name in names):
+            continue
+        value = row.get('createTimeISO')
+        if not isinstance(value, str) or len(value) > 64:
+            continue
+        try:
+            published = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            if published.tzinfo is None or published > now or published.year < 2016:
+                continue
+            stamp = published.astimezone(timezone.utc).isoformat()
+        except (ValueError, OverflowError):
+            continue
+        # Public caption plus exact permalink; do not promote comment counts or
+        # dataset links to text or trust unverified nested replies.
+        caption = row.get('text')
+        if not isinstance(caption, str) or not caption.strip():
+            continue
+        out.setdefault(post_id, {'id': post_id, 'text': caption, 'timestamp': stamp,
+                                 'url': f'https://www.tiktok.com/@{owner}/{kind}/{post_id}'})
+    return sorted(out.values(), key=lambda r: (r['timestamp'], r['id']), reverse=True)
+
+
 def actor_input_many(platform, sources, limit):
     """Build one Actor input covering many catalog sources (batched incremental)."""
     if not sources:
@@ -552,6 +640,27 @@ def _vk_owner_id(path):
     return ''
 
 
+def _facebook_numeric_identity(url):
+    parts = urlsplit(url)
+    if _canonical_host(parts.netloc) != 'facebook.com':
+        return None
+    if parts.path in ('/profile.php', '/permalink.php', '/story.php'):
+        if len(parts.query) > 2048 or parts.query.count('&') >= 24:
+            return None
+        params = parse_qs(parts.query, keep_blank_values=True, max_num_fields=24)
+        owner = params.get('id', [])
+        post = params.get('story_fbid', [])
+        if len(owner) != 1 or not re.fullmatch(r'[0-9]{1,30}', owner[0]):
+            return None
+        if parts.path == '/profile.php':
+            return (owner[0], '') if not post else None
+        if len(post) == 1 and re.fullmatch(r'[0-9]{1,30}', post[0]):
+            return (owner[0], post[0])
+        return None
+    match = re.fullmatch(r'/([0-9]{1,30})/posts/([A-Za-z0-9_-]{3,150})/?', parts.path)
+    return match.groups() if match else None
+
+
 def _row_matches_source(platform, source, raw):
     url = _raw_post_url(raw)
     if not url:
@@ -588,6 +697,12 @@ def _row_matches_source(platform, source, raw):
             return True
         return False
     if platform == 'facebook':
+        target = _facebook_numeric_identity(source['url'])
+        if target:
+            actual = _facebook_numeric_identity(_raw_post_url(raw) or '')
+            return bool(actual and actual[1] and actual[0] == target[0] and (not target[1] or target == actual))
+        if source_path in {'/profile.php', '/story.php', '/permalink.php'}:
+            return False
         slug = source_path.strip('/').split('/')[0].lower()
         if slug and (slug in row_path or slug in owners):
             return True
@@ -689,12 +804,13 @@ def normalize_rows(platform, source, data, limit, tool, actor):
             return rows
     if platform == 'threads':
         from cloud_social import threads_rows
-        rows = []
+        by_key = {}
         for raw in data:
-            username = (raw.get('author') or {}).get('username') or raw.get('username')
+            author = raw.get('author')
+            username = (author.get('username') if isinstance(author, dict) else None) or raw.get('username')
             if raw.get('isReply') or not username:
                 continue
-            rows.append({
+            row = {
                 'permalink': raw.get('url') or raw.get('permalink'),
                 'username': username,
                 'text': raw.get('text') or raw.get('caption'),
@@ -704,16 +820,20 @@ def normalize_rows(platform, source, data, limit, tool, actor):
                 **{k: raw[v] for k, v in (
                     ('like_count', 'likeCount'), ('reply_count', 'replyCount'), ('repost_count', 'repostCount')
                 ) if type(raw.get(v)) is int},
-            })
-        items = threads_rows(source, rows, limit, tool, actor)
-        for index, item in enumerate(items):
+            }
+            accepted = threads_rows(source, [row], 1, tool, actor)
+            if not accepted:
+                continue
+            item = accepted[0]
             item['capture_mode'] = tool
             item['actor_id'] = actor
             item['provider'] = _provider_label(tool)
             item['tool'] = tool
-            if index < len(rows):
-                item['public_comments'] = rows[index].get('public_comments') or []
-        return items
+            item['public_comments'] = row['public_comments']
+            by_key[item['canonical_key']] = item
+            if len(by_key) >= limit:
+                break
+        return list(by_key.values())
     items = []
     for raw in data:
         if not isinstance(raw, dict):
@@ -909,6 +1029,47 @@ def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=
     return _dataset_items(items_payload if not isinstance(items_payload, list) else items_payload)
 
 
+_ORACLE_DIAGNOSTIC_KIND = {
+    'instagram': 'argus_instagram_public_diagnostic_v1',
+    'facebook': 'argus_public_structured_diagnostic_v1',
+    'threads': 'argus_public_structured_diagnostic_v1',
+}
+_ORACLE_DIAGNOSTIC_STATUS = frozenset({
+    'http_401', 'http_403', 'http_429', 'login_required', 'unexpected_destination',
+    'public_fetch_failed', 'public_post_markup_not_exposed', 'unsupported_public_url_shape',
+})
+
+
+def _oracle_source_outcomes(platform, sources, rows):
+    kind = _ORACLE_DIAGNOSTIC_KIND.get(platform)
+    if not kind:
+        return rows, {}
+    posts, outcomes = [], {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('kind') not in _ORACLE_DIAGNOSTIC_KIND.values():
+            posts.append(row)
+            continue
+        status = row.get('status')
+        if row.get('kind') != kind or not isinstance(status, str) or status not in _ORACLE_DIAGNOSTIC_STATUS:
+            continue
+        if 'inputUrl' not in row and len(sources) == 1:
+            outcomes[sources[0]['id']] = status
+        else:
+            for source in sources:
+                if row.get('inputUrl') == source['url']:
+                    outcomes[source['id']] = status
+    return posts, outcomes
+
+
+def _source_batch_status(sid, items, batch_status, attempts):
+    if items:
+        return 'ok'
+    for attempt in reversed(attempts):
+        if sid in (attempt.get('source_statuses') or {}):
+            return attempt['source_statuses'][sid]
+    return 'batch_not_returned' if batch_status == 'ok' else batch_status
+
+
 async def try_provider(name, base, token, sources, limit):
     if isinstance(sources, dict):
         sources = [sources]
@@ -937,6 +1098,10 @@ async def try_provider(name, base, token, sources, limit):
         return {s['id']: [] for s in sources}, attempt
     import apidojo_x_latest
     pinned_x = name == 'apify' and platform == 'x' and actor in apidojo_x_latest.ACTORS
+    pinned_tiktok = (name == 'apify' and base == apify_base() and platform == 'tiktok'
+                     and actor.replace('/', '~') in _CLOCKWORKS_TIKTOK_ACTORS
+                     and os.getenv('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS') == '1')
+    charge = max_usd_per_run(platform) if name == 'apify' else None
     by_source = {s['id']: [] for s in sources}
     now, floor = None, None
     try:
@@ -944,13 +1109,19 @@ async def try_provider(name, base, token, sources, limit):
             import depth
             now=datetime.now(timezone.utc)
             body,floor=apidojo_x_latest.prepare(sources,limit,now,backfill=depth.mode.get()=='backfill')
+        elif pinned_tiktok:
+            charge = min(charge, 0.05)
+            if not math.isfinite(charge) or charge <= 0:
+                attempt['status'] = 'usd_budget_exhausted'
+                return by_source, attempt
+            now = datetime.now(timezone.utc)
+            body = _clockworks_tiktok_posts_input(sources, limit, charge)
         else:
             body=actor_input_many(platform,sources,limit)
     except (ValueError,TypeError,KeyError):
         attempt['status']='actor_input_invalid'
         return by_source,attempt
     reserve = 0.0
-    charge = max_usd_per_run(platform) if name == 'apify' else None
     if name == 'apify':
         # The pinned Facebook cap already includes PPE startup. Never raise an explicit limit.
         allowed, reason, reserve = _apify_reserve(token, [s.get('id') for s in sources], charge=charge)
@@ -963,8 +1134,11 @@ async def try_provider(name, base, token, sources, limit):
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge, **options)
-        # The strict Apidojo path never guesses a publisher from the request.
-        if len(sources) == 1 and not pinned_x:
+        outcomes = {}
+        if name == 'crawlee_cloud':
+            data, outcomes = _oracle_source_outcomes(platform, sources, data)
+        # Exact vendors must prove publisher identity from output, not the request.
+        if len(sources) == 1 and not (pinned_x or pinned_tiktok):
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -978,9 +1152,14 @@ async def try_provider(name, base, token, sources, limit):
         for source in sources:
             if pinned_x:
                 matched=apidojo_x_latest.rows_for(source,data,now,floor)
+            elif pinned_tiktok:
+                matched = _clockworks_tiktok_rows(source, data, now)
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
-                if not matched and len(sources) == 1:
+                if (not matched and len(sources) == 1 and not (
+                    platform == 'facebook' and urlsplit(source['url']).path.rstrip('/').lower()
+                    in {'/profile.php', '/story.php', '/permalink.php'}
+                ) and not (platform == 'facebook' and _facebook_numeric_identity(source['url']))):
                     matched = [row for row in data if isinstance(row, dict)]
             items = normalize_rows(platform, source, matched, limit, name, actor)
             by_source[source['id']] = items
@@ -990,8 +1169,14 @@ async def try_provider(name, base, token, sources, limit):
             posts=posts, comments=comments,
             status='ok' if posts else 'no_public_posts',
         )
+        if outcomes:
+            attempt['source_statuses'] = {
+                sid: status for sid, status in outcomes.items() if not by_source[sid]
+            }
+            if len(sources) == 1 and not posts:
+                attempt['status'] = outcomes.get(sources[0]['id'], attempt['status'])
         if name == 'apify':
-            _apify_release(reserve, committed_usd=reserve if posts or pinned_x else 0.0)
+            _apify_release(reserve, committed_usd=reserve if posts or pinned_x or pinned_tiktok else 0.0)
         return by_source, attempt
     except Exception as error:
         status = error_code(error)
@@ -999,7 +1184,8 @@ async def try_provider(name, base, token, sources, limit):
                    'http_503','http_504','invalid_output','response_too_large'}
         # A sync response can disappear after Apify accepted the paid run.
         # Retain the same-day reservation for a later budget check; never POST again here.
-        if name == 'apify' and not (pinned_x and status in ambiguous):
+        uncertain_tiktok = pinned_tiktok and (status in ambiguous or status == 'collection_failed')
+        if name == 'apify' and not (pinned_x and status in ambiguous) and not uncertain_tiktok:
             _apify_release(reserve)
         # This is the fixed Actor/dataset gateway HTTP response, not a
         # publisher login wall. Do not retry an auth failure with paid vendors.
@@ -1037,8 +1223,9 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         token = apify_token if name == 'apify' else crawlee_token
         token = token or default_token
         providers.append((name, base, token))
+    remaining = sources
     for name, base, token in providers:
-        chunk_map, attempt = await try_provider(name, base, token, sources, limit)
+        chunk_map, attempt = await try_provider(name, base, token, remaining, limit)
         attempts.append(attempt)
         for sid, items in chunk_map.items():
             if items:
@@ -1046,15 +1233,36 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         # Success or hard wall stops the chain. Budget/empty results continue to
         # Oracle/native reserves so free-credit exhaustion never blanks a lane.
         if any(by_source.values()):
+            # Leave unresolved sources to their normal caller path, rather than
+            # launching more paid requests for a partly successful batch.
             return by_source, 'ok', attempts
         if attempt['status'] == PROVIDER_AUTH_REJECTED:
             return by_source, PROVIDER_AUTH_REJECTED, attempts
+        outcomes = attempt.get('source_statuses') or {}
         if attempt['status'] in WALL or attempt['status'].startswith('robots_'):
             return by_source, attempt['status'], attempts
+        remaining = [source for source in remaining if outcomes.get(source['id']) not in WALL]
+        if not remaining:
+            break
         if attempt['status'] in BUDGET_STOP:
             continue
     status = attempts[-1]['status'] if attempts else 'not_configured'
     return by_source, status, attempts
+
+
+def _source_result(sid, by_source, status, attempts):
+    items = by_source.get(sid, [])
+    status = _source_batch_status(sid, items, status, attempts)
+    own_attempts = []
+    for attempt in attempts:
+        own = {k: v for k, v in attempt.items() if k != 'source_statuses'}
+        outcome = (attempt.get('source_statuses') or {}).get(sid)
+        if outcome is not None:
+            own.update(status=outcome, posts=0, comments=0)
+        elif not items and own.get('status') == 'ok':
+            own.update(status='batch_not_returned', posts=0, comments=0)
+        own_attempts.append(own)
+    return items, status, own_attempts
 
 
 async def collect(source, limit, *, crawlee_token=None, apify_token=None):
@@ -1073,7 +1281,7 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     if size <= 1:
         by_source, status, attempts = await collect_batch([source], limit,
                                                           crawlee_token=crawlee_token, apify_token=apify_token)
-        return by_source.get(source['id'], []), status, attempts
+        return _source_result(source['id'], by_source, status, attempts)
 
     loop = asyncio.get_running_loop()
     platform = source['platform']
@@ -1114,8 +1322,8 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
         for sid, fut in futures.items():
             if not fut.done():
-                fut.set_result((by_source.get(sid, []), status, attempts))
-        return by_source.get(source['id'], []), status, attempts
+                fut.set_result(_source_result(sid, by_source, status, attempts))
+        return _source_result(source['id'], by_source, status, attempts)
 
     items, status, attempts = await future
     return items, status, attempts
