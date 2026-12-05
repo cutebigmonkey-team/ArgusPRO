@@ -141,6 +141,7 @@ def connect_private_queue():
     except (ValueError,psycopg.Error):
         raise ConfigError('pg_scope') from None
     if (not {'host','user','dbname','password'}<=set(config) or config.get('host')!=host
+            or config.get('port','5432')!='5432'
             or set(config)-{'host','user','dbname','password','port','sslmode','sslrootcert'}
             or config.get('sslmode') not in (None,'verify-full')
             or config.get('sslrootcert') not in (None,root)
@@ -148,10 +149,16 @@ def connect_private_queue():
         raise ConfigError('pg_scope')
     for k in ('user','dbname','password'):
         if not config.get(k):raise ConfigError('pg_scope')
-    db=psycopg.connect(**{k:v for k,v in config.items() if k not in ('sslmode','sslrootcert')},
-                       sslmode='verify-full',sslrootcert=root,connect_timeout=5,autocommit=True,
+    db=psycopg.connect(**{k:v for k,v in config.items() if k not in ('port','sslmode','sslrootcert')},
+                       port='5432',sslmode='verify-full',sslrootcert=root,connect_timeout=5,autocommit=True,
                        application_name='argus_typesafe_admission')
     try:
+        role = db.execute("""SELECT r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+                   pg_has_role(r.oid,n.nspowner,'MEMBER')
+                   FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n
+                   ON n.nspname='argus_typesafe_private' WHERE r.rolname=current_user""").fetchone()
+        if role != (False,False,False,False,False):
+            raise ConfigError('admission_role_scope')
         # Session pooler compatible: avoid requiring support for the startup
         # "options" parameter. One fixed statement batch, no table traffic.
         db.execute("SET statement_timeout='5s'; SET lock_timeout='1400ms'; "

@@ -1,0 +1,14 @@
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY ops/ai/requirements-isolation.txt /app/requirements.txt
+RUN pip --disable-pip-version-check --no-cache-dir install -r /app/requirements.txt \
+    && useradd --uid 10001 --create-home typesafe
+COPY ops/drive/assessment_evidence.py ops/drive/drive_store.py ops/drive/feed_journal.py \
+    ops/drive/push_provenance.py ops/drive/stream_json.py /app/ops/drive/
+COPY ops/ai/live_admission.py ops/ai/live_admission_runner.py ops/ai/live_consumer.py \
+    ops/ai/live_egress.py ops/ai/live_permit.py ops/ai/live_policy.py ops/ai/live_queue.py \
+    ops/ai/live_selector.py ops/ai/typesafe.py ops/ai/runtime_entrypoint.py \
+    ops/ai/supabase-prod-ca-2021.pem /app/ops/ai/
+USER 10001
+ENTRYPOINT ["python", "-EBu", "/app/ops/ai/runtime_entrypoint.py"]

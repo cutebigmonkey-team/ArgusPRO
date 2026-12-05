@@ -26,13 +26,14 @@ from push_provenance import MAX_AGE
 FLAG='ARGUS_TYPESAFE_QUEUE_CONSUMER'
 PREFIX='ARGUS_TYPESAFE_CONSUMER_'
 MARKER=PREFIX+'CHILD'
+RECURRING=PREFIX+'RECURRING'
 NAMESPACE=1095911253
 LOCK_KEY=1415139397
 WORK_SECONDS=110
 POLL_SECONDS=240
 RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt)-[a-f0-9]{64}[.]json')
 PINNED_MODELS={'jev-1.14.0','jev-1.13.0'}
-ENV=(FLAG,EGRESS_FLAG,PERMIT_FLAG,PREFIX+'SEAL',PREFIX+'SEAL_SHA256',
+ENV=(FLAG,EGRESS_FLAG,PERMIT_FLAG,RECURRING,PREFIX+'SEAL',PREFIX+'SEAL_SHA256',
      PREFIX+'MODEL_CONFIG',PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DB_CA',
      PREFIX+'DRIVE_OAUTH',PREFIX+'ARCHIVE_FOLDER_ID',PREFIX+'RECEIPTS_FOLDER_ID',
      PREFIX+'PROVIDER_KEY','PATH','HOME','LANG','LC_ALL','TZ','SSL_CERT_FILE','SSL_CERT_DIR')
@@ -53,11 +54,14 @@ def sealed_configuration():
     """
     value=json.loads(os.getenv(PREFIX+'SEAL',''))
     model=json.loads(os.getenv(PREFIX+'MODEL_CONFIG',''))
-    if (not isinstance(value,dict) or set(value)!=
-            {'format','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256','model_sha256',
-             'import_sha256','output_bound','endpoint','connection_mode','db_role',
-             'archive_folder_sha256','receipt_folder_sha256'}
-            or value['format']!='argus-typesafe-consumer-handoff-v1'
+    keys={'format','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256','model_sha256',
+          'import_sha256','output_bound','endpoint','connection_mode','db_role',
+          'archive_folder_sha256','receipt_folder_sha256'}
+    recurring=os.getenv(RECURRING)=='1'
+    if recurring:keys.add('recurring_review_sha256')
+    mode='argus-typesafe-consumer-recurring-v1' if recurring else 'argus-typesafe-consumer-handoff-v1'
+    if (not isinstance(value,dict) or set(value)!=keys
+            or value['format']!=mode
             or value['endpoint']!='https://api.typesafe.ai/v1/systemone'
             or value['connection_mode']!='session'
             or seal(value)!=sha(os.getenv(PREFIX+'SEAL_SHA256',''))
@@ -69,6 +73,7 @@ def sealed_configuration():
     if not isinstance(value['db_role'],str) or not re.fullmatch('[a-z][a-z0-9_]{5,51}',value['db_role']):
         raise Blocked('consumer_role_scope')
     integer(value['output_bound'],1,1000000)
+    if recurring:sha(value['recurring_review_sha256'])
     return value,model
 
 
@@ -156,7 +161,7 @@ def connect_archives(guard,review):
     archive=valid_id(os.getenv(PREFIX+'ARCHIVE_FOLDER_ID',''))
     target=valid_id(os.getenv(PREFIX+'RECEIPTS_FOLDER_ID',''))
     from hashlib import sha256
-    if (sha256(archive.encode()).hexdigest()!=review['archive_folder_sha256'] or
+    if (archive==target or sha256(archive.encode()).hexdigest()!=review['archive_folder_sha256'] or
         sha256(target.encode()).hexdigest()!=review['receipt_folder_sha256']):
         raise Blocked('consumer_archive_scope')
     service=service_from_info(info)
@@ -224,32 +229,60 @@ def record_halt(receipts,review):
     if receipts.read_bytes(name,4096)!=raw:raise Blocked('consumer_halt_readback')
 
 
+def recurring_status(db,review):
+    row=db.execute(f'SELECT {SCHEMA}.typesafe_recurring_budget_status_v1(%s,%s,%s)',
+        (review['epoch_sha256'],review['import_sha256'],review['recurring_review_sha256'])).fetchone()
+    if row not in (('ready',),('wait',)):raise Blocked('consumer_recurring_scope_off_or_changed')
+    return row[0]
+
+
 def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_client):
     if not enabled():return {'status':'disabled'}
     guard=SessionFence(db)
     if not guard.owned:return {'status':'consumer_singleton_busy'}
     guard()
     input_bound=verify_scope(db,review)
+    recurring=review.get('format')=='argus-typesafe-consumer-recurring-v1'
+    preflight=recurring_status(db,review) if recurring else 'ready'
     archive,receipts=archives(guard,review)
     receipts.assert_private()
     queue=Queue(db)
     repaired=recover_expired(db,receipts,queue,guard)
     if receipts.read_bytes(halt_name(review),4096) is not None:return {'status':'consumer_halted','reconciled':repaired}
+    if preflight=='wait':return {'status':'recurring_budget_wait','reconciled':repaired}
     archive.assert_private()
     policy=archive.read_json('typesafe-policy.json')
     if seal(policy)!=review['policy_sha256']:raise Blocked('consumer_policy_changed')
     job=claim_fresh(db,review)
     if job is None:return {'status':'no_eligible_job','reconciled':repaired}
     authority=PostgreSQLPermit(db,review['epoch_sha256'],permit_factory=CostPermit)
+    budget_denied=False
     def reserve(*args):
+        nonlocal budget_denied
         guard()
         if verify_scope(db,review)!=input_bound:raise Blocked('consumer_scope_off_or_changed')
-        return authority.reserve(*args)
+        if recurring and recurring_status(db,review)=='wait':
+            budget_denied=True
+            return None
+        try:
+            return authority.reserve(*args)
+        except Exception as exc:
+            # Only the reviewed guard's confirmed transaction abort; uncertain
+            # commit or transport stays on the pre-existing stop path.
+            from psycopg import Error
+            if recurring and isinstance(exc,Error) and exc.sqlstate=='PZ005':
+                budget_denied=True
+                return None
+            raise
     transport_started=False
     def send(body):
         nonlocal transport_started
         guard()
         if verify_scope(db,review)!=input_bound:raise Blocked('consumer_scope_off_or_changed')
+        if recurring:
+            # Wait is expected after the last debit. An expired or replaced
+            # proof is blocked, preserving the already-reserved liability.
+            recurring_status(db,review)
         client=transport_factory()
         transport_started=True
         return client.call(body)
@@ -257,6 +290,7 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
                    reserve_budget_and_latch=reserve,send_once=authority.one_shot(send),
                    usage_guard=lambda usage:usage['input_tokens']<=input_bound
                                      and usage['output_tokens']<=review['output_bound'])
+    if status=='no_valid_permit' and budget_denied:status='recurring_budget_wait'
     if status=='provider_unknown_do_not_retry' and not transport_started:
         status='reserved_no_transport'
     if status in ('provider_unknown_do_not_retry','usage_bound_exceeded_stop','candidate_not_acknowledged_do_not_retry'):
@@ -275,7 +309,7 @@ def child():
         with closing(connect(review)) as db:
             result=tick(db,review,model)
         report(result)
-        return 0 if result['status'] in ('completed','no_eligible_job','consumer_singleton_busy','no_valid_permit') else 21
+        return 0 if result['status'] in ('completed','no_eligible_job','consumer_singleton_busy','no_valid_permit','recurring_budget_wait') else 21
     except Exception:
         report({'status':'consumer_blocked_or_unconfirmed'})
         return 21
