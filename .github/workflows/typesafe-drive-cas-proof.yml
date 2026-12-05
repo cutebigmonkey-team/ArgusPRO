@@ -1,0 +1,44 @@
+name: TypeSafe disposable Drive write proof (no provider calls)
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main SHA.
+        required: true
+        type: string
+
+      oauth_client_id:
+        description: Existing Google Drive writer OAuth client ID, independently verified.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-drive-proof:
+    if: >-
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha
+    environment: typesafe-runtime-preflight
+    concurrency:
+      group: argus-typesafe-runtime-preflight
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Confirm review matches checked-out code
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify conditional write on a new private synthetic file only
+        env:
+          ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+        run: timeout --kill-after=5s 100s python3 -I ops/ai/drive_cas_probe.py
