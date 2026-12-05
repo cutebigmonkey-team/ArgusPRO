@@ -1,0 +1,149 @@
+"""Offline tests; no provider credentials, database account, socket or cloud."""
+import copy
+from datetime import datetime,timezone
+import os
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import live_admission_runner as runner
+from live_queue import canonical,digest
+
+NOW=1800000000
+POLICY='a'*64
+MODEL='b'*64
+
+def utc(ts):return datetime.fromtimestamp(ts,timezone.utc).isoformat()
+
+class Drive:
+    def __init__(self):
+        self.head=None;self.blobs={};self.head_reads=0;self.page_reads=0;self.private_checks=0;self.changed=False
+    def assert_private(self):self.private_checks+=1
+    def read_json(self,name):
+        assert name==runner.HEAD
+        self.head_reads+=1
+        if self.changed and self.head_reads%2==0:return {**self.head,'sha':'5'*64}
+        return copy.deepcopy(self.head)
+    def read_bytes(self,name,limit):
+        self.page_reads+=1
+        data=self.blobs[name]
+        assert len(data)<=limit
+        return data
+    def add(self,id,*,platform='telegram',live=True,**updates):
+        from assessment_evidence import FORMAT
+        before=self.head;seq=before['last']+1 if before else 1
+        identity=platform+':fixture/'+str(seq)
+        row={'id':identity,'source_id':'public-feed','platform':platform,'sample':False,
+             'published_at':utc(NOW-1),'text':'fixture cleartext','source_url':'https://t.me/fixture',
+             'url':'https://t.me/fixture/'+str(seq),**updates}
+        data={'items':[row],'previous':before,'new_keys':[identity] if live else []}
+        if live and platform=='telegram':
+            data['assessment_provenance']={'format':FORMAT,'authored_at':NOW,
+                'rows':{identity:[NOW-1,NOW,digest(canonical(row))]}}
+        raw=canonical(data)
+        sha=digest(raw)
+        self.blobs['live-'+sha+'.json']=raw
+        self.head={'id':'fixturepage%010d'%seq,'sha':sha,'first':seq,'last':seq}
+
+class Queue:
+    def __init__(self,cp):
+        self.cp=cp;self.reads=0;self.writes=0;self.jobs=[];self.loss=False
+    def checkpoint(self):self.reads+=1;return copy.deepcopy(self.cp)
+    def enqueue(self,expected,head,jobs,*,policy_sha256,model_sha256):
+        assert self.cp[0]==expected and policy_sha256==POLICY and model_sha256==MODEL
+        self.cp=(head,self.cp[1]);self.jobs.extend(jobs);self.writes+=1
+        if self.loss:raise ConnectionError('fixture commit acknowledgement lost')
+        return len(jobs)
+
+class TestPoll(unittest.TestCase):
+    def setUp(self):
+        self.d=Drive();self.d.add('seed',live=False)
+        self.q=Queue((self.d.head,NOW-60))
+    def poll(self):
+        with patch.dict(os.environ,{runner.FLAG:'1'}):
+            return runner.poll(self.d,self.q,POLICY,MODEL,now=NOW)
+    def test_default_off_touch_nothing(self):
+        with patch.dict(os.environ,{runner.FLAG:''}):
+            self.assertEqual(runner.poll(None,None,None,None),{'status':'disabled'})
+            self.assertEqual(runner.worker(),0)
+    def test_missing_seed_no_drive_contact(self):
+        self.q.cp=None
+        self.assertEqual(self.poll()['status'],'needs_verified_bootstrap')
+        self.assertEqual((self.q.reads,self.d.private_checks,self.d.head_reads,self.q.writes),(1,0,0,0))
+    def test_stable_head_minimal_traffic(self):
+        self.assertEqual(self.poll()['status'],'up_to_date')
+        self.assertEqual((self.q.reads,self.d.head_reads,self.d.page_reads,self.q.writes),(1,1,0,0))
+    def test_new_telegram_only_no_cleartext(self):
+        self.d.add('new')
+        self.d.add('unsupported',platform='vk')
+        self.assertEqual(self.poll(),{'status':'committed','queued':1,'eligible':1})
+        self.assertEqual((self.q.reads,self.d.head_reads,self.q.writes),(1,2,1))
+        self.assertEqual(self.q.jobs[0][1]['post_id'],'telegram:fixture/2')
+        self.assertNotIn(b'fixture cleartext',canonical(self.q.jobs))
+        self.assertEqual(self.poll()['status'],'up_to_date')
+        self.assertEqual(len(self.q.jobs),1)
+    def test_commit_reply_lost_new_poll_reads_pg_not_cached_batch(self):
+        self.d.add('new')
+        self.q.loss=True
+        with self.assertRaises(ConnectionError):self.poll()
+        self.q.loss=False
+        self.assertEqual(self.poll()['status'],'up_to_date')
+        self.assertEqual((self.q.writes,len(self.q.jobs)),(1,1))
+    def test_exact_ancestry_conflict_never_advances(self):
+        cp=self.q.cp
+        self.d.head={**self.d.head,'sha':'a'*64}
+        with self.assertRaisesRegex(ValueError,'checkpoint_ancestry'):self.poll()
+        self.assertEqual((self.q.cp,self.q.writes),(cp,0))
+    def test_archive_move_during_scan_no_enqueue(self):
+        self.d.add('new');self.d.changed=True
+        with self.assertRaisesRegex(ValueError,'head_changed'):self.poll()
+        self.assertEqual(self.q.writes,0)
+    def test_capacity_stop_not_truncation(self):
+        self.d.add('new')
+        with patch.object(runner,'MAX_SQL_ROWS',0):
+            with self.assertRaisesRegex(ValueError,'admission_sql_work_limit'):self.poll()
+        self.assertEqual(self.q.writes,0)
+    def test_invalid_dsn_no_connector(self):
+        for dsn in ('service=elsewhere','host=wrong.test user=fake dbname=postgres password=fake',
+                    'host=db.test hostaddr=127.0.0.1 user=fake dbname=postgres password=fake',
+                    'host=db.test user=fake dbname=postgres password=fake sslmode=disable'):
+            e={runner.PREFIX+'DSN':dsn,runner.PREFIX+'DB_HOST':'db.test',
+               runner.PREFIX+'DB_SSLROOTCERT':'/fake/test.pem'}
+            with patch.dict(os.environ,e), patch('psycopg.connect',autospec=True) as dial:
+                with self.assertRaises(runner.ConfigError):runner.connect_private_queue()
+                dial.assert_not_called()
+    def test_archive_wrapper_has_no_write_paths_or_filename_escape(self):
+        class Store:
+            def __init__(self):self.read=[]
+            def read_bytes(self,name,limit):
+                self.read.append((name,limit))
+                return b'{}'
+        store=Store()
+        archive=runner.ArchiveReader(store)
+        self.assertFalse(hasattr(archive,'put'))
+        self.assertEqual(archive.read_json(runner.HEAD),{})
+        self.assertEqual(store.read,[(runner.HEAD,4096)])
+        for name in ('catalog.json','typesafe-policy.json','../live-'+('a'*64)+'.json'):
+            with self.assertRaises(runner.ConfigError):archive.read_bytes(name,4096)
+        self.assertEqual(len(store.read),1)
+    def test_supervisor_scrubs_provider_and_uses_backoff(self):
+        outcomes=[subprocess.TimeoutExpired('fixture',1),runner.EXIT_UNCERTAIN,0,runner.EXIT_FATAL]
+        slept=[]
+        def fake_run(args,*,env,check,timeout):
+            self.assertEqual(args[-1],'--internal-poll')
+            self.assertNotIn('TYPESAFE_API_KEY',env)
+            self.assertNotIn('DATABASE_URL',env)
+            self.assertIn(runner.PREFIX+'DSN',env)
+            self.assertEqual(timeout,runner.WORK_SECONDS)
+            x=outcomes.pop(0)
+            if isinstance(x,Exception):raise x
+            return subprocess.CompletedProcess(args,returncode=x)
+        with patch.dict(os.environ,{runner.FLAG:'1','TYPESAFE_API_KEY':'fake secret',
+                'DATABASE_URL':'fake inherited db',runner.PREFIX+'DSN':'fake pinned dsn'}):
+            self.assertEqual(runner.worker(run=fake_run,sleep=slept.append),runner.EXIT_FATAL)
+        self.assertEqual(slept[:2],[360,720])
+        self.assertTrue(1<=slept[2]<=180)
+        self.assertEqual(outcomes,[])
+
+if __name__=='__main__':
+    unittest.main()

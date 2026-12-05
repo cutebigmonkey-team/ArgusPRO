@@ -1,0 +1,67 @@
+name: Validate TypeSafe canary (no provider calls)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/typesafe-canary-validation.yml'
+      - 'ops/ai/**'
+      - 'ops/drive/**'
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      pg:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_canary_test_only
+          POSTGRES_DB: canary_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d canary_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 45dac0bdfbdcb26c230bf242f4ccdc79189fe736
+          path: fixture-schema
+          persist-credentials: false
+          sparse-checkout: |
+            migrations/0041_typesafe_live_queue.sql
+            migrations/0042_typesafe_atomic_permit.sql
+          sparse-checkout-cone-mode: false
+      - name: Verify exact fixture SQL inputs
+        run: |
+          sha256sum -c <<'DIGESTS'
+          a73bb44fbcbb4f2789a60b9e93eb5181561860df74e54edd787224513cf74aa4  fixture-schema/migrations/0041_typesafe_live_queue.sql
+          e512c5556408d11ad59bfaf7ed15d83b76a3f184bb5e8d5c69b12ef6ee61d05b  fixture-schema/migrations/0042_typesafe_atomic_permit.sql
+          DIGESTS
+      - name: Test disabled-by-default runtime and paid-call fences
+        run: |
+          python3 -m venv "$RUNNER_TEMP/typesafe-fixtures"
+          py="$RUNNER_TEMP/typesafe-fixtures/bin/python"
+          "$py" -m pip --disable-pip-version-check --no-cache-dir install -r ops/ai/requirements-isolation.txt
+          "$py" ops/ai/live_admission_runner.py --once
+          "$py" ops/ai/live_consumer.py --once
+          PYTHONPATH=ops/ai "$py" -m unittest discover -s ops/ai -p 'test_live_*.py'
+      - name: Exercise one-canary caps on disposable PostgreSQL
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+        run: |
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname canary_fixture \
+            -f fixture-schema/migrations/0041_typesafe_live_queue.sql \
+            -f fixture-schema/migrations/0042_typesafe_atomic_permit.sql \
+            -f ops/ai/install_legacy_isolation_on_0042.sql \
+            -f ops/ai/install_one_canary_on_existing_hold.sql \
+            -f ops/ai/test_one_canary_on_existing_hold.sql
