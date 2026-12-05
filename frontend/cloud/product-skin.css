@@ -305,10 +305,10 @@ html.dark .login-screen.login-skin{
 
 
 .login-skin__account-help{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:4px 0 8px}
-.login-skin__account-option summary{box-sizing:border-box;display:flex;align-items:center;min-height:44px;gap:7px;list-style:none;color:var(--login-text);font-size:13px;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
-.login-skin__account-option summary::-webkit-details-marker{display:none}
-.login-skin__account-option summary::after{content:'+';font-size:16px;line-height:1;text-decoration:none;color:var(--login-muted)}
-.login-skin__account-option[open] summary::after{content:'−'}
-.login-skin__account-option summary:focus-visible{outline:2px solid var(--login-focus);outline-offset:3px;border-radius:4px}
-.login-skin__account-option p{margin:0 0 8px;max-width:38ch;color:var(--login-muted);font-size:12px;line-height:1.5}
+.login-skin__account-help button{min-height:44px;background:transparent;border:0;padding:4px 0;text-align:left;color:var(--login-text);font-size:13px;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+#account-panel[hidden],#account-panel [hidden]{display:none}
+#account-panel fieldset{border:0;margin:0;padding:0;min-width:0}
+#account-panel label{display:block;margin-top:12px}
+#account-status{color:var(--login-text);margin-top:12px;line-height:1.5}
+#account-status:empty{display:none}
 @media(max-width:390px){.login-skin__account-help{gap:0 9px}}
