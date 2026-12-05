@@ -119,6 +119,7 @@ export function clearSession({revoke=false}={}) {
   const mayHaveCookie=Boolean(token || passwordResume);
   cancelPasswordResume();
   archiveFlight=null;
+  hotFeedMemo=null;
   analysisCache=null;
   descriptiveCache=null;
   const previous=sessionToken;
@@ -390,7 +391,7 @@ const MAX_RECENT_FEED=2*1024*1024;
 const MAX_RECENT_PER_ORIGIN=150;
 const precisePostTime=value=>typeof value==='string'&&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
-export async function verifyRecentFeed(envelope,now=Date.now()) {
+async function verifyStartupEnvelope(envelope,now,maxBytes) {
   const generated=Date.parse(envelope?.generated_at);
   if(envelope?.schema!==1||typeof envelope.payload!=='string'||
     !/^[a-f0-9]{64}$/.test(envelope.sha256||'')||!Number.isFinite(generated)||generated>now+60000)
@@ -399,11 +400,14 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
   if(head!==null && (!fileId(head?.id)||!(/^[a-f0-9]{64}$/).test(head?.sha||'')||
     !Number.isSafeInteger(head?.first)||!Number.isSafeInteger(head?.last)||head.first<1||head.first>head.last))
     throw new Error('Невірний покажчик журналу.');
-  if(envelope.payload.length>MAX_RECENT_FEED)throw new Error('Завеликий покажчик публікацій.');
+  if(envelope.payload.length>maxBytes)throw new Error('Завеликий покажчик публікацій.');
   const bytes=new TextEncoder().encode(envelope.payload);
-  if(bytes.length>MAX_RECENT_FEED||await checksum(bytes)!==envelope.sha256)
+  if(bytes.length>maxBytes||await checksum(bytes)!==envelope.sha256)
     throw new Error('Не збігається контрольна сума свіжих публікацій.');
-  const payload=JSON.parse(envelope.payload);
+  return {payload:JSON.parse(envelope.payload),head,generatedAt:generated,sha:envelope.sha256};
+}
+export async function verifyRecentFeed(envelope,now=Date.now()) {
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_RECENT_FEED);
   const rows=[],ids=new Set();
   for(const origin of ['general','dsns']){
     const list=payload?.[origin];
@@ -420,7 +424,63 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
       if(date<=now)rows.push(post);
     }
   }
-  return {items:rows,head,generatedAt:generated,sha:envelope.sha256};
+  return {items:rows,...meta};
+}
+const MAX_HOT_FEED=4*1024*1024;
+const HOT_STARTUP_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
+export async function verifyHotFeed(envelope,now=Date.now()) {
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_HOT_FEED);
+  if(!payload?.byPlatform||Array.isArray(payload.byPlatform)||typeof payload.byPlatform!=='object' ||
+     Object.keys(payload.byPlatform).some(platform=>!HOT_STARTUP_PLATFORMS.has(platform)))
+    throw new Error('Невірні платформи покажчика.');
+  const ids=new Set();
+  function validSlice(list,origin,platform,maxRows) {
+    if(!Array.isArray(list)||list.length>maxRows)throw new Error('Невірна сторінка свіжих публікацій.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity;
+    const accepted=[];
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      if(post.origin!==origin||platform&&post.platform!==platform||!post.id||ids.has(post.id)||
+         post.sample||post.published_at_is_estimated||![null,'source','exact'].includes(post.published_at_precision??null)||
+         !Number.isFinite(date)||date>now+60000||date>prior)
+        throw new Error('Невірний запис свіжої публікації.');
+      prior=date;ids.add(post.id);
+      if(date<=now)accepted.push(post);
+    }
+    return accepted;
+  }
+  const items=[...validSlice(payload.general,'general',null,630),...validSlice(payload.dsns,'dsns',null,100)];
+  const byPlatform=new Map();
+  for(const [platform,slices] of Object.entries(payload.byPlatform)){
+    if(!slices||Array.isArray(slices)||typeof slices!=='object')throw new Error('Невірні платформи покажчика.');
+    // Absent origin means this platform had no supplemental rows for that origin.
+    byPlatform.set(platform,[
+      ...validSlice(slices.general??[],'general',platform,15),
+      ...validSlice(slices.dsns??[],'dsns',platform,15)
+    ]);
+  }
+  return {items,byPlatform,...meta};
+}
+let hotFeedMemo=null;
+export async function readHotFeed() {
+  const current=generation;
+  const mode=authMode, credential=mode==='password'?sessionToken:token;
+  const allowed=()=>current===generation&&mode===authMode&&
+    credential===(mode==='password'?sessionToken:token);
+  const record=await named('hot-feed.json');
+  if(!allowed())throw new Error('Сеанс завершено.');
+  if(!record)return null;
+  if(!fileId(record.id)||Number(record.size||0)>MAX_HOT_FEED)throw new Error('Завеликий або невірний покажчик публікацій.');
+  // Never re-download or parse a verified Drive version on later refreshes in
+  // the same authenticated session. Missing version never grants cache reuse.
+  const version=record.version?record.id+':'+record.version:null;
+  if(version&&hotFeedMemo?.version===version&&hotFeedMemo.credential===credential&&hotFeedMemo.mode===mode)return hotFeedMemo.result;
+  const bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_HOT_FEED);
+  const result=await verifyHotFeed(await parseJson(new TextDecoder().decode(bytes)));
+  if(!allowed())throw new Error('Сеанс завершено.');
+  if(version)hotFeedMemo={version,result,credential,mode};
+  return result;
 }
 export async function readRecentFeed() {
   const current=generation;
@@ -440,7 +500,7 @@ export async function readRecentFeed() {
   if(current!==generation)throw new Error('Сеанс завершено.');
   return {...result,envelope};
 }
-async function loadArchive(basePromise,onProgress,onRecent) {
+async function loadArchive(basePromise,onProgress,onRecent,previewOnly=false) {
   const read=journal, current=generation;
   const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
   const pendingPages=new Map();
@@ -485,9 +545,11 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     assertSession();
     return parseJson(new TextDecoder().decode(bytes));
   }
-  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
+  const preview=onRecent?headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
     onReady:(items,platforms)=>{if(current===generation&&items.length)onRecent(items,head,platforms);},
-  })).catch(()=>{});
+  })):null;
+  if(previewOnly)return preview;
+  void preview?.catch(()=>{});
   const base=await basePromise;
   try {
     const head=await headPromise;
@@ -512,6 +574,10 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     if(Array.isArray(fallback.items) && fallback.items.length) return fallback;
     throw error;
   }
+}
+export function readRecentTail(onRecent) {
+  if(typeof onRecent!=='function')return Promise.reject(new TypeError('preview callback required'));
+  return loadArchive(null,null,onRecent,true);
 }
 export function readArchive(basePromise,onProgress,onRecent) {
   if (archiveFlight) return archiveFlight;
