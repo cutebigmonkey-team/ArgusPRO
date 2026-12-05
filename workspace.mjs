@@ -1,3 +1,4 @@
+import {mountAccountForm} from './account-form.mjs';
 import * as drive from './drive.mjs';
 import {clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
 import {createFeedCache} from './feed-cache.mjs';
@@ -56,8 +57,10 @@ const changePanel = document.getElementById('login-change-password');
 const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
+const accountForm = mountAccountForm(document, drive.accountEmailRequest);
 let passwordSubmitting = false;
 function showLoginPanel(mode='google') {
+  accountForm.close();
   const changing = mode === 'change';
   loginMethods.hidden = changing;
   changePanel.hidden = !changing;
