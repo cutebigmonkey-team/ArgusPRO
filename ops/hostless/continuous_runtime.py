@@ -459,20 +459,28 @@ def run(w):
                     mem_level, mem = __import__('memory').pressure_level()
                     windows=summarize(schedule.execute,time.time())
                     cycle_end=int(time.time())//300*300
-                    if cycle_end>last_cycle_end:
-                        from check_metrics import roster_at_end,site_cycle
-                        for end in range(max(last_cycle_end+300,cycle_end-3300),cycle_end+1,300):
-                            roster,entered,removed,complete=roster_at_end(shared['roster_history'],end-300,end)
-                            try:
-                                summary,details=site_cycle(schedule.execute,roster,end,entered)
-                                details.update(roster_observed_full_window=complete,changed_members=entered,removed_ids=removed)
-                                control.site_cycles=(control.site_cycles+[details])[-12:]
-                                w.emit('site_source_cycle',**summary,roster_observed_full_window=complete,
+                    from check_metrics import roster_at_end,site_cycle
+                    retained={r['end_epoch']:r for r in control.site_cycles if r['end_epoch']>cycle_end-3600}
+                    pending_ends=set(range(max(last_cycle_end+300,cycle_end-3300),cycle_end+1,300))
+                    pending_ends.update(retained.keys() & schedule.changed_cycles)
+                    schedule.changed_cycles.intersection_update(pending_ends | {cycle_end+300})
+                    for end in sorted(pending_ends):
+                        roster,entered,removed,complete=roster_at_end(shared['roster_history'],end-300,end)
+                        try:
+                            summary,details=site_cycle(schedule.execute,roster,end,entered)
+                            details.update(roster_observed_full_window=complete,changed_members=entered,removed_ids=removed)
+                            prior=retained.get(end)
+                            retained[end]=details
+                            if prior!=details:
+                                event='site_source_cycle_corrected' if prior else 'site_source_cycle'
+                                w.emit(event,**summary,roster_observed_full_window=complete,
                                        members_changed=len(entered),members_removed=len(removed))
-                                last_cycle_end=end
-                            except Exception as error:
-                                w.emit('site_source_cycle_unavailable',error_type=type(error).__name__)
-                                break
+                            last_cycle_end=max(last_cycle_end,end)
+                            schedule.changed_cycles.discard(end)
+                        except Exception as error:
+                            w.emit('site_source_cycle_unavailable',error_type=type(error).__name__)
+                            break
+                    control.site_cycles=[retained[end] for end in sorted(retained)]
                     metrics={**schedule.metrics(time.time()),**w.measurement(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,

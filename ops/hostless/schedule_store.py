@@ -6,6 +6,7 @@ Archive acknowledgements, never collection completion, advance checkpoints.
 """
 import hashlib
 import json
+import math
 import os
 import struct
 import time
@@ -74,6 +75,7 @@ class ResultSpoolChanged(ValueError):
 class ScheduleStore:
     def __init__(self, connection, *, sqlite=False, initialize=True):
         self.db, self.sqlite = connection, sqlite
+        self.changed_cycles = set()
         if sqlite:
             connection.create_function('argus_sha256_hex',1,lambda raw: hashlib.sha256(raw.encode('utf-8')).hexdigest(),
                                        deterministic=True)
@@ -103,6 +105,14 @@ class ScheduleStore:
         # Persistent Apify spend ledger (survives Hostless restarts).
         from apify_budget_store import ensure_schema
         ensure_schema(self, sqlite=sqlite)
+
+    def record_check(self, row, token, checked):
+        from check_metrics import record
+        record(self.execute, row, token, checked)
+        if checked > 0 and row.get('status') not in SKIPPED:
+            # A slow child can stage a receipt after its window was published.
+            # Invalidations after a rolled-back transaction only trigger a read.
+            self.changed_cycles.add(math.ceil(checked / 300) * 300)
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -394,8 +404,7 @@ class ScheduleStore:
             if json.loads(source['source'])['url']!=row['url']:raise ValueError('source_url_changed')
             if self.spool_bytes()+size>MAX_SPOOL:raise ValueError('result_spool_full')
             self.execute('INSERT INTO runtime_results VALUES(?,?,?,?,?)',(sid,token,raw,size,now))
-            from check_metrics import record as record_check
-            record_check(self.execute,row,token,stamp(row.get('checked_at')) or now)
+            self.record_check(row,token,stamp(row.get('checked_at')) or now)
             self.observe_circuit(json.loads(source['source']),row,now)
             if row['platform']=='instagram' and row['status'] not in SKIPPED:
                 self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at) VALUES(?,?) ON CONFLICT(group_key)
@@ -555,8 +564,7 @@ class ScheduleStore:
                 (json.dumps(health),stamp(health.get('next_check_at')),completed,
                  .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
             self.execute('DELETE FROM runtime_results WHERE source_id=? AND token=?',(sid,token))
-            from check_metrics import record as record_check
-            record_check(self.execute,record,token,completed)
+            self.record_check(record,token,completed)
             self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
 
     def control_sources(self):

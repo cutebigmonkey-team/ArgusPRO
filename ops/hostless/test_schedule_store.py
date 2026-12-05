@@ -27,6 +27,16 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_late_staging_invalidates_the_completed_source_window(self):
+        from check_metrics import site_cycle
+        self.queue.sync({'sources':[source()]},{},{'rss'})
+        self.assertEqual(site_cycle(self.queue.execute,{'0':'rss'},1200)[0]['checked'],0)
+        claimed,=self.queue.claim(1150)
+        receipt=payload(claimed,1199)
+        self.queue.stage(receipt,1201)
+        self.assertIn(1200,self.queue.changed_cycles)
+        self.assertEqual(site_cycle(self.queue.execute,{'0':'rss'},1200)[0]['checked'],1)
+
     def test_legacy_empty_free_reader_keeps_native_deadline_and_does_not_override_a_wall(self):
         sources=[source(i,'instagram') for i in range(4)]
         sources[3]['control_retry_delay']=3600

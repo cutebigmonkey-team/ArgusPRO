@@ -113,7 +113,8 @@ class StartupPostgresTests(unittest.TestCase):
             if phase=='archive_index_initialization':
                 stack.enter_context(patch.object(runtime,'IndexedFeedJournal',side_effect=RuntimeError('fixture')))
             else:
-                feed=SimpleNamespace(index=SimpleNamespace(rows=lambda:iter([])),verified_state={'sources':{}},close=Mock(),restore_cursors=Mock(),verify_head=Mock(),cursor=SimpleNamespace(verify=Mock()))
+                index=SimpleNamespace(rows=lambda:iter([]),source_index=SimpleNamespace(groups=lambda:iter([])))
+                feed=SimpleNamespace(index=index,verified_state={'sources':{}},close=Mock(),restore_cursors=Mock(),verify_head=Mock(),cursor=SimpleNamespace(verify=Mock()))
                 stack.enter_context(patch.object(runtime,'IndexedFeedJournal',return_value=feed))
                 stack.enter_context(patch.object(worker,'with_submissions',return_value={'sources':[]}))
                 stack.enter_context(patch.object(worker,'merge_catalog',return_value={'sources':[]}))
