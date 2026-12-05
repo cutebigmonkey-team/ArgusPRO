@@ -15,6 +15,10 @@ on:
       - 'ops/collect/comment_cloud.py'
       - 'ops/collect/test_comment_cloud.py'
       - 'ops/drive/publish.py'
+      - 'ops/drive/feed_journal.py'
+      - 'ops/drive/indexed_journal.py'
+      - 'ops/drive/assessment_evidence.py'
+      - 'ops/drive/test_indexed_journal.py'
       - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
@@ -34,6 +38,10 @@ on:
       - 'ops/collect/comment_cloud.py'
       - 'ops/collect/test_comment_cloud.py'
       - 'ops/drive/publish.py'
+      - 'ops/drive/feed_journal.py'
+      - 'ops/drive/indexed_journal.py'
+      - 'ops/drive/assessment_evidence.py'
+      - 'ops/drive/test_indexed_journal.py'
       - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
@@ -58,7 +66,7 @@ jobs:
         working-directory: ops/collect
         env:
           PYTHONPATH: .:../drive:../hostless:../local-storage
-        run: python -m unittest -v test_cloud_provider_chain test_apify_instagram_pilot test_apify_store_vk test_comment_cloud test_publish
+        run: python -m unittest -v test_cloud_provider_chain test_apify_instagram_pilot test_apify_store_vk test_comment_cloud test_publish test_indexed_journal
       - name: Fixture validation matrix
         working-directory: ops/collect
         run: python validate_cloud_providers.py
