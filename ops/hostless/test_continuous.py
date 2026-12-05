@@ -83,6 +83,58 @@ class CollectorLaneFairnessTests(unittest.TestCase):
         self.assertEqual(started[:5],['telegram-0','fast-0','browser-0','instagram','other'])
         self.assertEqual(started[5:],started[:5])
 
+    def test_soft_critical_shared_fast_slot_keeps_telegram_youtube_rss_and_pacing(self):
+        db=sqlite3.connect(':memory:')
+        db.row_factory=sqlite3.Row
+        self.addCleanup(db.close)
+        schedule=ScheduleStore(db,sqlite=True)
+        sources=[{'id':platform,'platform':platform,'url':url} for platform,url in (
+            ('telegram','https://t.me/example'),
+            ('youtube','https://www.youtube.com/@example'),
+            ('rss','https://example.test/rss'))]
+        schedule.sync({'sources':sources},{},{source['platform'] for source in sources})
+        picks=[]
+        used=False
+        def admit(kind='light'):
+            return kind=='light' and not used
+        def start(rows,**kwargs):
+            nonlocal used
+            self.assertFalse(used)
+            used=True
+            self.assertEqual(len(rows),1)
+            self.assertEqual(kwargs,dict(catchup=False,concurrency=1,lane='fast-0'))
+            picks.append(rows[0]['platform'])
+            return Mock(sources=rows,started=0,poll=Mock(return_value=True))
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=admit)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+             patch('memory.pressure_level',return_value=('critical',{})), \
+             patch('continuous.time.time',return_value=2_000_000_000) as wall:
+            for _ in range(6):
+                used=False
+                loop.tick()
+                wall.return_value+=2
+        self.assertEqual(picks,['rss','telegram','youtube']*2)
+
+    def test_memory_transition_does_not_double_admit_active_telegram(self):
+        schedule=Mock(spool_bytes=lambda:0)
+        schedule.claim.return_value=[]
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=Mock(),deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=lambda *a,**k:True)
+        self.addCleanup(loop.close)
+        loop.jobs['telegram-0']=Mock(sources=[],poll=Mock(return_value=False))
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+             patch('memory.pressure_level',return_value=('critical',{})):
+            loop.tick()
+        [fast]=[c for c in schedule.claim.call_args_list if c.kwargs['classes']=={'fast'}]
+        self.assertEqual(fast.kwargs['exclude_platforms'],{'telegram'})
+        self.assertTrue(fast.kwargs['pace'])
+
     def test_failed_admission_never_claims_and_warn_still_excludes_browser(self):
         schedule=Mock(spool_bytes=lambda:0)
         schedule.claim.return_value=[]

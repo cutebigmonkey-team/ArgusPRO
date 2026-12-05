@@ -17,6 +17,7 @@ from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
 from verified_replay import VerifiedReplay
 from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate
+from recent_feed import HOT_NAME as HOT_FEED, HOT_MAX_BYTES, hot_candidate
 
 # The online write/compaction budget is not a startup limit. Previous
 # runtimes did not count inherited pages toward their write budget. Keep a
@@ -32,6 +33,8 @@ class IndexedFeedJournal(FeedJournal):
         self._analytics=None
         self._analytics_sources=None
         self._recent_verified=None
+        self._hot_verified=None
+        self._hot_checked_bucket=None
         self._warm_read=warm_read
         self._warm_cache=warm_cache
         self._warm_verified_base=None
@@ -303,6 +306,38 @@ class IndexedFeedJournal(FeedJournal):
         self._recent_verified=stamp
         return True
 
+    def publish_hot_feed(self):
+        """Run on the fenced maintenance lane, never in delivery acknowledgement."""
+        instant=datetime.now(timezone.utc)
+        bucket=int(instant.timestamp())//60
+        if (self._hot_verified is not None and self._hot_verified[0]==self.index_head
+                and self._hot_checked_bucket==bucket):
+            return False
+        value,raw=hot_candidate(self.index,self.index_head,instant)
+        stamp=(value['head'],value['sha256'])
+        if stamp==self._hot_verified:
+            self._hot_checked_bucket=bucket
+            return False
+        self.verify_head()
+        old=self.store.read_bytes(HOT_FEED,HOT_MAX_BYTES) if self._hot_verified is None else None
+        if old is not None:
+            try:
+                existing=json.loads(old)
+                if (isinstance(existing,dict) and existing.get('schema')==1
+                        and isinstance(existing.get('generated_at'),str)
+                        and all(existing.get(key)==value[key] for key in ('head','payload','sha256'))):
+                    self._hot_verified=stamp
+                    self._hot_checked_bucket=bucket
+                    return False
+            except (ValueError,TypeError):
+                pass
+        self.store.put(HOT_FEED,raw,mutable=True)
+        if self.store.read_bytes(HOT_FEED,HOT_MAX_BYTES)!=raw:
+            raise ValueError('hot_feed_readback')
+        self._hot_verified=stamp
+        self._hot_checked_bucket=bucket
+        return True
+
     def maintenance(self,report):
         # Throttled separately from microbatch delivery; streams rows from disk.
         # Compact/analytics must never block the sole archive writer: historical
@@ -316,6 +351,11 @@ class IndexedFeedJournal(FeedJournal):
             # This optional read model must never govern archival acknowledgement.
             # A later maintenance cycle retries from the same verified index.
             skipped.append('recent_feed_unavailable')
+        if os.getenv('ARGUS_HOT_FEED_ENABLED')=='1':
+            try:self.publish_hot_feed()
+            except Exception:
+                skipped.append('hot_feed_unavailable')
+
         for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
             try:action()
             except ValueError as error:
