@@ -21,6 +21,11 @@ on:
         required: true
         type: boolean
         default: true
+      create_reviewed:
+        description: Confirm exact-name absence was reviewed and no previous attempt is active.
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,7 +49,7 @@ jobs:
           socket.create_connection = forbidden
           socket.socket.connect = forbidden
           suite = unittest.defaultTestLoader.discover("ops/ai", pattern="test_drive_catalog_backup.py")
-          assert suite.countTestCases() >= 11
+          assert suite.countTestCases() >= 15
           raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
           PY
 
@@ -77,8 +82,11 @@ jobs:
           ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
         run: timeout --kill-after=5s 230s python3 -IB ops/ai/drive_catalog_backup.py
+      - name: Reject blind creation or Actions rerun
+        if: ${{ inputs.verify_only == false && (inputs.create_reviewed != true || github.run_attempt != '1') }}
+        run: exit 1
       - name: Back up the exact live catalog and its immutable ratings to owner-only Drive
-        if: ${{ inputs.verify_only == false }}
+        if: ${{ inputs.verify_only == false && inputs.create_reviewed == true && github.run_attempt == '1' }}
         env:
           ARGUS_TYPESAFE_CATALOG_BACKUP: '1'
           ARGUS_TYPESAFE_RUNNER_OAUTH_CLIENT_ID: ${{ inputs.oauth_client_id }}
