@@ -810,30 +810,34 @@ def _ig_rows(raw, seed, final, limit, comment_limit):
 
 
 def _scrape_instagram(seeds, limit, comment_limit):
-    rows, statuses = {}, set()
+    rows, outcomes = {}, []
+
+    def outcome(seed, status):
+        row = {'kind': _IG_DIAGNOSTIC, 'status': status}
+        if len(seeds) > 1:
+            row['inputUrl'] = seed
+        outcomes.append(row)
+
     for seed in seeds:
         if not (_ig_id(_ig_url(seed)) or _ig_owner(_ig_url(seed))):
-            statuses.add('unexpected_destination')
+            outcome(seed, 'unexpected_destination')
             continue
         try:
             raw, final = _fetch(seed)
         except HTTPError as error:
-            statuses.add(f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
+            outcome(seed, f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
             continue
         except (URLError, TimeoutError, ValueError):
-            statuses.add('public_fetch_failed')
+            outcome(seed, 'public_fetch_failed')
             continue
         parsed, status = _ig_rows(raw, seed, final, limit, comment_limit)
-        statuses.add(status)
+        if not parsed:
+            outcome(seed, status)
         for row in parsed:
             rows.setdefault(row['id'], row)
         if len(rows) >= limit:
             break
-    if rows:
-        return list(rows.values())[:limit]
-    priority = ('http_429', 'http_403', 'http_401', 'login_required', 'unexpected_destination',
-                'public_fetch_failed', 'public_post_markup_not_exposed')
-    return [{'kind': _IG_DIAGNOSTIC, 'status': next(s for s in priority if s in statuses)}]
+    return outcomes + list(rows.values())[:limit]
 
 
 _PUBLIC_CARD_DIAGNOSTIC = 'argus_public_structured_diagnostic_v1'
@@ -866,6 +870,19 @@ def _public_card_url(platform, value):
 def _public_card_identity(platform, value):
     path = _public_card_url(platform, value)
     if not path:
+        return None
+    if platform == 'facebook' and path.path in {'/profile.php', '/permalink.php', '/story.php'}:
+        if len(path.query) > 2048 or path.query.count('&') >= 24:
+            return None
+        params = parse_qs(path.query, keep_blank_values=True, max_num_fields=24)
+        owner = params.get('id', [])
+        post = params.get('story_fbid', [])
+        if len(owner) != 1 or not re.fullmatch(r'[0-9]{1,30}', owner[0]):
+            return None
+        if path.path == '/profile.php':
+            return (owner[0], '') if not post else None
+        if len(post) == 1 and re.fullmatch(r'[0-9]{1,30}', post[0]):
+            return (owner[0], post[0])
         return None
     match = re.fullmatch(_PUBLIC_CARD_POST[platform], path.path)
     if match:
@@ -911,27 +928,33 @@ def _structured_comments(platform, card, parent, limit):
 
 def _structured_public(platform, seeds, limit, comment_limit):
     rows, outcomes = {}, []
+    def outcome(seed, status):
+        row = {'kind': _PUBLIC_CARD_DIAGNOSTIC, 'status': status}
+        if len(seeds) > 1:
+            row['inputUrl'] = seed
+        outcomes.append(row)
+
     for seed in seeds:
+        count_before = len(rows)
         requested = _public_card_identity(platform, seed)
         if not requested:
-            outcomes.append('unsupported_public_url_shape')
+            outcome(seed, 'unsupported_public_url_shape')
             continue
         try:
             raw, final = _fetch(seed)
         except HTTPError as error:
-            outcomes.append(f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
+            outcome(seed, f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
             continue
         except (URLError, TimeoutError, ValueError):
-            outcomes.append('public_fetch_failed')
+            outcome(seed, 'public_fetch_failed')
             continue
         final_url = _public_card_url(platform, final)
         if final_url and re.match(r'/(?:login(?:\.php)?|accounts/login|checkpoint|challenge)(?:/|$)', final_url.path):
-            outcomes.append('login_required')
+            outcome(seed, 'login_required')
             continue
         if _public_card_identity(platform, final) != requested:
-            outcomes.append('unexpected_destination')
+            outcome(seed, 'unexpected_destination')
             continue
-        outcomes.append('public_post_markup_not_exposed')
         for card in _ig_nodes(raw):
             if card.get('@type') != 'SocialMediaPosting':
                 continue
@@ -949,18 +972,18 @@ def _structured_public(platform, seeds, limit, comment_limit):
             owner, ext_id = identity
             canonical = (f'https://www.threads.com/@{owner}/post/{ext_id}' if platform == 'threads'
                          else f'https://www.facebook.com/{owner}/posts/{ext_id}/')
+            if platform == 'facebook' and owner.isdigit() and ext_id.isdigit():
+                canonical = f'https://www.facebook.com/permalink.php?story_fbid={ext_id}&id={owner}'
             comments = _structured_comments(platform, card, identity, comment_limit)
             row = _item(platform, canonical, body.strip()[:12000], stamp, 'cheerio-light-public-card',
                         comments=comments, seed=seed)
             row.update(id=ext_id, ownerUsername=owner, username=owner)
-            rows.setdefault(ext_id, row)
+            rows.setdefault((owner, ext_id), row)
             if len(rows) >= limit:
-                return list(rows.values())
-    if rows:
-        return list(rows.values())
-    priority = ('http_429', 'http_403', 'http_401', 'login_required', 'unexpected_destination', 'public_fetch_failed',
-                'public_post_markup_not_exposed', 'unsupported_public_url_shape')
-    return [{'kind': _PUBLIC_CARD_DIAGNOSTIC, 'status': next(s for s in priority if s in outcomes)}]
+                return outcomes + list(rows.values())
+        if count_before == len(rows) and not any(row.get('inputUrl') == seed for row in rows.values()):
+            outcome(seed, 'public_post_markup_not_exposed')
+    return outcomes + list(rows.values())
 
 
 def scrape_platform(platform: str, payload: dict) -> list[dict]:
