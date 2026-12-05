@@ -12,7 +12,7 @@ import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
-import {createRecentFeedRetry,startupPlatformRows} from './journal.mjs';
+import {createPlatformPreviewCache,createRecentFeedRetry,startupPlatformRows} from './journal.mjs';
 
 const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
 const mountControl=control.mount.bind(control);
@@ -246,7 +246,7 @@ window.ArgusCloud = {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
     if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked)) {
-      const result=startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
+      const result=startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
       if(!archiveDemanded) {
         const q=new URLSearchParams(path.split('?')[1]);
         const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
@@ -377,9 +377,37 @@ function clearStartupFeed() {
   startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;
   startupJournalPlatforms=null;startupScopedResponses.clear();
   startupHot=null;startupHotAttempt=null;startupTailKey='';startupTailFlight=null;
+  startupSelectedPlatform='';platformPreview.reset();platformResponses.clear();
 }
 function startupResponse(items) {
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
+}
+const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
+const platformResponses=new Map();
+let startupSelectedPlatform='';
+function requestSelectedPlatform(current,platform) {
+  if(!drive.hasPlatformFeed(platform))return;
+  void platformPreview.request(platform,()=>{
+    if(current===generation&&platform===startupSelectedPlatform&&onFeedRoute()&&booted&&!readingOlder())redraw();
+  },error=>{
+    if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
+  });
+}
+function startupSelectedPlatformPosts(path) {
+  const q=new URL(path,'https://argus.invalid').searchParams;
+  const platform=q.get('platform'), origin=q.get('origin');
+  startupSelectedPlatform=drive.hasPlatformFeed(platform)?platform:'';
+  if(!startupSelectedPlatform||!['general','dsns'].includes(origin))return null;
+  requestSelectedPlatform(generation,platform);
+  const lane=platformPreview.peek(platform);
+  // A dedicated writer projection is complete for its bounded publication
+  // prefix. Never union it with a best-effort global/three-journal-page sample.
+  if(!lane)return null;
+  const cached=platformResponses.get(platform);
+  if(cached?.sha===lane.sha&&cached?.base===startupFeedResponse)return cached.response(path);
+  const scoped=startupResponse(lane.items);
+  platformResponses.set(platform,{sha:lane.sha,base:startupFeedResponse,response:scoped});
+  return scoped(path);
 }
 function startupPlatformPosts(path) {
   if(!startupJournalPlatforms||!startupFeedItems)return null;
@@ -505,6 +533,7 @@ function demandHistory() {
 const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
 async function requestStartupFeed(current) {
   if(current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||!(initialFeedPending||startupFeedBlocked))return;
+  requestSelectedPlatform(current,startupSelectedPlatform);
   try{
     const index=await recentStartup.tryRead();
     if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
