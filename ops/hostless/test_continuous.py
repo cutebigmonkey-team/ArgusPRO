@@ -135,6 +135,63 @@ class CollectorLaneFairnessTests(unittest.TestCase):
         self.assertEqual(fast.kwargs['exclude_platforms'],{'telegram'})
         self.assertTrue(fast.kwargs['pace'])
 
+    def test_idle_regular_slot_checks_priority_only_after_normal_fast_lanes(self):
+        for phase in (20,60):
+            for fast_platform in (None,'telegram','rss'):
+                with self.subTest(phase=phase,fast_platform=fast_platform):
+                    schedule=Mock(spool_bytes=lambda:0)
+                    started=[]
+                    def claim(*args,**kwargs):
+                        if (kwargs['classes']=={'fast'} and fast_platform and
+                                (kwargs['platforms'] is None or fast_platform in kwargs['platforms']) and
+                                fast_platform not in kwargs['exclude_platforms']):
+                            return [{'platform':fast_platform}]
+                        if 'x' in (kwargs['platforms'] or ()):
+                            return [{'platform':'x'}]
+                        return []
+                    def start(rows,**kwargs):
+                        started.append((kwargs['lane'],rows[0]['platform']))
+                        return Mock(sources=rows,started=0,poll=Mock(return_value=True))
+                    schedule.claim.side_effect=claim
+                    pending=Mock()
+                    pending.prepare.return_value=None
+                    loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                              guard=Mock(),emit=Mock(),clock=lambda:0,can_admit=lambda *a,**k:not started)
+                    self.addCleanup(loop.close)
+                    with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+                         patch('memory.pressure_level',return_value=('ok',{})), \
+                         patch('continuous.time.time',return_value=phase):
+                        loop.tick()
+                    fallback=[c for c in schedule.claim.call_args_list if 'x' in (c.kwargs['platforms'] or ())]
+                    if fast_platform is None:
+                        self.assertEqual(started,[('other','x')])
+                        [call]=fallback
+                        self.assertEqual(call.kwargs['limit'],1)
+                        self.assertTrue(call.kwargs['pace'])
+                        self.assertNotIn('reddit',call.kwargs['platforms'])
+                    else:
+                        self.assertEqual(started,[('telegram-0' if fast_platform=='telegram' else 'fast-0',fast_platform)])
+                        self.assertEqual(fallback,[])
+
+    def test_idle_priority_probe_is_throttled_and_requires_headroom(self):
+        schedule=Mock(spool_bytes=lambda:0)
+        schedule.claim.return_value=[]
+        pending=Mock()
+        pending.prepare.return_value=None
+        clock=Mock(return_value=0)
+        loop=Loop(schedule=schedule,pending=pending,start=Mock(),deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=clock,can_admit=lambda *a,**k:True)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}), \
+             patch('memory.pressure_level',return_value=('ok',{})), \
+             patch('continuous.time.time',return_value=20):
+            for n in (0,1,9,10):
+                clock.return_value=n
+                loop.tick()
+        fallback=[c for c in schedule.claim.call_args_list if 'x' in (c.kwargs['platforms'] or ())]
+        self.assertEqual(len(fallback),2)
+        loop.start.assert_not_called()
+
     def test_failed_admission_never_claims_and_warn_still_excludes_browser(self):
         schedule=Mock(spool_bytes=lambda:0)
         schedule.claim.return_value=[]

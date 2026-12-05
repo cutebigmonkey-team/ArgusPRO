@@ -179,9 +179,10 @@ def _post_identity_tokens(post):
     return tokens
 
 
-_SCOPED_COMMENT_PLATFORMS = frozenset({'facebook','x','vk','ok'})
+_SCOPED_COMMENT_PLATFORMS = frozenset({'facebook','threads','x','vk','ok'})
 _POST_HOSTS = {
     'facebook':frozenset({'facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'}),
+    'threads':frozenset({'threads.com','www.threads.com','threads.net','www.threads.net'}),
     'x':frozenset({'x.com','www.x.com','twitter.com','www.twitter.com'}),
     'vk':frozenset({'vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'}),
     'ok':frozenset({'ok.ru','www.ok.ru','m.ok.ru'}),
@@ -210,6 +211,9 @@ def _specific_post_reference(platform, value):
             owner,ident=query['id'][0],query['story_fbid'][0]
             if re.fullmatch(r'\d{1,30}',owner) and re.fullmatch(r'[A-Za-z0-9_-]{1,200}',ident):
                 return owner,ident
+    elif platform=='threads':
+        match=re.fullmatch(r'/@([A-Za-z0-9_.]{1,30})/post/([A-Za-z0-9_-]{1,128})/?',split.path)
+        if match:return match[1].lower(),match[2]
     elif platform=='x':
         match=re.fullmatch(r'/(?:[A-Za-z0-9_]+|i/web|i)/status/(\d{1,30})/?',split.path)
         if match:return '',match[1]
@@ -282,6 +286,51 @@ def _row_matches_post(platform, post, raw):
         return _row_matches_source(platform, source, raw)
     except Exception:
         return False
+
+
+def _threads_comments(post, data, provider):
+    """Collect two Actor shapes without trusting request URL echoes."""
+    target = _specific_post_reference('threads', post.get('url'))
+    if target is None:
+        return []
+    rows = {}
+    for raw in data:
+        if not isinstance(raw, dict) or raw.get('public') is False or raw.get('isPrivate'):
+            continue
+        own = [_specific_post_reference('threads', raw[key])
+               for key in ('url', 'link', 'permalink') if raw.get(key)]
+        if None in own:
+            continue
+        own = set(own)
+        parents = []
+        for key in ('parentItem', 'replyTo', 'inReplyToPostUrl', 'parentPostUrl'):
+            value = raw.get(key)
+            if value is None:
+                continue
+            if isinstance(value, dict):
+                value = value.get('url')
+            parents.append(_specific_post_reference('threads', value))
+        explicit_roots = [_specific_post_reference('threads', raw[key])
+                          for key in ('postUrl', 'post_url') if raw.get(key)]
+        if any(root != target for root in explicit_roots):
+            continue
+        if parents:
+            if set(parents) != {target} or len(own) != 1 or target in own:
+                continue
+            item = normalize_cloud_comment(raw, provider)
+            if item:
+                rows.setdefault(item['id'], item)
+        elif (own == {target} or (not own and explicit_roots)) and _scoped_row_matches_post('threads', post, raw):
+            # Do not let extract_comments' standalone-row fallback treat the
+            # root's own text as a comment.
+            nested = {key: raw[key] for key in
+                      ('public_comments', 'comments', 'commentsExtracted', 'replies', 'latestComments')
+                      if isinstance(raw.get(key), list)}
+            for item in extract_comments(nested, provider):
+                rows.setdefault(item['id'], item)
+        if len(rows) >= 100:
+            break
+    return list(rows.values())[:100]
 
 
 def _synthetic_source(post):
@@ -393,11 +442,11 @@ def _run_provider(label, base, token, tool, post):
         matched = [row for row in data if _row_matches_post(platform, post, row)]
         if platform not in _SCOPED_COMMENT_PLATFORMS and not matched and len(data)==1 and isinstance(data[0],dict):
             matched = data
-        rows = []
-        for raw in matched:
-            rows.extend(extract_comments(raw, label))
-        # Threads Actors often emit reply posts as top-level rows.
-        if platform in ('threads', 'x') and not rows:
+        rows = _threads_comments(post, data, label) if platform == 'threads' else []
+        if platform != 'threads':
+            for raw in matched:
+                rows.extend(extract_comments(raw, label))
+        if platform == 'x' and not rows:
             for raw in matched:
                 if not isinstance(raw, dict):
                     continue

@@ -105,6 +105,29 @@ class StrictParentTests(unittest.TestCase):
             self.assertTrue(cloud._row_matches_post(platform,post,{'postId':key}))
             self.assertFalse(cloud._row_matches_post(platform,post,{'postId':key+'8'}))
 
+    def test_threads_root_and_separate_replies_require_exact_public_parent(self):
+        url = 'https://www.threads.com/@newsroom/post/Root-Ab'
+        alias = 'https://www.threads.net/@Newsroom/post/Root-Ab'
+        sibling = url + '9'
+        own = 'https://www.threads.com/@reader/post/Reply_1'
+        post = {'platform':'threads','url':url,'id':'local-key'}
+        data = [
+            {'url':sibling,'inputUrl':url,'comments':[{'id':'bad1','text':'sibling'}]},
+            {'url':alias,'comments':[{'id':'a','text':'nested public text'}]},
+            {'url':own,'parentItem':{'url':alias},'id':'b','text':'separate public reply'},
+            {'url':own,'parentItem':{'url':alias},'replyTo':sibling,'id':'bad2','text':'conflict'},
+            {'url':own,'parentItem':{'url':alias},'postUrl':sibling,'id':'bad3','text':'other root'},
+            {'url':own,'parentItem':{'url':alias},'public':False,'id':'bad4','text':'private'},
+            {'url':url,'id':'bad5','isComment':True,'text':'root text'},
+            {'inputUrl':url,'postId':'Root-Ab','id':'bad6','text':'echo only','isReply':True},
+            {'url':own,'parentItem':{'url':alias.replace('Root-Ab','root-ab')},'id':'bad7','text':'case mismatch'},
+        ]
+        with patch.object(cloud,'_resolve_actor',return_value='fixture-actor'), \
+                patch('cloud_provider_chain.actor_input_many',return_value={}), \
+                patch('cloud_provider_chain.run_actor',return_value=data):
+            answer,_=cloud._run_provider('oracle','https://fixture.invalid','fixture-token','crawlee_cloud',post)
+        self.assertEqual([row['text'] for row in answer['rows']],['nested public text','separate public reply'])
+
     def test_x_separate_public_reply_needs_exact_nonconflicting_parent(self):
         post={'url':self.targets['x'][0],'id':'local-key','platform':'x'}
         data=[
