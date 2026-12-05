@@ -39,7 +39,6 @@ function syncAuthButtons() {
   $('signin-password').disabled=!drive.secure || !drive.passwordAuthReady;
 }
 syncAuthButtons();
-void drive.probePasswordAuth().then(()=>syncAuthButtons()).catch(()=>syncAuthButtons());
 drive.prepareSignIn().then(()=>{syncAuthButtons();}).catch(e=>{
   $('login-error').textContent=drive.passwordAuthReady ? (e.message+' Можна увійти за логіном.') : e.message;
   syncAuthButtons();
@@ -237,7 +236,11 @@ $('signin').onclick=async()=>{
   } catch(e) {if(current===session) login(e.message);}
   finally {syncAuthButtons();}
 };
-$('signin-password').onclick=()=>{ $('login-error').textContent=''; showAuth('password'); const u=$('login-username'),p=$('login-password-input'); u.value=''; p.value=''; u.setAttribute('autocomplete','off'); p.setAttribute('autocomplete','off'); requestAnimationFrame(()=>{u.value='';p.value='';}); setTimeout(()=>{u.value='';p.value='';},50); };
+$('signin-password').onclick=()=>{
+  $('login-error').textContent='';
+  showAuth('password');
+  $('login-username').focus();
+};
 $('password-form').onsubmit=async event=>{
   event.preventDefault();$('login-error').textContent='';const current=session;
   try {
