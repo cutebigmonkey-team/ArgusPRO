@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 from drive_catalog_access import SCOPE, Stop
-from drive_catalog_backup import BackupTransport, main, request_uri
+from drive_catalog_backup import BackupTransport, main, package, request_uri, session_path
 
 ARCHIVE = 'private_folder_fixture'
 POINTER = 'private_pointer_fixture'
@@ -53,6 +53,10 @@ class Google:
         self.shared_copy = False
         self.external_location = False
         self.ambiguous_commit = False
+        self.ambiguous_init = False
+        self.protocol_marker = False
+        self.appear_on_second_lookup = False
+        self.backup_lookups = 0
         self.private_digest = sha256(self.pointer).hexdigest()
         self.recovery_lookup_status = 200
         self.recovery_lookup_incomplete = False
@@ -80,12 +84,31 @@ class Google:
             return Response(200, enc({'scope':SCOPE, 'azp':CLIENT, 'expires_in':3600}))
         self.assert_ok(host == 'www.googleapis.com' and headers.get('Authorization') == 'Bearer ' + TOKEN)
         if method == 'POST':
-            self.assert_ok(url.path == '/upload/drive/v3/files' and fields == {'uploadType':['resumable']})
-            about = json.loads(body)
+            self.assert_ok(url.path == '/upload/drive/v3/files'
+                           and fields in ({'uploadType':['resumable']}, {'uploadType':['multipart']}))
+            multipart = fields == {'uploadType':['multipart']}
+            if multipart:
+                content_type = headers['Content-Type']
+                self.assert_ok(content_type.startswith('multipart/related; boundary='))
+                delimiter = b'--' + content_type.split('boundary=')[1].encode()
+                parts = body.split(delimiter)
+                self.assert_ok(len(parts) == 4 and parts[0] == b'' and parts[-1] == b'--\r\n')
+                about = json.loads(parts[1].split(b'\r\n\r\n',1)[1][:-2])
+                candidate = parts[2].split(b'\r\n\r\n',1)[1][:-2]
+            else:
+                about = json.loads(body)
             self.assert_ok(set(about) == {'id','name','mimeType'} and about['id'] == BACKUP and about['mimeType'] == 'application/zip')
             self.name = about['name']
+            if multipart:
+                self.backup = candidate
+                if self.ambiguous_commit:
+                    raise OSError('synthetic multipart connection break')
+                return Response(200, enc({'id':BACKUP}))
+            if self.ambiguous_init:
+                raise OSError('synthetic initiation connection break')
             url_host = 'not-drive.invalid' if self.external_location else 'www.googleapis.com'
-            return Response(200, location='https://' + url_host + '/upload/drive/v3/files?uploadType=resumable&upload_id=fixtureupload')
+            suffix = '&upload_protocol=resumable' if self.protocol_marker else ''
+            return Response(200, location='https://' + url_host + '/upload/drive/v3/files?uploadType=resumable&upload_id=fixtureupload' + suffix)
         if method == 'PUT':
             self.assert_ok(url.path == '/upload/drive/v3/files' and fields['upload_id'] == ['fixtureupload'])
             self.backup = body
@@ -102,6 +125,10 @@ class Google:
             self.assert_ok("'root' in parents" in fields['q'][0])
             if self.recovery_lookup_status != 200:
                 return Response(self.recovery_lookup_status)
+            self.backup_lookups += 1
+            if self.appear_on_second_lookup and self.backup_lookups == 2:
+                self.name = 'argus-typesafe-catalog-backup-' + self.private_digest + '.zip'
+                self.backup = package(self.pointer,self.product)
             return Response(200, enc({'incompleteSearch':self.recovery_lookup_incomplete,
                                       'files':[{'id':BACKUP,'name':self.name}] if self.backup is not None else []}))
         if path.endswith('/permissions'):
@@ -170,7 +197,8 @@ class TestCatalogBackup(unittest.TestCase):
             self.assertEqual(backup.read('typesafe-ratings.json'), google.product)
         code, report = self.run_fake(google)
         self.assertEqual((code,report['backup'],report['backup_write_attempted']),(0,'existing',False))
-        self.assertEqual(sum(method=='PUT' for _,method,_ in google.calls),1)
+        self.assertEqual(sum(host=='www.googleapis.com' and method=='POST' for host,method,_ in google.calls),1)
+        self.assertFalse(any(method=='PUT' for _,method,_ in google.calls))
 
     def test_bad_hash_or_source_etag_stops_before_any_drive_write(self):
         for change in ('hash','etag'):
@@ -186,11 +214,15 @@ class TestCatalogBackup(unittest.TestCase):
                 self.assertIsNone(google.backup)
 
     def test_ambiguous_upload_only_reconciles_existing_generated_id(self):
-        google=Google()
-        google.ambiguous_commit=True
-        code, report=self.run_fake(google)
-        self.assertEqual((code,report['backup']),(0,'created'))
-        self.assertEqual(sum(method=='PUT' for _,method,_ in google.calls),1)
+        for cap,mode in ((1,'resumable_content'),(5_000_000,'multipart')):
+            with self.subTest(mode=mode), patch('drive_catalog_backup.MULTIPART_CAP',cap):
+                google=Google()
+                google.ambiguous_commit=True
+                code, report=self.run_fake(google)
+                self.assertEqual((code,report['backup']),(0,'created'))
+                self.assertEqual(report['backup_write_stage'],f'backup_{mode}_transport_unconfirmed')
+                self.assertEqual(sum(method=='PUT' for _,method,_ in google.calls), int(cap==1))
+                self.assertEqual(sum(h=='www.googleapis.com' and m=='POST' for h,m,_ in google.calls),1)
 
     def test_copy_that_is_public_or_not_byte_equal_never_claims_backup(self):
         for change in ('shared_copy','confirm_with_bad_copy'):
@@ -208,10 +240,13 @@ class TestCatalogBackup(unittest.TestCase):
         self.assertNotEqual(code,0)
         self.assertEqual(google.calls,[])
         google.external_location=True
-        code, report=self.run_fake(google)
+        with patch('drive_catalog_backup.MULTIPART_CAP',1):
+            code, report=self.run_fake(google)
         self.assertNotEqual(code,0)
+        self.assertEqual(report['backup_write_stage'],'backup_resumable_init_location_unconfirmed')
         self.assertIsNone(google.backup)
         self.assertFalse(any(host=='not-drive.invalid' or method=='PUT' for host,method,_ in google.calls))
+        self.assertTrue(any(m=='GET' and urlsplit(p).path == '/drive/v2/files/'+BACKUP for _,m,p in google.calls))
 
     def test_http_cannot_mutate_the_source_or_acls(self):
         with self.assertRaises(Stop):
@@ -289,6 +324,46 @@ class TestCatalogBackup(unittest.TestCase):
             for method,path,opts in cases:
                 with self.subTest(method=method,path=path),self.assertRaisesRegex(Stop,'backup_recovery_write_forbidden'):
                     transport(method,path,**opts)
+
+    def test_resumable_init_failure_gets_exact_id_only_once_no_upload(self):
+        google = Google()
+        google.ambiguous_init = True
+        with patch('drive_catalog_backup.MULTIPART_CAP', 1):
+            code, report = self.run_fake(google)
+        self.assertNotEqual(code,0)
+        self.assertEqual(report['backup_write_stage'],'backup_resumable_init_transport_unconfirmed')
+        self.assertEqual(sum(h=='www.googleapis.com' and m=='POST' for h,m,_ in google.calls),1)
+        self.assertFalse(any(m=='PUT' for _,m,_ in google.calls))
+        self.assertTrue(any(m=='GET' and urlsplit(p).path == '/drive/v2/files/'+BACKUP for _,m,p in google.calls))
+
+    def test_valid_resumable_protocol_uses_one_put_and_readback(self):
+        google = Google()
+        google.protocol_marker = True
+        with patch('drive_catalog_backup.MULTIPART_CAP', 1):
+            code, report = self.run_fake(google)
+        self.assertEqual((code,report['backup_write_stage']),(0,'backup_resumable_content_acknowledged'))
+        self.assertEqual(sum(m=='PUT' for _,m,_ in google.calls),1)
+
+    def test_session_location_only_trusts_exact_origin_route_and_query(self):
+        root = 'https://www.googleapis.com/upload/drive/v3/files'
+        token = 'fixtureupload'
+        for suffix in ('', '&upload_protocol=resumable'):
+            query='?upload_id='+token+'&uploadType=resumable'+suffix
+            self.assertEqual(session_path(root+query),'/upload/drive/v3/files'+query)
+        good='?uploadType=resumable&upload_id='+token
+        for bad in (root+good+'&foo=bar',root+good+'&upload_id=duplicate',
+                    root+good+'&upload_protocol=multipart', root+good+'#fragment',root+good+'\n',
+                    root+'/existing'+good, root.replace('https','http')+good,
+                    root.replace('www.googleapis.com','www.googleapis.com@invalid.test')+good):
+            with self.subTest(route=bad),self.assertRaisesRegex(Stop,'backup_upload_location_unconfirmed'):
+                session_path(bad)
+
+    def test_second_complete_listing_prevents_create_if_copy_appears(self):
+        google=Google()
+        google.appear_on_second_lookup=True
+        code, report=self.run_fake(google)
+        self.assertEqual((code,report['backup'],report['backup_write_attempted']),(0,'existing',False))
+        self.assertFalse(any(h=='www.googleapis.com' and m!='GET' for h,m,_ in google.calls))
 
 if __name__ == '__main__':
     unittest.main()
