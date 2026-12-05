@@ -89,11 +89,30 @@ export function toPost(item) {
 }
 // Opaque, filter-scoped keyset; no offset and no dependence on ingest time.
 const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
-const cursorTime=post=>Number.isFinite(publicationTime(post.publicationAt))?publicationTime(post.publicationAt):null;
+function cursorTime(post) {
+  const ms=publicationTime(post.publicationAt);
+  if(!Number.isFinite(ms))return null;
+  // Drive's bounded writer selects in exact microseconds, not rounded JS
+  // milliseconds. Preserve that precision before ordering/encoding the key.
+  const fraction=post.publicationAt.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'';
+  const micros=ms*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
+  return Number.isSafeInteger(micros)?micros:null;
+}
 const keyOf=post=>[cursorTime(post),post.id];
 function compareKeys([a,idA],[b,idB]) {
   if(a!==b)return a===null?1:b===null?-1:b-a;
-  return idA<idB?-1:idA>idB?1:0;
+  // SQLite BINARY compares UTF-8, whose lexicographic order is code-point
+  // order. ASCII (normal source IDs) never takes the Unicode fallback.
+  let ids=idA<idB?-1:idA>idB?1:0;
+  if(ids&&/[\uD800-\uDFFF]/.test(idA+idB)){
+    const left=[...idA],right=[...idB];
+    ids=left.length-right.length;
+    for(let i=0;i<Math.min(left.length,right.length);i++){
+      const diff=left[i].codePointAt(0)-right[i].codePointAt(0);
+      if(diff){ids=diff;break;}
+    }
+  }
+  return a===null?ids:-ids;
 }
 function packCursor(value){
   return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
@@ -106,7 +125,7 @@ function readCursor(token,scope){
       Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))));
     const key=[time,id];
     if(bound===scope&&(time===null||Number.isSafeInteger(time))&&typeof id==='string'&&id.length>0&&
-       packCursor([1,scope,...key])===token)return key;
+       packCursor([2,scope,...key])===token)return key;
   }catch{/* Malformed or stale filter scope. */}
   return null;
 }
@@ -136,7 +155,7 @@ function cursorPage(rows,q,filterKey,saved,cache,estimated){
   }
   const page=ordered.slice(lo,lo+limit);
   return {posts:page.map(row=>row.p),totalMatched:ordered.length,
-    nextCursor:lo+page.length<ordered.length?packCursor([1,scope,...page.at(-1).key]):null};
+    nextCursor:lo+page.length<ordered.length?packCursor([2,scope,...page.at(-1).key]):null};
 }
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
