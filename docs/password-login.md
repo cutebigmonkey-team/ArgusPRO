@@ -9,13 +9,12 @@ OAuth access token і читає Drive напряму.
 
 ## Що зберігається
 
-- Один обліковий запис `Franchuk` / `franchuk` **без email**.
+- Початковий логін `Franchuk` зберігається. Підтвердження коду на погоджену адресу вперше прив’язує її до цього запису.
 - Пароль — лише scrypt-хеш (N=32768,r=8,p=3), як у локальному `auth_store.py`.
 - Тимчасовий пароль: `must_change=true`, термін 24 години.
 - Після зміни пароля версія користувача зростає, попередні сесії анулюються.
-- Публічної реєстрації немає.
-- Бойове сховище — Postgres (`DATABASE_URL` від Cursor Apps). Обліковий запис і
-  `temp_expires` переживають рестарт.
+- Реєстрація працівників доступна на основній сторінці входу. Після коду з пошти @dsns.gov.ua користувач вказує організацію, логін і пароль. Сервер надає роль reader.
+- Бойовий Worker використовує D1. Код із листа діє 15 хвилин. Зміна пароля анулює попередні сесії.
 
 ## Секрети розгортання (ніколи в git / чат / логи)
 
@@ -28,6 +27,9 @@ OAuth access token і читає Drive напряму.
 | `ARGUS_DRIVE_OAUTH` | GitHub Actions secrets → Worker secret | JSON refresh-токена Drive **лише на сервері** |
 | `ARGUS_DRIVE_FOLDER_ID` | wrangler `[vars]` / Pages var | ID приватної папки архіву |
 | `ARGUS_ALLOWED_ORIGINS` | wrangler `[vars]` | `https://argusnews.online` |
+| `RESEND_API_KEY` | GitHub Actions secret або Worker secret | Ключ надсилання листів Resend |
+| `RESEND_FROM` | GitHub Actions secret/variable або Worker secret | Адреса з підтвердженого домену Resend |
+| `ARGUS_OWNER_RECOVERY_EMAIL` | Worker secret (за потреби) | Заміна попередньо погодженої адреси відновлення до її першої прив’язки |
 | `ARGUS_AUTH_BASE_URL` | GitHub Actions variable (опційно) | Origin auth-сервісу для Pages |
 
 Бойовий шлях: workflow `Deploy password-auth Worker` (D1 + HTTPS на

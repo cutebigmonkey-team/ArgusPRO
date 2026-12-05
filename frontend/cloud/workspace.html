@@ -47,14 +47,8 @@
         <p id="password-login-error" class="login-error" role="alert"></p>
       </form>
       <div class="login-skin__account-help" aria-label="Реєстрація та відновлення доступу">
-        <details class="login-skin__account-option">
-          <summary>Забули пароль?</summary>
-          <p>Скидання пароля через пошту поки вимкнено. Лист не надсилатиметься.</p>
-        </details>
-        <details class="login-skin__account-option">
-          <summary>Зареєструватися</summary>
-          <p>Для реєстрації потрібні організація ДСНС і підтверджена адреса <strong>@dsns.gov.ua</strong>. Прийом заявок поки вимкнено.</p>
-        </details>
+        <button type="button" data-account-action="reset">Забули пароль?</button>
+        <button type="button" data-account-action="register">Зареєструватися</button>
       </div>
       <div id="login-google">
         <p class="login-methods__divider">або продовжити з</p>
@@ -66,6 +60,31 @@
         <p id="login-wait-text" role="status">Підключення входу…</p>
       </div>
     </div>
+    <section id="account-panel" class="login-form" hidden aria-labelledby="account-title">
+      <h2 id="account-title"></h2>
+      <form id="account-form" method="post">
+        <label for="account-email">Службова пошта ДСНС</label>
+        <div class="login-input-wrap"><input id="account-email" name="email" type="email" autocomplete="email" placeholder="name@dsns.gov.ua" maxlength="76" required></div>
+        <fieldset id="account-confirm" hidden disabled>
+          <label for="account-code">Код із листа</label>
+          <div class="login-input-wrap"><input id="account-code" name="code" autocomplete="one-time-code" spellcheck="false" maxlength="32" required></div>
+          <fieldset id="account-registration" hidden disabled>
+            <label for="account-organization">Організація ДСНС</label>
+            <div class="login-input-wrap"><input id="account-organization" name="organization" autocomplete="organization" maxlength="160" required></div>
+            <label for="account-username">Логін</label>
+            <div class="login-input-wrap"><input id="account-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" required></div>
+          </fieldset>
+          <label for="account-password">Новий пароль (16–128 символів)</label>
+          <div class="login-input-wrap"><input id="account-password" name="password" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="account-password">Показати</button></div>
+        </fieldset>
+        <p id="account-status" role="status" aria-live="polite"></p>
+        <button id="account-submit" type="submit" class="login-submit">Надіслати код на пошту</button>
+      </form>
+      <div class="login-skin__account-help">
+        <button id="account-step" type="button">Вже маю код</button>
+        <button id="account-back" type="button">Назад до входу</button>
+      </div>
+    </section>
     <form id="login-change-password" class="login-form" method="post" hidden>
       <h2>Створіть новий пароль</h2>
       <p>Тимчасовий пароль діє лише до зміни. До зміни доступні лише новий пароль і вихід.</p>

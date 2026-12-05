@@ -3,6 +3,7 @@
  * Secrets: ARGUS_SESSION_SECRET, ARGUS_BOOTSTRAP_TOKEN, ARGUS_DRIVE_OAUTH.
  * Vars: ARGUS_DRIVE_FOLDER_ID, ARGUS_ALLOWED_ORIGINS.
  */
+import {createAccountEmail} from './account-email.mjs';
 import {D1AuthStore} from './d1-store.mjs';
 import {DriveReader} from './drive.mjs';
 import {createHandler} from './handler.mjs';
@@ -42,6 +43,10 @@ export default {
       store,
       drive,
       sessionSecret: env.ARGUS_SESSION_SECRET,
+      emailConfigured: Boolean(env.RESEND_API_KEY && (env.RESEND_FROM || env.RESEND_FROM_EMAIL)),
+      accountEmail: createAccountEmail({db: env.AUTH_DB, apiKey: env.RESEND_API_KEY,
+        from: env.RESEND_FROM || env.RESEND_FROM_EMAIL, ownerEmail: env.ARGUS_OWNER_RECOVERY_EMAIL,
+        ownerDigest: env.ARGUS_OWNER_RECOVERY_EMAIL_SHA256}),
       allowedOrigins,
       push: createPushApi({store:new D1PushStore(env.AUTH_DB),sender:canaryPushSender(env)}),
       bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',

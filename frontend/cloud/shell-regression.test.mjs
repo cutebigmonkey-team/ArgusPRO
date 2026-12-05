@@ -61,7 +61,7 @@ test('the Graphite login shows password fields before Google regardless of servi
   const google = html.indexOf('id="login-google"');
   assert.ok(password > 0 && google > password);
   assert.match(html, /<form id="login-password" method="post">/);
-  assert.doesNotMatch(html, /<fieldset[^>]*disabled/);
+  assert.doesNotMatch(html, /<fieldset id="password-fields"[^>]*disabled/);
   assert.doesNotMatch(workspace, /passwordPanel\.hidden\s*=/);
   assert.match(workspace, /passwordSubmit\.disabled = passwordSubmitting \|\| !canUsePassword\(\)/);
   assert.doesNotMatch(workspace, /probePasswordAuth|passwordFields\.disabled/);
@@ -85,13 +85,13 @@ test('workspace polish is scoped to existing controls and keeps motion and touch
 });
 
 
-test('login discloses actual state of recovery and DSNS signup without an outbound form',()=>{
-  const help=html.slice(html.indexOf('class="login-skin__account-help"'),html.indexOf('id="login-google"'));
-  assert.match(help,/<summary>Забули пароль\?<\/summary>/);
-  assert.match(help,/<summary>Зареєструватися<\/summary>/);
-  assert.match(help,/@dsns\.gov\.ua/);
-  assert.match(help,/Лист не надсилатиметься/);
-  assert.doesNotMatch(help,/<form|<input|type="submit"/);
+test('registration and reset have dedicated actions and a separate verification step',()=>{
+  assert.match(html,/data-account-action="reset">Забули пароль/);
+  assert.match(html,/data-account-action="register">Зареєструватися/);
+  assert.match(html,/<fieldset id="account-confirm" hidden disabled>/);
+  assert.match(html,/name="organization"[^>]*required/);
+  assert.match(html,/autocomplete="one-time-code"/);
+  assert.match(workspace,/mountAccountForm\(document, drive.accountEmailRequest\)/);
 });
 test('periodic comments refresh is not gated by post archive hydration',()=>{
   const refresh=workspace.slice(workspace.indexOf('async function refresh('),workspace.indexOf('async function openAuthenticatedSession'));

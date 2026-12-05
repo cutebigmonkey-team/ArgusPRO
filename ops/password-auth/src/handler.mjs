@@ -1,4 +1,4 @@
-/** HTTP API for password login and read-only Drive proxy. No public registration. */
+/** HTTP API for password login and read-only Drive proxy. Verified DSNS registration and password recovery. */
 import {LOGIN_LIMIT, LOGIN_WINDOW_MS, SESSION_SECONDS, randomToken} from './crypto.mjs';
 
 const COOKIE = 'argus_password_session';
@@ -62,7 +62,7 @@ async function readJson(request) {
   return text ? JSON.parse(text) : {};
 }
 
-export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, push = null, secureCookies = true}) {
+export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, accountEmail = null, emailConfigured = false, push = null, secureCookies = true}) {
   const attempts = new Map();
 
   function rateLimited(key) {
@@ -119,7 +119,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
 
     try {
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json({ok: true, service: 'argus-password-auth'}, 200, headers);
+        return json({ok: true, service: 'argus-password-auth', account_email_configured: emailConfigured}, 200, headers);
       }
 
       if (request.method === 'GET' && url.pathname === '/setup') {
@@ -145,6 +145,17 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         const result = await store.setTempPassword(body.username || 'Franchuk', body.password);
         await store.consumeBootstrap();
         return json({ok: true, username: result.username, must_change: true, temp_expires: result.temp_expires, one_time: true}, 200, headers);
+      }
+
+      const accountRoute = /^\/api\/auth\/(register|reset)\/(request|confirm)$/.exec(url.pathname);
+      if (request.method === 'POST' && accountRoute) {
+        if (!allowedOrigins.includes(origin)) return json({error: 'Доступ заборонено.'}, 403, headers);
+        if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json')
+          return json({error: 'Потрібен JSON.'}, 415, headers);
+        if (!accountEmail) return json({error: 'Поштовий сервіс тимчасово недоступний.'}, 503, headers);
+        const result = await accountEmail({purpose: accountRoute[1], action: accountRoute[2],
+          body: await readJson(request), ip: clientKey(request)});
+        return json(result.data, result.status, headers);
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/login') {

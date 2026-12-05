@@ -140,6 +140,22 @@ export function signIn() {
     oauth.requestAccessToken({prompt:'select_account'});
   });
 }
+export async function accountEmailRequest(purpose, action, body) {
+  const base=authBase();
+  if (!secure || !base) throw new Error('Захищений сервер входу недоступний.');
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/'+purpose+'/'+action,base), {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+      credentials:'omit', redirect:'error', cache:'no-store', signal:timed.signal,
+    });
+    const result=await response.json().catch(()=>({}));
+    if (!response.ok || result.ok!==true) throw new Error(
+      response.status===404 ? 'Сервер облікових записів ще оновлюється. Спробуйте пізніше.' :
+        result.error || 'Не вдалося виконати запит. Спробуйте ще раз.');
+    return result;
+  } catch(error) {timed.failed(error);} finally {timed.done();}
+}
 export async function passwordSignIn(username, password) {
   cancelPasswordResume();
   if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
