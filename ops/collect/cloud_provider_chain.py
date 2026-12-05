@@ -1043,6 +1043,7 @@ def run_actor(base, token, actor, body, limit, *, platform=None, max_charge_usd=
 
 
 _ORACLE_DIAGNOSTIC_KIND = {
+    'tiktok': 'argus_tiktok_detail_diagnostic_v1',
     'instagram': 'argus_instagram_public_diagnostic_v1',
     'facebook': 'argus_public_structured_diagnostic_v1',
     'threads': 'argus_public_structured_diagnostic_v1',
@@ -1050,6 +1051,7 @@ _ORACLE_DIAGNOSTIC_KIND = {
 _ORACLE_DIAGNOSTIC_STATUS = frozenset({
     'http_401', 'http_403', 'http_429', 'login_required', 'unexpected_destination',
     'public_fetch_failed', 'public_post_markup_not_exposed', 'unsupported_public_url_shape',
+    'challenge_required', 'robots_denied', 'robots_unavailable', 'robots_pacing_required', 'read_budget_reached',
 })
 
 
@@ -1075,9 +1077,11 @@ def _oracle_source_outcomes(platform, sources, rows):
 
 
 def _source_attempt_status(sid, items, attempt):
+    explicit = (attempt.get('source_statuses') or {}).get(sid)
+    if explicit and (explicit in WALL or explicit.startswith('robots_')):
+        return explicit
     if items:
         return 'ok'
-    explicit = (attempt.get('source_statuses') or {}).get(sid)
     if explicit:
         return explicit
     status = attempt['status']
@@ -1088,7 +1092,44 @@ def _stop_provider_fallback(status):
     return status in WALL or status in {PROVIDER_AUTH_REJECTED, 'no_new_posts'} or status.startswith('robots_')
 
 
-async def try_provider(name, base, token, sources, limit):
+def _verified_oracle_tiktok_rows(source, rows):
+    """Require identity from the raw Oracle result, never the request seed."""
+    requested = _clockworks_tiktok_address(source.get('url'))
+    if not requested:
+        return []
+    verified = []
+    for row in rows:
+        if not isinstance(row, dict) or any(row.get(key) for key in
+                ('error','isPrivate','privateAccount','requiresLogin','blocked')):
+            continue
+        owner = row.get('ownerUsername')
+        if (row.get('engine') != 'tiktok-public-item-detail' or not isinstance(owner, str)
+                or owner.lower() != requested[0].lower()):
+            continue
+        permalink = _clockworks_tiktok_address(_raw_post_url(row))
+        if (not permalink or not permalink[2] or permalink[0].lower() != requested[0].lower()
+                or (requested[2] and permalink[2] != requested[2])):
+            continue
+        ids = [row.get(key) for key in ('id','postId','post_id') if row.get(key) is not None]
+        if not ids or any(type(value) not in (int, str) or str(value) != permalink[2] for value in ids):
+            continue
+        # The generic timestamp may be an edit, a creation time, or absent.
+        # Only an explicitly designated publication timestamp is admissible.
+        values = [row.get(key) for key in ('publishedAt','datePublished') if row.get(key) is not None]
+        if not values or any(not isinstance(value,str) or len(value)>64 for value in values):
+            continue
+        try:
+            times = [datetime.fromisoformat(value.replace('Z','+00:00')) for value in values]
+        except ValueError:
+            continue
+        if (any(t.tzinfo is None for t in times) or len(set(times))!=1
+                or times[0]>datetime.now(timezone.utc)):
+            continue
+        verified.append({**row,'timestamp':times[0].astimezone(timezone.utc).isoformat()})
+    return verified
+
+
+async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False):
     if isinstance(sources, dict):
         sources = [sources]
     platform = sources[0]['platform']
@@ -1151,6 +1192,8 @@ async def try_provider(name, base, token, sources, limit):
             body = _clockworks_tiktok_posts_input(sources, limit, charge)
         else:
             body=actor_input_many(platform,sources,limit)
+            if strict_oracle_tiktok:
+                body['requireVerifiedTikTokDetail'] = True
     except (ValueError,TypeError,KeyError):
         attempt['status']='actor_input_invalid'
         return by_source,attempt
@@ -1171,7 +1214,7 @@ async def try_provider(name, base, token, sources, limit):
         if name == 'crawlee_cloud':
             data, outcomes = _oracle_source_outcomes(platform, sources, data)
         # Exact vendors must prove publisher identity from output, not the request.
-        if len(sources) == 1 and not (pinned_x or pinned_tiktok):
+        if len(sources) == 1 and not (pinned_x or pinned_tiktok or strict_oracle_tiktok):
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -1187,6 +1230,8 @@ async def try_provider(name, base, token, sources, limit):
                 matched=apidojo_x_latest.rows_for(source,data,now,floor)
             elif pinned_tiktok:
                 matched = _clockworks_tiktok_rows(source, data, now)
+            elif strict_oracle_tiktok:
+                matched = _verified_oracle_tiktok_rows(source, data)
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
                 if (not matched and len(sources) == 1 and not (
@@ -1204,7 +1249,7 @@ async def try_provider(name, base, token, sources, limit):
         )
         if outcomes:
             attempt['source_statuses'] = {
-                sid: status for sid, status in outcomes.items() if not by_source[sid]
+                sid: status for sid, status in outcomes.items() if not by_source[sid] or status in WALL or status.startswith('robots_')
             }
             if len(sources) == 1 and not posts:
                 attempt['status'] = outcomes.get(sources[0]['id'], attempt['status'])
@@ -1238,7 +1283,7 @@ def _free_reserve(base):
     return bool(host and host != 'apify.com' and not host.endswith('.apify.com'))
 
 
-async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None):
+async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None, allow_paid=True):
     """Collect many same-platform sources in one Actor run when possible."""
     sources = [s for s in sources if applies(s)]
     if not sources:
@@ -1248,26 +1293,35 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None)
         raise ValueError('mixed_platforms')
     limit = max_posts(limit)
     crawlee_token = crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or ''
-    apify_token = apify_token or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
     attempts = []
     by_source = {s['id']: [] for s in sources}
-    providers = []
-    order = provider_order(platform)
-    if platform=='instagram':
-        from apify_instagram_pilot import target as ig_pilot_target
-        if ig_pilot_target(sources):
-            order=(('apify',apify_base(),''),)+order
-    for name, base, default_token in order:
-        token = apify_token if name == 'apify' else crawlee_token
-        token = token or default_token
-        providers.append((name, base, token))
+    if not allow_paid:
+        # A reachable but incomplete public embed is not permission for a
+        # paid Actor. Never rehydrate its token or enter the spend ledger.
+        base = crawlee_base()
+        if not _free_reserve(base):
+            return by_source, 'not_configured', attempts
+        providers = [('crawlee_cloud', base, crawlee_token)]
+    else:
+        apify_token = apify_token or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
+        providers = []
+        order = provider_order(platform)
+        if platform=='instagram':
+            from apify_instagram_pilot import target as ig_pilot_target
+            if ig_pilot_target(sources):
+                order=(('apify',apify_base(),''),)+order
+        for name, base, default_token in order:
+            token = apify_token if name == 'apify' else crawlee_token
+            token = token or default_token
+            providers.append((name, base, token))
     remaining = sources
     for name, base, token in providers:
         # A partly successful batch may use its existing free reserve. Do not
         # open an extra paid run solely because another source returned posts.
         if any(by_source.values()) and (name == 'apify' or not _free_reserve(base)):
             continue
-        chunk_map, attempt = await try_provider(name, base, token, remaining, limit)
+        proof = {'strict_oracle_tiktok': True} if not allow_paid and platform == 'tiktok' else {}
+        chunk_map, attempt = await try_provider(name, base, token, remaining, limit, **proof)
         # Attribute each attempt before narrowing the next dispatch. A peer's
         # rows, access wall or missing result must never become this source's.
         receipts = {}
@@ -1329,7 +1383,7 @@ async def _fail_batch_gate(key, gate, status):
                 future.set_result(([], status, []))
 
 
-async def collect(source, limit, *, crawlee_token=None, apify_token=None):
+async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_paid=True):
     """Return (items, status, attempts). Empty items means keep/return to native.
 
     Same-platform callers coalesce into one Actor run. Daily/USD caps and per-source
@@ -1366,9 +1420,13 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
         from apify_instagram_pilot import target as ig_pilot_target
         if ig_pilot_target([source]):
             size=1
+    # Never join a paid leader when the caller has disallowed paid work.
+    no_paid = {'allow_paid': False} if not allow_paid else {}
+    if not allow_paid:
+        batch_key = (batch_key, 'oracle_only')
     if size <= 1:
         by_source, status, attempts = await collect_batch([source], limit,
-                                                          crawlee_token=crawlee_token, apify_token=apify_token)
+                                                          crawlee_token=crawlee_token, apify_token=apify_token, **no_paid)
         return _source_result(source['id'], by_source, status, attempts)
 
     loop = asyncio.get_running_loop()
@@ -1414,7 +1472,7 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
                     _BATCH_WAITERS.pop(batch_key)
             gate['event'].set()
             by_source, status, attempts = await collect_batch(
-                batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
+                batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token, **no_paid)
             own = _source_result(source['id'], by_source, status, attempts)
             for sid, fut in futures.items():
                 if not fut.done():

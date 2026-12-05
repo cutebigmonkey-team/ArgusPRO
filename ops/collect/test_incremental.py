@@ -120,7 +120,7 @@ class IncrementalTests(unittest.TestCase):
         recent={'published_at':datetime.now(timezone.utc).isoformat()}
         token=publication_window.set(datetime(2026,1,1,tzinfo=timezone.utc))
         try:
-            with patch('rss_gateway.collect',return_value=[old]),patch('run.social',new=AsyncMock(return_value=[recent])):
+            with patch('rss_gateway.collect',return_value=[old]),patch('public_embeds.collect',return_value=[]),patch('run.social',new=AsyncMock(return_value=[recent])):
                 rows,status,attempts=asyncio.run(collect_existing(object(),source,100))
             self.assertEqual((rows,status),([recent],'ok'))
             self.assertEqual(attempts[0]['status'],'stale_feed_only')

@@ -27,7 +27,8 @@ from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.robotparser import RobotFileParser
 
 def _load_token() -> str:
     """Keep Hostless Bearer stable across restarts; never rotate silently."""
@@ -112,9 +113,14 @@ def _public_comments(raw: str, limit: int) -> list:
     return comments
 
 
-def _fetch(url: str, timeout: int = 18) -> tuple[str, str]:
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def _fetch(url: str, timeout: int = 18, *, retry_rate_limit: bool = True) -> tuple[str, str]:
     req = Request(url, headers={
-        'User-Agent': USER_AGENT,
+        'User-Agent': USER_AGENT if retry_rate_limit else 'ArgusLightCollector/1.0',
         'Accept': 'text/html,application/xhtml+xml,application/rss+xml,application/atom+xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.8,uk;q=0.7,ru;q=0.6',
     })
@@ -122,13 +128,13 @@ def _fetch(url: str, timeout: int = 18) -> tuple[str, str]:
     while True:
         attempts += 1
         try:
-            with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - operator-controlled public URLs
+            with (urlopen if retry_rate_limit else build_opener(_NoRedirect()).open)(req, timeout=timeout) as resp:  # noqa: S310 - operator-controlled public URLs
                 final = resp.geturl()
                 charset = resp.headers.get_content_charset() or 'utf-8'
                 body = resp.read(1_500_000).decode(charset, errors='replace')
                 return body, final
         except HTTPError as error:
-            if error.code == 429 and attempts < 3:
+            if retry_rate_limit and error.code == 429 and attempts < 3:
                 retry = error.headers.get('Retry-After') if error.headers else None
                 try:
                     delay = min(20, max(2, int(retry or '4')))
@@ -457,6 +463,165 @@ def _decode_js_string(value: str) -> str:
         return html.unescape(value.encode('utf-8').decode('unicode_escape', errors='ignore'))
 
 
+_TIKTOK_DIAGNOSTIC = 'argus_tiktok_detail_diagnostic_v1'
+
+
+def _tiktok_state(raw, script_id):
+    match = re.search(r"""<script\b[^>]*\bid=["']""" + script_id + r"""["'][^>]*>(.*?)</script\s*>""",
+                      raw, re.I | re.S)
+    if match:
+        try:
+            data = json.loads(match[1])
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    return {}
+
+
+def _tiktok_child(node, *keys):
+    for key in keys:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
+class _PublicReads:
+    """One short request budget per batch, including robots and failed reads."""
+    def __init__(self, max_reads):
+        self.remaining = max_reads
+        self.deadline = time.monotonic() + 20
+        self.policies = {}
+
+    def fetch(self, url):
+        seconds = self.deadline - time.monotonic()
+        if self.remaining <= 0 or seconds < 1:
+            raise ValueError('read_budget_reached')
+        self.remaining -= 1
+        try:
+            raw, final = _fetch(url, timeout=min(8, seconds), retry_rate_limit=False)
+        except HTTPError as error:
+            if error.code in (301,302,303,307,308):
+                location = urlparse(urljoin(url, (error.headers or {}).get('Location',''))).path
+                if re.match(r'/(?:login|accounts/login|challenge|checkpoint|captcha)(?:/|$)', location):
+                    raise ValueError('login_required') from None
+                raise ValueError('unexpected_destination') from None
+            raise
+        if final != url:
+            if re.match(r'/(?:login|accounts/login|challenge|checkpoint|captcha)(?:/|$)', urlparse(final).path):
+                raise ValueError('login_required')
+            raise ValueError('unexpected_destination')
+        if re.search(r'<title[^>]*>\s*(?:login|log in|sign in|just a moment|security check|captcha)\b'
+                     r"""|id=["'](?:captcha_container|captcha-verify-container|challenge-form)["']""",raw[:100000],re.I):
+            raise ValueError('challenge_required')
+        return raw
+
+    def read(self, url):
+        parsed = urlparse(url)
+        base = parsed.scheme + '://' + parsed.netloc
+        try:
+            if base not in self.policies:
+                parser = RobotFileParser()
+                try:
+                    rules = self.fetch(base + '/robots.txt')
+                    if re.search(r'<(?:!doctype|html|body|script)\b', rules, re.I):
+                        raise ValueError('robots_unavailable')
+                except HTTPError as error:
+                    if error.code != 404:
+                        raise
+                    rules = ''
+                parser.parse(rules.splitlines())
+                self.policies[base] = parser
+            policy = self.policies[base]
+            agent = 'ArgusLightCollector'
+            # urllib's robots parser treats wildcard path rules literally.
+            # Enforce matching disallows before requesting a publisher page.
+            group = next((entry for entry in policy.entries if entry.applies_to(agent)), policy.default_entry)
+            path = unquote(parsed.path + ('?' + parsed.query if parsed.query else ''))
+            wildcard_denied = False
+            for rule in group.rulelines if group else ():
+                pattern = unquote(rule.path)
+                if rule.allowance or ('*' not in pattern and not pattern.endswith('$')):
+                    continue
+                expression = '.*'.join(re.escape(part) for part in pattern.removesuffix('$').split('*'))
+                if re.match(expression + ('$' if pattern.endswith('$') else ''), path):
+                    wildcard_denied = True
+                    break
+            if wildcard_denied or not policy.can_fetch(agent, url):
+                raise ValueError('robots_denied')
+            if policy.crawl_delay(agent) or policy.request_rate(agent):
+                # A short-lived batch cannot coordinate origin pacing across workers.
+                raise ValueError('robots_pacing_required')
+            return self.fetch(url), ''
+        except HTTPError as error:
+            return '', f'http_{error.code}' if error.code in (401,403,429) else 'public_fetch_failed'
+        except ValueError as error:
+            return '', str(error)
+        except (URLError, TimeoutError):
+            return '', 'public_fetch_failed'
+
+
+def _tiktok_confirmed(seed, limit, comment_limit, reader):
+    requested = urlparse(seed)
+    target = re.fullmatch(r'/@([\w.]{1,24})(?:/video/([0-9]{8,22}))?/?', requested.path, re.ASCII)
+    if requested.scheme != 'https' or requested.netloc.lower() not in {'www.tiktok.com','tiktok.com'} or not target:
+        return [], 'unsupported_public_url_shape'
+    owner, video = target.groups()
+    if video:
+        ids = [video]
+    else:
+        path = '/embed/@' + owner
+        raw, status = reader.read('https://www.tiktok.com' + path)
+        if status:
+            return [], status
+        state = _tiktok_state(raw, '__FRONTITY_CONNECT_STATE__')
+        videos = _tiktok_child(state, 'source', 'data', path, 'videoList')
+        ids = set()
+        for candidate in videos if isinstance(videos, list) else []:
+            vid = str(_tiktok_child(candidate, 'id') or '')
+            if re.fullmatch(r'[0-9]{8,22}', vid):
+                ids.add(vid)
+        ids = sorted(ids, key=int, reverse=True)[:min(limit, 2)]
+    rows = []
+    for vid in ids:
+        if rows and reader.remaining <= 0:
+            break
+        url = f'https://www.tiktok.com/@{owner}/video/{vid}'
+        raw, status = reader.read(url)
+        if status:
+            return rows, status
+        state = _tiktok_state(raw, '__UNIVERSAL_DATA_FOR_REHYDRATION__')
+        detail = _tiktok_child(state, '__DEFAULT_SCOPE__', 'webapp.video-detail')
+        if not isinstance(detail, dict) or detail.get('statusCode', 0) != 0:
+            break
+        card = _tiktok_child(detail, 'itemInfo', 'itemStruct')
+        author = _tiktok_child(card, 'author', 'uniqueId')
+        if (not isinstance(author, str) or author.lower() != owner.lower() or str(card.get('id')) != vid
+                or card.get('privateItem') or _tiktok_child(card, 'author', 'privateAccount')):
+            continue
+        created = str(card.get('createTime', ''))
+        caption = card.get('desc')
+        if (not re.fullmatch(r'[1-9][0-9]{9}', created) or int(created) > time.time()
+                or not isinstance(caption, str) or not caption.strip()):
+            continue
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(created)))
+        comments = []
+        seen = set()
+        values = detail.get('comments')
+        for entry in values if comment_limit and isinstance(values, list) else []:
+            cid = str(_tiktok_child(entry, 'cid') or '')
+            text = _tiktok_child(entry, 'text')
+            if (re.fullmatch(r'[0-9]{1,22}', cid) and cid not in seen and str(entry.get('aweme_id')) == vid
+                    and isinstance(text, str) and text.strip()):
+                comments.append({'id': cid, 'text': text.strip(), 'public': True})
+                seen.add(cid)
+                if len(comments) == comment_limit:
+                    break
+        row = _item('tiktok', url, caption.strip(), stamp, 'tiktok-public-item-detail',
+                    comments=comments, seed=seed)
+        rows.append({**row, 'publishedAt': stamp, 'ownerUsername': author, 'username': author})
+    return rows, '' if rows else 'public_post_markup_not_exposed'
+
+
 def _tiktok_embed_items(raw: str, platform: str, seed: str, limit: int) -> list[dict]:
     items = []
     handle = _handle_from_url(seed)
@@ -693,7 +858,7 @@ def _rewrite_public_url(platform: str, url: str) -> list[str]:
     return ordered
 
 
-_IG_CARD = re.compile(r'/(?:p|reel|tv)/([A-Za-z0-9_-]{3,40})/?')
+_IG_CARD = re.compile(r'/(?:(?P<owner>[A-Za-z0-9_.]{1,30})/)?(?:p|reel|tv)/(?P<code>[A-Za-z0-9_-]{3,40})/?')
 _IG_HANDLE = re.compile(r'/([A-Za-z0-9_.]{1,30})/?')
 _IG_STAMP = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})')
 _IG_DIAGNOSTIC = 'argus_instagram_public_diagnostic_v1'
@@ -720,7 +885,7 @@ def _ig_owner(url):
 
 def _ig_id(url):
     match = _IG_CARD.fullmatch(url.path) if url else None
-    return match[1] if match else ''
+    return match['code'] if match and not url.query and not url.fragment else ''
 
 
 def _ig_stamp(value):
@@ -778,6 +943,7 @@ def _ig_comments(card, parent, limit):
 def _ig_rows(raw, seed, final, limit, comment_limit):
     requested, landed = _ig_url(seed), _ig_url(final)
     owner, direct = _ig_owner(requested), _ig_id(requested)
+    seed_owner = _IG_CARD.fullmatch(requested.path)['owner'] if direct else None
     if landed and re.match(r'/(?:accounts/login|challenge|checkpoint)(?:/|$)', landed.path):
         return [], 'login_required'
     if (not direct and (not owner or _ig_owner(landed) != owner)) or (direct and _ig_id(landed) != direct):
@@ -792,7 +958,10 @@ def _ig_rows(raw, seed, final, limit, comment_limit):
         author = _ig_owner(_ig_url(author.get('url'))) if isinstance(author, dict) else ''
         stamp = _ig_stamp(card.get('datePublished'))
         body = card.get('articleBody') or card.get('caption') or card.get('description')
-        if not post or not stamp or not isinstance(body, str) or not body.strip():
+        if not post or not stamp or datetime.fromisoformat(stamp.replace('Z','+00:00')).timestamp() > time.time() or not isinstance(body, str) or not body.strip():
+            continue
+        prefix = _IG_CARD.fullmatch(url.path)['owner']
+        if (prefix and prefix.lower() != author) or (seed_owner and seed_owner.lower() != author):
             continue
         if (direct and post != direct) or (not direct and owner != author):
             continue
@@ -811,6 +980,7 @@ def _ig_rows(raw, seed, final, limit, comment_limit):
 
 def _scrape_instagram(seeds, limit, comment_limit):
     rows, outcomes = {}, []
+    reader = _PublicReads(1 + len(seeds))
 
     def outcome(seed, status):
         row = {'kind': _IG_DIAGNOSTIC, 'status': status}
@@ -822,15 +992,11 @@ def _scrape_instagram(seeds, limit, comment_limit):
         if not (_ig_id(_ig_url(seed)) or _ig_owner(_ig_url(seed))):
             outcome(seed, 'unexpected_destination')
             continue
-        try:
-            raw, final = _fetch(seed)
-        except HTTPError as error:
-            outcome(seed, f'http_{error.code}' if error.code in {401, 403, 429} else 'public_fetch_failed')
-            continue
-        except (URLError, TimeoutError, ValueError):
-            outcome(seed, 'public_fetch_failed')
-            continue
-        parsed, status = _ig_rows(raw, seed, final, limit, comment_limit)
+        raw, status = reader.read(seed)
+        if status:
+            outcome(seed, status)
+            break
+        parsed, status = _ig_rows(raw, seed, seed, limit, comment_limit)
         if not parsed:
             outcome(seed, status)
         for row in parsed:
@@ -1002,6 +1168,21 @@ def scrape_platform(platform: str, payload: dict) -> list[dict]:
     if not seed_urls:
         raise ValueError('No public start URLs provided')
 
+    if platform == 'tiktok' and payload.get('requireVerifiedTikTokDetail') is True:
+        result = []
+        reader = _PublicReads(min(3 * len(seed_urls), 12))
+        remaining = limit
+        for seed in seed_urls:
+            if remaining <= 0:
+                break
+            rows, status = _tiktok_confirmed(seed, remaining, min(20, max_comments) if include_comments else 0, reader)
+            remaining -= len(rows)
+            result.extend(rows)
+            if status:
+                result.append({'kind': _TIKTOK_DIAGNOSTIC, 'inputUrl': seed, 'status': status})
+                if status.startswith(('robots_', 'http_')) or status in ('challenge_required','login_required','read_budget_reached'):
+                    break
+        return result
     if platform == 'instagram':
         return _scrape_instagram(seed_urls, limit, max(0, min(20, max_comments)) if include_comments else 0)
     if platform in _PUBLIC_CARD_HOSTS:
@@ -1201,7 +1382,7 @@ class Handler(BaseHTTPRequestHandler):
                 'status': 'SUCCEEDED',
                 'defaultDatasetId': dataset_id,
                 'finishedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                'usable': sum(row.get('kind') not in {_IG_DIAGNOSTIC, _PUBLIC_CARD_DIAGNOSTIC} for row in items),
+                'usable': sum(row.get('kind') not in {_IG_DIAGNOSTIC, _PUBLIC_CARD_DIAGNOSTIC, _TIKTOK_DIAGNOSTIC} for row in items),
             }
         _SEM.release()
         elapsed = time.time() - started

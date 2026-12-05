@@ -1,4 +1,5 @@
 """Bounded Instagram RSS-Bridge client. The public operator controls its cache."""
+from datetime import datetime, timezone
 import re
 import threading
 import time
@@ -8,6 +9,7 @@ from urllib.parse import urlencode, urlsplit
 from bs4 import BeautifulSoup
 import feedparser
 from candidate_audit import count
+from instagram_public import permalink
 
 GATEWAY='https://rss-bridge.sans-nuage.fr/'
 _lock=threading.Lock()
@@ -27,7 +29,7 @@ def parse(body,source,limit):
     from run import HOSTS, plain, post, feed_date
     name=profile(source);feed=feedparser.parse(body);items={}
     count('raw_input',len(feed.entries))
-    # Post URLs contain no owner. Verify the feed's original profile URL first.
+    # Even ownerless entry URLs require the original feed profile.
     try:
         owner=urlsplit(feed.feed.get('link',''))
         if (owner.scheme!='https' or owner.hostname not in HOSTS['instagram'] or
@@ -36,15 +38,13 @@ def parse(body,source,limit):
     except ValueError:return []
     for entry in feed.entries:
         try:
-            url=urlsplit(entry.get('link',''))
-            identity=re.fullmatch(r'/(?:p|reel)/([A-Za-z0-9_-]+)/?',url.path)
-            if (url.scheme!='https' or url.hostname not in HOSTS['instagram'] or not identity or
-                url.username or url.password or url.port not in (None,443)):
+            identity=permalink(entry.get('link',''))
+            if not identity:
                 count('invalid_instagram_permalink')
                 continue
             # Reject recommendations/reposts attributed to a different owner.
             authors=entry.get('authors',[])
-            if authors and any(str(a.get('name','')).lstrip('@').lower()!=name.lower() for a in authors):
+            if (identity['owner'] and identity['owner'].lower()!=name.lower()) or authors and any(str(a.get('name','')).lstrip('@').lower()!=name.lower() for a in authors):
                 count('source_owner_mismatch')
                 continue
             published=feed_date(entry)
@@ -55,7 +55,10 @@ def parse(body,source,limit):
             if not text and not media:
                 count('no_public_content')
                 continue
-            item=post(source,'instagram:'+identity[1],'https://www.instagram.com/p/'+identity[1]+'/',text,published,media)
+            item=post(source,'instagram:'+identity['code'],'https://www.instagram.com/p/'+identity['code']+'/',text,published,media)
+            if item['published_at'] and datetime.fromisoformat(item['published_at'])>datetime.now(timezone.utc):
+                count('future_publication')
+                continue
             item.update(capture_mode='public_rss_bridge',gateway_url=GATEWAY,text_may_be_truncated=True)
             items[item['canonical_key']]=item
             if len(items)>=limit:break

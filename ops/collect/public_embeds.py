@@ -173,6 +173,9 @@ def parse_x(body,source,limit):
 def collect(source,limit):
     from run import fetch
     name=handle(source)
+    if source['platform']=='instagram':
+        from instagram_public import collect as instagram
+        return instagram(source,limit)
     if source['platform']=='tiktok':
         body,_=fetch('https://www.tiktok.com/embed/@'+name)
         return parse_tiktok(body,source,limit)
