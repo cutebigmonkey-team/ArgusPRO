@@ -5,6 +5,13 @@ from datetime import datetime, timezone
 from drive_store import encoded
 
 NAME = 'recent-feed.json'
+HOT_NAME = 'hot-feed.json'
+HOT_MAX_BYTES = 4 * 1024**2
+HOT_PREFIX = {'general': 630, 'dsns': 100}
+HOT_SCAN = {'general': 1500, 'dsns': 350}
+HOT_EXTRA = 15
+HOT_PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube',
+                 'x', 'vk', 'ok', 'mailru')
 MAX_BYTES = 2 * 1024**2
 ITEMS_PER_ORIGIN = 150
 ORIGINS = ('general', 'dsns')
@@ -75,3 +82,60 @@ def wire(value):
     if len(raw)>MAX_BYTES:
         raise ValueError('recent_feed_too_large')
     return raw
+
+
+def hot_candidate(index, head, now):
+    """Build a bounded read model from the existing date index, never a replay.
+
+    Reserve extra rows for useful sparse platform filters without injecting
+    older rows into either exact chronological origin prefix. The Drive
+    archive stays authoritative for the rest of history and full content.
+    """
+    prefixes = {origin:[] for origin in ORIGINS}
+    extra = {platform:{origin:[] for origin in ORIGINS} for platform in HOT_PLATFORMS}
+    for origin in ORIGINS:
+        prefix = prefixes[origin]
+        for row in index.latest(origin, epoch_us(now), HOT_SCAN[origin]):
+            if len(prefix) < HOT_PREFIX[origin]:
+                prefix.append(_card(row))
+                continue
+            platform = row.get('platform')
+            if platform in extra and len(extra[platform][origin]) < HOT_EXTRA:
+                extra[platform][origin].append(_card(row))
+            if all(len(extra[platform][origin]) >= HOT_EXTRA for platform in HOT_PLATFORMS):
+                break
+
+    # Large legitimate cards shrink the compact projection, not its coverage.
+    # First layers preserve all normal prefixes; the final cap on secondary
+    # cards leaves at least 500 generally available main-feed rows.
+    for body_limit, max_urls, large in ((1000, 2048, True), (500, 1024, True), (300, 512, False)):
+        def bounded(rows):
+            result = []
+            for original in rows:
+                row = dict(original)
+                if len(row['text']) > body_limit:
+                    row['text'] = row['text'][:body_limit]
+                    row['text_may_be_truncated'] = True
+                for key in ('url', 'source_url'):
+                    if len(row.get(key, '')) > max_urls:
+                        del row[key]  # never change the destination of a URL
+                if not large:
+                    for key in ('source_match', 'capture_mode', 'processing_status',
+                                'provider', 'observed_at', 'discovered_at', 'region',
+                                'category', 'language'):
+                        row.pop(key, None)
+                result.append(row)
+            return result
+
+        payload = encoded({
+            **{origin:bounded(rows if large else rows[:500 if origin == 'general' else 50])
+               for origin, rows in prefixes.items()},
+            'byPlatform':{platform:{origin:bounded(rows) for origin, rows in groups.items()}
+                          for platform, groups in extra.items() if any(groups.values())},
+        })
+        value = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
+                 'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
+        raw = encoded(value)
+        if len(raw) <= HOT_MAX_BYTES:
+            return value, raw
+    raise ValueError('hot_feed_too_large')

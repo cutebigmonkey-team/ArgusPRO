@@ -309,7 +309,13 @@ class Loop:
                 self.emit('pending_spool_backpressure', spool_bytes=spool,
                           max_spool_bytes=MAX_SPOOL, critical=spool_critical)
             lanes=[('telegram-'+str(i),{'fast'},1,{'telegram'},()) for i in range(telegram_n)]
-            lanes.extend(('fast-'+str(i),{'fast'},1,None,{'telegram'}) for i in range(fast_n))
+            # Soft-critical RAM can still admit the existing light fast slot.
+            # When no dedicated Telegram slot is available, share it through
+            # the scheduler's normal per-platform fairness/pacing, not a new
+            # process. A surviving dedicated Telegram job retains its turn.
+            fast_excluded={'telegram'} if telegram_n or any(
+                lane.startswith('telegram-') for lane in self.jobs) else ()
+            lanes.extend(('fast-'+str(i),{'fast'},1,None,fast_excluded) for i in range(fast_n))
             cloud=(os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow)
                    and mem_level in {'ok','warn'} and remote_ready and not spool_critical)
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
