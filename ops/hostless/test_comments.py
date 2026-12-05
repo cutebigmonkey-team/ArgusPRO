@@ -96,6 +96,43 @@ class CommentTests(unittest.TestCase):
         self.c.acknowledge(job,dict(status='rate_limited',retry_after=9000))
         row=self.db.execute('SELECT * FROM comment_jobs').fetchone()
         self.assertEqual(row['cursor'],job['cursor']);self.assertGreaterEqual(row['due'],self.now+9000)
+    def test_capacity_preserves_input_cursor_and_replays_fetched_page_after_drive_drain(self):
+        from comments_store import encoded,normalize
+        rows=[dict(id='a',text='Перший 🟢'),dict(id='b',text='Другий 🟢')]
+        single=max(len(encoded({**normalize(self.post,r,self.now),'collection_status':'collected'})) for r in rows)
+        self.db.execute('UPDATE comment_jobs SET cursor=?',(json.dumps({'page':'input'}),));self.db.commit()
+        job=self.c.due()[0];answer=self.answer(rows,cursor={'page':'next'});emit=Mock()
+        store=MemoryStore()
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',single),patch('comments_store.subprocess.Popen') as network:
+            self.c._accept_page(job,answer,emit)
+            self.assertEqual(json.loads(self.db.execute('SELECT cursor FROM comment_jobs').fetchone()[0]),{'page':'input'})
+            self.assertEqual(self.c.metrics()['comments'],1)
+            self.assertGreater(self.c.live_comment_bytes(),0)
+            self.now+=60;self.c.tick(emit)
+            network.assert_not_called()
+            self.assertTrue(self.c.publish(store))
+            self.assertEqual(self.c.live_comment_bytes(),0)
+            self.c.tick(emit)
+            network.assert_not_called()
+        self.assertEqual(json.loads(self.db.execute('SELECT cursor FROM comment_jobs').fetchone()[0]),{'page':'next'})
+        self.assertEqual(self.c.metrics()['comments'],2)
+        self.assertIsNone(self.c.deferred_page)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM comment_versions').fetchone()[0],1)
+    def test_utf8_bytes_and_embedded_fingerprint_are_not_advanced_at_capacity(self):
+        from comments_store import encoded,normalize
+        raw=dict(id='a',text='Київ 🟢')
+        row={**normalize(self.post,raw,self.now),'collection_status':'partial'}
+        full=encoded(row);post={**self.post,'public_comments':[raw]}
+        self.assertGreater(len(full),len(full.decode()))
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',len(full)-1):
+            self.assertEqual(self.c.sync([post]),{'p1'})
+            self.assertEqual(self.c.live_comment_bytes(),0)
+            self.assertEqual(self.c.metrics()['comments'],0)
+        with patch('comments_store.MAX_LIVE_COMMENT_BYTES',len(full)):
+            self.assertEqual(self.c.sync([post]),set())
+            self.assertEqual(self.c.live_comment_bytes(),len(full))
+            self.assertEqual(self.c.sync([post]),set())
+            self.assertEqual(self.c.metrics()['comments'],1)
     def test_failed_publish_retains_pointer_then_recovers(self):
         store=MemoryStore();self.c.acknowledge(self.job,self.answer([dict(id='a',text='One')]))
         self.c.publish(store);old=store.read_json('comments-catalog.json')

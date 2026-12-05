@@ -101,6 +101,7 @@ class Comments:
     def __init__(self,db,*,sqlite=False,clock=time.time):
         self.db,self.sqlite,self.clock=db,sqlite,clock
         self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None;self.next_scan=0
+        self.deferred_page=None
         self.sql('''CREATE TABLE IF NOT EXISTS comment_jobs (
             id TEXT PRIMARY KEY, post TEXT NOT NULL, cursor TEXT, status TEXT NOT NULL,
             reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -156,7 +157,7 @@ class Comments:
 
     def live_comment_bytes(self):
         if self.sqlite:
-            row=self.sql(f"SELECT COALESCE(SUM(LENGTH(payload)),0) AS n FROM collected_comments WHERE {self._live_filter_sql()}").fetchone()
+            row=self.sql(f"SELECT COALESCE(SUM(LENGTH(CAST(payload AS BLOB))),0) AS n FROM collected_comments WHERE {self._live_filter_sql()}").fetchone()
         else:
             row=self.sql(f"SELECT COALESCE(SUM(octet_length(payload)),0) AS n FROM collected_comments WHERE {self._live_filter_sql()}").fetchone()
         return int(row['n'] if isinstance(row,dict) else row[0] or 0)
@@ -167,7 +168,7 @@ class Comments:
             content_sha=digest,drive_page_sha=page_sha)
         return encoded(stub).decode()
 
-    def upsert(self,post,rows,now,status='partial'):
+    def upsert(self,post,rows,now,status='partial',*,with_deferral=False):
         changed=0
         live_bytes=self.live_comment_bytes()
         for raw in rows:
@@ -194,25 +195,21 @@ class Comments:
                     payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
             else:
                 payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
-            if old and self._archived_payload(old['payload']):
-                growth=len(payload)
-            elif old:
-                growth=max(0,len(payload)-len(old['payload']))
-            else:
-                growth=len(payload)
+            previous_bytes=len(old['payload'].encode('utf-8')) if old and not self._archived_payload(old['payload']) else 0
+            growth=len(payload.encode('utf-8'))-previous_bytes
             if live_bytes+growth>MAX_LIVE_COMMENT_BYTES:
                 # Backpressure: keep undelivered work out of an overflowing transit buffer.
-                break
+                return (changed,True) if with_deferral else changed
             self.sql('''INSERT INTO collected_comments VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 published_at=excluded.published_at,payload=excluded.payload''',
                 (value['id'],value['post_id'],value['platform'],value['source_id'],value['published_at'],value['collected_at'],payload))
             self.sql('INSERT INTO comment_versions VALUES(?,?,?,?) ON CONFLICT(id,sha) DO NOTHING',(value['id'],digest,iso(now),payload))
             live_bytes+=growth;changed+=1
-        return changed
+        return (changed,False) if with_deferral else changed
 
     def sync(self,posts,sources=None):
         now=self.clock();active=None if sources is None else {s['id'] for s in sources if s.get('enabled',True)}
-        fingerprints={}
+        fingerprints={};deferred=set()
         iterator=iter(posts)
         # Bound both libpq's result buffer and serialized upsert payloads. Keep
         # the transaction and cache acknowledgement at their original boundary.
@@ -251,9 +248,13 @@ class Comments:
                     cursor=self.db.cursor()
                     try:cursor.executemany(query if self.sqlite else query.replace('?','%s'),pending)
                     finally:cursor.close()
-                for value,rows in embedded:self.upsert(value,rows,now)
+                for value,rows in embedded:
+                    _,full=self.upsert(value,rows,now,with_deferral=True)
+                    if full:
+                        deferred.add(value['id']);fingerprints.pop(value['id'],None)
         self.synced.update(fingerprints)
         while len(self.synced)>4096:self.synced.pop(next(iter(self.synced)))
+        return deferred
 
     def due(self,limit=4,*,platforms=PLATFORMS):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
@@ -277,7 +278,7 @@ class Comments:
         # One turn per platform before additional jobs from the same platform.
         return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]
 
-    def acknowledge(self,job,answer):
+    def acknowledge(self,job,answer,*,with_deferral=False):
         now=self.clock();post=json.loads(job['post']);status=answer.get('status','failed')
         if status not in STATUSES:raise ValueError('invalid_comment_status')
         published=timestamp(post.get('published_at'))
@@ -289,18 +290,25 @@ class Comments:
         with self.transaction():
             current=self.sql('SELECT * FROM comment_jobs WHERE id=?',(job['id'],)).fetchone()
             # Ignore delayed results for a changed URL, cursor, or disabled source.
-            if not current or not current['enabled'] or any(current[k]!=job[k] for k in ('post','cursor','checked','status')):return 0
+            if not current or not current['enabled'] or any(current[k]!=job[k] for k in ('post','cursor','checked','status')):
+                return (0,False) if with_deferral else 0
             before=self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE post_id=?',(post['id'],)).fetchone()['n']
-            changed=self.upsert(post,answer.get('rows',[]),now,status)
+            changed,deferred=self.upsert(post,answer.get('rows',[]),now,status,with_deferral=True)
             after=self.sql('SELECT COUNT(*) AS n FROM collected_comments WHERE post_id=?',(post['id'],)).fetchone()['n']
             previous=self.sql('SELECT * FROM comment_activity WHERE id=?',(post['id'],)).fetchone()
             activity=dict(previous) if previous else dict(last_new=0,quiet_scans=0,new_count=0)
             activity['new_count']=after-before
             if after>before:activity.update(last_new=now,quiet_scans=0)
-            elif status in ('success','partial') and not cursor:activity['quiet_scans']+=1
+            elif not deferred and status in ('success','partial') and not cursor:activity['quiet_scans']+=1
             self.sql('''INSERT INTO comment_activity VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 last_new=excluded.last_new,quiet_scans=excluded.quiet_scans,new_count=excluded.new_count''',
                 (post['id'],activity['last_new'],activity['quiet_scans'],activity['new_count']))
+            if deferred:
+                # Keep the exact input cursor and identity until all returned
+                # bodies fit. Drive publication can reclaim capacity meanwhile.
+                self.sql('UPDATE comment_jobs SET reason=?,due=? WHERE id=?',
+                    ('comment_body_capacity_deferred',now+60,post['id']))
+                return (changed,True) if with_deferral else changed
             wait=delay(age,activity,now,status,failures,cursor,answer.get('retry_after'))
             if failures:wait+=random.uniform(0,30)
             # Access errors preserve continuation; successful full scans reset it.
@@ -313,10 +321,18 @@ class Comments:
                     until_at=CASE WHEN comment_circuits.until_at>excluded.until_at THEN comment_circuits.until_at ELSE excluded.until_at END''',
                     (post['platform'],now+wait))
             self.sql('INSERT INTO comment_lane_turns VALUES(?,1) ON CONFLICT(platform) DO UPDATE SET turns=comment_lane_turns.turns+1',(post['platform'],))
-        return changed
+        return (changed,False) if with_deferral else changed
 
     def tick(self,emit,*,public_only=False):
         # A child overlaps the news cycle. Never wait for comment networking here.
+        if self.deferred_page is not None:
+            job,answer,used=self.deferred_page
+            # The anonymous supervisor has no Drive writer. Let maintenance
+            # drain the buffer before replaying the already-fetched response.
+            if public_only or self.clock()<self.next_scan or self.live_comment_bytes()>=used:return
+            self.deferred_page=None
+            self._accept_page(job,answer,emit)
+            if self.deferred_page is not None:return
         if self.running:
             proc,job,started,output=self.running
             if proc.poll() is None and time.monotonic()-started<45:return
@@ -329,8 +345,8 @@ class Comments:
             if not isinstance(answer,dict) or answer.get('status') not in STATUSES or not isinstance(answer.get('rows',[]),list):
                 answer=dict(status='failed',reason='invalid_adapter_output')
             output.close();self.running=None
-            changed=self.acknowledge(job,answer)
-            emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),reason=answer.get('reason'),platform=json.loads(job['post'])['platform'])
+            self._accept_page(job,answer,emit)
+            if self.deferred_page is not None:return
         if self.clock()<self.next_scan:return
         if not public_only:self.next_scan=self.clock()+15
         jobs=self.due(16,platforms=PUBLIC_POLL_PLATFORMS) if public_only else self.due(16)
@@ -373,7 +389,19 @@ class Comments:
                     self.acknowledge(job,dict(status='failed',reason='adapter_process_failed'))
                 break
 
+    def _accept_page(self,job,answer,emit):
+        changed,deferred=self.acknowledge(job,answer,with_deferral=True)
+        platform=json.loads(job['post'])['platform']
+        if deferred:
+            self.deferred_page=(job,answer,self.live_comment_bytes())
+            self.next_scan=self.clock()+15
+            emit('comments_capacity_deferred',changed=changed,platform=platform)
+            return
+        emit('comments_checked',checked=1,changed=changed,status=answer.get('status'),
+             reason=answer.get('reason'),platform=platform)
+
     def close(self):
+        self.deferred_page=None
         if self.running:
             proc,_,_,output=self.running
             if proc.poll() is None:terminate(proc)

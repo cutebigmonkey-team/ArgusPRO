@@ -13,7 +13,7 @@ class CommentMaintenanceTests(unittest.TestCase):
         return CommentMaintenance(db,SimpleNamespace(index=index),emit,guard,clock),rows,clock
 
     def test_bounded_sweep_and_hints_preserve_progress(self):
-        maintenance,rows,clock=self.fixture();comments=Mock()
+        maintenance,rows,clock=self.fixture();comments=Mock(sync=Mock(return_value=set()))
         with patch('comments_store.Comments',return_value=comments):
             maintenance.step([]);self.assertFalse(maintenance.complete)
             self.assertEqual(len(comments.sync.call_args.args[0]),128)
@@ -38,6 +38,20 @@ class CommentMaintenanceTests(unittest.TestCase):
         with patch('comments_store.Comments',return_value=comments):maintenance.step([])
         self.assertIsNone(maintenance.cursor);self.assertIn('00001',maintenance.hints)
         self.assertEqual(maintenance.status,'degraded')
+
+    def test_capacity_deferral_retains_hint_and_sweep_cursor(self):
+        maintenance,_,_=self.fixture(2)
+        comments=Mock(sync=Mock(side_effect=[{'00001'},{'00001'},set(),set()]))
+        maintenance.dirty(['00001'])
+        with patch('comments_store.Comments',return_value=comments):
+            maintenance.step([])
+            self.assertIsNone(maintenance.cursor)
+            self.assertIn('00001',maintenance.hints)
+            self.assertFalse(maintenance.complete)
+            self.assertEqual(maintenance.status,'partial')
+            maintenance.step([])
+        self.assertNotIn('00001',maintenance.hints)
+        self.assertTrue(maintenance.complete)
 
     def test_hint_capacity_and_lost_session(self):
         maintenance,_,_=self.fixture();maintenance.dirty(map(str,range(10000)))
