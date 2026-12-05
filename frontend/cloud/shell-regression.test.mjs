@@ -152,13 +152,17 @@ test('both feeds use a verified preview without withholding other routes',async(
   assert.ok(workspace.includes('return createWorkspaceData({items,packages:[]},null'));
   const enter=workspace.slice(workspace.indexOf('async function enterWorkspace'),workspace.indexOf('function optionalReadError'));
   assert.ok(enter.indexOf('void requestStartupFeed(current)')>=0 && enter.indexOf('void requestStartupFeed(current)')<enter.indexOf('await ensureApp()'));
+  assert.ok(enter.includes('if(!deferArchiveHere())demandHistory();'));
+  assert.ok(workspace.includes('if(!archiveDemanded&&deferArchiveHere())'));
+  assert.ok(workspace.includes("q.get('cursor')&&!preview?.nextCursor"));
+  assert.ok(workspace.includes('drive.readRecentTail('));
   assert.match(workspace,/if\(scheduled&&!details&&onFeedRoute\(\)&&recentIndexAvailable/);
   assert.ok(body.indexOf('const snapshot=await livePromise;')<body.lastIndexOf('applyInitialArchive(snapshot)'));
   assert.ok(body.includes('initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;'));
   assert.ok(workspace.includes('initialFeedPending||startupFeedBlocked'));
   assert.ok(workspace.includes('startupFeedResponse?.(path)'));
   assert.ok(workspace.includes(".dsns-res-header':'.page-header"));
-  assert.ok(workspace.includes('archive.hidden=!startupFeedBlocked||loading'));
+  assert.ok(workspace.includes('archive.hidden=deferred?false:!startupFeedBlocked||loading'));
   assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
 });
 
