@@ -3,8 +3,18 @@ on:
   pull_request:
     paths:
       - 'ops/drive/**'
+      - 'ops/collect/**'
+      - 'ops/ai/**'
+      - 'ops/local-storage/*.py'
+      - 'ops/crawlee-cloud/light-http/server.py'
+      - 'ops/validation/comments-ui/**'
+      - 'backend/src/platforms/*Adapter.cpp'
+      - '.dockerignore'
       - 'ops/hostless/**'
       - '.github/workflows/hostless-stabilization.yml'
+  push:
+    branches:
+      - recovery/hostless-minimal-oom
 permissions:
   contents: read
 jobs:
@@ -50,3 +60,20 @@ jobs:
                   if not result.wasSuccessful() or result.skipped or not result.testsRun:
                       raise SystemExit(f'unverified: {path}/{name}')
           PY
+  production-image:
+    name: Full Hostless production Docker build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the production target and all release gates
+        run: |
+          docker build --progress=plain --file ops/hostless/Dockerfile \
+            --target production --build-arg "ARGUS_SOURCE_SHA=$GITHUB_SHA" \
+            --tag argus-hostless-ci:verified .
+      - name: Check both build receipts without network
+        run: |
+          docker run --rm --network=none --entrypoint python argus-hostless-ci:verified -c \
+            'from pathlib import Path; files = ("comments-backend-verified.json", "comments-ui-verified.json"); assert all((Path("/app") / f).is_file() for f in files); assert not Path("/app/ops/crawlee-cloud/light-http/server.py").exists()'

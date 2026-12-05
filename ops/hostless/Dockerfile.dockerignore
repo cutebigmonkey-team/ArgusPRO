@@ -8,6 +8,9 @@
 !ops/local-storage/*.py
 !ops/hostless/
 !ops/hostless/**
+!ops/crawlee-cloud/
+!ops/crawlee-cloud/light-http/
+!ops/crawlee-cloud/light-http/server.py
 !ops/ai/
 !ops/ai/**
 !ops/validation/
