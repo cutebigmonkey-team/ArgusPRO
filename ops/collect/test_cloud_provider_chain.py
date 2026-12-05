@@ -384,7 +384,7 @@ class CloudProviderChainTests(unittest.TestCase):
                 body = run.call_args.args[3]
                 self.assertEqual('profiles' in body, specialized)
                 self.assertEqual('startUrls' in body, not specialized)
-                self.assertNotIn('sync_only', run.call_args.kwargs)
+                self.assertEqual(run.call_args.kwargs.get('sync_only', False), specialized)
                 if specialized:
                     self.assertEqual(reserve.call_args.kwargs['charge'], min(cap, 0.05))
                     self.assertEqual(run.call_args.kwargs['max_charge_usd'], min(cap, 0.05))
@@ -484,6 +484,135 @@ class CloudProviderChainTests(unittest.TestCase):
                 self.assertEqual(sorted(x for v in seen if v != ['tag'] for x in v), sorted(s['id'] for s in sources))
                 self.assertEqual([r[0][0]['source_id'] for r in results], ['tag', '0', *(s['id'] for s in sources)])
                 self.assertTrue(all(r[1] == 'ok' for r in results))
+
+    def test_clockworks_sync_unavailable_does_not_post_twice_for_one_reservation(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        for status in ('http_404', 'http_405', 'http_501'):
+            with self.subTest(status=status), \
+                    patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}, clear=True), \
+                    patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)) as reserve, \
+                    patch.object(chain, '_apify_release'), \
+                    patch('source_adapters.http_json', side_effect=ValueError(status)) as transport:
+                rows, attempt = asyncio.run(
+                    chain.try_provider('apify', chain.apify_base(), 'fixture', [source], 3))
+                self.assertEqual((rows, attempt['status']), ({'abc': []}, status))
+                reserve.assert_called_once_with('fixture', ['abc'], charge=0.05)
+                transport.assert_called_once()
+                self.assertTrue(transport.call_args.args[0].endswith('/run-sync-get-dataset-items'))
+                self.assertEqual(transport.call_args.kwargs['params']['maxTotalChargeUsd'], 0.05)
+
+    def test_clockworks_tiktok_preserves_native_publisher_walls(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        env = {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1', 'ARGUS_CLOUD_PROVIDERS': '1',
+               'ARGUS_CLOUD_PLATFORMS': 'tiktok', 'ARGUS_CLOUD_APIFY_PRIMARY': ''}
+        for wall in ('http_401', 'http_403', 'http_429', 'login_required', 'challenge_required', 'robots_denied'):
+            # The outer status can be a generic "empty" even if an earlier
+            # native attempt saw an explicit publisher access restriction.
+            for actual in (wall, 'no_public_posts'):
+                with self.subTest(wall=wall, actual=actual), patch.dict(os.environ, env, clear=True), \
+                        patch('run.collect_existing', new_callable=AsyncMock) as native, \
+                        patch.object(chain, 'collect', new_callable=AsyncMock) as cloud:
+                    native.return_value = ([], actual, [{'tool': 'public_embed', 'status': wall}])
+                    _, status, _ = asyncio.run(collect_source(None, source, 3, actor_token='fixture'))
+                    self.assertEqual(status, actual)
+                    cloud.assert_not_awaited()
+        with patch.dict(os.environ, env, clear=True), \
+                patch('run.collect_existing', new_callable=AsyncMock, return_value=([], 'no_public_posts', [])), \
+                patch.object(chain, 'collect', new_callable=AsyncMock, return_value=([], 'provider_auth_rejected', [])) as cloud:
+            asyncio.run(collect_source(None, source, 3, actor_token='fixture'))
+            cloud.assert_awaited_once()
+
+    async def _clockworks_interrupted_cohort(self, where):
+        env = {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1', 'ARGUS_CLOUD_PROVIDERS': '1',
+               'ARGUS_CLOUD_PLATFORMS': 'tiktok', 'ARGUS_CLOUD_ACTOR_BATCH_SIZE': '3',
+               'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS': '15'}
+        sources = [{'platform': 'tiktok', 'id': str(i), 'url': f'https://www.tiktok.com/@handle_{i}'}
+                   for i in range(6)]
+        dispatch_started, stop_dispatch = asyncio.Event(), asyncio.Event()
+        calls = []
+        async def dispatch(batch, limit, **kwargs):
+            ids = [source['id'] for source in batch]
+            calls.append(ids)
+            if ids[0] == '0':
+                dispatch_started.set()
+                await stop_dispatch.wait()
+                raise RuntimeError('fixture provider fault')
+            return {sid: [{'source_id': sid}] for sid in ids}, 'ok', []
+        with patch.dict(os.environ, env, clear=True), patch.object(chain, '_BATCH_LOCK', asyncio.Lock()), \
+                patch.object(chain, '_BATCH_WAITERS', {}), patch.object(chain, 'collect_batch', side_effect=dispatch):
+            def launch(index):
+                return asyncio.create_task(chain.collect(sources[index], 3))
+            leader = launch(0)
+            await asyncio.sleep(0)  # leader owns the waiting gate
+            peers = [launch(1)]
+            await asyncio.sleep(0)
+            gate = chain._BATCH_WAITERS[('tiktok', True)]
+            self.assertEqual(set(gate['futures']), {'0', '1'})
+            if where == 'before_dispatch':
+                self.assertFalse(dispatch_started.is_set())
+            else:
+                peers.append(launch(2))
+                await asyncio.wait_for(dispatch_started.wait(), 1)
+            if where == 'provider_fault':
+                stop_dispatch.set()
+                with self.assertRaisesRegex(RuntimeError, 'fixture provider fault'):
+                    await leader
+                expected = 'collection_failed'
+            else:
+                leader.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await leader
+                expected = 'timeout'
+            self.assertEqual(await asyncio.wait_for(asyncio.gather(*peers), 1), [([], expected, [])]*len(peers))
+            self.assertEqual(calls, [] if where == 'before_dispatch' else [['0', '1', '2']])
+            self.assertTrue(gate['closed'])
+            self.assertNotIn(('tiktok', True), chain._BATCH_WAITERS)
+            # The failure did not consume or overwrite a replacement cohort.
+            results = await asyncio.wait_for(asyncio.gather(*(launch(i) for i in (3, 4, 5))), 1)
+            self.assertEqual([row[0][0]['source_id'] for row in results], ['3', '4', '5'])
+            self.assertEqual(calls[-1], ['3', '4', '5'])
+
+    def test_clockworks_leader_cancel_before_dispatch_resolves_waiters(self):
+        asyncio.run(self._clockworks_interrupted_cohort('before_dispatch'))
+
+    def test_clockworks_leader_cancel_while_dispatching_resolves_waiters(self):
+        asyncio.run(self._clockworks_interrupted_cohort('during_dispatch'))
+
+    def test_clockworks_leader_fault_resolves_waiters(self):
+        asyncio.run(self._clockworks_interrupted_cohort('provider_fault'))
+
+    def test_clockworks_cancelling_active_actor_keeps_reservation_without_retry(self):
+        env = {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1', 'ARGUS_CLOUD_PROVIDERS': '1',
+               'ARGUS_CLOUD_PLATFORMS': 'tiktok', 'ARGUS_CLOUD_ACTOR_BATCH_SIZE': '2',
+               'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS': '15'}
+        started, allow_response = threading.Event(), threading.Event()
+        sources = [{'platform': 'tiktok', 'id': str(i), 'url': f'https://www.tiktok.com/@handle_{i}'}
+                   for i in range(2)]
+        def fake_actor(*args, **kwargs):
+            started.set()
+            if not allow_response.wait(timeout=5):
+                raise TimeoutError()
+            return []
+        async def exercise():
+            leader = asyncio.create_task(chain.collect(sources[0], 3, apify_token='fixture'))
+            await asyncio.sleep(0)
+            peer = asyncio.create_task(chain.collect(sources[1], 3, apify_token='fixture'))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                leader.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await leader
+                self.assertEqual(await asyncio.wait_for(peer, 1), ([], 'timeout', []))
+            finally:
+                allow_response.set()
+        with patch.dict(os.environ, env, clear=True), patch.object(chain, '_BATCH_LOCK', asyncio.Lock()), \
+                patch.object(chain, '_BATCH_WAITERS', {}), \
+                patch.object(chain, '_apify_reserve', return_value=(True, '', 0.05)) as reserve, \
+                patch.object(chain, '_apify_release') as release, patch.object(chain, 'run_actor', side_effect=fake_actor) as run:
+            asyncio.run(exercise())
+            reserve.assert_called_once_with('fixture', ['0', '1'], charge=0.05)
+            run.assert_called_once()
+            release.assert_not_called()
 
     def test_clockworks_keeps_ambiguous_charge_reserved(self):
         source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
