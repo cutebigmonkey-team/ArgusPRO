@@ -49,14 +49,14 @@ async function ensureMaps() {
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const passwordPanel = document.getElementById('login-password');
-const passwordFields = document.getElementById('password-fields');
+const passwordSubmit = document.getElementById('signin-password');
 const passwordAvailability = document.getElementById('password-availability');
 const loginMethods = document.getElementById('login-methods');
 const changePanel = document.getElementById('login-change-password');
 const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
-let passwordProbeDone = false;
+let passwordSubmitting = false;
 function showLoginPanel(mode='google') {
   const changing = mode === 'change';
   loginMethods.hidden = changing;
@@ -185,10 +185,8 @@ function stopLoginWait(kind) {
 }
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
-  const enabled = passwordProbeDone && canUsePassword();
-  passwordFields.disabled = !enabled;
-  passwordAvailability.textContent = !passwordProbeDone ? 'Перевіряю доступність входу за паролем…' :
-    enabled ? '' : 'Вхід за паролем тимчасово недоступний.';
+  passwordSubmit.disabled = passwordSubmitting || !canUsePassword();
+  passwordAvailability.textContent = canUsePassword() ? '' : 'Вхід за паролем тимчасово недоступний.';
   if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
@@ -767,10 +765,11 @@ button.onclick = async () => {
 document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout('',{revoke:true});
 passwordPanel.addEventListener('submit', async event => {
   event.preventDefault();
-  if(!passwordProbeDone || !canUsePassword() || passwordFields.disabled) return;
+  if(passwordSubmitting || !canUsePassword()) return;
+  passwordSubmitting = true;
   const current = generation;
-  const submit = passwordPanel.querySelector('button[type=submit]');
-  submit.disabled = true; passwordError.textContent = '';
+  syncLoginButtons();
+  passwordError.textContent = '';
   startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
   try {
     const username = document.getElementById('login-username').value;
@@ -791,7 +790,7 @@ passwordPanel.addEventListener('submit', async event => {
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) passwordError.textContent = e.message;
-  } finally {stopLoginWait(); submit.disabled = false;}
+  } finally {passwordSubmitting = false; stopLoginWait(); syncLoginButtons();}
 });
 changePanel.addEventListener('submit', async event => {
   event.preventDefault();
@@ -1162,13 +1161,9 @@ void restorePasswordWorkspace();
 startRuntimePerf();
 startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
-void drive.probePasswordAuth().finally(()=>{
-  passwordProbeDone = true;
-  syncLoginButtons();
-});
 drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
   stopLoginWait('boot');
-  if(passwordProbeDone && canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
+  if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
   syncLoginButtons();
 });
