@@ -6,11 +6,12 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import ssl
 import sys
 import time
 from hashlib import md5, sha256
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,6 +21,7 @@ from drive_catalog_access import CAP, MD5, PERMISSION, STRONG, binding_input, ch
 PRODUCT_CAP = 20 * 1024 * 1024
 ZIP_CAP = PRODUCT_CAP + CAP + 4096
 META_CAP = 8192
+MULTIPART_CAP = 5_000_000
 SIZE = re.compile(r'[1-9][0-9]{0,8}\Z')
 SESSION = re.compile(r'[A-Za-z0-9_-]{8,512}\Z')
 FILE = '/drive/v2/files/'
@@ -34,14 +36,26 @@ def route(path, **kwargs):
 
 
 def session_path(value):
-    url = urlsplit(value or '')
+    # Use only the documented Google Drive create origin and same base path,
+    # never a server-provided resource path or an authenticated redirect.
+    error = 'backup_upload_location_unconfirmed'
+    require(isinstance(value, str) and 1 <= len(value) <= 2048
+            and all(33 <= ord(c) <= 126 for c in value), error)
+    try:
+        url = urlsplit(value)
+        parts = parse_qsl(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=3)
+    except ValueError:
+        raise Stop(error) from None
+    fields = dict(parts)
+    expected = {'uploadType','upload_id'}
     require(url.scheme == 'https' and url.netloc == HOST and url.path == UPLOAD
-            and not url.fragment, 'backup_upload_location_unconfirmed')
-    fields = parse_qs(url.query, strict_parsing=True, max_num_fields=2)
-    require(set(fields) == {'uploadType', 'upload_id'} and fields['uploadType'] == ['resumable']
-            and len(fields['upload_id']) == 1 and SESSION.fullmatch(fields['upload_id'][0]),
-            'backup_upload_location_unconfirmed')
-    return route(UPLOAD, uploadType='resumable', upload_id=fields['upload_id'][0])
+            and not url.fragment and len(fields) == len(parts)
+            and all(re.fullmatch(r'[A-Za-z0-9_-]+=[A-Za-z0-9_-]+', frag) for frag in url.query.split('&'))
+            and set(fields) in (expected, expected | {'upload_protocol'})
+            and fields['uploadType'] == 'resumable'
+            and fields.get('upload_protocol', 'resumable') == 'resumable'
+            and SESSION.fullmatch(fields['upload_id']), error)
+    return url.path + '?' + url.query
 
 
 def request_uri(method, path, *, verify_only=False):
@@ -55,7 +69,7 @@ def request_uri(method, path, *, verify_only=False):
                  or any(re.fullmatch(re.escape(prefix) + r'[A-Za-z0-9_-]{8,160}(?:/permissions)?',
                                      url.path) for prefix in (FILE, FILES + '/')))
     elif method == 'POST':
-        valid = (url.path == UPLOAD and fields == {'uploadType': ['resumable']})
+        valid = (url.path == UPLOAD and fields in ({'uploadType': ['resumable']}, {'uploadType': ['multipart']}))
     elif method == 'PUT':
         valid = url.path == UPLOAD and session_path('https://' + HOST + path) == path
     else:
@@ -78,7 +92,7 @@ class BackupTransport:
             require(data is None and headers is None, 'backup_recovery_write_forbidden')
         info = {'Authorization': 'Bearer ' + self.token, 'Accept-Encoding': 'identity'}
         info.update(headers or {})
-        timeout = 20 if method == 'PUT' or limit > META_CAP else 8
+        timeout = 20 if method == 'PUT' or limit > META_CAP or (data and len(data) > META_CAP) else 8
         conn = http.client.HTTPSConnection(HOST, timeout=timeout, context=ssl.create_default_context())
         try:
             conn.request(method, path, body=data, headers=info)
@@ -102,6 +116,67 @@ def package(pointer, product):
     data = output.getvalue()
     require(len(data) <= ZIP_CAP, 'backup_package_bound')
     return data
+
+
+def write_new(req, ident, name, data, state):
+    """Initiate one create; after any ambiguity only the caller's GET may confirm it."""
+    info = json.dumps({'id': ident, 'name': name, 'mimeType': MIME},
+                      separators=(',', ':')).encode()
+    boundary = 'argus_' + secrets.token_hex(16)
+    delimiter = ('--' + boundary).encode()
+    prefix = delimiter + b'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'
+    media = b'\r\n' + delimiter + b'\r\nContent-Type: application/zip\r\n\r\n'
+    suffix = b'\r\n' + delimiter + b'--\r\n'
+    total = len(prefix) + len(info) + len(media) + len(data) + len(suffix)
+    failures = (OSError, http.client.HTTPException, Stop, ValueError)
+
+    def acknowledged(status, raw):
+        if status not in (200, 201):
+            return False
+        try:
+            return obj(raw).get('id') == ident
+        except (ValueError, TypeError, Stop):
+            return False
+
+    if total <= MULTIPART_CAP:
+        require(delimiter not in data, 'backup_multipart_boundary_conflict')
+        # Documented Drive multipart create: metadata and bytes sent once.
+        state['write_attempted'] = True
+        try:
+            status, raw, _ = req('POST', route(UPLOAD, uploadType='multipart'),
+                                 data=prefix+info+media+data+suffix,
+                                 headers={'Content-Type': f'multipart/related; boundary={boundary}'})
+        except failures:
+            state['write_stage'] = 'backup_multipart_transport_unconfirmed'
+            return
+        state['write_stage'] = ('backup_multipart_acknowledged' if acknowledged(status, raw)
+                                else 'backup_multipart_response_unconfirmed')
+        return
+
+    state['write_attempted'] = True
+    try:
+        status, raw, location = req('POST', route(UPLOAD, uploadType='resumable'),
+                                    data=info, headers={'Content-Type': 'application/json',
+                                    'X-Upload-Content-Type': MIME, 'X-Upload-Content-Length': str(len(data))})
+    except failures:
+        state['write_stage'] = 'backup_resumable_init_transport_unconfirmed'
+        return
+    if status != 200 or raw:
+        state['write_stage'] = 'backup_resumable_init_response_unconfirmed'
+        return
+    try:
+        target = session_path(location)
+    except Stop:
+        state['write_stage'] = 'backup_resumable_init_location_unconfirmed'
+        return
+    try:
+        status, raw, _ = req('PUT', target, data=data,
+                             headers={'Content-Type': MIME, 'Content-Length': str(len(data))})
+    except failures:
+        state['write_stage'] = 'backup_resumable_content_transport_unconfirmed'
+        return
+    state['write_stage'] = ('backup_resumable_content_acknowledged' if acknowledged(status, raw)
+                            else 'backup_resumable_content_response_unconfirmed')
 
 
 def backup(probe, req, binding, client, state, *, verify_only=False):
@@ -218,39 +293,38 @@ def backup(probe, req, binding, client, state, *, verify_only=False):
     data = package(pointer_raw, product_raw)
     # Name enables idempotency across workflow reruns; it remains in owner-only My Drive.
     name = 'argus-typesafe-catalog-backup-' + sha256(pointer_raw).hexdigest() + '.zip'
-    listing = obj(get(FILES, 'backup_lookup', fields='nextPageToken,incompleteSearch,files(id,name)',
-                      q=f"'root' in parents and name = '{name}' and trashed = false",
-                      corpora='user', spaces='drive', pageSize='2'))
-    rows = listing.get('files')
-    require(not listing.get('nextPageToken') and listing.get('incompleteSearch') is not True
-            and isinstance(rows, list) and len(rows) <= 1, 'backup_lookup_not_unique')
-    recovered = bool(rows)
-    if verify_only and not recovered:
-        raise Stop('backup_not_found_in_scoped_root')
-    if recovered:
-        require(isinstance(rows[0], dict) and rows[0].get('name') == name, 'backup_lookup_identity')
-        ident = rows[0].get('id')
-    else:
-        ids = obj(get(FILES + '/generateIds', 'backup_generate_id', count='1', space='drive')).get('ids')
-        require(isinstance(ids, list) and len(ids) == 1, 'backup_generated_id_unconfirmed')
-        ident = ids[0]
-    require(isinstance(ident, str) and IDENT.fullmatch(ident) and ident not in (parent, pointer, product_id),
-            'backup_generated_id_unconfirmed')
+    def locate():
+        listing = obj(get(FILES, 'backup_lookup', fields='nextPageToken,incompleteSearch,files(id,name)',
+                          q=f"'root' in parents and name = '{name}' and trashed = false",
+                          corpora='user', spaces='drive', pageSize='2'))
+        rows = listing.get('files')
+        require(not listing.get('nextPageToken') and listing.get('incompleteSearch') is not True
+                and isinstance(rows, list) and len(rows) <= 1, 'backup_lookup_not_unique')
+        if not rows:
+            return None
+        require(isinstance(rows[0], dict) and rows[0].get('name') == name
+                and isinstance(rows[0].get('id'), str) and IDENT.fullmatch(rows[0]['id']),
+                'backup_lookup_identity')
+        return rows[0]['id']
+
+    ident = locate()
+    recovered = ident is not None
     if not recovered:
-        require(not verify_only, 'backup_recovery_write_forbidden')
-        state['write_attempted'] = True
-        status, _, location = req('POST', route(UPLOAD, uploadType='resumable'),
-                                  limit=0, data=json.dumps({'id': ident, 'name': name, 'mimeType': MIME}).encode(),
-                                  headers={'Content-Type': 'application/json',
-                                           'X-Upload-Content-Type': MIME, 'X-Upload-Content-Length': str(len(data))})
-        require(status == 200, 'backup_upload_initiation_unconfirmed')
-        target = session_path(location)
-        # Send exactly one content operation. A timeout, 308, or 409 goes
-        # straight to verification of the pre-generated ID, never to another upload.
-        try:
-            req('PUT', target, data=data, headers={'Content-Type': MIME, 'Content-Length': str(len(data))})
-        except (OSError, http.client.HTTPException, Stop):
-            pass
+        require(not verify_only, 'backup_not_found_in_scoped_root')
+        ids = obj(get(FILES + '/generateIds', 'backup_generate_id', count='1', space='drive')).get('ids')
+        require(isinstance(ids, list) and len(ids) == 1 and isinstance(ids[0], str)
+                and IDENT.fullmatch(ids[0]) and ids[0] not in (parent, pointer, product_id),
+                'backup_generated_id_unconfirmed')
+        stable_pointer()
+        # Last duplicate check under the protected workflow's concurrency group.
+        ident = locate()
+        recovered = ident is not None
+        if not recovered:
+            ident = ids[0]
+            write_new(req, ident, name, data, state)
+    require(ident not in (parent, pointer, product_id), 'backup_generated_id_unconfirmed')
+    # Same generated ID readback follows ACK or any initiation/content ambiguity.
+    # Do not repeat a POST, PUT, or resume an upload session here.
     copied_meta = meta(ident, 'backup_copy', name, ZIP_CAP, owner_only=True)
     owner = {k: v for k, v in archive_acl.items() if v == 'owner'}
     require(acl(ident) == owner, 'backup_copy_not_owner_only')
@@ -300,6 +374,8 @@ def main():
                   'reason': 'backup_transport_or_shape_unconfirmed'}
     if verify_only:
         result['recovery_read_only'] = True
+    if 'write_stage' in state:
+        result['backup_write_stage'] = state['write_stage']
     result.update(backup_write_attempted=state['write_attempted'], archive_mutations=0, provider_requests=0)
     print(json.dumps(result, sort_keys=True))
     return 0 if result['status'] == 'catalog_backup_verified' else 1
