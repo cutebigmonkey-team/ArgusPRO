@@ -69,6 +69,19 @@ export function createJournal() {
 // caller's loader verifies each immutable page's SHA before decoding it.
 // Journal arrival order is not publication order: late historical imports
 // never belong in the first screen.
+const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
+const SOURCE_TIME=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+export function startupPlatformRows(index, supplemental, platform) {
+  const rows=new Map();
+  for(const post of supplemental)if(post.platform===platform)rows.set(post.id,post);
+  // Compact index is writer-derived and has priority on conflicting versions.
+  for(const post of index){
+    rows.delete(post.id);
+    if(post.platform===platform)rows.set(post.id,post);
+  }
+  return [...rows.values()];
+}
 export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPages=3,onReady}={}) {
   let cursor=head, expected=head?.last;
   const rows=new Map();
@@ -79,8 +92,19 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
       const date=Date.parse(p.published_at);
       if(Number.isFinite(date)&&now-86400000<=date&&date<=now)dated.push({p,date});
     }
-    const counts={general:0,dsns:0};
-    return dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id)).filter(({p})=>++counts[p.origin]<=100).map(({p})=>p);
+    const counts={general:0,dsns:0}, platformCounts=new Map(), platforms=new Map();
+    const items=[];
+    for(const {p} of dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id))){
+      if(++counts[p.origin]<=100)items.push(p);
+      if(!STARTUP_FILTER_PLATFORMS.has(p.platform)||!SOURCE_TIME.test(p.published_at)||
+         ![null,'source','exact'].includes(p.published_at_precision??null))continue;
+      const key=p.origin+':'+p.platform, n=platformCounts.get(key)||0;
+      if(n>=50)continue;
+      platformCounts.set(key,n+1);
+      if(!platforms.has(p.platform))platforms.set(p.platform,[]);
+      platforms.get(p.platform).push(p);
+    }
+    return {items,platforms};
   }
   for(let n=0;cursor&&n<maxPages;n++){
     if(!fileId(cursor.id)||!(/^[a-f0-9]{64}$/).test(cursor.sha)||
@@ -103,9 +127,12 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
       if(row.id&&!rows.has(row.id))rows.set(row.id,row);
     }
     expected=cursor.first-1;cursor=page.previous;
-    onReady?.(recentRows());
+    if(onReady){
+      const {items,platforms}=recentRows();
+      onReady(items,platforms);
+    }
   }
-  return recentRows();
+  return recentRows().items;
 }
 
 // A missing optional index must not send this tab into a minutes-long wait

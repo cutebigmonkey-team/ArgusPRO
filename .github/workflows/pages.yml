@@ -9,6 +9,12 @@ on:
       - 'ops/package_archive.py'
       - 'ops/package_cloud.py'
       - '.github/workflows/pages.yml'
+  pull_request:
+    branches: [frontend_argusPRO]
+    paths:
+      - 'frontend/**'
+      - 'ops/package_cloud.py'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
     inputs:
       edition:
@@ -48,6 +54,7 @@ jobs:
           node --test frontend/cloud/catalog.test.mjs
           node --check frontend/cloud/workspace.mjs
           node --test frontend/cloud/workspace-data.test.mjs
+          node --test frontend/cloud/feed-cache.test.mjs frontend/cloud/platform-startup-preview.test.mjs
           node --test frontend/cloud/shell-regression.test.mjs
           node --test frontend/cloud/site-sources.test.mjs
           node --test frontend/cloud/keywords.test.mjs
