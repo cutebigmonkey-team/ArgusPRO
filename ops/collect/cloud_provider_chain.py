@@ -1158,7 +1158,7 @@ async def try_provider(name, base, token, sources, limit):
             return {s['id']: [] for s in sources}, attempt
     attempt['actor_id'] = actor
     try:
-        options={'sync_only':True} if pinned_x else {}
+        options={'sync_only':True} if pinned_x or pinned_tiktok else {}
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge, **options)
@@ -1293,6 +1293,20 @@ def _source_result(sid, by_source, status, attempts):
     return items, status, own_attempts
 
 
+async def _fail_tiktok_gate(key, gate, status):
+    # A source deadline can cancel the leader both before dispatch and after
+    # the synchronous paid request has moved to a background thread. Retire
+    # only this cohort. No retry or budget reconciliation belongs here.
+    async with _BATCH_LOCK:
+        gate['closed'] = True
+        if _BATCH_WAITERS.get(key) is gate:
+            _BATCH_WAITERS.pop(key)
+        gate['event'].set()
+        for future in gate['futures'].values():
+            if not future.done():
+                future.set_result(([], status, []))
+
+
 async def collect(source, limit, *, crawlee_token=None, apify_token=None):
     """Return (items, status, attempts). Empty items means keep/return to native.
 
@@ -1353,24 +1367,37 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None):
             gate['event'].set()
 
     if is_leader:
-        if not ready:
-            try:
-                await asyncio.wait_for(gate['event'].wait(), timeout=batch_wait_seconds())
-            except asyncio.TimeoutError:
-                pass
-        async with _BATCH_LOCK:
-            batch_sources = list(gate['sources'])
-            futures = dict(gate['futures'])
-            gate['closed'] = True
-            if _BATCH_WAITERS.get(batch_key) is gate:
-                _BATCH_WAITERS.pop(batch_key)
-        gate['event'].set()
-        by_source, status, attempts = await collect_batch(
-            batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
-        for sid, fut in futures.items():
-            if not fut.done():
-                fut.set_result(_source_result(sid, by_source, status, attempts))
-        return _source_result(source['id'], by_source, status, attempts)
+        settled = False
+        failure = 'collection_failed'
+        try:
+            if not ready:
+                try:
+                    await asyncio.wait_for(gate['event'].wait(), timeout=batch_wait_seconds())
+                except asyncio.TimeoutError:
+                    pass
+            async with _BATCH_LOCK:
+                batch_sources = list(gate['sources'])
+                futures = dict(gate['futures'])
+                gate['closed'] = True
+                if _BATCH_WAITERS.get(batch_key) is gate:
+                    _BATCH_WAITERS.pop(batch_key)
+            gate['event'].set()
+            by_source, status, attempts = await collect_batch(
+                batch_sources, limit, crawlee_token=crawlee_token, apify_token=apify_token)
+            own = _source_result(source['id'], by_source, status, attempts)
+            for sid, fut in futures.items():
+                if not fut.done():
+                    fut.set_result(_source_result(sid, by_source, status, attempts))
+            settled = True
+            return own
+        except asyncio.CancelledError:
+            failure = 'timeout'
+            raise
+        finally:
+            if pinned_tiktok and not settled:
+                # Preserve leader cancellation; a second cancel must not stop
+                # the cleanup that releases shielded peer waiters.
+                await asyncio.shield(_fail_tiktok_gate(batch_key, gate, failure))
 
     items, status, attempts = await (asyncio.shield(future) if pinned_tiktok else future)
     return items, status, attempts
