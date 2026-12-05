@@ -77,11 +77,12 @@ let generation = 0, booted = false, refreshTimer, response = null, snapshotDate,
 let sources=[], sourceRevision=0, currentAnalysis=null;
 let publishedAnalytics=null;
 let pendingCritical=new Map();
-let hydrating=false;
+let hydrating=false, archiveDemanded=false;
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=false;
 const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
+const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments';
 function holdStartupPosts(path,hash,pending) {
   if(!pending || !path.startsWith('/api/posts?'))return false;
   const origin=new URLSearchParams(path.split('?')[1]).get('origin');
@@ -244,8 +245,16 @@ window.ArgusCloud = {
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
-    if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked))
-      return startupPlatformPosts(path)||startupFeedResponse?.(path)||JSON.stringify({status:200,body:{posts:[]}});
+    if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked)) {
+      const result=startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
+      if(!archiveDemanded) {
+        const q=new URLSearchParams(path.split('?')[1]);
+        const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
+        if(q.get('search')||q.get('keyword')||q.get('from')||q.get('to')||
+          q.get('cursor')&&!preview?.nextCursor) demandHistory();
+      }
+      return result||JSON.stringify({status:200,body:{posts:[]}});
+    }
     return response(path);
   },
   archiveSnapshot() {
@@ -266,7 +275,7 @@ window.ArgusCloud = {
     feedAutoMore.clear();
     comments.clear();
     generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession({revoke:options.revoke===true}); reports.clear(); response = null;
-    hydrating=false; analysisPending=false;
+    hydrating=false; archiveDemanded=false; analysisPending=false;
     this.keywords = createKeywords();
     pushPost.hide();
     activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
@@ -294,7 +303,7 @@ const mapsRoot = document.getElementById('app-root');
 if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
   sources=rows; activeSnapshot=snapshot; analysisWarning='';
-  archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;
+  archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;archiveDemanded=!pendingArchive;
   startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
@@ -311,7 +320,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   void control.load().then(identity=>{
     if(current!==generation) return;
     feedUnread.bind(identity);
-    if(startupFeedItems)startupFeedResponse=startupResponse(startupFeedItems);
+    if(startupFeedItems){startupFeedResponse=startupResponse(startupFeedItems);if(!archiveDemanded)feedUnread.observe(startupFeedItems);}
     const visible=status.textContent;
     update(activeSnapshot,currentAnalysis,analysisWarning);
     if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
@@ -330,7 +339,8 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
     if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
   }, 1000);
   if(pendingArchive) {
-    void hydrateWorkspace(current);
+    if(!deferArchiveHere())demandHistory();
+    else void ArgusCloud.keywords.refresh();
     void refreshSources(current);
   }
   else void refreshAnalysis(snapshot,current);
@@ -366,6 +376,7 @@ function applyInitialArchive(snapshot) {
 function clearStartupFeed() {
   startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;
   startupJournalPlatforms=null;startupScopedResponses.clear();
+  startupHot=null;startupHotAttempt=null;startupTailKey='';startupTailFlight=null;
 }
 function startupResponse(items) {
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
@@ -395,6 +406,7 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
   if(source==='journal'&&platforms?.size&&head){
     startupJournalPlatforms={head,rows:platforms};
     startupScopedResponses.clear();
+    startupHot?.responses.clear();
   }
   if(source==='journal'&&['index','cache'].includes(startupFeedSource)&&sequence===prior){
     if(platforms?.size&&onFeedRoute()&&booted)redraw();
@@ -405,9 +417,64 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
   startupFeedItems=items;
   startupFeedSource=source;startupFeedHead=head;
   startupFeedResponse=startupResponse(items);
+  if(!archiveDemanded)feedUnread.observe(items);
   startupFeedCounts={general:items.filter(p=>p.origin==='general').length,dsns:items.filter(p=>p.origin==='dsns').length};
   if(onFeedRoute()&&booted)redraw();
   scheduleChrome();
+}
+let startupHot=null,startupHotAttempt=null;
+function hotHeadKey(head) {
+  return head?head.id+':'+head.first+':'+head.last+':'+head.sha:'';
+}
+function startupHotPosts(path) {
+  if(!startupHot||startupHot.key!==hotHeadKey(startupFeedHead))return null;
+  const query=new URL(path,'https://argus.invalid').searchParams;
+  const origin=query.get('origin'), platform=query.get('platform');
+  if(!['general','dsns'].includes(origin)||platform==='reddit')return null;
+  const scope=platform&&platform!=='all'?platform:'all', scopeKey=origin+':'+scope;
+  const {items,byPlatform}=startupHot.feed;
+  if(startupHot.base!==startupFeedResponse){
+    startupHot.base=startupFeedResponse;
+    startupHot.responses.clear();
+  }
+  if(!startupHot.responses.has(scopeKey)){
+    const compact=startupFeedItems.filter(post=>post.origin===origin);
+    const hot=items.filter(post=>post.origin===origin);
+    // Any issued compact cursor must have the same anchor and predecessor
+    // sequence in HOT. Check the whole visible prefix per origin: a shorter
+    // DSNS extension cannot invalidate a compatible General extension.
+    const samePrefix=compact.slice(0,hot.length).every((post,i)=>post.id===hot[i]?.id&&
+      post.published_at===hot[i].published_at);
+    if(!samePrefix||(scope==='all'&&hot.length<compact.length))return null;
+    const journal=hotHeadKey(startupJournalPlatforms?.head)===startupHot.key
+      ?startupJournalPlatforms.rows.get(scope)||[]:[];
+    const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin);
+    const main=hot.length>=compact.length?hot:compact;
+    const rows=scope==='all'?main:startupPlatformRows(main,supplemental,scope);
+    if(!rows.length)return null;
+    startupHot.responses.set(scopeKey,startupResponse(rows));
+  }
+  return startupHot.responses.get(scopeKey)(path);
+}
+function requestHotStartupFeed(current,head) {
+  const key=hotHeadKey(head);
+  if(!key||startupHotAttempt?.key===key)return;
+  const attempt={key};startupHotAttempt=attempt;
+  // The small, already validated index paints first. Only then allow the
+  // optional larger cursor seed to run, independently of the archive replay.
+  setTimeout(async ()=>{
+    const active=()=>current===generation&&startupHotAttempt===attempt&&
+      key===hotHeadKey(startupFeedHead)&&(initialFeedPending||startupFeedBlocked)&&onFeedRoute();
+    if(!active())return;
+    try{
+      const feed=await drive.readHotFeed();
+      if(!active()||!feed?.items.length||key!==hotHeadKey(feed.head))return;
+      startupHot={feed,key,base:null,responses:new Map()};
+      if(booted)redraw();
+    }catch(error){
+      if(active()&&error.status===401)ArgusCloud.logout(error.message);
+    }
+  },350);
 }
 async function restoreCachedFeed(current) {
   try {
@@ -416,6 +483,24 @@ async function restoreCachedFeed(current) {
     const cached=await drive.verifyRecentFeed(envelope);
     if(current===generation&&!startupFeedSource)publishStartupFeed(cached.items,current,'cache',cached.head);
   } catch { /* Network verification runs independently. */ }
+}
+let startupTailKey='',startupTailFlight=null;
+function requestBoundedTail(current,head) {
+  const key=hotHeadKey(head)||'no-index';
+  if(startupTailKey===key||startupTailFlight||archiveDemanded||!onFeedRoute())return;
+  startupTailKey=key;
+  const flight=drive.readRecentTail((items,actual,platforms)=>{
+    if(current===generation&&onFeedRoute()&&!archiveDemanded)
+      publishStartupFeed(items,current,'journal',actual,platforms);
+  }).catch(error=>{
+    if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
+  }).finally(()=>{if(startupTailFlight===flight)startupTailFlight=null;});
+  startupTailFlight=flight;
+}
+function demandHistory() {
+  if(archiveDemanded||!ArgusCloud.authenticated)return;
+  archiveDemanded=true;
+  void hydrateWorkspace(generation);
 }
 const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
 async function requestStartupFeed(current) {
@@ -427,9 +512,12 @@ async function requestStartupFeed(current) {
       recentIndexAvailable=true;
       if(index.envelope)void feedCache.remember(index.envelope);
       publishStartupFeed(index.items,current,'index',index.head);
-    }
+      requestHotStartupFeed(current,index.head);
+      requestBoundedTail(current,index.head);
+    } else requestBoundedTail(current,startupFeedHead);
   }catch(e){
     if(current===generation&&e.status===401)ArgusCloud.logout(e.message);
+    else if(current===generation&&!startupFeedSource)requestBoundedTail(current,null);
     // Failed, absent or not-yet-published indexes retry independently of archive hydration.
   }
 }
@@ -552,6 +640,10 @@ async function refresh({scheduled=false}={}) {
   if(location.hash==='#/comments') void comments.refresh().catch(e=>{
     if(current===generation&&location.hash==='#/comments')status.textContent=e.message;
   });
+  if(!archiveDemanded&&deferArchiveHere()){
+    if(onFeedRoute())void requestStartupFeed(current);
+    return;
+  }
   if(busy || hydrating) return;
   busy=true;
   const load=startFeedLoad(current);
@@ -771,12 +863,13 @@ function syncFeedNotice(app,header) {
   let notice=app.querySelector('.feed-sync-notice:not(.comments-sync-notice)');
   if(!header){notice?.remove();return;}
   const failure=activeSnapshot?.live_degraded;
-  const waitingForFirst=initialFeedPending&&onFeedRoute();
   const previewCount=startupFeedCounts?.[location.hash==='#/dsns'?'dsns':'general']||0;
+  const deferred=initialFeedPending&&!archiveDemanded&&onFeedRoute();
+  const waitingForFirst=initialFeedPending&&onFeedRoute()&&(!deferred||!previewCount);
   const hasItems=Boolean(activeSnapshot?.items?.length)&&!waitingForFirst&&!startupFeedBlocked;
   const showLoad=feedLoad && (feedLoad.initial || feedLoad.total>0 || Date.now()-feedLoad.started>=2000);
   const state=showLoad || feedCatchingUp || waitingForFirst ? 'catching_up' :
-    startupFeedBlocked||hasItems&&(failure||feedReadFailed) ? 'degraded' : '';
+    startupFeedBlocked||hasItems&&(failure||feedReadFailed) ? 'degraded' : deferred?'preview':'';
   if(!state){notice?.remove();return;}
   if(!notice){
     notice=document.createElement('div');notice.className='feed-sync-notice';
@@ -787,14 +880,14 @@ function syncFeedNotice(app,header) {
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn--secondary';
     retry.onclick=()=>void refresh();
     const archive=document.createElement('button');archive.type='button';archive.className='btn btn--secondary';
-    archive.onclick=()=>{startupFeedBlocked=false;clearStartupFeed();redraw();scheduleChrome();};
+    archive.onclick=()=>{if(!archiveDemanded){demandHistory();return;}startupFeedBlocked=false;clearStartupFeed();redraw();scheduleChrome();};
     notice.append(copy,progress,retry,archive);
   }
   if(header.nextElementSibling!==notice)header.after(notice);
   const en=document.documentElement.lang==='en';
   const loading=state==='catching_up';
-  notice.classList.toggle('feed-sync-notice--background',loading&&Boolean(previewCount||hasItems));
-  const text=loading ?
+  notice.classList.toggle('feed-sync-notice--background',(loading||deferred)&&Boolean(previewCount||hasItems));
+  const text=state==='preview'?(en?'Showing the latest verified posts.':'Показано найсвіжіші перевірені публікації.'):loading ?
     (previewCount&&waitingForFirst
       ? (en?'Showing fresh verified posts. Loading the rest…':'Показано свіжі перевірені публікації. Завантажую решту…')
       : hasItems
@@ -817,7 +910,7 @@ function syncFeedNotice(app,header) {
   const retryLabel=en?'Retry':'Спробувати ще';
   if(retry.textContent!==retryLabel)retry.textContent=retryLabel;
   retry.hidden=state!=='degraded';
-  archive.hidden=!startupFeedBlocked||loading||!activeSnapshot?.items?.length;
+  archive.hidden=deferred?false:!startupFeedBlocked||loading||!activeSnapshot?.items?.length;
   const archiveLabel=en?'Show verified archive':'Показати перевірений архів';
   if(archive.textContent!==archiveLabel)archive.textContent=archiveLabel;
   notice.dataset.liveReason=/^(?:(?:head_lookup|head_read|page_read)_http_[45]\d{2}|checksum|missing_head|bad_checkpoint|gap|incomplete|incomplete_page|changed|(?:head_lookup|head_read|page_read|page_invalid|sequence)_unavailable)$/.test(failure||'')?failure:'';
@@ -1017,7 +1110,10 @@ new MutationObserver(scheduleChrome).observe(document.getElementById('app-root')
 new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
   if(pushPost.capture())scheduleChrome();
-  if(ArgusCloud.authenticated&&(initialFeedPending||startupFeedBlocked)&&onFeedRoute())void requestStartupFeed(generation);
+  if(ArgusCloud.authenticated){
+    if((initialFeedPending||startupFeedBlocked)&&onFeedRoute())void requestStartupFeed(generation);
+    else if(location.hash!=='#/archive'&&!deferArchiveHere())demandHistory();
+  }
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });

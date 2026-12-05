@@ -51,10 +51,11 @@ jobs:
           node --test frontend/cloud/coverage.test.mjs
           node --check frontend/cloud/drive.mjs
           node --test frontend/cloud/journal.test.mjs
+          node --test frontend/cloud/hot-startup-preview.test.mjs
           node --test frontend/cloud/catalog.test.mjs
           node --check frontend/cloud/workspace.mjs
           node --test frontend/cloud/workspace-data.test.mjs
-          node --test frontend/cloud/feed-cache.test.mjs frontend/cloud/platform-startup-preview.test.mjs
+          node --test frontend/cloud/feed-cache.test.mjs frontend/cloud/platform-startup-preview.test.mjs frontend/cloud/hot-startup-preview.test.mjs
           node --test frontend/cloud/shell-regression.test.mjs
           node --test frontend/cloud/site-sources.test.mjs
           node --test frontend/cloud/keywords.test.mjs
