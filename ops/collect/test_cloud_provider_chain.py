@@ -1140,6 +1140,77 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(items[0]['canonical_key'], 'threads:Correct')
         self.assertEqual([c['text'] for c in items[0]['public_comments']], ['Correct reply.'])
 
+    def test_instagram_batch_routes_public_cards_with_and_without_a_checkpoint(self):
+        sources = [{'platform':'instagram','id':name,'url':'https://www.instagram.com/'+name+'/'}
+                   for name in ('alpha','beta')]
+        def card(owner, code):
+            return {'id':code,'url':f'https://www.instagram.com/p/{code}/','text':code,
+                    'ownerUsername':owner,'timestamp':'2025-07-02T00:00:00Z'}
+        rows = [card('alpha','Alpha11'), card('beta','Beta222'),
+                dict(card('other','Foreign3'),inputUrl=sources[0]['url']),
+                dict(card('alpha','Forged44'),url='https://www.instagram.com/other/p/Forged44/')]
+        env = {**self.base_env,'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'instagram'}
+        with patch.dict(os.environ,env), patch.object(chain,'crawlee_base',return_value='https://oracle.example/v2'), \
+                patch.object(chain,'run_actor',return_value=rows) as actor, \
+                patch.object(chain,'_apify_reserve',side_effect=AssertionError('unexpected charge')):
+            results = asyncio.run(chain.recover_free_group(sources,4,{'alpha':'2025-07-01T00:00:00Z'},'fixture'))
+        actor.assert_called_once()
+        for key, code in [('alpha','Alpha11'),('beta','Beta222')]:
+            items, status, attempts = results[key]
+            self.assertEqual((status,[i['canonical_key'] for i in items]),('ok',['instagram:'+code]))
+            self.assertEqual(attempts[0]['posts'],1)
+
+    def test_live_limit_counts_distinct_newest_publications(self):
+        paths = {'facebook':('https://www.facebook.com/fixture','/posts/'),
+                 'instagram':('https://www.instagram.com/fixture','https://www.instagram.com/p/'),
+                 'threads':('https://www.threads.com/@fixture','/post/'),
+                 'tiktok':('https://www.tiktok.com/@fixture','/video/'),
+                 'x':('https://x.com/fixture','/status/'),
+                 'vk':('https://vk.com/club100','https://vk.com/wall-100_'),
+                 'ok':('https://ok.ru/group/100','/topic/')}
+        token = chain.depth.bounded_poll.set(True)
+        self.addCleanup(chain.depth.bounded_poll.reset, token)
+        for platform, (profile, permalink) in paths.items():
+            with self.subTest(platform=platform):
+                base = profile + permalink if permalink.startswith('/') else permalink
+                source = {'id':'test', 'platform':platform, 'url':profile}
+                def make(key, stamp):
+                    return {'id':key,'url':base+key,'username':'fixture','text':'A public post.',
+                            'timestamp':stamp,'comments':[{'id':key,'text':'Comment '+key}]}
+                rows = [make('10000','2025-01-01T00:00:00Z'),make('10000','2025-01-01T00:00:00Z'),
+                        make('20000',None),make('60000','2049-01-01T00:00:00Z'),make('30000','2025-06-01T12:00:00+03:00'),
+                        make('40000','2025-06-01T10:00:00Z')]
+                selected = chain.normalize_rows(platform,source,rows,2,'crawlee_cloud','fixture')
+                self.assertEqual([item['post_url'].rstrip('/') for item in selected],
+                                 [base+'40000',base+'30000'])
+                self.assertEqual([item['public_comments'][0]['text'] for item in selected],
+                                 ['Comment 40000','Comment 30000'])
+
+    def test_explicitly_private_inline_comments_and_replies_are_excluded(self):
+        items = chain.extract_public_comments({'comments':[
+            {'id':'hidden', 'text':'Private.', 'isPrivate':True, 'replies':[{'id':'orphan','text':'Hidden thread.'}]},
+            {'id':'public','text':'Visible.', 'replies':[{'id':'hidden-child','text':'Private.','public':False},
+                                                        {'id':'reply','text':'Public reply.'}]}]})
+        self.assertEqual([item['id'] for item in items], ['public','reply'])
+        self.assertEqual(items[1]['parent_id'], 'public')
+
+    def test_direct_instagram_reel_keeps_only_its_own_oracle_or_paid_result(self):
+        seed = 'https://www.instagram.com/reel/Correct99/'
+        source = {'id':'s','platform':'instagram','url':seed}
+        stamp = '2025-11-01T10:02:00Z'
+        oracle = {'engine':'cheerio-light-ig-public-card','id':'Correct99','url':seed,
+                  'timestamp':stamp,'text':'Correct public reel.','comments':[{'id':'2','text':'Correct.'}]}
+        wrong = dict(oracle,id='Foreign99',url=seed.replace('Correct99','Foreign99'),
+                     comments=[{'id':'1','text':'Foreign.'}])
+        paid = dict(oracle,success=True,shortcode='Correct99',captionText='Correct public reel.',takenAtIso=stamp)
+        for tool,data in [('crawlee_cloud',[wrong,oracle]),('apify',[wrong,paid])]:
+            with self.subTest(tool=tool):
+                selected = chain.normalize_rows('instagram',source,data,1,tool,'fixture')
+                self.assertEqual([item['canonical_key'] for item in selected], ['instagram:Correct99'])
+                self.assertEqual([c['text'] for c in selected[0]['public_comments']], ['Correct.'])
+        for invalid in (wrong,dict(oracle,id='Foreign99'),dict(oracle,timestamp=''),dict(oracle,timestamp='2049-01-01T00:00:00Z')):
+            self.assertEqual(chain.normalize_rows('instagram',source,[invalid],1,'crawlee_cloud','fixture'), [])
+
     def test_numeric_facebook_never_uses_single_source_owner_guess(self):
         source = {'id':'alpha', 'platform':'facebook', 'url':'https://www.facebook.com/profile.php?id=1000123'}
         row = {'id':'2000123','url':'https://www.facebook.com/permalink.php?story_fbid=2000123&id=1000456',

@@ -676,7 +676,34 @@ def _facebook_numeric_identity(url):
     return match.groups() if match else None
 
 
+def _instagram_row_matches(source, raw):
+    from instagram_public import permalink
+    from social_links import identity
+    url = raw.get('url') or raw.get('postUrl') or raw.get('permalink')
+    actual = permalink(url)
+    if not actual:
+        return False
+    requested = identity(source['url'])
+    if requested and requested['canonical_key'] != 'instagram:' + actual['code']:
+        return False
+    seed = permalink(source['url'])
+    owner = seed['owner'] if seed else None
+    if not requested:
+        owner = urlsplit(source['url']).path.strip('/')
+        if not re.fullmatch(r'[A-Za-z0-9_.]{1,30}',owner):
+            return False
+    author = raw.get('author')
+    publisher_names = (actual['owner'], raw.get('ownerUsername'), raw.get('username'), raw.get('authorUsername'),
+                       author.get('username') if isinstance(author, dict) else None)
+    names = {value.lstrip('@').lower() for value in publisher_names if isinstance(value, str) and value}
+    if owner:
+        return names == {owner.lower()}
+    return len(names) <= 1
+
+
 def _row_matches_source(platform, source, raw):
+    if platform == 'instagram':
+        return _instagram_row_matches(source, raw)
     url = _raw_post_url(raw)
     if not url:
         # Some Actors return id-only rows; allow single-source ownership via author fields.
@@ -755,7 +782,7 @@ def extract_public_comments(raw):
     if not candidates:
         return comments
     for row in candidates:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get('public') is False or row.get('isPrivate') is True:
             continue
         text = row.get('text') or row.get('comment') or row.get('message') or row.get('body') or ''
         if not str(text).strip():
@@ -782,7 +809,7 @@ def extract_public_comments(raw):
         nested = row.get('replies') or row.get('comments') or []
         if isinstance(nested, list):
             for child in nested[:10]:
-                if not isinstance(child, dict):
+                if not isinstance(child, dict) or child.get('public') is False or child.get('isPrivate') is True:
                     continue
                 child_text = child.get('text') or child.get('comment') or child.get('message') or ''
                 if not str(child_text).strip():
@@ -803,24 +830,35 @@ def extract_public_comments(raw):
 def normalize_rows(platform, source, data, limit, tool, actor):
     if not isinstance(data, list):
         raise ValueError('invalid_output')
+    live = depth.mode.get() == 'live' and depth.bounded_poll.get()
     if platform == 'instagram':
         from source_adapters import single_reel_rows
         from social_links import identity
         found = identity(source['url'])
         if found and '/reel/' in found['url']:
-            rows = single_reel_rows(source, data)
-            for index, item in enumerate(rows):
-                item['capture_mode'] = tool
-                item['actor_id'] = actor
-                item['provider'] = _provider_label(tool)
-                item['tool'] = tool
-                if index < len(data) and isinstance(data[index], dict):
-                    item['public_comments'] = extract_public_comments(data[index])
-            return rows
+            for raw in data:
+                if not isinstance(raw,dict) or not _instagram_row_matches(source,raw):
+                    continue
+                if tool in ('crawlee_cloud','oracle') and raw.get('engine') == 'cheerio-light-ig-public-card':
+                    stamp = date(raw.get('timestamp'))
+                    if ('instagram:' + str(raw.get('id')) != found['canonical_key'] or not stamp
+                            or datetime.fromisoformat(stamp) > datetime.now(timezone.utc)):
+                        continue
+                    item = _generic_post(platform, source, raw)
+                else:
+                    accepted = single_reel_rows(source, [raw])
+                    item = accepted[0] if accepted else None
+                if item:
+                    item.update(capture_mode=tool, actor_id=actor, provider=_provider_label(tool), tool=tool,
+                                public_comments=extract_public_comments(raw))
+                    return [item]
+            return []
     if platform == 'threads':
         from cloud_social import threads_rows
         by_key = {}
         for raw in data:
+            if not isinstance(raw, dict):
+                continue
             author = raw.get('author')
             username = (author.get('username') if isinstance(author, dict) else None) or raw.get('username')
             if raw.get('isReply') or not username:
@@ -845,39 +883,48 @@ def normalize_rows(platform, source, data, limit, tool, actor):
             item['provider'] = _provider_label(tool)
             item['tool'] = tool
             item['public_comments'] = row['public_comments']
-            by_key[item['canonical_key']] = item
-            if len(by_key) >= limit:
+            key = item['canonical_key']
+            by_key[key] = merge_observations(by_key.get(key), item) if live else item
+            if not live and len(by_key) >= limit:
                 break
-        return list(by_key.values())
-    items = []
-    for raw in data:
-        if not isinstance(raw, dict):
-            continue
-        item = _generic_post(platform, source, raw)
-        if item:
-            item['capture_mode'] = tool
-            item['actor_id'] = actor
-            item['provider'] = _provider_label(tool)
-            item['tool'] = tool
-            item['public_comments'] = extract_public_comments(raw)
-            items.append(item)
-            if len(items) >= limit:
-                break
-    return items
+        items = list(by_key.values())
+    else:
+        items = []
+        for raw in data:
+            if not isinstance(raw, dict):
+                continue
+            item = _generic_post(platform, source, raw)
+            if item:
+                item.update(capture_mode=tool, actor_id=actor, provider=_provider_label(tool), tool=tool,
+                            public_comments=extract_public_comments(raw))
+                items.append(item)
+                if not live and len(items) >= limit:
+                    break
+        if live:
+            items = merge_profile_rows([], items)
+    if live:
+        # The result limit applies to posts, not their position in a provider response.
+        now = datetime.now(timezone.utc)
+        def publication(item):
+            stamp = item.get('published_at')
+            if stamp and not item.get('published_at_is_estimated'):
+                value = datetime.fromisoformat(stamp)
+                if value <= now:
+                    return value
+            return datetime.min.replace(tzinfo=timezone.utc)
+        items.sort(key=publication, reverse=True)
+    return items[:limit]
 
 
 def _normalize_stamp(value):
     if value is None or value == '':
         return None
     if isinstance(value, (int, float)):
-        # Apify often returns unix seconds or milliseconds.
-        seconds = float(value)
-        if seconds > 1e12:
-            seconds /= 1000.0
-        if seconds > 1e9:
-            import datetime as _dt
-            return _dt.datetime.fromtimestamp(seconds, tz=_dt.timezone.utc).isoformat()
-        return None
+        # Use the collector's shared bounds for epoch seconds and milliseconds.
+        try:
+            return date(value)
+        except (OverflowError, ValueError, OSError):
+            return None
     if isinstance(value, str):
         return value
     return None
@@ -1141,6 +1188,8 @@ def _owns_reserve_post(source, raw):
     url = raw.get('url') or raw.get('permalink') or raw.get('postUrl')
     if not isinstance(url, str) or not source_valid({'url': url, 'platform': source['platform']}):
         return False
+    if source['platform'] == 'instagram':
+        return _instagram_row_matches(source,raw)
     if source['platform'] == 'facebook':
         from browser_public import facebook_owned
         from social_links import identity
@@ -1254,7 +1303,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 if not isinstance(row, dict):
                     continue
                 row.setdefault('inputUrl', seed['url'])
-                if seed_owner:
+                if seed_owner and platform != 'instagram':
                     row.setdefault('ownerUsername', seed_owner)
                     row.setdefault('username', seed_owner)
         for source in sources:
@@ -1268,7 +1317,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 matched = [row for row in data if _owns_reserve_post(source, row)]
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
-                if (not matched and len(sources) == 1 and not (
+                if (not matched and len(sources) == 1 and platform != 'instagram' and not (
                     platform == 'facebook' and urlsplit(source['url']).path.rstrip('/').lower()
                     in {'/profile.php', '/story.php', '/permalink.php'}
                 ) and not (platform == 'facebook' and _facebook_numeric_identity(source['url']))):

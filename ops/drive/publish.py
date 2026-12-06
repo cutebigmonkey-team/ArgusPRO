@@ -89,6 +89,35 @@ def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None, comp
         raise ValueError('Archive changed during import; retry collected package')
     store.json('catalog.json',catalog,mutable=True)
 
+def oracle_comment_excerpt(post):
+    from comment_cloud import normalize_cloud_comment
+    rows = post.get('public_comments')
+    if not isinstance(rows, list) or post.get('provider') != 'oracle' or post.get('capture_mode') not in ('crawlee_cloud', 'oracle'):
+        return []
+    comments = {}
+    for row in rows[:50]:
+        if not isinstance(row, dict) or row.get('public') is not True:
+            continue
+        identity = row.get('id')
+        if type(identity) not in (str, int) or not 0 < len(str(identity).strip()) <= 200:
+            continue
+        comment = normalize_cloud_comment(row, 'oracle')
+        if comment:
+            item = dict(id=comment['id'], text=comment['text'][:4000], collection_provider='oracle')
+            for field in ('author', 'parent_id'):
+                if isinstance(comment.get(field), str) and comment[field]:
+                    item[field] = comment[field][:200]
+            stamp = comment.get('published_at')
+            if type(stamp) in (int, float) or isinstance(stamp, str) and len(stamp) <= 64:
+                item['published_at'] = stamp
+            if type(comment.get('likes')) is int:
+                item['likes'] = comment['likes']
+            comments[item['id']] = item
+        if len(comments) == 20:
+            break
+    return list(comments.values())
+
+
 def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False,
             previous_snapshot=None,commit_callback=None,import_time=None):
     imported=timestamp(import_time) if import_time is not None else now()
@@ -182,6 +211,9 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     from apify_store_vk import archived_comments
                     if comments := archived_comments(post):
                         items[archive_id]['public_comments']=comments
+                elif post['platform'] in ('instagram','threads','tiktok','x','vk','ok') and post.get('public_comments'):
+                    if comments := oracle_comment_excerpt(post):
+                        items[archive_id]['public_comments'] = comments
                 if post['platform']=='facebook':
                     saved=items[archive_id]
                     if post.get('public_comments'):
