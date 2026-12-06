@@ -55,6 +55,30 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(catalog['sources'],[])
         self.assertEqual(rows['instagram:Example']['reason'],'archive_publisher_address_unverified')
 
+    def test_confirmed_channel_stays_scheduled_after_it_archives_its_first_post(self):
+        source={'id':'registered','platform':'youtube','name':'Library','url':'https://www.youtube.com/@CityLibrary'}
+        archive={'id':'legacy','platform':'youtube','source_name':'Library','url':'https://www.youtube.com/watch?v=abcdefghijk'}
+        self.index.put(archive)
+        def roster(polling):
+            return site_roster([source],{'sources':[source]},self.index.groups(),polling)
+        pending,_=roster({})
+        probe=pending['sources'][-1]
+        publisher='https://www.youtube.com/@CountyLibrary'
+        verified={probe['id']:{'url':probe['url'],'verified_archive_publisher':publisher}}
+        initial,visible=roster(verified)
+        target=visible['youtube:Library']['target_ids'][0]
+        published={**archive,'id':'indexed','source_id':target,'source_url':publisher,
+                   'url':'https://www.youtube.com/watch?v=lmnopqrstuv'}
+        self.index.put(published)
+        refreshed,again=roster(verified)
+        self.assertEqual(again['youtube:Library']['target_ids'],[target])
+        self.assertNotIn('reason',again['youtube:Library'])
+        self.assertEqual(refreshed,initial)
+        # A matching label never delegates this verification to a different URL.
+        self.index.put({**published,'source_url':'https://www.youtube.com/@OtherLibrary'})
+        _,conflict=roster(verified)
+        self.assertIn('reason',conflict['youtube:Library'])
+
     def test_an_archive_post_links_numeric_publisher_and_exact_registered_alias(self):
         src={'id':'one','platform':'vk','name':'A','url':'https://vk.com/example'}
         self.index.put({'id':'p','platform':'vk','source_id':'one','source_name':'A',

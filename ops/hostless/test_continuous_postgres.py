@@ -56,17 +56,25 @@ class ContinuousPostgres(unittest.TestCase):
         self.assertEqual(self.queue.pending(),[])
 
     def test_free_retry_preserves_native_deadline_in_postgres(self):
+        self.db.execute('SET extra_float_digits TO 0')
         source={'id':'ig','platform':'instagram','url':'https://www.instagram.com/river.news'}
-        self.queue.sync({'sources':[source]}, {}, {'instagram'})
-        checked=iso(100)
+        catalog={'sources':[source]}
+        self.queue.sync(catalog, {}, {'instagram'})
+        last_check=1761234567.123451
+        native_deadline=last_check+9000
+        checked=iso(last_check)
         health={'url':source['url'],'last_checked_at':checked,'collector_status':'collection_failed',
+                'next_check_at':iso(native_deadline),
                 'engines':{'crawlee_cloud':{'last_checked_at':checked,'last_status':'no_public_posts'}}}
-        self.db.execute('UPDATE runtime_schedule SET next_check_at=9000, failures=2,health=%s WHERE id=%s',
-                        (json.dumps(health),source['id']))
-        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),1)
-        self.assertEqual(self.queue.resume_free_readers(1000,{'instagram'}),0)
-        claimed,=self.queue.claim(1300,platforms={'instagram'})
-        self.assertEqual(claimed['_free_probe_until'],9000)
+        self.db.execute('UPDATE runtime_schedule SET next_check_at=%s,last_completed_at=%s,failures=2,health=%s WHERE id=%s',
+                        (native_deadline,last_check,json.dumps(health),source['id']))
+        now=last_check+600
+        self.assertEqual(self.queue.resume_free_readers(now,{'instagram'}),1)
+        # Reconciling the same durable receipt must retain the free-only reservation.
+        self.queue.sync(catalog,{'incremental_polling':{'ig':health}},{'instagram'})
+        self.assertEqual(self.queue.resume_free_readers(now,{'instagram'}),0)
+        claimed,=self.queue.claim(now+300,platforms={'instagram'})
+        self.assertEqual(claimed['_free_probe_until'],native_deadline)
 
     def test_restart_preserves_staged_result_and_lease(self):
         source,record=self.staged();restarted=ScheduleStore(self.db);restarted.release_abandoned()

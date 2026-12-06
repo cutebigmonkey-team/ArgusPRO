@@ -7,6 +7,13 @@ from catchup import catchup_for_lane
 
 
 class MemoryAdmissionTests(unittest.TestCase):
+    def test_clean_file_pressure_excludes_dirty_shared_and_writeback_bytes(self):
+        counters='inactive_file 900\nfile 1200\nshmem 500\nfile_dirty 47\nfile_writeback 3'
+        with patch.object(memory.Path,'read_text',return_value=counters):
+            self.assertEqual(memory.cold_file_bytes(),650)
+        with patch.object(memory.Path,'read_text',return_value='inactive_file 900'):
+            self.assertIsNone(memory.cold_file_bytes())
+
     def test_critical_pressure_blocks_browser_but_soft_admits_light(self):
         measured = {
             'container_bytes': 760 * 1024 ** 2,

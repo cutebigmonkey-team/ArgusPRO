@@ -20,6 +20,16 @@ WARN_RATIO = 0.78
 CRITICAL_RATIO = 0.90
 
 
+def cold_file_bytes():
+    """Conservative cgroup-v2 estimate for deciding whether to advise a disk file."""
+    try:
+        stats=dict(line.split() for line in Path('/sys/fs/cgroup/memory.stat').read_text().splitlines())
+        cached=min(int(stats['inactive_file']),int(stats['file'])-int(stats['shmem']))
+        return max(0,cached-int(stats['file_dirty'])-int(stats['file_writeback']))
+    except (OSError,KeyError,ValueError):
+        return None
+
+
 def measurement():
     """Payload-free process and container readings, including child memory."""
     result = {

@@ -29,7 +29,13 @@ MAX_BOOTSTRAP_PAGES=2048
 class IndexedFeedJournal(FeedJournal):
     def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True,warm_read=False,warm_cache=None):
         self.store=store
-        self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
+        scratch=os.getenv('SQLITE_TMPDIR') or None
+        try:
+            self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-',dir=scratch)
+        except OSError:
+            if scratch is None:raise
+            self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
+            observe('index_scratch_fallback')
         self.index=None
         self._analytics=None
         self._analytics_sources=None

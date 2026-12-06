@@ -336,15 +336,25 @@ def run(w):
 
             from pg_space import AdmissionProbe
             admission_disk=AdmissionProbe(db)
+            next_pressure_notice={}
             def can_admit(kind='any'):
                 memory = __import__('memory')
                 level, measured = memory.pressure_level()
                 shared['memory_level'] = level
                 if not memory.can_admit(kind=kind):
-                    w.emit('memory_admission_denied', kind=kind, memory_level=level,
-                           container_bytes=measured.get('container_bytes'),
-                           container_limit_bytes=measured.get('container_limit_bytes'),
-                           child_processes=measured.get('child_processes'))
+                    now=time.monotonic()
+                    if now>=next_pressure_notice.get(kind,0):
+                        next_pressure_notice[kind]=now+60
+                        cold=memory.cold_file_bytes()
+                        advised=(kind=='light' and cold is not None and cold>=memory.LIGHT_RESERVE_BYTES
+                                 and feed.index.release_cached_pages())
+                        w.emit('memory_admission_denied', kind=kind, memory_level=level,
+                               container_bytes=measured.get('container_bytes'),
+                               container_limit_bytes=measured.get('container_limit_bytes'),
+                               process_tree_bytes=measured.get('process_tree_bytes'),
+                               child_processes=measured.get('child_processes'),
+                               cold_file_bytes=cold,archive_cache_advised=advised)
+                    # Only a fresh measurement in a later tick can admit a child.
                     return False
                 try:
                     shared['pg'] = admission_disk.snapshot()

@@ -196,17 +196,20 @@ def site_roster(registered, catalog, groups, polling=None):
                     for r in by_name[p,' '.join(label.casefold().split())]}
         if candidates:row['candidate_ids']=sorted(candidates)
         resolved_publisher = None
-        if not options and samples[p,sid]:
+        if samples[p,sid] and (not options or polling):
             sample=min(samples[p,sid])
             token=hashlib.sha256((p+'\0'+sid+'\0'+sample).encode()).hexdigest()
             resolver='owner-probe-'+token
             health=(polling or {}).get(resolver,{})
             publisher=_address(p,health.get('verified_archive_publisher','')) if health.get('url')==sample else ''
-            if publisher:
+            # After the new target archives a post, its own source URL joins
+            # the older, addressless group. Keep the same proved publisher
+            # only if every explicit address agrees with that exact probe.
+            if publisher and (not options or options=={publisher}):
                 resolved_publisher = publisher
                 options.add(publisher)
                 evidence=[(label,publisher,origin) for label,_,origin in evidence]
-            elif resolver not in used:
+            elif not options and resolver not in used:
                 targets.append({'id':resolver,'platform':p,'url':sample,'name':min(e[0] for e in evidence),
                                 'origin':'unknown','region':'','enabled':True,'resolve_archived_publisher':True})
                 used.add(resolver)

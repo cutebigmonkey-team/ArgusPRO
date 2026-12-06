@@ -33,6 +33,18 @@ class IndexedJournalTests(unittest.TestCase):
             'canonical_keys':[post['canonical_key']],'status':'ok','new_keys':[],
             'checked_at':'2026-11-13T10:00:02Z','seconds':1,'attempts':[]}
         return package
+
+    def test_dedicated_index_scratch_and_unavailable_directory_fallback(self):
+        for folder in (self.root,self.root/'missing'):
+            phases=[]
+            with self.subTest(folder=folder),patch.dict('os.environ',{'SQLITE_TMPDIR':str(folder)}):
+                feed=IndexedFeedJournal(self.store,observe=lambda phase,**_:phases.append(phase))
+                try:
+                    self.assertEqual(Path(feed.directory.name).parent==folder,folder==self.root)
+                    self.assertEqual('index_scratch_fallback' in phases,folder!=self.root)
+                    self.assertEqual(feed.index.count(),self.feed.index.count())
+                finally:
+                    feed.close()
     def report(self):return {'run_id':'test','updated_at':'2026-11-13T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
 
     def test_fenced_typesafe_evidence_only_for_verified_fresh_first_insert(self):

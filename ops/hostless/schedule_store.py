@@ -120,6 +120,13 @@ class ScheduleStore:
     def transaction(self):
         return self.db if self.sqlite else self.db.transaction()
 
+    def _time_key(self, column):
+        # PostgreSQL text-mode floats can round on read when extra_float_digits=0.
+        return column if self.sqlite else f"encode(float8send({column}),'hex')"
+
+    def _time_from_key(self, value):
+        return value if self.sqlite else struct.unpack('!d',bytes.fromhex(value))[0]
+
     def sync(self, catalog, state, enabled):
         health = state.get('incremental_polling', {})
         with self.transaction():
@@ -128,7 +135,8 @@ class ScheduleStore:
             for offset in range(0,len(sources),128):
                 batch=sources[offset:offset+128];ids=[s['id'] for s in batch]
                 marks=','.join('?' for _ in ids)
-                existing={r['id']:r for r in self.execute('SELECT id,source,failures,lease_token,last_completed_at FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
+                completed_key=self._time_key('last_completed_at')
+                existing={r['id']:r for r in self.execute(f'SELECT id,source,failures,lease_token,{completed_key} AS completed_key FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
                 pending={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results WHERE source_id IN ('+marks+')',ids).fetchall()}
                 inserts=[];updates=[];intervals=[];restored=[]
                 for source in batch:
@@ -140,10 +148,11 @@ class ScheduleStore:
                         inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
                         continue
                     previous=json.loads(old['source']);changed=previous['url']!=source['url']
+                    completed=self._time_from_key(old['completed_key'])
                     updates.append((json.dumps(source),active,priority,source['id']))
                     if not old['failures'] and not old['lease_token'] and previous.get('control_interval')!=source.get('control_interval'):
-                        intervals.append((old['last_completed_at']+source.get('control_interval',300),source['id']))
-                    if source['id'] not in pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>old['last_completed_at']):
+                        intervals.append((completed+source.get('control_interval',300),source['id']))
+                    if source['id'] not in pending and not old['lease_token'] and (changed or stamp(current.get('last_checked_at'))>completed):
                         restored.append((json.dumps(current),stamp(current.get('next_check_at')),stamp(current.get('last_checked_at')),stamp(current.get('last_checked_at')),source['id']))
                 operations=[
                     ('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',inserts),
@@ -165,7 +174,8 @@ class ScheduleStore:
                  'actor_not_configured','budget_exhausted','usd_budget_exhausted','usage_unavailable',
                  'source_interval','not_applicable','skipped'}
         marks=','.join('?' for _ in platforms)
-        rows=self.execute(f"""SELECT id,source,next_check_at,{expr('engines')} AS engines,
+        due_key=self._time_key('next_check_at')
+        rows=self.execute(f"""SELECT id,source,{due_key} AS due_key,{expr('engines')} AS engines,
             {expr('last_checked_at')} AS checked,{expr('host_cooldown_until')} AS host_hold
             FROM runtime_schedule WHERE enabled=1 AND failures>0 AND next_check_at>? AND lease_token IS NULL
             AND {self._platform_sql()} IN ({marks}) AND {expr('collector_status')}='collection_failed'
@@ -183,12 +193,15 @@ class ScheduleStore:
                 # A stable stagger prevents a restart from issuing a simultaneous catalog sweep.
                 offset=int.from_bytes(hashlib.sha256(row['id'].encode()).digest()[:2],'big')%300
                 new_due=max(now+offset,stamp(row['checked'])+300)
+                deadline=self._time_from_key(row['due_key'])
+                # PostgreSQL's float-to-JSON conversion also uses extra_float_digits.
+                hold=deadline if self.sqlite else repr(deadline)
                 modify=("json_set(health,'$.free_probe_until',?)" if self.sqlite else
-                        "jsonb_set(health::jsonb,'{free_probe_until}',to_jsonb(CAST(? AS double precision)))::text")
+                        "jsonb_set(health::jsonb,'{free_probe_until}',CAST(? AS jsonb))::text")
                 changed=self.execute(f"""UPDATE runtime_schedule SET health={modify},next_check_at=?
-                    WHERE id=? AND enabled=1 AND next_check_at=? AND lease_token IS NULL
+                    WHERE id=? AND enabled=1 AND {due_key}=? AND lease_token IS NULL
                     AND id NOT IN (SELECT source_id FROM runtime_results)""",
-                    (row['next_check_at'],new_due,row['id'],row['next_check_at']))
+                    (hold,new_due,row['id'],row['due_key']))
                 count+=changed.rowcount
         return count
 
@@ -456,10 +469,7 @@ class ScheduleStore:
                     'staged_url',json_extract(p.payload,'$.record.url'),'enabled',s.enabled,
                     'current_url',json_extract(s.source,'$.url'))"""
         else:
-            # Text-mode psycopg depends on extra_float_digits. Returning the
-            # 8-byte IEEE value encoded as hex preserves the exact timestamp for
-            # the FIFO keyset only, never for body identification.
-            created="encode(float8send(p.created_at),'hex') AS created_bits"
+            created=self._time_key('p.created_at')+' AS created_bits'
             digest="encode(sha256(convert_to(p.payload,'UTF8')),'hex')"
             marked="""strpos(p.payload,'"bootstrap_stage_only"')>0"""
             bootstrap="""jsonb_build_object('marked',p.payload::jsonb->'record'->'bootstrap_stage_only',
@@ -476,8 +486,7 @@ class ScheduleStore:
             ORDER BY p.created_at,p.source_id""",args).fetchall()
         if self.sqlite:return rows
         for row in rows:
-            bits=row.pop('created_bits')
-            row['created_at']=struct.unpack('!d',bytes.fromhex(bits))[0]
+            row['created_at']=self._time_from_key(row.pop('created_bits'))
         return rows
 
     def pending(self,max_bytes=16*1024**2):
