@@ -447,7 +447,7 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
   startupFeedSource=source;startupFeedHead=head;
   startupFeedResponse=startupResponse(items);
   if(!archiveDemanded)feedUnread.observe(items);
-  startupFeedCounts={general:items.filter(p=>p.origin==='general').length,dsns:items.filter(p=>p.origin==='dsns').length};
+  startupFeedCounts={general:items.filter(p=>p.origin==='general'||p.origin==='unknown').length,dsns:items.filter(p=>p.origin==='dsns').length};
   if(onFeedRoute()&&booted)redraw();
   scheduleChrome();
 }
@@ -478,8 +478,10 @@ function startupHotPosts(path) {
     if(!samePrefix||(scope==='all'&&hot.length<compact.length))return null;
     const journal=hotHeadKey(startupJournalPlatforms?.head)===startupHot.key
       ?startupJournalPlatforms.rows.get(scope)||[]:[];
-    const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin);
-    const main=[...(hot.length>=compact.length?hot:compact),...undated];
+    const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin||(origin==='general'&&post.origin==='unknown'));
+    const unclassified=origin==='general'
+      ?[...startupFeedItems,...items].filter(post=>post.origin==='unknown'):[];
+    const main=[...(hot.length>=compact.length?hot:compact),...undated,...unclassified];
     const rows=scope==='all'?main:startupPlatformRows(main,supplemental,scope);
     if(!rows.length)return null;
     startupHot.responses.set(scopeKey,startupResponse(rows));

@@ -143,3 +143,21 @@ test('verified undated originals reach both feeds by discovery time and keep pub
   }
   await assert.rejects(drive.verifyPlatformFeed('tiktok',withExtra([{...unknown,platform:'vk'}]),now));
 });
+
+test('unclassified originals retain their origin in the general feed and stay out of the official feed',async()=>{
+  const base=create({general:[],dsns:[]});
+  const old=row('public-original','facebook',1000,{origin:'unknown'});
+  function envelope(items){
+    const payload=JSON.stringify({base:base.sha256,head:base.head,items});
+    return {...base,unclassified:{payload,sha256:sha(payload)}};
+  }
+  const read=wire=>drive.verifyPlatformFeed('facebook',wire,now);
+  const feed=await read(envelope([old]));
+  const api=createWorkspaceData({items:feed.items,packages:[]});
+  const posts=scope=>JSON.parse(api('/api/posts?pagination=cursor&origin='+scope)).body.posts;
+  assert.deepEqual(posts('general').map(p=>[p.id,p.origin]),[[old.id,'unknown']]);
+  assert.deepEqual(posts('dsns'),[]);
+  await assert.rejects(read(envelope([old,old])));
+  await assert.rejects(read(envelope([{...old,origin:'dsns'}])));
+  await assert.rejects(read(envelope([{...old,platform:'youtube'}])));
+});
