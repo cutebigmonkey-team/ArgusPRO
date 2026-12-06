@@ -53,6 +53,30 @@ class ExactPlatformTests(TestCase):
             self.assertNotIn('undated',envelope)
             self.assertEqual(json.loads(envelope['payload'])['general'][0]['id'],dated['id'])
 
+    def test_unclassified_original_and_monitor_projection_follow_replacement(self):
+        from recent_feed import candidate, hot_candidate
+        from collection_health import summarize as health
+        from monitoring_metrics import summarize as coverage
+        archive=ArchiveIndex(str(self.root/'projection.sqlite'),track_sources=True)
+        self.addCleanup(archive.close)
+        post={**row('anonymous',origin='unknown'),'platform':'facebook','source_id':'news',
+              'first_archived_at':'2026-01-31T23:59:00Z','discovered_at':'2026-01-31T23:55:00Z'}
+        with archive.db:
+            archive.put(post)
+            archive.put({**post,'id':'sample','sample':True})
+        self.order.advance(archive)
+        for envelope in (candidate(archive,None,self.now)[0],hot_candidate(archive,None,self.now)[0],
+                         platform_feed.candidate(self.order,archive,'facebook',None,self.now)[0]):
+            group=json.loads(envelope['unclassified']['payload'])
+            self.assertEqual(group['base'],envelope['sha256'])
+            self.assertEqual([(r['id'],r['origin'],r['published_at']) for r in group['items']],
+                             [(post['id'],'unknown',post['published_at'])])
+        for summarize in (health,coverage):
+            self.assertEqual(summarize({'sources':[]},{},archive.rows(),self.now),
+                             summarize({'sources':[]},{},archive.source_index.monitor_items(),self.now))
+        with archive.db:archive.put({**post,'origin':'general'})
+        self.assertNotIn('unclassified',candidate(archive,None,self.now)[0])
+
     def test_rare_50_are_exact_beyond_busy_global_1500(self):
         original_schema=sqlite_schema_digest(self.index.db)
         with self.index.db:

@@ -326,7 +326,7 @@ class IndexedFeedJournal(FeedJournal):
                 existing=json.loads(old)
                 if (isinstance(existing,dict) and existing.get('schema')==1
                         and isinstance(existing.get('generated_at'),str)
-                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated','unclassified'))):
                     self._recent_verified=stamp
                     return False
             except (ValueError,TypeError):
@@ -356,7 +356,7 @@ class IndexedFeedJournal(FeedJournal):
                 existing=json.loads(old)
                 if (isinstance(existing,dict) and existing.get('schema')==1
                         and isinstance(existing.get('generated_at'),str)
-                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated'))):
+                        and all(existing.get(key)==value.get(key) for key in ('head','payload','sha256','undated','unclassified'))):
                     self._hot_verified=stamp
                     self._hot_checked_bucket=bucket
                     return False
@@ -435,7 +435,7 @@ class IndexedFeedJournal(FeedJournal):
                             published=datetime.fromisoformat(prior['generated_at'].replace('Z','+00:00'))
                             if (prior.get('schema')==1 and published.utcoffset() is not None
                                     and published<=instant<published+platform_feed.RENEW_AFTER
-                                    and all(prior.get(k)==value.get(k) for k in ('head','payload','sha256','undated'))):
+                                    and all(prior.get(k)==value.get(k) for k in ('head','payload','sha256','undated','unclassified'))):
                                 self._platform_verified[platform]=(feed_digest(value),published)
                                 continue
                         except (TypeError,ValueError,AttributeError,KeyError):
@@ -448,7 +448,7 @@ class IndexedFeedJournal(FeedJournal):
                 failure='platform_feed_unavailable'
         return failure
 
-    def maintenance(self,report):
+    def maintenance(self,report,*,runtime=None):
         # Throttled separately from microbatch delivery; streams rows from disk.
         # Compact/analytics must never block the sole archive writer: historical
         # rebuilds and oversized analytics snapshots are skipped until growth
@@ -489,9 +489,10 @@ class IndexedFeedJournal(FeedJournal):
                 else:raise
         else:
             skipped.append('analytics_deferred_until_delivery')
-        self.monitor=write_monitor(self.store,report,self.snapshot,
-                                   verified_state=self.verified_state,catalog=self.catalog)
-        if skipped:self.monitor={**(self.monitor or {}), 'maintenance_skipped':skipped}
+        extra={'maintenance_skipped':skipped} if skipped else {}
+        if runtime is not None:extra['runtime']=runtime
+        self.monitor=write_monitor(self.store,report,self.snapshot,verified_state=self.verified_state,
+                                   catalog=self.catalog,items_factory=self.index.source_index.monitor_items,extra=extra)
         return self.monitor
 
     def close(self):
