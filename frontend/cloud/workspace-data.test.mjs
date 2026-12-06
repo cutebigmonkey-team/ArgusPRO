@@ -60,7 +60,7 @@ test('unknown functions fail explicitly and analytics do not invent sentiment', 
   assert.deepEqual(read(response,'/api/analytics/summary').body.sentiment,{positive:0,neutral:0,negative:0});
 });
 
-test('the two tab requests partition confirmed sources and preserve unknowns in analytics', () => {
+test('general posts include unclassified sources while official posts and analytics keep their attribution', () => {
   const items = [
     item('unit-fb',{platform:'facebook',origin:'dsns',source_name:'Обухівське РУ'}),
     item('unit-tg',{origin:'dsns'}),
@@ -72,7 +72,8 @@ test('the two tab requests partition confirmed sources and preserve unknowns in 
   const response=createWorkspaceData({items},{assessments:{news:{official_source:true}}});
   const ids = origin => read(response,'/api/posts?limit=1000&origin='+origin).body.posts.map(p=>p.id);
   assert.deepEqual(ids('dsns'),['unit-fb','unit-tg','unit-site']);
-  assert.deepEqual(ids('general'),['news','repost']);
+  assert.deepEqual(ids('general'),['news','repost','unverified']);
+  assert.equal(read(response,'/api/analytics/summary?origin=general').body.totalPosts,2);
   assert.equal(toPost(items.at(-1)).origin,'unknown');
   assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
 });

@@ -207,11 +207,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
-    const filterKey=[q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
+    const generalFeed=u.pathname==='/api/posts'&&q.get('origin')==='general';
+    const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
     let match=matchCache.get(filterKey);
     if(!match){
       match = posts.filter(p =>
-        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
+        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin') || generalFeed && p.origin==='unknown') &&
         (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
         (!q.get('region') || p.region === q.get('region')) &&
         (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
