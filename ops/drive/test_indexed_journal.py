@@ -251,9 +251,8 @@ class IndexedJournalTests(unittest.TestCase):
         restored=IndexedFeedJournal(self.store,restore_cursors=True)
         try:
             restored.catalog={'sources':[]}
-            with patch.object(restored,'publish_analytics') as publish,\
-                 patch('publish_incremental.write_monitor',return_value={'format':'argus-monitor-v1'}):
-                monitor=restored.maintenance(self.report())
+            with patch.object(restored,'publish_analytics') as publish:
+                monitor=restored.maintenance({**self.report(),'new_to_archive':0})
             publish.assert_not_called()
             self.assertIn('analytics_deferred_until_delivery',monitor.get('maintenance_skipped',[]))
         finally:restored.close()

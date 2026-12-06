@@ -261,7 +261,9 @@ def run(w):
 
             def on_delivery():
                 nonlocal last_report
-                shared['state']=copy.deepcopy(feed.verified_state or shared['state'])
+                # CursorJournal publishes a replacement after durable readback.
+                # Children serialize only their assigned rows and never mutate this snapshot.
+                if feed.verified_state is not None:shared['state']=feed.verified_state
                 last_report=copy.deepcopy(loop.item['report'])
                 comments.dirty(row['id'] for row in feed.changed)
                 if feed.reconciled:
@@ -292,7 +294,7 @@ def run(w):
                     guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 try:
                     with _timed_pipeline(w.emit,'feed_derived_maintenance'):
-                        feed.maintenance(last_report)
+                        feed.maintenance(last_report,runtime=shared.get('runtime'))
                 except ValueError as error:
                     # Known archive compaction/checkpoint codes must not park the
                     # sole Drive executor behind maintenance_retry storms.
@@ -305,9 +307,6 @@ def run(w):
                         'analytics_pointer_readback_failed','analytics_deferred_until_delivery',
                     }:
                         raise
-                if 'runtime' in shared:
-                    feed.monitor['runtime']=copy.deepcopy(shared['runtime'])
-                    fenced.json('monitor.json',feed.monitor,mutable=True)
                 try:
                     remote=w.with_submissions(fenced,fenced.read_json('sources.json') or {'sources':[]})
                     fresh_registry=load_hostless_registry(w)
@@ -414,9 +413,10 @@ def run(w):
             if not recover(w,fenced,journal,feed):
                 w.emit('worker_shutdown',pending_preserved=True);return
             schedule.release_abandoned()
-            shared['state']=copy.deepcopy(feed.verified_state)
+            shared['state']=feed.verified_state
             if shared['state']!=state:
                 schedule.sync(catalog,shared['state'],enabled)
+            del state
             comments.dirty(row['id'] for row in feed.changed)
         except Exception as error:
             w.emit('runtime_recovery_failed',error_code=known_code(error) or 'pending_recovery_failed',

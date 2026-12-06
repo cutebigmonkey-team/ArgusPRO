@@ -61,36 +61,37 @@ def _card(item):
     return result
 
 
-def undated_cards(index, now, platform=None):
+def supplemental_cards(index, now, platform=None):
+    groups={'undated':[],'unclassified':[]}
     source_index=getattr(index,'source_index',None)
-    if source_index is None:
-        return []
-    cards=[]
-    for origin in ORIGINS:
-        for (identity,) in source_index.undated(origin,epoch_us(now),platform):
+    if source_index is None:return groups
+    for origin in (*ORIGINS,'unknown'):
+        for (identity,) in source_index.supplemental(origin,epoch_us(now),platform):
             item=index.get(identity)
-            if not item or item.get('published_at') or item.get('origin')!=origin:
-                raise ValueError('undated_feed_projection_mismatch')
-            card=_card({**item,'published_at':None})
-            # Retain the original URL and discovery time in every size tier.
+            if (not item or (item.get('origin') or 'unknown')!=origin or
+                    (origin!='unknown' and item.get('published_at')) or (platform and item['platform']!=platform)):
+                raise ValueError('supplemental_feed_projection_mismatch')
+            card=_card({**item,'origin':origin,'published_at':item.get('published_at') or None})
             card['text']=card['text'][:240]
             if len(item.get('text') or '')>240:card['text_may_be_truncated']=True
-            cards.append(card)
-    return cards
+            groups['unclassified' if origin=='unknown' else 'undated'].append(card)
+    return groups
 
 
-def include_undated(envelope, cards):
-    if cards:
-        extra=encoded({'base':envelope['sha256'],'head':envelope['head'],'items':cards})
-        envelope['undated']={'payload':extra.decode('utf-8'),'sha256':hashlib.sha256(extra).hexdigest()}
+def include_supplements(envelope, groups):
+    for key,cards in groups.items():
+        if cards:
+            extra=encoded({'base':envelope['sha256'],'head':envelope['head'],'items':cards})
+            envelope[key]={'payload':extra.decode('utf-8'),'sha256':hashlib.sha256(extra).hexdigest()}
 
 
 def feed_digest(envelope):
-    return (envelope['sha256'],(envelope.get('undated') or {}).get('sha256'))
+    return (envelope['sha256'],(envelope.get('undated') or {}).get('sha256'),
+            (envelope.get('unclassified') or {}).get('sha256'))
 
 
 def candidate(index, head, now):
-    undated=undated_cards(index,now)
+    supplements=supplemental_cards(index,now)
     rows = {origin:[_card(row) for row in index.latest(origin, epoch_us(now), ITEMS_PER_ORIGIN)]
             for origin in ORIGINS}
     # Under the size ceiling keep complete 50-item prefixes (or all available
@@ -99,7 +100,7 @@ def candidate(index, head, now):
         payload = encoded({origin:items[:cap] for origin,items in rows.items()})
         value = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
                  'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
-        include_undated(value,undated)
+        include_supplements(value,supplements)
         try:
             return value, wire(value)
         except ValueError as error:
@@ -121,7 +122,7 @@ def hot_candidate(index, head, now):
     older rows into either exact chronological origin prefix. The Drive
     archive stays authoritative for the rest of history and full content.
     """
-    undated=undated_cards(index,now)
+    supplements=supplemental_cards(index,now)
     prefixes = {origin:[] for origin in ORIGINS}
     extra = {platform:{origin:[] for origin in ORIGINS} for platform in HOT_PLATFORMS}
     for origin in ORIGINS:
@@ -166,7 +167,7 @@ def hot_candidate(index, head, now):
         })
         value = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
                  'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
-        include_undated(value,undated)
+        include_supplements(value,supplements)
         raw = encoded(value)
         if len(raw) <= HOT_MAX_BYTES:
             return value, raw

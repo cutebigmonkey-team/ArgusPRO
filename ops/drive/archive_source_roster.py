@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
 import hashlib
+import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -96,13 +97,15 @@ def projection(item):
     return platform,identity,label,address,origin,owner,sample
 
 
-def discovered_undated(item):
+def supplemental_feed_time(item):
     url=item.get('url')
-    if (item.get('published_at') or item.get('sample') or item.get('published_at_is_estimated')
-            or item.get('origin') not in ('general','dsns') or not url_ok(url)
+    origin=item.get('origin') or 'unknown'
+    if (origin not in ('general','dsns','unknown') or item.get('sample')
+            or item.get('published_at_is_estimated') or not url_ok(url)
+            or item.get('published_at') and (origin!='unknown' or item.get('published_at_precision') not in (None,'source','exact'))
             or len(url)>2048 or any(ord(c)<32 for c in url)):
         return None
-    stamp=item.get('discovered_at')
+    stamp=item.get('published_at') or item.get('discovered_at')
     if (not isinstance(stamp,str) or len(stamp)>64 or not re.fullmatch(
             r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})',stamp)):
         return None
@@ -118,23 +121,35 @@ class ArchiveSourceIndex:
     """Connection-local metadata. The verified archive and warm-cache format stay intact."""
     def __init__(self,db):
         self.db=db
-        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, discovered INTEGER) WITHOUT ROWID')
-        db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
-        db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,discovered DESC,post_id DESC) WHERE discovered IS NOT NULL')
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL) WITHOUT ROWID')
+        db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
+        db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
         db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(platform,identity,address)')
 
     def put(self,item,initial=False):
         row=projection(item)
         if row:
-            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?)',(item['id'],*row,discovered_undated(item)))
+            # Both monitor summaries only consume these fields. Keep their scans off
+            # full article bodies, attachments and comments in the sole Drive lane.
+            fields=('platform','source_id','published_at','published_at_is_estimated',
+                    'discovered_at','observed_at','discovery_is_upper_bound','first_archived_at')
+            monitor=json.dumps({key:item[key] for key in fields if key in item},separators=(',',':'))
+            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                            (item['id'],*row,supplemental_feed_time(item),monitor))
         elif not initial:
             self.db.execute('DELETE FROM archive_source_posts WHERE post_id=?',(item['id'],))
 
-    def undated(self, origin, at, platform=None):
+    def supplemental(self, origin, at, platform=None):
         scope = ' AND platform=?' if platform else ''
         args = (origin,at,platform) if platform else (origin,at)
-        return self.db.execute('SELECT post_id FROM archive_source_posts WHERE origin=? AND discovered<=?'
-                               +scope+' ORDER BY discovered DESC,post_id DESC LIMIT 50',args)
+        return self.db.execute('SELECT post_id FROM archive_source_posts WHERE origin=? AND feed_time<=?'
+                               +scope+' ORDER BY feed_time DESC,post_id DESC LIMIT 50',args)
+
+    def monitor_items(self):
+        # Match archive discovery order on equal timestamps and on legacy rows.
+        cursor=self.db.execute('SELECT s.monitor FROM posts p JOIN archive_source_posts s ON s.post_id=p.id '
+                               'ORDER BY p.discovered DESC,p.id DESC')
+        return (json.loads(row[0]) for row in cursor)
 
     def groups(self):
         return self.db.execute("SELECT platform,identity,MIN(label),address,MIN(origin),MAX(origin),owner,MIN(NULLIF(sample,'')) "
