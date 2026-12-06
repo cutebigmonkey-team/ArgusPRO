@@ -407,16 +407,22 @@ async function verifyStartupEnvelope(envelope,now,maxBytes) {
     throw new Error('Не збігається контрольна сума свіжих публікацій.');
   return {payload:JSON.parse(envelope.payload),head,generatedAt:generated,sha:envelope.sha256};
 }
-async function includeUndated(envelope, feed, now, platform=null) {
-  const extra=envelope.undated;
-  if(extra===undefined)return feed;
-  const invalid=()=>new Error('Невірні записи без часу публікації.');
+async function includeFeedSupplements(envelope, feed, now, platform=null) {
+  for(const key of ['undated','unclassified']){
+    if(envelope[key]!==undefined)feed=await verifySupplement(key,envelope,feed,now,platform);
+  }
+  return feed;
+}
+async function verifySupplement(key,envelope,feed,now,platform) {
+  const extra=envelope[key];
+  const unknown=key==='unclassified';
+  const invalid=()=>new Error('Невірні додаткові публікації стрічки.');
   if(!extra||typeof extra.payload!=='string'||!/^([0-9a-f]{64})$/.test(extra.sha256||'')||
      extra.payload.length>MAX_PLATFORM_FEED)throw invalid();
   const bytes=new TextEncoder().encode(extra.payload);
   if(bytes.length>MAX_PLATFORM_FEED||await checksum(bytes)!==extra.sha256)throw invalid();
   const group=JSON.parse(extra.payload);
-  if(!group||group.base!==envelope.sha256||!Array.isArray(group.items)||group.items.length>100||
+  if(!group||group.base!==envelope.sha256||!Array.isArray(group.items)||group.items.length>(unknown?50:100)||
      (group.head===null)!==(feed.head===null)||
      (feed.head&&(!group.head||['id','first','last','sha'].some(key=>group.head[key]!==feed.head[key]))))throw invalid();
   validateSnapshot({items:group.items,packages:[]});
@@ -426,10 +432,15 @@ async function includeUndated(envelope, feed, now, platform=null) {
     const discovered=precisePostTime(post.discovered_at);
     let original;
     try{original=new URL(post.url);}catch{throw invalid();}
-    if(!post.id||ids.has(post.id)||post.sample||post.published_at!==null||post.published_at_is_estimated||
-       !['general','dsns'].includes(post.origin)||++counts[post.origin]>50||
+    const published=precisePostTime(post.published_at);
+    const validTime=post.published_at===null
+      ?Number.isFinite(discovered)&&discovered<=now
+      :unknown&&Number.isFinite(published)&&published<=now&&[null,'source','exact'].includes(post.published_at_precision??null);
+    const validOrigin=unknown?post.origin==='unknown':
+      ['general','dsns'].includes(post.origin)&&++counts[post.origin]<=50;
+    if(!post.id||ids.has(post.id)||post.sample||post.published_at_is_estimated||!validTime||!validOrigin||
        (platform&&post.platform!==platform)||!['http:','https:'].includes(original.protocol)||
-       original.username||original.password||!Number.isFinite(discovered)||discovered>now)throw invalid();
+       original.username||original.password)throw invalid();
     ids.add(post.id);
   }
   return {...feed,items:[...feed.items,...group.items],
@@ -453,7 +464,7 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
       if(date<=now)rows.push(post);
     }
   }
-  return includeUndated(envelope,{items:rows,...meta},now);
+  return includeFeedSupplements(envelope,{items:rows,...meta},now);
 }
 const MAX_HOT_FEED=4*1024*1024;
 const HOT_STARTUP_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
@@ -489,7 +500,7 @@ export async function verifyHotFeed(envelope,now=Date.now()) {
       ...validSlice(slices.dsns??[],'dsns',platform,15)
     ]);
   }
-  return includeUndated(envelope,{items,byPlatform,...meta},now);
+  return includeFeedSupplements(envelope,{items,byPlatform,...meta},now);
 }
 let hotFeedMemo=null;
 export async function readHotFeed() {
@@ -539,7 +550,7 @@ export async function verifyPlatformFeed(platform,envelope,now=Date.now()) {
       ids.add(id);items.push(post);prior=micros;priorId=id;
     }
   }
-  return includeUndated(envelope,{items,...meta},now,platform);
+  return includeFeedSupplements(envelope,{items,...meta},now,platform);
 }
 function utf8IdOrder(left,right) {
   if(!/[\uD800-\uDFFF]/.test(left+right))return left<right?-1:left>right?1:0;
