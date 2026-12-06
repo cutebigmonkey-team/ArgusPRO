@@ -5,6 +5,7 @@ No acknowledged cursor or pending payload relies on this file surviving restart.
 Lossless row compression applies only to scratch storage; Drive bytes are unchanged.
 """
 import json
+import os
 import sqlite3
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,8 @@ class Rows(list):
 
 class ArchiveIndex:
     def __init__(self,path,*,max_bytes=384*1024**2,restored=False,track_sources=False):
+        self._path=path
+        self._cache_reader=None
         self.db=sqlite3.connect(path,check_same_thread=False)
         self.db.execute('PRAGMA cache_size=-2048')
         self.db.execute('PRAGMA temp_store=FILE')
@@ -99,4 +102,21 @@ class ArchiveIndex:
                 old=self.get(key)
                 if old is not None:found[old['id']]=old
         return list(found.values())
-    def close(self): self.db.close()
+    def release_cached_pages(self):
+        """The kernel may discard clean pages of this disposable index under pressure."""
+        if not hasattr(os,'posix_fadvise') or not hasattr(os,'POSIX_FADV_DONTNEED'):
+            return False
+        try:
+            if self._cache_reader is None:
+                # Closing a separate descriptor while SQLite owns locks on this
+                # inode could release process-wide POSIX locks. Retain it until close.
+                self._cache_reader=open(self._path,'rb')
+            os.posix_fadvise(self._cache_reader.fileno(),0,0,os.POSIX_FADV_DONTNEED)
+            return True
+        except OSError:
+            return False
+
+    def close(self):
+        self.db.close()
+        if self._cache_reader is not None:
+            self._cache_reader.close()

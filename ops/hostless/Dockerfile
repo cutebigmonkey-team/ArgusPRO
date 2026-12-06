@@ -11,6 +11,9 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostles
 # Public HTTPS trust store for Drive and other TLS clients. Do not replace with
 # the Supabase-only CA — that would break Google certificate verification.
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+# Keep the disposable archive index and SQLite temporary tables on the existing
+# worker filesystem, including on hosts that mount /tmp as memory-backed storage.
+ENV SQLITE_TMPDIR=/var/lib/argus-index
 # Postgres verify-full root for Supabase Session Pooler (*.pooler.supabase.com).
 # Do not point SSL_CERT_FILE here — Drive/HTTPS must keep the public CA bundle.
 ENV ARGUS_PG_SSLROOTCERT=/app/certs/supabase-prod-ca-2021.crt
@@ -27,6 +30,7 @@ RUN pip install --no-cache-dir -r drive-requirements.txt tzdata==2025.2 beautifu
     && python -c 'from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator' \
     && python -m playwright install --with-deps chromium \
     && useradd --uid 10001 --create-home collector \
+    && install -d -m 0700 -o 10001 -g 10001 /var/lib/argus-index \
     && mkdir -p /app/certs \
     && python -c "from pathlib import Path; import hashlib,urllib.request; url='https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'; expected='700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7'; \
 bundled_path=Path('/tmp/supabase-prod-ca-2021.pem'); data=urllib.request.urlopen(url, timeout=30).read(); digest=hashlib.sha256(data).hexdigest(); assert digest==expected, digest; \

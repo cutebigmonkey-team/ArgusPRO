@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,10 @@ ENV={'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_RUNTIME_MODE':'collect',
 
 class TestConnection:
     """SQLite execution adapter, not a simulated PostgreSQL lock guarantee."""
-    def __init__(self,db): self.db=db; self.depth=0
+    def __init__(self,db):
+        self.db=db; self.depth=0
+        db.create_function('float8send',1,lambda value:struct.pack('!d',value))
+        db.create_function('encode',2,lambda value,encoding:value.hex() if encoding=='hex' else None)
     def execute(self,query,params=()):return self.db.execute(query.replace('%s','?'),params)
     def cursor(self):
         cursor=self.db.cursor()
