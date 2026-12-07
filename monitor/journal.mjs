@@ -135,6 +135,70 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
   return recentRows().items;
 }
 
+// Keep a bounded preview for each platform while verifying every intervening
+// page back to the last successful poll. The full archive owns older history.
+export async function readLiveFeedWindow(head,load,previous=null) {
+  if(!head)return previous;
+  function valid(ref){
+    return ref&&fileId(ref.id)&&/^[a-f0-9]{64}$/.test(ref.sha)&&
+      Number.isSafeInteger(ref.first)&&Number.isSafeInteger(ref.last)&&ref.first>0&&ref.first<=ref.last;
+  }
+  const prior=previous?.head;
+  if(!valid(head)||prior&&head.last<prior.last)throw new Error('Невірна позиція журналу стрічки.');
+  const entries=[], counts=new Map(), seen=new Set();
+  function retain(entry){
+    if(seen.has(entry.row.id))return;
+    seen.add(entry.row.id);
+    const key=JSON.stringify([entry.row.platform,entry.row.origin]);
+    const count=counts.get(key)||0;
+    if(count<150){entries.push(entry);counts.set(key,count+1);}
+  }
+  let cursor=head, expected=head.last, pages=0;
+  while(expected>(prior?.last||0)&&(prior||pages<3)){
+    if(!valid(cursor)||cursor.last!==expected||cursor.first<=(prior?.last||0))
+      throw new Error('Пропущена сторінка журналу стрічки.');
+    const page=await load(cursor);
+    validateSnapshot({items:page.items,packages:[]},false);
+    if(page.items.length!==cursor.last-cursor.first+1||page.items.some(row=>!row.id))
+      throw new Error('Неповна сторінка журналу стрічки.');
+    for(let i=page.items.length-1;i>=0;i--)retain({sequence:cursor.first+i,row:page.items[i]});
+    expected=cursor.first-1;cursor=page.previous;pages++;
+    if(expected===0?cursor!=null:!valid(cursor)||cursor.last!==expected)
+      throw new Error('Невірний ланцюжок журналу стрічки.');
+  }
+  if(prior){
+    if(cursor?.sha!==prior.sha||cursor?.id!==prior.id||cursor?.first!==prior.first)
+      throw new Error('Змінена позиція журналу стрічки.');
+    if(!pages)return previous;
+    for(const entry of previous.entries)retain(entry);
+  }
+  return {head,entries};
+}
+
+export function mergeLiveFeedRows(items,baseHead,window) {
+  if(!window||baseHead&&(baseHead.last>window.head.last||
+    baseHead.last===window.head.last&&baseHead.sha!==window.head.sha))return items;
+  const rows=new Map(items.map(row=>[row.id,row])),aliases=new Map();
+  const keys=row=>[row.id,...(Array.isArray(row.identity_aliases)?row.identity_aliases:[])];
+  for(const row of items)for(const key of keys(row))aliases.set(key,row.id);
+  const applied=new Set();
+  for(const {sequence,row} of window.entries){
+    const ids=keys(row);
+    const id=ids.map(key=>aliases.get(key)).find(Boolean)||row.id;
+    if(applied.has(id))continue;
+    applied.add(id);
+    for(const key of ids)aliases.set(key,id);
+    const old=rows.get(id);
+    if(!old||sequence>(baseHead?.last||0)){
+      const item={...old,...row,id};
+      if(old?.files?.length)item.files=old.files;
+      if(old?.text&&(!item.text||old.text_may_be_truncated===false&&row.text_may_be_truncated===true))item.text=old.text;
+      rows.set(id,item);
+    }
+  }
+  return [...rows.values()];
+}
+
 // A missing optional index must not send this tab into a minutes-long wait
 // for replay. The compact request can recover independently, even if replay
 // is still running. An in-flight request never overlaps its own retries.
@@ -151,8 +215,9 @@ export function createRecentFeedRetry(read,{now=Date.now,retryMs=12000,successMs
         const result=await read();
         if(flight!==ticket||!result?.items?.length)return null;
         usable=true;
-        if(result.sha===seen)return null;
-        seen=result.sha;
+        const revision=JSON.stringify([result.sha,result.head?.last,result.head?.sha]);
+        if(revision===seen)return null;
+        seen=revision;
         return result;
       }catch(error){
         if(flight===ticket)throw error;
@@ -185,7 +250,7 @@ export function createPlatformPreviewCache(read,{now=Date.now,revalidateMs=30000
       if(previous&&(nextSeq<previousSeq||feed.generatedAt<previous.generatedAt||
          nextSeq===previousSeq&&headKey(feed.head)!==headKey(previous.head)))return;
       rows.set(platform,feed);
-      if(!previous||previous.sha!==feed.sha)onReady?.();
+      if(!previous||previous.sha!==feed.sha||headKey(previous.head)!==headKey(feed.head))onReady?.();
     }).catch(error=>{if(current===epoch)onError?.(error);})
       .finally(()=>{if(flights.get(platform)===task)flights.delete(platform);});
     flights.set(platform,task);

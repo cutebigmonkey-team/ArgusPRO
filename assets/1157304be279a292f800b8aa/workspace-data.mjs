@@ -1,0 +1,308 @@
+// Translate the verified private snapshot into the existing Argus UI contract.
+// No fixtures, remote images, or invented engagement/sentiment data.
+import {assessment,enrichSummary} from './analysis.mjs';
+import {captureLabel} from './catalog.mjs';
+import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
+export const safeUrl = value => {
+  try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
+  catch { return ''; }
+};
+const string = value => typeof value === 'string' ? value : '';
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+const known = value => Number.isSafeInteger(value) && value >= 0;
+const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+function publisherMetric(item,key) {
+  for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
+  return null;
+}
+function metricSummary(posts) {
+  const metricCoverage={}, result={metricCoverage};
+  for(const [name,out,value,has,complete] of [
+    ['views','totalViews',p=>p.views,p=>p.viewsKnown,p=>p.viewsKnown],
+    ['comments','totalComments',p=>p.commentsCount,p=>p.commentsKnown,p=>p.commentsKnown],
+    ['interactions','totalInteractions',p=>p.likes+p.commentsCount,p=>p.likesKnown||p.commentsKnown,p=>p.engagementKnown]]) {
+    const rows=posts.filter(has);
+    result[out]=rows.length?rows.reduce((n,p)=>n+value(p),0):null;
+    metricCoverage[name]={knownPosts:rows.length,totalPosts:posts.length,completePosts:posts.filter(complete).length};
+  }
+  return result;
+}
+function sourceIdentity(item,url,sourceUrl,name) {
+  if(item.source_id||sourceUrl||name)return string(item.source_id)||sourceUrl||name;
+  if(!url)return '';
+  const u=new URL(url), parts=u.pathname.split('/').filter(Boolean);
+  if(['t.me','telegram.me'].includes(u.hostname))return parts[0]?u.hostname+'/'+(parts[0]==='s'?parts[1]:parts[0]):'';
+  if(['rss','web','website'].includes(item.platform))return u.hostname;
+  return '';
+}
+function collectionProvider(item) {
+  const raw = string(item.provider || item.capture_mode || item.tool).toLowerCase();
+  if (raw === 'apify') return 'apify';
+  if (raw === 'oracle' || raw === 'crawlee_cloud') return 'oracle';
+  return 'native';
+}
+function postImage(item) {
+  const files = Array.isArray(item.files) ? item.files : [];
+  for (const file of files) {
+    const href = safeUrl(file?.url || file?.href || '');
+    if (href) return href;
+  }
+  const media = Array.isArray(item.media_urls) ? item.media_urls : [];
+  for (const entry of media) {
+    const href = safeUrl(entry);
+    if (!href) continue;
+    try {
+      const u = new URL(href);
+      if (/\/pixel(?:[/?#]|$)/i.test(u.pathname)) continue;
+      if (/\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(u.pathname) || /(?:fbcdn|cdninstagram|twimg|tiktokcdn|userapi|okcdn|ggpht|ytimg)/i.test(u.hostname)) {
+        return href;
+      }
+    } catch { /* ignore */ }
+  }
+  return safeUrl(item.image_url || item.thumbnail_url || '');
+}
+export function toPost(item) {
+  const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
+  const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
+  const name = string(item.source_name);
+  let text = string(item.text)||string(item.content);
+  const capture=captureLabel(item);
+  if (capture) text = text ? capture+'\n\n'+text : capture;
+  if (item.source_match === 'search_query_only') text = 'Авторство не підтверджено.\n\n' + text;
+  const provider = collectionProvider(item);
+  const published = string(item.published_at)||string(item.publishedAt);
+  return {
+    id: item.id, platform: item.platform, origin: ['general','dsns'].includes(item.origin) ? item.origin : 'unknown',
+    sourceId: sourceIdentity(item,url,sourceUrl,name),
+    sourceName: name || string(item.sourceName) || item.platform, region: string(item.region),
+    category:string(item.category), language:string(item.language), keywords:Array.isArray(item.keywords)?item.keywords:[],
+    publishedAt: published,
+    discoveredAt: string(item.discovered_at) || string(item.observed_at) || string(item.discoveredAt) || string(item.collectedAt),
+    publicationAt: published,
+    publicationDay: publicationDay(published),
+    text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
+    provider,
+    likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
+    viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
+  };
+}
+// Opaque, filter-scoped keyset; an undated original uses its recorded discovery.
+const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
+function cursorTime(post) {
+  const time=post.publicationAt || (post.url && post.discoveredAt);
+  const ms=publicationTime(time);
+  if(!Number.isFinite(ms))return null;
+  // Drive's bounded writer selects in exact microseconds, not rounded JS
+  // milliseconds. Preserve that precision before ordering/encoding the key.
+  const fraction=time.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'';
+  const micros=ms*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
+  return Number.isSafeInteger(micros)?micros:null;
+}
+const keyOf=post=>[cursorTime(post),post.id];
+function compareKeys([a,idA],[b,idB]) {
+  if(a!==b)return a===null?1:b===null?-1:b-a;
+  // SQLite BINARY compares UTF-8, whose lexicographic order is code-point
+  // order. ASCII (normal source IDs) never takes the Unicode fallback.
+  let ids=idA<idB?-1:idA>idB?1:0;
+  if(ids&&/[\uD800-\uDFFF]/.test(idA+idB)){
+    const left=[...idA],right=[...idB];
+    ids=left.length-right.length;
+    for(let i=0;i<Math.min(left.length,right.length);i++){
+      const diff=left[i].codePointAt(0)-right[i].codePointAt(0);
+      if(diff){ids=diff;break;}
+    }
+  }
+  return a===null?ids:-ids;
+}
+function packCursor(value){
+  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
+    .replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+function readCursor(token,scope){
+  if(!/^[A-Za-z0-9_-]{1,4096}$/.test(token))return null;
+  try{
+    const [,bound,time,id]=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(
+      Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))));
+    const key=[time,id];
+    if(bound===scope&&(time===null||Number.isSafeInteger(time))&&typeof id==='string'&&id.length>0&&
+       packCursor([2,scope,...key])===token)return key;
+  }catch{/* Malformed or stale filter scope. */}
+  return null;
+}
+function cursorPage(rows,q,filterKey,saved,cache,estimated){
+  const search=cursorText(q.get('search')).trim();
+  const origin=q.get('origin');
+  const scope=JSON.stringify([filterKey,saved,search]);
+  const token=q.get('cursor');
+  const anchor=token?readCursor(token,scope):null;
+  if(token&&!anchor)return {posts:[],nextCursor:null,totalMatched:0,error:'invalid_cursor'};
+  const raw=q.get('limit');
+  const limit=raw&&/^\d{1,3}$/.test(raw)?Math.max(1,Math.min(50,Number(raw))):50;
+  if(!cache.has(scope)){
+    const ordered=rows.filter(p=>p.id&&(!saved||[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved)))&&(!search||(origin==='dsns'
+      ?[p.text,p.sourceName,p.region]:[p.text,p.title,p.sourceName])
+      .some(v=>cursorText(v).includes(search)))).map(p=>({p,key:estimated.has(p.id)?[null,p.id]:keyOf(p)}))
+      .sort((a,b)=>compareKeys(a.key,b.key));
+    if(cache.size>=8)cache.delete(cache.keys().next().value);
+    cache.set(scope,ordered);
+  }
+  const ordered=cache.get(scope);
+  let lo=0,hi=ordered.length;
+  if(anchor)while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(compareKeys(ordered[mid].key,anchor)<=0)lo=mid+1;
+    else hi=mid;
+  }
+  const page=ordered.slice(lo,lo+limit);
+  return {posts:page.map(row=>row.p),totalMatched:ordered.length,
+    nextCursor:lo+page.length<ordered.length?packCursor([2,scope,...page.at(-1).key]):null};
+}
+export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
+  const orderTime = value => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
+  const unique = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()];
+  const posts = unique.map(item=>{
+    const source=registry.get(item.platform+':'+item.source_id)||{};
+    return toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
+      region:item.region||source.region});
+  }).sort(newest('publishedAt'));
+  for (const p of posts) {
+    const a = assessment(analysis,p.id);
+    p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
+  }
+  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
+  const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
+  const sourceMap = new Map();
+  for(const r of registered) {
+    const id=r.platform+':'+r.id;
+    sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
+      status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});
+  }
+  for (const p of posts) {
+    const key = p.platform + ':' + p.sourceId;
+    const freshness = p.publishedAt || p.discoveredAt;
+    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:freshness, url:''});
+    const s = sourceMap.get(key); s.postCountTotal++;
+    if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
+    if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
+  }
+  const matchCache = new Map();
+  const encoded = new Map();
+  const cursorCache = new Map();
+  const estimated=new Set(unique.filter(p=>p.published_at_is_estimated||['estimated','approximate'].includes(p.published_at_precision)).map(p=>p.id));
+  return function response(path) {
+    const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
+    if (encoded.has(cacheKey)) return encoded.get(cacheKey);
+    const payload = respond(path);
+    if (encoded.size >= 32) encoded.delete(encoded.keys().next().value);
+    encoded.set(cacheKey, payload);
+    return payload;
+  };
+  function respond(path) {
+    const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    const now=Date.now();
+    const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
+    const generalFeed=u.pathname==='/api/posts'&&q.get('origin')==='general';
+    const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
+    let match=matchCache.get(filterKey);
+    if(!match){
+      match = posts.filter(p =>
+        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin') || generalFeed && p.origin==='unknown') &&
+        (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
+        (!q.get('region') || p.region === q.get('region')) &&
+        (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
+        (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
+        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now));
+      matchCache.set(filterKey, match);
+    }
+    let body;
+    switch (u.pathname) {
+      case '/api/posts': case '/fixtures/posts.json': {
+        const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
+        if(u.pathname==='/api/posts'&&q.get('pagination')==='cursor'&&['general','dsns','all'].includes(q.get('origin'))){
+          body=cursorPage(match,q,filterKey,saved,cursorCache,estimated);break;
+        }
+        const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
+        const ordered=q.get('sort')==='discovered_at'?filtered.slice().sort(newest('discoveredAt')):filtered;
+        body = {posts: ordered}; break;
+      }
+      case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
+      case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
+      case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
+      case '/api/maps/geo': {
+        const cacheKey='geo\0'+filterKey+'\0'+(q.get('limit')||'');
+        if(matchCache.has(cacheKey)){body=matchCache.get(cacheKey);break;}
+        const aggregated = aggregateGeoPosts(match, {maxPoints: Math.min(250, Number(q.get('limit')) || 250)});
+        body = {
+          ...aggregated,
+          generatedAt: snapshot.updated_at || null,
+          totalMatched: match.length,
+          note: 'Лише публікації з підтвердженим регіоном. Невідомі місця не отримують координат.',
+        };
+        matchCache.set(cacheKey, body);
+        break;
+      }
+      case '/api/maps/geo/posts': {
+        const region = String(q.get('region') || '');
+        const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
+        const cacheKey='posts\0'+filterKey+'\0'+region+'\0'+limit;
+        if(matchCache.has(cacheKey)){body=matchCache.get(cacheKey);break;}
+        const matched = match.filter((p) => {
+          const sensitive = isSensitiveText(p.title, p.text, p.category);
+          const place = resolvePlace(p.region, {sensitive});
+          return place && place.id === region;
+        });
+        const rows = matched.slice(0, limit).map((p) => ({
+          id: p.id,
+          title: p.title || p.text.slice(0, 160),
+          platform: p.platform,
+          origin: p.origin,
+          category: p.category,
+          region: p.region,
+          publishedAt: p.publishedAt,
+          url: p.url,
+          sourceName: p.sourceName,
+        }));
+        body = {region, posts: rows, total: matched.length};
+        matchCache.set(cacheKey, body);
+        break;
+      }
+      case '/api/analytics/summary': {
+        const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
+        const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
+        if(prepared) {
+          body=structuredClone(prepared);
+          Object.assign(body,metricSummary(match));
+          body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
+          enrichSummary(body,match,analysis);
+          body.aggregation={mode:'cloud',generatedAt:published.generated_at};
+          break;
+        }
+        const days = new Map(), byPlatform = new Map(), byRegion = new Map();
+        for (const p of match) {
+          const date = publicationDay(p.publicationAt);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.set(date, (days.get(date) || 0) + 1);
+          byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
+          if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
+        }
+        body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
+          ...metricSummary(match),
+          sentiment:{positive:0,neutral:0,negative:0},
+          undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
+          postsByDay:continuousDays(days,q.get('from'),q.get('to')),
+          platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
+          regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
+        enrichSummary(body,match,analysis);
+        body.aggregation={mode:'verified_archive',generatedAt:snapshot.updated_at||null};
+        break;
+      }
+      default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
+    }
+    return JSON.stringify({status:200,body});
+  }
+}
