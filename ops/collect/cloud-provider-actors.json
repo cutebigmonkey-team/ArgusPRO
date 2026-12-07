@@ -17,7 +17,7 @@
       "anonymous_public": true,
       "comments": true,
       "max_usd_per_run": 0.05,
-      "notes": "Native + Oracle only. Never spend Apify credits on Instagram posts or comments. Retained pin is not in the Apify primary set."
+      "notes": "Native and Oracle first. The live Instagram posts fallback uses the fixed public-post actor and the shared budget ledger."
     },
     "facebook": {
       "id": "apify~facebook-posts-scraper",

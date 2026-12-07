@@ -115,8 +115,8 @@ def collector_environment(run_id):
         # The existing, budget-guarded Clockworks Free posts adapter is opt-in.
         if os.environ.get('ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS')=='1':
             env['ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS']='1'
-        if os.environ.get('ARGUS_APIFY_INSTAGRAM_PILOT')=='1':
-            env['ARGUS_APIFY_INSTAGRAM_PILOT']='1'
+        if 'ARGUS_APIFY_INSTAGRAM_PILOT' in os.environ:
+            env['ARGUS_APIFY_INSTAGRAM_PILOT']='1' if os.environ['ARGUS_APIFY_INSTAGRAM_PILOT']=='1' else '0'
         base=(os.environ.get('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip()
         parts=urlsplit(base)
         if parts.scheme=='https' and parts.netloc and not parts.username and not parts.password:
@@ -126,7 +126,7 @@ def collector_environment(run_id):
                      'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
                      'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS',
                      'ARGUS_APIFY_MIN_INTERVAL_SECONDS',
-                     'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_X',
+                     'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_INSTAGRAM','ARGUS_APIFY_MAX_USD_PER_RUN_X',
                      'ARGUS_APIFY_MAX_USD_PER_RUN_OK'):
             value=os.environ.get(name)
             if value:env[name]=value

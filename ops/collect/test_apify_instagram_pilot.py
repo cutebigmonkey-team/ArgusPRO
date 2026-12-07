@@ -1,8 +1,10 @@
 import ast
 from datetime import datetime,timedelta,timezone
+import json
 import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -30,13 +32,17 @@ def row(**fields):
                                'ownerUsername':'fixture_reader'} for i in range(4)],**fields}
 
 class InstagramPilot(unittest.IsolatedAsyncioTestCase):
-    async def test_default_off_outside_registry_and_invalid_base_never_reserve(self):
+    def setUp(self):
+        self.access = self.enterContext(patch.object(pilot,'confirm_public',return_value='ok'))
+
+    async def test_disabled_nonpublication_and_invalid_base_never_reserve(self):
         settings=[({**FLAGS,'ARGUS_APIFY_INSTAGRAM_PILOT':'0'},[SOURCE],pilot.BASE),
                   ({**FLAGS,'ARGUS_CLOUD_PROVIDERS':'0'},[SOURCE],pilot.BASE),
-                  (FLAGS,[OTHER],pilot.BASE),(FLAGS,[SOURCE,OTHER],pilot.BASE),
-                  (FLAGS,[{**SOURCE,'id':'other-profile'}],pilot.BASE),
+                  (FLAGS,[{**SOURCE,'id':''}],pilot.BASE),
+                  (FLAGS,[{**SOURCE,'is_private':True}],pilot.BASE),
+                  (FLAGS,[{**SOURCE,'url':'https://www.instagram.com/accounts/login/'}],pilot.BASE),
                   (FLAGS,[{**SOURCE,'enabled':False}],pilot.BASE),
-                  (FLAGS,[{**SOURCE,'url':'https://www.instagram.com/different'}],pilot.BASE),
+                  (FLAGS,[{**SOURCE,'url':'https://other.example/different'}],pilot.BASE),
                   (FLAGS,[{**SOURCE,'url':'https://www.instagram.com/24tvua?foo=bar'}],pilot.BASE),
                   (FLAGS,[SOURCE],'https://api.apify.com.example/v2')]
         with patch.object(chain,'_apify_reserve') as reserve,patch.object(chain,'run_actor') as runner:
@@ -77,31 +83,94 @@ class InstagramPilot(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item['platform_post_id'],'4044744541638121481')
         self.assertEqual([c['id'] for c in item['instagram_comments']],['100','101','102','103'])
 
-    async def test_ambiguous_paid_call_runs_once_keeps_ledger_and_continues_crawlee(self):
-        with patch.dict(os.environ,FLAGS,clear=True),patch.object(chain,'_apify_reserve',return_value=(True,None,.05)) as reserve,\
-             patch.object(chain,'_apify_release') as release,patch.object(chain,'run_actor',side_effect=[TimeoutError(),[row()]]) as runner:
-            result,status,attempts=await chain.collect_batch([SOURCE],3,apify_token='fixture-paid',crawlee_token='fixture-oracle')
-        self.assertEqual(status,'ok')
-        self.assertEqual([a['tool'] for a in attempts],['apify','crawlee_cloud'])
-        self.assertEqual(result[SOURCE['id']][0]['provider'],'oracle')
-        self.assertEqual(runner.call_count,2)
-        reserve.assert_called_once();release.assert_not_called()
+    async def test_oracle_recovers_without_cost_and_ambiguous_paid_request_is_never_retried(self):
+        for free, paid_calls, expected in [([row()],0,'ok'),([],1,'timeout')]:
+            with self.subTest(free_posts=len(free)):
+                def remote(base,*args,**kwargs):
+                    if base==pilot.BASE:
+                        raise TimeoutError()
+                    return free
+                with patch.dict(os.environ,FLAGS,clear=True),patch.object(chain,'_apify_reserve',return_value=(True,None,.05)) as reserve, \
+                        patch.object(chain,'_apify_release') as release,patch.object(chain,'run_actor',side_effect=remote) as runner:
+                    items,status,attempts=await chain.collect_batch([SOURCE],3,apify_token='fixture-paid',crawlee_token='fixture-oracle')
+                    self.assertEqual(status,expected)
+                    self.assertEqual([a['tool'] for a in attempts],['crawlee_cloud']+['apify']*paid_calls)
+                    self.assertEqual((runner.call_count,reserve.call_count),(1+paid_calls,paid_calls))
+                    release.assert_not_called()
+                    if free:self.assertEqual(items[SOURCE['id']][0]['provider'],'oracle')
 
-    async def test_stale_pilot_uses_original_native_first_then_oracle(self):
-        calls=[]
-        async def native(*args,**kwargs):
-            calls.append('native');return [],'no_public_posts',[]
-        def remote(base,*args,**kwargs):
-            if base==pilot.BASE:
-                calls.append('apify');return [row(timestamp=stamp(-200000))]
-            calls.append('oracle');return [row()]
-        with patch.dict(os.environ,FLAGS,clear=True),patch.object(run,'collect_existing',side_effect=native),\
-             patch.object(chain,'_apify_reserve',return_value=(True,None,.05)),patch.object(chain,'_apify_release') as release,\
-             patch.object(chain,'run_actor',side_effect=remote):
-            result,status,_=await run.collect_source(None,SOURCE,3,actor_token='fixture-paid',crawlee_token='fixture-oracle')
-        self.assertEqual(calls,['native','apify','oracle'])
-        self.assertEqual((status,result[0]['provider']),('ok','oracle'))
-        release.assert_called_once_with(.05,committed_usd=.05)
+    async def test_registry_sources_share_one_capped_call_and_keep_their_own_posts(self):
+        direct={**SOURCE,'id':'operator-reel','url':'https://www.instagram.com/reel/Dgh0bsLilgJ/'}
+        raw=row()
+        next_code='Dgh0bsLilgK'
+        second=row(id=pilot._numeric(next_code),shortCode=next_code,url='https://www.instagram.com/p/'+next_code+'/',
+                   ownerUsername='different')
+        config={k:v for k,v in FLAGS.items() if k!=pilot.FLAG}
+        with patch.dict(os.environ,config,clear=True),patch.object(chain,'_apify_reserve',return_value=(True,None,.05)) as reserve, \
+                patch.object(chain,'_apify_release'),patch.object(chain,'run_actor',return_value=[raw,second]) as runner:
+            results,_=await chain.try_provider('apify',pilot.BASE,'token',[SOURCE,OTHER,direct],3)
+        reserve.assert_called_once_with('token',[SOURCE['id'],OTHER['id'],direct['id']],charge=.01,deferred_sources=set())
+        self.assertEqual(runner.call_args.args[3]['username'],['24tvua','different',direct['url']])
+        self.assertEqual(runner.call_args.args[3]['resultsLimit'],1)
+        self.assertEqual(runner.call_args.args[4],3)
+        self.assertEqual([results[s['id']][0]['canonical_key'] for s in (SOURCE,OTHER,direct)],
+                         ['instagram:Dgh0bsLilgJ','instagram:'+next_code,'instagram:Dgh0bsLilgJ'])
+        self.assertEqual(results[OTHER['id']][0]['source_id'],OTHER['id'])
+
+    async def test_mixed_cooldown_reserves_once_for_due_profiles_at_lower_cap(self):
+        from apify_budget_store import snapshot
+        config = {**FLAGS, 'ARGUS_APIFY_MAX_USD_PER_RUN':'0.02',
+                  'ARGUS_APIFY_MAX_USD_PER_RUN_INSTAGRAM':'0.004', 'ARGUS_APIFY_DAILY_RUN_BUDGET':'1000'}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                **config, 'ARGUS_APIFY_BUDGET_DSN':'sqlite:///'+directory+'/budget.db'}, clear=True), \
+                patch.object(chain,'_apify_selective_ok',return_value=True), \
+                patch.object(chain,'_monthly_usage_usd',return_value=(0,'')), \
+                patch.object(chain,'run_actor',return_value=[row(ownerUsername='different')]) as actor:
+            self.assertTrue(chain._apify_reserve('token',[SOURCE['id']],charge=.004)[0])
+            data, attempt = await chain.try_provider('apify',pilot.BASE,'token',[SOURCE,OTHER],3)
+            self.assertEqual(snapshot()['used'],2)
+            self.assertEqual(attempt['source_statuses'],{SOURCE['id']:'source_interval'})
+            self.assertEqual(actor.call_args.args[3]['username'],['different'])
+            self.assertEqual(actor.call_args.kwargs['max_charge_usd'],.004)
+            self.assertEqual(len(data[OTHER['id']]),1)
+            _, repeat = await chain.try_provider('apify',pilot.BASE,'token',[SOURCE,OTHER],3)
+            self.assertEqual((repeat['status'],actor.call_count,snapshot()['used']),('source_interval',1,2))
+
+    async def test_each_publisher_uses_its_own_archive_head_and_keeps_timestamp_ties(self):
+        other_key = 'Dgh0bsLilgK'
+        checkpoint = stamp(-120)
+        stale = row(ownerUsername='different', timestamp=stamp(-121))
+        tied = row(id=pilot._numeric(other_key),shortCode=other_key,url='https://www.instagram.com/p/'+other_key+'/',
+                   ownerUsername='different',timestamp=checkpoint)
+        with patch.dict(os.environ,FLAGS,clear=True),patch.object(chain,'_apify_reserve',return_value=(True,None,.05)), \
+                patch.object(chain,'_apify_release'),patch.object(chain,'run_actor',return_value=[row(),stale,tied]):
+            data,_=await chain.try_provider('apify',pilot.BASE,'token',[SOURCE,OTHER],3,
+                                           instagram_heads={OTHER['id']:checkpoint})
+        self.assertEqual([r['canonical_key'] for r in data[OTHER['id']]],['instagram:'+other_key])
+        self.assertEqual(len(data[SOURCE['id']]),1)
+
+    async def test_public_checks_and_free_provider_denials_remain_source_specific(self):
+        blocked={**SOURCE,'id':'blocked','url':'https://www.instagram.com/closed/'}
+        self.access.side_effect=lambda t: 'private_account' if t.owner=='different' else 'ok'
+        oracle={'kind':'argus_instagram_public_diagnostic_v1','inputUrl':blocked['url'],'status':'robots_denied'}
+        with patch.dict(os.environ,FLAGS,clear=True),patch.object(chain,'run_actor',side_effect=[[oracle],[row()]]) as runner, \
+                patch.object(chain,'_apify_reserve',return_value=(True,None,.05)) as reserve,patch.object(chain,'_apify_release'):
+            data,status,attempts=await chain.collect_batch([SOURCE,OTHER,blocked],3,apify_token='paid',crawlee_token='free')
+        self.assertEqual([a.args[0].owner for a in self.access.call_args_list],['24tvua','different'])
+        reserve.assert_called_once_with('paid',[SOURCE['id']],charge=.01)
+        self.assertEqual(runner.call_count,2)
+        self.assertEqual(chain._source_result('blocked',data,status,attempts)[1],'robots_denied')
+        self.assertEqual(chain._source_result(OTHER['id'],data,status,attempts)[1],'private_account')
+        self.assertEqual(chain._source_result(SOURCE['id'],data,status,attempts)[1],'ok')
+
+    async def test_native_access_wall_and_rate_limit_stop_paid_collection(self):
+        for status in ('robots_denied','challenge_required','login_required','private_account','rate_limited'):
+            with self.subTest(status=status),patch.dict(os.environ,FLAGS,clear=True), \
+                    patch.object(run,'collect_existing',return_value=([],status,[])),patch.object(chain,'_apify_reserve') as reserve:
+                _,actual,_=await run.collect_source(None,OTHER,3,actor_token='paid',crawlee_token='free')
+                self.assertEqual(actual,status)
+                reserve.assert_not_called()
+        self.access.assert_not_called()
 
     async def test_budget_denial_and_zero_ceiling_do_not_invoke_actor(self):
         with patch.dict(os.environ,FLAGS,clear=True),patch.object(chain,'_apify_reserve',return_value=(False,'budget_exhausted',0)) as reserve,\
@@ -129,7 +198,37 @@ class InstagramPilot(unittest.IsolatedAsyncioTestCase):
                 if isinstance(n,ast.FunctionDef) and n.name=='collector_environment')
         namespace={'os':os,'re':re,'urlsplit':urlsplit}
         exec(compile(ast.Module(body=[fn],type_ignores=[]),str(path),'exec'),namespace)
-        for master,pilot_flag,expected in [('1','1','1'),('0','1',None),('1','0',None),('1','true',None)]:
+        for master,pilot_flag,expected in [('1','1','1'),('0','1',None),('1','0','0'),('1','true','0')]:
             with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':master,pilot.FLAG:pilot_flag},clear=True):
                 result=namespace['collector_environment']('fixture')
             self.assertEqual(result.get(pilot.FLAG),expected)
+
+
+class PublicAdmissionTests(unittest.TestCase):
+    def test_current_registry_profiles_are_eligible_and_disabling_is_respected(self):
+        sources=json.loads(Path(pilot.__file__).with_name('sources.json').read_text())['sources']
+        enabled=[s for s in sources if s.get('enabled',True) and s['platform']=='instagram']
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1'},clear=True):
+            self.assertGreater(len(enabled),1)
+            self.assertTrue(all(pilot.target(s) for s in enabled))
+            for url in ('https://www.instagram.com/direct/', 'https://www.instagram.com/ds/?token=x',
+                        'https://www.instagram.com.evil/ds/', 'https://www.instagram.com:444/ds/'):
+                self.assertIsNone(pilot.target({**SOURCE,'url':url}))
+
+    def test_public_proof_uses_robots_and_binds_the_page_to_the_source(self):
+        url='https://www.instagram.com/different/'
+        card='<link rel="canonical" href="'+url+'"><a href="/different/p/Dgh0bsLilgJ/">Post</a>'
+        def read(html,rules='User-agent: *\nAllow: /',final=url):
+            def raw(target):
+                return (rules if target.endswith('robots.txt') else html).encode(), (target if target.endswith('robots.txt') else final)
+            with patch('crawl_common.CrawlState.raw',side_effect=raw) as reader:
+                try:status=pilot.confirm_public(pilot.address(url))
+                except ValueError as exc:status=str(exc)
+                return status,reader.call_count
+        self.assertEqual(read(card),('ok',2))
+        self.assertEqual(read(card,'User-agent: *\nDisallow: /diff*'),('robots_denied',1))
+        self.assertEqual(read(card.replace('/different/p/','/foreign/p/')),('public_access_unconfirmed',2))
+        self.assertEqual(read('This account is private'+card),('private_account',2))
+        self.assertEqual(read('<script type="application/json">{"username":"different","is_private":true}</script>'+card),('private_account',2))
+        self.assertEqual(read('<input type=password>'+card),('login_required',2))
+        self.assertEqual(read(card,final=url.replace('different','other')),('unexpected_destination',2))

@@ -42,6 +42,9 @@ ESCALATE = frozenset({
     'login_required', 'challenge_required', 'unexpected_destination', 'timeout',
     'unverified_markup', 'deferred_rate_limit', 'unsupported', 'collection_failed',
 })
+INSTAGRAM_RESTRICTED = frozenset({
+    'private_account', 'private_profile', 'auth_required', 'forbidden', 'rate_limited', 'http_503',
+})
 PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
 BUDGET_STOP = frozenset({
     'budget_exhausted', 'usd_budget_exhausted', 'usage_unavailable', 'not_configured',
@@ -100,6 +103,8 @@ def apify_primary_platforms():
 def platform_mode(platform):
     """Per-platform cloud mode. TikTok stays fallback (native-first)."""
     platform = (platform or '').lower()
+    if platform == 'instagram':
+        return 'fallback'
     env = (os.getenv('ARGUS_CLOUD_MODE_' + platform.upper()) or '').strip().lower()
     if env in {'fallback', 'primary'}:
         return env
@@ -120,9 +125,9 @@ def provider_order(platform):
         'apify', apify_base(),
         os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or '',
     )
-    # Default Instagram route: native + Oracle. Eligible pilot sources are added by collect_batch.
+    # The registry-backed Instagram adapter is appended for eligible live sources.
     if platform == 'instagram':
-        return (crawlee,)
+        return () if crawlee[1] and not _free_reserve(crawlee[1]) else (crawlee,)
     if platform_mode(platform) == 'primary' and platform in apify_primary_platforms():
         return (apify, crawlee)
     return (crawlee, apify)
@@ -325,7 +330,7 @@ def _apify_selective_ok(used, budget):
     return used < (budget * elapsed_fraction) + 1.0
 
 
-def _apify_reserve(token, source_ids=None, *, charge=None):
+def _apify_reserve(token, source_ids=None, *, charge=None, deferred_sources=None):
     """Atomically reserve one daily run slot in the persistent Supabase ledger."""
     budget = apify_budget()
     usd_budget = apify_monthly_usd_budget()
@@ -351,6 +356,7 @@ def _apify_reserve(token, source_ids=None, *, charge=None):
             source_ids=source_ids,
             interval_seconds=interval,
             selective_ok=_apify_selective_ok,
+            deferred_sources=deferred_sources,
         )
 
 
@@ -1114,7 +1120,9 @@ def _oracle_source_outcomes(platform, sources, rows):
             posts.append(row)
             continue
         status = row.get('status')
-        if row.get('kind') != kind or not isinstance(status, str) or status not in _ORACLE_DIAGNOSTIC_STATUS:
+        if row.get('kind') != kind or not isinstance(status, str):
+            continue
+        if status not in _ORACLE_DIAGNOSTIC_STATUS and not (platform == 'instagram' and status in INSTAGRAM_RESTRICTED):
             continue
         if 'inputUrl' not in row and len(sources) == 1:
             outcomes[sources[0]['id']] = status
@@ -1127,7 +1135,8 @@ def _oracle_source_outcomes(platform, sources, rows):
 
 def _source_attempt_status(sid, items, attempt):
     explicit = (attempt.get('source_statuses') or {}).get(sid)
-    if explicit and (explicit in WALL or explicit.startswith('robots_')):
+    if explicit and (explicit in WALL or explicit.startswith('robots_') or (
+            attempt.get('platform') == 'instagram' and explicit in INSTAGRAM_RESTRICTED)):
         return explicit
     if items:
         return 'ok'
@@ -1210,7 +1219,7 @@ def _owns_reserve_post(source, raw):
         return False
 
 
-async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False, recovering_ids=()):
+async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False, recovering_ids=(), instagram_heads=None):
     if isinstance(sources, dict):
         sources = [sources]
     platform = sources[0]['platform']
@@ -1223,13 +1232,16 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
     exact=await collect_named_store(name,base,token,actor,sources,limit,attempt)
     if exact is not None:
         return exact
-    # Never send Instagram to a generic actor. One independent, explicitly
-    # gated pilot owns its exact input, budget and output contract.
+    # Instagram uses the fixed posts actor and the shared budget ledger.
     if name == 'apify' and platform == 'instagram':
         from apify_instagram_pilot import collect as ig_pilot
-        return await ig_pilot(base,token,sources,limit,attempt,cap=max_usd_per_run(platform),
+        cap = max_usd_per_run(platform)
+        local_cap = os.getenv('ARGUS_APIFY_MAX_USD_PER_RUN_INSTAGRAM')
+        if local_cap is not None:
+            cap = min(cap, float(local_cap)) if re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', local_cap) else 0
+        return await ig_pilot(base,token,sources,limit,attempt,cap=cap,
                               reserve=_apify_reserve,release=_apify_release,run=run_actor,
-                              make_post=post,error_code=error_code)
+                              make_post=post,error_code=error_code,heads=instagram_heads)
     if not base or not token:
         attempt['status'] = 'not_configured'
         return {s['id']: [] for s in sources}, attempt
@@ -1333,6 +1345,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
         if outcomes:
             attempt['source_statuses'] = {
                 sid: status for sid, status in outcomes.items() if not by_source[sid] or status in WALL or status.startswith('robots_')
+                or (platform == 'instagram' and status in INSTAGRAM_RESTRICTED)
             }
             if len(sources) == 1 and not posts:
                 attempt['status'] = outcomes.get(sources[0]['id'], attempt['status'])
@@ -1453,8 +1466,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
         order = provider_order(platform)
         if platform=='instagram':
             from apify_instagram_pilot import target as ig_pilot_target
-            if ig_pilot_target(sources):
-                order=(('apify',apify_base(),''),)+order
+            if any(ig_pilot_target(source) for source in sources):
+                order=order+(('apify',apify_base(),''),)
         for name, base, default_token in order:
             token = apify_token if name == 'apify' else crawlee_token
             token = token or default_token
@@ -1464,9 +1477,17 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
     for name, base, token in providers:
         # A partly successful batch may use its existing free reserve. Do not
         # open an extra paid run solely because another source returned posts.
-        if any(by_source.values()) and (name == 'apify' or not _free_reserve(base)):
+        if platform == 'instagram' and name == 'apify':
+            # Only unresolved, eligible sources enter the paid step. Completed
+            # sources and source-specific access denials have left remaining.
+            remaining = [source for source in remaining if ig_pilot_target(source)]
+            if not remaining:
+                break
+        elif any(by_source.values()) and (name == 'apify' or not _free_reserve(base)):
             continue
         proof = {'strict_oracle_tiktok': True} if not allow_paid and platform == 'tiktok' else {}
+        if platform == 'instagram' and name == 'apify' and live_heads:
+            proof['instagram_heads'] = live_heads
         deadline = depth.source_deadline.get()
         recovering = {s['id'] for s in remaining if by_source[s['id']]}
         if not allow_paid and live_heads:
@@ -1505,6 +1526,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
                     by_source[sid] = merge_profile_rows(by_source[sid], rows)
                 else:
                     by_source[sid] = rows
+            if platform == 'instagram' and outcome in INSTAGRAM_RESTRICTED:
+                continue
             if (not rows and not _stop_provider_fallback(outcome)) or outcome == 'stale_feed_only':
                 pending.append(source)
         attempts.append({**attempt, 'source_receipts': receipts})
@@ -1588,9 +1611,10 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
                 batch_key = (platform, 'post' if post_id else 'profile')
                 size = min(size, 12)
     if platform=='instagram':
-        from apify_instagram_pilot import target as ig_pilot_target
-        if ig_pilot_target([source]):
-            size=1
+        from apify_instagram_pilot import MAX_SOURCES, target
+        if allow_paid:
+            batch_key = (platform, bool(target(source)))
+            size = min(size, MAX_SOURCES)
     # Never join a paid leader when the caller has disallowed paid work.
     options = {'allow_paid': False} if not allow_paid else {}
     if not allow_paid:
