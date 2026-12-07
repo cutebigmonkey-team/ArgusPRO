@@ -97,7 +97,7 @@ def ensure_schema(connection, *, sqlite=False):
     connection.execute(SCHEMA_COOLDOWN)
 
 
-def reserve(*, day, budget, spent_usd, usd_budget, reserve_usd, source_ids, interval_seconds, selective_ok):
+def reserve(*, day, budget, spent_usd, usd_budget, reserve_usd, source_ids, interval_seconds, selective_ok, deferred_sources=None):
     """Atomically reserve one run. Returns (ok, reason, reserved_usd)."""
     source_ids = [str(sid) for sid in (source_ids or []) if sid]
     now = time.time()
@@ -142,7 +142,13 @@ def reserve(*, day, budget, spent_usd, usd_budget, reserve_usd, source_ids, inte
                     if cool is not None:
                         last = float(cool['last_reserved_at'] if isinstance(cool, dict) else cool[0])
                         if last and now - last < interval_seconds:
-                            return False, 'source_interval', 0.0
+                            if deferred_sources is None:
+                                return False, 'source_interval', 0.0
+                            deferred_sources.add(sid)
+                if deferred_sources:
+                    source_ids = [sid for sid in source_ids if sid not in deferred_sources]
+                    if not source_ids:
+                        return False, 'source_interval', 0.0
             if not selective_ok(used, budget) or used >= budget:
                 return False, 'budget_exhausted', 0.0
             if spent_usd + reserved + reserve_usd > usd_budget:

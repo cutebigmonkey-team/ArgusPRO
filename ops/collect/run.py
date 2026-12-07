@@ -380,7 +380,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
             applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
-            PROVIDER_AUTH_REJECTED, actor_id, _uses_clockworks_tiktok_posts, _clockworks_tiktok_address,
+            PROVIDER_AUTH_REJECTED, INSTAGRAM_RESTRICTED, actor_id, _uses_clockworks_tiktok_posts, _clockworks_tiktok_address,
         )
         if applies(source):
             mode = platform_mode(source.get('platform'))
@@ -403,7 +403,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
         # Avoid a second billable Apify call after the cloud chain already tried it.
-        token = None if any(a.get('tool') == 'apify' for a in prior) else actor_token
+        token = None if (source['platform'] == 'instagram' and cloud) or any(a.get('tool') == 'apify' for a in prior) else actor_token
         items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, token, primary_result)
         attempts = prior + attempts
         if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
@@ -412,6 +412,10 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
         attempts = prior + attempts
     platform = source.get('platform')
+    if platform == 'instagram' and cloud:
+        for outcome in [status] + [a.get('status') for a in attempts]:
+            if outcome in INSTAGRAM_RESTRICTED:
+                return items, outcome, attempts
     if cloud and cloud[2] == 'fallback' and (
         platform in ('x','instagram') or pinned_tiktok
     ) and (
@@ -432,7 +436,11 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                 if stop in cloud[1] or stop.startswith('robots_') or stop in (PROVIDER_AUTH_REJECTED, 'rate_limited', 'forbidden', 'auth_required'):
                     return items, stop, attempts
             attempts.append({'tool':'profile_checkpoint','status':'stale_feed_only','posts':0})
-            reserve, outcome, receipt = await cloud[0](source, limit, crawlee_token=crawlee_token, allow_paid=False)
+            if platform == 'instagram':
+                # A paid fetch still requires independent public-page verification.
+                reserve, outcome, receipt = await cloud[0](source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+            else:
+                reserve, outcome, receipt = await cloud[0](source, limit, crawlee_token=crawlee_token, allow_paid=False)
             if outcome == 'ok':
                 outcome = profile_rows_status(reserve, head, recovering=True) if reserve else 'partial_results'
             elif not (outcome in cloud[1] or outcome.startswith('robots_') or outcome in ('no_new_posts', 'stale_feed_only')):
@@ -474,7 +482,9 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                     return list(merged.values()), cloud_status, attempts
                 fresh = _tiktok_embed_evidence(list(merged.values()), head, dt.datetime.now(dt.timezone.utc)) == 'fresh'
                 return list(merged.values()), 'ok' if fresh else 'partial_results', attempts
-    if cloud and cloud[2] == 'fallback' and cloud[3](status, items):
+    incomplete_instagram = platform == 'instagram' and not items and status in (
+        'partial_results', 'stale_feed_only', 'public_post_markup_not_exposed')
+    if cloud and cloud[2] == 'fallback' and (incomplete_instagram or cloud[3](status, items)):
         cloud_collect, CLOUD_WALL, _, _ = cloud
         # Native already failed/empty; one selective cloud attempt may recover public posts.
         cloud_items, cloud_status, cloud_attempts = await cloud_collect(
@@ -482,7 +492,8 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         attempts = attempts + cloud_attempts
         if cloud_items:
             return cloud_items, cloud_status, attempts
-        if cloud_status in CLOUD_WALL or cloud_status.startswith('robots_'):
+        if cloud_status in CLOUD_WALL or cloud_status.startswith('robots_') or (
+                platform == 'instagram' and cloud_status not in ('not_configured','skipped')):
             return [], cloud_status, attempts
     return items, status, attempts
 

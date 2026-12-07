@@ -201,7 +201,7 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertEqual(chain.apify_budget(), 48)
             self.assertEqual(chain.apify_monthly_usd_budget(), 4.5)
 
-    def test_instagram_never_reserves_apify(self):
+    def test_instagram_invalid_shortcode_never_reserves_apify(self):
         source = {'platform': 'instagram', 'id': 'ig', 'url': 'https://www.instagram.com/p/ABCDEFGHIJK/'}
         env = {
             'ARGUS_CLOUD_PROVIDERS': '1',
@@ -696,10 +696,10 @@ class CloudProviderChainTests(unittest.TestCase):
             self.assertEqual(chain.apify_primary_platforms(), frozenset())
 
 
-    def test_instagram_never_uses_apify_provider(self):
+    def test_instagram_provider_order_and_disabled_cloud_gate(self):
         order = chain.provider_order('instagram')
         self.assertEqual([name for name, _, _ in order], ['crawlee_cloud'])
-        with patch.dict(os.environ, {**self.base_env, 'ARGUS_APIFY_TOKEN': 'tok'}, clear=False):
+        with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_PROVIDERS':'0', 'ARGUS_APIFY_TOKEN': 'tok'}, clear=False):
             empty, attempt = asyncio.run(chain.try_provider(
                 'apify', 'https://api.apify.com/v2', 'tok',
                 [{'platform': 'instagram', 'id': 'ig', 'url': 'https://www.instagram.com/nasa'}], 2))

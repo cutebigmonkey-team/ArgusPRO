@@ -1,9 +1,11 @@
-"""One public Instagram registry source on the verified official posts Actor."""
+"""Budgeted incremental collection for public Instagram registry profiles and permalinks."""
 from datetime import datetime, timedelta, timezone
+import json
 import math
 import os
 import re
-from urllib.parse import urlsplit
+from typing import NamedTuple
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 ACTOR='nH2AHrwxeTRJoN5hX'
 BASE='https://api.apify.com/v2'
@@ -11,9 +13,9 @@ FLAG='ARGUS_APIFY_INSTAGRAM_PILOT'
 MAX_CHARGE_USD=.01
 MAX_POSTS=3
 MAX_COMMENTS=5
-SOURCES={'profile-ce749e31a34a726be2fad7ef':'24tvua'}
+MAX_SOURCES=3
 _HOSTS={'instagram.com','www.instagram.com'}
-_CODE=re.compile(r'/(p|reel|tv)/([A-Za-z0-9_-]{1,11})/?')
+_CODE=re.compile(r'/(?:(?P<owner>[A-Za-z0-9_.]{1,30})/)?(?P<kind>p|reel|tv)/(?P<code>[A-Za-z0-9_-]{1,11})/?')
 _ID=re.compile(r'[1-9][0-9]{0,29}')
 _HANDLE=re.compile(r'[A-Za-z0-9_.]{1,30}')
 _BASE64='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -29,20 +31,109 @@ def _url(value):
     return parts if parts.scheme=='https' and not parts.username and not parts.password and not parts.fragment else None
 
 
-def target(sources):
-    if os.getenv(FLAG)!='1' or os.getenv('ARGUS_CLOUD_PROVIDERS')!='1' or len(sources)!=1:
+class Target(NamedTuple):
+    owner: str
+    code: str
+    url: str
+
+
+def address(url):
+    from source_discovery import RESERVED
+    parts = _url(url)
+    if not parts or parts.netloc.lower() not in _HOSTS or any(
+            key not in ('igsh', 'igshid', 'hl') and not key.startswith('utm_')
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)):
         return None
+    ref = _CODE.fullmatch(parts.path)
+    if ref:
+        if ref['code'].startswith('A') or (ref['owner'] or '').lower() in RESERVED:
+            return None
+        return Target((ref['owner'] or '').lower(), ref['code'], 'https://www.instagram.com'+parts.path.rstrip('/')+'/')
+    owner = parts.path.strip('/').lower()
+    if (not _HANDLE.fullmatch(owner) or parts.path.lower() not in ('/'+owner, '/'+owner+'/')
+            or owner in RESERVED or owner in ('direct','tv','api','about','directory','challenge','checkpoint','web')):
+        return None
+    return Target(owner, '', 'https://www.instagram.com/'+owner+'/')
+
+
+def target(source):
     from depth import mode
-    if mode.get()!='live':
+    if (os.getenv(FLAG, '1') != '1' or os.getenv('ARGUS_CLOUD_PROVIDERS') != '1' or mode.get() != 'live'
+            or source.get('platform') != 'instagram' or source.get('enabled', True) is not True
+            or not isinstance(source.get('id'), str) or not source['id'].strip()
+            or source.get('is_private') or source.get('isPrivate') or source.get('private') or source.get('public') is False):
         return None
-    source=sources[0]
-    if source.get('platform')!='instagram' or source.get('enabled',True) is not True:
-        return None
-    owner=SOURCES.get(source.get('id'))
-    parts=_url(source.get('url'))
-    if not owner or not parts or parts.netloc.lower() not in _HOSTS or parts.query:
-        return None
-    return owner if parts.path.lower() in {'/'+owner,'/'+owner+'/'} else None
+    return address(source.get('url'))
+
+
+def confirm_public(requested):
+    """Require a readable publisher page with an owner-bound public post before spending."""
+    from bs4 import BeautifulSoup
+    from browser_public import page_error
+    from comment_public import walk
+    from crawl_common import CrawlState, USER_AGENT
+    reader = CrawlState({'platform':'rss', 'url':requested.url}, 1, 1)
+    reader.robots_allowed(requested.url)
+    parsed = urlsplit(requested.url)
+    policy = reader.robots[parsed.scheme+'://'+parsed.netloc]
+    group = next((entry for entry in policy.entries if entry.applies_to(USER_AGENT)), policy.default_entry)
+    # urllib treats wildcard paths literally, so check matching restrictions before the page read.
+    for rule in group.rulelines if group else ():
+        path = unquote(rule.path)
+        if not rule.allowance and ('*' in path or path.endswith('$')):
+            pattern = '.*'.join(re.escape(part) for part in path.removesuffix('$').split('*'))
+            if re.match(pattern + ('$' if path.endswith('$') else ''), parsed.path):
+                return 'robots_denied'
+    if policy.request_rate(USER_AGENT):
+        return 'robots_rate_limited'
+    body, final = reader.raw(requested.url)
+    text = body.decode('utf-8','replace')
+    blocked = page_error(final,text)
+    if blocked:
+        return blocked
+    landed = address(final)
+    if not landed or landed.code != requested.code or (requested.owner and landed.owner != requested.owner):
+        return 'unexpected_destination'
+    soup = BeautifulSoup(text, 'html.parser')
+    if soup.select_one('input[type=password]'):
+        return 'login_required'
+    if re.search(r'(?:this account is private|цей обліковий запис приватний|цей акаунт закритий)', soup.get_text(' ',strip=True), re.I):
+        return 'private_account'
+    canonical = soup.select_one('link[rel~=canonical][href],meta[property="og:url"][content]')
+    page_owner = requested.owner or landed.owner
+    if canonical:
+        link = address(canonical.get('href') or canonical.get('content'))
+        if not link or link.code != requested.code or (requested.owner and link.owner and link.owner != requested.owner):
+            return 'unexpected_destination'
+        page_owner = page_owner or link.owner
+    public_owner = False
+    for script in soup.select('script[type="application/json"],script[type="application/ld+json"]'):
+        try:
+            nodes = json.loads(script.string or '')
+        except (ValueError,RecursionError):
+            continue
+        for node in walk(nodes):
+            username = node.get('username')
+            if isinstance(username, str) and (username.lower() == page_owner or (requested.code and not page_owner)):
+                if node.get('is_private') is True or node.get('isPrivate') is True:
+                    return 'private_account'
+                if node.get('is_private') is False or node.get('isPrivate') is False:
+                    public_owner = True
+    if requested.code:
+        # A public card must bind the post URL to actual post metadata.
+        preview = soup.select_one('meta[property="og:image"][content],meta[property="og:video"][content]')
+        dated = soup.select_one('meta[property="article:published_time"][content]')
+        published = dated and _stamp(dated['content'])
+        if canonical and preview and _media(preview['content']) and published and published <= datetime.now(timezone.utc):
+            return 'ok'
+    else:
+        if public_owner:
+            return 'ok'
+        for anchor in soup.select('a[href]'):
+            ref = address(urljoin(requested.url, anchor['href']))
+            if ref and ref.owner == requested.owner and ref.code:
+                return 'ok'
+    return 'public_access_unconfirmed'
 
 
 def _stamp(raw):
@@ -70,7 +161,7 @@ def _comments(row, media_id, published, now):
     values=row.get('latestComments')
     if not isinstance(values,list):return []
     for entry in values[:20]:
-        if not isinstance(entry,dict):continue
+        if not isinstance(entry,dict) or any(entry.get(k) for k in ('isPrivate','is_private','private','privateAccount')) or entry.get('public') is False:continue
         identity=_id(entry.get('id'))
         text=entry.get('text')
         stamp=_stamp(entry.get('timestamp'))
@@ -95,19 +186,26 @@ def _media(value):
 
 
 def rows_for(source,owner,data,now,floor,limit,make_post):
+    requested = address(source.get('url'))
+    if not requested:
+        return []
     if not isinstance(data,list):raise ValueError('invalid_output')
     out={}
     for row in data:
-        if not isinstance(row,dict):continue
+        if not isinstance(row,dict) or row.get('public') is False or any(row.get(k) for k in ('isPrivate','is_private','private','privateAccount','requiresLogin','error')):continue
+        author = row.get('owner')
+        if isinstance(author,dict) and (author.get('public') is False or any(author.get(k) for k in ('isPrivate','is_private','private','privateAccount'))):continue
         username=row.get('ownerUsername')
-        if not isinstance(username,str) or username.lower()!=owner or row.get('isPinned') is True or row.get('isPinnedPost') is True:
+        if not isinstance(username,str) or not _HANDLE.fullmatch(username) or (owner and username.lower()!=owner) or row.get('isPinned') is True or row.get('isPinnedPost') is True:
             continue
         parts=_url(row.get('url'))
         ref=_CODE.fullmatch(parts.path) if parts and parts.netloc.lower() in _HOSTS else None
         media_id=_id(row.get('id'))
-        if not ref or not media_id:
+        if not ref or not media_id or not address(row.get('url')):
             continue
-        kind,code=ref.groups()
+        kind,code=ref['kind'],ref['code']
+        if ref['owner'] and ref['owner'].lower()!=username.lower():continue
+        if requested.code and code != requested.code:continue
         if code.startswith('A') or row.get('shortCode',code)!=code or _numeric(code)!=media_id:
             continue
         stamp=_stamp(row.get('timestamp'))
@@ -129,11 +227,10 @@ def rows_for(source,owner,data,now,floor,limit,make_post):
     return [item for _,item in sorted(out.values(),key=lambda entry:(entry[0],entry[1]['canonical_key']),reverse=True)[:limit]]
 
 
-async def collect(base,token,sources,limit,attempt,*,cap,reserve,release,run,make_post,error_code):
+async def collect(base,token,sources,limit,attempt,*,cap,reserve,release,run,make_post,error_code,heads=None):
     import asyncio
-    owner=target(sources)
     result={source['id']:[] for source in sources}
-    if not owner or base!=BASE:
+    if base!=BASE or not 1<=len(sources)<=MAX_SOURCES or not all(target(s) for s in sources):
         attempt['status']='skipped_platform_policy'
         return result,attempt
     if not token:
@@ -142,21 +239,59 @@ async def collect(base,token,sources,limit,attempt,*,cap,reserve,release,run,mak
     if not math.isfinite(cap) or cap<=0:
         attempt['status']='usd_budget_exhausted'
         return result,attempt
-    charge=min(cap,MAX_CHARGE_USD)
-    limit=max(1,min(limit,MAX_POSTS))
-    now=datetime.now(timezone.utc)
-    floor=now-timedelta(hours=48)
-    body={'username':[owner],'resultsLimit':limit,'onlyPostsNewerThan':floor.isoformat(),
-          'skipPinnedPosts':True,'includeMusicData':False}
-    allowed,reason,reservation=reserve(token,[sources[0]['id']],charge=charge)
+    charge = math.floor(min(cap, MAX_CHARGE_USD)*10000)/10000
+    if charge <= 0:
+        attempt['status'] = 'usd_budget_exhausted'
+        return result, attempt
+    eligible = {}
+    statuses = {}
+    attempt['source_statuses'] = statuses
+    for source in sources:
+        requested = target(source)
+        try:
+            access = await asyncio.to_thread(confirm_public, requested)
+        except Exception as exc:
+            access = error_code(exc)
+        if access == 'ok':
+            eligible[source['id']] = requested
+        else:
+            statuses[source['id']] = access
+            if access in ('http_429','http_503','rate_limited','deferred_rate_limit'):
+                statuses.update({s['id']:access for s in sources if s['id'] not in statuses})
+                attempt['status'] = access
+                return result, attempt
+    if not eligible:
+        attempt['status'] = next(iter(statuses.values()))
+        return result, attempt
+    deferred = set()
+    options = {'deferred_sources':deferred} if len(eligible) > 1 else {}
+    allowed, reason, reservation = reserve(token, list(eligible), charge=charge, **options)
+    for sid in deferred:
+        eligible.pop(sid)
+        statuses[sid] = 'source_interval'
     if not allowed:
-        attempt['status']=reason or 'budget_exhausted'
-        return result,attempt
+        attempt['status'] = reason or 'budget_exhausted'
+        return result, attempt
+    now = datetime.now(timezone.utc)
+    floors = {}
+    for sid in eligible:
+        checkpoint = _stamp((heads or {}).get(sid))
+        floor = now - timedelta(hours=48)
+        floors[sid] = checkpoint if checkpoint and floor < checkpoint <= now else floor
+    targets = list(dict.fromkeys(t.url if t.code else t.owner for t in eligible.values()))
+    per_profile = max(1, min(limit, MAX_POSTS // len(targets)))
+    dataset_limit = per_profile * len(targets)
+    query_floor = min(floors.values()) - timedelta(seconds=1)
+    body = {'username':targets,'resultsLimit':per_profile,'onlyPostsNewerThan':query_floor.isoformat(),
+            'skipPinnedPosts':True,'includeMusicData':False}
     attempt['actor_id']=ACTOR
     try:
-        payload=await asyncio.to_thread(run,BASE,token,ACTOR,body,limit,
+        payload=await asyncio.to_thread(run,BASE,token,ACTOR,body,dataset_limit,
                                         platform='instagram',max_charge_usd=charge,sync_only=True)
-        items=rows_for(sources[0],owner,payload,now,floor,limit,make_post)
+        for source in sources:
+            sid = source['id']
+            if sid in eligible:
+                result[sid] = rows_for(source,eligible[sid].owner,payload,now,floors[sid],per_profile,make_post)
     except Exception as exc:
         # Only a definite pre-run rejection releases now. An ambiguous timeout,
         # invalid payload or connection loss after charging keeps today's reservation.
@@ -165,9 +300,9 @@ async def collect(base,token,sources,limit,attempt,*,cap,reserve,release,run,mak
             release(reservation)
         attempt['status']='provider_auth_rejected' if definite and str(exc)=='http_401' else error_code(exc)
         attempt['error_type']=type(exc).__name__
-        return result,attempt
+        return {s['id']:[] for s in sources},attempt
     release(reservation,committed_usd=reservation)
-    result[sources[0]['id']]=items
+    items = [item for rows in result.values() for item in rows]
     attempt.update(posts=len(items),comments=sum(len(item['instagram_comments']) for item in items),
                    status='ok' if items else 'no_public_posts')
     return result,attempt
