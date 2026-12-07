@@ -224,7 +224,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
-        if(u.pathname==='/api/posts'&&q.get('pagination')==='cursor'&&['general','dsns'].includes(q.get('origin'))){
+        if(u.pathname==='/api/posts'&&q.get('pagination')==='cursor'&&['general','dsns','all'].includes(q.get('origin'))){
           body=cursorPage(match,q,filterKey,saved,cursorCache,estimated);break;
         }
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;

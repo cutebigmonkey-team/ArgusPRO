@@ -307,10 +307,7 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
 
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
-    // The all-posts feed contains general news from external sources. The
-    // backend balances platforms so high-volume RSS/Telegram sources do not
-    // crowd the smaller networks out of the first 1,000 results.
-    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=general"
+    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=all"
                                         : "/api/posts?limit=1000&origin=general&balance=platform&require_text=true";
     if (g_selectedPlatform != "all") url += "&platform=" + g_selectedPlatform;
     if (deployment::cloud)

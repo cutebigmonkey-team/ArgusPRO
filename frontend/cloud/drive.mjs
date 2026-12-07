@@ -1,5 +1,5 @@
 import {parseJson} from './json-parse.mjs';
-import {createJournal,readRecentJournalPreview} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,readLiveFeedWindow} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
 import {analysisForArchive} from './analysis.mjs';
@@ -600,7 +600,7 @@ export async function readRecentFeed() {
   if(current!==generation)throw new Error('Сеанс завершено.');
   return {...result,envelope};
 }
-async function loadArchive(basePromise,onProgress,onRecent,previewOnly=false) {
+async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
   const read=journal, current=generation;
   const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
   const pendingPages=new Map();
@@ -645,10 +645,14 @@ async function loadArchive(basePromise,onProgress,onRecent,previewOnly=false) {
     assertSession();
     return parseJson(new TextDecoder().decode(bytes));
   }
+  if(previewWindow!==undefined){
+    const result=await readLiveFeedWindow(await headPromise,readPage,previewWindow);
+    assertSession();
+    return result;
+  }
   const preview=onRecent?headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
     onReady:(items,platforms)=>{if(current===generation&&items.length)onRecent(items,head,platforms);},
   })):null;
-  if(previewOnly)return preview;
   void preview?.catch(()=>{});
   const base=await basePromise;
   try {
@@ -675,9 +679,8 @@ async function loadArchive(basePromise,onProgress,onRecent,previewOnly=false) {
     throw error;
   }
 }
-export function readRecentTail(onRecent) {
-  if(typeof onRecent!=='function')return Promise.reject(new TypeError('preview callback required'));
-  return loadArchive(null,null,onRecent,true);
+export function readRecentTail(previous=null) {
+  return loadArchive(null,null,null,previous);
 }
 export function readArchive(basePromise,onProgress,onRecent) {
   if (archiveFlight) return archiveFlight;

@@ -125,3 +125,40 @@ test('stale compact request cannot leak data or interfere after a session change
   assert.equal(await old,null);
   assert.equal(await retry.tryRead(),null);
 });
+
+test('saved journal originals reach both All posts and a lagging platform without refreshing the index', async()=>{
+  const {readLiveFeedWindow,mergeLiveFeedRows}=await import('./journal.mjs');
+  const ref=n=>({id:'archivepage'+n,first:n,last:n,sha:String(n).padStart(64,'0')});
+  const row=(id,platform,origin,time)=>({id,platform,origin,text:id,files:[],url:'https://example.org/'+id,published_at:time});
+  const old=row('old','instagram','general','2025-01-01T00:00:00Z');
+  const official=row('official','rss','dsns','2026-12-05T11:02:00Z');
+  const newPost=row('new','instagram','unknown','2026-12-05T11:01:00Z');
+  const undated={...row('undated','tiktok','general',null),discovered_at:'2026-12-05T11:00:00Z'};
+  const edit={...newPost,text:'updated caption'};
+  const events=[old,newPost,undated,official,edit];
+  const calls=[];
+  const load=async cursor=>{
+    calls.push(cursor.last);
+    return {items:[events[cursor.last-1]],previous:cursor.last>1?ref(cursor.last-1):null};
+  };
+  const initial=await readLiveFeedWindow(ref(1),load);
+  const updated=await readLiveFeedWindow(ref(5),load,initial);
+  assert.deepEqual(calls,[1,5,4,3,2]);
+  assert.equal(await readLiveFeedWindow(ref(5),()=>assert.fail('unchanged journal re-read'),updated),updated);
+  const body=(items,path)=>JSON.parse(createWorkspaceData({items,packages:[]})(path)).body;
+  const rows=mergeLiveFeedRows([old],ref(1),updated);
+  const all='/api/posts?pagination=cursor&origin=all&limit=50';
+  assert.deepEqual(body(rows,all).posts.map(p=>p.id),['official','new','undated','old']);
+  assert.deepEqual(body(rows,all+'&platform=instagram').posts.map(p=>p.id),['new','old']);
+  assert.deepEqual(body(rows,all.replace('origin=all','origin=dsns')).posts.map(p=>p.id),['official']);
+  assert.equal(body(rows,all).posts[1].text,'updated caption');
+  assert.equal(body(rows,all).posts[2].publishedAt,'');
+  const seed=[{...edit,text:'later index'}];
+  assert.equal(mergeLiveFeedRows(seed,ref(6),updated),seed);
+  const first=body(rows,all.replace('limit=50','limit=2'));
+  assert.deepEqual(body(rows,all+'&cursor='+encodeURIComponent(first.nextCursor)).posts.map(p=>p.id),['undated','old']);
+  await assert.rejects(readLiveFeedWindow(ref(6),()=>({items:[old],previous:ref(2)}),updated),/журналу/);
+  await assert.rejects(readLiveFeedWindow(ref(6),()=>{throw Object.assign(new Error('denied'),{status:403});},updated),{status:403});
+  const fixed=await readLiveFeedWindow(ref(6),()=>({items:[old],previous:ref(5)}),updated);
+  assert.equal(fixed.head.last,6);
+});

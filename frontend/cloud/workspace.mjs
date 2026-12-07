@@ -13,7 +13,7 @@ import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
-import {createPlatformPreviewCache,createRecentFeedRetry,startupPlatformRows} from './journal.mjs';
+import {createPlatformPreviewCache,createRecentFeedRetry,mergeLiveFeedRows,startupPlatformRows} from './journal.mjs';
 
 const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
 const mountControl=control.mount.bind(control);
@@ -89,7 +89,7 @@ const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments';
 function holdStartupPosts(path,hash,pending) {
   if(!pending || !path.startsWith('/api/posts?'))return false;
   const origin=new URLSearchParams(path.split('?')[1]).get('origin');
-  return hash==='#/dsns'?origin==='dsns':['#/','#/feed'].includes(hash)&&origin==='general';
+  return hash==='#/dsns'?origin==='dsns':['#/','#/feed'].includes(hash)&&['general','all'].includes(origin);
 }
 const unreadMax=5000, unreadAge=24*60*60*1000;
 function createUnreadState(store,now=()=>Date.now()) {
@@ -321,7 +321,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   void control.load().then(identity=>{
     if(current!==generation) return;
     feedUnread.bind(identity);
-    if(startupFeedItems){startupFeedResponse=startupResponse(startupFeedItems);if(!archiveDemanded)feedUnread.observe(startupFeedItems);}
+    if(startupFeedItems||liveWindow)refreshStartupView();
     const visible=status.textContent;
     update(activeSnapshot,currentAnalysis,analysisWarning);
     if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
@@ -377,10 +377,11 @@ function applyInitialArchive(snapshot) {
 function clearStartupFeed() {
   startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;
   startupJournalPlatforms=null;startupScopedResponses.clear();
-  startupHot=null;startupHotAttempt=null;startupTailKey='';startupTailFlight=null;
+  startupHot=null;startupHotAttempt=null;liveWindow=null;nextTailRead=0;startupTailFlight=null;
   startupSelectedPlatform='';platformPreview.reset();platformResponses.clear();
 }
-function startupResponse(items) {
+function startupResponse(items,head=startupFeedHead) {
+  items=mergeLiveFeedRows(items,head,liveWindow);
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
 }
 const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
@@ -398,16 +399,15 @@ function startupSelectedPlatformPosts(path) {
   const q=new URL(path,'https://argus.invalid').searchParams;
   const platform=q.get('platform'), origin=q.get('origin');
   startupSelectedPlatform=drive.hasPlatformFeed(platform)?platform:'';
-  if(!startupSelectedPlatform||!['general','dsns'].includes(origin))return null;
+  if(!startupSelectedPlatform||!['general','dsns','all'].includes(origin))return null;
   requestSelectedPlatform(generation,platform);
   const lane=platformPreview.peek(platform);
-  // A dedicated writer projection is complete for its bounded publication
-  // prefix. Never union it with a best-effort global/three-journal-page sample.
+  // A platform projection can lag behind the authoritative journal.
   if(!lane)return null;
   const cached=platformResponses.get(platform);
-  if(cached?.sha===lane.sha&&cached?.base===startupFeedResponse)return cached.response(path);
-  const scoped=startupResponse(lane.items);
-  platformResponses.set(platform,{sha:lane.sha,base:startupFeedResponse,response:scoped});
+  if(cached?.lane===lane&&cached?.base===startupFeedResponse)return cached.response(path);
+  const scoped=startupResponse(lane.items,lane.head);
+  platformResponses.set(platform,{lane,base:startupFeedResponse,response:scoped});
   return scoped(path);
 }
 function startupPlatformPosts(path) {
@@ -437,7 +437,7 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
     startupScopedResponses.clear();
     startupHot?.responses.clear();
   }
-  if(source==='journal'&&['index','cache'].includes(startupFeedSource)&&sequence===prior){
+  if(source==='journal'&&['index','cache'].includes(startupFeedSource)){
     if(platforms?.size&&onFeedRoute()&&booted)redraw();
     return;
   }
@@ -445,10 +445,17 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
   // the AI archive or unread processing as a complete archive.
   startupFeedItems=items;
   startupFeedSource=source;startupFeedHead=head;
-  startupFeedResponse=startupResponse(items);
+  refreshStartupView();
+}
+function refreshStartupView(){
+  const items=mergeLiveFeedRows(startupFeedItems||[],startupFeedHead,liveWindow);
+  startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
   if(!archiveDemanded)feedUnread.observe(items);
-  startupFeedCounts={general:items.filter(p=>p.origin==='general'||p.origin==='unknown').length,dsns:items.filter(p=>p.origin==='dsns').length};
-  if(onFeedRoute()&&booted)redraw();
+  startupFeedCounts={general:items.filter(p=>!p.sample).length,dsns:items.filter(p=>!p.sample&&p.origin==='dsns').length};
+  if(onFeedRoute()&&booted){
+    if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
+    else redraw();
+  }
   scheduleChrome();
 }
 let startupHot=null,startupHotAttempt=null;
@@ -459,7 +466,7 @@ function startupHotPosts(path) {
   if(!startupHot||startupHot.key!==hotHeadKey(startupFeedHead))return null;
   const query=new URL(path,'https://argus.invalid').searchParams;
   const origin=query.get('origin'), platform=query.get('platform');
-  if(!['general','dsns'].includes(origin)||platform==='reddit')return null;
+  if(!['general','dsns','all'].includes(origin)||platform==='reddit')return null;
   const scope=platform&&platform!=='all'?platform:'all', scopeKey=origin+':'+scope;
   const {items,byPlatform}=startupHot.feed;
   if(startupHot.base!==startupFeedResponse){
@@ -467,6 +474,12 @@ function startupHotPosts(path) {
     startupHot.responses.clear();
   }
   if(!startupHot.responses.has(scopeKey)){
+    if(origin==='all'){
+      const rows=[...items,...(byPlatform.get(scope)||[]),...startupFeedItems];
+      const scoped=startupResponse(rows);
+      startupHot.responses.set(scopeKey,scoped);
+      return scoped(path);
+    }
     const compact=startupFeedItems.filter(post=>post.origin===origin&&post.published_at);
     const hot=items.filter(post=>post.origin===origin&&post.published_at);
     const undated=items.filter(post=>post.origin===origin&&!post.published_at);
@@ -516,16 +529,19 @@ async function restoreCachedFeed(current) {
     if(current===generation&&!startupFeedSource)publishStartupFeed(cached.items,current,'cache',cached.head);
   } catch { /* Network verification runs independently. */ }
 }
-let startupTailKey='',startupTailFlight=null;
-function requestBoundedTail(current,head) {
-  const key=hotHeadKey(head)||'no-index';
-  if(startupTailKey===key||startupTailFlight||archiveDemanded||!onFeedRoute())return;
-  startupTailKey=key;
-  const flight=drive.readRecentTail((items,actual,platforms)=>{
-    if(current===generation&&onFeedRoute()&&!archiveDemanded)
-      publishStartupFeed(items,current,'journal',actual,platforms);
+let liveWindow=null,nextTailRead=0,startupTailFlight=null;
+function requestBoundedTail(current) {
+  if(startupTailFlight||Date.now()<nextTailRead||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+  const flight=drive.readRecentTail(liveWindow).then(result=>{
+    if(current!==generation||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+    nextTailRead=Date.now()+30000;
+    if(!result||result===liveWindow)return;
+    liveWindow=result;
+    refreshStartupView();
   }).catch(error=>{
-    if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
+    if(current!==generation)return;
+    nextTailRead=Date.now()+12000;
+    if(error?.status===401)ArgusCloud.logout(error.message);
   }).finally(()=>{if(startupTailFlight===flight)startupTailFlight=null;});
   startupTailFlight=flight;
 }
@@ -538,6 +554,7 @@ const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
 async function requestStartupFeed(current) {
   if(current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||!(initialFeedPending||startupFeedBlocked))return;
   requestSelectedPlatform(current,startupSelectedPlatform);
+  requestBoundedTail(current);
   try{
     const index=await recentStartup.tryRead();
     if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
@@ -546,11 +563,9 @@ async function requestStartupFeed(current) {
       if(index.envelope)void feedCache.remember(index.envelope);
       publishStartupFeed(index.items,current,'index',index.head);
       requestHotStartupFeed(current,index.head);
-      requestBoundedTail(current,index.head);
-    } else requestBoundedTail(current,startupFeedHead);
+    }
   }catch(e){
     if(current===generation&&e.status===401)ArgusCloud.logout(e.message);
-    else if(current===generation&&!startupFeedSource)requestBoundedTail(current,null);
     // Failed, absent or not-yet-published indexes retry independently of archive hydration.
   }
 }
