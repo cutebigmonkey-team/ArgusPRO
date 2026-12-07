@@ -112,7 +112,7 @@ test('existing platform route prefers authenticated dedicated page without globa
   const workspace=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
   const dedicated=workspace.indexOf('startupSelectedPlatformPosts(path)||startupHotPosts(path)');
   assert.ok(dedicated>=0);
-  assert.ok(workspace.includes('const scoped=startupResponse(lane.items);'));
+  assert.ok(workspace.includes('const scoped=startupResponse(lane.items,lane.head);'));
   assert.ok(workspace.includes('if(!startupSelectedPlatform||'));
 });
 

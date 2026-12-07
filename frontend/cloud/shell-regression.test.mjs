@@ -315,3 +315,30 @@ test('automatic paging consumes one trusted downward scroll on the current route
   origin='';auto.wheel({isTrusted:true,deltaY:50});auto.scroll();assert.equal(clicks,2);
   auto.clear();assert.ok(disconnects>=3);
 });
+
+test('open feed polls the live journal independently of its unchanged index and ignores a previous session',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const poll=workspace.slice(workspace.indexOf('let liveWindow='),workspace.indexOf('function demandHistory()'));
+  const request=workspace.slice(workspace.indexOf('async function requestStartupFeed'),workspace.indexOf('async function hydrateWorkspace'));
+  const first={},second={};
+  let time=1,head=first,reads=0;
+  const renders=[];
+  const context={generation:1,initialFeedPending:true,startupFeedBlocked:false,archiveDemanded:false,
+    onFeedRoute:()=>true,requestSelectedPlatform(){},startupSelectedPlatform:'',ArgusCloud:{authenticated:true},
+    Date:{now:()=>time},drive:{async readRecentTail(){reads++;return head;}},
+    recentStartup:{async tryRead(){return null;}},refreshStartupView(){renders.push(context.windowState());}};
+  const session=runInNewContext(poll+request+'\n({tick:()=>requestStartupFeed(generation),settle:()=>startupTailFlight,state:()=>liveWindow})',context);
+  context.windowState=session.state;
+  await session.tick();await session.settle();
+  time=1000;head=second;await session.tick();assert.equal(reads,1);
+  time=30001;await session.tick();await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  time+=30000;await session.tick();await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  let release;
+  time+=30000;context.drive.readRecentTail=()=>new Promise(resolve=>{release=resolve;});
+  await session.tick();context.generation++;release({});await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  const home=readFileSync(new URL('../src/pages/HomePage.cpp',import.meta.url),'utf8');
+  assert.match(home,/pagination=cursor&limit=50&origin=all/);
+});
