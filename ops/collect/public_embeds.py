@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from candidate_audit import count
+from record_quality import attest_social_observation
 
 
 def timestamp(value):
@@ -169,6 +170,7 @@ def parse_x(body,source,limit):
             if ref and str(ref).isdigit():
                 refs.append({'type':label,'id':str(ref)})
         item.update(capture_mode='public_timeline_embed',text_may_be_truncated=not bool(row.get('full_text')),x_references=refs)
+        attest_social_observation(item, row.get('full_text'))
         from engagement_metrics import counters
         metrics = counters(row)
         if any(v is not None for v in metrics.values()): item['engagement'] = metrics

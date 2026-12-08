@@ -155,7 +155,7 @@ async def adapter(source, limit, tool):
 
 async def collect(source, limit, *, skip=()):
     require_cloud()
-    from record_quality import merge_observations
+    from record_quality import latest_publications, merge_observations
     collected = {}
     attempts = []
     deadline = time.monotonic() + 75
@@ -183,4 +183,6 @@ async def collect(source, limit, *, skip=()):
         if len(collected) >= limit or attempt['status'] in STOP:
             break
         await asyncio.sleep(1)
+    if depth.live_polling() and source['platform'] in LIVE_PLATFORMS:
+        return latest_publications(collected.values(), limit), attempts
     return list(collected.values())[:limit], attempts

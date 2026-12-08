@@ -35,6 +35,17 @@ class InstagramPilot(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.access = self.enterContext(patch.object(pilot,'confirm_public',return_value='ok'))
 
+    def test_live_assessment_marker_binds_only_full_public_owner_caption(self):
+        now=datetime.now(timezone.utc)
+        token=depth.bounded_poll.set(True)
+        self.addCleanup(depth.bounded_poll.reset,token)
+        for fields,offered,marked in [({},True,True),({'ownerUsername':'different'},False,False),
+                                       ({'isPrivate':True},False,False),({'isCaptionTruncated':True},True,False)]:
+            with self.subTest(fields=fields):
+                items=pilot.rows_for(SOURCE,'24tvua',[row(**fields)],now,now-timedelta(days=1),1,run.post)
+                self.assertEqual(bool(items),offered)
+                self.assertEqual(any('social_observation' in item for item in items),marked)
+
     async def test_disabled_nonpublication_and_invalid_base_never_reserve(self):
         settings=[({**FLAGS,'ARGUS_APIFY_INSTAGRAM_PILOT':'0'},[SOURCE],pilot.BASE),
                   ({**FLAGS,'ARGUS_CLOUD_PROVIDERS':'0'},[SOURCE],pilot.BASE),

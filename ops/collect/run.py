@@ -627,13 +627,20 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             status=error_code(error)
         attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
         if cached:
+            from record_quality import latest_publications
             fresh={item['canonical_key']:item for item in items}
-            for item in cached:fresh.setdefault(item['canonical_key'],item)
+            for item in cached:
+                key=item['canonical_key']
+                if depth.live_polling() and key in fresh:
+                    fresh[key]=merge_observations(item,fresh[key])
+                else:
+                    fresh.setdefault(key,item)
             if status=='no_public_posts':
                 status='partial_results'
             if items and last_date and all(item.get('published_at') and instant(item['published_at'])<=instant(last_date) for item in items):
                 status='stale_feed_only'
-            return list(fresh.values())[:limit],status,attempts
+            selected=latest_publications(fresh.values(),limit) if depth.live_polling() else list(fresh.values())[:limit]
+            return selected,status,attempts
         if items or status.startswith('robots_') or status in ('stale_feed_only','no_new_posts','http_401','http_403','http_429','login_required','challenge_required'):
             return items,status,attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
@@ -896,7 +903,7 @@ async def run(args):
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
                       'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
                       'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}
-            if depth.bounded_poll.get() and source['platform'] in {'facebook', 'threads', 'vk', 'x'}:
+            if depth.bounded_poll.get() and source['platform'] in {'facebook', 'instagram', 'threads', 'vk', 'x'}:
                 from cloud_provider_chain import profile_head
                 progress['social_archive_head'] = profile_head(source, health(source))
             if incremental and source['platform']=='instagram':

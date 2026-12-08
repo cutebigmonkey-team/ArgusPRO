@@ -1,6 +1,21 @@
 """Combine observations of one verified identity at collection and archive boundaries."""
 from datetime import datetime, timezone
+from hashlib import sha256
 from urllib.parse import urlsplit
+
+
+def attest_social_observation(item, full_text):
+    """Call only after the adapter has bound an original public post to its source."""
+    import depth
+
+    if (not depth.live_polling() or not item.get('source_id') or not item.get('published_at') or not full_text
+            or item.get('text') != full_text or item.get('text_may_be_truncated')
+            or item.get('published_at_is_estimated')):
+        return
+    item['social_observation'] = [
+        item['canonical_key'], item['platform'], item['source_id'], item['source_url'],
+        item['post_url'], item['published_at'], sha256(full_text.encode()).hexdigest(),
+    ]
 
 
 def latest_publications(items, limit):
@@ -110,7 +125,7 @@ def merge_observations(previous, incoming):
             result[field] = list(dict.fromkeys(newer.get(field, []) + older.get(field, [])))[:limit]
     for field in (
         'source_name', 'source_id', 'source_url', 'facebook_story_id', 'tool',
-        'capture_mode', 'provider', 'actor_id', 'instagram_comments', 'x_references',
+        'capture_mode', 'provider', 'actor_id', 'instagram_comments', 'x_references', 'social_observation',
     ):
         if older.get(field) and not newer.get(field):
             result[field] = older[field]

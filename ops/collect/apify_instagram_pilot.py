@@ -7,6 +7,8 @@ import re
 from typing import NamedTuple
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
+from record_quality import attest_social_observation
+
 ACTOR='nH2AHrwxeTRJoN5hX'
 BASE='https://api.apify.com/v2'
 FLAG='ARGUS_APIFY_INSTAGRAM_PILOT'
@@ -219,6 +221,8 @@ def rows_for(source,owner,data,now,floor,limit,make_post):
         item=make_post(source,'instagram:'+code,f'https://www.instagram.com/{kind}/{code}/',
                        text,stamp.isoformat(),media)
         item.update(platform_post_id=media_id,provider='apify',capture_mode='apify',tool='apify',actor_id=ACTOR)
+        if not row.get('isCaptionTruncated') and not row.get('isTruncated'):
+            attest_social_observation(item, text)
         item['instagram_comments']=_comments(row,media_id,stamp,now)
         metrics={to:row[key] for key,to in (('likesCount','likes'),('commentsCount','comments'),('videoViewCount','views'))
                  if type(row.get(key)) is int and 0<=row[key]<=10**12}

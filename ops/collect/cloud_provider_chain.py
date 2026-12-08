@@ -28,7 +28,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from run import date, error_code, post, source_valid, url_ok
-from record_quality import latest_publications, merge_observations
+from record_quality import attest_social_observation, latest_publications, merge_observations
 import apify_budget_store
 import depth
 
@@ -436,7 +436,8 @@ def _clockworks_tiktok_rows(source, rows, now):
     requested_owner, _, requested_id = _clockworks_tiktok_address(source['url'])
     out = {}
     for row in rows:
-        if not isinstance(row, dict) or row.get('error') or row.get('isAd') is True:
+        if (not isinstance(row, dict) or row.get('error') or row.get('isAd') is True
+                or row.get('isPrivate') or row.get('requiresLogin')):
             continue
         actual = _clockworks_tiktok_address(row.get('webVideoUrl'))
         if not actual or actual[0].lower() != requested_owner.lower() or not actual[2]:
@@ -470,7 +471,8 @@ def _clockworks_tiktok_rows(source, rows, now):
         if not isinstance(caption, str) or not caption.strip():
             continue
         out.setdefault(post_id, {'id': post_id, 'text': caption, 'timestamp': stamp,
-                                 'url': f'https://www.tiktok.com/@{owner}/{kind}/{post_id}'})
+                                 'url': f'https://www.tiktok.com/@{owner}/{kind}/{post_id}',
+                                 **({'truncated': True} if row.get('truncated') or row.get('isTruncated') else {})})
     return sorted(out.values(), key=lambda r: (r['timestamp'], r['id']), reverse=True)
 
 
@@ -1326,6 +1328,19 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 ) and not (platform == 'facebook' and _facebook_numeric_identity(source['url']))):
                     matched = [row for row in data if isinstance(row, dict)]
             items = normalize_rows(platform, source, matched, limit, name, actor)
+            if pinned_tiktok or pinned_x:
+                originals = {row['id']: row for row in matched}
+                for item in items:
+                    original = originals.get(item['canonical_key'].partition(':')[2])
+                    if not original or original['url'] != item['post_url']:
+                        continue
+                    if any(original.get(flag) for flag in ('truncated','isTruncated','isPrivate','requiresLogin')):
+                        continue
+                    author = original.get('author')
+                    if isinstance(author,dict) and (author.get('isProtected') or author.get('protected')):
+                        continue
+                    body = original.get('text') if pinned_tiktok else original.get('full_text') or original.get('fullText')
+                    attest_social_observation(item, body)
             by_source[source['id']] = items
         posts = sum(len(v) for v in by_source.values())
         comments = sum(len(item.get('public_comments') or []) for rows in by_source.values() for item in rows)

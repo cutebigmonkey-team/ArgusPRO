@@ -47,6 +47,55 @@ class IndexedJournalTests(unittest.TestCase):
                     feed.close()
     def report(self):return {'run_id':'test','updated_at':'2026-11-13T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
 
+    def test_verified_social_post_from_adapter_to_first_insert_only(self):
+        from assessment_evidence import epoch, verified_page
+        from feed_journal import read_page
+        from hashlib import sha256
+        source='https://x.com/fixture'
+        key='x:23456'
+        checked='2026-12-05T08:01:00Z'
+        published='2026-12-05T08:00:00Z'
+        entry={'id':'feed-x','platform':'x','url':source,'origin':'general'}
+        self.store.json('sources.json',{'sources':[self.source,entry]},mutable=True)
+        row={'canonical_key':key,'source_id':'feed-x','source_url':source,'platform':'x',
+             'post_url':source+'/status/23456','text':'Original public post','published_at':published,
+             'observed_at':checked,'media':[],'capture_mode':'public_timeline_embed'}
+        def deliver(body):
+            row['text']=body
+            row['social_observation']=[key,'x','feed-x',source,row['post_url'],published,sha256(body.encode()).hexdigest()]
+            items=self.root/'social.jsonl';items.write_text(json.dumps(row)+'\n')
+            package=self.root/'social.zip';pack(items,self.root/'media',package)
+            record={'source_id':'feed-x','platform':'x','url':source,'status':'ok','checked_at':checked,'seconds':1,
+                    'push_collection_mode':'live','canonical_keys':[key],'attempts':[{'tool':'public_embed','status':'ok','keys':[key]}]}
+            report={'run_id':'test-social','updated_at':checked,'archive_attempt_at':checked,'sources':[record],
+                    'incremental':True,'state_updates':{}}
+            with patch.dict('os.environ',ARGUS_TYPESAFE_ARCHIVE_EVIDENCE='1'):
+                self.feed.deliver(package,report)
+            return read_page(self.store,self.store.read_json(HEAD))
+        page=deliver('Original public post')
+        from social_assessment_writer import social_candidates
+        source_result={'source_id':'feed-x','url':source,'platform':'x','checked_at':checked,'status':'ok',
+                       'push_collection_mode':'live','canonical_keys':[key],'attempts':[{'status':'ok','keys':[key]}]}
+        report={'archive_attempt_at':checked,'incremental':True,'sources':[source_result]}
+        self.assertIn(key,social_candidates(report,[row]))
+        for overrides in ({'push_collection_mode':'history'},{'status':'login_required'},
+                          {'source_id':'different'},{'attempts':[{'status':'partial_results','keys':[key]}]},
+                          {'attempts':[{'status':'ok','keys':[]}]}):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(social_candidates({**report,'sources':[{**source_result,**overrides}]},[row]),{})
+        for overrides in ({'social_observation':None},{'text':'changed'},{'published_at_is_estimated':True},
+                          {'text_may_be_truncated':True},{'post_url':'https://x.com/other/status/34567'}):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(social_candidates(report,[{**row,**overrides}]),{})
+        self.assertEqual(social_candidates({**report,'backfill':True},[row]),{})
+        self.assertEqual(verified_page(page,epoch(checked)),{key:epoch(published)})
+        self.assertNotIn('social_observation',page['items'][0])
+        self.assertEqual(verified_page(page,epoch(published)+601),{})
+        mutated=copy.deepcopy(page);mutated['items'][0]['text']='edited'
+        with self.assertRaisesRegex(ValueError,'invalid_assessment_attestation'):
+            verified_page(mutated,epoch(checked))
+        self.assertEqual(verified_page(deliver('Edited public post'),epoch(checked)),{})
+
     def test_fenced_typesafe_evidence_only_for_verified_fresh_first_insert(self):
         from assessment_evidence import epoch, verified_page
         from feed_journal import read_page

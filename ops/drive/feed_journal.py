@@ -126,24 +126,30 @@ class FeedJournal:
                       and candidates[row['id']]==(row.get('source_id'),row.get('published_at'))}
         assessed={}
         if assessment is not None:
-            from assessment_evidence import FORMAT, bind
-            authored,evidence=assessment
+            from assessment_evidence import FORMAT, SOCIAL_FORMAT, bind
+            from social_assessment_writer import bind_social
+            authored,telegram,social=assessment
             inserted=set(metadata['new_keys'])
-            for row in changed:
-                key=row['id']
-                if key in inserted and key not in old and key in evidence:
-                    proof=bind(row,evidence[key])
-                    if proof is not None:assessed[key]=proof
-            if assessed:
-                metadata['assessment_provenance']={'format':FORMAT,'authored_at':authored,'rows':{}}
+            for field,version,lookup,binder in (
+                    ('assessment_provenance',FORMAT,telegram,bind),
+                    ('social_assessment_provenance',SOCIAL_FORMAT,social,bind_social)):
+                for row in changed:
+                    key=row['id']
+                    if key in inserted and key not in old and key in lookup:
+                        proof=binder(row,lookup[key])
+                        if proof is not None:
+                            assessed[key]=(field,proof)
+                            metadata[field]={'format':version,'authored_at':authored,'rows':{}}
         previous_head=self.head;count=0;written=0;batch=[];batch_bytes=0
         def upload(rows,previous):
             page={**metadata,'previous':previous,'items':rows}
             if push_receipt is not None:
                 page['push_provenance']={**receipt,'live_ids':[row['id'] for row in rows if row['id'] in live_ids]}
-            if assessed:
-                page['assessment_provenance']={**metadata['assessment_provenance'],
-                    'rows':{row['id']:assessed[row['id']] for row in rows if row['id'] in assessed}}
+            for field in ('assessment_provenance','social_assessment_provenance'):
+                if field in metadata:
+                    entries={row['id']:assessed[row['id']][1] for row in rows
+                             if row['id'] in assessed and assessed[row['id']][0]==field}
+                    page[field]={**metadata[field],'rows':entries}
             raw=encoded(page)
             if len(raw)>MAX_JSON:raise ValueError('feed_item_too_large')
             sha=hashlib.sha256(raw).hexdigest()
@@ -157,7 +163,7 @@ class FeedJournal:
             item_bytes=len(encoded(item))
             # Allow for the same ID in the provenance list (including a comma).
             if item['id'] in live_ids:item_bytes+=len(encoded(item['id']))+1
-            if item['id'] in assessed:item_bytes+=len(encoded({item['id']:assessed[item['id']]}))-1
+            if item['id'] in assessed:item_bytes+=len(encoded({item['id']:assessed[item['id']][1]}))-1
             envelope=len(encoded({**metadata,'previous':previous_head,'items':[]}))
             if batch and envelope+batch_bytes+item_bytes+len(batch)>MAX_JSON:
                 previous_head,size=upload(batch,previous_head)
