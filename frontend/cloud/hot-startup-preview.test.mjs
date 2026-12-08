@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {createWorkspaceData} from './workspace-data.mjs';
-import {startupPlatformRows} from './journal.mjs';
+import {officialSocialRows,startupPlatformRows} from './journal.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https://auth.fixture.invalid'}};
@@ -87,4 +87,31 @@ test('optional HOT request runs only after compact reveal and never touches a Re
   assert.ok(workspace.includes("platform==='reddit')return null;"));
   assert.ok(workspace.includes("scope==='all'&&hot.length<compact.length"));;
   assert.ok(workspace.includes('key!==hotHeadKey(feed.head)'));
+});
+
+test('All posts pages include official social lane entries exactly once with the original attribution',async()=>{
+  const targets=['facebook','instagram','x','tiktok','vk'];
+  const makeOfficial=(platform,i)=>post('official-'+platform,platform,2000+i,{origin:'dsns'});
+  const rows=targets.map(makeOfficial);
+  const other=makeOfficial('ok',9);
+  const byPlatform=Object.fromEntries([...rows,other].map(row=>[row.platform,{dsns:[row]}]));
+  const hot=await drive.verifyHotFeed(build({general:[global[0]],byPlatform}),now);
+  const journal=new Map([['facebook',[{...rows[0],text:'earlier revision'}]]]);
+  const compact={...rows[0],text:'compact revision'};
+  const api=createWorkspaceData({items:[...officialSocialRows(journal,hot.byPlatform),...hot.items,compact]});
+  const query=(origin,extra='')=>JSON.parse(api('/api/posts?pagination=cursor&limit=2&origin='+origin+extra)).body;
+  const collected=[];
+  let page=query('all');
+  while(true){
+    collected.push(...page.posts);
+    if(!page.nextCursor)break;
+    page=query('all','&cursor='+encodeURIComponent(page.nextCursor));
+  }
+  assert.deepEqual(collected.map(row=>row.id),[global[0].id,...rows.map(row=>row.id)]);
+  assert.equal(collected[1].text,compact.text);
+  for(const row of rows){
+    const filtered=query('all','&platform='+row.platform);
+    assert.deepEqual(filtered.posts.map(p=>[p.id,p.origin]),[[row.id,'dsns']]);
+    assert.equal(query('dsns','&platform='+row.platform).posts[0].id,row.id);
+  }
 });
