@@ -64,7 +64,8 @@ class ContinuousBudget(unittest.TestCase):
         from contextlib import nullcontext
         raw=b.canonical(sample()); ledger=b.ledger_evidence(raw,NOW)
         source=Mock(spec=runner.admission.ArchiveReader); source._store=Mock(); store=source._store
-        store.read_bytes.return_value=raw; store.root='archive_12345'
+        store.read_bytes.side_effect=lambda name,limit: None if name=='typesafe-policy.json' else raw
+        store.root='archive_12345'
         store.read_json.return_value={'allow':[]}
         result_store=Mock(); result_store.root='results_12345'
         blobs={}
@@ -123,6 +124,26 @@ class ContinuousBudget(unittest.TestCase):
         self.assertNotIn('test-key',str(captured[0]['admission.env'])+str(captured[0]['consumer.env']))
         self.assertEqual(list(captured[0]['provider.env'].values()),['test-key'])
         self.assertNotIn('BUDGET_DSN',str(captured))
+
+    def test_missing_manual_file_does_not_grant_an_exception(self):
+        store = Mock()
+        archive = runner.consumer.ConsumerArchive(store)
+        name = 'typesafe-policy.json'
+        store.read_bytes.return_value = None
+        missing = archive.read_json(name)
+        self.assertEqual(missing['publications'], {})
+        self.assertIsNone(archive.read_json('sources.json'))
+        store.read_bytes.return_value = b'{"publications":{"post":{"approved":false}}}'
+        explicit = archive.read_json(name)
+        self.assertIs(explicit['publications']['post']['approved'],False)
+        self.assertNotEqual(b.seal(missing),b.seal(explicit))
+        for raw in (b'null',b'[]',b'{"publications":[]}',b'invalid'):
+            store.read_bytes.return_value = raw
+            with self.assertRaises(ValueError):
+                archive.read_json(name)
+        store.read_bytes.side_effect = OSError('Drive lookup failed')
+        with self.assertRaises(OSError):
+            archive.read_json(name)
 
     def test_envelope_decrypts_only_with_pinned_recipient(self):
         with tempfile.TemporaryDirectory() as temp:

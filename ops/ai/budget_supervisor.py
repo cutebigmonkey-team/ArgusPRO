@@ -114,10 +114,9 @@ def supervise(operation):
             return
         account = json.loads(evidence)
         bounds = policy.account_bounds(account, now, ledger)
-        ph = store.read_json('typesafe-policy.json')
-        if not isinstance(ph,dict):
-            raise ValueError('private_policy_unconfirmed')
-        private_policy = seal(ph)
+        # Enrollment, renewal, read-only preflight and dispatch read the same
+        # policy bytes. Any explicit publication entry overrides automatic mode.
+        private_policy = seal(consumer.ConsumerArchive(store).read_json('typesafe-policy.json'))
         if operation == 'enroll':
             cert = base64.b64decode(ENV['ORACLE_CERT_DER'],validate=True)
             fingerprint = sha(ENV['ORACLE_CERT_SHA256'])
