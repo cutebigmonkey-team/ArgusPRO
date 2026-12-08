@@ -8,7 +8,7 @@ export const interfaceEnglish={
  'Нічого не знайдено':'No results','Нічого не знайдено за вибраними фільтрами':'No results match the filters',
  'Спробуйте змінити фільтри або пошуковий запит.':'Try different filters or a different search.',
  'Спробуйте змінити або скинути фільтри':'Try changing or resetting the filters',
- 'Скинути фільтри':'Reset filters','Усі статуси':'All statuses','Усі':'All','Всі області':'All regions',
+ 'Скинути фільтри':'Reset filters','Усі статуси':'All statuses','Усі':'All','Всі області':'All regions','Усі підрозділи':'All units','Підрозділ':'Unit',
  'Весь час':'All time','Весь період':'All time','Власний період':'Custom period','Останні 24 години':'Last 24 hours',
  'Останні 48 годин':'Last 48 hours','Останні 7 днів':'Last 7 days','Останні 30 днів':'Last 30 days',
  '1 година':'1 hour','5 годин':'5 hours','12 годин':'12 hours','18 годин':'18 hours','24 години':'24 hours',

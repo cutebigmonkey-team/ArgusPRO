@@ -1,6 +1,7 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
+import {createDsnsUnitIndex} from './dsns-units.mjs';
 import {captureLabel} from './catalog.mjs';
 import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
@@ -164,12 +165,15 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     return Number.isFinite(time) ? time : -Infinity;
   };
   const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const unitIndex=createDsnsUnitIndex(registered);
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
   const unique = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()];
   const posts = unique.map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
-    return toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
+    const post=toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
       region:item.region||source.region});
+    if(post.origin==='dsns')post.dsnsUnit=unitIndex.forPost(item);
+    return post;
   }).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
@@ -205,15 +209,18 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   };
   function respond(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    if(u.pathname==='/api/dsns/units')return JSON.stringify({status:200,body:{dsnsUnits:unitIndex.options}});
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
     const generalFeed=u.pathname==='/api/posts'&&q.get('origin')==='general';
-    const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
+    const unit=q.get('origin')==='dsns'?(q.get('unit')||''):'';
+    const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].concat(unit?[unit]:[]).join('\0');
     let match=matchCache.get(filterKey);
     if(!match){
       match = posts.filter(p =>
         (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin') || generalFeed && p.origin==='unknown') &&
         (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
+        (!unit || p.dsnsUnit===unit) &&
         (!q.get('region') || p.region === q.get('region')) &&
         (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
         (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
@@ -232,7 +239,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         body = {posts: ordered}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
-      case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
+      case '/fixtures/regions.json': body = {regions,dsnsUnits:unitIndex.options,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/maps/geo': {
         const cacheKey='geo\0'+filterKey+'\0'+(q.get('limit')||'');
@@ -274,7 +281,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       }
       case '/api/analytics/summary': {
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
-        const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
+        const prepared=!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         if(prepared) {
           body=structuredClone(prepared);
           Object.assign(body,metricSummary(match));
