@@ -31,7 +31,9 @@ def handle(source):
 
 def publisher_tiktok_rows(source, body, page_url):
     """Read the publisher's own native TikTok blockquotes without loading TikTok."""
+    import depth
     from candidate_feeds import tiktok_target
+    from record_quality import merge_observations
     from run import post
     owner=handle(source).lower()
     rows={}
@@ -59,13 +61,15 @@ def publisher_tiktok_rows(source, body, page_url):
                   stamp['datetime'] if stamp else None,media)
         if not item['text'] and not item['media_urls']:continue
         item.update(capture_mode='publisher_tiktok_embed',publisher_embed_url=page_url,text_may_be_truncated=True)
-        rows[key]=item
+        rows[key]=merge_observations(rows[key],item) if depth.live_polling() and key in rows else item
     return list(rows.values())
 
 
 def publisher_tiktok(source, limit):
+    import depth
     from crawl_common import CrawlState
     from import_sheet import is_verified_profile
+    from record_quality import latest_publications, merge_observations
     from run import error_code
     from url_identity import same_site
     refs=source.get('references',[])
@@ -73,6 +77,7 @@ def publisher_tiktok(source, limit):
     pages=list(dict.fromkeys(r['url'] for r in refs if r.get('kind')=='publisher_embed'
                              and any(same_site(r['url'],home) for home in homes)))[:4]
     rows={}; errors=[]
+    live=depth.live_polling()
     if source['platform']!='tiktok' or not is_verified_profile(source) or not pages:
         return [],{'tool':'publisher_tiktok_embed','status':'no_verified_pages','posts':0}
     reader=CrawlState({'platform':'rss','url':pages[0]},min(5,limit),len(pages))
@@ -81,12 +86,13 @@ def publisher_tiktok(source, limit):
         try:
             body,final=reader.read(url)
             for item in publisher_tiktok_rows(source,body,final):
-                rows[item['canonical_key']]=item
+                key=item['canonical_key']
+                rows[key]=merge_observations(rows[key],item) if live and key in rows else item
         except Exception as error:
             errors.append(error_code(error))
             if reader.stopped:break
         if len(rows)>=limit:break
-    items=list(rows.values())[:limit]
+    items=latest_publications(rows.values(),limit) if live else list(rows.values())[:limit]
     return items,{'tool':'publisher_tiktok_embed','status':'ok' if items else errors[-1] if errors else 'unverified_markup',
                   'posts':len(items),'errors':errors,'keys':[r['canonical_key'] for r in items]}
 

@@ -403,6 +403,27 @@ class DurableSchedule(unittest.TestCase):
                         {'incremental_polling':{'z':health}},{'instagram'})
         self.assertEqual([s['id'] for s in self.queue.claim(1000,limit=1)],['a'])
 
+    def test_one_social_slot_rotates_dated_publishers_and_overdue_sources(self):
+        for platform in ('facebook','instagram','tiktok','vk','x'):
+            with self.subTest(platform=platform):
+                self.queue.release_abandoned()
+                # A recently delivered old archive post is not a recently published original.
+                rows=[source(platform+suffix,platform) for suffix in ('a','b','c','live','other')]
+                state={}
+                for row in rows[-2:]:
+                    state[row['id']]={'url':row['url'],'last_success_at':iso(199900),
+                        'last_post_published_at':iso(199850),'collector_status':'ok','next_check_at':iso(199950)}
+                state[rows[2]['id']]={**state[rows[-1]['id']],'url':rows[2]['url'],
+                    'last_new_post_at':iso(199900),'last_post_published_at':iso(1000)}
+                self.queue.sync({'sources':rows},{'incremental_polling':state},{platform})
+                store=self.queue
+                for offset,expected in enumerate(('a','live','b','other')):
+                    chosen=store.claim(200000+offset,limit=1,platforms={platform})
+                    self.assertEqual([s['id'] for s in chosen],[platform+expected])
+                    # The previous reservation leaves the candidate list before the next claim.
+                    # A reconstructed scheduler must still know who got the previous turn.
+                    store=ScheduleStore(self.db,sqlite=True)
+
     def test_registry_reconciliation_prefetches_bounded_chunks_and_preserves_leases(self):
         sources=[source(str(i),'rss') for i in range(1000)]
         self.queue.sync({'sources':sources},{},{'rss'})

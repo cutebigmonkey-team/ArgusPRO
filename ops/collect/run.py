@@ -593,7 +593,12 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
         from rss_gateway import collect as gateway
         try:
-            items=await asyncio.wait_for(asyncio.to_thread(gateway,source,limit),timeout=35)
+            deadline=time.monotonic()+35
+            source_deadline=depth.source_deadline.get()
+            if source_deadline is not None:
+                deadline=min(deadline,source_deadline)
+            async with asyncio.timeout(max(0,deadline-time.monotonic())):
+                items=await asyncio.to_thread(gateway,source,limit,deadline=deadline)
             raw=len(items)
             items=candidate_audit.windowed(items)
             gateway_status='ok' if items else 'stale_feed_only' if raw else 'no_public_posts'
