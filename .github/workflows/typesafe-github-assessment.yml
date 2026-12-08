@@ -1,0 +1,91 @@
+name: Protected ARGUS TypeSafe assessment
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '2-59/5 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: argus-typesafe-github-assessment
+  cancel-in-progress: false
+jobs:
+  scope:
+    if: >-
+      github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.ARGUS_TYPESAFE_GITHUB_SCHEDULE == 'true' && vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA != ''))
+    environment: typesafe-budget-renewal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      hashes: ${{ steps.scope.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA || github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify reviewed release and install worker dependencies
+        env:
+          REVISION: ${{ vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA || github.workflow_sha }}
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && "$WORKFLOW" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          if test "$REVISION" != "$WORKFLOW"; then
+            git fetch --depth=1 origin "$WORKFLOW"
+            git diff --exit-code "$REVISION" FETCH_HEAD -- .github/workflows/typesafe-github-assessment.yml
+          fi
+          python3 -m venv "$RUNNER_TEMP/typesafe"
+          "$RUNNER_TEMP/typesafe/bin/pip" --disable-pip-version-check --quiet install -r ops/ai/requirements-isolation.txt
+      - name: Read the current budget binding
+        id: scope
+        env:
+          BUDGET_DSN: ${{ secrets.ARGUS_TYPESAFE_BUDGET_RENEW_DSN }}
+          ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
+        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py scope'
+  assess:
+    needs: scope
+    environment: typesafe-runtime-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      SCOPE_HASHES: ${{ needs.scope.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA || github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify reviewed release and install worker dependencies
+        env:
+          REVISION: ${{ vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA || github.workflow_sha }}
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && "$WORKFLOW" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          if test "$REVISION" != "$WORKFLOW"; then
+            git fetch --depth=1 origin "$WORKFLOW"
+            git diff --exit-code "$REVISION" FETCH_HEAD -- .github/workflows/typesafe-github-assessment.yml
+          fi
+          python3 -m venv "$RUNNER_TEMP/typesafe"
+          "$RUNNER_TEMP/typesafe/bin/pip" --disable-pip-version-check --quiet install -r ops/ai/requirements-isolation.txt
+      - name: Queue verified new posts
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_TYPESAFE_ADMISSION_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_ADMISSION_DSN: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DSN }}
+          ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
+          ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py admission'
+      - name: Assess one eligible excerpt and verify the stored result
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
+          ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CONSUMER_DSN: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_DSN }}
+          ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
+          ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+          ARGUS_TYPESAFE_CONSUMER_PROVIDER_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py consumer'

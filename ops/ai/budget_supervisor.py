@@ -39,7 +39,7 @@ def db_connect(operation):
     return db
 
 
-def receipt_store(store):
+def receipt_store(store, *, create=True):
     name = 'argus-typesafe-private-results'
     files = store.service.files()
     def lookup():
@@ -47,6 +47,8 @@ def receipt_store(store):
         return valid_id(row['id']) if row else None
     folder = lookup()
     if folder is None:
+        if not create:
+            raise ValueError('private_results_missing')
         # Serialized by the single protected workflow. Never retry a create
         # after uncertainty. The next dispatch starts by finding the folder.
         folder = valid_id(files.create(body={'name':name,'mimeType':FOLDER_TYPE,'parents':[store.root]},
@@ -60,16 +62,21 @@ def receipt_store(store):
     return receipts
 
 
-def runtime_bundle(binding, archive, target):
+def consumer_review(binding, archive, target):
     epoch, imported, usage, owner, private_policy, model, review, *_ = binding
     if model != seal(policy.MODEL):
         raise ValueError('sealed_model_changed')
-    review_value = dict(format='argus-typesafe-consumer-recurring-v1', epoch_sha256=epoch,
+    return dict(format='argus-typesafe-consumer-recurring-v1', epoch_sha256=epoch,
         import_sha256=imported, usage_sha256=usage, ownership_sha256=owner, policy_sha256=private_policy,
         model_sha256=model, recurring_review_sha256=review, output_bound=1000000,
         db_role='argus_ts_consumer', endpoint='https://api.typesafe.ai/v1/systemone',
         connection_mode='session', archive_folder_sha256=policy.digest(archive.encode()),
         receipt_folder_sha256=policy.digest(target.encode()))
+
+
+def runtime_bundle(binding, archive, target):
+    review_value = consumer_review(binding, archive, target)
+    private_policy, model = binding[4:6]
     drive = json.loads(ENV['ARGUS_DRIVE_OAUTH'])
     creds = {k:drive[k] for k in ('client_id','client_secret','refresh_token')}
     if any(not isinstance(v,str) or not v for v in creds.values()):
