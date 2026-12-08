@@ -104,3 +104,11 @@ jobs:
             -f ops/ai/install_recurring_checkpoint_readback.sql \
             -c BEGIN -f ops/ai/test_recurring_on_existing_hold.sql -c ROLLBACK \
             -c "SET argus_fixture.readback='on'" -f ops/ai/test_recurring_on_existing_hold.sql
+      - name: Verify continuous window, encrypted delivery and retained debits
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+        run: |
+          python3 -B -m unittest discover -s ops/ai -p 'test_continuous_budget.py' -v
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname owner_fixture \
+            -f ops/ai/install_continuous_budget.sql -f ops/ai/test_continuous_budget.sql
