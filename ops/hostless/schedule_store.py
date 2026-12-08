@@ -19,6 +19,7 @@ from source_health import update, SKIPPED
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
 ASSEMBLY_PAGE = 16
+LIVE_SOCIAL_PLATFORMS = frozenset({'facebook','instagram','tiktok','vk','x'})
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
 
@@ -37,6 +38,15 @@ def stamp(value):
 
 def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat()
+
+
+def recently_productive(health, now, *, dated_only):
+    published=stamp(health.get('last_post_published_at'))
+    if not dated_only:
+        published=max(published,stamp(health.get('last_new_post_at')))
+    success=stamp(health.get('last_success_at'))
+    return bool(success and published and 0<=now-success<=86400 and 0<=now-published<=86400
+                and health.get('collector_status') in {'ok','no_new_posts','no_public_posts'})
 
 
 def collection_requested(row, now):
@@ -284,16 +294,12 @@ class ScheduleStore:
             platform=sources[row['id']]['platform']
             groups.setdefault(platform,[]).append(row)
         first=[];live_remainder=[]
-        for candidates in groups.values():
+        for platform,candidates in groups.items():
+            scarce_social=limit<=len(groups) and platform in LIVE_SOCIAL_PLATFORMS
             live=[]
-            for row in candidates:
-                health=json.loads(row['health'])
-                last_success=stamp(health.get('last_success_at'))
-                last_post=max(stamp(health.get('last_post_published_at')),stamp(health.get('last_new_post_at')))
-                if (limit>len(groups) and last_success and last_post and
-                        0 <= now-last_success <= 86400 and 0 <= now-last_post <= 86400 and
-                        health.get('collector_status') in {'ok','no_new_posts','no_public_posts'}):
-                    live.append(row)
+            if scarce_social or limit>len(groups):
+                live=[row for row in candidates
+                      if recently_productive(json.loads(row['health']),now,dated_only=scarce_social)]
             requested=[row for row in candidates if collection_requested(row, now)]
             overdue=[row for row in candidates
                      if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
@@ -304,6 +310,17 @@ class ScheduleStore:
             last_turn=max(row['last_reserved_at'] for row in candidates)
             last_live=max((row['last_reserved_at'] for row in live),default=-1)
             aged=overdue if live and last_live>=last_turn else []
+            if scarce_social and live and overdue and not requested:
+                # The last reader can still be leased or waiting for its next check.
+                # Its durable reservation decides the next turn even after a restart.
+                previous=self.execute(f"""SELECT {self._claim_health_sql()} AS health FROM runtime_schedule
+                    WHERE enabled=1 AND last_reserved_at=(SELECT reserved_at FROM runtime_reader_pacing
+                        WHERE group_key=?) AND {self._platform_sql()}=? ORDER BY id LIMIT 1""",
+                    (platform,platform)).fetchone()
+                aged=[]
+                if previous is None or recently_productive(json.loads(previous['health']),now,dated_only=True):
+                    live_ids={row['id'] for row in live}
+                    aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or live or candidates)[0]
             first.append(picked)
             if live and picked['id']!=live[0]['id']:

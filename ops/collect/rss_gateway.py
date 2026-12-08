@@ -8,8 +8,10 @@ from urllib.parse import urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import feedparser
+import depth
 from candidate_audit import count
 from instagram_public import permalink
+from record_quality import latest_publications, merge_observations
 
 GATEWAY='https://rss-bridge.sans-nuage.fr/'
 _lock=threading.Lock()
@@ -28,6 +30,7 @@ def profile(source):
 def parse(body,source,limit):
     from run import HOSTS, plain, post, feed_date
     name=profile(source);feed=feedparser.parse(body);items={}
+    live=depth.live_polling()
     count('raw_input',len(feed.entries))
     # Even ownerless entry URLs require the original feed profile.
     try:
@@ -60,26 +63,43 @@ def parse(body,source,limit):
                 count('future_publication')
                 continue
             item.update(capture_mode='public_rss_bridge',gateway_url=GATEWAY,text_may_be_truncated=True)
-            items[item['canonical_key']]=item
-            if len(items)>=limit:break
+            key=item['canonical_key']
+            items[key]=merge_observations(items[key],item) if live and key in items else item
+            if not live and len(items)>=limit:break
         except (ValueError,TypeError,OverflowError,IndexError):
             count('invalid_instagram_entry')
             continue
-    return list(items.values())
+    return latest_publications(items.values(),limit) if live else list(items.values())
 
 
-def collect(source,limit):
+def collect(source,limit,*,deadline=None):
     from run import fetch
     global _last_finished,_limited
     name=profile(source)
     url=GATEWAY+'?'+urlencode({'action':'display','bridge':'Instagram','context':'Username','u':name,'format':'Atom'})
-    with _lock:
+    if deadline is None:
+        deadline=time.monotonic()+35
+    # A timed-out asyncio.to_thread caller cannot cancel a queued thread.
+    # Pacing, waiting for a slot, and reading all share the caller's deadline.
+    if not _lock.acquire(timeout=max(0,deadline-time.monotonic())):
+        raise TimeoutError
+    try:
         if _limited:raise ValueError('gateway_rate_limited')
-        time.sleep(max(0,5-(time.monotonic()-_last_finished)))
+        now=time.monotonic()
+        delay=max(0,_last_finished+5-now)
+        if now+delay>=deadline:
+            raise TimeoutError
+        if delay:
+            time.sleep(delay)
+        timeout=min(25,deadline-time.monotonic())
+        if timeout<=0:
+            raise TimeoutError
         try:
-            body,_=fetch(url,timeout=25)
+            body,_=fetch(url,timeout=timeout)
             return parse(body,source,limit)
         except urllib.error.HTTPError as error:
             if error.code==429:_limited=True
             raise
         finally:_last_finished=time.monotonic()
+    finally:
+        _lock.release()

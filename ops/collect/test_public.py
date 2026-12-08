@@ -69,6 +69,29 @@ class PublicTests(unittest.TestCase):
                         card.replace('@example/video','@foreign/video'),card.replace('Original caption','')):
             self.assertEqual(publisher_tiktok_rows(source,invalid,url),[])
 
+    def test_tiktok_publisher_live_selects_newest_from_one_page(self):
+        import depth
+        from public_embeds import publisher_tiktok
+        first_url='https://news.example/one'
+        source={'id':'verified','platform':'tiktok','url':'https://www.tiktok.com/@example','origin':'general',
+                'references':[{'kind':'verified_public_profile','url':'https://news.example/'},
+                              {'kind':'publisher_embed','url':first_url},
+                              {'kind':'publisher_embed','url':'https://news.example/two'}]}
+        def card(key,stamp):
+            return (f'<blockquote class="tiktok-embed" cite="https://www.tiktok.com/@example/video/{key}" '
+                    f'data-video-id="{key}"><section><a href="https://www.tiktok.com/@example">@example</a>'
+                    f'<time datetime="{stamp}"></time><p>Caption</p></section></blockquote>')
+        html=card('123456789','2025-01-01T00:00:00Z')+card('223456789','2025-02-01T00:00:00Z')
+        with patch('crawl_common.CrawlState.read',return_value=(html,first_url)) as fetch:
+            token=depth.bounded_poll.set(True)
+            try:
+                rows,attempt=publisher_tiktok(source,1)
+            finally:
+                depth.bounded_poll.reset(token)
+            fetch.assert_called_once_with(first_url)
+            self.assertEqual([r['canonical_key'] for r in rows],['tiktok:223456789'])
+            self.assertEqual(attempt['keys'],['tiktok:223456789'])
+
     def test_publisher_embeds_do_not_replace_native_caption_on_rereads(self):
         from record_quality import merge_observations
         native={'capture_mode':'public_creator_embed','text':'Original native caption','observed_at':'2026-10-01T00:00:00Z',
