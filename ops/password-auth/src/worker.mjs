@@ -3,6 +3,7 @@
  * Secrets: ARGUS_SESSION_SECRET, ARGUS_BOOTSTRAP_TOKEN, ARGUS_DRIVE_OAUTH.
  * Vars: ARGUS_DRIVE_FOLDER_ID, ARGUS_ALLOWED_ORIGINS.
  */
+import {askClaude} from './claude.mjs';
 import {createAccountEmail} from './account-email.mjs';
 import {D1AuthStore} from './d1-store.mjs';
 import {DriveReader} from './drive.mjs';
@@ -48,6 +49,7 @@ export default {
         from: env.RESEND_FROM || env.RESEND_FROM_EMAIL, ownerEmail: env.ARGUS_OWNER_RECOVERY_EMAIL,
         ownerDigest: env.ARGUS_OWNER_RECOVERY_EMAIL_SHA256}),
       allowedOrigins,
+      claude:(messages,signal)=>askClaude(env,messages,signal),
       push: createPushApi({store:new D1PushStore(env.AUTH_DB),sender:canaryPushSender(env)}),
       bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',
       secureCookies: true,

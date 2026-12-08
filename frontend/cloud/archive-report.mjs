@@ -24,6 +24,8 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[]};
+  let mediaMentions=0;
+  const videoSentiment={positive:0,neutral:0,negative:0};
   const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
   for(const p of posts) {
     platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
@@ -34,8 +36,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
       ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
       if(known){row[key].known++;row[key].total+=value;}
     }
+    if(['rss','website','web','news'].includes(p.platform) &&
+       /(?:ДСНС|Державн[а-яіїєґ]* служб[а-яіїєґ]* України з надзвичайних ситуацій)/iu.test(p.text))mediaMentions++;
     const a=assessment(analysis,p.id);
     if(!a) continue;
+    if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
     const topic=a.topic?.value;
     if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
     const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
@@ -44,7 +49,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   }
   return {
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
-    statistics:{posts:posts.length,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
+    statistics:{posts:posts.length,media_mentions_lower_bound:mediaMentions,video_sentiment:videoSentiment,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
       engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     evidence,topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),

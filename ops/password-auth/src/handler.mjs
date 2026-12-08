@@ -62,7 +62,7 @@ async function readJson(request) {
   return text ? JSON.parse(text) : {};
 }
 
-export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, accountEmail = null, emailConfigured = false, push = null, secureCookies = true}) {
+export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, accountEmail = null, emailConfigured = false, push = null, claude = null, secureCookies = true}) {
   const attempts = new Map();
 
   function rateLimited(key) {
@@ -258,6 +258,18 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         }
       }
 
+      if (url.pathname === '/api/ai/haiku' && request.method === 'POST') {
+        if (!allowedOrigins.includes(origin)) return json({error:'forbidden'},403,headers);
+        if (!request.headers.get('Authorization')?.startsWith('Bearer ')) return json({error:'auth_required'},401,headers);
+        const session = await sessionFrom(request);
+        if (!session) return json({error:'auth_required'},401,headers);
+        if (session.must_change) return json({error:'password_change_required'},403,headers);
+        if (!claude) return json({error:'Claude Haiku ще не налаштовано.'},503,headers);
+        const body = await readJson(request);
+        const result = await claude(body.messages,request.signal);
+        return json(result.data,result.status,headers);
+      }
+
       if (url.pathname.startsWith('/api/push/')) {
         // Writes need explicit authorization, never an ambient session cookie.
         if (!allowedOrigins.includes(origin)) return json({error:'forbidden'},403,headers);
@@ -320,6 +332,9 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           return json(meta, 200, headers);
         }
 
+        if (request.method === 'GET' && url.pathname === '/api/drive/score-page') {
+          return json(await drive.scorePage(url.searchParams.get('pageToken') || ''),200,headers);
+        }
         if (request.method === 'GET' && url.pathname === '/api/drive/list') {
           const page = await drive.listByName(url.searchParams.get('name') || '', url.searchParams.get('pageToken') || '');
           return json(page, 200, headers);

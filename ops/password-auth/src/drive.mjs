@@ -193,6 +193,16 @@ export class DriveReader {
     return JSON.parse(bytes.toString('utf8'));
   }
 
+  async scorePage(token) {
+    const params = new URLSearchParams({
+      q: `'${this.folderId}' in parents and trashed=false and name contains 'typesafe-score-'`,
+      pageSize:'200', fields:'nextPageToken,incompleteSearch,files(id,name,owners(permissionId),lastModifyingUser(permissionId),sha256Checksum)',
+      ...(token ? {pageToken:token} : {})
+    });
+    const {bytes} = await this.fetchDrive('files?'+params, 512*1024);
+    return JSON.parse(bytes.toString('utf8'));
+  }
+
   async listByName(name, pageToken = '') {
     if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw Object.assign(new Error('bad_name'), {status: 400});
     const params = new URLSearchParams({
