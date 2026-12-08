@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from uuid import UUID
 
 import live_admission
 import live_admission_runner as admission
@@ -11,7 +12,9 @@ import live_consumer as consumer
 from drive_cas_probe import SCOPE, TOKEN, Transport, refresh_runner
 from drive_catalog_access import CLIENT, binding_input
 from live_no_spend_preflight import admission_role, read_only
-from live_queue import Queue, descriptor
+from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page
+from live_queue import Queue, descriptor, integer
+from live_selector import Meter
 
 
 def check_connection(role):
@@ -83,9 +86,68 @@ def initialize(queue, reader, now):
     raise ValueError('checkpoint_readback_unconfirmed')
 
 
+def read_checkpoint(db):
+    with read_only(db):
+        if admission_role(db) != 'argus_ts_admission':
+            raise ValueError('unexpected_role')
+        result = db.execute(
+            "SELECT head,activated_at,floor(extract(epoch FROM clock_timestamp()))::bigint "
+            "FROM argus_typesafe_private.argus_typesafe_checkpoint WHERE singleton"
+        ).fetchone()
+    if result is None:
+        raise ValueError('checkpoint_missing')
+    head, activated, observed = result
+    return descriptor(head), integer(activated), integer(observed, activated)
+
+
+def verify_existing(db, reader):
+    """Read a stable private journal back to the unchanged DB position. No writes or permits."""
+    saved, activated, started = read_checkpoint(db)
+    reader.assert_private()
+    tip = descriptor(reader.read_json(HEAD))
+    cursor = tip
+    metered = Meter(reader)
+    for _ in range(MAX_REPLAY_PAGES):
+        # read_page verifies the digest, row count and contiguous predecessor.
+        previous = read_page(metered, cursor).get('previous')
+        if cursor == saved:
+            break
+        if cursor['first'] <= saved['last'] or previous is None:
+            raise ValueError('checkpoint_not_on_chain')
+        cursor = descriptor(previous)
+    else:
+        raise ValueError('checkpoint_readback_page_limit')
+    if reader.read_json(HEAD) != tip:
+        raise ValueError('journal_changed_during_readback')
+    confirmed, original_activation, finished = read_checkpoint(db)
+    if (confirmed, original_activation) != (saved, activated):
+        raise ValueError('checkpoint_changed_during_readback')
+    if not started <= finished <= started + 120:
+        raise ValueError('checkpoint_readback_expired')
+    return saved, activated, tip['sha']
+
+
+def record_readback(db, reader):
+    # The connection uses autocommit. No transaction spans the Drive reads.
+    token, = db.execute(
+        'SELECT argus_typesafe_private.typesafe_begin_checkpoint_readback_v1()'
+    ).fetchone()
+    if not isinstance(token, UUID):
+        raise ValueError('invalid_readback_token')
+    head, activated, tip_sha = verify_existing(db, reader)
+    confirmed = db.execute(
+        'SELECT argus_typesafe_private.typesafe_finish_checkpoint_readback_v1(%s,%s::jsonb,%s,%s)',
+        (token, json.dumps(head), activated, tip_sha),
+    ).fetchone()
+    if confirmed != (True,):
+        raise ValueError('checkpoint_readback_unconfirmed')
+    return str(token)
+
+
 def main(args):
-    if len(args) != 1 or args[0] not in ('admission', 'consumer', 'initialize'):
+    if len(args) != 1 or args[0] not in ('admission', 'consumer', 'initialize', 'verify-checkpoint'):
         return 2
+    details = {}
     try:
         if args[0] == 'initialize':
             if not live_admission.enabled():
@@ -95,15 +157,21 @@ def main(args):
                     if admission_role(db) != 'argus_ts_admission':
                         raise ValueError('unexpected_role')
                 status = initialize(Queue(db), scoped_archive(), int(time.time()))
+        elif args[0] == 'verify-checkpoint':
+            with closing(admission.connect_private_queue()) as db:
+                details['checkpoint_receipt'] = record_readback(db, scoped_archive())
+                status = 'existing_checkpoint_verified'
         else:
             check_connection(args[0])
             status = 'connection_and_grants_verified'
     except Exception:
         # Do not print driver or transport exceptions containing connection details.
-        status = 'initialization_unconfirmed' if args[0] == 'initialize' else 'connection_or_grants_unconfirmed'
+        status = {'initialize': 'initialization_unconfirmed',
+                  'verify-checkpoint': 'checkpoint_readback_unconfirmed'}.get(
+                      args[0], 'connection_or_grants_unconfirmed')
         print(json.dumps({'status': status, 'operation': args[0]}))
         return 1
-    print(json.dumps({'status': status, 'operation': args[0], 'provider_requests': 0}))
+    print(json.dumps({'status': status, 'operation': args[0], 'provider_requests': 0, **details}))
     return 0
 
 
