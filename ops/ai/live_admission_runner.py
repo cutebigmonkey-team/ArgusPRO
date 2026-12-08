@@ -19,7 +19,8 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from drive_store import DriveStore, service_from_info, valid_id
 from feed_journal import HEAD
-from live_queue import Queue, descriptor, sha
+from live_queue import MAX_ROWS, Queue, descriptor, sha
+from live_recovery import RecoveryEdges, recover_prefix
 from live_selector import MAX_JOBS, discover_batches
 
 FLAG='ARGUS_TYPESAFE_ADMISSION_RUNNER'
@@ -107,7 +108,7 @@ def enabled():
     return os.getenv(FLAG)=='1'
 
 
-def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False):
+def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None):
     """Normal tick: one <=1-row checkpoint query, no writes if HEAD unchanged."""
     if not enabled():return {'status':'disabled'}
     sha(policy_sha);sha(model_sha)
@@ -118,9 +119,30 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False):
     archive.assert_private()
     head=descriptor(archive.read_json(HEAD))
     if head==expected:return {'status':'up_to_date'}
-    batches=discover_batches(HeadPin(archive,head),expected,activated_at,
-                             int(time.time()) if now is None else now, catch_up=catch_up,
-                             job_limit=MAX_SQL_ROWS if catch_up else MAX_JOBS)
+    now = int(time.time()) if now is None else now
+    def select_tail(start):
+        return discover_batches(HeadPin(archive,head),start,activated_at,now,catch_up=catch_up,
+                                job_limit=MAX_SQL_ROWS if catch_up else MAX_JOBS)
+
+    if catch_up and edges is not None:
+        # A small row count can still span more than one byte or page budget.
+        if head['last']-expected['last'] <= MAX_ROWS and not edges.overlaps(expected['last'],head['last']):
+            try:
+                batches = select_tail(expected)
+            except ValueError as exc:
+                if exc.args not in (('Archive JSON is too large',),('tail_byte_limit',),('tail_page_limit',)):
+                    raise
+            else:
+                return enqueue_batches(queue,expected,batches,policy_sha,model_sha)
+        expected, pending = recover_prefix(archive,queue,edges,expected,head,activated_at,now,policy_sha,model_sha)
+        if pending is not None:
+            return pending
+        if expected == head:
+            return {'status':'committed','queued':0,'eligible':0}
+    return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha)
+
+
+def enqueue_batches(queue,expected,batches,policy_sha,model_sha):
     eligible=queued=0
     for target,jobs in batches:
         if len(jobs)>MAX_SQL_ROWS:raise ConfigError('admission_sql_work_limit')
@@ -194,7 +216,14 @@ def child(*, catch_up=False):
         try:
             with closing(connect_private_queue()) as db:
                 # Canonical archive access only in the explicit enabled child.
-                result=poll(LazyArchive(direct_private_archive),Queue(db),policy,model,catch_up=catch_up)
+                edges = RecoveryEdges(db) if catch_up else None
+                archive = LazyArchive(direct_private_archive)
+                queue = Queue(db)
+                for attempt in range(5):
+                    result = poll(archive,queue,policy,model,catch_up=catch_up,edges=edges)
+                    if result['status'] != 'recovery_pending' or not result['pages_verified'] or attempt == 4:
+                        break
+                    report(result)
         except psycopg.Error as error:
             state=error.sqlstate
             if (state in TRANSIENT_SQL_STATES or (state and state.startswith('08'))
@@ -220,7 +249,7 @@ def child(*, catch_up=False):
                    'checkpoint_inside_page','checkpoint_ancestry_mismatch','head_changed_during_scan',
                    'head_rollback','feed_page_checksum','feed_page_count','feed_page_gap',
                    'invalid_assessment_attestation','admission_sql_work_limit','invalid_identity',
-                   'checkpoint_conflict','checkpoint_range','archive_scope','pg_scope'}
+                   'checkpoint_conflict','checkpoint_range','archive_scope','pg_scope','recovery_edge_conflict'}
         code = error.args[0] if len(error.args) == 1 else None
         reason = code if isinstance(code, str) and code in allowed else 'unclassified_validation'
         if code == 'Archive JSON is too large': reason = 'bounded_archive_read_limit'

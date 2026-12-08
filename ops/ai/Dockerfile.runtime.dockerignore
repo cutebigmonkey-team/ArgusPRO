@@ -11,6 +11,7 @@
 !ops/ai/live_permit.py
 !ops/ai/live_policy.py
 !ops/ai/live_queue.py
+!ops/ai/live_recovery.py
 !ops/ai/live_selector.py
 !ops/ai/typesafe.py
 !ops/ai/supabase-prod-ca-2021.pem
