@@ -1,3 +1,4 @@
+// Workspace bundle: assets/f07d19f4cbdcd18092e74a50/
 const SHELL = 'argus-shell-v2';
 
 self.addEventListener('install', () => {
@@ -35,9 +36,11 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith('/api/') || request.headers.has('authorization')) return;
 
   if (isNavigation(request, url)) {
-    event.respondWith(fetch(request).then(response => {
-      const copy = response.clone();
-      caches.open(SHELL).then(cache => cache.put(request, copy)).catch(() => {});
+    event.respondWith(fetch(request, {cache: 'no-cache'}).then(response => {
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(SHELL).then(cache => cache.put(request, copy)).catch(() => {}));
+      }
       return response;
     }).catch(() => caches.match(request).then(hit => hit || caches.match('./'))));
     return;
