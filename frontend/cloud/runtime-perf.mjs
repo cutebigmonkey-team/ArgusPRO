@@ -172,7 +172,7 @@ function watchUpdates() {
   if (!('serviceWorker' in navigator)) return;
   const secure = window.isSecureContext && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
   if (!secure) return;
-  navigator.serviceWorker.register('/sw.js', {scope: '/'}).then(registration => {
+  navigator.serviceWorker.register('/sw.js', {scope: '/', updateViaCache: 'none'}).then(registration => {
     const offer = worker => {
       if (!worker || !navigator.serviceWorker.controller) return;
       let note = document.querySelector('.argus-update');
@@ -185,20 +185,31 @@ function watchUpdates() {
         button.type = 'button';
         button.textContent = english() ? 'Update' : 'Оновити';
         button.onclick = () => {
-          worker.postMessage('skip-waiting');
+          registration.waiting?.postMessage('skip-waiting');
           note.remove();
         };
         note.append(text, button);
         document.body.append(note);
       }
     };
-    if (registration.waiting) offer(registration.waiting);
-    registration.addEventListener('updatefound', () => {
+    const watchInstalling = () => {
       const worker = registration.installing;
       worker?.addEventListener('statechange', () => {
         if (worker.state === 'installed') offer(worker);
       });
-    });
+    };
+    registration.addEventListener('updatefound', watchInstalling);
+    watchInstalling();
+    if (registration.waiting) offer(registration.waiting);
+    const interval = 5 * 60 * 1000;
+    let lastCheck = Date.now();
+    const check = () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastCheck < interval) return;
+      lastCheck = Date.now();
+      registration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', check);
+    window.setInterval(check, interval);
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloading) return;

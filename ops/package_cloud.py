@@ -71,6 +71,9 @@ digest=hashlib.sha256()
 for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())
 bundle='assets/'+digest.hexdigest()[:24]+'/'
+# Browsers compare the worker script byte-for-byte before offering an update.
+worker=out/'sw.js'
+worker.write_bytes(b'// Workspace bundle: '+bundle.encode('ascii')+b'\n'+worker.read_bytes())
 html=(out/'index.html').read_text(encoding='utf-8')
 html=html.replace("connect-src 'self'", "connect-src 'self' https://api.deepseek.com https://argus-inferx-gateway.pages.dev")
 ai_integrity=base64.b64encode(hashlib.sha256((out/'argus-ai.mjs').read_bytes()).digest()).decode()
