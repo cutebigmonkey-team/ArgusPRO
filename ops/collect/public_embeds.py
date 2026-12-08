@@ -92,6 +92,9 @@ def publisher_tiktok(source, limit):
 
 
 def parse_tiktok(body,source,limit):
+    import depth
+    from record_quality import latest_publications, merge_observations
+    live = depth.live_polling()
     from run import post
     name=handle(source);soup=BeautifulSoup(body,'html.parser');items={}
     script=soup.find('script',id='__FRONTITY_CONNECT_STATE__')
@@ -118,8 +121,11 @@ def parse_tiktok(body,source,limit):
         item.update(capture_mode='public_creator_embed',text_may_be_truncated=True)
         from engagement_metrics import retain_counters
         retain_counters(item,row)
-        items[item['canonical_key']]=item
-        if len(items)>=limit:break
+        key = item['canonical_key']
+        items[key] = merge_observations(items[key], item) if live and key in items else item
+        if not live and len(items)>=limit:break
+    if live:
+        return latest_publications(items.values(), limit)
     return list(items.values())
 
 

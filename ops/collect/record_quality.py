@@ -1,6 +1,22 @@
 """Combine observations of one verified identity at collection and archive boundaries."""
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
+
+
+def latest_publications(items, limit):
+    """Select by confirmed publication time; keep source order for ties and undated rows."""
+    now = datetime.now(timezone.utc)
+    unknown = datetime.min.replace(tzinfo=timezone.utc)
+
+    def publication(item):
+        stamp = item.get('published_at')
+        if stamp and not item.get('published_at_is_estimated'):
+            value = datetime.fromisoformat(stamp)
+            if value <= now:
+                return value
+        return unknown
+
+    return sorted(items, key=publication, reverse=True)[:limit]
 
 
 def full_text(row):
