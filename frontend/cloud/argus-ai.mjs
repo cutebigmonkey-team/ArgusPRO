@@ -223,6 +223,7 @@ async function consumeDeepSeek(body,onText,signal) {
 function createDirectAI(drive,{fetcher=fetch}={}) {
   let key='',history=null,active=null,epoch=0,providerName='DeepSeek';
   async function configure(value) {
+    if(typeof value==='string' && value.trim().startsWith('sk-ant-')) throw new Error('Ключ Anthropic налаштовується на сервері ARGUS.');
     if(typeof value!=='string'||! /^(?:sk-[\x21-\x7e]{12,250}|ix_[A-Za-z0-9._-]{12,500})$/.test(value.trim()))throw new Error('Введіть ключ InferX (ix_…) або офіційного DeepSeek (sk-…).');
     if(active)throw new Error('Спочатку зупиніть генерацію.');
     const current=epoch,scope=await drive.authorizeAIHistory();if(current!==epoch)throw new Error('Сеанс завершено.');
@@ -741,6 +742,34 @@ window.ArgusCloud.syncAiArchive=snapshot=>{
   if(snapshot) chat.update(snapshot);
   paintArchive(aiRoot, archiveState(snapshot));
 };
+function mountHaiku(main) {
+  const section=document.createElement('section'), heading=document.createElement('h2');
+  const transcript=document.createElement('div'), form=document.createElement('form');
+  const input=document.createElement('textarea'), send=document.createElement('button'), status=document.createElement('p');
+  heading.textContent='Claude Haiku';input.required=true;input.maxLength=1800;
+  input.setAttribute('aria-label','Повідомлення для Claude Haiku');send.textContent='Надіслати';
+  status.setAttribute('role','status');status.textContent='До Claude надходять повідомлення цієї розмови.';
+  transcript.setAttribute('aria-live','polite');form.append(input,send);section.append(heading,transcript,form,status);
+  main.prepend(section);
+  const history=[];
+  form.onsubmit=async event=>{
+    event.preventDefault();const question=input.value.trim();
+    if (!question || send.disabled) return;
+    const messages=[...history,{role:'user',content:question}];
+    while (messages.length>1 && (messages.length>9 || new TextEncoder().encode(JSON.stringify({messages})).length>7800 || messages.reduce((n,m)=>n+m.content.length,0)>6500)) messages.splice(0,2);
+    send.disabled=true;input.disabled=true;status.textContent='Claude відповідає…';
+    try {
+      const {answer}=await drive.askHaiku(messages);
+      if (!section.isConnected) return;
+      history.splice(0,history.length,...messages,{role:'assistant',content:answer.slice(0,4000)});
+      for(const line of ['Ви: '+question,'Claude Haiku: '+answer]) {
+        const p=document.createElement('p');p.textContent=line;transcript.append(p);
+      }
+      input.value='';status.textContent='';
+    } catch(error){status.textContent=error.message;}
+    finally{input.disabled=false;send.disabled=false;}
+  };
+}
 let aiRoot=null;
 window.ArgusCloud.mountAi=async main=>{
   const current=++mounting;
@@ -759,6 +788,7 @@ window.ArgusCloud.mountAi=async main=>{
     return;
   }
   if(current!==mounting||!main.isConnected)return;
+  if(drive.supportsHostedClaude()) mountHaiku(main);
   paintArchive(main, archiveState());
 };
 window.ArgusCloud.unmountAi=()=>{mounting++;aiRoot=null;chat.unmount();};

@@ -61,7 +61,7 @@ jobs:
           node --test frontend/cloud/keywords.test.mjs
           node --test frontend/cloud/analysis.test.mjs
           node --test frontend/cloud/typesafe-artifact.test.mjs
-          node --test ops/password-auth/test/auth.test.mjs
+          node --test ops/password-auth/test/auth.test.mjs ops/password-auth/test/claude.test.mjs
           node --test frontend/cloud/analytics-recovery.test.mjs
           node --test frontend/cloud/rag-chat.test.mjs
           node --test frontend/cloud/preferences.test.mjs
@@ -69,6 +69,10 @@ jobs:
           node --test frontend/cloud/tv-core.test.mjs
           node --test frontend/cloud/maps-core.test.mjs
           node --test frontend/cloud/maps-geo.test.mjs
+      - name: Verify report controls and both existing templates
+        run: |
+          npm install --prefix "$RUNNER_TEMP/report-browser" --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          NODE_PATH="$RUNNER_TEMP/report-browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node ops/test_cloud_reports.cjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |

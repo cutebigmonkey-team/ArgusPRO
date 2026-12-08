@@ -69,6 +69,7 @@ test('validated archive reads complete while a partitioned TypeSafe read is stil
     if(pathname==='/api/auth/login')return Response.json({authenticated:true,username:'fixture',session_token:'fixture',expires_in:3600});
     if(pathname==='/api/auth/logout')return Response.json({authenticated:false});
     if(pathname==='/api/drive/named/typesafe-catalog.json')return Response.json({file:{id:'fixture_typesafe_pointer'}});
+    if(pathname==='/api/drive/score-page')return Response.json({files:[]});
     if(pathname==='/api/drive/named/live-feed.json')return Response.json({file:null});
     if(pathname==='/api/drive/file/fixture_typesafe_pointer/media')return Response.json(pointer);
     const id=pathname.split('/')[4];

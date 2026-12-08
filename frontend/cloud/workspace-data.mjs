@@ -284,7 +284,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         const prepared=!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         if(prepared) {
           body=structuredClone(prepared);
-          Object.assign(body,metricSummary(match));
+          Object.assign(body,metricSummary(match),{totalPosts:match.length,
+            uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
           body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
           enrichSummary(body,match,analysis);
           body.aggregation={mode:'cloud',generatedAt:published.generated_at};
