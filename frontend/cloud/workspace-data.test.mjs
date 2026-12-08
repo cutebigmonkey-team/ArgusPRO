@@ -85,3 +85,42 @@ test('repeated feed queries reuse one payload and a later sort does not replace 
   response('/api/posts?sort=discovered_at');
   assert.equal(response('/api/posts'), first);
 });
+
+test('DSNS resources, cursor pages and analytics use the same registry units',()=>{
+  const ref=n=>({sheet:'ДСНС ресурси',cell:'C'+n});
+  const registered=[
+    {id:'hq-facebook',origin:'dsns',platform:'facebook',name:'ДСНС України',references:[ref(3)]},
+    {id:'hq-insta',origin:'dsns',platform:'instagram',name:'ДСНС України',references:[ref(5)]},
+    {id:'kyiv',origin:'dsns',platform:'rss',name:'Ресурс Київщини',references:[ref(9)]},
+    {id:'west',origin:'dsns',platform:'facebook',name:'АРЗ СП',references:[ref(130)]},
+    {id:'north',origin:'dsns',platform:'facebook',name:'АРЗ СП',references:[ref(179)]},
+    {id:'added',origin:'dsns',platform:'rss',name:'Доданий підрозділ',references:[ref(376)]},
+  ];
+  const rows=registered.map(r=>item(r.id,{platform:r.platform,source_id:r.id,source_name:r.name,origin:r.origin,region:'Україна'}));
+  rows.push(item('unregistered',{platform:'facebook',origin:'dsns',source_name:'АРЗ СП',region:'Україна'}));
+  rows.push(item('news',{source_name:'ДСНС України',text:'ДСНС України',region:'Україна'}));
+  const allKey=JSON.stringify(['dsns','','','']);
+  const response=createWorkspaceData({items:rows},null,registered,{summaries:{[allKey]:{totalPosts:999,postsByDay:[]}}});
+  const api=path=>read(response,path).body;
+  const options=api('/fixtures/regions.json').dsnsUnits;
+  assert.deepEqual(api('/api/dsns/units').dsnsUnits,options);
+  assert.equal(options.length,173);
+  assert(options.some(o=>o.name==='Обухівське РУ'));
+  assert(!options.some(o=>o.name==='Україна'));
+  const pair=options.filter(o=>o.name.startsWith('АРЗ СП · '));
+  assert.equal(pair.length,2);
+  assert.notEqual(pair[0].name,pair[1].name);
+  const q='/api/posts?origin=dsns&unit=unit-2&pagination=cursor&limit=1';
+  const first=api(q),next=api(q+'&cursor='+encodeURIComponent(first.nextCursor));
+  assert.equal(first.totalMatched,2);
+  assert.deepEqual(new Set([first.posts[0].id,next.posts[0].id]),new Set(['hq-insta','hq-facebook']));
+  assert.equal(api(q.replace('unit-2','unit-9')+'&cursor='+encodeURIComponent(first.nextCursor)).error,'invalid_cursor');
+  assert.deepEqual(api('/api/posts?origin=dsns&unit=unit-2&platform=instagram').posts.map(p=>p.id),['hq-insta']);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2').totalPosts,2);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2&platform=instagram').totalPosts,1);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2&from=2026-10-31').totalPosts,0);
+  for(const [id,source] of [['unit-130','west'],['unit-179','north'],['unit-9','kyiv']]){
+    assert.deepEqual(api('/api/posts?origin=dsns&unit='+id).posts.map(p=>p.id),[source]);
+  }
+  assert.equal(api('/api/analytics/summary?origin=general').totalPosts,1);
+});

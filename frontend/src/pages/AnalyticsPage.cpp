@@ -1,4 +1,5 @@
 #include "AnalyticsPage.h"
+#include "components/DsnsFilter.h"
 
 #include "components/Calendar.h"
 #include "components/Chart.h"
@@ -93,7 +94,7 @@ struct AnalyticsSummary
 AnalyticsSummary g_allSummary;   // /api/analytics/summary (every origin)
 AnalyticsSummary g_dsnsSummary;  // /api/analytics/summary?origin=dsns
 std::vector<Post> g_dsnsPosts;   // /api/posts?limit=1000&origin=dsns — identity for "Топ джерел"/"Топ постів"
-std::vector<std::string> g_regionNames;
+std::vector<components::SelectOption> g_dsnsScopeOptions;
 std::vector<components::SelectOption> g_platformOptions, g_categoryOptions;
 std::string g_platform = "all", g_category = "all";
 
@@ -122,7 +123,7 @@ std::string g_allRangeKey = "all";
 std::string g_allDateFrom, g_allDateTo;
 
 std::string g_dsnsSection = "Огляд";
-std::string g_dsnsRegion = "Загальна";
+std::string g_dsnsScope = "all";
 std::string g_dsnsRangeKey = "all";
 std::string g_dsnsDateFrom, g_dsnsDateTo;
 
@@ -150,10 +151,10 @@ std::string summaryFromParam(const std::string &dateFrom, const std::string &ran
 }
 std::string summaryToParam(const std::string &dateTo) { return dateTo.empty() ? "" : deployment::cloud ? dateTo : dateTo + "T23:59:59.999Z"; }
 
-std::string summaryUrl(const std::string &origin, const std::string &region, const std::string &from, const std::string &to)
+std::string summaryUrl(const std::string &origin, const std::string &scope, const std::string &from, const std::string &to)
 {
     std::string url = "/api/analytics/summary?origin=" + urlEncode(origin);
-    if (!region.empty()) url += "&region=" + urlEncode(region);
+    if (!scope.empty()) url += (deployment::cloud ? "&unit=" : "&region=") + urlEncode(scope);
     if (!from.empty()) url += "&from=" + urlEncode(from);
     if (!to.empty()) url += "&to=" + urlEncode(to);
     if (deployment::cloud) {
@@ -224,9 +225,9 @@ void fetchDsnsSummary()
 {
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myGen = ++g_dsnsSummaryGeneration;
-    const std::string region = g_dsnsRegion == "Загальна" ? "" : g_dsnsRegion;
+    const std::string scope = g_dsnsScope == "all" ? "" : g_dsnsScope;
     const std::string url =
-        summaryUrl("dsns", region, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
+        summaryUrl("dsns", scope, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
     fetch::getJson(url, [myEpoch, myGen](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch || myGen != g_dsnsSummaryGeneration) return;
         g_error = !ok;
@@ -239,8 +240,8 @@ void fetchDsnsPosts()
 {
     const int epoch = EventBridge::instance().epoch();
     const auto generation = g_dsnsSummaryGeneration;
-    const std::string region = g_dsnsRegion == "Загальна" ? "" : g_dsnsRegion;
-    std::string url = summaryUrl("dsns", region, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
+    const std::string scope = g_dsnsScope == "all" ? "" : g_dsnsScope;
+    std::string url = summaryUrl("dsns", scope, summaryFromParam(g_dsnsDateFrom, g_dsnsRangeKey), summaryToParam(g_dsnsDateTo));
     url.replace(0, std::string("/api/analytics/summary").size(), "/api/posts");
     fetch::getJson(url, [epoch,generation](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch()!=epoch || generation!=g_dsnsSummaryGeneration) return;
@@ -574,7 +575,7 @@ std::vector<const Post *> filteredDsnsPosts()
     for (const auto &p : g_dsnsPosts)
     {
         if (deployment::cloud) { out.push_back(&p); continue; }
-        if (g_dsnsRegion != "Загальна" && p.region != g_dsnsRegion) continue;
+        if (g_dsnsScope != "all" && p.region != g_dsnsScope) continue;
         if (!g_dsnsDateFrom.empty())
         {
             const std::string d = p.publishedAt.substr(0, std::min<size_t>(10, p.publishedAt.size()));
@@ -703,12 +704,10 @@ void renderDsnsTab(val container)
     val toolbar = dom::createEl("div", "analytics-toolbar");
     val regionGroup = dom::createEl("div", "analytics-toolbar__group");
     val regionLabel = dom::createEl("span", "analytics-toolbar__label");
-    dom::setText(regionLabel, "Область:");
+    dom::setText(regionLabel, deployment::cloud ? "Підрозділ" : "Область:");
     dom::appendChild(regionGroup, regionLabel);
-    std::vector<components::SelectOption> regionOpts = {{"Загальна", "Загальна"}};
-    for (const auto &r : g_regionNames) regionOpts.push_back({r, r});
-    dom::appendChild(regionGroup, components::selectDropdown(g_dsnsRegion, regionOpts, [](const std::string &v) {
-                          g_dsnsRegion = v;
+    dom::appendChild(regionGroup, components::selectDropdown(g_dsnsScope, g_dsnsScopeOptions, [](const std::string &v) {
+                          g_dsnsScope = v;
                           fetchDsnsSummary();
                           render();
                       }));
@@ -750,13 +749,13 @@ void renderDsnsTab(val container)
                                      }));
     dom::appendChild(toolbar, dateGroup);
 
-    if (g_dsnsRegion != "Загальна" || g_dsnsRangeKey != "all" || !g_dsnsDateFrom.empty())
+    if (g_dsnsScope != "all" || g_dsnsRangeKey != "all" || !g_dsnsDateFrom.empty())
     {
         val resetBtn = dom::createEl("button", "analytics-reset-btn");
         dom::appendChild(resetBtn, dom::icon("x", 12));
         dom::appendText(resetBtn, " Скинути фільтри");
         dom::on(resetBtn, "click", [](val) {
-            g_dsnsRegion = "Загальна";
+            g_dsnsScope = "all";
             g_dsnsRangeKey = "all";
             g_dsnsDateFrom.clear();
             g_dsnsDateTo.clear();
@@ -1048,9 +1047,17 @@ void mount(val main)
 {
     g_main = main;
     if (deployment::cloud) {
+        dom::on(main, "argus-dsns-units", [](val event) {
+            const auto metadata = nlohmann::json::parse(event["detail"].as<std::string>(), nullptr, false);
+            if (metadata.is_object()) g_dsnsScopeOptions = components::dsnsFilterOptions(metadata, "Загальна");
+        });
+    }
+    if (deployment::cloud) {
         dom::on(main, "argus-live-analytics", [](val) { fetchAllSummary(); fetchDsnsSummary(); });
         EventBridge::instance().setPageUnmountHandler([main]() {
             main.call<void>("removeAttribute", std::string("data-argus-on-argus-live-analytics"));
+            main.call<void>("removeAttribute", std::string("data-argus-on-argus-dsns-units"));
+            main.call<void>("removeEventListener", std::string("argus-dsns-units"), val::module_property("argusDispatchEvent"));
             main.call<void>("removeEventListener", std::string("argus-live-analytics"), val::module_property("argusDispatchEvent"));
         });
     }
@@ -1062,7 +1069,7 @@ void mount(val main)
     g_allDateFrom.clear();
     g_allDateTo.clear();
     g_dsnsSection = "Огляд";
-    g_dsnsRegion = "Загальна";
+    g_dsnsScope = "all";
     g_dsnsRangeKey = "all";
     g_dsnsDateFrom.clear();
     g_dsnsDateTo.clear();
@@ -1070,25 +1077,18 @@ void mount(val main)
     g_dsnsSummary = AnalyticsSummary{};
     render();
 
-    // Region names are static filter metadata (Ukrainian oblasts), not
-    // data-dependent — same fixture DsnsResourcesPage.cpp already uses for
-    // its own region dropdown. KPI/chart data comes from
-    // /api/analytics/summary (a full-dataset SQL aggregate — see the
-    // comment atop this file); /api/posts is only fetched for the ДСНС
-    // tab's "Топ джерел"/"Топ постів" lists, which need individual post
-    // identity a COUNT/SUM aggregate can't provide.
+    // Both DSNS screens use the same filter metadata.
     const int myEpoch = EventBridge::instance().epoch();
     fetch::getJson("/fixtures/regions.json", [myEpoch](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch) return;
-        g_regionNames.clear();
+        g_dsnsScopeOptions = components::dsnsFilterOptions(ok ? body : nlohmann::json{}, "Загальна");
         g_platformOptions={{"all","Усі платформи"}};
         g_categoryOptions={{"all","Усі категорії джерел"}};
         if (body.contains("platforms")) for (const auto &p : body["platforms"])
             g_platformOptions.push_back({models::jsonStr(p,"id"),models::jsonStr(p,"label")});
         if (body.contains("categories")) for (const auto &c : body["categories"])
             if (c.is_string()) g_categoryOptions.push_back({c.get<std::string>(),c.get<std::string>()});
-        if (ok && body.contains("regions"))
-            for (const auto &r : body["regions"]) g_regionNames.push_back(models::jsonStr(r, "name"));
+
 
         const unsigned long allGen = ++g_allSummaryGeneration;
         const std::string allUrl = summaryUrl(deployment::cloud ? "general" : "", "", summaryFromParam(g_allDateFrom, g_allRangeKey), summaryToParam(g_allDateTo));
