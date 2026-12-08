@@ -61,6 +61,9 @@ class DB:
             return Shim([(*row,self.request)] if self.expired else [])
         if "SET state='uncertain'" in q:
             self.expired=False;self.uncertain+=1;return Shim()
+        if 'SET lease_until=to_timestamp' in q:
+            assert self.permits == 0 and 'request_sha IS NULL' in q
+            return Shim()
         if 'WITH candidate AS' in q:
             if self.current or self.permits:return Shim()
             self.current=self.test.claim
@@ -119,6 +122,23 @@ class Tests(unittest.TestCase):
         def timed(*args,**kwargs):return live_egress.process(*args,**kwargs,clock=lambda:NOW)
         with patch.dict(os.environ,env),patch.object(consumer,'process',timed),patch.object(consumer,'Queue',Ack):
             return consumer.tick(self.db,self.review,MODEL,archives=self.archives,transport_factory=self.transport)
+    def test_manual_review_is_private_recoverable_and_costs_nothing(self):
+        from live_policy import AUTO_FORMAT
+        self.a.policy={'publications':{}}
+        with patch.dict(MODEL,{'automatic_public_excerpts':AUTO_FORMAT}):
+            self.review['model_sha256']=self.ticket['model_sha256']=seal(MODEL)
+            self.review['policy_sha256']=seal(self.a.policy)
+            self.ticket['policy_sha256']=seal(self.a.policy)
+            self.claim=(*self.claim[:2],seal(self.a.policy),seal(MODEL),self.claim[-1])
+            self.a.catalog={'sources':[]}
+            self.assertEqual(self.tick()['status'],'excerpt_requires_review')
+            self.assertEqual((self.db.permits,self.sent),(0,[]))
+            names=[n for n in self.r.objects if n.startswith('typesafe-manual-review-')]
+            self.assertEqual(len(names),1)
+            self.assertNotIn(b'public fixture',self.r.objects[names[0]])
+            self.db.current=None
+            self.assertEqual(self.tick()['status'],'excerpt_requires_review')
+            self.assertEqual(self.r.puts.count(names[0]),1)
     def test_default_off_no_db_archive_or_transport(self):
         self.assertEqual(self.tick({consumer.FLAG:''}),{'status':'disabled'})
         self.assertEqual((self.db.calls,self.called_archive,self.sent),([],0,[]))

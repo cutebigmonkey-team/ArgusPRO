@@ -19,7 +19,7 @@ from live_queue import (
 from live_selector import MAX_PAGES, MAX_ROWS, Meter
 from push_provenance import MAX_AGE
 from assessment_evidence import verified_page
-from live_policy import approved_text, content_hash
+from live_policy import AUTO_FORMAT, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
 
 FLAG = 'ARGUS_TYPESAFE_LIVE_EGRESS'
@@ -114,9 +114,16 @@ def process(ticket, *, archive, receipts, queue, policy, config,
         if type(max_bytes) is not int or not 1<=max_bytes<=65536:return 'not_authorized'
         seen_now = int(clock())
         row, head = revalidate(archive, ticket['binding'], seen_now)
-        text = approved_text(row, policy, seen_now)
+        auto = (config.get('automatic_public_excerpts') == AUTO_FORMAT
+                and row['id'] not in policy.get('publications', {}))
+        if auto:
+            if not registered_source(row, archive.read_json('sources.json')):
+                return 'excerpt_requires_review'
+            text = automatic_text(row, config)
+        else:
+            text = approved_text(row, policy, seen_now)
         if text is None:
-            return 'not_authorized'
+            return 'excerpt_requires_review' if config.get('automatic_public_excerpts') == AUTO_FORMAT else 'not_authorized'
         body = request_body(text, config['model'], min(MAX_REQUEST_BYTES,max_bytes))
         request_sha = sha256(body + VERSION.encode()).hexdigest()
         fingerprint = seal(ticket)
@@ -136,7 +143,10 @@ def process(ticket, *, archive, receipts, queue, policy, config,
             return 'policy_changed_after_permit_no_send'
         if archive.read_json(HEAD) != head:
             return 'head_changed_after_permit_no_send'
-        if approved_text(row,policy,int(clock())) != text:
+        if auto and (not registered_source(row, archive.read_json('sources.json'))
+                     or int(clock()) - ticket['binding']['published_at'] > MAX_AGE):
+            return 'authority_changed_after_permit_no_send'
+        if (automatic_text(row, config) if auto else approved_text(row,policy,int(clock()))) != text:
             return 'policy_expired_after_permit_no_send'
     except Exception:
         return 'authority_unknown_no_send'

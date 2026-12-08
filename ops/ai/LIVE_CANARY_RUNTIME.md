@@ -58,3 +58,25 @@ analytics catalog/UI or enable recurring capacity. Recurring capacity
 requires distinct approval and a supported privacy policy for automatic
 selection, measured canonical source coverage, ongoing provider caps and a
 compatible zero-provider receipt-to-catalog publisher.
+
+## Automatic selection of cleaned public excerpts
+
+For recurring scoring, bind the model configuration field
+`automatic_public_excerpts` to `argus-clean-public-excerpts-v1` before sealing
+its hash in the queue scope. Existing private per-publication decisions
+take precedence. The consumer checks the private source registry by ID,
+platform, and publisher URL before reservation and again before transport.
+The private policy and journal checks and normal spend reservation still apply.
+
+The local selector accepts sentences about completed incidents and public
+safety education in Ukrainian, Russian or English. It checks the whole text
+and returns up to three consecutive sentences. Unknown vocabulary, mixed
+sensitive content, and incomplete publications require review. On a review
+decision it writes a private version reference under
+`typesafe-manual-review-*.json` without copying the text or reserving funds.
+Individual human-approved excerpts still use the existing exact-version path.
+
+All registered platforms share that consent rule. Admission also requires a
+writer-verified original live publication with an exact date. The collector
+has no anonymous WhatsApp message reader. A channel invitation, search
+preview, undated stream, or incomplete caption cannot supply that proof.

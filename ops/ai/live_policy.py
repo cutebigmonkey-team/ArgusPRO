@@ -1,7 +1,8 @@
-"""Exact reviewed excerpt policy for initial TypeSafe egress; no broad consent or legacy sender."""
+"""Derive a public excerpt locally, or use the existing exact-version human review."""
 import datetime as dt
 import hashlib
 import re
+import unicodedata
 
 from drive_store import encoded
 
@@ -34,3 +35,111 @@ def approved_text(item, policy, now):
     if re.search(r'https?://|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?:\+?\d[\s().-]*){9,}|(?:api[_ -]?key|bearer|password)\s*[:=]', text, re.I):
         return None
     return text
+
+
+AUTO_FORMAT = 'argus-clean-public-excerpts-v1'
+
+# Accept complete public statements with known subjects, verbs and objects.
+# Full matching retains sentence meaning and cannot copy a free-form name,
+# address, unit, identifier, date or operational location into a request.
+_PUBLIC_STATEMENTS = tuple(re.compile(pattern, re.I)
+    for pattern in (
+        r'(?:Рятувальники|Вогнеборці|Пожежники) (?:ліквідували|локалізували|загасили) (?:пожежу|займання|загоряння)',
+        r'(?:Пожежу|Займання|Загоряння) (?:ліквідовано|локалізовано|загашено)',
+        r'(?:Рятувальники|Фахівці ДСНС) (?:провели|організували) (?:навчання|профілактичний захід|заняття з пожежної безпеки)',
+        r'(?:Рятувальна операція|Пошукова операція) (?:завершена|завершилась|завершилася)',
+        r'(?:Рятувальні роботи|Пошукові роботи|Навчання) (?:завершено|завершені|завершилися)',
+        r'(?:Причину|Причини) (?:пожежі|займання|загоряння) (?:з’ясовують|встановлюють|встановлюються)',
+        r'(?:Дотримуйтеся|Дотримуйтесь) правил (?:пожежної безпеки|безпеки на воді)',
+        r'Не залишайте (?:дітей без нагляду|без нагляду увімкнені електроприлади)',
+        r'(?:Спасатели|Пожарные) (?:потушили|ликвидировали|локализовали) (?:пожар|возгорание)',
+        r'(?:Пожар|Очаг возгорания) (?:потушен|ликвидирован|локализован)',
+        r'(?:Спасательная операция|Поисковая операция) завершена',
+        r'Соблюдайте правила (?:пожарной безопасности|безопасности на воде)',
+        r'(?:Firefighters|Fire crews) (?:extinguished|contained) (?:the|a) fire',
+        r'(?:The rescue operation|The search) (?:has ended|is complete|was completed)',
+        r'Follow (?:fire|water) safety rules',
+    ))
+
+
+# Non-operational public safety and civic education prose can vary freely
+# within these terms. No names, locations, quantities, movements or timings.
+# Keep negations and qualifiers in the actual sentence sent to the model.
+_EDUCATION_TOPICS = frozenset("""
+    безпека безпеки безпеку безпекою профілактика профілактики профілактику
+    навчання навчань навчанні підготовка підготовки підготовку
+    запобігання обізнаність обізнаності відповідальність
+    безопасность безопасности профилактика профилактики профилактику
+    обучение обучения подготовка подготовки предупреждение
+    safety prevention preparedness education training awareness
+""".split())
+_EDUCATION_WORDS = _EDUCATION_TOPICS | frozenset("""
+    пожежна пожежної пожежну пожежною пожежі пожежам надзвичайним ситуаціям
+    цивільного захисту цивільний захист громадська громадської громадську
+    важлива важливі важливо важливий підвищує підвищують підвищення рівень
+    покращує допомагає допомагають зменшує зменшити ризик ризики небезпеку
+    запобігти уникнути правила правил правилами дотримання дотримуватися
+    практичні практичних практичне знання знань навички навичок
+    громадян населення мешканців дітей дорослих школярів родин людей усіх
+    потребує потребують більше уваги додаткової спільної роботи
+    кожен кожна кожному кожного це є сприяє та й і а але або на до від для
+    з із у в за не лише також має мають бути щоб як про під час
+    пожарная пожарной пожарную защита защиты гражданской гражданская
+    важна важны важно помогают помогает снижает снизить риск риски правила
+    правил соблюдение соблюдать избежать практические знания знаний навыки
+    населения граждан детей взрослых всех требует требуют больше внимания
+    в во и но или для от у не только также это быть чтобы на как
+    fire public civil protection community health emergency emergencies
+    disaster disasters hazards risk risks injuries safer safe practice practical
+    families adults children everyone residents people volunteers communities
+    guidance guidelines recommendations skills knowledge important essential
+    improves improve builds build reduces reduce prevents prevent protects
+    protect helps help needs need more attention and or but not all only
+    can to for the of in a an is are by with from should be follow rules
+""".split())
+
+
+def education_sentence(sentence):
+    words = sentence.split()
+    lower = [word.lower() for word in words]
+    return (len(words) >= 3 and bool(_EDUCATION_TOPICS.intersection(lower))
+            and all(word in _EDUCATION_WORDS for word in lower)
+            and all(word.islower() for word in words[1:]))
+
+
+def registered_source(item, catalog):
+    if not isinstance(catalog, dict) or not isinstance(catalog.get('sources'), list):
+        raise ValueError('source_catalog_unavailable')
+    matches = [source for source in catalog['sources'] if isinstance(source, dict)
+               and source.get('id') == item.get('source_id')]
+    return (len(matches) == 1 and matches[0].get('enabled', True) is True
+            and (matches[0].get('url'), matches[0].get('platform')) == (item.get('source_url'), item.get('platform')))
+
+
+def automatic_text(item, config):
+    if config.get('automatic_public_excerpts') != AUTO_FORMAT:
+        return None
+    text = item.get('text')
+    if (item.get('sample') is not False or item.get('internal') or item.get('confidential')
+            or item.get('visibility', 'public') != 'public' or not item.get('source_id')
+            or item.get('text_may_be_truncated') or item.get('capture_mode') == 'search_preview'
+            or item.get('source_match') == 'search_query_only' or item.get('published_at_is_estimated')
+            or item.get('video_analysis_text') or item.get('facebook_retained_text')
+            or item.get('retained_text_observed_at') or not isinstance(text, str) or not 1 <= len(text) <= 16000):
+        return None
+    # Validate the entire input before selecting a contiguous excerpt.
+    # Unknown, mixed or ambiguous content stays available for manual review.
+    text = unicodedata.normalize('NFC', text).replace("'", "’").replace('ʼ', '’')
+    if any(not (c.isalpha() or c in ' .,!?-’\r\n\t') for c in text):
+        return None
+    sentences = re.findall(r'[^.!?\n]+[.!?]?|[.!?]', text)
+    accepted = []
+    for sentence in sentences:
+        sentence = ' '.join(sentence.split())
+        if not sentence:
+            continue
+        words = sentence.rstrip('.!?')
+        if not (education_sentence(words) or any(pattern.fullmatch(words) for pattern in _PUBLIC_STATEMENTS)):
+            return None
+        accepted.append(sentence)
+    return ' '.join(accepted[:3]) if accepted else None

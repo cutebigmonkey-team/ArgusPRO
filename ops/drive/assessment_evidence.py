@@ -141,11 +141,85 @@ def social_public_row(row):
     return key is not None and row['id']==platform+':'+key
 
 
+NATIVE_FORMAT = 'argus-typesafe-native-first-insert-v1'
+NATIVE_FIELD = 'native_assessment_provenance'
+NATIVE_MODES = {
+    'rss': {'native_feed', 'structured_article', 'trafilatura_article'},
+    'mailru': {'native_feed', 'structured_article', 'trafilatura_article'},
+    'youtube': {'youtube_public_watch'},
+    'ok': {'native_public_topics'},
+    'threads': {'threads_public_json'},
+    'rutube': {'yt_dlp_metadata'},
+}
+
+
+def public_https(value):
+    if not isinstance(value, str) or not value.isascii() or re.search(r'[\x00-\x20\x7f\\]', value):
+        return None
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ''
+        if (url.scheme == 'https' and url.netloc == host and not url.fragment
+                and re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z]{2,63}', host)
+                and not host.endswith(('.internal', '.local', '.localhost', '.invalid', '.test'))):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def native_public_row(row):
+    """Match the native reader, publisher, original permalink and canonical key."""
+    platform = row.get('platform')
+    mode = row.get('capture_mode')
+    if (mode not in NATIVE_MODES.get(platform, ()) or row.get('sample') is not False
+            or row.get('text_may_be_truncated') is not False or row.get('published_at_is_estimated')
+            or row.get('published_at_precision') not in (None, 'source', 'exact')
+            or row.get('visibility', 'public') != 'public' or row.get('internal') or row.get('confidential')
+            or row.get('source_match') == 'search_query_only' or not row.get('source_id')
+            or not isinstance(row.get('text'), str) or not row['text'].strip()
+            or not isinstance(row.get('id'), str)):
+        return False
+    source, url = public_https(row.get('source_url')), public_https(row.get('url'))
+    if not source or not url or not url.path.strip('/'):
+        return False
+    host = url.hostname.removeprefix('www.')
+    owner = source.hostname.removeprefix('www.')
+    path = url.path.rstrip('/')
+    if platform in ('rss', 'mailru'):
+        if host != owner or (platform == 'mailru' and not (host == 'mail.ru' or host.endswith('.mail.ru'))):
+            return False
+        key = hashlib.sha256(row['url'].encode()).hexdigest()
+    elif platform == 'youtube':
+        if host != 'youtube.com' or owner != host or path != '/watch':
+            return False
+        match = re.fullmatch(r'v=([A-Za-z0-9_-]{11})', url.query)
+        key = match[1] if match else None
+    elif platform == 'threads':
+        if {host, owner} - {'threads.net', 'threads.com'} or url.query:
+            return False
+        match = re.fullmatch(r'(/@[A-Za-z0-9_.]+)/post/([A-Za-z0-9_-]+)', path)
+        key = match[2] if match and source.path.rstrip('/').lower() in (match[1].lower(), path.lower()) else None
+    elif platform == 'ok':
+        match = re.fullmatch(r'(/group/[0-9]+)/topic/([0-9]+)', path)
+        key = match[2] if (match and host == owner == 'ok.ru' and not url.query
+                           and source.path.rstrip('/') in (match[1],path)) else None
+    else:  # The registered RuTube streams are pinned to an exact video ID.
+        match = re.fullmatch(r'/video/([a-f0-9]{32})', path)
+        if (host != owner or host != 'rutube.ru' or not match or url.query
+                or source.path.rstrip('/') not in (path, '/live'+path)):
+            return False
+        key = hashlib.sha256(row['url'].encode()).hexdigest()
+    return key is not None and row['id'] == platform + ':' + key
+
+
 def verified_page(page,now):
     """Only call after read_page has checked the descriptor within anchored ancestry."""
     telegram=_read_proof(page,now,'assessment_provenance',FORMAT,exact_public_row)
     social=_read_proof(page,now,'social_assessment_provenance',SOCIAL_FORMAT,social_public_row)
-    return {**telegram,**{key:posted for key,posted in social.items() if now-posted<=MAX_COLLECTION_AGE}}
+    native = _read_proof(page, now, NATIVE_FIELD, NATIVE_FORMAT, native_public_row)
+    return {**telegram, **{key: posted for key, posted in (social | native).items()
+                           if now-posted <= MAX_COLLECTION_AGE}}
 
 
 def _read_proof(page,now,field,version,valid_row):

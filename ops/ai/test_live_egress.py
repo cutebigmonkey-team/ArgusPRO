@@ -1,8 +1,9 @@
-import copy, os, unittest
+import copy, json, os, unittest
 from live_egress import (FLAG, HEAD, MAX_RECEIPT, QUESTIONS, CostPermit, canonical,
                          candidate_name, content_hash, digest, process, reconcile, seal)
 from datetime import datetime,timezone
 from unittest.mock import patch
+from live_policy import AUTO_FORMAT, automatic_text
 NOW=1800000000
 MODEL='jev-1.14.0'
 CFG={'model':MODEL,'max_request_bytes':8000}
@@ -16,9 +17,9 @@ def fake_result():
         out[k]={'type':q['type'],'choice':first,'probabilities':{x:int(x==first) for x in q['criteria']},'confidence':0.9}
  return {'model':MODEL,'answers':out,'usage':{'input_tokens':120,'output_tokens':100}}
 class Store:
- def __init__(self):self.objects={};self.puts=[];self.policy={};self.head=None
+ def __init__(self):self.objects={};self.puts=[];self.policy={};self.head=None;self.catalog={}
  def assert_private(self):pass
- def read_json(self,k):return copy.deepcopy(self.head if k==HEAD else self.policy)
+ def read_json(self,k):return copy.deepcopy(self.head if k==HEAD else self.catalog if k=='sources.json' else self.policy)
  def put(self,name,raw,mutable):
     assert not mutable
     if name in self.objects and self.objects[name]!=raw:raise ValueError('collision')
@@ -56,7 +57,7 @@ class Tests(unittest.TestCase):
     self.ticket={'job_key':'b'*64,'fence':1,'policy_sha256':seal(self.a.policy),'model_sha256':seal(CFG),
        'binding':{'format':'argus-typesafe-live-input-v1','post_id':self.row['id'],'source_id':self.row['source_id'],
                    'published_at':NOW-2,'page':p,'proof_head':p,'row_sequence':1,'content_sha256':content_hash(self.row)}}
-    self.call_count=0;self.permits=0;self.req=None
+    self.call_count=0;self.permits=0;self.req=None;self.config=CFG
  def budget(self,t,h,n):
     self.permits+=1
     if self.req is not None:return None
@@ -67,10 +68,69 @@ class Tests(unittest.TestCase):
     self.assertIn(b'approved text',body)
     return fake_result()
  def runonce(self,**opts):
-    d=dict(archive=self.a,receipts=self.r,queue=self.q,policy=self.a.policy,config=CFG,
+    d=dict(archive=self.a,receipts=self.r,queue=self.q,policy=self.a.policy,config=self.config,
            reserve_budget_and_latch=self.budget,send_once=self.send,clock=lambda: NOW)
     d.update(opts)
     with patch.dict(os.environ,{FLAG:'1'}):return process(self.ticket,**d)
+ def automatic_fixture(self, text):
+    self.a = Store()
+    self.row['text'] = text
+    self.row['public_comments'] = [{'text':'private fixture comment'}]
+    head = self.a.page([self.row],True)
+    self.ticket['binding'].update(content_sha256=content_hash(self.row),page=head,proof_head=head)
+    self.a.policy = {'publications':{}}
+    self.config = {**CFG,'automatic_public_excerpts':AUTO_FORMAT}
+    self.ticket['model_sha256'] = seal(self.config)
+    self.a.catalog = {'sources':[{'id':self.row['source_id'],'platform':'telegram','url':self.row['source_url']}]}
+    self.ticket['policy_sha256'] = seal(self.a.policy)
+ def test_automatic_excerpt_reaches_only_existing_budgeted_transport(self):
+    body = 'Рятувальники ліквідували пожежу. Пожежна безпека важлива для дітей.'
+    self.automatic_fixture(body)
+    requests = []
+    def send(raw):
+        requests.append(json.loads(raw))
+        return fake_result()
+    self.assertEqual(self.runonce(send_once=send), 'completed')
+    self.assertEqual(self.permits,1)
+    self.assertEqual(requests[0]['state'],body)
+    self.assertEqual(set(requests[0]),{'model','state','questions'})
+ def test_ambiguous_sensitive_or_unregistered_posts_consume_no_permit(self):
+    body = 'Fire crews contained the fire.'
+    for tail in (' Call John at noon.', ' Київ.', ' БпЛА біля мосту.', ' 50.42,30.52',
+                 ' 0671234567', ' Для службового користування.', ' user@example.com',
+                 ' https://example.org', ' Рятувальники не ліквідували пожежу.', ' …'):
+        with self.subTest(tail=tail):
+            self.automatic_fixture(body+tail)
+            self.assertEqual(self.runonce(),'excerpt_requires_review')
+    for change in ({'enabled':False}, {'url':'https://t.me/another'}, {'platform':'x'}):
+        self.automatic_fixture(body)
+        self.a.catalog['sources'][0].update(change)
+        self.assertEqual(self.runonce(),'excerpt_requires_review')
+    self.assertEqual((self.permits,self.call_count), (0,0))
+ def test_removed_source_after_reservation_cannot_be_sent(self):
+    self.automatic_fixture('Firefighters contained the fire.')
+    def reserve(*args):
+        permit=self.budget(*args)
+        self.a.catalog['sources']=[]
+        return permit
+    self.assertEqual(self.runonce(reserve_budget_and_latch=reserve),'authority_changed_after_permit_no_send')
+    self.assertEqual((self.permits,self.call_count),(1,0))
+ def test_individual_rejection_takes_precedence_over_automatic_consent(self):
+    self.automatic_fixture('Спасатели потушили пожар.')
+    self.a.policy['publications']={self.row['id']:{'approved':False}}
+    self.ticket['policy_sha256']=seal(self.a.policy)
+    self.assertEqual(self.runonce(),'excerpt_requires_review')
+    self.assertEqual(self.permits,0)
+ def test_local_policy_is_platform_independent_and_validates_all_text(self):
+    self.automatic_fixture('Fire safety education helps prevent injuries.')
+    for platform in ('instagram','facebook','x','tiktok','vk','rss','mailru','telegram',
+                     'threads','youtube','ok','rutube','whatsapp'):
+        self.assertEqual(automatic_text({**self.row,'platform':platform},self.config),self.row['text'])
+    for flag in ({'internal':True},{'visibility':'private'},{'source_match':'search_query_only'},
+                 {'sample':True},{'text_may_be_truncated':True},{'video_analysis_text':'description'}):
+        self.assertIsNone(automatic_text({**self.row,**flag},self.config))
+    self.assertIsNone(automatic_text({**self.row,'text':(self.row['text']+' ')*3+'Signed by Oleksandr.'},self.config))
+    self.assertIsNone(automatic_text(self.row,{}))
  def test_default_off(self):
     with patch.dict(os.environ,{FLAG:''}):self.assertEqual(process({},archive=None,receipts=None,queue=None,policy=None,config=None),'disabled')
  def test_no_adapter(self):
