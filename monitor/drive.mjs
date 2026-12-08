@@ -2,7 +2,7 @@ import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview,readLiveFeedWindow} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
-import {analysisForArchive} from './analysis.mjs';
+import {analysisForArchive,rowChecksum} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 export const AUTH_TIMEOUT_MS=12000;
 export const DRIVE_TIMEOUT_MS=20000;
@@ -20,7 +20,7 @@ const clearLiveReplay=()=>{liveReplay.clear();liveReplayBytes=0;};
 const MAX_LIVE_REPLAY_BYTES=64*1024*1024;
 const MAX_LIVE_REPLAY_PAGES=1024;
 let registryCache=null, writeToken='', writeExpires=0;
-let analysisCache=null;
+let analysisCache=null, scoreCache=new Map(), combinedScores=null;
 let descriptiveCache=null;
 let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
 const controllers=new Set(), urls=new Set();
@@ -65,6 +65,11 @@ export function emptyArchive() {
   return {items:[],packages:[],updated_at:null,snapshot_sha256:null};
 }
 export const passwordAuthReady=!!authBase();
+export function supportsHostedClaude() { return authMode==='password' && !!sessionToken; }
+export function askHaiku(messages) {
+  if (!supportsHostedClaude()) throw new Error('Для серверного Claude потрібен вхід за паролем ARGUS.');
+  return authFetch('/api/ai/haiku',{method:'POST',payload:{messages}});
+}
 export function requiresPasswordChange() { return mustChangePassword; }
 export async function aiRequest(path,options={}) {
   if(authMode==='password') throw new Error('AI через логін/пароль ще не підключено.');
@@ -105,7 +110,7 @@ export function clearSession({revoke=false}={}) {
   archiveFlight=null;
   hotFeedMemo=null;
   platformFeedMemo.clear();
-  analysisCache=null;
+  analysisCache=null; scoreCache=new Map(); combinedScores=null;
   descriptiveCache=null;
   const previous=sessionToken;
   token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
@@ -966,7 +971,7 @@ export async function submitControl(command) {
   // Receipt is NOT application: the UI must wait for the worker's durable result.
   return result.id;
 }
-export async function readAnalysis(snapshot=cached?.value) {
+async function readLegacyAnalysis(snapshot) {
   const current=generation;
   if(!snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
@@ -986,6 +991,66 @@ export async function readAnalysis(snapshot=cached?.value) {
   if(current!==generation) throw new Error('Сеанс завершено.');
   analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
   return analysis;
+}
+export async function readAnalysis(snapshot=cached?.value) {
+  if (!snapshot) return null;
+  const current=generation, files=[], seen=new Set(), cache=scoreCache;
+  const base=await readLegacyAnalysis(snapshot);
+  let token='';
+  do {
+    if(seen.has(token)) throw new Error('Повтор сторінки оцінок TypeSafe.');
+    seen.add(token);
+    const next=token?{pageToken:token}:{};
+    const page=authMode==='password'
+      ? await authFetch('/api/drive/score-page?'+new URLSearchParams(next)).catch(error=>{
+        // During a rolling upgrade the existing auth service still serves the legacy catalog.
+        if(error.status===404 && !token)return {files:[]};
+        throw error;
+      })
+      : await json('files?'+new URLSearchParams({
+        q:`'${config.folderId}' in parents and trashed=false and name contains 'typesafe-score-'`,
+        fields:'nextPageToken,incompleteSearch,files(id,name,owners(permissionId),lastModifyingUser(permissionId),sha256Checksum)',
+        pageSize:'200',...next}));
+    if(!Array.isArray(page.files)||page.incompleteSearch)throw new Error('Неповний перелік оцінок TypeSafe.');
+    files.push(...page.files);token=page.nextPageToken;
+  } while(token);
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  if(!files.some(f=>f.name?.startsWith('typesafe-score-')))return base;
+  const root=await json('files/'+config.folderId+'?fields=owners(permissionId)');
+  const owners=new Set(root.owners?.map(owner=>owner.permissionId).filter(Boolean));
+  const trusted=files.filter(file=>fileId(file.id) && /^[a-f0-9]{64}$/.test(file.sha256Checksum) &&
+    /^typesafe-score-[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(file.name) &&
+    file.name.endsWith('-'+file.sha256Checksum+'.json') &&
+    file.owners?.some(o=>owners.has(o.permissionId)) && owners.has(file.lastModifyingUser?.permissionId))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  if(!trusted.length)return base;
+  const key=trusted.map(f=>f.name).join('/');
+  if(current===generation && combinedScores?.key===key && combinedScores.snapshot===snapshot && combinedScores.base===base)
+    return combinedScores.value;
+  const byId=new Map(snapshot.items.map(p=>[p.id,p]));
+  const assessments=Object.assign(Object.create(null),base?.assessments);
+  let updated=base?.updated_at||'', applied=false;
+  for(const f of trusted){
+    if(current!==generation)throw new Error('Сеанс завершено.');
+    let score=cache.get(f.name);
+    if(!score){
+      const bytes=await fetchBytes('files/'+f.id+'?alt=media',16384);
+      if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
+      score=JSON.parse(new TextDecoder().decode(bytes));cache.set(f.name,score);
+    }
+    const post=byId.get(score.post_id);
+    if(!post || score.version!=='argus-dsns-v1' || !score.assessments) continue;
+    if(await rowChecksum(post,checksum)!==score.content_sha256)continue;
+    if(assessments[post.id]?.updated_at>score.updated_at)continue;
+    assessments[post.id]={...score,status:'completed'};
+    if(score.updated_at>updated)updated=score.updated_at;
+    applied=true;
+  }
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  const value=applied?{...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,
+    assessments,reports:[],updated_at:updated}:base;
+  combinedScores={key,base,snapshot,value};
+  return value;
 }
 export async function readPublishedAnalytics(snapshot) {
   const current=generation;

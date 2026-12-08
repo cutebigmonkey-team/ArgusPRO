@@ -90,15 +90,17 @@ function fillCards(doc,selector,ids,items,fields) {
     sourceLink(card,'a',post);
   });
 }
-export function fillReport(doc,template,report,snapshot) {
+export function fillReport(doc,template,report,snapshot,analysis) {
   cleanTemplate(doc,template);
-  const s=report.statistics, items=new Map(snapshot.items.map(p=>[p.id,p]));
+  const s=report.statistics, items=new Map(snapshot.items.map(post=>{
+    const score=analysis?.assessments?.[post.id];
+    return [post.id,score?.status==='completed' && typeof score.excerpt==='string' ? {...post,text:score.excerpt} : post];
+  }));
   const percent = value => value == null ? REVIEW : `${value}%`;
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString());
   if(template==='daily') {
     set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at)+' | * — перевірити');
-    // Media-only mention counts and reach are not present in the archive.
-    // Leave these exact fields for verification instead of relabeling them.
+    if(s.media_mentions_lower_bound>0)set(doc,'.card-val','≥ '+s.media_mentions_lower_bound,0);
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
     const recent=!report.topics?.length && report.recent?.length;
@@ -157,6 +159,12 @@ export function fillReport(doc,template,report,snapshot) {
     const tv=(report.platforms||[]).find(p=>p.platform==='youtube');
     const descriptions=doc.querySelectorAll('.page:last-of-type .txt');
     if(descriptions[0])direct(descriptions[0],(tv?`У вибірці ${tv.posts} публікацій YouTube. `:'У вибірці немає публікацій YouTube. ')+'Кількість сюжетів та включень телеефіру не підтверджено.');
+    if(descriptions[1] && s.video_sentiment) {
+      const v=s.video_sentiment, total=v.positive+v.neutral+v.negative;
+      direct(descriptions[1],total?`TypeSafe визначив тональність ${total} публікацій YouTube. Позитивні — ${v.positive}, нейтральні — ${v.neutral}, негативні — ${v.negative}.`:'Для публікацій YouTube у цій вибірці немає підтвердженої тональності.');
+    }
+    const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
+    if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${s.complaints}, критичних повідомлень — ${s.critical}.`);
     const risks=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
   }
@@ -188,7 +196,7 @@ export function createReportsController(loadInputs) {
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
       const capture=()=>{if(ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
       const editState=()=>{
-        edit.disabled=!ready || active?.status==='approved';
+        edit.disabled=!ready;
         edit.textContent=editable?'Завершити редагування':'Редагувати';
         edit.setAttribute('aria-pressed',String(editable));
         for(const field of frame.contentDocument?.querySelectorAll('[data-report-field]')||[])field.contentEditable=editable?'plaintext-only':'false';
@@ -248,7 +256,7 @@ export function createReportsController(loadInputs) {
         };
         if(typeof ResizeObserver==='function'){previewSize=new ResizeObserver(resize);previewSize.observe(doc.body);}
         resize();
-        ready=true;editState();approve.disabled=!active || active.status==='approved';print.disabled=false;
+        ready=true;editState();approve.disabled=!active;approve.textContent=active?.status==='approved'?'Завантажити затверджену довідку':'Затвердити та завантажити';print.disabled=false;
         doc.addEventListener('input',event=>{
           const field=event.target;
           if(!editable || !field.dataset.reportField)return;
@@ -271,7 +279,7 @@ export function createReportsController(loadInputs) {
           for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
             const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
             const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now);
-            summary[name]={report:r,doc:fillReport(doc,name,r,inputs.snapshot)};
+            summary[name]={report:r,doc:fillReport(doc,name,r,inputs.snapshot,inputs.analysis)};
           }
           generated={inputs,summary};
           showGenerated('daily',seq);
@@ -282,6 +290,7 @@ export function createReportsController(loadInputs) {
       };
       const showGenerated=(name,seq=begin())=>{
         if(!generated)return;
+        approve.textContent='Затвердити та завантажити';
         const {inputs,summary}=generated;
         const {report,doc}=summary[name];
         const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
@@ -300,7 +309,13 @@ export function createReportsController(loadInputs) {
       const generateButton=button(card,'Згенерувати довідку',generate);
       const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
       const weekButton=button(tools,'Огляд за тиждень',()=>{if(!generateButton.disabled)showGenerated('zvit');});
-      const edit=button(tools,'Редагувати',()=>{editable=!editable;editState();capture();});
+      const edit=button(tools,'Редагувати',()=>{
+        if(!ready || !active)return;
+        if(active.status==='approved'){
+          active.status='draft';approve.textContent='Затвердити та завантажити';
+        }
+        editable=!editable;editState();capture();
+      });
       const print=button(tools,'Друк',()=>{if(ready)frame.contentWindow.print();});
       const approve=button(tools,'Затвердити та завантажити',()=>{
         if(!active||!ready)return;
@@ -317,7 +332,7 @@ export function createReportsController(loadInputs) {
         const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));
         const a=el('a');a.href=url;a.download='argus-report-reviewed.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
         notice.textContent='Затверджений знімок завантажено. Файл містить джерела, параметри розрахунку та поля для перевірки.';
-        approve.disabled=true;
+        approve.textContent='Завантажити затверджену довідку';
       });
       if(generated)showGenerated('daily');
     }
