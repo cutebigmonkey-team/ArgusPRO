@@ -126,13 +126,14 @@ class FeedJournal:
                       and candidates[row['id']]==(row.get('source_id'),row.get('published_at'))}
         assessed={}
         if assessment is not None:
-            from assessment_evidence import FORMAT, SOCIAL_FORMAT, bind
+            from assessment_evidence import FORMAT, NATIVE_FIELD, NATIVE_FORMAT, SOCIAL_FORMAT, bind, native_public_row
             from social_assessment_writer import bind_social
             authored,telegram,social=assessment
             inserted=set(metadata['new_keys'])
             for field,version,lookup,binder in (
                     ('assessment_provenance',FORMAT,telegram,bind),
-                    ('social_assessment_provenance',SOCIAL_FORMAT,social,bind_social)):
+                    ('social_assessment_provenance',SOCIAL_FORMAT,social,bind_social),
+                    (NATIVE_FIELD,NATIVE_FORMAT,social,lambda row, proof: bind_social(row,proof,native_public_row))):
                 for row in changed:
                     key=row['id']
                     if key in inserted and key not in old and key in lookup:
@@ -145,7 +146,7 @@ class FeedJournal:
             page={**metadata,'previous':previous,'items':rows}
             if push_receipt is not None:
                 page['push_provenance']={**receipt,'live_ids':[row['id'] for row in rows if row['id'] in live_ids]}
-            for field in ('assessment_provenance','social_assessment_provenance'):
+            for field in ('assessment_provenance','social_assessment_provenance','native_assessment_provenance'):
                 if field in metadata:
                     entries={row['id']:assessed[row['id']][1] for row in rows
                              if row['id'] in assessed and assessed[row['id']][0]==field}

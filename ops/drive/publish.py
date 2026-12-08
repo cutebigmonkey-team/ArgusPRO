@@ -176,7 +176,8 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
                     'outbound_profile_links':profile_links(post.get('outbound_profile_links',[])),
                     'text_may_be_truncated':post.get('text_may_be_truncated'),
                     'media_urls':[u for u in post.get('media_urls',[]) if isinstance(u,str) and u.startswith(('https://','http://'))][:12]}
-                for field in ('source_match','capture_mode','provider','publisher_embed_url','gdelt_seen_at'):
+                for field in ('source_match','capture_mode','provider','publisher_embed_url','gdelt_seen_at',
+                              'visibility','internal','confidential','published_at_is_estimated','published_at_precision'):
                     if post.get(field):
                         items[archive_id][field] = post[field]
                 if not items[archive_id].get('provider'):

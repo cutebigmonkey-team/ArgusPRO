@@ -194,9 +194,12 @@ def feed_entries(source, entries, limit, *, base_url=None):
             candidate_audit.reject('no_public_content',key)
             continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','…','...'))
         from social_links import outbound
         item.update(outbound(content,url))
+        if platform in ('rss', 'mailru'):
+            from record_quality import attest_social_observation
+            attest_social_observation(item, text)
         items.append(item)
         seen.add(key)
         if len(items)>=limit: break

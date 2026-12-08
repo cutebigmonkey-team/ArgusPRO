@@ -1,7 +1,7 @@
 """Bind a checked public observation to its first durable archive insertion."""
 import hashlib
 
-from assessment_evidence import MAX_COLLECTION_AGE, SOCIAL_HOSTS, digest, instant, social_public_row
+from assessment_evidence import MAX_COLLECTION_AGE, NATIVE_MODES, SOCIAL_HOSTS, digest, instant, social_public_row
 
 
 def social_candidates(report,posts):
@@ -13,7 +13,7 @@ def social_candidates(report,posts):
     receipts={}
     excluded=set()
     for src in report.get('sources') or []:
-        if not isinstance(src,dict) or src.get('platform') not in SOCIAL_HOSTS:
+        if not isinstance(src,dict) or src.get('platform') not in (SOCIAL_HOSTS.keys() | NATIVE_MODES.keys()):
             continue
         keys=src.get('canonical_keys')
         if not isinstance(keys,list):continue
@@ -38,7 +38,9 @@ def social_candidates(report,posts):
         if not isinstance(marker,list) or len(marker)!=7 or key not in receipts or key in excluded:continue
         sid,url,platform,checked=receipts[key]
         posted=instant(post.get('published_at'))
-        if (not posted or not posted<=checked<=authored or (authored-posted).total_seconds()>MAX_COLLECTION_AGE
+        if (post.get('internal') or post.get('confidential') or post.get('visibility','public')!='public'
+                or post.get('source_match')=='search_query_only'
+                or not posted or not posted<=checked<=authored or (authored-posted).total_seconds()>MAX_COLLECTION_AGE
                 or (sid,url,platform)!=(post.get('source_id'),post.get('source_url'),post.get('platform'))
                 or post.get('published_at_is_estimated') or post.get('text_may_be_truncated')
                 or post.get('published_at_precision') not in (None,'source','exact')):
@@ -51,9 +53,9 @@ def social_candidates(report,posts):
     return found
 
 
-def bind_social(row,evidence):
+def bind_social(row,evidence,valid_row=social_public_row):
     sid,source,platform,url,body,posted,checked=evidence
-    if (social_public_row(row) and (row['source_id'],row['source_url'],row['platform'],row['url'],
+    if (valid_row(row) and (row['source_id'],row['source_url'],row['platform'],row['url'],
             hashlib.sha256(row['text'].encode()).hexdigest(),instant(row.get('published_at')))
             ==(sid,source,platform,url,body,posted)):
         return [int(posted.timestamp()),checked,digest(row)]

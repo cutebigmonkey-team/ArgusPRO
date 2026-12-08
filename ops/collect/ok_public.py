@@ -207,6 +207,8 @@ def collect(source, limit, *, fetcher=public_html, clock=time.monotonic, sleep=t
                 continue
             record.update(capture_mode='native_public_topics', date_source='public_permalink_metadata',
                           text_may_be_truncated=not bool(body))
+            from record_quality import attest_social_observation
+            attest_social_observation(record, body)
             records.append(record)
         verified = len(records)
         records = windowed(records)
