@@ -1,3 +1,4 @@
+import {isOfficialSocialPost} from './journal.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -168,7 +169,7 @@ test('both feeds use a verified preview without withholding other routes',async(
 
 test('unread state prefers publication date, highlights real arrivals, selects, marks and restores per device account',async()=>{
   const {runInNewContext}=await import('node:vm');
-  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState');
+  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState',{isOfficialSocialPost});
   const db=new Map(), storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
   const now=Date.parse('2026-12-03T20:00:00Z'), mk=(id,stamp,origin='general')=>({id,origin,published_at:stamp,observed_at:'2026-12-03T19:00:00Z'});
   const rows=[mk('new','2026-12-03T19:00:00Z'),mk('old','2026-11-30T00:00:00Z'),mk('archive-arrival','2026-11-29T00:00:00Z'),mk('dsns','2026-12-03T19:00:00Z','dsns')];
@@ -182,6 +183,12 @@ test('unread state prefers publication date, highlights real arrivals, selects, 
   a.undo();assert.equal(a.count(),2);assert.equal(a.mark(),2);assert.equal(a.count(),0);
   a=create(()=>storage,()=>now);a.bind(profile);a.observe(rows,[rows[2]]);assert.equal(a.count(),0);
   a.bind({provider:'password',displayName:'Different'});assert.equal(a.count(),2);
+  const official=['facebook','instagram','tiktok','vk','x'].map(platform=>({...rows[3],id:'official-'+platform,platform}));
+  a.observe([...rows,...official]);
+  for(const row of official)assert.equal(a.unread(row.id),true);
+  assert.equal(a.unread('dsns'),false);
+  const old={...official[0],published_at:rows[1].published_at};
+  a.observe([old],[old]);assert.equal(a.unread(old.id),true);
   assert.ok([...db.values()].every(v=>!v.includes('2026')));
 });
 
