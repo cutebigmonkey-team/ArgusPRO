@@ -139,6 +139,15 @@ class ConsumerArchive(ArchiveReader):
     def read_json(self,name):
         if name in ('typesafe-policy.json','sources.json'):
             raw=self._store.read_bytes(name,2*1024**2)
+            if name == 'typesafe-policy.json':
+                # Only a successful lookup with no file means no manual reviews.
+                # Visibility, syntax and duplicate-file errors must remain failures.
+                if raw is None:
+                    return {'format':'argus-no-manual-publications-v1','publications':{}}
+                value = json.loads(raw)
+                if not isinstance(value,dict) or not isinstance(value.get('publications',{}),dict):
+                    raise Blocked('private_policy_unconfirmed')
+                return value
             return json.loads(raw) if raw is not None else None
         return super().read_json(name)
 
