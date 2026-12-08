@@ -111,4 +111,4 @@ jobs:
         run: |
           python3 -B -m unittest discover -s ops/ai -p 'test_continuous_budget.py' -v
           psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname owner_fixture \
-            -f ops/ai/install_continuous_budget.sql -f ops/ai/test_continuous_budget.sql
+            -f ops/ai/install_continuous_budget.sql -f ops/ai/install_budget_roles.sql -f ops/ai/test_continuous_budget.sql

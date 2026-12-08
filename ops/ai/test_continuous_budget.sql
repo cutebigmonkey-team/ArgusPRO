@@ -43,3 +43,41 @@ BEGIN
  THEN RAISE EXCEPTION 'midnight forgot rolling liability'; END IF;
 END $$;
 ROLLBACK;
+
+BEGIN;
+DO $$
+DECLARE snapshot record; evidence text; evidence_sha text; usage_b text; grant_count integer;
+ n bigint:=floor(extract(epoch FROM clock_timestamp()))::bigint;
+BEGIN
+ IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('argus_ts_budget_enroll','argus_ts_budget_renew')
+     AND NOT(rolsuper OR rolinherit OR rolcreaterole OR rolcreatedb OR rolcanlogin OR rolreplication OR rolbypassrls)
+     AND rolconnlimit=2)<>2 THEN RAISE EXCEPTION 'role_scope'; END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles r CROSS JOIN pg_proc p JOIN pg_namespace s ON s.oid=p.pronamespace
+  WHERE r.rolname IN ('argus_ts_budget_enroll','argus_ts_budget_renew') AND s.nspname='argus_typesafe_private'
+  AND has_function_privilege(r.oid,p.oid,'execute') AND p.proname NOT IN (
+   'typesafe_budget_binding_v1', CASE r.rolname WHEN 'argus_ts_budget_enroll' THEN 'typesafe_register_renewal_v1'
+       ELSE 'typesafe_read_registration_v1' END, CASE r.rolname WHEN 'argus_ts_budget_enroll' THEN 'typesafe_start_budget_v1'
+       ELSE 'typesafe_renew_registered_v1' END)) THEN RAISE EXCEPTION 'unexpected_private_function'; END IF;
+ IF has_table_privilege('argus_ts_budget_renew','argus_typesafe_private.typesafe_renew_registration','INSERT,UPDATE,DELETE,TRUNCATE')
+  OR has_table_privilege('argus_ts_budget_enroll','argus_typesafe_private.typesafe_recurring_spend_debits','INSERT,UPDATE,DELETE,TRUNCATE')
+  THEN RAISE EXCEPTION 'table_privilege'; END IF;
+ SELECT * INTO STRICT snapshot FROM argus_typesafe_private.typesafe_budget_binding_v1();
+ evidence:=format('{"format":"argus-typesafe-exclusive-account-v1","valid_until":%s}',n+7200);
+ evidence_sha:=encode(sha256(convert_to(evidence,'UTF8')),'hex');
+ usage_b:=encode(sha256(convert_to('{"account":"'||evidence_sha||'","ledger_sha":"'||snapshot.legacy_sha||'"}','UTF8')),'hex');
+ UPDATE argus_typesafe_private.typesafe_permit_scope SET usage_attestation_sha=usage_b,cost_per_call=2753,input_per_call=65536,provider_end=to_timestamp(n+1200);
+ UPDATE argus_typesafe_private.typesafe_recurring_spend_baseline SET usage_sha=usage_b,exclusive_until=to_timestamp(n+1200);
+ PERFORM argus_typesafe_private.typesafe_register_renewal_v1('test_folder_1',evidence);
+ PERFORM argus_typesafe_private.typesafe_register_renewal_v1('test_folder_1',evidence);
+ BEGIN
+  PERFORM argus_typesafe_private.typesafe_register_renewal_v1('test_folder_2',evidence);
+  RAISE EXCEPTION 'different folder accepted';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'different_registration' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM argus_typesafe_private.typesafe_renew_registered_v1(snapshot.review_sha,snapshot.legacy_sha,repeat('1',64),n,n+1200,n+7201);
+  RAISE EXCEPTION 'renewed beyond attestation';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'budget_window_stale' THEN RAISE; END IF; END;
+ IF NOT argus_typesafe_private.typesafe_renew_registered_v1(snapshot.review_sha,snapshot.legacy_sha,repeat('2',64),n,n+1200,n+7000)
+ THEN RAISE EXCEPTION 'failed extension'; END IF;
+END $$;
+ROLLBACK;
