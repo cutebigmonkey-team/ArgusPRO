@@ -47,6 +47,45 @@ class IndexedJournalTests(unittest.TestCase):
                     feed.close()
     def report(self):return {'run_id':'test','updated_at':'2026-11-13T10:00:02Z','sources':[copy.deepcopy(self.record)],'incremental':True,'state_updates':{}}
 
+    def test_public_feed_receipt_reaches_native_first_insert_only(self):
+        from assessment_evidence import epoch, NATIVE_FIELD, verified_page
+        from feed_journal import read_page
+        from run import feed_entries
+        import depth
+
+        posted, checked = '2026-12-05T08:00:00Z', '2026-12-05T08:00:10Z'
+        token = depth.bounded_poll.set(True)
+        try:
+            item, = feed_entries(self.source,[{'link':'https://example.com/news/42',
+                'title':'Safety','published':posted,'content':[{'value':'Fire crews contained the fire.'}]}],1)
+        finally:
+            depth.bounded_poll.reset(token)
+        key = item['canonical_key']
+        self.assertIn('social_observation',item)
+        path = self.root/'feed.jsonl'
+        path.write_text(json.dumps(item)+'\n')
+        package = self.root/'live.zip'
+        pack(path,self.root/'media',package)
+        report = self.report()
+        report['archive_attempt_at'] = checked
+        report['sources'][0].update(push_collection_mode='live',canonical_keys=[key],checked_at=checked,
+            attempts=[{'tool':'public_feed_history','status':'ok','keys':[key]}])
+        with patch.dict('os.environ',{'ARGUS_TYPESAFE_ARCHIVE_EVIDENCE':'1'}):
+            self.feed._deliver(package,report)
+        page=read_page(self.store,self.feed.head)
+        self.assertEqual(verified_page(page,epoch(checked)),{key:epoch(posted)})
+        self.assertIn(key,page[NATIVE_FIELD]['rows'])
+        self.assertNotIn('social_assessment_provenance',page)
+        self.assertEqual(verified_page(page,epoch(posted)+601),{})
+        broken=copy.deepcopy(page)
+        broken['items'][0]['text']+=' '
+        with self.assertRaisesRegex(ValueError,'invalid_assessment_attestation'):
+            verified_page(broken,epoch(checked))
+        from social_assessment_writer import social_candidates
+        for changes in ({'internal':True},{'text_may_be_truncated':True},{'text':'different'}):
+            self.assertEqual(social_candidates(report,[{**item,**changes}]),{})
+        self.assertEqual(social_candidates({**report,'backfill':True},[item]),{})
+
     def test_verified_social_post_from_adapter_to_first_insert_only(self):
         from assessment_evidence import epoch, verified_page
         from feed_journal import read_page
@@ -353,3 +392,33 @@ class IndexedJournalTests(unittest.TestCase):
         head=self.store.read_json(HEAD);self.store.files['live-'+head['sha']+'.json']=b'corrupt'
         with self.assertRaisesRegex(ValueError,'checksum'):self.feed.deliver(package,report)
         self.assertEqual(self.feed.index.count(),1)
+
+
+class NativeAssessmentIdentityTests(unittest.TestCase):
+    def test_native_permalinks_and_canonical_identity(self):
+        from hashlib import sha256
+        from assessment_evidence import native_public_row
+
+        def url_key(s):
+            return sha256(s.encode()).hexdigest()
+
+        video = 'a' * 32
+        rutube = 'https://rutube.ru/video/' + video + '/'
+        cases = [
+            ('rss','native_feed','https://news.example.com/rss','https://news.example.com/a',url_key('https://news.example.com/a')),
+            ('mailru','structured_article','https://news.mail.ru/rss/','https://news.mail.ru/a',url_key('https://news.mail.ru/a')),
+            ('ok','native_public_topics','https://ok.ru/group/42','https://ok.ru/group/42/topic/123','123'),
+            ('youtube','youtube_public_watch','https://www.youtube.com/@channel','https://www.youtube.com/watch?v=0123456789a','0123456789a'),
+            ('rutube','yt_dlp_metadata','https://rutube.ru/live/video/'+video,rutube,url_key(rutube)),
+            ('threads','threads_public_json','https://www.threads.net/@fixture','https://www.threads.com/@fixture/post/AbC','AbC'),
+        ]
+        for platform,mode,source,url,key in cases:
+            row={'platform':platform,'capture_mode':mode,'source_url':source,'url':url,'id':platform+':'+key,
+                 'text':'Publisher text','sample':False,'source_id':'fixture','text_may_be_truncated':False}
+            with self.subTest(platform=platform):
+                self.assertTrue(native_public_row(row))
+                for override in ({'id':platform+':wrong'},{'sample':True},{'url':url+'#private'},
+                                 {'source_url':'https://foreign.example.org/abc'},{'source_match':'search_query_only'},
+                                 {'visibility':'private'},{'text_may_be_truncated':True},{'published_at_is_estimated':True}):
+                    self.assertFalse(native_public_row({**row,**override}), override)
+        self.assertFalse(native_public_row({**row,'platform':'whatsapp','url':'https://www.whatsapp.com/channel/example'}))

@@ -57,7 +57,13 @@ def parse(source, body, limit, documents=None):
             if not isinstance(text, str) or not text.strip() and not media:continue
             item = post(source, 'threads:'+code, 'https://www.threads.com/@'+owner+'/post/'+code,
                         text, timestamp(node.get('taken_at')), media)
-            item.update(capture_mode='threads_public_json', author=owner, text_may_be_truncated=True)
+            complete = (isinstance(caption, dict) and caption.get('is_truncated') is False
+                        and not info.get('long_text_attachment') and not info.get('quote_post')
+                        and not text.rstrip().endswith(('…', '...')))
+            item.update(capture_mode='threads_public_json', author=owner, text_may_be_truncated=not complete)
+            if complete:
+                from record_quality import attest_social_observation
+                attest_social_observation(item,text)
             item['engagement'] = {k:node[k] for k in ('like_count','reply_count','repost_count','quote_count')
                                   if type(node.get(k)) is int and node[k]>=0}
             items[item['canonical_key']] = item
