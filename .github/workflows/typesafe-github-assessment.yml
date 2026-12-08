@@ -90,3 +90,11 @@ jobs:
           ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
           ARGUS_TYPESAFE_CONSUMER_PROVIDER_KEY: ${{ secrets.TYPESAFE_API_KEY }}
         run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py consumer'
+      - name: Publish verified classifications for Analytics and reports
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_TYPESAFE_CONSUMER_DSN: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_DSN }}
+          ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
+          ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
+        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py publish'
