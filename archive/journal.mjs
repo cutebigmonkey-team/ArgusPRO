@@ -72,6 +72,22 @@ export function createJournal() {
 const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
 const SOURCE_TIME=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+const officialSocialPlatforms=new Set(['facebook','instagram','x','tiktok','vk']);
+export const isOfficialSocialPost=post=>post.origin==='dsns'&&officialSocialPlatforms.has(post.platform);
+
+export function officialSocialRows(...platformIndexes) {
+  const rows=new Map();
+  for(const index of platformIndexes){
+    if(!index)continue;
+    for(const platform of officialSocialPlatforms){
+      for(const post of index.get(platform)||[]){
+        if(post.platform===platform&&isOfficialSocialPost(post))rows.set(post.id,post);
+      }
+    }
+  }
+  return [...rows.values()];
+}
+
 export function startupPlatformRows(index, supplemental, platform) {
   const rows=new Map();
   for(const post of supplemental)if(post.platform===platform)rows.set(post.id,post);
