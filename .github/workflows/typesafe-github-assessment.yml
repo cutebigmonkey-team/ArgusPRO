@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       hashes: ${{ steps.scope.outputs.hashes }}
+      folder_sha: ${{ steps.scope.outputs.folder_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -51,6 +52,8 @@ jobs:
     timeout-minutes: 9
     env:
       SCOPE_HASHES: ${{ needs.scope.outputs.hashes }}
+      ARCHIVE_FOLDER_SHA256: ${{ needs.scope.outputs.folder_sha }}
+      ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -73,7 +76,6 @@ jobs:
       - name: Queue verified new posts
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
-          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
           ARGUS_TYPESAFE_ADMISSION_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_TYPESAFE_ADMISSION_DSN: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DSN }}
           ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
@@ -82,7 +84,6 @@ jobs:
       - name: Assess one eligible excerpt and verify the stored result
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
-          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
           ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_TYPESAFE_CONSUMER_DSN: ${{ secrets.ARGUS_TYPESAFE_CONSUMER_DSN }}
           ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}

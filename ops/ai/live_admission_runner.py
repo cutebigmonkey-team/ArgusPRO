@@ -20,7 +20,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from drive_store import DriveStore, service_from_info, valid_id
 from feed_journal import HEAD
 from live_queue import Queue, descriptor, sha
-from live_selector import discover
+from live_selector import MAX_JOBS, discover_batches
 
 FLAG='ARGUS_TYPESAFE_ADMISSION_RUNNER'
 PREFIX='ARGUS_TYPESAFE_ADMISSION_'
@@ -118,15 +118,20 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False):
     archive.assert_private()
     head=descriptor(archive.read_json(HEAD))
     if head==expected:return {'status':'up_to_date'}
-    head,jobs=discover(HeadPin(archive,head),expected,activated_at,
-                       int(time.time()) if now is None else now,
-                       catch_up=catch_up)
-    if len(jobs)>MAX_SQL_ROWS:
-        # Do not truncate or advance a mismatching checkpoint to meet the budget.
-        raise ConfigError('admission_sql_work_limit')
-    committed=queue.enqueue(expected,head,jobs,policy_sha256=policy_sha,model_sha256=model_sha)
-    if type(committed) is not int or not 0<=committed<=len(jobs):raise ConfigError('invalid_queue_receipt')
-    return {'status':'committed','queued':committed,'eligible':len(jobs)}
+    batches=discover_batches(HeadPin(archive,head),expected,activated_at,
+                             int(time.time()) if now is None else now, catch_up=catch_up,
+                             job_limit=MAX_SQL_ROWS if catch_up else MAX_JOBS)
+    eligible=queued=0
+    for target,jobs in batches:
+        if len(jobs)>MAX_SQL_ROWS:raise ConfigError('admission_sql_work_limit')
+        count=queue.enqueue(expected,target,jobs,policy_sha256=policy_sha,model_sha256=model_sha)
+        if type(count) is not int or not 0<=count<=len(jobs):raise ConfigError('invalid_queue_receipt')
+        queued+=count
+        eligible+=len(jobs)
+        expected=target
+    result={'status':'committed','queued':queued,'eligible':eligible}
+    if len(batches)>1:result['batches']=len(batches)
+    return result
 
 
 def connect_private_queue():
@@ -218,6 +223,7 @@ def child(*, catch_up=False):
                    'checkpoint_conflict','checkpoint_range','archive_scope','pg_scope'}
         code = error.args[0] if len(error.args) == 1 else None
         reason = code if isinstance(code, str) and code in allowed else 'unclassified_validation'
+        if code == 'Archive JSON is too large': reason = 'bounded_archive_read_limit'
         report({'status':'admission_proof_or_configuration_blocked', 'reason':reason})
         return EXIT_FATAL
     except Exception:
