@@ -19,7 +19,8 @@ from live_admission_runner import ArchiveReader, HOST, HEAD
 from drive_store import DriveStore, service_from_info, valid_id
 from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
-from live_queue import Queue, canonical, integer, seal, sha, ticket
+from live_policy import AUTO_FORMAT
+from live_queue import MAX_RECEIPT, Queue, canonical, integer, seal, sha, ticket
 from typesafe import Client, NoRedirect
 from push_provenance import MAX_AGE
 
@@ -31,7 +32,7 @@ NAMESPACE=1095911253
 LOCK_KEY=1415139397
 WORK_SECONDS=110
 POLL_SECONDS=240
-RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt)-[a-f0-9]{64}[.]json')
+RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt|manual-review)-[a-f0-9]{64}[.]json')
 PINNED_MODELS={'jev-1.14.0','jev-1.13.0'}
 ENV=(FLAG,EGRESS_FLAG,PERMIT_FLAG,RECURRING,PREFIX+'SEAL',PREFIX+'SEAL_SHA256',
      PREFIX+'MODEL_CONFIG',PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DB_CA',
@@ -66,6 +67,7 @@ def sealed_configuration():
             or value['connection_mode']!='session'
             or seal(value)!=sha(os.getenv(PREFIX+'SEAL_SHA256',''))
             or not isinstance(model,dict) or model.get('model') not in PINNED_MODELS
+            or ('automatic_public_excerpts' in model and (not recurring or model['automatic_public_excerpts'] != AUTO_FORMAT))
             or seal(model)!=sha(value['model_sha256'])):
         raise Blocked('consumer_configuration')
     for field in ('import_sha256','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256',
@@ -135,7 +137,7 @@ def verify_scope(db,review):
 
 class ConsumerArchive(ArchiveReader):
     def read_json(self,name):
-        if name=='typesafe-policy.json':
+        if name in ('typesafe-policy.json','sources.json'):
             raw=self._store.read_bytes(name,2*1024**2)
             return json.loads(raw) if raw is not None else None
         return super().read_json(name)
@@ -290,6 +292,21 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
                    reserve_budget_and_latch=reserve,send_once=authority.one_shot(send),
                    usage_guard=lambda usage:usage['input_tokens']<=input_bound
                                      and usage['output_tokens']<=review['output_bound'])
+    if status=='excerpt_requires_review':
+        # Preserve an operator-visible, private reference without copying text.
+        # Stable by version and policy; retry a lost acknowledgement by reading it back.
+        name='typesafe-manual-review-'+seal([job['job_key'],job['policy_sha256']])+'.json'
+        raw=canonical({'format':'argus-typesafe-manual-review-v1','job_key':job['job_key'],
+                       'binding':job['binding'],'policy_sha256':job['policy_sha256']})
+        if receipts.read_bytes(name,MAX_RECEIPT) is None:
+            receipts.put(name,raw,mutable=False)
+        if receipts.read_bytes(name,MAX_RECEIPT)!=raw:
+            raise Blocked('manual_review_receipt_unconfirmed')
+        guard()
+        db.execute(f"""UPDATE {SCHEMA}.argus_typesafe_queue
+                      SET lease_until=to_timestamp(published_at+%s+1)
+                      WHERE job_key=%s AND fence=%s AND state='leased' AND request_sha IS NULL""",
+                   (MAX_AGE,job['job_key'],job['fence']))
     if status=='no_valid_permit' and budget_denied:status='recurring_budget_wait'
     if status=='provider_unknown_do_not_retry' and not transport_started:
         status='reserved_no_transport'
@@ -309,7 +326,7 @@ def child():
         with closing(connect(review)) as db:
             result=tick(db,review,model)
         report(result)
-        return 0 if result['status'] in ('completed','no_eligible_job','consumer_singleton_busy','no_valid_permit','recurring_budget_wait') else 21
+        return 0 if result['status'] in ('completed','excerpt_requires_review','no_eligible_job','consumer_singleton_busy','no_valid_permit','recurring_budget_wait') else 21
     except Exception:
         report({'status':'consumer_blocked_or_unconfirmed'})
         return 21
