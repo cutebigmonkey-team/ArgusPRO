@@ -302,7 +302,9 @@ class IndexedFeedJournal(FeedJournal):
                 push_receipt=provenance(report,posts,sample=manifest['sample'])
             if not manifest['sample'] and os.getenv('ARGUS_TYPESAFE_ARCHIVE_EVIDENCE')=='1':
                 from assessment_evidence import candidates
-                assessment=candidates(report)
+                from social_assessment_writer import social_candidates
+                authored,telegram=candidates(report)
+                assessment=(authored,telegram,social_candidates(report,posts))
         result=publish(self.store,package,measure=True,changes_only=True,
                        previous_snapshot=previous,
                        commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt,assessment=assessment),

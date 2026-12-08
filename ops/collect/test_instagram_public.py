@@ -42,13 +42,26 @@ class InstagramPublicTests(unittest.TestCase):
                 rows, status, attempts = asyncio.run(run.collect_existing(None, SOURCE, 5))
             self.assertEqual(status, 'ok')
             self.assertEqual([c.args[0] for c in fetch.call_args_list], [PROFILE, PROFILE+'p/'+SECOND+'/', PROFILE+'p/'+THIRD+'/'])
-            self.assertEqual([r['canonical_key'] for r in rows], ['instagram:'+SECOND, 'instagram:'+THIRD, 'instagram:'+HEAD])
-            self.assertEqual(rows[0]['text'], 'Fixture caption')
-            self.assertEqual(rows[0]['published_at'], '2026-12-05T14:04:08+00:00')
+            self.assertEqual([r['canonical_key'] for r in rows], ['instagram:'+HEAD, 'instagram:'+SECOND, 'instagram:'+THIRD])
+            self.assertEqual(rows[1]['text'], 'Fixture caption')
+            self.assertEqual(rows[1]['published_at'], '2026-12-05T14:04:08+00:00')
             self.assertEqual(attempts[-1]['posts'], 2)
         finally:
             depth.browser_progress.reset(progress)
             depth.bounded_poll.reset(bounded)
+
+    def test_stale_embed_cannot_displace_newer_bridge_item_at_live_limit(self):
+        cached={'canonical_key':'instagram:'+HEAD,'published_at':'2026-12-05T16:00:00+00:00'}
+        old={'canonical_key':'instagram:'+SECOND,'published_at':'2026-12-05T14:00:00+00:00'}
+        progress=depth.browser_progress.set({'instagram_last_post_date':cached['published_at']})
+        bounded=depth.bounded_poll.set(True)
+        self.addCleanup(depth.browser_progress.reset,progress)
+        self.addCleanup(depth.bounded_poll.reset,bounded)
+        with patch('rss_gateway.collect',return_value=[cached]) as bridge, \
+             patch('public_embeds.collect',return_value=[old]) as embed:
+            rows,status,_=asyncio.run(run.collect_existing(None,SOURCE,1))
+        self.assertEqual((rows,status),([cached],'stale_feed_only'))
+        self.assertEqual((bridge.call_count,embed.call_count),(1,1))
 
     def test_profile_timeline_reuses_owner_media_without_detail_reads(self):
         node = {'code':SECOND,'user':{'username':OWNER},'taken_at':1796479448,'caption':{'text':'Verified caption'}}

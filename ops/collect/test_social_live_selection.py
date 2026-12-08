@@ -1,7 +1,8 @@
+import asyncio
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import depth
 from facebook_x import facebook_rows
@@ -42,6 +43,19 @@ class LiveSelection(unittest.TestCase):
                     self.assertIsNone(archived[1]['published_at'])
                 finally:
                     depth.mode.reset(token)
+
+    def test_live_limit_across_adapters_keeps_latest_without_another_read(self):
+        from remaining_social import collect
+        source={'id':'fixture','platform':'facebook','url':'https://www.facebook.com/example'}
+        def item(day):
+            return {'canonical_key':f'facebook:{day}', 'published_at':f'2026-01-0{day}T12:00:00+00:00'}
+        results=[([item(1)],{'status':'ok'}),([item(2),item(3)],{'status':'ok'})]
+        with patch('remaining_social.require_cloud'), patch('source_health.preferred',return_value=('a','b','c')), \
+             patch('remaining_social.adapter',new_callable=AsyncMock,side_effect=results) as adapter, \
+             patch('remaining_social.asyncio.sleep',new_callable=AsyncMock):
+            rows,attempts=asyncio.run(collect(source,2))
+        self.assertEqual([row['canonical_key'] for row in rows],['facebook:3','facebook:2'])
+        self.assertEqual((adapter.await_count,len(attempts)),(2,2))
 
     def test_tiktok_embed_and_facebook_native_keep_newer_post_after_pinned_post(self):
         source={'platform':'tiktok','url':'https://www.tiktok.com/@example'}

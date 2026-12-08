@@ -5,6 +5,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
+from record_quality import attest_social_observation
+
 ACTOR='firsthand/vk-posts-scraper'
 CONSOLE_ID='Tyo863dfhrahPt9a5'
 UNSUPPORTED_OK='abotapi/ok-ru-scraper'
@@ -194,6 +196,8 @@ def normalize(requests, rows, body):
         item=post(source,'vk:'+key,wall[0],text,stamp)
         item.update(provider='apify',tool='apify',capture_mode='apify',actor_id=ACTOR,
                     apify_store_contract=CONTRACT,public_comments=[])
+        if not row.get('isTruncated') and isinstance(row.get('text'),str):
+            attest_social_observation(item, row['text'].strip())
         posts[key]=item
         output[source['id']].append(item)
     if body['includeComments']:

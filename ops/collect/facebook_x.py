@@ -32,7 +32,7 @@ def facebook_command(source, limit):
 
 def facebook_rows(source, rows, limit):
     import depth
-    from record_quality import latest_publications, merge_observations
+    from record_quality import attest_social_observation, latest_publications, merge_observations
     live = depth.live_polling()
     requested = identity(source['url'])
     result = {}
@@ -70,6 +70,7 @@ def facebook_rows(source, rows, limit):
                 item['facebook_date_source'] = 'facebook_cli_created_at'
             if story_id.isdigit():
                 item['facebook_story_id'] = story_id
+            attest_social_observation(item, text)
             key = item['canonical_key']
             result[key] = merge_observations(result[key], item) if live and key in result else item
         if not live and len(result) >= limit:
