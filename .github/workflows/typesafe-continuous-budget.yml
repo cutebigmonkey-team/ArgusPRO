@@ -21,7 +21,7 @@ jobs:
       github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.ARGUS_TYPESAFE_BUDGET_SCHEDULE == 'true')
     runs-on: ubuntu-24.04
-    environment: typesafe-runtime-preflight
+    environment: ${{ (github.event_name == 'schedule' || inputs.operation == 'renew') && 'typesafe-budget-renewal' || 'typesafe-runtime-preflight' }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -46,9 +46,9 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation || 'renew' }}
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
-          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
-          BUDGET_DSN: ${{ (inputs.operation != 'observe') && secrets.ARGUS_TYPESAFE_BUDGET_DSN || '' }}
-          ACCOUNT_EVIDENCE: ${{ (inputs.operation != 'observe') && secrets.ARGUS_TYPESAFE_ACCOUNT_EVIDENCE || '' }}
+          ARGUS_TYPESAFE_CATALOG_BINDING: ${{ (inputs.operation == 'enroll' || inputs.operation == 'observe') && secrets.ARGUS_TYPESAFE_CATALOG_BINDING || '' }}
+          BUDGET_DSN: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_BUDGET_ENROLL_DSN || (github.event_name == 'schedule' || inputs.operation == 'renew') && secrets.ARGUS_TYPESAFE_BUDGET_RENEW_DSN || '' }}
+          ACCOUNT_EVIDENCE: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_ACCOUNT_EVIDENCE || '' }}
           ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
           ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
           ARGUS_TYPESAFE_ADMISSION_DSN: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_ADMISSION_DSN || '' }}

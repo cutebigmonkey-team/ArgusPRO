@@ -1,6 +1,6 @@
 """Protected GitHub entrypoint. Fixed private Drive files and fixed database procedures."""
 import base64
-from contextlib import closing
+from contextlib import closing, ExitStack
 import json
 import os
 from pathlib import Path
@@ -20,7 +20,8 @@ ENV = os.environ
 FOLDER_TYPE = 'application/vnd.google-apps.folder'
 
 
-def db_connect():
+def db_connect(operation):
+    expected = {'enroll':'argus_ts_budget_enroll','renew':'argus_ts_budget_renew'}[operation]
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
     dsn = conninfo_to_dict(ENV['BUDGET_DSN'])
@@ -32,7 +33,7 @@ def db_connect():
     db = psycopg.connect(ENV['BUDGET_DSN'], sslmode='verify-full',
         sslrootcert=str(Path(__file__).with_name('supabase-prod-ca-2021.pem')), connect_timeout=8,
         autocommit=True, options='-c statement_timeout=12000 -c lock_timeout=1800')
-    if db.execute('select current_user').fetchone() != ('argus_ts_budget_runner',):
+    if db.execute('select current_user').fetchone() != (expected,):
         db.close()
         raise ValueError('budget_role_mismatch')
     return db
@@ -89,32 +90,41 @@ def runtime_bundle(binding, archive, target):
 
 
 def supervise(operation):
-    reader = commission.scoped_archive()
-    reader.assert_private()
-    store = reader._store
-    first = store.read_bytes(LEDGER, BYTE_CAP)
-    second = store.read_bytes(LEDGER, BYTE_CAP)
-    if first != second:
-        raise ValueError('legacy_ledger_changed')
-    now = int(time.time())
-    ledger = policy.ledger_evidence(second, now)
-    if operation == 'observe':
-        print('Historical usage and pending requests reconciled.')
-        return
-    account = json.loads(ENV['ACCOUNT_EVIDENCE'])
-    bounds = policy.account_bounds(account, now, ledger)
-    ph = store.read_json('typesafe-policy.json')
-    if not isinstance(ph,dict):
-        raise ValueError('private_policy_unconfirmed')
-    private_policy = seal(ph)
-    if operation == 'enroll':
-        cert = base64.b64decode(ENV['ORACLE_CERT_DER'],validate=True)
-        fingerprint = sha(ENV['ORACLE_CERT_SHA256'])
-        policy.encrypt_for_oracle(b'recipient check',cert,fingerprint)
-        commission.check_connection('admission')
-        commission.check_connection('consumer')
-        receipts = receipt_store(store)
-    with closing(db_connect()) as db:
+    with ExitStack() as stack:
+        db = stack.enter_context(closing(db_connect(operation))) if operation != 'observe' else None
+        if operation == 'renew':
+            private = db.execute(f'SELECT folder,account FROM {SCHEMA}.typesafe_read_registration_v1()').fetchone()
+            if private is None:
+                raise ValueError('enrollment_required')
+            reader = commission.scoped_archive(private[0])
+            evidence = private[1]
+        else:
+            reader = commission.scoped_archive()
+            evidence = ENV.get('ACCOUNT_EVIDENCE')
+        reader.assert_private()
+        store = reader._store
+        first = store.read_bytes(LEDGER, BYTE_CAP)
+        second = store.read_bytes(LEDGER, BYTE_CAP)
+        if first != second:
+            raise ValueError('legacy_ledger_changed')
+        now = int(time.time())
+        ledger = policy.ledger_evidence(second, now)
+        if operation == 'observe':
+            print('Historical usage and pending requests reconciled.')
+            return
+        account = json.loads(evidence)
+        bounds = policy.account_bounds(account, now, ledger)
+        ph = store.read_json('typesafe-policy.json')
+        if not isinstance(ph,dict):
+            raise ValueError('private_policy_unconfirmed')
+        private_policy = seal(ph)
+        if operation == 'enroll':
+            cert = base64.b64decode(ENV['ORACLE_CERT_DER'],validate=True)
+            fingerprint = sha(ENV['ORACLE_CERT_SHA256'])
+            policy.encrypt_for_oracle(b'recipient check',cert,fingerprint)
+            commission.check_connection('admission')
+            commission.check_connection('consumer')
+            receipts = receipt_store(store)
         get_binding = f'SELECT * FROM {SCHEMA}.typesafe_budget_binding_v1()'
         binding = db.execute(get_binding).fetchone()
         if binding is None:
@@ -136,6 +146,9 @@ def supervise(operation):
                 binding = db.execute(get_binding).fetchone()
                 if binding is None or tuple(binding[:7]) != preview:
                     raise ValueError('enrollment_readback')
+                if db.execute(f'SELECT {SCHEMA}.typesafe_register_renewal_v1(%s,%s)',
+                              (store.root, canonical(account).decode())).fetchone() != (True,):
+                    raise ValueError('registration_unconfirmed')
         if (binding[2] != seal({'ledger_sha':ledger['ledger_sha'],'account':bounds['account_sha']})
                 or binding[3:6] != (bounds['owner'],private_policy,seal(policy.MODEL))
                 or binding[7] != ledger['ledger_sha']
@@ -148,8 +161,8 @@ def supervise(operation):
                 return
             until = min(timestamp+23*3600,account['valid_until'])
             proof = seal([bounds['account_sha'],ledger['ledger_sha'],binding[6],timestamp,binding[8],until])
-            result = db.execute(f'SELECT {SCHEMA}.typesafe_extend_budget_v1(%s,%s,%s,%s,%s,%s,%s)',
-                (binding[6],ledger['ledger_sha'],proof,timestamp,binding[8],until,account['valid_until'])).fetchone()
+            result = db.execute(f'SELECT {SCHEMA}.typesafe_renew_registered_v1(%s,%s,%s,%s,%s,%s)',
+                (binding[6],ledger['ledger_sha'],proof,timestamp,binding[8],until)).fetchone()
             if result != (True,) or db.execute(get_binding).fetchone()[8] != until:
                 raise ValueError('budget_extension_unconfirmed')
             print('Budget window extended. Retained all reservations.')

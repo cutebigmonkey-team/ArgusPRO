@@ -49,7 +49,7 @@ def check_connection(role):
             raise ValueError('unexpected_grants')
 
 
-def scoped_archive():
+def scoped_archive(root=None):
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from drive_store import DriveStore, valid_id
@@ -58,7 +58,7 @@ def scoped_archive():
     client = json.loads(raw)['client_id']
     if not isinstance(client, str) or not CLIENT.fullmatch(client):
         raise ValueError('invalid_client')
-    root = valid_id(binding_input(os.environ['ARGUS_TYPESAFE_CATALOG_BINDING'])['folder'])
+    root = valid_id(binding_input(os.environ['ARGUS_TYPESAFE_CATALOG_BINDING'])['folder'] if root is None else root)
     token = refresh_runner(raw, client)
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         raise ValueError('scoped_token_unavailable')

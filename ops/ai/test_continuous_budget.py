@@ -80,6 +80,14 @@ class ContinuousBudget(unittest.TestCase):
                     m['policy_sha'],m['model_sha'],bs,m['legacy_sha'],baseline['exclusive_until'],
                     baseline['day_cap'],baseline['rolling_cap'])
                 row=(True,)
+            elif 'typesafe_register_renewal' in sql:
+                self.assertEqual(params[0],store.root)
+                control['evidence']=params[1]
+                row=(True,)
+            elif 'typesafe_read_registration' in sql:
+                row=(store.root,control['evidence'])
+            elif 'clock_timestamp' in sql:
+                row=(NOW,)
             else:
                 self.assertIn('typesafe_budget_binding',sql); row=control['binding']
             return Mock(fetchone=lambda:row)
@@ -107,6 +115,8 @@ class ContinuousBudget(unittest.TestCase):
              patch.object(runner,'db_connect',return_value=db),patch.object(b,'encrypt_for_oracle',side_effect=encrypt):
             runner.supervise('enroll')
             runner.supervise('enroll')
+            with patch.dict(runner.ENV,{},clear=True):
+                runner.supervise('renew')
         checkpoint.assert_called_once()
         self.assertEqual(control['starts'],1)
         self.assertEqual(captured[0],captured[1])

@@ -14,18 +14,23 @@ tariff or new long-context capability needs review before enabling the sender.
 
 ## Protected job
 
-Run the installed private database migration as the ARGUS schema owner.
-Provision a dedicated LOGIN named `argus_ts_budget_runner` with TLS session
-access, USAGE on `argus_typesafe_private`, and EXECUTE on only the three
-functions in `install_continuous_budget.sql`. Keep its DSN solely in the
-environment secret `ARGUS_TYPESAFE_BUDGET_DSN`. Set the approved full main
-commit in the environment variable `ARGUS_TYPESAFE_BUDGET_RELEASE_SHA`.
-The workflow compares its own bytes if unrelated changes have landed on main.
+Apply `install_continuous_budget.sql` and `install_budget_roles.sql` as the
+schema owner. Provision each login through private secret storage. The first
+role, `argus_ts_budget_enroll`, uses `ARGUS_TYPESAFE_BUDGET_ENROLL_DSN` in
+the reviewed `typesafe-runtime-preflight` environment. The second role,
+`argus_ts_budget_renew`, uses `ARGUS_TYPESAFE_BUDGET_RENEW_DSN` in the
+`main`-only `typesafe-budget-renewal` environment. Set the approved full main
+commit in `ARGUS_TYPESAFE_BUDGET_RELEASE_SHA` and the expected database host in
+`ARGUS_TYPESAFE_ADMISSION_DB_HOST` in both environments.
+Enrollment stores the immutable archive and account binding alongside the first
+budget. Renewal reads that binding to reconcile the private ledger. It can
+extend the active window only within the originally attested end time. The
+workflow compares its own bytes if unrelated changes have landed on main.
 
 The `observe` dispatch validates the historical private account ledger and
 matches completed usage, day counters, attempts and unresolved liabilities.
-It prints only a pass/failure status. Enrollment and renewal additionally
-require `ARGUS_TYPESAFE_ACCOUNT_EVIDENCE`, a private JSON object with:
+It prints only a pass/failure status. Enrollment additionally
+requires `ARGUS_TYPESAFE_ACCOUNT_EVIDENCE`, a private JSON object with:
 
 - `format=argus-typesafe-exclusive-account-v1`, integer Unix seconds `as_of`
   and `valid_until` covering continuous verified ownership and pricing.
