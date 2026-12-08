@@ -64,6 +64,12 @@ def run_worker(mode, hashes):
         consumer.PREFIX+'MODEL_CONFIG': canonical(policy.MODEL).decode(),
         consumer.PREFIX+'ARCHIVE_FOLDER_ID': store.root, consumer.PREFIX+'RECEIPTS_FOLDER_ID': receipts.root,
     })
+    if mode == 'publish':
+        from live_score_export import publish
+        with closing(consumer.connect(review)) as db:
+            count = publish(db,review,store,receipts,policy.MODEL)
+        print(json.dumps({'status':'scores_published','count':count}))
+        return 0
     return consumer.main(['--once'])
 
 
@@ -76,7 +82,7 @@ def main(mode):
             output.write('hashes=' + canonical(hashes).decode() + '\n')
             output.write('folder_sha=' + folder_sha + '\n')
         return 0
-    if mode not in ('admission', 'consumer'):
+    if mode not in ('admission', 'consumer', 'publish'):
         raise ValueError('unknown_worker')
     hashes = validate_hashes(json.loads(os.environ['SCOPE_HASHES']))
     return run_worker(mode, hashes)
