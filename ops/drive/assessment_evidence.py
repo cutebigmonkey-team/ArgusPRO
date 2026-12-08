@@ -2,6 +2,7 @@
 from datetime import datetime
 import hashlib
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from drive_store import encoded
 
@@ -92,11 +93,65 @@ def bind(row,evidence):
     return None
 
 
+SOCIAL_FORMAT='argus-typesafe-social-first-insert-v1'
+SOCIAL_HOSTS={
+    'instagram': {'instagram.com','www.instagram.com'},
+    'facebook': {'facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'},
+    'x': {'x.com','www.x.com','twitter.com','www.twitter.com'},
+    'tiktok': {'tiktok.com','www.tiktok.com'},
+    'vk': {'vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'},
+}
+
+
+def social_public_row(row):
+    platform=row.get('platform')
+    hosts=SOCIAL_HOSTS.get(platform)
+    if (not hosts or row.get('sample') is not False or not row.get('source_id')
+            or not isinstance(row.get('id'),str) or not row['id'].startswith(platform+':')
+            or not isinstance(row.get('text'),str) or not row['text'].strip()
+            or row.get('text_may_be_truncated') or row.get('capture_mode')=='search_preview'
+            or row.get('published_at_is_estimated')
+            or row.get('published_at_precision') not in (None,'source','exact')):
+        return False
+    for value in (row.get('source_url'),row.get('url')):
+        if not isinstance(value,str) or not value.isascii() or re.search(r'[\x00-\x20\x7f\\]',value):
+            return False
+        try:
+            url=urlsplit(value)
+        except ValueError:
+            return False
+        if url.scheme!='https' or url.netloc.lower() not in hosts or not url.path.strip('/'):
+            return False
+    # The producer verified the publisher. Bind the stored key to the exact
+    # original permalink again when the independent consumer reads the page.
+    path=url.path.rstrip('/')
+    patterns={
+        'instagram':r'/(?:[A-Za-z0-9_.]+/)?(?:p|reel)/([A-Za-z0-9_-]+)',
+        'facebook':r'/(?:groups/[A-Za-z0-9_.-]+/|[A-Za-z0-9_.-]+/)?(?:posts|videos|permalink|reels?)/([A-Za-z0-9_-]+)',
+        'x':r'/[A-Za-z0-9_]+/status/([0-9]+)',
+        'tiktok':r'/@[A-Za-z0-9_.]+/(?:video|photo)/([0-9]+)',
+        'vk':r'/wall(-?[0-9]+_[0-9]+)',
+    }
+    matched=re.fullmatch(patterns[platform],path)
+    key=matched[1] if matched and not url.query else None
+    if platform=='facebook' and path in ('/story.php','/permalink.php','/photo','/photo.php'):
+        query=parse_qs(url.query)
+        ids=query.get('story_fbid') or query.get('fbid') or []
+        if len(ids)==1 and re.fullmatch(r'(?:[0-9]+|pfbid[A-Za-z0-9]+)',ids[0]):key=ids[0]
+    return key is not None and row['id']==platform+':'+key
+
+
 def verified_page(page,now):
     """Only call after read_page has checked the descriptor within anchored ancestry."""
-    proof=page.get('assessment_provenance')
+    telegram=_read_proof(page,now,'assessment_provenance',FORMAT,exact_public_row)
+    social=_read_proof(page,now,'social_assessment_provenance',SOCIAL_FORMAT,social_public_row)
+    return {**telegram,**{key:posted for key,posted in social.items() if now-posted<=MAX_COLLECTION_AGE}}
+
+
+def _read_proof(page,now,field,version,valid_row):
+    proof=page.get(field)
     if proof is None:return {}
-    if not isinstance(proof,dict) or proof.get('format')!=FORMAT:
+    if not isinstance(proof,dict) or proof.get('format')!=version:
         raise ValueError('invalid_assessment_attestation')
     authored,entries=proof.get('authored_at'),proof.get('rows')
     if (type(authored) is not int or not 0<authored<=now or not isinstance(entries,dict)):
@@ -112,7 +167,7 @@ def verified_page(page,now):
         if not isinstance(entry,list) or len(entry)!=3:
             raise ValueError('invalid_assessment_attestation')
         published,checked,checksum=entry
-        if (not exact_public_row(row) or type(published) is not int or type(checked) is not int
+        if (not valid_row(row) or type(published) is not int or type(checked) is not int
                 or not 0<published<=checked<=authored or checked-published>MAX_COLLECTION_AGE
                 or epoch(row.get('published_at'))!=published or digest(row)!=checksum):
             raise ValueError('invalid_assessment_attestation')

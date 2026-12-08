@@ -29,10 +29,10 @@ class Drive:
         data=self.blobs[name]
         assert len(data)<=limit
         return data
-    def add(self,id,*,platform='telegram',live=True,**updates):
+    def add(self,id,*,platform='telegram',live=True,social_key=None,**updates):
         from assessment_evidence import FORMAT
         before=self.head;seq=before['last']+1 if before else 1
-        identity=platform+':fixture/'+str(seq)
+        identity=social_key or platform+':fixture/'+str(seq)
         row={'id':identity,'source_id':'public-feed','platform':platform,'sample':False,
              'published_at':utc(NOW-1),'text':'fixture cleartext','source_url':'https://t.me/fixture',
              'url':'https://t.me/fixture/'+str(seq),**updates}
@@ -40,6 +40,10 @@ class Drive:
         if live and platform=='telegram':
             data['assessment_provenance']={'format':FORMAT,'authored_at':NOW,
                 'rows':{identity:[NOW-1,NOW,digest(canonical(row))]}}
+        if live and social_key:
+            from assessment_evidence import SOCIAL_FORMAT, epoch
+            data['social_assessment_provenance']={'format':SOCIAL_FORMAT,'authored_at':epoch(row['published_at'])+1,
+                'rows':{identity:[epoch(row['published_at']),epoch(row['published_at'])+1,digest(canonical(row))]}}
         raw=canonical(data)
         sha=digest(raw)
         self.blobs['live-'+sha+'.json']=raw
@@ -62,6 +66,22 @@ class TestPoll(unittest.TestCase):
     def poll(self):
         with patch.dict(os.environ,{runner.FLAG:'1'}):
             return runner.poll(self.d,self.q,POLICY,MODEL,now=NOW)
+    def test_only_recent_verified_social_first_inserts_enter_the_queue_once(self):
+        publications=[
+            ('instagram','https://www.instagram.com/fixture','https://www.instagram.com/p/AbCd123/','AbCd123'),
+            ('facebook','https://www.facebook.com/fixture','https://www.facebook.com/fixture/posts/123','123'),
+            ('x','https://x.com/fixture','https://x.com/fixture/status/345','345'),
+            ('tiktok','https://www.tiktok.com/@fixture','https://www.tiktok.com/@fixture/video/456','456'),
+            ('vk','https://vk.com/fixture','https://vk.com/wall-123_567','-123_567')]
+        for platform,src,url,key in publications:
+            self.d.add('current',platform=platform,social_key=platform+':'+key,source_url=src,url=url)
+        self.d.add('old',platform='x',social_key='x:654',source_url='https://x.com/fixture',
+                   url='https://x.com/fixture/status/654',published_at=utc(NOW-601))
+        self.d.add('without-proof',platform='facebook')
+        self.poll();self.poll()
+        self.assertEqual([v['post_id'] for _,v in self.q.jobs],[p+':'+k for p,_,_,k in publications])
+        self.assertNotIn(b'fixture cleartext',canonical(self.q.jobs))
+
     def test_default_off_touch_nothing(self):
         with patch.dict(os.environ,{runner.FLAG:''}):
             self.assertEqual(runner.poll(None,None,None,None),{'status':'disabled'})
