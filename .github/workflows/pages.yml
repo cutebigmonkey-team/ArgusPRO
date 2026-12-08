@@ -72,7 +72,9 @@ jobs:
       - name: Verify report controls and both existing templates
         run: |
           npm install --prefix "$RUNNER_TEMP/report-browser" --no-audit --no-fund --ignore-scripts playwright@1.62.1
-          NODE_PATH="$RUNNER_TEMP/report-browser/node_modules" CHROME_PATH="$(command -v google-chrome)" node ops/test_cloud_reports.cjs
+          export NODE_PATH="$RUNNER_TEMP/report-browser/node_modules" CHROME_PATH="$(command -v google-chrome)"
+          node ops/test_cloud_reports.cjs
+          REPORT_VIEWPORT=440 node ops/test_cloud_reports.cjs
       - name: Compile the full cloud Argus interface
         if: env.ARGUS_EDITION == 'cloud'
         run: |
