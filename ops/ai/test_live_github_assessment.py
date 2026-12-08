@@ -6,6 +6,8 @@ import github_assessment as worker
 
 MODEL = worker.seal(worker.policy.MODEL)
 POLICY = {'publications': {}}
+FOLDER = 'private_archive_folder'
+FOLDER_ENV = {'ARGUS_DRIVE_FOLDER_ID':FOLDER, 'ARCHIVE_FOLDER_SHA256':worker.policy.digest(FOLDER.encode())}
 HASHES = ['a'*64]*4 + [worker.seal(POLICY), MODEL, 'b'*64]
 
 
@@ -13,13 +15,13 @@ class GitHubAssessment(TestCase):
     def scope(self, expiry=100, day=160000, month=5000000):
         db = Mock()
         db.transaction.return_value = nullcontext()
-        db.execute.return_value.fetchone.return_value = (*HASHES, 'f'*64, expiry, day, month)
+        db.execute.return_value.fetchone.side_effect = [(*HASHES, 'f'*64, expiry, day, month), (FOLDER,)]
         result = worker.read_scope(db, 50)
         self.assertEqual(db.execute.call_args_list[0].args, ('SET TRANSACTION READ ONLY',))
         return result
 
     def test_read_only_scope_and_hard_caps(self):
-        self.assertEqual(self.scope(), HASHES)
+        self.assertEqual(self.scope(), (HASHES, FOLDER_ENV['ARCHIVE_FOLDER_SHA256']))
         for options in ({'expiry':50}, {'day':160001}, {'month':5000001}, {'day':0}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.scope(**options)
@@ -33,7 +35,7 @@ class GitHubAssessment(TestCase):
         reader._store.root = 'private_archive_folder'
         with patch.object(worker.budget.commission, 'scoped_archive', return_value=reader), \
              patch.object(worker.consumer.ConsumerArchive, 'read_json', return_value=POLICY), \
-             patch.dict(worker.os.environ, {}, clear=True), \
+             patch.dict(worker.os.environ, FOLDER_ENV, clear=True), \
              patch.object(worker.budget, 'receipt_store') as receipts, \
              patch.object(worker.admission, 'main', return_value=0) as admit, \
              patch.object(worker.consumer, 'main', return_value=0) as consume:
@@ -49,8 +51,15 @@ class GitHubAssessment(TestCase):
             self.assertEqual(review['recurring_review_sha256'], HASHES[-1])
             self.assertEqual(model, worker.policy.MODEL)
 
+    def test_different_folder_never_contacts_drive(self):
+        with patch.dict(worker.os.environ, {**FOLDER_ENV, 'ARGUS_DRIVE_FOLDER_ID':'other_folder_id'}), \
+             patch.object(worker.budget.commission, 'scoped_archive') as archive, self.assertRaises(ValueError):
+            worker.run_worker('consumer', HASHES)
+        archive.assert_not_called()
+
     def test_changed_policy_stops_before_processing(self):
-        with patch.object(worker.budget.commission, 'scoped_archive', return_value=Mock(spec=['assert_private', '_store'])), \
+        with patch.dict(worker.os.environ, FOLDER_ENV, clear=True), \
+             patch.object(worker.budget.commission, 'scoped_archive', return_value=Mock(spec=['assert_private', '_store'])), \
              patch.object(worker.consumer.ConsumerArchive, 'read_json', return_value={'changed':True}), \
              patch.object(worker.consumer, 'main') as consume, self.assertRaises(ValueError):
             worker.run_worker('consumer', HASHES)

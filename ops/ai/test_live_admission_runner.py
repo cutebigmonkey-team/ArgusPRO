@@ -107,6 +107,53 @@ class TestPoll(unittest.TestCase):
             runner.poll(self.d, self.q, POLICY, MODEL, now=NOW, catch_up=True)
         self.assertEqual(self.q.writes, 0)
 
+    def test_recovery_crosses_16000_rows_in_separate_verified_transactions(self):
+        initial = self.q.cp[0]
+        for count in (7500, 7500, 1500):
+            previous = self.d.head
+            first = previous['last']+1
+            page = {'previous':previous, 'items':[{'id':f'old:{i}'} for i in range(first,first+count)]}
+            raw = canonical(page)
+            checksum = digest(raw)
+            self.d.blobs['live-'+checksum+'.json'] = raw
+            self.d.head = {'id':f'fixturepage{first:010d}','sha':checksum,'first':first,'last':first+count-1}
+        self.d.add('current')
+        with patch.dict(os.environ,{runner.FLAG:'1'}):
+            with self.assertRaisesRegex(ValueError,'tail_row_limit'):
+                self.poll()
+            self.q.loss=True
+            with self.assertRaises(ConnectionError):
+                runner.poll(self.d,self.q,POLICY,MODEL,now=NOW,catch_up=True)
+            partial=self.q.cp[0]['last']
+            self.assertTrue(initial['last'] < partial <= initial['last']+16000)
+            self.q.loss=False
+            runner.poll(self.d,self.q,POLICY,MODEL,now=NOW,catch_up=True)
+        self.assertEqual(self.q.cp[0],self.d.head)
+        self.assertLessEqual(self.q.cp[0]['last']-partial,16000)
+        self.assertEqual(len(self.q.jobs),1)
+        self.assertEqual(self.q.jobs[0][1]['proof_head'],self.d.head)
+
+    def test_partial_recovery_suppresses_an_edited_candidate_on_new_head(self):
+        initial=self.q.cp[0]
+        self.d.add('first')
+        edited='telegram:fixture/2'
+        self.d.add('second')
+        target=self.d.head
+        read=self.d.read_json
+        second_read=False
+        def append(name):
+            nonlocal second_read
+            if not second_read and self.d.head_reads==1:
+                self.d.add('edit',platform='x',social_key=edited,live=False)
+                second_read=True
+            return read(name)
+        with patch.dict(os.environ,{runner.FLAG:'1'}), patch.object(self.d,'read_json',side_effect=append):
+            result=runner.poll(self.d,self.q,POLICY,MODEL,now=NOW,catch_up=True)
+        self.assertEqual(result['queued'],1)
+        self.assertNotEqual(initial,target)
+        self.assertEqual(self.q.cp[0],target)
+        self.assertNotIn(edited,[b['post_id'] for _,b in self.q.jobs])
+
     def test_default_off_touch_nothing(self):
         with patch.dict(os.environ,{runner.FLAG:''}):
             self.assertEqual(runner.poll(None,None,None,None),{'status':'disabled'})

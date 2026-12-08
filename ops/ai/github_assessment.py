@@ -11,6 +11,7 @@ import live_admission_runner as admission
 import live_consumer as consumer
 from live_no_spend_preflight import read_only
 from live_queue import canonical, seal, sha
+from drive_store import valid_id
 
 
 def read_scope(db, now):
@@ -19,11 +20,16 @@ def read_scope(db, now):
         row = db.execute(
             f'SELECT * FROM {budget.SCHEMA}.typesafe_budget_binding_v1()'
         ).fetchone()
+        registered = db.execute(
+            f'SELECT folder FROM {budget.SCHEMA}.typesafe_read_registration_v1()'
+        ).fetchone()
+    if registered is None or not registered[0]:
+        raise ValueError('registration_missing')
     if row is None or len(row) != 11:
         raise ValueError('budget_binding_missing')
     if not (row[8] > now and 0 < row[9] <= policy.DAILY_CAP and 0 < row[10] <= policy.ROLLING_CAP):
         raise ValueError('budget_unavailable')
-    return validate_hashes(list(row[:7]))
+    return validate_hashes(list(row[:7])), policy.digest(valid_id(registered[0]).encode())
 
 
 def validate_hashes(values):
@@ -36,7 +42,10 @@ def validate_hashes(values):
 
 
 def run_worker(mode, hashes):
-    reader = budget.commission.scoped_archive()
+    folder = valid_id(os.environ['ARGUS_DRIVE_FOLDER_ID'])
+    if policy.digest(folder.encode()) != sha(os.environ['ARCHIVE_FOLDER_SHA256']):
+        raise ValueError('registered_archive_changed')
+    reader = budget.commission.scoped_archive(folder)
     reader.assert_private()
     store = reader._store
     if seal(consumer.ConsumerArchive(store).read_json('typesafe-policy.json')) != hashes[4]:
@@ -61,10 +70,11 @@ def run_worker(mode, hashes):
 def main(mode):
     if mode == 'scope':
         with closing(budget.db_connect('renew')) as db:
-            hashes = read_scope(db, int(time.time()))
+            hashes, folder_sha = read_scope(db, int(time.time()))
         # Each value is exactly 64 hex digits. No credentials, folder IDs or archive data.
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             output.write('hashes=' + canonical(hashes).decode() + '\n')
+            output.write('folder_sha=' + folder_sha + '\n')
         return 0
     if mode not in ('admission', 'consumer'):
         raise ValueError('unknown_worker')

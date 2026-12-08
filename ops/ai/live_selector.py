@@ -27,8 +27,13 @@ class Meter:
             if self.remaining<0: raise ValueError('tail_byte_limit')
         return raw
 
-def discover(store, checkpoint, activated_at, now, *, catch_up=False):
-    """Return newest heads only after full proof of input-window ancestry."""
+def discover(store, checkpoint, activated_at, now):
+    """The normal selector retains one verified batch per poll."""
+    return discover_batches(store, checkpoint, activated_at, now)[0]
+
+
+def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, job_limit=MAX_JOBS):
+    """Verify the entire anchored snapshot before returning bounded batches in time order."""
     if type(activated_at) is not int or type(now) is not int or not 0<activated_at<=now:
         raise ValueError('invalid_activation')
     if not isinstance(checkpoint,dict):
@@ -38,31 +43,62 @@ def discover(store, checkpoint, activated_at, now, *, catch_up=False):
         raise ValueError('missing_head')
     floor,end=sequence(checkpoint),sequence(head)
     if end<floor: raise ValueError('head_rollback')
-    if end-floor>MAX_ROWS: raise ValueError('tail_row_limit')
+    # The recovery scan is bounded independently of queue transaction size.
+    if end-floor > (MAX_ROWS*8 if catch_up else MAX_ROWS):
+        raise ValueError('tail_row_limit')
     page_limit = MAX_REPLAY_PAGES if catch_up else MAX_PAGES
     oldest = max(activated_at, now - MAX_AGE) if catch_up else activated_at
-    cursor=head
     seen=set()
-    jobs=[]
-    pages=0
     meter=Meter(store)
+    groups=[]
+    batch_head=cursor=head
+    batch=[]
+    pages=0
     while sequence(cursor)>floor:
         if cursor['first']<=floor: raise ValueError('checkpoint_inside_page')
         if pages>=page_limit: raise ValueError('tail_page_limit')
         page=read_page(meter,cursor)
         pages+=1
         qualified=verified_page(page,now)
+        rows=[]
         for index,row in reversed(tuple(enumerate(page['items']))):
             identity=row['id']
-            if identity in seen: continue # later revisions invalidate earlier insert proof
+            if identity in seen: continue
             seen.add(identity)
             posted=qualified.get(identity)
             if posted is None or posted<oldest:continue
             binding={'format':FORMAT,'post_id':identity,'source_id':row['source_id'],'content_sha256':digest(row),
-                     'row_sequence':cursor['first']+index,'page':cursor,'proof_head':head,'published_at':posted}
-            jobs.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
-            if len(jobs)>MAX_JOBS: raise ValueError('tail_job_limit')
+                     'row_sequence':cursor['first']+index,'page':cursor,'published_at':posted}
+            rows.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
+        if len(rows)>job_limit: raise ValueError('tail_job_limit')
+        if len(page['items'])>MAX_ROWS: raise ValueError('tail_row_limit')
+        if batch_head['last']-cursor['first']+1>MAX_ROWS or len(batch)+len(rows)>job_limit:
+            if not catch_up: raise ValueError('tail_job_limit')
+            groups.append((batch_head,list(reversed(batch))))
+            batch_head,batch=cursor,[]
+        for key,binding in rows:
+            binding['proof_head']=batch_head
+            batch.append((key,binding))
         cursor=page.get('previous')
     if cursor!=checkpoint: raise ValueError('checkpoint_ancestry_mismatch')
-    if store.read_json(HEAD)!=head: raise ValueError('head_changed_during_scan')
-    return head,list(reversed(jobs))
+    current=store.read_json(HEAD)
+    if current!=head:
+        if not catch_up: raise ValueError('head_changed_during_scan')
+        # A normal append during recovery must descend from the observed snapshot.
+        # Suppress any jobs modified since the scan began and leave the cursor at
+        # the scanned snapshot so the next poll still processes the new pages.
+        if sequence(current)-end>MAX_ROWS:raise ValueError('head_changed_during_scan')
+        cursor=current
+        modified=set()
+        for _ in range(MAX_PAGES):
+            if sequence(cursor)<=end or cursor['first']<=end: raise ValueError('head_changed_during_scan')
+            page=read_page(meter,cursor)
+            modified.update(row['id'] for row in page['items'])
+            cursor=page.get('previous')
+            if cursor==head:break
+        else:raise ValueError('head_changed_during_scan')
+        if store.read_json(HEAD)!=current:raise ValueError('head_changed_during_scan')
+        groups=[(h,[(k,b) for k,b in jobs if b['post_id'] not in modified]) for h,jobs in groups]
+        batch=[(k,b) for k,b in batch if b['post_id'] not in modified]
+    groups.append((batch_head,list(reversed(batch))))
+    return list(reversed(groups))
