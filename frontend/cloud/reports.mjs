@@ -186,7 +186,7 @@ export function createReportsController(loadInputs) {
       const grid=el('div','reports-one-click'), card=el('div','report-generation-actions');
       const preview=el('div','section-card'), header=el('div','report-preview-header'), tools=el('div','report-preview-header__toolbar');
       header.append(el('div','report-preview-header__title','Попередній перегляд довідки'),tools);preview.append(header);
-      const notice=el('p','report-summary-box','Довідка за останні 24 години та огляд за 7 днів.');
+      const notice=el('p','report-summary-box');
       notice.setAttribute('role','status');preview.append(notice);
       const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;border:0';frame.hidden=true;
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
@@ -335,6 +335,7 @@ export function createReportsController(loadInputs) {
         approve.textContent='Завантажити затверджену довідку';
       });
       if(generated)showGenerated('daily');
+      else void generate();
     }
   };
 }

@@ -45,7 +45,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       const analysis={updated_at:new Date().toISOString(),assessments:{[post.id]:{version:'argus-dsns-v1',
         status:'completed',assessments:{sentiment:{value:'negative'},topic:{value:'innovation'},relevance:{value:true},
           complaint:{value:true},critical:{value:false}}}}};
-      window.reports=m.createReportsController(async()=>{window.reportReads++;await new Promise(r=>setTimeout(r,70));return {snapshot:latest,analysis};});
+      window.reports=m.createReportsController(async()=>{window.reportReads++;await new Promise(r=>{window.finishReportRead=r;});return {snapshot:latest,analysis};});
       reports.update({items:[]},null);
       reports.mount(document.getElementById('main'));
       return result;
@@ -75,13 +75,13 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       assert.equal(await child.evaluate(el=>el.getBoundingClientRect().width),794);
       await page.emulateMedia({media:'screen'});
     }
-    assert.equal(await page.evaluate(()=>window.reportReads),0);
+    assert.equal(await page.evaluate(()=>window.reportReads),1);
     assert.equal(await page.locator('select').count(),0);
-    assert.deepEqual(await page.getByRole('button').allTextContents(),['Згенерувати довідку']);
+    assert.match(await page.getByRole('status').textContent(),/Читаємо/);
     assert(await page.locator('iframe').isHidden());
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
-    await generate.click();
-    await page.evaluate(()=>document.querySelector('.report-generation-actions button').click());
+    assert(await generate.isDisabled());
+    await page.evaluate(()=>{document.querySelector('.report-generation-actions button').click();window.finishReportRead();});
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     assert((await page.getByRole('status').textContent()).includes('1 з 1'));
     assert.equal(await frame.locator('.card-val').nth(2).textContent(),'100%');
@@ -108,6 +108,10 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.getByRole('button',{name:'Довідка за добу'}).click();
     await frame.locator('.post-text').first().filter({hasText:'Перевірений текст редактора'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportReads),1);
+    await generate.click();
+    await page.evaluate(()=>window.finishReportRead());
+    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.reportReads),2);
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
     assert.equal(external,0);assert.deepEqual(errors,[]);

@@ -80,10 +80,11 @@ test('verified live score reaches sentiment and report, and an edited post loses
     id:ident,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner},sha256Checksum:sum};
   globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
   globalThis.location=new URL('https://argus.example.org');
+  let catalogStatus=200;
   globalThis.fetch=async url=>{
     const path=new URL(url).pathname;
     if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
-    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null},{status:catalogStatus});
     if(path==='/api/drive/score-page')return Response.json({files:[file]});
     if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
     if(path==='/api/drive/file/'+ident+'/media')return new Response(raw);
@@ -98,5 +99,9 @@ test('verified live score reaches sentiment and report, and an edited post loses
   assert.equal(report.statistics.posts,1);
   assert.equal(report.statistics.negative,1);assert.equal(report.statistics.assessed,1);
   assert.equal(await drive.readAnalysis({...snapshot,items:[{...row,text:'Edited'}]}),null);
-  file.lastModifyingUser={permissionId:'other'};assert.equal(await drive.readAnalysis(snapshot),null);
+  catalogStatus=502;
+  assert.equal((await drive.readAnalysis(snapshot)).assessments[row.id].status,'completed');
+  file.lastModifyingUser={permissionId:'other'};
+  await assert.rejects(drive.readAnalysis(snapshot));
+  catalogStatus=200;assert.equal(await drive.readAnalysis(snapshot),null);
 });
