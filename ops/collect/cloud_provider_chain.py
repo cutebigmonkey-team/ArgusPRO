@@ -28,7 +28,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from run import date, error_code, post, source_valid, url_ok
-from record_quality import merge_observations
+from record_quality import latest_publications, merge_observations
 import apify_budget_store
 import depth
 
@@ -836,7 +836,7 @@ def extract_public_comments(raw):
 def normalize_rows(platform, source, data, limit, tool, actor):
     if not isinstance(data, list):
         raise ValueError('invalid_output')
-    live = depth.mode.get() == 'live' and depth.bounded_poll.get()
+    live = depth.live_polling()
     if platform == 'instagram':
         from source_adapters import single_reel_rows
         from social_links import identity
@@ -909,16 +909,7 @@ def normalize_rows(platform, source, data, limit, tool, actor):
         if live:
             items = merge_profile_rows([], items)
     if live:
-        # The result limit applies to posts, not their position in a provider response.
-        now = datetime.now(timezone.utc)
-        def publication(item):
-            stamp = item.get('published_at')
-            if stamp and not item.get('published_at_is_estimated'):
-                value = datetime.fromisoformat(stamp)
-                if value <= now:
-                    return value
-            return datetime.min.replace(tzinfo=timezone.utc)
-        items.sort(key=publication, reverse=True)
+        return latest_publications(items, limit)
     return items[:limit]
 
 

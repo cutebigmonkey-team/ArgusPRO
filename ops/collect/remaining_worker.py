@@ -130,7 +130,7 @@ def skraper(source, tools, http, work, diagnostics=None, limit=5):
     return verified
 
 
-def fbgql(source, http, limit=5, diagnostics=None):
+def fbgql(source, http, limit=5, diagnostics=None, *, live_selection=False):
     from fbgql import runner, ScrapeJob, config
     from fbgql.errors import DocIdStale, RateLimited, RequestRejected, SessionInvalid
     from run import IDENTITIES
@@ -189,7 +189,7 @@ def fbgql(source, http, limit=5, diagnostics=None):
     diagnostics['raw_posts'] = len(plan.posts)
     expected = owner(source['url'])
     rows = []
-    for post in plan.posts[:limit]:
+    for post in (plan.posts if live_selection else plan.posts[:limit]):
         p = dataclasses.asdict(post)
         url = p.get('permalink') or ''
         url = facebook_permalink(url, p.get('post_id'), plan.resolved_page_id)
@@ -213,7 +213,7 @@ def facebook_permalink(url, post_id, owner_id):
     return url
 
 
-def socialfetch(source, tools, http, limit=5):
+def socialfetch(source, tools, http, limit=5, *, live_selection=False):
     loader = importlib.machinery.SourceFileLoader('argus_socialfetch', str(tools/'socialfetch/socialfetch'))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
@@ -224,13 +224,14 @@ def socialfetch(source, tools, http, limit=5):
         name = profile(source)
         raw = module._ig_feed(name, args)
         rows = []
-        for item in raw.get('items', [])[:limit]:
+        items = raw.get('items', [])
+        for item in (items if live_selection else items[:limit]):
             if not same_owner(name, (item.get('user') or {}).get('username', '')):
                 continue
             parsed = module._ig_item(item)
             rows.append({'url':parsed['url'], 'source_owner':name, 'text':parsed['caption'],
                          'published':parsed['taken_at'], 'media':parsed['media']})
-        return rows[:limit]
+        return rows
     from run import IDENTITIES
     if not re.search(IDENTITIES['facebook'], source['url']):
         raise StopCollection('unsupported_source_shape')
@@ -267,7 +268,7 @@ def granary_rows(source, activities):
     return rows
 
 
-def granary(source, http, limit=5):
+def granary(source, http, limit=5, *, live_selection=False):
     if source['platform'] == 'instagram':
         body = document(source, http)
         from granary.instagram import Instagram
@@ -282,10 +283,10 @@ def granary(source, http, limit=5):
             activities = [activity] if activity else []
         else:
             activities, _ = Facebook().scraped_to_as1_activities(body)
-    return granary_rows(source, activities[:limit])
+    return granary_rows(source, activities if live_selection else activities[:limit])
 
 
-def vkrss(source, tools, work, limit=5):
+def vkrss(source, tools, work, limit=5, *, live_selection=False):
     import datetime as dt
     import calendar
     import feedparser
@@ -303,7 +304,7 @@ def vkrss(source, tools, work, limit=5):
     return [{'url':e.get('link', ''), 'source_owner':target,
              'text':plain(e.get('summary', '')), 'media':[],
              'published':dt.datetime.fromtimestamp(calendar.timegm(e['published_parsed']),dt.timezone.utc).isoformat()
-             if e.get('published_parsed') else None} for e in feed.entries[:limit]]
+             if e.get('published_parsed') else None} for e in (feed.entries if live_selection else feed.entries[:limit])]
 
 
 def main():
@@ -318,14 +319,16 @@ def main():
     if type(limit) is not int or not 1<=limit<=100: raise ValueError('invalid_limit')
     diagnostics = {}
     try:
+        # This flag affects rows already returned. Every upstream request keeps its original limit.
+        live_selection = job.get('live_selection') is True
         if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics,limit)
-        elif tool == 'fbgql': rows = fbgql(source, http,limit,diagnostics)
+        elif tool == 'fbgql': rows = fbgql(source, http,limit,diagnostics,live_selection=live_selection)
         elif tool in ('TikTok-Api', 'snscrape'):
             from short_posts import read
             rows = read(tool, source['url'], limit)
-        elif tool == 'socialfetch': rows = socialfetch(source, tools, http,limit)
-        elif tool == 'granary': rows = granary(source, http,limit)
-        elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit)
+        elif tool == 'socialfetch': rows = socialfetch(source, tools, http,limit,live_selection=live_selection)
+        elif tool == 'granary': rows = granary(source, http,limit,live_selection=live_selection)
+        elif tool == 'vkrss': rows = vkrss(source, tools, request.parent,limit,live_selection=live_selection)
         else: raise StopCollection('unsupported_tool')
         result = {'rows':rows, 'status':diagnostics.get('pagination_stop') or ('ok' if rows else 'no_public_posts')}
     except StopCollection as error:

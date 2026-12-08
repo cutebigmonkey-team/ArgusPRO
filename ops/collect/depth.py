@@ -11,6 +11,10 @@ attempt_trace = ContextVar('attempt_trace',default=None)
 source_deadline = ContextVar('source_deadline',default=None)
 
 
+def live_polling():
+    return bounded_poll.get() and mode.get() == 'live'
+
+
 def policy(platform):
     lane = mode.get()
     config = CONFIG[lane]
