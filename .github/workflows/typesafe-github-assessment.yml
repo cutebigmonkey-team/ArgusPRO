@@ -46,7 +46,7 @@ jobs:
         run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py scope'
   assess:
     needs: scope
-    environment: typesafe-runtime-preflight
+    environment: ${{ github.event_name == 'schedule' && 'typesafe-assessment' || 'typesafe-runtime-preflight' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     env:

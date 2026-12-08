@@ -39,7 +39,7 @@ class GitHubAssessment(TestCase):
              patch.object(worker.consumer, 'main', return_value=0) as consume:
             receipts.return_value.root = 'private_results_folder'
             self.assertEqual(worker.run_worker('admission', HASHES), 0)
-            admit.assert_called_once_with(['--once'])
+            admit.assert_called_once_with(['--catch-up-once'])
             consume.assert_not_called()
             receipts.assert_not_called()
             self.assertEqual(worker.run_worker('consumer', HASHES), 0)
