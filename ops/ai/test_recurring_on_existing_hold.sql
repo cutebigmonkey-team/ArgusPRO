@@ -12,7 +12,8 @@ $test$;
 DO $test$
 DECLARE n timestamptz:=clock_timestamp(); d date; epoch bigint; budget jsonb; braw text; bs text; tomb jsonb; h jsonb; p jsonb; owner_review jsonb; bad jsonb;
  raw text; scope_digest text; legacy text; req text; again text; job text; job2 text; t text; t2 text; r record;
- bind jsonb; bind2 jsonb; newer_head jsonb;
+ bind jsonb; bind2 jsonb; newer_head jsonb; seed bigint; receipt_id uuid; seed_review jsonb;
+ verify_old boolean:=current_setting('argus_fixture.readback',true)='on';
 BEGIN
  d:=(n AT TIME ZONE 'UTC')::date; epoch:=floor(extract(epoch FROM n))::bigint;
  h:=jsonb_build_object('id','fixture-activation-head-0001','sha',repeat('a',64),'first',90,'last',99);
@@ -31,7 +32,8 @@ BEGIN
  IF has_function_privilege('fixture_recurring_unapproved','argus_typesafe_private.typesafe_activate_recurring_on_hold_v1(text,text,text,text)','execute') THEN
   RAISE EXCEPTION 'automatic/public activation grant present';
  END IF;
- INSERT INTO argus_typesafe_private.argus_typesafe_checkpoint(head,activated_at) VALUES(h,epoch-6);
+ seed:=CASE WHEN verify_old THEN epoch-5000 ELSE epoch-6 END;
+ INSERT INTO argus_typesafe_private.argus_typesafe_checkpoint(head,activated_at) VALUES(h,seed);
  p:=jsonb_build_object('format','argus-typesafe-budget-import-v1','legacy_usage_known',true,'provider_usage_known',true,
       'ownership_verified',true,'day_utc',d::text,'provider_start',n-interval '1 day',
       'provider_end',n+interval '2 hours',
@@ -42,10 +44,67 @@ BEGIN
       'provider_cost_limit',1005,'provider_req_used',722,'provider_input_used',20000,'provider_cost_used',1000,'input_per_call',8000,
       'cost_per_call',1,'min_gap_ms',1000,'input_per_second',1000,'daily_req_used',1,'daily_input_used',50));
  owner_review:=jsonb_build_object('format','argus-typesafe-recurring-on-hold-v1','manifest',p,
-                                 'head',h,'activated_at',epoch-6,'approved_at',epoch-4,
+                                 'head',h,'activated_at',seed,'approved_at',epoch-4,
                                  'spend',jsonb_build_object('as_of',epoch-5,'usage_attestation_sha256',repeat('2',64),
                                  'rolling_30d_upper_microusd',4999998,'utc_day_upper_microusd',159998,
                                  'rolling_30d_limit_microusd',5000000,'utc_day_limit_microusd',160000));
+ IF verify_old THEN
+  seed_review:=owner_review;
+  BEGIN
+   PERFORM argus_typesafe_private.typesafe_recurring_hold_checked_review_v1(seed_review::text,encode(sha256(convert_to(seed_review::text,'UTF8')),'hex'));
+   RAISE EXCEPTION 'stale v1 checkpoint accepted';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'recurring_hold_review_stale' THEN RAISE; END IF; END;
+  IF has_table_privilege('argus_ts_admission','argus_typesafe_private.typesafe_checkpoint_readback','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     OR has_function_privilege('argus_ts_admission','argus_typesafe_private.typesafe_activate_recurring_on_hold_v1(text,text,text,text)','EXECUTE')
+     OR has_function_privilege('fixture_recurring_unapproved','argus_typesafe_private.typesafe_begin_checkpoint_readback_v1()','EXECUTE') THEN
+   RAISE EXCEPTION 'readback grants extend beyond recording observations';
+  END IF;
+  EXECUTE 'SET LOCAL ROLE argus_ts_admission';
+  receipt_id:=argus_typesafe_private.typesafe_begin_checkpoint_readback_v1();
+  BEGIN
+   PERFORM argus_typesafe_private.typesafe_begin_checkpoint_readback_v1();
+   RAISE EXCEPTION 'replaced live receipt';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'checkpoint_readback_busy' THEN RAISE; END IF; END;
+  EXECUTE 'RESET ROLE';
+  owner_review:=seed_review||jsonb_build_object('format','argus-typesafe-recurring-on-hold-v2','checkpoint_receipt',receipt_id);
+  BEGIN
+   PERFORM argus_typesafe_private.typesafe_recurring_hold_checked_review_v1(owner_review::text,encode(sha256(convert_to(owner_review::text,'UTF8')),'hex'));
+   RAISE EXCEPTION 'unfinished receipt accepted';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'recurring_hold_readback_unconfirmed' THEN RAISE; END IF; END;
+  FOR i IN 1..4 LOOP
+   BEGIN
+    IF i=1 THEN UPDATE argus_typesafe_private.typesafe_checkpoint_readback SET issuer_pid=pg_backend_pid()+1;
+    ELSIF i=2 THEN UPDATE argus_typesafe_private.typesafe_checkpoint_readback SET issued_at=epoch-121;
+    END IF;
+    EXECUTE 'SET LOCAL ROLE argus_ts_admission';
+    PERFORM argus_typesafe_private.typesafe_finish_checkpoint_readback_v1(
+      CASE WHEN i=3 THEN gen_random_uuid() ELSE receipt_id END,h,CASE WHEN i=4 THEN seed+1 ELSE seed END,h->>'sha');
+    RAISE EXCEPTION 'invalid finish accepted';
+   EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT IN ('checkpoint_readback_changed','checkpoint_readback_unconfirmed') THEN RAISE; END IF; END;
+  END LOOP;
+  EXECUTE 'SET LOCAL ROLE argus_ts_admission';
+  PERFORM argus_typesafe_private.typesafe_finish_checkpoint_readback_v1(receipt_id,h,seed,h->>'sha');
+  BEGIN
+   PERFORM argus_typesafe_private.typesafe_finish_checkpoint_readback_v1(receipt_id,h,seed,h->>'sha');
+   RAISE EXCEPTION 'receipt was completed twice';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'checkpoint_readback_unconfirmed' THEN RAISE; END IF; END;
+  EXECUTE 'RESET ROLE';
+  BEGIN
+   PERFORM argus_typesafe_private.typesafe_recurring_hold_checked_review_v1(owner_review::text,encode(sha256(convert_to(owner_review::text,'UTF8')),'hex'));
+   RAISE EXCEPTION 'owner approval before observation accepted';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'recurring_hold_review_stale' THEN RAISE; END IF; END;
+  owner_review:=owner_review||jsonb_build_object('approved_at',floor(extract(epoch FROM clock_timestamp()))::bigint);
+  FOR i IN 1..2 LOOP
+   BEGIN
+    bad:=owner_review;
+    IF i=1 THEN
+     UPDATE argus_typesafe_private.typesafe_checkpoint_readback SET issued_at=epoch-122,observed_at=epoch-121;
+    ELSE bad:=bad||jsonb_build_object('checkpoint_receipt',gen_random_uuid()); END IF;
+    PERFORM argus_typesafe_private.typesafe_recurring_hold_checked_review_v1(bad::text,encode(sha256(convert_to(bad::text,'UTF8')),'hex'));
+    RAISE EXCEPTION 'expired or unrelated receipt accepted';
+   EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'recurring_hold_readback_unconfirmed' THEN RAISE; END IF; END;
+  END LOOP;
+ END IF;
  raw:=owner_review::text;
  scope_digest:=encode(sha256(convert_to(raw,'UTF8')),'hex');
 

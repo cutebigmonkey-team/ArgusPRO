@@ -98,4 +98,9 @@ jobs:
             -f ops/ai/install_one_canary_on_existing_hold.sql \
             -f ops/ai/install_recurring_spend_guard.sql \
             -f ops/ai/install_recurring_on_existing_hold.sql \
-            -f ops/ai/test_recurring_on_existing_hold.sql
+            -c BEGIN -f ops/ai/test_recurring_on_existing_hold.sql -c ROLLBACK \
+            -c 'CREATE ROLE argus_ts_admission' \
+            -c 'GRANT USAGE ON SCHEMA argus_typesafe_private TO argus_ts_admission' \
+            -f ops/ai/install_recurring_checkpoint_readback.sql \
+            -c BEGIN -f ops/ai/test_recurring_on_existing_hold.sql -c ROLLBACK \
+            -c "SET argus_fixture.readback='on'" -f ops/ai/test_recurring_on_existing_hold.sql

@@ -70,3 +70,26 @@ native provider expiration continues to bind. Update the recurring runner's
 sealed review SHA after a confirmed renewal; an old review stops before claim
 and is rechecked before reservation and provider transport. A confirmed
 reservation whose transport is subsequently stopped keeps its debit.
+
+## First activation after a queue has already been seeded
+
+Apply `install_recurring_checkpoint_readback.sql` once as the schema owner
+after the existing recurring-on-hold installer. It checks the installed
+validator's original digest before modifying it. It adds two observation
+functions for the admission role. The schema owner retains spending authority.
+
+Run the protected queue commission workflow on the reviewed main SHA with
+`verify_checkpoint=true` and `initialize_queue=false`. The admission session
+pins the private Drive head, verifies each linked page through the saved page
+(including checksums and sequence continuity), then checks both ends again.
+Use the receipt only from that successful protected run. A changed head or
+an expired proof requires a fresh run. The deadline is 120 seconds from
+database issuance, including the time spent reading the journal.
+
+For an older seed, use review format `argus-typesafe-recurring-on-hold-v2`
+and include its `checkpoint_receipt`. Retain the original `activated_at`
+and head. Approve after the recorded observation. Seal the full review and
+its separately bound current spend evidence, then stage and activate in the
+same owner transaction within that deadline. If either statement fails,
+roll back the transaction. Issuing or confirming a receipt alone neither
+starts a worker nor consumes or authorizes provider spend.

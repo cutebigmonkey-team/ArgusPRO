@@ -18,6 +18,12 @@ on:
         default: false
         type: boolean
 
+      verify_checkpoint:
+        description: Verify an existing checkpoint against the private journal
+        required: false
+        default: false
+        type: boolean
+
 permissions:
   contents: read
 
@@ -50,6 +56,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Reject conflicting operations
+        if: inputs.initialize_queue && inputs.verify_checkpoint
+        run: exit 1
       - name: Prepare reviewed runtime
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -67,13 +76,14 @@ jobs:
           ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
           ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
         run: timeout 45s "$RUNNER_TEMP/queue/bin/python" -EB ops/ai/queue_commission.py consumer
-      - name: Seed the empty checkpoint from the private journal
-        if: inputs.initialize_queue
+      - name: Check the private journal for the selected operation
+        if: inputs.initialize_queue || inputs.verify_checkpoint
         env:
-          ARGUS_TYPESAFE_PG_ADMISSION: '1'
+          QUEUE_OPERATION: ${{ inputs.verify_checkpoint && 'verify-checkpoint' || 'initialize' }}
+          ARGUS_TYPESAFE_PG_ADMISSION: ${{ inputs.initialize_queue && '1' || '0' }}
           ARGUS_TYPESAFE_ADMISSION_DSN: ${{ secrets.ARGUS_TYPESAFE_ADMISSION_DSN }}
           ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
           ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
           ARGUS_TYPESAFE_CATALOG_BINDING: ${{ secrets.ARGUS_TYPESAFE_CATALOG_BINDING }}
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
-        run: timeout --kill-after=3s 110s "$RUNNER_TEMP/queue/bin/python" -EB ops/ai/queue_commission.py initialize
+        run: timeout --kill-after=3s 110s "$RUNNER_TEMP/queue/bin/python" -EB ops/ai/queue_commission.py "$QUEUE_OPERATION"
