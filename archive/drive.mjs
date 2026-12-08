@@ -994,8 +994,21 @@ async function readLegacyAnalysis(snapshot) {
 }
 export async function readAnalysis(snapshot=cached?.value) {
   if (!snapshot) return null;
-  const current=generation, files=[], seen=new Set(), cache=scoreCache;
-  const base=await readLegacyAnalysis(snapshot);
+  const current=generation;
+  let base=null, legacyError;
+  try {
+    base=await readLegacyAnalysis(snapshot);
+  } catch(error) {
+    if(current!==generation || [401,403].includes(error.status))throw error;
+    legacyError=error;
+  }
+  const value=await readVerifiedScores(snapshot,base,current);
+  if(!value && legacyError)throw legacyError;
+  return value;
+}
+async function readVerifiedScores(snapshot,base,current) {
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  const files=[], seen=new Set(), cache=scoreCache;
   let token='';
   do {
     if(seen.has(token)) throw new Error('Повтор сторінки оцінок TypeSafe.');
