@@ -252,7 +252,7 @@ window.ArgusCloud = {
       if(!archiveDemanded) {
         const q=new URLSearchParams(path.split('?')[1]);
         const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
-        if(q.get('search')||q.get('keyword')||q.get('from')||q.get('to')||
+        if(q.get('unit')||q.get('search')||q.get('keyword')||q.get('from')||q.get('to')||
           q.get('cursor')&&!preview?.nextCursor) demandHistory();
       }
       return result||JSON.stringify({status:200,body:{posts:[]}});
@@ -360,7 +360,15 @@ function refreshSources(current) {
     if(current!==generation || revision!==sourceRevision || JSON.stringify(rows)===JSON.stringify(sources)) return;
     sources=rows; sourceRevision++;
     update(activeSnapshot,currentAnalysis,analysisWarning);
-    if(location.hash==='#/sources') redraw();
+    if(onFeedRoute()&&(startupFeedItems||liveWindow))refreshStartupView();
+    if(location.hash==='#/dsns'||location.hash==='#/analytics'){
+      const view=root.querySelector('[data-argus-on-argus-dsns-units]');
+      if(view){
+        const options=JSON.parse(response('/api/dsns/units')).body;
+        view.dispatchEvent(new CustomEvent('argus-dsns-units',{detail:JSON.stringify(options)}));
+      }
+      redraw();
+    }else if(location.hash==='#/sources')redraw();
   }).catch(e=>optionalReadError(e,current,'Джерела')).finally(()=>{
     if(sourcesFlight?.promise===promise) sourcesFlight=null;
   });

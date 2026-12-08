@@ -1,4 +1,5 @@
 #include "DsnsResourcesPage.h"
+#include "components/DsnsFilter.h"
 
 #include "components/DateRangeButton.h"
 #include "components/Pagination.h"
@@ -24,7 +25,7 @@ using argus::models::Post;
 
 // C++ port of the reference app's DsnsResources.tsx (`/dsns`, "ДСНС
 // ресурси"). Posts come from the live Postgres-backed `/api/posts` endpoint;
-// regions remain fixture-backed because they are static filter metadata.
+// Cloud unit choices come from the same registry as DSNS analytics.
 namespace argus::pages::DsnsResourcesPage {
 
 namespace {
@@ -74,12 +75,12 @@ int g_autoRefreshTimerId = -1;
 AutoRefreshContext *g_autoRefreshContext = nullptr;
 
 std::vector<Post> g_posts;
-std::vector<std::string> g_regionNames;
+std::vector<components::SelectOption> g_scopeOptions;
 
 std::string g_platform = "all";
 std::string g_search;
 std::string g_dateFrom, g_dateTo;
-std::string g_region = "all";
+std::string g_scope = "all";
 int g_page = 1;
 std::string g_cursor, g_moreError;
 size_t g_totalMatched = 0;
@@ -155,7 +156,7 @@ std::vector<const Post *> filteredPosts(const std::vector<Post> &posts = g_posts
         if (p.origin != "dsns") continue;
         if (prefiltered) { out.push_back(&p); continue; }
         if (g_platform != "all" && p.platform != g_platform) continue;
-        if (g_region != "all" && p.region != g_region) continue;
+        if (!deployment::cloud && g_scope != "all" && p.region != g_scope) continue;
         if (!fromDate.empty())
         {
             if (p.publicationDay < fromDate || (!toDate.empty() && p.publicationDay > toDate)) continue;
@@ -275,10 +276,8 @@ val buildFilterCard()
                                          onFilterChange();
                                      }));
 
-    std::vector<components::SelectOption> regionOpts = {{"all", "Всі області"}};
-    for (const auto &r : g_regionNames) regionOpts.push_back({r, r});
-    dom::appendChild(filterRow, components::selectDropdown(g_region, regionOpts, [](const std::string &v) {
-                          g_region = v;
+    dom::appendChild(filterRow, components::selectDropdown(g_scope, g_scopeOptions, [](const std::string &v) {
+                          g_scope = v;
                           onFilterChange();
                       }));
 
@@ -297,6 +296,7 @@ val buildFilterCard()
         {
             // Preserve full filtered export even though the display is paged.
             std::string url = "/api/posts?origin=dsns";
+            if (g_scope != "all") url += "&unit=" + encodeFilter(g_scope);
             if (g_platform != "all") url += "&platform=" + encodeFilter(g_platform);
             fetch::getJson(url, [](bool ok, nlohmann::json body, int) {
                 if (!ok || !body.contains("posts")) return;
@@ -499,7 +499,7 @@ void render()
     const auto filtered = filteredPosts(g_posts, g_cursorMode);
     if (filtered.empty())
     {
-        const bool anyFilter = !g_search.empty() || !g_dateFrom.empty() || g_platform != "all" || g_region != "all";
+        const bool anyFilter = !g_search.empty() || !g_dateFrom.empty() || g_platform != "all" || g_scope != "all";
         dom::appendChild(body, components::emptyState(
                                     anyFilter ? "Нічого не знайдено за вибраними фільтрами" : "Постів ще немає",
                                     anyFilter ? "Спробуйте змінити або скинути фільтри"
@@ -543,7 +543,7 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
         if (!g_search.empty()) url += "&search=" + encodeFilter(g_search);
         if (!g_dateFrom.empty()) url += "&from=" + encodeFilter(g_dateFrom);
         if (!g_dateTo.empty()) url += "&to=" + encodeFilter(g_dateTo);
-        if (g_region != "all") url += "&region=" + encodeFilter(g_region);
+        if (g_scope != "all") url += "&unit=" + encodeFilter(g_scope);
         if (append) url += "&cursor=" + encodeFilter(g_cursor);
     }
     if (g_platform != "all") url += "&platform=" + g_platform;
@@ -622,17 +622,26 @@ void mount(val main)
         clearAutoRefreshTimer();
 #ifdef ARGUS_CLOUD_APP
         g_main.call<void>("removeAttribute", std::string("data-argus-on-argus-live-feed"));
+        g_main.call<void>("removeAttribute", std::string("data-argus-on-argus-dsns-units"));
+        g_main.call<void>("removeEventListener", std::string("argus-dsns-units"), val::module_property("argusDispatchEvent"));
 #endif
     });
 
     g_main = main;
+    if (deployment::cloud) {
+        dom::on(main, "argus-dsns-units", [](val event) {
+            const auto metadata = nlohmann::json::parse(event["detail"].as<std::string>(), nullptr, false);
+            if (metadata.is_object()) g_scopeOptions = components::dsnsFilterOptions(metadata, "Всі області");
+        });
+    }
     g_loading = true;
     g_error = false;
     g_platform = "all";
     g_search.clear();
     g_dateFrom.clear();
     g_dateTo.clear();
-    g_region = "all";
+    g_scope = "all";
+    g_scopeOptions = components::dsnsFilterOptions({}, "Всі області");
     g_page = 1;
     g_cursorMode = false;
     g_cursor.clear();
@@ -644,9 +653,7 @@ void mount(val main)
     const int myEpoch = EventBridge::instance().epoch();
     fetch::getJson("/fixtures/regions.json", [myEpoch](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch) return;
-        g_regionNames.clear();
-        if (ok && body.contains("regions"))
-            for (const auto &r : body["regions"]) g_regionNames.push_back(models::jsonStr(r, "name"));
+        g_scopeOptions = components::dsnsFilterOptions(ok ? body : nlohmann::json{}, "Всі області");
         fetchPosts();
     });
 #ifdef ARGUS_CLOUD_APP
