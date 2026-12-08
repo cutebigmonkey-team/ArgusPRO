@@ -82,6 +82,31 @@ class TestPoll(unittest.TestCase):
         self.assertEqual([v['post_id'] for _,v in self.q.jobs],[p+':'+k for p,_,_,k in publications])
         self.assertNotIn(b'fixture cleartext',canonical(self.q.jobs))
 
+    def test_catch_up_validates_long_ancestry_and_queues_only_fresh(self):
+        self.q.cp = (self.d.head, NOW-8000)
+        for _ in range(20):
+            with patch(__name__+'.NOW', NOW-1200):
+                self.d.add('old')
+        self.d.add('fresh')
+        with patch.dict(os.environ, {runner.FLAG:'1'}):
+            with self.assertRaisesRegex(ValueError, 'tail_page_limit'):
+                self.poll()
+            self.assertEqual(self.q.writes, 0)
+            result = runner.poll(self.d, self.q, POLICY, MODEL, now=NOW, catch_up=True)
+        self.assertEqual(result, {'status':'committed','queued':1,'eligible':1})
+        self.assertEqual(self.q.cp[0], self.d.head)
+        self.assertEqual(self.q.jobs[0][1]['published_at'], NOW-1)
+
+    def test_catch_up_rejects_an_old_page_with_wrong_hash(self):
+        self.d.add('first')
+        corrupt = self.d.head
+        for _ in range(16):
+            self.d.add('new')
+        self.d.blobs['live-'+corrupt['sha']+'.json'] = b'{}'
+        with patch.dict(os.environ, {runner.FLAG:'1'}), self.assertRaisesRegex(ValueError,'feed_page_checksum'):
+            runner.poll(self.d, self.q, POLICY, MODEL, now=NOW, catch_up=True)
+        self.assertEqual(self.q.writes, 0)
+
     def test_default_off_touch_nothing(self):
         with patch.dict(os.environ,{runner.FLAG:''}):
             self.assertEqual(runner.poll(None,None,None,None),{'status':'disabled'})

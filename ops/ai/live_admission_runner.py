@@ -107,7 +107,7 @@ def enabled():
     return os.getenv(FLAG)=='1'
 
 
-def poll(archive,queue,policy_sha,model_sha,*,now=None):
+def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False):
     """Normal tick: one <=1-row checkpoint query, no writes if HEAD unchanged."""
     if not enabled():return {'status':'disabled'}
     sha(policy_sha);sha(model_sha)
@@ -119,7 +119,8 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None):
     head=descriptor(archive.read_json(HEAD))
     if head==expected:return {'status':'up_to_date'}
     head,jobs=discover(HeadPin(archive,head),expected,activated_at,
-                       int(time.time()) if now is None else now)
+                       int(time.time()) if now is None else now,
+                       catch_up=catch_up)
     if len(jobs)>MAX_SQL_ROWS:
         # Do not truncate or advance a mismatching checkpoint to meet the budget.
         raise ConfigError('admission_sql_work_limit')
@@ -175,7 +176,7 @@ def direct_private_archive():
     return ArchiveReader(DriveStore(service_from_info(info),root))
 
 
-def child():
+def child(*, catch_up=False):
     """Fixed codes/counts only: never log credentials, hashes, post or exception text."""
     if not enabled():
         report({'status':'disabled'})
@@ -188,7 +189,7 @@ def child():
         try:
             with closing(connect_private_queue()) as db:
                 # Canonical archive access only in the explicit enabled child.
-                result=poll(LazyArchive(direct_private_archive),Queue(db),policy,model)
+                result=poll(LazyArchive(direct_private_archive),Queue(db),policy,model,catch_up=catch_up)
         except psycopg.Error as error:
             state=error.sqlstate
             if (state in TRANSIENT_SQL_STATES or (state and state.startswith('08'))
@@ -208,6 +209,17 @@ def child():
             return EXIT_UNCERTAIN
         report(result)
         return EXIT_FATAL if result['status']=='needs_verified_bootstrap' else 0
+    except ValueError as error:
+        # Drive / SQL errors can contain sensitive details. Only emit fixed codes.
+        allowed = {'tail_row_limit','tail_page_limit','tail_byte_limit','tail_job_limit',
+                   'checkpoint_inside_page','checkpoint_ancestry_mismatch','head_changed_during_scan',
+                   'head_rollback','feed_page_checksum','feed_page_count','feed_page_gap',
+                   'invalid_assessment_attestation','admission_sql_work_limit','invalid_identity',
+                   'checkpoint_conflict','checkpoint_range','archive_scope','pg_scope'}
+        code = error.args[0] if len(error.args) == 1 else None
+        reason = code if isinstance(code, str) and code in allowed else 'unclassified_validation'
+        report({'status':'admission_proof_or_configuration_blocked', 'reason':reason})
+        return EXIT_FATAL
     except Exception:
         report({'status':'admission_proof_or_configuration_blocked'})
         return EXIT_FATAL
@@ -217,7 +229,7 @@ def report(result):
     print(json.dumps(result,separators=(',',':')),flush=True)
 
 
-def worker(once=False,*,run=subprocess.run,sleep=time.sleep):
+def worker(once=False,*,catch_up=False,run=subprocess.run,sleep=time.sleep):
     if not enabled():
         report({'status':'disabled'})
         return 0
@@ -227,8 +239,9 @@ def worker(once=False,*,run=subprocess.run,sleep=time.sleep):
         env[CHILD_MARKER]='1'
         start=time.monotonic()
         try:
-            process=run([sys.executable,str(Path(__file__).resolve()),'--internal-poll'],
-                        env=env,check=False,timeout=WORK_SECONDS)
+            mode = '--internal-catch-up' if catch_up else '--internal-poll'
+            process=run([sys.executable,str(Path(__file__).resolve()),mode],
+                        env=env,check=False,timeout=240 if catch_up else WORK_SECONDS)
             code=process.returncode
         except subprocess.TimeoutExpired:
             # subprocess.run kills and waits for its only child. A previously
@@ -254,7 +267,9 @@ def worker(once=False,*,run=subprocess.run,sleep=time.sleep):
 
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
-    if argv==['--internal-poll'] and os.getenv(CHILD_MARKER)=='1':return child()
+    if argv in (['--internal-poll'], ['--internal-catch-up']) and os.getenv(CHILD_MARKER)=='1':
+        return child(catch_up=argv==['--internal-catch-up'])
+    if argv==['--catch-up-once']:return worker(once=True,catch_up=True)
     if argv in ([],['--once']):return worker(once=bool(argv))
     report({'status':'invalid_runner_arguments'})
     return EXIT_FATAL

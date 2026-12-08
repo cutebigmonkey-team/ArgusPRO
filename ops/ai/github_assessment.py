@@ -46,7 +46,7 @@ def run_worker(mode, hashes):
             admission.FLAG: '1', admission.PREFIX+'POLICY_SHA256': hashes[4],
             admission.PREFIX+'MODEL_SHA256': hashes[5], admission.PREFIX+'DRIVE_FOLDER_ID': store.root,
         })
-        return admission.main(['--once'])
+        return admission.main(['--catch-up-once'])
     receipts = budget.receipt_store(store, create=False)
     review = budget.consumer_review(hashes, store.root, receipts.root)
     os.environ.update({
