@@ -41,6 +41,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
           injectedImages:source.querySelectorAll('img[src="x"]').length});
       }
       const latest={items:[{...post,published_at:new Date(Date.now()-60000).toISOString()}],snapshot_sha256:'b'.repeat(64)};
+      const platforms=['telegram','facebook','instagram','threads','x','tiktok','vk','ok','youtube','mailru','max','website'];
+      for(const platform of platforms){
+        latest.items.push({...post,id:'mixed:'+platform,platform,origin:'general',text:platform==='tiktok'?'ДСНС отримала гуманітарну допомогу.\nДонор: Фонд з TikTok':'Огляд дня',
+          views:24,published_at:latest.items[0].published_at});
+      }
       window.reportReads=0;
       const analysis={updated_at:new Date().toISOString(),assessments:{[post.id]:{version:'argus-dsns-v1',
         status:'completed',assessments:{sentiment:{value:'negative'},topic:{value:'innovation'},relevance:{value:true},
@@ -87,6 +92,18 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await frame.locator('.doc-title').waitFor();
     assert.equal(await frame.locator('.card-val').first().textContent(),'—');
     assert.equal(await frame.locator('.post-text').first().textContent(),'—');
+    const blankEdit=page.getByRole('button',{name:'Редагувати',exact:true});
+    const approve=page.getByRole('button',{name:'Затвердити та завантажити',exact:true});
+    assert(await blankEdit.isVisible());assert(await approve.isVisible());
+    await blankEdit.click();
+    await frame.locator('.post-text').first().fill('Власний текст до генерації');
+    const manualDownload=page.waitForEvent('download');
+    await approve.click();
+    const manualFile=await manualDownload;
+    const manual=JSON.parse(fs.readFileSync(await manualFile.path(),'utf8'));
+    assert.equal(manual.report.origin,'manual');
+    assert(manual.html.includes('Власний текст до генерації'));
+    assert.deepEqual(manual.sources,[]);
     await page.evaluate(()=>reports.update({items:[],snapshot_sha256:'c'.repeat(64)},null));
     assert.equal(await page.evaluate(()=>window.reportReads),0);
     await generate.click();
@@ -100,6 +117,12 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await frame.locator('.sent-neg').evaluate(el=>el.style.width),'100%');
     assert.equal(await frame.locator('.top5-label').first().textContent(),'Топ-5 тем дня');
     assert((await frame.locator('.inno-summary').textContent()).includes('SYNTHETIC'));
+    assert.equal(await frame.locator('.sm-platform-card').count(),13);
+    for(const label of ['RSS','YouTube','VK','OK','TikTok','Mail.ru','MAX','Сайти']){
+      const platformCard=frame.getByText(label,{exact:true}).locator('..');
+      assert.match(await platformCard.locator('.sm-total').textContent(),/Публікацій: 1/);
+    }
+    assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
     await verifyLayout('daily');
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
     await edit.click();
@@ -110,11 +133,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     const download=await downloadPromise;
     const artifact=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
-    assert.equal(artifact.report.statistics.negative_percent,100);
+    assert.equal(artifact.report.statistics.negative_percent,100);assert.equal(artifact.report.statistics.posts,13);
     assert.equal(artifact.status,'approved');assert(artifact.html.includes('Перевірений текст редактора'));assert(artifact.unresolved_fields.length>0);
     if(process.env.REPORT_SCREENSHOT)await page.screenshot({path:process.env.REPORT_SCREENSHOT,fullPage:true});
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
-    await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
+    await frame.locator('.m-val').nth(1).filter({hasText:'13'}).waitFor();
     assert((await frame.locator('.ev').first().textContent()).includes('SYNTHETIC'));
     await verifyLayout('zvit');
     await page.getByRole('button',{name:'Довідка за добу'}).click();
