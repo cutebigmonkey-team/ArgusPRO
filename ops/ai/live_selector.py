@@ -2,7 +2,7 @@
 import hashlib
 from drive_store import encoded
 from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page, sequence
-from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
+from assessment_evidence import REPORT_WINDOW_SECONDS, assessment_revision, verified_page
 
 MAX_PAGES=12
 MAX_TARGET_PAGES=48
@@ -27,18 +27,29 @@ class Meter:
             if self.remaining<0: raise ValueError('tail_byte_limit')
         return raw
 
+def unchanged_revision(seen, row):
+    """Keep every intervening revision, so an edit followed by a revert blocks."""
+    identity, revision = row['id'], assessment_revision(row)
+    if identity not in seen:
+        seen[identity] = revision
+    elif seen[identity] != revision:
+        seen[identity] = None
+    return seen[identity] == revision
+
+
 def page_jobs(page, cursor, seen, oldest, now):
     qualified=verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS)
     rows=[]
     for index,row in reversed(tuple(enumerate(page['items']))):
         identity=row['id']
-        if identity in seen: continue
-        seen.add(identity)
+        if not unchanged_revision(seen, row): continue
         posted=qualified.get(identity)
         if posted is None or posted<oldest:continue
         binding={'format':FORMAT,'post_id':identity,'source_id':row['source_id'],'content_sha256':digest(row),
                  'row_sequence':cursor['first']+index,'page':cursor,'published_at':posted}
         rows.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
+        # At most one original attested version per identity enters this scan.
+        seen[identity] = None
     return rows
 
 
@@ -49,7 +60,7 @@ def recent_jobs(store, head, activated_at, now, *, targets=()):
     meter = Meter(store)
     oldest = max(activated_at, now - REPORT_WINDOW_SECONDS)
     cursor = head
-    seen = set()
+    seen = {}
     jobs = []
     pages = 0
     visited_rows = 0
@@ -68,10 +79,12 @@ def recent_jobs(store, head, activated_at, now, *, targets=()):
             break
         pages += 1
         visited_rows += len(page['items'])
-        # Every intervening update, including an edit followed by a revert,
-        # supersedes an older insertion. Only exact hinted pages get extra jobs.
+        # Counter-only observations preserve the original attested publication.
+        # Every other edit still supersedes it, even an edit followed by a revert.
+        # Only exact hinted pages get extra jobs.
         if pages > MAX_PAGES and targets_by_sha.get(cursor['sha']) != cursor:
-            seen.update(row['id'] for row in page['items'])
+            for row in reversed(page['items']):
+                unchanged_revision(seen, row)
             cursor = page.get('previous')
             continue
         for key, binding in page_jobs(page, cursor, seen, oldest, now):
@@ -104,7 +117,7 @@ def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, jo
         raise ValueError('tail_row_limit')
     page_limit = MAX_REPLAY_PAGES if catch_up else MAX_PAGES
     oldest = max(activated_at, now - REPORT_WINDOW_SECONDS)
-    seen=set()
+    seen={}
     meter=Meter(store)
     groups=[]
     batch_head=cursor=head

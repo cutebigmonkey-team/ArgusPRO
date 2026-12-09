@@ -111,7 +111,7 @@ class Admission(unittest.TestCase):
                row('telegram:public/4', capture_mode='search_preview'),
                row('telegram:public/5', published_at_is_estimated=True)],
               live_ids=['telegram:public/42','telegram:public/3'])
-        d.add([row()], live=False)
+        d.add([row(text='edited fixture')], live=False)
         self.assertEqual(discover(d, OLD, NOW-60, NOW)[1], [])
         late = Drive()
         late.add([row()], authored=NOW)

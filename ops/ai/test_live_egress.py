@@ -79,7 +79,7 @@ class Tests(unittest.TestCase):
         self.a.page([{'id':'fixture:later'+str(i)}],False)
     self.assertEqual(self.runonce(send_once=lambda body:fake_result()),'completed')
     self.assertEqual((self.permits, self.q.acks), (1,1))
-    self.a.page([self.row],False)
+    self.a.page([{**self.row,'text':'Edited publication.'}],False)
     self.assertEqual(self.runonce(),'not_authorized')
     self.assertEqual(self.permits, 1)
     self.automatic_fixture('Unrecognized material.')
@@ -249,9 +249,21 @@ class Tests(unittest.TestCase):
     self.assertEqual(self.runonce(),'policy_or_model_changed')
     self.assertEqual((self.permits,self.call_count,self.r.puts),(0,0,[]))
  def test_bad_prerequisite(self):
-    self.a.page([self.row],False)
+    self.a.page([{**self.row,'text':'Edited publication.'}],False)
     self.assertEqual(self.runonce(),'not_authorized')
     self.assertEqual((self.permits,self.call_count,self.r.puts),(0,0,[]))
+ def test_counter_update_keeps_exact_original_text_and_existing_permit(self):
+    text='Firefighters contained the fire.'
+    self.automatic_fixture(text)
+    original_hash=self.ticket['binding']['content_sha256']
+    self.a.page([{**self.row,'views':25,'engagement':{'views':25},
+                 'observed_at':stamp_at(NOW)}],False)
+    requests=[]
+    self.assertEqual(self.runonce(send_once=lambda body:(requests.append(json.loads(body)) or fake_result())),
+                     'completed')
+    self.assertEqual((self.permits,self.q.acks),(1,1))
+    self.assertEqual(requests[0]['state'],text)
+    self.assertEqual(self.ticket['binding']['content_sha256'],original_hash)
  def test_burn_on_race(self):
     def permit(*args):
         out=self.budget(*args);self.a.page([{**self.row,'id':'telegram:other'}],False);return out

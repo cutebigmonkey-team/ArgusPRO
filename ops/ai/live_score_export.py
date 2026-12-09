@@ -57,6 +57,7 @@ def publish(db, review, archive, receipts, model, *, usage=None):
     if root.get('ownedByMe') is not True:
         raise ValueError('score_archive_owner_required')
     existing = set()
+    existing_receipts = set()
     token = None
     while True:
         page = files.list(q=f"'{archive.root}' in parents and trashed=false and 'me' in owners and name contains '{PREFIX}'",
@@ -67,15 +68,14 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         for file in page.get('files', []):
             match = NAME.fullmatch(file['name'])
             if match and file.get('lastModifyingUser',{}).get('me') and file.get('sha256Checksum') == match[2]:
-                existing.add(match[1])
+                existing.add(file['name'])
+                existing_receipts.add(match[1])
         token = page.get('nextPageToken')
         if not token:
             break
     count = 0
     for row in rows:
         receipt = sha(row[6])
-        if receipt in existing:
-            continue
         meta = receipts.find('typesafe-receipt-' + receipt + '.json')
         if not meta:
             raise ValueError('score_receipt_missing')
@@ -93,20 +93,31 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         item = page['items'][binding['row_sequence'] - binding['page']['first']]
         if item['id'] != binding['post_id'] or seal(item) != binding['content_sha256']:
             raise ValueError('score_archive_row_changed')
+        # The private partial-feed reader can recover this assessed publication
+        # without inventing a row or scanning the entire archive. Preserve every
+        # field so the reader can independently reproduce content_sha256.
+        value['archive_row'] = item
         excerpt = automatic_text(item,model)
         if excerpt:
             raw = request_body(excerpt,model['model'],8000)
             if sha256(raw + VERSION.encode()).hexdigest() == row[5]:
                 value['excerpt'] = excerpt
         name = PREFIX + receipt + '-' + seal(value) + '.json'
+        if name in existing:
+            continue
+        encoded = canonical(value)
+        if len(encoded) > MAX_RESULT:
+            raise ValueError('score_export_size_limit')
         guard()
-        archive.put(name, canonical(value), mutable=False)
-        if archive.read_bytes(name, MAX_RESULT) != canonical(value):
+        archive.put(name, encoded, mutable=False)
+        if archive.read_bytes(name, MAX_RESULT) != encoded:
             raise ValueError('score_export_readback')
-        if usage is not None:
+        if usage is not None and receipt not in existing_receipts:
             usage['count'] += 1
             for field in ('input_tokens', 'output_tokens'):
                 usage[field] += measured[field]
+        existing.add(name)
+        existing_receipts.add(receipt)
         count += 1
         if count == 16:
             break
