@@ -55,6 +55,8 @@ jobs:
       ARCHIVE_FOLDER_SHA256: ${{ needs.scope.outputs.folder_sha }}
       ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
     steps:
+      - name: Bound protected assessment processing time
+        run: echo "ARGUS_TYPESAFE_GITHUB_BATCH_DEADLINE=$(( $(date +%s) + 390 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ vars.ARGUS_TYPESAFE_GITHUB_RELEASE_SHA || github.workflow_sha }}
@@ -81,7 +83,8 @@ jobs:
           ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
           ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
         run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py admission'
-      - name: Assess one eligible excerpt and verify the stored result
+      - name: Assess up to eight eligible posts with the existing per-call permits
+        id: consume
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
@@ -89,8 +92,9 @@ jobs:
           ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
           ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
           ARGUS_TYPESAFE_CONSUMER_PROVIDER_KEY: ${{ secrets.TYPESAFE_API_KEY }}
-        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py consumer'
+        run: '"$RUNNER_TEMP/typesafe/bin/python" -EB ops/ai/github_assessment.py consumer-batch'
       - name: Publish verified classifications for Analytics and reports
+        if: ${{ !cancelled() && (steps.consume.outcome == 'success' || steps.consume.outcome == 'failure') }}
         env:
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_TYPESAFE_CONSUMER_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
