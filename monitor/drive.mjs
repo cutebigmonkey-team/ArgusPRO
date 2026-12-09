@@ -15,8 +15,11 @@ const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
 const submissionName='argus-site-source-v1.json';
 const api='https://www.googleapis.com/drive/v3/';
-let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null;
+let token='', expires=0, generation=0, oauth, cached=null, archiveFlight=null, baseFlight=null;
 let journal=createJournal();
+// Keep only the current catalog's immutable parts while a failed read resumes.
+// Catalog validation bounds this session-only cache to 16 parts / 128 MiB.
+const baseParts=new Map();
 // Session-only and size-bounded; never persist private archive pages.
 const liveReplay=new Map();
 let liveReplayBytes=0;
@@ -112,7 +115,7 @@ export function cancelPasswordResume() {
 export function clearSession({revoke=false}={}) {
   const mayHaveCookie=Boolean(token || passwordResume);
   cancelPasswordResume();
-  archiveFlight=null;
+  archiveFlight=null; baseFlight=null; baseParts.clear();
   hotFeedMemo=null;
   platformFeedMemo.clear();
   analysisCache=null; scoreCache=new Map(); combinedScores=null;
@@ -376,24 +379,51 @@ async function checkFolder() {
   const root=await json('files/'+config.folderId+'?fields=id,mimeType,trashed');
   if(root.trashed || root.mimeType!=='application/vnd.google-apps.folder') throw new Error('Папка архіву недоступна.');
 }
-async function readBaseArchive() {
+async function loadBaseArchive() {
   const current=generation;
   await checkFolder();
   const catalogFile=await named('catalog.json');
-  if(!catalogFile) {cached=null;return {items:[],packages:[],updated_at:null};}
-  if(current===generation && catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version)
-    return cached.value;
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  if(!catalogFile) {cached=null;baseParts.clear();return {items:[],packages:[],updated_at:null};}
+  if(catalogFile.version && cached?.id===catalogFile.id && cached.version===catalogFile.version) {
+    baseParts.clear();return cached.value;
+  }
   const catalog=validateCatalog(await json('files/'+catalogFile.id+'?alt=media'));
   if(current!==generation) throw new Error('Сеанс завершено.');
-  if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) return cached.value;
+  if(cached?.sha===catalog.snapshot_sha256 && cached.id===catalogFile.id) {baseParts.clear();return cached.value;}
+  const parts=new Map((catalog.format==='argus-drive-catalog-v2'?catalog.snapshot_parts:[]).map(part=>[part.id,part]));
+  const partKey=part=>part.id+':'+part.sha256+':'+part.size;
+  const currentParts=new Set([...parts.values()].map(partKey));
+  for(const key of baseParts.keys())if(!currentParts.has(key))baseParts.delete(key);
   const value=await readSnapshot(catalog,(id,limit)=>{
     if(current!==generation) throw new Error('Сеанс завершено.');
-    return fetchBytes('files/'+id+'?alt=media',limit);
+    const part=parts.get(id);
+    if(!part)return fetchBytes('files/'+id+'?alt=media',limit);
+    const key=partKey(part);
+    let task=baseParts.get(key);
+    if(!task){
+      task=(async()=>{
+        const bytes=await fetchBytes('files/'+id+'?alt=media',limit);
+        if(bytes.byteLength!==part.size || await checksum(bytes)!==part.sha256)
+          throw new Error('Не збігається контрольна сума частини архіву.');
+        if(current!==generation)throw new Error('Сеанс завершено.');
+        return bytes;
+      })().catch(error=>{if(baseParts.get(key)===task)baseParts.delete(key);throw error;});
+      baseParts.set(key,task);
+    }
+    return task;
   },checksum);
   if(current!==generation) throw new Error('Сеанс завершено.');
   value.snapshot_sha256=catalog.snapshot_sha256;
   cached={sha:catalog.snapshot_sha256,id:catalogFile.id,version:catalogFile.version,value};
+  baseParts.clear();
   return value;
+}
+function readBaseArchive() {
+  if(baseFlight)return baseFlight;
+  const run=loadBaseArchive().finally(()=>{if(baseFlight===run)baseFlight=null;});
+  baseFlight=run;
+  return run;
 }
 export function readVerifiedBase() {
   return readBaseArchive();
