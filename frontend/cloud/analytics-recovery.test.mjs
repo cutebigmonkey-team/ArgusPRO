@@ -74,10 +74,13 @@ test('Drive reads TypeSafe for a live snapshot and retries a temporary archive o
 
 test('verified live score reaches sentiment and report, and an edited post loses its score',async()=>{
   const folder='folder_ident_12345', ident='verified_file_12345', owner='fixture-owner';
-  const score={post_id:row.id,version:'argus-dsns-v1',updated_at:new Date().toISOString(),
+  const score={post_id:row.id,version:'argus-dsns-v1',updated_at:'2026-12-01T12:00:00.100+00:00',
     content_sha256:hash(JSON.stringify(sorted(row))),assessments:{sentiment:{value:'negative'}},excerpt:'Перевірений уривок'};
   const raw=JSON.stringify(score), sum=hash(raw), file={name:'typesafe-score-'+'b'.repeat(64)+'-'+sum+'.json',
     id:ident,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner},sha256Checksum:sum};
+  const olderRaw=JSON.stringify({...score,updated_at:'2026-12-01T12:00:00Z',assessments:{sentiment:{value:'positive'}}});
+  const olderSum=hash(olderRaw);
+  const olderFile={...file,id:'older_file_12345',sha256Checksum:olderSum,name:'typesafe-score-'+'c'.repeat(64)+'-'+olderSum+'.json'};
   globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
   globalThis.location=new URL('https://argus.example.org');
   let catalogStatus=200;
@@ -85,8 +88,9 @@ test('verified live score reaches sentiment and report, and an edited post loses
     const path=new URL(url).pathname;
     if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
     if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null},{status:catalogStatus});
-    if(path==='/api/drive/score-page')return Response.json({files:[file]});
+    if(path==='/api/drive/score-page')return Response.json({files:[file,olderFile]});
     if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    if(path==='/api/drive/file/'+olderFile.id+'/media')return new Response(olderRaw);
     if(path==='/api/drive/file/'+ident+'/media')return new Response(raw);
     throw new Error('Unexpected fixture request');
   };
@@ -101,7 +105,7 @@ test('verified live score reaches sentiment and report, and an edited post loses
   assert.equal(await drive.readAnalysis({...snapshot,items:[{...row,text:'Edited'}]}),null);
   catalogStatus=502;
   assert.equal((await drive.readAnalysis(snapshot)).assessments[row.id].status,'completed');
-  file.lastModifyingUser={permissionId:'other'};
+  olderFile.lastModifyingUser=file.lastModifyingUser={permissionId:'other'};
   await assert.rejects(drive.readAnalysis(snapshot));
   catalogStatus=200;assert.equal(await drive.readAnalysis(snapshot),null);
 });

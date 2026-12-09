@@ -398,3 +398,31 @@ test('open feed polls the live journal independently of its unchanged index and 
   const home=readFileSync(new URL('../src/pages/HomePage.cpp',import.meta.url),'utf8');
   assert.match(home,/pagination=cursor&limit=50&origin=all/);
 });
+
+test('stalled full replay returns a compact partial draft and a later retry can complete',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const compact={items:[{id:'compact',identity_aliases:['feed-id']}]}, full={items:[...compact.items,{id:'another'}]};
+  const recent={id:'feed-id',text:'complete fixture row'};
+  const drive={readArchive:()=>new Promise(()=>{}),readVerifiedBase:async()=>compact,readRecentFeed:async()=>({items:[recent]}),readAnalysis:async()=>null};
+  const load=workspaceReportInputs(drive,()=>assert.fail('unexpected logout'));
+  const first=load(()=>({}),true);
+  t.mock.timers.tick(45000);
+  const partial=await first;
+  assert.equal(partial.snapshot.partial,true);
+  assert.deepEqual(partial.snapshot.items,[recent]);
+  drive.readArchive=async()=>full;
+  assert.equal((await load(()=>({}),true)).snapshot,full);
+});
+test('score deadline preserves results already verified against this snapshot',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const verified={assessments:{one:{status:'completed'}}}, snapshot={items:[{id:'one'}]};
+  const load=workspaceReportInputs({readArchive:async()=>snapshot,readAnalysis:(_,{onVerified})=>{
+    onVerified(verified);started();return new Promise(()=>{});
+  }},()=>{});
+  const result=load(()=>({}),true);
+  await ready;
+  t.mock.timers.tick(30000);
+  assert.equal((await result).analysis,verified);
+});

@@ -113,8 +113,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await generate.click();
     assert.match(await page.getByRole('status').textContent(),/Завантаження/);
     await page.evaluate(()=>reports.update({items:[],snapshot_sha256:'d'.repeat(64)},null));
-    assert(await generate.isDisabled());
-    await page.evaluate(()=>{document.querySelector('.report-generation-actions button').click();window.finishReportRead();});
+    await page.getByRole('button',{name:'Скасувати генерацію'}).click();
+    await generate.waitFor();
+    assert.match(await page.getByRole('status').textContent(),/скасовано/);
+    await generate.click();
+    await page.evaluate(()=>window.finishReportRead());
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await frame.locator('.card-val').nth(2).textContent(),'100%');
@@ -150,11 +153,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await verifyLayout('zvit');
     await page.getByRole('button',{name:'Довідка за добу'}).click();
     await frame.locator('.post-text').first().filter({hasText:'Перевірений текст редактора'}).waitFor();
-    assert.equal(await page.evaluate(()=>window.reportReads),1);
+    assert.equal(await page.evaluate(()=>window.reportReads),2);
     await generate.click();
     await page.evaluate(()=>window.finishReportRead());
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
-    assert.equal(await page.evaluate(()=>window.reportReads),2);
+    assert.equal(await page.evaluate(()=>window.reportReads),3);
     // A failed refresh keeps the last filled document and its controls.
     await page.evaluate(()=>{window.finishReportRead=null;});
     await generate.click();

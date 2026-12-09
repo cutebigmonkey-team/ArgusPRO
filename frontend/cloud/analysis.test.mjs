@@ -178,3 +178,18 @@ test('report includes newsroom social posts and international rescue evidence ou
   assert.deepEqual(report.evidence.innovation,['tech']);
   assert.equal(report.statistics.sentiment_classified,0);
 });
+
+test('daily and weekly report flags distinguish false, unknown and out-of-period assessments',()=>{
+  const copy=structuredClone(a);
+  copy.assessments.one.assessments.critical.value=false;
+  copy.assessments.older=structuredClone(a.assessments.one);
+  const snapshot={items:[p,{...p,id:'older',published_at:'2026-10-27T10:00:00Z'}]};
+  const generate=period=>archiveReport(snapshot,copy,{period,platform:'all',region:'all',dsns:false},new Date('2026-10-30T12:00:00Z')).statistics;
+  const daily=generate('24h'),weekly=generate('7d');
+  assert.equal(daily.critical,0);
+  assert.equal(weekly.critical,1);
+  assert.equal(daily.resonance,null);
+  assert.equal(weekly.resonance,null);
+  assert.deepEqual(daily.flag_coverage,{critical:1,complaint:1,resonance:0});
+  assert.deepEqual(weekly.flag_coverage,{critical:2,complaint:2,resonance:0});
+});
