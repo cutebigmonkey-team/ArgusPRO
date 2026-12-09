@@ -162,3 +162,14 @@ test('saved journal originals reach both All posts and a lagging platform withou
   const fixed=await readLiveFeedWindow(ref(6),()=>({items:[old],previous:ref(5)}),updated);
   assert.equal(fixed.head.last,6);
 });
+
+test('backward replay keeps the newest payload and original order for shared aliases',async()=>{
+  const ref=(first,last)=>({first,last,id:'journalpage'+last,sha:String(last).padStart(64,'0')});
+  const stamp='2026-12-09T08:00:00Z';
+  const row=(id,text,aliases=[])=>({id,text,identity_aliases:aliases,platform:'rss',files:[],observed_at:stamp});
+  const early=ref(1,2),late=ref(3,5);
+  const pages=new Map([[early,{items:[row('first','v1',['shared']),row('other','v1')],previous:null}],
+    [late,{items:[row('first','v2',['shared']),row('last','merged',['shared']),row('other','v2')],previous:early}]]);
+  const result=await createJournal()({items:[],packages:[]},late,r=>pages.get(r));
+  assert.deepEqual(result.items.map(p=>[p.id,p.text]),[['first','merged'],['other','v2']]);
+});
