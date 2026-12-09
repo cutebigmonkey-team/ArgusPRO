@@ -50,7 +50,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const informationRisks=[];
   const flagCoverage={critical:0,complaint:0,resonance:0};
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
-  const recentRelevant=[], reportTopics=new Map();
+  const reportTopics=new Map();
   const addTopic=(topic,p,verified)=>{
     const group=reportTopics.get(topic) || {topic,count:0,post_id:p.id,verified:false};
     if(verified && !group.verified){group.post_id=p.id;group.verified=true;}
@@ -116,12 +116,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       if(/(?:електронн.{1,4}|щорічн.{1,4}) деклараці|деклараці.{1,4} (?:про доходи|посадов)/iu.test(body))declarations++;
       if(correspondence.length<3 && /(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body))
         correspondence.push(p.id);
-      if(recentRelevant.length<5)recentRelevant.push(p.id);
-      if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
-      else {
-        const match=literalTopics.find(([,pattern])=>pattern.test(body));
-        if(match)addTopic(match[0],p,false);
-      }
+    }
+    if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
+    else {
+      const match=literalTopics.find(([,pattern])=>pattern.test(body));
+      if(match)addTopic(match[0],p,false);
     }
     // International coverage often names a local rescue service rather than DSNS.
     const civilProtection=relevant || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
@@ -169,7 +168,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     evidence:{...evidence,informationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
     daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
-    recent:recentRelevant,platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
+    recent:posts.filter(p=>p.title || p.text).slice(0,10).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
     platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
 }

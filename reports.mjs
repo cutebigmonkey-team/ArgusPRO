@@ -257,13 +257,14 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       doc.querySelectorAll('.card-val')[3].title='Найбільше опубліковане охоплення одного допису за період';
     }
     const topics=report.daily_topics || report.topics || [];
-    const recent=!topics.length;
+    const represented=new Set(topics.map(t=>t.post_id));
+    const otherPosts=(report.recent || []).filter(id=>!represented.has(id));
     [...doc.querySelectorAll('.post-card')].forEach((card,i)=>{
-      const topic=topics[i], p=items.get(recent?report.recent?.[i]:topic?.post_id);
+      const topic=topics[i], p=items.get(topic?topic.post_id:otherPosts[i-topics.length]);
       if(!p){card.hidden=i>0;if(!i)set(card,'.post-title','Теми за період не визначено');return;}
-      set(card,'.post-title',recent?headline(p):(topicLabels[topic.topic] || REVIEW));
+      set(card,'.post-title',topic?(topicLabels[topic.topic] || REVIEW):headline(p));
       set(card,'.post-text',excerpt(p));set(card,'.post-source',text(p.source_name)||p.platform);
-      set(card,'.post-date',date(p.published_at || p.publishedAt));set(card,'.post-mentions',recent?p.platform:'Дописи: '+topic.count);
+      set(card,'.post-date',date(p.published_at || p.publishedAt));set(card,'.post-mentions',topic?'Дописи: '+topic.count:p.platform);
       set(card,'.post-footer span:last-child',safeUrl(p.url)?new URL(p.url).hostname:REVIEW);
       const source=card.querySelector('.post-footer span:last-child');if(source)source.title=safeUrl(p.url);
     });
