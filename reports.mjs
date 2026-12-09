@@ -42,6 +42,9 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       analysis:null,
     } : null;
     const withScores=async inputs=>{
+      // Score evidence may add exact verified rows to this report's partial
+      // preview. Keep shared workspace/feed arrays unchanged.
+      if(inputs.snapshot.partial)inputs={...inputs,snapshot:{...inputs.snapshot,items:[...inputs.snapshot.items]}};
       const reads=new AbortController();
       const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
       let verified=inputs.analysis;
