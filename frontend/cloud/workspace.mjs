@@ -315,7 +315,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
-  login.hidden = true; root.hidden = false; document.title = 'ARGUS';
+  login.hidden = true; root.hidden = false; toolbar.hidden = false; document.title = 'ARGUS';
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }

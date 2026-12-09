@@ -9,16 +9,18 @@ const css = readFileSync(new URL('./workspace.css', import.meta.url), 'utf8');
 const ai = readFileSync(new URL('./argus-ai.mjs', import.meta.url), 'utf8');
 const workspace = readFileSync(new URL('./workspace.mjs', import.meta.url), 'utf8');
 
-test('legacy toolbar hooks are hidden and mobile navigation stays available', () => {
+test('the cloud toolbar stays visible after sign-in', () => {
   assert.match(html, /<header id="cloud-toolbar"/);
   assert.match(html, /id="cloud-menu"[^>]*>☰<\/button>/);
   assert.match(html, /<a href="\.\/#\/">ARGUS<\/a>/);
   assert.match(html, /id="cloud-status" role="status"/);
   assert.match(html, /id="cloud-refresh">Оновити<\/button>/);
   assert.match(html, /id="cloud-logout">Вийти<\/button>/);
-  assert.match(css, /#cloud-toolbar\{display:none!important/);
+  assert.match(css, /#cloud-toolbar\{display:flex/);
+  assert.doesNotMatch(css, /#cloud-toolbar\{display:none/);
+  assert.doesNotMatch(css, /#cloud-status\{display:none/);
   assert.match(css, /#app-root>\.argus-menu-btn\{display:grid/);
-  assert.doesNotMatch(workspace, /toolbar\.hidden\s*=\s*false/);
+  assert.match(workspace, /toolbar\.hidden = false/);
   assert.doesNotMatch(workspace, /readArchiveCache/);
 });
 
