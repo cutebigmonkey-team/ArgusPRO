@@ -175,6 +175,14 @@ def collector_environment(run_id):
     return env
 
 
+def shipped_catalog():
+    directory = OPS / 'collect'
+    catalog = json.loads((directory / 'sources.json').read_bytes())
+    publishers = json.loads((directory / 'vk-publishers.json').read_bytes())
+    # Use the same precedence as private operator edits for any existing entry.
+    return merge_catalog({'sources': publishers}, catalog)
+
+
 def merge_catalog(shipped, remote):
     # Existing private edits, including disabled sources, take precedence.
     rows=list(remote.get('sources',[]))
@@ -191,7 +199,9 @@ def merge_catalog(shipped, remote):
               and r.get('url') in ('https://mail.ru','https://mail.ru/') else r
               for r in rows]
     ids={r['id'] for r in rows}; urls={r['url'] for r in rows}
-    rows.extend(r for r in shipped['sources'] if r['id'] not in ids and r['url'] not in urls)
+    rows.extend(r for r in shipped['sources'] if r['id'] not in ids and r['url'] not in urls
+                and not any(ref.get('profile_url') in urls for ref in r.get('references', [])
+                            if r['platform'] == 'vk' and ref.get('kind') == 'verified_public_profile'))
     return {**shipped,**remote,'sources':rows}
 
 
@@ -492,7 +502,7 @@ def legacy_run():
         typesafe_schedule=TypeSafeSchedule(emit)
         from control import Control, apply_catalog
         control=Control(schedule)
-        shipped=json.loads((OPS/'collect/sources.json').read_bytes())
+        shipped=shipped_catalog()
         while True:
             cycle_started=time.monotonic()
             transfer_before=dict(store.telemetry)

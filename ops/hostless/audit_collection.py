@@ -189,13 +189,13 @@ def main():
     from drive_store import from_environment
     from registry import load_registry
     from continuous_runtime import HOSTLESS_REGISTRY_SOURCE
-    from worker import merge_catalog
+    from worker import merge_catalog, shipped_catalog
     from site_sources import with_submissions
     import psycopg
     from psycopg import sql
     from psycopg.rows import dict_row
     store=from_environment();store.assert_private()
-    shipped=json.loads((OPS/'collect/sources.json').read_text())
+    shipped=shipped_catalog()
     remote=with_submissions(store,store.read_json('sources.json') or {'sources':[]})
     catalog=merge_catalog(shipped,remote)
     from cursor_journal import CursorJournal
