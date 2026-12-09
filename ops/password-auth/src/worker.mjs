@@ -7,7 +7,7 @@ import {askClaude} from './claude.mjs';
 import {createAccountEmail} from './account-email.mjs';
 import {D1AuthStore} from './d1-store.mjs';
 import {DriveReader} from './drive.mjs';
-import {createHandler} from './handler.mjs';
+import {createHandler, cors} from './handler.mjs';
 import {createPushApi} from './push-api.mjs';
 import {D1PushStore} from './push-store.mjs';
 import {canaryPushSender,scheduledPush} from './push-scheduler.mjs';
@@ -22,12 +22,15 @@ export default {
     const allowedOrigins = String(env.ARGUS_ALLOWED_ORIGINS || 'https://argusnews.online')
       .split(',').map(value => value.trim()).filter(Boolean);
     const origin = request.headers.get('Origin') || '';
+    // A preflight negotiates browser transport, not authentication. It must
+    // not touch D1, Drive configuration or any other runtime dependency.
+    const corsHeaders = cors(origin, allowedOrigins);
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {status: 204, headers: corsHeaders});
+    }
     const unavailable = () => Response.json({error: 'auth_unavailable'}, {
       status: 503,
-      headers: allowedOrigins.includes(origin) ? {
-        'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
-        'Cache-Control': 'no-store', 'Vary': 'Origin',
-      } : {'Cache-Control': 'no-store'},
+      headers: {...corsHeaders, 'Cache-Control': 'no-store', Vary: 'Origin'},
     });
     if (!env.AUTH_DB || !/^[A-Za-z0-9_-]{10,200}$/.test(env.ARGUS_DRIVE_FOLDER_ID || '')
         || !/^\S{32,}$/.test(env.ARGUS_SESSION_SECRET || '')) return unavailable();

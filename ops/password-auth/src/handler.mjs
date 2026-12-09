@@ -15,7 +15,7 @@ function json(data, status = 200, headers = {}) {
   });
 }
 
-function cors(origin, allowed) {
+export function cors(origin, allowed) {
   if (!origin || !allowed.includes(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
