@@ -31,7 +31,48 @@ const statements=[
   new RegExp(String.raw`${attribution}\s+${office}\s+${person}(?=[\s,:.!?]|$)`,'iu'),
 ];
 
-export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[]) {
+// Read comment pages only for parents in the two report periods. Keep timestamps
+// for distinct comments, never their text, author or other personal fields.
+export async function readReportComments(drive, items, now, signal, evidence) {
+  const end=now.getTime(), start=end-7*86400000;
+  const parents=new Map();
+  for(const post of items){
+    const at=publicationTime(post.published_at || post.publishedAt);
+    if(post.sample || !Number.isFinite(at) || at<start || at>end)continue;
+    for(const id of [post.id,...(Array.isArray(post.identity_aliases)?post.identity_aliases:[])]){
+      if(typeof id!=='string'||!id)continue;
+      const key=post.platform+':'+id;
+      parents.set(key,parents.has(key)&&parents.get(key)!==post.id?null:post.id);
+    }
+  }
+  if(!parents.size)return;
+  const catalog=await drive.readCommentsCatalog();
+  const seenPages=new Set();
+  const pages=[...(catalog?.pages || [])].sort((a,b)=>publicationTime(b.last)-publicationTime(a.last));
+  for(const page of pages){
+    signal.throwIfAborted();
+    if(seenPages.has(page.sha256) || publicationTime(page.last)<start || publicationTime(page.first)>end)continue;
+    if(!page.platforms.some(platform=>page.posts.some(id=>parents.has(platform+':'+id))))continue;
+    let rows;
+    try { rows=await drive.readCommentsPage(page); }
+    catch(error){if([401,403].includes(error.status))throw error;continue;}
+    signal.throwIfAborted();
+    seenPages.add(page.sha256);
+    for(const row of rows){
+      if(!row || row.sample)continue;
+      const id=parents.get(row.platform+':'+row.post_id);
+      const published=publicationTime(row.published_at);
+      // An undated comment observed in this window on an in-window parent
+      // already existed by the cutoff; retain that observation as a floor.
+      const at=Number.isFinite(published)?published:publicationTime(row.collected_at);
+      if(!id || typeof row.id!=='string' || !row.id || !Number.isFinite(at) || at<start || at>end)continue;
+      if(!evidence.has(id))evidence.set(id,new Map());
+      evidence.get(id).set(row.id,at);
+    }
+  }
+}
+
+export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
@@ -68,21 +109,29 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   let knownInteractions=0, measuredPosts=0, negativeMedia=0, mediaWithTone=0;
   let rebuttals=0, declarations=0;
   const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
+  const observedComments=Object.create(null);
   for(const p of posts) {
+    const archived=commentEvidence?.get(p.id);
+    let observed=0;
+    if(archived)for(const at of archived.values())if(at<=end && (start===null || at>=start))observed++;
+    const commentFloor=observed>p.commentsCount;
+    const comments=Math.max(p.commentsCount,observed);
+    if(commentFloor)observedComments[p.id]=observed;
     platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
     const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
       shares:{known:0,total:0},views:{known:0,total:0}};
     row.posts++;
-    if(p.likesKnown || p.commentsKnown){
-      knownInteractions+=p.likes+p.commentsCount;
+    if(p.likesKnown || p.commentsKnown || commentFloor){
+      knownInteractions+=p.likes+comments;
       measuredPosts++;
     }
     if(p.platform==='youtube' && p.sourceName && p.sourceName!==p.platform)
       videoChannels.set(p.sourceName,(videoChannels.get(p.sourceName)||0)+1);
-    for(const [key,value,known] of [['likes',p.likes,p.likesKnown],['comments',p.commentsCount,p.commentsKnown],
+    for(const [key,value,known] of [['likes',p.likes,p.likesKnown],['comments',comments,p.commentsKnown||commentFloor],
       ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
       if(known){row[key].known++;row[key].total+=value;}
     }
+    if(commentFloor)row.comments.lower_bound=true;
     if(p.reachKnown)reachLowerBound=Math.max(reachLowerBound??0,p.reach);
     const a=assessment(analysis,p.id);
     const body=[p.title,p.text].filter(Boolean).join(' ');
@@ -162,13 +211,13 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       critical:flagCoverage.critical?summary.ai.critical:null,complaints:flagCoverage.complaint?summary.ai.complaints:null,
       resonance:flagCoverage.resonance?summary.ai.resonance:null,flag_coverage:flagCoverage,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
-      engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
+      engagement:!Object.keys(observedComments).length && posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
       [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
     evidence:{...evidence,informationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
     daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
     recent:posts.filter(p=>p.title || p.text).slice(0,10).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
-    platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
+    observed_comments:observedComments, platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
 }
