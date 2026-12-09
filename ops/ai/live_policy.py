@@ -248,6 +248,11 @@ def automatic_text(item, config):
     if excerpt is not None:
         return excerpt
     text = unicodedata.normalize('NFC', text).replace("'", "’").replace('ʼ', '’')
+    # The closed statement grammar already collapses ordinary horizontal
+    # whitespace. Apply the same equivalence to the two nonbreaking spaces
+    # used by copied public feeds. Do not remove punctuation, identifiers,
+    # links, control characters or any other content from the input.
+    text = re.sub(r'[\u00a0\u202f]', ' ', text)
     if any(not (c.isalpha() or c in ' .,!?-’\r\n\t') for c in text):
         return None
     sentences = re.findall(r'[^.!?\n]+[.!?]?|[.!?]', text)
