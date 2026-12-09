@@ -7,6 +7,8 @@ const labels=['Всі пости','ДСНС ресурси','Джерела','К
 const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Notifications','Settings'];
 const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
   ['Персоналізація','Personalization'],['Профіль','Profile'],['Довідка','Help'],['Вийти','Sign out'],['Пости','Posts'],
+  ['Період публікації','Publication period'],['Закрити','Close'],
+  ['Попередній місяць','Previous month'],['Наступний місяць','Next month'],
   ['Оновити','Refresh'],['Завантаження…','Loading…'],['Згенерувати довідку','Generate report'],['Фільтри','Filters'],
   ['Усі платформи','All platforms'],['Усі регіони','All regions'],['Усі джерела','All sources'],['Застосувати','Apply'],
   ['Скасувати','Cancel'],['Зберегти','Save'],['Скинути','Reset'],['Пошук','Search'],['Попередня','Previous'],['Наступна','Next'],
