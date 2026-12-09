@@ -1,6 +1,6 @@
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost} from './workspace-data.mjs';
-import {archiveReport} from './archive-report.mjs';
+import {archiveReport,readReportComments} from './archive-report.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
 const text = value => typeof value === 'string' ? value : '';
@@ -20,7 +20,7 @@ const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead 
 function waitForReport(promise,ms,signal) {
   let timer,abort;
   const stop=new Promise((_,reject)=>{
-    timer=setTimeout(()=>reject(new Error('Час очікування даних вичерпано.')),ms);
+    timer=setTimeout(()=>reject(new DOMException('Час очікування даних вичерпано.','TimeoutError')),ms);
     abort=()=>reject(signal.reason);
     if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
   });
@@ -32,7 +32,7 @@ function waitForReport(promise,ms,signal) {
 
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
 export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
-  return async (current = () => ({}), refreshScores = false, onPreview, signal) => {
+  const readInputs=async (current = () => ({}), refreshScores = false, onPreview, signal) => {
     const fromWorkspace = () => {
       const {snapshot, analysis} = current() || {};
       return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
@@ -110,13 +110,30 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           }
         },1200);
         try{
+          const replay=drive.readArchive();
+          const scoredFull=async snapshot=>{
+            const cached=fromWorkspace();
+            return withScores({snapshot,analysis:cached?.snapshot===snapshot?cached.analysis:null});
+          };
           let full,readError;
-          try{full=await waitForReport(drive.readArchive(),45000,signal);}
+          try{full=await waitForReport(replay,45000,signal);}
           catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;readError=error;}
           if(!current())throw new Error('Сеанс завершено.');
-          if(full && !full.live_degraded && !full.partial){
-            const cached=fromWorkspace();
-            return await withScores({snapshot:full,analysis:cached?.snapshot===full?cached.analysis:null});
+          if(full && !full.live_degraded && !full.partial)return await scoredFull(full);
+          if(readError?.name==='TimeoutError'){
+            // Keep the exact in-flight replay. A retry or an edit invalidates its recipient.
+            const completeArchive=async()=>{
+              const snapshot=await replay;
+              if(!current() || signal?.aborted)return null;
+              return snapshot && !snapshot.live_degraded && !snapshot.partial ? scoredFull(snapshot) : null;
+            };
+            let partial;
+            try{partial=await partialInputs(null,readError);}
+            catch(error){
+              if(error!==readError)throw error;
+              partial={snapshot:{items:[],partial:true},analysis:null};
+            }
+            return {...partial,completeArchive,warning:['Часткова довідка. Повний архів продовжує завантажуватися.',partial.warning].filter(Boolean).join(' ')};
           }
           const partial=await partialInputs(full,readError);
           return {...partial,warning:['Повний архів недоступний. Довідку сформовано за частиною публікацій.',partial.warning].filter(Boolean).join(' ')};
@@ -145,6 +162,30 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       if (!refreshScores && loaded) return loaded;
       throw error;
     }
+  };
+  return async (current, refreshScores, onPreview, signal, now=new Date())=>{
+    const inputs=await readInputs(current,refreshScores,onPreview,signal);
+    if(!refreshScores || !drive.readCommentsCatalog || !drive.readCommentsPage)return inputs;
+    const withComments=async source=>{
+      const evidence=new Map(), reads=new AbortController();
+      const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
+      try {
+        await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence),8000,active);
+      }catch(error){
+        signal?.throwIfAborted();
+        if([401,403].includes(error.status)){
+          if(current?.())onUnauthorized(error);
+          throw error;
+        }
+      }finally{reads.abort();}
+      return {...source,commentEvidence:evidence};
+    };
+    const result=await withComments(inputs);
+    if(inputs.completeArchive)result.completeArchive=async()=>{
+      const full=await inputs.completeArchive();
+      return full ? withComments(full) : null;
+    };
+    return result;
   };
 }
 
@@ -347,7 +388,9 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const a=assessment(analysis,p.id);
       const metrics=toPost(p), reactions=[];
       if(metrics.likesKnown)reactions.push('Реакції: '+metrics.likes);
-      if(metrics.commentsKnown)reactions.push('Коментарі: '+metrics.commentsCount);
+      const observed=report.observed_comments?.[p.id];
+      if(observed)reactions.push('Коментарі: ≥ '+observed);
+      else if(metrics.commentsKnown)reactions.push('Коментарі: '+metrics.commentsCount);
       if(reactions.length)set(card,'.crisis-reactions',reactions.join(' · '));
       const kind=[a?.complaint?.value===true?'Скарга':'',a?.critical?.value===true?'Критичне повідомлення':''].filter(Boolean).join(' · ');
       if(kind)set(card,'.crisis-card-head > span:nth-child(2)',kind);
@@ -382,7 +425,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const keys=definition?.keys || ['likes','comments','views'];
       keys.forEach((key,i)=>{
         const stat=row[key];
-        if(stat?.known)set(card,'.sm-stat-val',(partial || stat.known<row.posts?'≥ ':'')+stat.total,i);
+        if(stat?.known)set(card,'.sm-stat-val',(partial || stat.lower_bound || stat.known<row.posts?'≥ ':'')+stat.total,i);
       });
       const interactions=[row.likes,row.comments,row.shares].filter(stat=>stat?.known);
       const totals=['Публікацій: '+(partial?'≥ ':'')+row.posts];
@@ -529,7 +572,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
       let userDraft=false, period='daily';
-      let editRevision=0, generationRequest=null;
+      let editRevision=0, generationRequest=null, latestGeneration=null;
       const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report,edited:active.edited});};
       const editState=()=>{
         edit.disabled=!ready;
@@ -606,11 +649,12 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           return;
         }
         const controller=new AbortController();
-        generationRequest=controller;
+        latestGeneration?.abort();
+        latestGeneration=generationRequest=controller;
         generateButton.textContent='Скасувати генерацію';
         const revision=editRevision,now=new Date();
         const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
-        const getCurrent=()=>current===session?{snapshot,analysis}:null;
+        const getCurrent=()=>valid()?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
         let finalized=false;
         try {
@@ -620,7 +664,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             const summary={}, sources=reportSources();
             for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
               const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
-              const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources);
+              const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources,inputs.commentEvidence);
               summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,inputs.snapshot,inputs.analysis)};
             }
             const next=begin();drafts.clear();
@@ -628,9 +672,22 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             userDraft=false;showGenerated(period,next);
           };
           const preview=async inputs=>present(await templates,inputs,true);
-          const [docs,inputs]=await Promise.all([templates,loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal),90000,controller.signal):getCurrent()]);
+          const [docs,inputs]=await Promise.all([templates,loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
           finalized=true;
-          if(valid())present(docs,inputs,false);
+          if(valid()){
+            present(docs,inputs,false);
+            if(inputs.completeArchive){
+              const failed=error=>{
+                if(!valid())return;
+                generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
+                notice.textContent=generated.inputs.warning;
+              };
+              inputs.completeArchive().then(full=>{
+                if(!valid())return;
+                if(full)present(docs,full,false);else failed();
+              }).catch(failed);
+            }
+          }
           else if(current===session && title.isConnected && editRevision!==revision){
             if(generated)generated.interim=false;
             notice.textContent='Збережено відредаговану чернетку.';
@@ -657,14 +714,34 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         active={report:saved?.report||report,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};
         activeKey=key;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
-        dailyButton.hidden=weekButton.hidden=false;
-        dailyButton.setAttribute('aria-pressed',String(name==='daily'));
-        weekButton.setAttribute('aria-pressed',String(name==='zvit'));
+        markPeriod(name);
         notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||'';
       };
+      const markPeriod=name=>{
+        dailyButton.setAttribute('aria-pressed',String(name==='daily'));
+        weekButton.setAttribute('aria-pressed',String(name==='zvit'));
+      };
+      const openPeriod=name=>{
+        if(generated){showGenerated(name);return;}
+        const seq=begin();
+        period=name;
+        markPeriod(name);
+        const currentForm=()=>session===current && title.isConnected && seq===request && !generated;
+        loadTemplate(name).then(doc=>{
+          if(!currentForm())return;
+          activeKey='manual-'+name;
+          const saved=drafts.get(activeKey);
+          active={manual:true,edited:!!saved?.edited,status:saved?.status||'draft',snapshot:{items:[]},digest:null,
+            report:{template:name,origin:'manual',evidence:{}}};
+          userDraft=!!saved;
+          show(saved?new DOMParser().parseFromString(saved.html,'text/html'):cleanTemplate(doc,name),seq);
+        }).catch(error=>{
+          if(currentForm() && !notice.textContent)notice.textContent=error.message;
+        });
+      };
       const generateButton=button(card,'Згенерувати довідку',generate);
-      const dailyButton=button(tools,'Довідка за добу',()=>{if(generated)showGenerated('daily');});
-      const weekButton=button(tools,'Огляд за тиждень',()=>{if(generated)showGenerated('zvit');});
+      const dailyButton=button(tools,'Довідка за добу',()=>openPeriod('daily'));
+      const weekButton=button(tools,'Огляд за тиждень',()=>openPeriod('zvit'));
       const edit=button(tools,'Редагувати',()=>{
         if(!ready || !active)return;
         if(active.status==='approved'){
@@ -691,24 +768,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Завантажити затверджену довідку';
       });
       edit.disabled=approve.disabled=print.disabled=true;
-      dailyButton.hidden=weekButton.hidden=!generated;
-      if(generated)showGenerated('daily');
-      else {
-        const seq=request;
-        // Display only the scrubbed form until Generate loads this session's posts.
-        const stillBlank=()=>session===current && title.isConnected && seq===request && !generated;
-        loadTemplate('daily').then(doc=>{
-          if(!stillBlank())return;
-          activeKey='manual-daily';
-          const saved=drafts.get(activeKey);
-          active={manual:true,edited:!!saved?.edited,status:saved?.status||'draft',snapshot:{items:[]},digest:null,
-            report:{template:'daily',origin:'manual',evidence:{}}};
-          userDraft=!!saved;
-          show(saved?new DOMParser().parseFromString(saved.html,'text/html'):cleanTemplate(doc,'daily'),seq);
-        }).catch(error=>{
-          if(stillBlank() && !notice.textContent)notice.textContent=error.message;
-        });
-      }
+      openPeriod('daily');
     }
   };
 }

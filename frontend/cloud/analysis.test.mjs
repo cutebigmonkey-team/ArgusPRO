@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
-import {archiveReport} from './archive-report.mjs';
+import {archiveReport,readReportComments} from './archive-report.mjs';
 import {createHash} from 'node:crypto';
 const p={id:'one',platform:'rss',source_name:'ДСНС',text:'synthetic',published_at:'2026-10-30T10:00:00Z',files:[]};
 const a={format:'argus-typesafe-v1',snapshot_sha256:'a'.repeat(64),reports:[],assessments:{one:{status:'completed',version:'argus-dsns-v1',needs_review:false,
@@ -204,4 +204,25 @@ test('general feed evidence enters both reports without an official mention or a
     assert.equal(result.statistics.media_mentions_lower_bound,0);
     assert.equal(result.statistics.negative_percent,null);
   }
+});
+
+
+test('comment pages contribute distinct in-period comments for matching parent posts as lower bounds',async()=>{
+  const now=new Date('2026-12-09T12:00:00Z'),stamp='2026-12-09T08:00:00Z';
+  const items=[{...p,id:'one',identity_aliases:['old'],published_at:stamp},{...p,id:'two',published_at:stamp,comments:9}];
+  const descriptor={platforms:['rss'],posts:['old','two'],first:stamp,last:stamp,sha256:'a'};
+  const pages=[descriptor,{...descriptor,sha256:'b'},{...descriptor,posts:['absent'],sha256:'c'}];
+  const comment=(id,post_id,published_at=stamp)=>({id,post_id,platform:'rss',published_at});
+  const data=[comment('c1','old'),comment('c1','one'),comment('c2','one'),comment('c3','two'),comment('c4','one','2026-11-01T01:00:00Z'),{...comment('c5','old'),platform:'vk'}];
+  const seen=[];
+  const drive={readCommentsCatalog:async()=>({pages}),readCommentsPage:async desc=>{seen.push(desc.sha256);return data;}};
+  const evidence=new Map();
+  await readReportComments(drive,items,now,new AbortController().signal,evidence);
+  assert.deepEqual(seen,['a','b']);
+  const report=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},now,[],evidence);
+  assert.equal(report.platform_metrics.rss.comments.total,11);
+  assert.equal(report.platform_metrics.rss.comments.lower_bound,true);
+  assert.equal(report.statistics.known_interactions,11);
+  assert.equal(report.statistics.engagement,null);
+  assert.deepEqual({...report.observed_comments},{one:2});
 });

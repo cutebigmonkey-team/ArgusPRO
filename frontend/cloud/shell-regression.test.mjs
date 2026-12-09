@@ -426,3 +426,22 @@ test('score deadline preserves results already verified against this snapshot',a
   t.mock.timers.tick(30000);
   assert.equal((await result).analysis,verified);
 });
+
+test('the same replay upgrades a bounded partial result when it finishes without a retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let release,reads=0,active=true;
+  const full={items:[{id:'one'},{id:'two'}]},score={assessments:{}};
+  const replay=new Promise(resolve=>{release=resolve;});
+  const drive={readArchive:()=>{reads++;return replay;},readAnalysis:async()=>score};
+  const load=workspaceReportInputs(drive,()=>assert.fail('unexpected logout'));
+  const first=load(()=>active?{}:null,true);
+  t.mock.timers.tick(45000);
+  const partial=await first;
+  assert.equal(partial.snapshot.partial,true);
+  const completion=partial.completeArchive();
+  release(full);
+  assert.deepEqual(await completion,{snapshot:full,analysis:score});
+  assert.equal(reads,1);
+  active=false;
+  assert.equal(await partial.completeArchive(),null);
+});

@@ -99,6 +99,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     const blankEdit=page.getByRole('button',{name:'Редагувати',exact:true});
     const approve=page.getByRole('button',{name:'Затвердити та завантажити',exact:true});
     assert(await blankEdit.isVisible());assert(await approve.isVisible());
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.metrics').waitFor();
+    assert.equal(await page.evaluate(()=>window.reportReads),0);
+    await page.getByRole('button',{name:'Довідка за добу'}).click();
+    await frame.locator('.doc-title').waitFor();
     await blankEdit.click();
     await frame.locator('.post-text').first().fill('Власний текст до генерації');
     const manualDownload=page.waitForEvent('download');
