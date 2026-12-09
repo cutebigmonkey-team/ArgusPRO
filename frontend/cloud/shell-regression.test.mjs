@@ -243,6 +243,9 @@ test('cabinet generates a report from the authenticated archive independently of
   assert.match((await load()).warning,/Оцінки недоступні/);
   const sessionInputs={snapshot,analysis};
   assert.deepEqual(await load(()=>sessionInputs),sessionInputs);
+  const newScores={updated_at:'now',assessments:{}};
+  drive.readAnalysis=async received=>{assert.equal(received,snapshot);return newScores;};
+  assert.deepEqual(await load(()=>sessionInputs,true),{snapshot,analysis:newScores});
   let archiveCalls=0;
   const offline=new Error('Drive timeout');
   const fallback=workspaceReportInputs({

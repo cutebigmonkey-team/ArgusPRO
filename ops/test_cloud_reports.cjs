@@ -129,14 +129,24 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       const main=document.getElementById('main'); main.replaceChildren();
       const m=await import('/reports.mjs');
       const timeout=()=>Promise.reject(new Error('Drive timeout'));
+      window.reportScoreReads=0;
       window.reports=m.createReportsController(m.workspaceReportInputs({
-        readArchive:timeout,readRecentFeed:async()=>({items:[{...post,published_at:new Date().toISOString()}]}),
+        readArchive:timeout,readRecentFeed:async()=>({items:[{...post,published_at:new Date(Date.now()-60000).toISOString()}]}),
+        readAnalysis:async snapshot=>{
+          window.reportScoreReads++;
+          return {assessments:{[snapshot.items[0].id]:{status:'completed',version:'argus-dsns-v1',
+            excerpt:'Очищений уривок',assessments:{sentiment:{value:'positive'},topic:{value:'prevention'}}}}};
+        },
       },()=>{throw new Error('unexpected logout');},async()=>null));
       reports.update({items:[]},null);reports.mount(main);
     },{post});
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.reportScoreReads),0);
+    await generate.click();
+    await frame.locator('table.nt').first().locator('tbody tr').first().filter({hasText:'Очищений уривок'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.reportScoreReads),1);
     const periods=await frame.locator('.ph-date').allTextContents();
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
