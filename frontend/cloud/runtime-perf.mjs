@@ -111,6 +111,19 @@ function syncFilterButton(button) {
   const available = document.body.classList.contains('cloud-authenticated') &&
     (hash === '#/' || hash === '#/dsns' || hash === '#/comments');
   document.body.classList.toggle('argus-has-filters', available);
+  if (hash === '#/') {
+    const dateButton = document.getElementById('feed-period');
+    const period = dateButton?.dataset.period;
+    button.disabled = !dateButton;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.removeAttribute('aria-expanded');
+    button.classList.toggle('has-period', !!period);
+    button.textContent = period || (english() ? 'Filter by date' : 'Фільтр за датою');
+    return;
+  }
+  button.disabled = false;
+  button.removeAttribute('aria-haspopup');
+  button.classList.remove('has-period');
   const open = document.body.classList.contains('argus-filters-open');
   button.setAttribute('aria-expanded', open ? 'true' : 'false');
   button.textContent = open
@@ -257,6 +270,11 @@ export function startRuntimePerf() {
   filters.type = 'button';
   filters.className = 'argus-filter-fab';
   filters.onclick = () => {
+    if ((location.hash || '#/') === '#/') {
+      filters.focus();
+      document.getElementById('feed-period')?.click();
+      return;
+    }
     document.body.classList.toggle('argus-filters-open');
     syncFilterButton(filters);
   };
@@ -292,7 +310,11 @@ export function startRuntimePerf() {
     scrollTick = true;
     requestAnimationFrame(() => { scrollTick = false; loadNearby(); });
   }, true);
+  const closeFeedPeriod = () => document.querySelector('.feed-period-dialog[open]')
+    ?.dispatchEvent(new Event('cancel', {cancelable: true}));
+  window.matchMedia('(max-width: 800px)').addEventListener('change', closeFeedPeriod);
   window.addEventListener('hashchange', () => {
+    closeFeedPeriod();
     document.body.classList.remove('argus-filters-open');
     refreshChrome();
   });
