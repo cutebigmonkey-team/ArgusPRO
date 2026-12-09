@@ -7,12 +7,32 @@ const text = value => typeof value === 'string' ? value : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
 const date = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'}) : REVIEW;
 const number = value => Number.isFinite(value) ? String(value) : REVIEW;
+function reportFlag(stats,key,field=key) {
+  const known=stats.flag_coverage?.[field];
+  if(known===0)return REVIEW;
+  const count=number(stats[key]);
+  return Number.isFinite(known) && known<stats.posts ? count+' (оцінено '+known+' із '+stats.posts+')' : count;
+}
 const staticDaily = '.doc-title,.doc-org,.sec-title,.card-lbl,.top5-label,.post-num,thead th,.rank,.spk-row-lbl,.pn-head,.pn-head-icon,.inno-row-icon,.inno-row-lbl,.partner-row-lbl,.enemy-sec-title,.enemy-row-icon,.enemy-row-lbl,.prop-num,.sm-platform-head,.sm-stat-lbl';
 const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead th,.lbl,.ev-n,.risk-hd,.box-hd';
 
+// Shared Drive reads may continue serving the workspace after this report stops waiting.
+function waitForReport(promise,ms,signal) {
+  let timer,abort;
+  const stop=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error('Час очікування даних вичерпано.')),ms);
+    abort=()=>reject(signal.reason);
+    if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+  });
+  return Promise.race([promise,stop]).finally(()=>{
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',abort);
+  });
+}
+
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
 export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
-  return async (current = () => ({}), refreshScores = false, onPreview) => {
+  return async (current = () => ({}), refreshScores = false, onPreview, signal) => {
     const fromWorkspace = () => {
       const {snapshot, analysis} = current() || {};
       return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
@@ -22,39 +42,61 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       analysis:null,
     } : null;
     const withScores=async inputs=>{
+      const reads=new AbortController();
+      const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
+      let verified=inputs.analysis;
       try {
-        const fresh=await drive.readAnalysis(inputs.snapshot);
+        const fresh=await waitForReport(drive.readAnalysis(inputs.snapshot,{
+          signal:active,onVerified:value=>{verified=value;}
+        }),30000,active);
         return {...inputs,analysis:fresh};
       } catch(error) {
+        signal?.throwIfAborted();
         if ([401,403].includes(error.status))throw error;
-        return {...inputs,warning:'Оцінки недоступні.'};
-      }
+        return {...inputs,analysis:verified,warning:verified?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
+      }finally{reads.abort();}
     };
     try {
       if(refreshScores){
         const optional=async read=>{
-          try {return await read();}
-          catch(error){if([401,403].includes(error.status))throw error;return null;}
+          try {return await waitForReport(read(),10000,signal);}
+          catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;return null;}
         };
         let feedPromise,finished=false;
         const partialInputs=async(full,readError)=>{
           feedPromise??=Promise.all([
             optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
             optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
+            optional(()=>drive.readVerifiedBase?.()),
           ]);
-          const [recent,hot,tail]=await feedPromise;
+          const [recent,hot,tail,compact]=await feedPromise;
           if(!current())throw new Error('Сеанс завершено.');
           const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
           const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
           const base=full || fromWorkspace()?.snapshot;
-          const posts=new Map((base?.items || []).map(row=>[row.id,row]));
+          // Preserve an entire source row for the checksum while counting its aliases only once.
+          const posts=new Map(),aliases=new Map();
+          const add=row=>{
+            const ids=[row.id,...(Array.isArray(row.identity_aliases)?row.identity_aliases:[])];
+            const matches=ids.map(id=>aliases.get(id)).filter(id=>id!==undefined);
+            const key=matches[0]??row.id;
+            for(const duplicate of matches)if(duplicate!==key){
+              for(const alias of posts.get(duplicate)?.aliases || []){aliases.set(alias,key);ids.push(alias);}
+              posts.delete(duplicate);
+            }
+            const group=posts.get(key) || {aliases:new Set()};
+            for(const id of ids){aliases.set(id,key);group.aliases.add(id);}
+            group.row=row;posts.set(key,group);
+          };
+          for(const row of compact?.items || [])add(row);
+          for(const row of base?.items || [])add(row);
           const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
-          if(accept(recent))for(const row of recent.items || [])posts.set(row.id,row);
+          if(accept(recent))for(const row of recent.items || [])add(row);
           if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
-            for(const row of group)posts.set(row.id,row);
-          if(accept(tail))for(const {row} of tail.entries)posts.set(row.id,row);
+            for(const row of group)add(row);
+          if(accept(tail))for(const {row} of tail.entries)add(row);
           if(!posts.size)throw readError || new Error('Не вдалося завантажити архів для довідки.');
-          const partial=await withScores({snapshot:{items:[...posts.values()],packages:[],partial:true,live_sha256:head?.sha},analysis:null});
+          const partial=await withScores({snapshot:{items:[...posts.values()].map(group=>group.row),packages:[],partial:true,live_sha256:head?.sha},analysis:null});
           return partial;
         };
         // Render an interim draft during a slow replay. Only the verified
@@ -69,8 +111,8 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
         },1200);
         try{
           let full,readError;
-          try{full=await drive.readArchive();}
-          catch(error){if([401,403].includes(error.status))throw error;readError=error;}
+          try{full=await waitForReport(drive.readArchive(),45000,signal);}
+          catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;readError=error;}
           if(!current())throw new Error('Сеанс завершено.');
           if(full && !full.live_degraded && !full.partial){
             const cached=fromWorkspace();
@@ -346,7 +388,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       if(interactions.length)totals.push('Відомі взаємодії: ≥ '+interactions.reduce((n,stat)=>n+stat.total,0));
       set(card,'.sm-total',totals.join(' · '));
     }
-    set(doc,'.pn-priority',s.assessed?`Критичні — ${s.critical}, скарги — ${s.complaints}, резонанс — ${s.resonance}.`:REVIEW);
+    set(doc,'.pn-priority',s.assessed?`Критичні — ${reportFlag(s,'critical')}, скарги — ${reportFlag(s,'complaints','complaint')}, резонанс — ${reportFlag(s,'resonance')}.`:REVIEW);
     for(const [i,key,label] of [[0,'positive','Позитивний'],[1,'neutral','Нейтральний'],[2,'negative','Негативний']])
       set(doc,'.sent-lbl',`${label} — ${s.sentiment_classified ? s[key]+' / '+s.sentiment_classified : REVIEW}`,i);
     for(const [selector,key] of [['.sent-pos','positive'],['.sent-neu','neutral'],['.sent-neg','negative']]){
@@ -413,7 +455,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const p=items.get(id);if(p)set(letters,'.bi',excerpt(p)+' '+safeUrl(p.url),i);
     }
     const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
-    if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${s.complaints}, критичних повідомлень — ${s.critical}.`);
+    if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${reportFlag(s,'complaints','complaint')}, критичних повідомлень — ${reportFlag(s,'critical')}.`);
     if(attention && !s.assessed)direct(attention,'Оцінено дописів: 0 із '+s.posts);
     const risks=[...new Set([...(report.evidence.informationRisks||[]),...report.evidence.complaints])];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
@@ -486,7 +528,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
       let userDraft=false, period='daily';
-      let editRevision=0;
+      let editRevision=0, generationRequest=null;
       const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report,edited:active.edited});};
       const editState=()=>{
         edit.disabled=!ready;
@@ -558,15 +600,20 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         });
       };
       const generate=async()=>{
-        if(generateButton.disabled)return;
-        generateButton.disabled=true;
+        if(generationRequest){
+          generationRequest.abort(new Error('Генерацію скасовано.'));
+          return;
+        }
+        const controller=new AbortController();
+        generationRequest=controller;
+        generateButton.textContent='Скасувати генерацію';
         const revision=editRevision,now=new Date();
-        const valid=()=>current===session && title.isConnected && editRevision===revision;
+        const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
         const getCurrent=()=>current===session?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
         let finalized=false;
         try {
-          const templates=Promise.all([loadTemplate('daily'),loadTemplate('zvit')]);
+          const templates=waitForReport(Promise.all([loadTemplate('daily'),loadTemplate('zvit')]),15000,controller.signal);
           const present=([dailyDoc,zvitDoc],inputs,interim)=>{
             if(!valid() || (interim && finalized))return;
             const summary={}, sources=reportSources();
@@ -580,7 +627,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             userDraft=false;showGenerated(period,next);
           };
           const preview=async inputs=>present(await templates,inputs,true);
-          const [docs,inputs]=await Promise.all([templates,loadInputs?loadInputs(getCurrent,true,preview):getCurrent()]);
+          const [docs,inputs]=await Promise.all([templates,loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal),90000,controller.signal):getCurrent()]);
           finalized=true;
           if(valid())present(docs,inputs,false);
           else if(current===session && title.isConnected && editRevision!==revision){
@@ -588,11 +635,12 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             notice.textContent='Збережено відредаговану чернетку.';
           }
         }catch(e){if(current===session && title.isConnected){
-          if(generated)generated.interim=false;
+          if(generated){generated.interim=false;generated.inputs={...generated.inputs,warning:e.message};}
           notice.textContent=e.message;
         }} finally {
           finalized=true;
-          generateButton.disabled=false;
+          generationRequest=null;
+          generateButton.textContent='Згенерувати довідку';
         }
       };
       const showGenerated=(name,seq=begin())=>{

@@ -995,7 +995,7 @@ async function readLegacyAnalysis(snapshot) {
   analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
   return analysis;
 }
-export async function readAnalysis(snapshot=cached?.value) {
+export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}) {
   if (!snapshot) return null;
   const current=generation;
   let base=null, legacyError;
@@ -1005,15 +1005,18 @@ export async function readAnalysis(snapshot=cached?.value) {
     if(current!==generation || [401,403].includes(error.status))throw error;
     legacyError=error;
   }
-  const value=await readVerifiedScores(snapshot,base,current);
+  signal?.throwIfAborted();
+  if(base)onVerified?.(base);
+  const value=await readVerifiedScores(snapshot,base,current,signal,onVerified);
   if(!value && legacyError)throw legacyError;
   return value;
 }
-async function readVerifiedScores(snapshot,base,current) {
+async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   if(current!==generation)throw new Error('Сеанс завершено.');
   const files=[], seen=new Set(), cache=scoreCache;
   let token='';
   do {
+    signal?.throwIfAborted();
     if(seen.has(token)) throw new Error('Повтор сторінки оцінок TypeSafe.');
     seen.add(token);
     const next=token?{pageToken:token}:{};
@@ -1046,7 +1049,9 @@ async function readVerifiedScores(snapshot,base,current) {
   const byId=new Map(snapshot.items.map(p=>[p.id,p]));
   const assessments=Object.assign(Object.create(null),base?.assessments);
   let updated=base?.updated_at||'', applied=false;
+  const partial={...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,assessments,reports:[],updated_at:updated};
   for(const f of trusted){
+    signal?.throwIfAborted();
     if(current!==generation)throw new Error('Сеанс завершено.');
     let score=cache.get(f.name);
     if(!score){
@@ -1057,9 +1062,14 @@ async function readVerifiedScores(snapshot,base,current) {
     const post=byId.get(score.post_id);
     if(!post || score.version!=='argus-dsns-v1' || !score.assessments) continue;
     if(await rowChecksum(post,checksum)!==score.content_sha256)continue;
-    if(assessments[post.id]?.updated_at>score.updated_at)continue;
+    const scoreTime=Date.parse(score.updated_at);
+    if(!Number.isFinite(scoreTime) || Date.parse(assessments[post.id]?.updated_at)>scoreTime)continue;
+    signal?.throwIfAborted();
+    if(current!==generation)throw new Error('Сеанс завершено.');
     assessments[post.id]={...score,status:'completed'};
-    if(score.updated_at>updated)updated=score.updated_at;
+    if(!updated || scoreTime>Date.parse(updated))updated=score.updated_at;
+    partial.updated_at=updated;
+    onVerified?.(partial);
     applied=true;
   }
   if(current!==generation)throw new Error('Сеанс завершено.');
