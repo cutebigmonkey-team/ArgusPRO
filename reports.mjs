@@ -1,6 +1,6 @@
 import {assessment,topicLabels} from './analysis.mjs';
 import {archiveReport} from './archive-report.mjs';
-const REVIEW = 'Не підтверджено*';
+const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
 const text = value => typeof value === 'string' ? value : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
@@ -21,6 +21,24 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       analysis:null,
     } : null;
     const withScores=async inputs=>{
+      // A click can arrive while only the hot feed is visible. Join the existing
+      // archive read before matching scores, retaining the feed during an outage.
+      if(refreshScores && inputs.snapshot.partial){
+        let timeout;
+        try {
+          const full=await Promise.race([
+            drive.readArchive(),
+            new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),6500);}),
+          ]);
+          if(full?.items?.length && !full.live_degraded && !full.partial){
+            const ids=new Set(full.items.map(p=>p.id));
+            if(inputs.snapshot.items.every(p=>ids.has(p.id)))inputs={snapshot:full,analysis:null};
+          }
+        } catch(error){
+          if([401,403].includes(error.status))throw error;
+        } finally {clearTimeout(timeout);}
+        if(!current())throw new Error('Сеанс завершено.');
+      }
       try {
         const fresh=await drive.readAnalysis(inputs.snapshot);
         return {...inputs,analysis:fresh};
@@ -68,6 +86,8 @@ export function cleanTemplate(doc, template) {
     const parent=node.parentElement;
     if (!node.textContent.trim() || parent.closest(keep)) continue;
     const key='field-'+(++id);
+    if(parent.matches('.p-name'))parent.dataset.office=node.textContent.split('[')[0].trim();
+    if(parent.matches('.post-img-placeholder')){node.textContent='';continue;}
     node.textContent=seen.has(parent)?'':REVIEW;
     seen.add(parent);
     parent.dataset.review='true';
@@ -83,6 +103,10 @@ export function cleanTemplate(doc, template) {
   for (const img of doc.querySelectorAll('img')) {
     if (img.getAttribute('src') === 'dsns-emblem.svg') img.setAttribute('src',new URL('./report-templates/dsns-emblem.svg',location.href).href);
     else img.removeAttribute('src');
+  }
+  for(const label of doc.querySelectorAll('.inno-dsns > strong:first-child,.factcheck strong:first-child')){
+    if(label.closest('.inno-dsns'))direct(label,'Потенціал для ДСНС:');
+    else direct(label,'Фактчекінг:');
   }
   // The original Zvit footer attributes data to YouScan; this is a data-source
   // field, not a heading. Never misattribute ARGUS statistics to another system.
@@ -108,13 +132,29 @@ function sourceLink(root,selector,post) {
   direct(a,text(post.source_name)||'Джерело ARGUS');a.href=url;a.target='_blank';a.rel='noopener noreferrer';
 }
 function excerpt(post) {
-  const value=text(post?.text).trim();
+  const value=(text(post?.text)||text(post?.content)||text(post?.title)).trim();
   return value ? 'У джерелі: «'+value.slice(0,360)+(value.length>360?'…':'')+'»' : REVIEW;
+}
+function headline(post) {
+  const title=(text(post?.title)||text(post?.text)||text(post?.content)).trim().split(/[\n]|(?<=[.!?])\s/u)[0];
+  return title.length>100 ? title.slice(0,99).trimEnd()+'…' : title||REVIEW;
+}
+// Use a named detail only when the source explicitly supplies it.
+function detail(post, labels) {
+  const lines=(text(post?.text)||text(post?.content)).split(/[\n;]+/);
+  for(const line of lines){
+    const colon=line.indexOf(':');
+    if(colon<0)continue;
+    const key=line.slice(0,colon).trim().toLocaleLowerCase('uk');
+    const value=line.slice(colon+1).trim();
+    if(labels.includes(key) && value)return value.slice(0,360);
+  }
+  return REVIEW;
 }
 function fillCards(doc,selector,ids,items,fields) {
   [...doc.querySelectorAll(selector)].forEach((card,i)=>{
     const post=items.get(ids[i]);if(!post)return;
-    for(const [target,kind] of Object.entries(fields)) set(card,target,kind==='date'?date(post.published_at):kind==='source'?(text(post.source_name)||REVIEW):excerpt(post));
+    for(const [target,kind] of Object.entries(fields)) set(card,target,kind==='headline'?headline(post):kind==='date'?date(post.published_at || post.publishedAt):kind==='source'?(text(post.source_name)||REVIEW):excerpt(post));
     sourceLink(card,'a',post);
   });
 }
@@ -123,39 +163,76 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const s=report.statistics, items=new Map(snapshot.items.map(post=>{
     const score=analysis?.assessments?.[post.id];
     return [post.id,assessment(analysis,post.id) && typeof score.excerpt==='string' && score.excerpt.trim()
-      ? {...post,text:score.excerpt} : post];
+      ? {...post,text:score.excerpt,title:''} : post];
   }));
   const percent = value => value == null ? REVIEW : `${value}%`;
-  const coverage=snapshot.partial?' · За завантаженими публікаціями':'';
+  const partial=!!(snapshot.partial || snapshot.live_degraded);
+  const coverage=partial?' · За завантаженими публікаціями':'';
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString())+coverage;
   if(template==='daily') {
-    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at)+' | * — перевірити');
-    if(s.media_mentions_lower_bound>0)set(doc,'.card-val','≥ '+s.media_mentions_lower_bound,0);
+    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at));
+    if(s.media_articles>0 || s.media_mentions_lower_bound>0)
+      set(doc,'.card-val',(partial && s.media_mentions_lower_bound>0?'≥ ':'')+s.media_mentions_lower_bound,0);
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
-    const recent=!report.topics?.length && report.recent?.length;
+    if(Number.isFinite(s.reach_lower_bound)){
+      set(doc,'.card-val','≥ '+s.reach_lower_bound,3);
+      doc.querySelectorAll('.card-val')[3].title='Найбільше опубліковане охоплення одного допису за період';
+    }
+    const topics=report.daily_topics || report.topics || [];
+    const recent=!topics.length;
     [...doc.querySelectorAll('.post-card')].forEach((card,i)=>{
-      const topic=report.topics?.[i], p=items.get(recent?report.recent[i]:topic?.post_id);if(!p)return;
-      set(card,'.post-title',recent?('Без оцінки теми: '+(text(p.title)||'публікація архіву')):(topicLabels[topic.topic] || REVIEW));
+      const topic=topics[i], p=items.get(recent?report.recent?.[i]:topic?.post_id);
+      if(!p){card.hidden=i>0;if(!i)set(card,'.post-title','Теми за період не визначено');return;}
+      set(card,'.post-title',recent?headline(p):(topicLabels[topic.topic] || REVIEW));
       set(card,'.post-text',excerpt(p));set(card,'.post-source',text(p.source_name)||p.platform);
-      set(card,'.post-date',date(p.published_at));set(card,'.post-mentions',recent?p.platform:topic.count+' публікацій');
+      set(card,'.post-date',date(p.published_at || p.publishedAt));set(card,'.post-mentions',recent?p.platform:'Дописи: '+topic.count);
       set(card,'.post-footer span:last-child',safeUrl(p.url)?new URL(p.url).hostname:REVIEW);
       const source=card.querySelector('.post-footer span:last-child');if(source)source.title=safeUrl(p.url);
     });
+    const speakers=(report.speakers||[]).filter(person=>/ДСНС/iu.test(person.role));
+    [...doc.querySelectorAll('.spk-rating tbody tr')].forEach((row,i)=>{
+      const person=speakers[i];if(!person)return;
+      set(row,'td strong',person.name);set(row,'td',person.role,2);set(row,'.mentions',person.count);
+      row.querySelector('.spk-bar').style.width=(100*person.count/speakers[0].count)+'%';
+    });
+    [...doc.querySelectorAll('.spk-card')].forEach((card,i)=>{
+      const person=speakers[i];if(!person)return;
+      set(card,'.spk-name',person.name);set(card,'.spk-pos',person.role);
+      set(card,'.spk-avatar',person.name.split(/\s+/).map(word=>word[0]).join(''));
+      set(card,'.spk-count','Публікацій: '+person.count);
+      for(const [n,id] of person.ids.entries()){
+        const p=items.get(id);if(!p)continue;
+        if(!n)set(card,'.spk-row-val',headline(p),0);
+        set(card,'.spk-theses li',excerpt(p),n);
+        const li=card.querySelectorAll('.spk-sources li')[n];if(li)sourceLink(li,'a',p);
+      }
+    });
     const columns=doc.querySelectorAll('.pn-col');
-    for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'excerpt','.pn-card-text':'excerpt','.pn-date':'date'});
-    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt'});
+    for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'headline','.pn-card-text':'excerpt','.pn-date':'date'});
+    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'headline'});
     for(const [i,card] of [...doc.querySelectorAll('.inno-card')].entries()){
       const p=items.get(report.evidence.innovation[i]);if(!p)continue;
       set(card,'.inno-row-content',excerpt(p),0);
-      set(card,'.inno-card-footer span',[p.source_name,date(p.published_at)].filter(Boolean).join(' · '));
+      set(card,'.inno-row-content',detail(p,['проблема','завдання']),1);
+      set(card,'.inno-dsns',detail(p,['потенціал для дснс','застосування для дснс']));
+      set(card,'.inno-country',detail(p,['країна','розробник']));
+      set(card,'.inno-card-footer span',[p.source_name,date(p.published_at || p.publishedAt)].filter(Boolean).join(' · '));
     }
     const innovation=items.get(report.evidence.innovation[0]);
     set(doc,'.inno-summary',innovation?excerpt(innovation):'—');
     fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-what':'excerpt'});
     for(const [i,card] of [...doc.querySelectorAll('.partner-card')].entries()){
       const p=items.get(report.evidence.partners[i]);if(!p)continue;
+      const donor=detail(p,['донор','партнер','передав','передала']);
+      const delivered=detail(p,['що передано','передано','допомога']);
+      set(card,'.partner-donor-name',donor);
+      set(card,'.partner-org',detail(p,['організація']));
+      set(card,'.partner-row-val',delivered,0);
+      set(card,'.partner-row-val',detail(p,['отримувач','одержувач']),1);
       set(card,'.partner-row-val',excerpt(p),2);
+      set(doc,'.partner-sum-donor',donor,i);
+      if(delivered!==REVIEW)set(doc,'.partner-sum-what',delivered,i);
       sourceLink(card,'.partner-sources a',p);
     }
     const crisis=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
@@ -163,7 +240,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const p=items.get(crisis[i]);if(!p)continue;
       set(card,'.crisis-quote',excerpt(p));set(card,'.crisis-platform-badge',p.platform);
       set(card,'.crisis-meta span',text(p.source_name)||REVIEW,0);
-      set(card,'.crisis-meta span',date(p.published_at),1);
+      set(card,'.crisis-meta span',date(p.published_at || p.publishedAt),1);
       const risk=assessment(analysis,p.id)?.risk?.value;
       const levels={high:'Високий',medium:'Середній',low:'Низький'};
       if(Object.hasOwn(levels,risk))set(card,'.crisis-level',levels[risk]);
@@ -194,10 +271,27 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       if(bar&&s.sentiment_classified>0)bar.style.width=(100*s[key]/s.sentiment_classified)+'%';
     }
   } else {
-    set(doc,'.ph-date',period+' | * — перевірити');
+    set(doc,'.ph-date',period);
+    const available=[...(report.speakers||[])];
+    for(const person of doc.querySelectorAll('.person')){
+      const field=person.querySelector('.p-name'), office=field?.dataset.office;
+      if(!office)continue;
+      const normalized=office.toLocaleLowerCase('uk');
+      const role={'міністр':'міністр внутрішніх справ','державний секретар':'державний секретар мвс','заступник міністра':'заступник міністра внутрішніх справ'}[normalized] || normalized;
+      const index=available.findIndex(speaker=>speaker.role.toLocaleLowerCase('uk')===role);
+      direct(field,office);
+      if(index<0)continue;
+      const [speaker]=available.splice(index,1);direct(field,office+' · '+speaker.name);
+      set(person,'.val',speaker.count,0);
+      speaker.ids.forEach((id,i)=>{
+        const p=items.get(id);if(!p)return;
+        set(person,'.dh',date(p.published_at || p.publishedAt),i);
+        set(person,'.bi',excerpt(p)+' '+safeUrl(p.url),i);
+      });
+    }
     set(doc,'.m-val',number(s.posts),1);set(doc,'.m-val',number(s.engagement),2);
     set(doc,'.m-val',percent(s.negative_percent),3);
-    set(doc,'.m-val',s.sentiment_classified ? number(s.negative) : REVIEW,4);
+
     for(const [i,table] of [...doc.querySelectorAll('table.nt')].entries()){
       const tone=['positive','negative'][i], rows=report.narratives?.[tone] || [];
       set(table,'thead th',period,2);
@@ -212,7 +306,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     // verified structured evidence. Their existing slots remain marked.
     const highlights=[...new Set([...(report.evidence.top||[]),...(report.evidence.critical||[]),...(report.recent||[])])];
     [...doc.querySelectorAll('.ev > div:last-child')].forEach((el,i)=>{
-      const p=items.get(highlights[i]);if(p)direct(el,[excerpt(p),date(p.published_at),safeUrl(p.url)].join(' · '));
+      const p=items.get(highlights[i]);if(p)direct(el,[excerpt(p),date(p.published_at || p.publishedAt),safeUrl(p.url)].join(' · '));
     });
     const tv=(report.platforms||[]).find(p=>p.platform==='youtube');
     const descriptions=doc.querySelectorAll('.page:last-of-type .txt');
@@ -324,7 +418,7 @@ export function createReportsController(loadInputs) {
         doc.addEventListener('input',event=>{
           const field=event.target;
           if(!editable || !field.dataset.reportField)return;
-          field.dataset.review=String(!field.textContent.trim()||field.textContent.includes(REVIEW));
+          field.dataset.review=String(!field.textContent.trim()||field.textContent.trim()===REVIEW);
           if(active)capture();
         });
       };
@@ -357,6 +451,7 @@ export function createReportsController(loadInputs) {
           }
           const next=begin();drafts.clear();
           generated={inputs,summary};
+          if(refreshScores && inputs.snapshot===snapshot && inputs.analysis)analysis=inputs.analysis;
           userDraft=false;showGenerated(period,next);
         }catch(e){if(seq===request && current===session){
           notice.textContent=e.message;
@@ -401,7 +496,7 @@ export function createReportsController(loadInputs) {
         // Approval records review of the complete draft, including visibly
         // unresolved fields; no AI inference is promoted to a verified fact.
         editRevision++;userDraft=true;active.status='approved';editable=false;editState();capture();
-        const sourceIds=new Set([...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.recent||[])]);
+        const sourceIds=new Set([...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...(active.report.recent||[])]);
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
           sources:active.snapshot.items.filter(p=>sourceIds.has(p.id))

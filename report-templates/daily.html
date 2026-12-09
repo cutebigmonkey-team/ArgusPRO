@@ -1127,6 +1127,25 @@ body {
   .page { margin: 0; box-shadow: none; }
 }
 
+/* Keep long source names and edited figures inside their own column, including in print. */
+.cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.card, .post-card, .post-body { min-width: 0; overflow-wrap: anywhere; }
+.post-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.post-img-placeholder:empty, .post-card[hidden] { display: none; }
+.post-card-top, .post-footer { flex-wrap: wrap; }
+.post-date, .post-source { white-space: normal; }
+.post-source { min-width: 0; }
+.page { overflow-wrap: anywhere; }
+@media screen and (min-width: 801px) {
+  .page { width: min(calc(100% - 32px), 1150px); padding: 38px clamp(24px, 4vw, 56px); }
+  .post-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 12px; }
+  .post-card-top, .post-body, .post-footer { padding: 8px 10px; }
+  .post-source, .post-date, .post-footer, .card-lbl { font-size: 12px; }
+  .post-title { font-size: 14px; }
+  .post-text { font-size: 13px; line-height: 1.5; }
+  .card-val { font-size: clamp(20px, 2.2vw, 30px); }
+}
+
 /* Phone reading view; the A4 layout remains the print layout. */
 @media screen and (max-width: 800px) {
   body { background: #fff; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
