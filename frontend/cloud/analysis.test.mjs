@@ -118,3 +118,23 @@ test('verified TypeSafe reconciliation bounds concurrent hashes and retains only
   assert.equal(Object.keys(verified.assessments).length,40);
   assert.equal(Object.hasOwn(verified.assessments,'batch:17'),false);
 });
+
+test('report uses both archive origins, deduplicates and exposes partial factual metrics without AI',()=>{
+  const official={...p,id:'official',origin:'dsns',text:'ДСНС проводить навчання',likes:2};
+  const general={...p,id:'general',origin:'general',text:'ДСНС отримала гуманітарну допомогу',comments:3};
+  const innovation={...p,id:'technology',origin:'general',text:'Рятувальники випробували роботизовану технологію'};
+  const report=archiveReport({items:[official,general,innovation,general]},null,
+    {period:'7d',platform:'all',region:'all',dsns:false},new Date('2026-10-31T12:00:00Z'));
+  assert.equal(report.statistics.posts,3);
+  assert.deepEqual(report.statistics.origins,{dsns:1,general:2,unknown:0});
+  assert.equal(report.statistics.media_mentions,2);
+  assert.equal(report.statistics.engagement,5);
+  assert.equal(report.statistics.engagement_known,2);
+  assert.equal(report.statistics.engagement_complete,0);
+  assert.equal(report.statistics.assessed,0);
+  assert.equal(report.statistics.negative_percent,null);
+  assert.deepEqual(report.candidates.partners,['general']);
+  assert.deepEqual(report.candidates.innovation,['technology']);
+  assert.deepEqual(report.evidence.partners,[]);
+  assert.deepEqual(report.evidence.innovation,[]);
+});
