@@ -182,6 +182,19 @@ class Tests(unittest.TestCase):
     for platform in ('rss','telegram','facebook','vk','instagram'):
         with self.subTest(platform=platform):
             self.assertEqual(automatic_text({**self.row,'platform':platform},self.config), guidance)
+    # A nonbreaking space is common inside copied-site prose as well as
+    # between sentences. Preserve the source typography of the sent excerpt.
+    for gap in ('\u00a0', '\u202f', '  '):
+        formatted = article.replace(' ', gap)
+        self.assertEqual(automatic_text({**self.row,'text':formatted},self.config),
+                         guidance.replace(' ',gap))
+        for tail in (' Позиції підрозділу.', ' Не виконуйте ці рекомендації.', ' user@example.com'):
+            self.assertIsNone(automatic_text({**self.row,'text':formatted+tail},self.config))
+    # Plain-text feeds may flatten every paragraph and list marker.
+    flat = ' '.join(article.split())
+    self.assertEqual(automatic_text({**self.row,'text':flat},self.config), guidance)
+    for misleading in ('Не виконуйте ці рекомендації. ', '«', 'Якщо '):
+        self.assertIsNone(automatic_text({**self.row,'text':flat.replace(guidance,misleading+guidance)},self.config))
     advisory = 'Обговоріть з дітьми правила безпечної поведінки у побуті.'
     self.assertEqual(automatic_text({**self.row,'text':article.replace(guidance,advisory)},self.config),
                      advisory)
