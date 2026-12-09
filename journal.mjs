@@ -22,25 +22,34 @@ export function createJournal() {
     if(!head && last) return verified(base,'missing_head');
     if(head && (head.last<last || (head.last===last && head.sha!==digest))) return verified(base,'gap');
     if(head && head.last!==last) {
-      const pages=[];let nextUpdated;
+      const latestById=new Map();
+      let pages=0,nextUpdated;
       let cursor=head, expected=head.last;
       const total=head.last-last;
-      const report=()=>onProgress?.({verified:head.last-expected,total,pages:pages.length});
+      const report=()=>onProgress?.({verified:head.last-expected,total,pages});
       if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
            !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
            cursor.last!==expected || cursor.first<=last || cursor.first>expected) return verified(base,'incomplete');
         const page=await load(cursor);
-        if(!pages.length)nextUpdated=page.updated_at;
+        if(!pages)nextUpdated=page.updated_at;
         validateSnapshot({items:page.items,packages:[]},false);
         if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) return verified(base,'incomplete_page');
-        pages.push(page.items);
+        // Walk newest first. Retain one payload per id and its original
+        // insertion order for the alias merge, even across page boundaries.
+        for(let i=page.items.length-1;i>=0;i--){
+          const row=page.items[i], first=cursor.first+i;
+          const entry=latestById.get(row.id);
+          if(entry)entry.first=first;
+          else latestById.set(row.id,{row,first});
+        }
+        pages++;
         expected=cursor.first-1; cursor=page.previous;
         report();
       }
       if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
-      for(const page of pages.reverse()) for(const row of page) overlay.set(row.id,row);
+      for(const {row} of [...latestById.values()].sort((a,b)=>a.first-b.first)) overlay.set(row.id,row);
       last=head.last; digest=head.sha; result=null;latestUpdated=nextUpdated||base.updated_at;
     }
     if(!overlay.size) return base;
