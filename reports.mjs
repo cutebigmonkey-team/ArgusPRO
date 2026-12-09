@@ -268,23 +268,37 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       if(Object.hasOwn(levels,risk))set(card,'.crisis-level',levels[risk]);
       sourceLink(card,'.crisis-meta a',p);
     }
-    for(const [selector,platform,keys] of [
-      ['.sm-tg','telegram',['likes','comments','views']],
-      ['.sm-fb','facebook',['likes','comments','shares']],
-      ['.sm-ig','instagram',['likes','comments',null]],
-      ['.sm-tw','x',['likes','comments','shares']],
-      ['.sm-th','threads',['likes','comments','shares']],
-    ]){
-      const card=doc.querySelector(selector)?.closest('.sm-platform-card');
-      const row=report.platform_metrics?.[platform];
-      if(!card||!row)continue;
+    const platformGrid=doc.querySelector('.sm-platforms');
+    const cardTemplate=platformGrid.querySelector('.sm-platform-card').cloneNode(true);
+    const definitions=[
+      ['telegram','.sm-tg',['likes','comments','views']],
+      ['facebook','.sm-fb',['likes','comments','shares']],
+      ['instagram','.sm-ig',['likes','comments',null]],
+      ['x','.sm-tw',['likes','comments','shares']],
+      ['threads','.sm-th',['likes','comments','shares']],
+    ];
+    const fixed=new Map(definitions.map(([platform,selector,keys])=>[platform,{selector,keys}]));
+    const labels={youtube:'YouTube',tiktok:'TikTok',vk:'VK',ok:'OK',rss:'RSS',website:'Сайти',mailru:'Mail.ru',max:'MAX',gdelt:'GDELT',wordpress:'WordPress'};
+    for(const [platform,row] of Object.entries(report.platform_metrics || {})){
+      const definition=fixed.get(platform);
+      let card;
+      if(definition)card=platformGrid.querySelector(definition.selector).closest('.sm-platform-card');
+      else {
+        card=cardTemplate.cloneNode(true);
+        const header=card.querySelector('.sm-platform-head');
+        header.classList.remove('sm-tg');
+        header.style.backgroundColor='#1e3a6e';
+        direct(header,Object.hasOwn(labels,platform)?labels[platform]:platform);
+        platformGrid.append(card);
+      }
+      const keys=definition?.keys || ['likes','comments','views'];
       keys.forEach((key,i)=>{
         const stat=row[key];
-        if(stat?.known) set(card,'.sm-stat-val',(stat.known<row.posts?'≥ ':'')+stat.total,i);
+        if(stat?.known)set(card,'.sm-stat-val',(partial || stat.known<row.posts?'≥ ':'')+stat.total,i);
       });
-      const interactionStats=keys.filter(key=>['likes','comments','shares'].includes(key)).map(key=>row[key]).filter(stat=>stat?.known);
+      const interactions=[row.likes,row.comments,row.shares].filter(stat=>stat?.known);
       const totals=['Публікацій: '+(partial?'≥ ':'')+row.posts];
-      if(interactionStats.length)totals.push('Відомі взаємодії: ≥ '+interactionStats.reduce((n,stat)=>n+stat.total,0));
+      if(interactions.length)totals.push('Відомі взаємодії: ≥ '+interactions.reduce((n,stat)=>n+stat.total,0));
       set(card,'.sm-total',totals.join(' · '));
     }
     set(doc,'.pn-priority',s.assessed?`Критичні — ${s.critical}, скарги — ${s.complaints}, резонанс — ${s.resonance}.`:REVIEW);
@@ -391,13 +405,12 @@ export function createReportsController(loadInputs) {
       notice.setAttribute('role','status');preview.append(notice);
       const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;border:0';frame.hidden=true;
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
-      tools.hidden=true;
       grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
       let userDraft=false, period='daily';
       let editRevision=0;
-      const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
+      const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report,edited:active.edited});};
       const editState=()=>{
         edit.disabled=!ready;
         edit.textContent=editable?'Завершити редагування':'Редагувати';
@@ -459,12 +472,12 @@ export function createReportsController(loadInputs) {
         };
         if(typeof ResizeObserver==='function'){previewSize=new ResizeObserver(resize);previewSize.observe(doc.body);}
         resize();
-        ready=!!active;editState();approve.disabled=!active;approve.textContent=active?.status==='approved'?'Завантажити затверджену довідку':'Затвердити та завантажити';print.disabled=!active;
+        ready=!!active;editState();approve.disabled=!active || (active.manual && !active.edited);approve.textContent=active?.status==='approved'?'Завантажити затверджену довідку':'Затвердити та завантажити';print.disabled=!active;
         doc.addEventListener('input',event=>{
           const field=event.target;
           if(!editable || !field.dataset.reportField)return;
           field.dataset.review=String(!field.textContent.trim()||field.textContent.trim()===REVIEW);
-          if(active)capture();
+          if(active){editRevision++;active.edited=true;approve.disabled=false;capture();}
         });
       };
       const generate=async()=>{
@@ -496,7 +509,6 @@ export function createReportsController(loadInputs) {
           userDraft=false;showGenerated(period,next);
         }catch(e){if(seq===request && current===session){
           notice.textContent=e.message;
-          tools.hidden=!generated;
         }} finally {
           generateButton.disabled=false;
         }
@@ -514,7 +526,7 @@ export function createReportsController(loadInputs) {
         active={report:saved?.report||report,snapshot:inputs.snapshot,digest,status:saved?.status||'draft'};
         activeKey=key;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
-        tools.hidden=false;
+        dailyButton.hidden=weekButton.hidden=false;
         dailyButton.setAttribute('aria-pressed',String(name==='daily'));
         weekButton.setAttribute('aria-pressed',String(name==='zvit'));
         notice.textContent=inputs.warning||'';
@@ -547,13 +559,21 @@ export function createReportsController(loadInputs) {
         notice.textContent='Довідку завантажено.';
         approve.textContent='Завантажити затверджену довідку';
       });
+      edit.disabled=approve.disabled=print.disabled=true;
+      dailyButton.hidden=weekButton.hidden=!generated;
       if(generated)showGenerated('daily');
       else {
         const seq=request;
         // Display only the scrubbed form until Generate loads this session's posts.
         const stillBlank=()=>session===current && title.isConnected && seq===request && !generated;
         loadTemplate('daily').then(doc=>{
-          if(stillBlank())show(cleanTemplate(doc,'daily'),seq);
+          if(!stillBlank())return;
+          activeKey='manual-daily';
+          const saved=drafts.get(activeKey);
+          active={manual:true,edited:!!saved?.edited,status:saved?.status||'draft',snapshot:{items:[]},digest:null,
+            report:{template:'daily',origin:'manual',evidence:{}}};
+          userDraft=!!saved;
+          show(saved?new DOMParser().parseFromString(saved.html,'text/html'):cleanTemplate(doc,'daily'),seq);
         }).catch(error=>{
           if(stillBlank() && !notice.textContent)notice.textContent=error.message;
         });
