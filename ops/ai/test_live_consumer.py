@@ -139,6 +139,28 @@ class Tests(unittest.TestCase):
             self.db.current=None
             self.assertEqual(self.tick()['status'],'excerpt_requires_review')
             self.assertEqual(self.r.puts.count(names[0]),1)
+    def test_recurring_defers_review_then_completes_one_approved_job(self):
+        self.recurring()
+        first = {**self.ticket, 'job_key':'e'*64}
+        self.a.catalog = {'sources': []}
+        from live_policy import AUTO_FORMAT
+        # Model and policy are fixed for both claims. The first source lacks
+        # an approved excerpt, the second uses its existing individual review.
+        with patch.dict(MODEL, {'automatic_public_excerpts':AUTO_FORMAT}):
+            self.review['model_sha256'] = self.ticket['model_sha256'] = seal(MODEL)
+            first['model_sha256'] = seal(MODEL)
+            from live_egress import revalidate
+            row, _ = revalidate(self.a, self.ticket['binding'], NOW)
+            changed = {**row, 'id':'telegram:fixture/43', 'url':'https://t.me/fixture/43'}
+            head = self.a.page([changed], True)
+            first['binding'] = {**self.ticket['binding'], 'post_id':changed['id'],
+                'page':head,'proof_head':head,'row_sequence':head['first'],'content_sha256':seal(changed)}
+            with patch.object(consumer,'claim_fresh',side_effect=[first,self.ticket]) as claim:
+                result = self.tick()
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['review_counts'], {'source_registration':1})
+        self.assertEqual((claim.call_count,self.db.permits,len(self.sent)), (2,1,1))
+
     def test_default_off_no_db_archive_or_transport(self):
         self.assertEqual(self.tick({consumer.FLAG:''}),{'status':'disabled'})
         self.assertEqual((self.db.calls,self.called_archive,self.sent),([],0,[]))

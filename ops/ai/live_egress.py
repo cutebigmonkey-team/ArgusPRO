@@ -89,11 +89,16 @@ def immutable(store, kind, raw, limit):
 
 
 def process(ticket, *, archive, receipts, queue, policy, config,
-            reserve_budget_and_latch=None, send_once=None, usage_guard=None, clock=time.time):
+            reserve_budget_and_latch=None, send_once=None, usage_guard=None, clock=time.time, review_counts=None):
     if os.getenv(FLAG) != '1':
         return 'disabled'
     if reserve_budget_and_latch is None or send_once is None:
         return 'no_approved_permit_adapter'
+    def needs_review(reason):
+        if review_counts is not None:
+            review_counts[reason] = review_counts.get(reason, 0) + 1
+        return 'excerpt_requires_review'
+
     try:
         if not isinstance(ticket, dict) or set(ticket) != {
                 'job_key', 'fence', 'policy_sha256', 'model_sha256', 'binding'}:
@@ -117,12 +122,14 @@ def process(ticket, *, archive, receipts, queue, policy, config,
                 and row['id'] not in policy.get('publications', {}))
         if auto:
             if not registered_source(row, archive.read_json('sources.json')):
-                return 'excerpt_requires_review'
+                return needs_review('source_registration')
             text = automatic_text(row, config)
         else:
             text = approved_text(row, policy, seen_now)
         if text is None:
-            return 'excerpt_requires_review' if config.get('automatic_public_excerpts') == AUTO_FORMAT else 'not_authorized'
+            if config.get('automatic_public_excerpts') == AUTO_FORMAT:
+                return needs_review('automatic_excerpt' if auto else 'individual_review')
+            return 'not_authorized'
         body = request_body(text, config['model'], min(MAX_REQUEST_BYTES,max_bytes))
         request_sha = sha256(body + VERSION.encode()).hexdigest()
         fingerprint = seal(ticket)
