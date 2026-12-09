@@ -159,22 +159,56 @@ _GUIDANCE = re.compile(
     r'|Follow (?:fire|water) safety rules', re.I)
 
 
+_LAYOUT_SPACE = r'[ \t\u00a0\u202f]'
+_GUIDANCE_HEADING = r'(?:Правила' + _LAYOUT_SPACE + r'+(?:безпеки|безопасности)|Safety' + _LAYOUT_SPACE + r'+rules):'
+# A flattened feed can retain a section boundary as a heading plus bullet.
+# Require the heading at the start of a line or after sentence punctuation.
+_INLINE_GUIDANCE = re.compile(r'(?:^|(?<=[.!])' + _LAYOUT_SPACE + r'+)' + _GUIDANCE_HEADING
+                              + _LAYOUT_SPACE + r'+[•–-]' + _LAYOUT_SPACE + r'+')
+
+
+_INLINE_SENTENCE = re.compile(r'[^.!?]+[.!?](?=$|' + _LAYOUT_SPACE + r')')
+
+
+def civic_sections(text):
+    for line in text.replace('\r\n', '\n').split('\n'):
+        line = line.strip(' \t\u00a0\u202f')
+        inline = _INLINE_GUIDANCE.search(line)
+        if not inline:
+            yield line
+            continue
+        # Preserve and validate the text on both sides of the headed advice.
+        rest = line[inline.end():]
+        end = 0
+        while match := _INLINE_SENTENCE.match(rest, end):
+            sentence = re.sub(_LAYOUT_SPACE + '+', ' ', match.group()).lstrip(' ')
+            if not sentence.endswith(('.', '!')) or not _GUIDANCE.fullmatch(sentence[:-1]):
+                break
+            end = match.end()
+        if not end:
+            yield line  # The unconsumed heading and punctuation require review.
+            continue
+        yield line[:inline.start()]
+        yield rest[:end]
+        yield rest[end:]
+
+
 def civic_guidance_paragraph(text):
     excerpt = None
-    for line in text.replace('\r\n', '\n').split('\n'):
-        line = line.strip(' \t\u00a0')
-        if not line:
+    for part in civic_sections(text):
+        part = part.strip(' \t\u00a0\u202f')
+        if not part:
             continue
-        # A single list marker belongs to the layout, outside the payload.
-        line = re.sub(r'^(?:•|–|-) [ ]*', '', line)
-        if line in ('Правила безпеки:', 'Правила безопасности:', 'Safety rules:'):
+        original = re.sub(r'^[•–-]' + _LAYOUT_SPACE + r'+', '', part)
+        normalized = re.sub(_LAYOUT_SPACE + '+', ' ', original)
+        if re.fullmatch(_GUIDANCE_HEADING, normalized):
             continue
-        sentences = re.split(r'(?<=[.!])[ \t\u00a0]+', line)
+        sentences = re.split(r'(?<=[.!]) +', normalized)
         if len(sentences) <= 3 and all(
                 sentence.endswith(('.', '!')) and _GUIDANCE.fullmatch(sentence[:-1])
                 for sentence in sentences):
             if excerpt is None:
-                excerpt = line
+                excerpt = original
             continue
         for sentence in sentences:
             if not re.fullmatch(r"[^\W\d_]+(?:[’'][^\W\d_]+)*(?:(?:,? +| +[—–] +)[^\W\d_]+(?:[’'][^\W\d_]+)*)*[.!]", sentence):
