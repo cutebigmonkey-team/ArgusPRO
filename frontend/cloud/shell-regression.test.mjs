@@ -240,7 +240,7 @@ test('cabinet generates a report from the authenticated archive independently of
   const load=workspaceReportInputs(drive,e=>{denied=e;});
   assert.deepEqual(await load(),{snapshot,analysis});
   drive.readAnalysis=async()=>{throw Object.assign(new Error('unavailable'),{status:503});};
-  assert.match((await load()).warning,/Довідку сформовано за архівом/);
+  assert.match((await load()).warning,/Оцінки недоступні/);
   const expired=Object.assign(new Error('expired'),{status:401});
   drive.readAnalysis=async()=>{throw expired;};
   await assert.rejects(load,e=>e===expired);

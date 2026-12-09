@@ -176,6 +176,7 @@ html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;c
   #app-root .post-card.post-card--unread{outline:1px solid Highlight;outline-offset:-1px}
 }
 
+.reports-one-click .report-summary-box:empty { display: none; }
 .reports-one-click { display: grid; gap: 1rem; }
 .report-generation-actions { display: flex; }
 .report-generation-actions .report-toolbar-btn { min-height: 44px; }

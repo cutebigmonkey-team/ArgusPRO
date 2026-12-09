@@ -77,13 +77,13 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     }
     assert.equal(await page.evaluate(()=>window.reportReads),1);
     assert.equal(await page.locator('select').count(),0);
-    assert.match(await page.getByRole('status').textContent(),/Читаємо/);
+    assert.match(await page.getByRole('status').textContent(),/Завантаження/);
     assert(await page.locator('iframe').isHidden());
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
     assert(await generate.isDisabled());
     await page.evaluate(()=>{document.querySelector('.report-generation-actions button').click();window.finishReportRead();});
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
-    assert((await page.getByRole('status').textContent()).includes('1 з 1'));
+    assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await frame.locator('.card-val').nth(2).textContent(),'100%');
     assert.equal(await frame.locator('.sent-neg').evaluate(el=>el.style.width),'100%');
     assert.equal(await frame.locator('.top5-label').first().textContent(),'Топ-5 тем дня');
