@@ -224,7 +224,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await frame.locator('.m-val').nth(1).filter({hasText:'≥ 1'}).waitFor();
     await page.evaluate(()=>window.completeArchive());
     await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
-    assert.equal(await page.getByRole('status').textContent(),'');
+    assert.equal(await page.locator('.report-summary-box').textContent(),'');
     await page.getByRole('button',{name:'Довідка за добу'}).click();
     await frame.locator('.sm-platform-card').filter({hasText:'VK'}).filter({hasText:'Публікацій: 1'}).waitFor();
     assert.equal(await page.evaluate(()=>window.archiveReads),1);
