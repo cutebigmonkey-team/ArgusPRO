@@ -109,3 +109,130 @@ test('verified live score reaches sentiment and report, and an edited post loses
   await assert.rejects(drive.readAnalysis(snapshot));
   catalogStatus=200;assert.equal(await drive.readAnalysis(snapshot),null);
 });
+
+test('exact score evidence fills partial reports, preserves current rows and rejects changed evidence',async t=>{
+  const folder='folder_ident_12345', owner='fixture-owner';
+  const archived={...row,sample:false,published_at:'2026-12-09T01:55:49+02:00',likes:2};
+  const baseScore={post_id:archived.id,version:'argus-dsns-v1',updated_at:'2026-12-09T17:00:00Z',
+    content_sha256:hash(JSON.stringify(sorted(archived))),assessments:{sentiment:{value:'negative'}},archive_row:archived};
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  let exported=baseScore, trusted=true;
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname,raw=JSON.stringify(exported),sum=hash(raw);
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null});
+    if(path==='/api/drive/score-page')return Response.json({files:[{
+      id:'verified_file_12345',name:'typesafe-score-'+'b'.repeat(64)+'-'+sum+'.json',sha256Checksum:sum,
+      owners:[{permissionId:owner}],lastModifyingUser:{permissionId:trusted?owner:'another-owner'}}]});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    if(path==='/api/drive/file/verified_file_12345/media')return new Response(raw);
+    throw new Error('Unexpected fixture request');
+  });
+  const drive=await import('./drive.mjs?score-hydration-test');await drive.passwordSignIn('tester','fixture');
+  t.after(()=>drive.clearSession());
+  const partial={items:[],partial:true},analysis=await drive.readAnalysis(partial);
+  assert.deepEqual(partial.items,[archived]);
+  const {archiveReport}=await import('./archive-report.mjs');
+  for(const period of ['24h','7d']){
+    const report=archiveReport(partial,analysis,{period,platform:'all',region:'all'},new Date('2026-12-09T17:30:00Z'));
+    assert.equal(report.statistics.assessed,1);assert.equal(report.statistics.negative,1);
+    assert.equal(report.coverage,'partial');
+  }
+  const complete={items:[]};assert.equal(await drive.readAnalysis(complete),null);assert.deepEqual(complete.items,[]);
+  const changed={...archived,text:'Edited'};
+  assert.equal(await drive.readAnalysis({items:[changed],partial:true}),null);
+  assert.equal(changed.text,'Edited');
+  const metrics={...archived,likes:99,engagement:{views:123},observed_at:'2026-12-09T17:10:00Z'};
+  const retained={items:[metrics],partial:true};
+  assert.equal((await drive.readAnalysis(retained)).assessments[archived.id].status,'completed');
+  assert.equal(retained.items[0],metrics);assert.equal(metrics.likes,99);
+  assert.equal(await drive.readAnalysis({items:[{...metrics,confidential:true}],partial:true}),null);
+  const largeRow={...archived,text:'Публічний допис '.repeat(2000)};
+  exported={...baseScore,archive_row:largeRow,content_sha256:hash(JSON.stringify(sorted(largeRow)))};
+  const size=Buffer.byteLength(JSON.stringify(exported));assert.ok(size>16384&&size<1024*1024);
+  const large={items:[],partial:true};
+  assert.equal((await drive.readAnalysis(large)).assessments[archived.id].status,'completed');
+  assert.deepEqual(large.items,[largeRow]);
+  exported={...baseScore,archive_row:{...archived,text:'Tampered'}};
+  const tampered={items:[],partial:true};assert.equal(await drive.readAnalysis(tampered),null);assert.deepEqual(tampered.items,[]);
+  exported=baseScore;trusted=false;
+  const untrusted={items:[],partial:true};assert.equal(await drive.readAnalysis(untrusted),null);assert.deepEqual(untrusted.items,[]);
+});
+
+test('recovered rows follow verified receipt time, reject tied revisions and never replace current rows',async t=>{
+  const folder='folder_ident_12345',owner='fixture-owner';
+  const older={...row,text:'Older revision'},newer={...row,text:'Newer revision'};
+  const score=(archive_row,updated_at,sentiment)=>({post_id:row.id,version:'argus-dsns-v1',updated_at,
+    archive_row,content_sha256:hash(JSON.stringify(sorted(archive_row))),assessments:{sentiment:{value:sentiment}}});
+  const oldScore=score(older,'2026-12-09T16:00:00Z','positive');
+  const newScore=score(newer,'2026-12-09T17:00:00Z','negative');
+  let values=[];
+  const fixtures=()=>values.map((value,i)=>{
+    const raw=JSON.stringify(value),sum=hash(raw);
+    return {raw,file:{id:'verified_file_1234'+i,name:'typesafe-score-'+String(i+1).repeat(64)+'-'+sum+'.json',
+      sha256Checksum:sum,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner}}};
+  });
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname,files=fixtures();
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null});
+    if(path==='/api/drive/score-page')return Response.json({files:files.map(x=>x.file)});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    const file=files.find(x=>path==='/api/drive/file/'+x.file.id+'/media');
+    if(file)return new Response(file.raw);
+    throw new Error('Unexpected fixture request');
+  });
+  const drive=await import('./drive.mjs?recovered-revisions');await drive.passwordSignIn('tester','fixture');
+  t.after(()=>drive.clearSession());
+  for(const order of [[oldScore,newScore],[newScore,oldScore]]){
+    values=order;
+    const snapshot={items:[],partial:true},result=await drive.readAnalysis(snapshot);
+    assert.deepEqual(snapshot.items,[newer]);
+    assert.equal(result.assessments[row.id].assessments.sentiment.value,'negative');
+  }
+  values=[oldScore,newScore];
+  const current={...row,text:'Current authoritative revision'},snapshot={items:[current],partial:true};
+  assert.equal(await drive.readAnalysis(snapshot),null);assert.equal(snapshot.items[0],current);
+  const tied={...oldScore,updated_at:newScore.updated_at};
+  for(const order of [[tied,newScore],[newScore,tied]]){
+    values=order;
+    const snapshot={items:[],partial:true},result=await drive.readAnalysis(snapshot);
+    assert.deepEqual(snapshot.items,[]);assert.equal(result.assessments[row.id],undefined);
+  }
+  values=[tied,newScore,{...newScore,updated_at:'2026-12-09T18:00:00Z'}];
+  const resolved={items:[],partial:true},result=await drive.readAnalysis(resolved);
+  assert.deepEqual(resolved.items,[newer]);assert.equal(result.assessments[row.id].updated_at,'2026-12-09T18:00:00Z');
+});
+
+test('live scores become usable while the legacy TypeSafe catalog is stalled',async t=>{
+  const folder='folder_ident_12345',owner='fixture-owner';
+  const score={post_id:row.id,version:'argus-dsns-v1',updated_at:'2026-12-09T17:00:00Z',
+    content_sha256:hash(JSON.stringify(sorted(row))),assessments:{sentiment:{value:'negative'}}};
+  const raw=JSON.stringify(score),sum=hash(raw);
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  let release,ready,timer;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const verified=new Promise(resolve=>{ready=resolve;});
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json'){await gate;return Response.json({file:null});}
+    if(path==='/api/drive/score-page')return Response.json({files:[{
+      id:'verified_file_12345',name:'typesafe-score-'+'b'.repeat(64)+'-'+sum+'.json',sha256Checksum:sum,
+      owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner}}]});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    if(path==='/api/drive/file/verified_file_12345/media')return new Response(raw);
+    throw new Error('Unexpected fixture request');
+  });
+  const drive=await import('./drive.mjs?live-before-catalog');await drive.passwordSignIn('tester','fixture');
+  let finished=false;
+  const reading=drive.readAnalysis({items:[row],partial:true},{onVerified:value=>ready(value)}).finally(()=>{finished=true;});
+  try{
+    const value=await Promise.race([verified,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('live score waited for legacy catalog')),1000);})]);
+    assert.equal(value.assessments[row.id].status,'completed');assert.equal(finished,false);
+  }finally{clearTimeout(timer);release();await reading;drive.clearSession();}
+});
