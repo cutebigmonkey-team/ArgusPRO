@@ -304,9 +304,10 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
     await page.getByRole('button',{name:'Редагувати',exact:true}).click();
-    await frame.locator('.m-val').nth(1).fill('Ручне значення');
+    const editedMetric=frame.locator('.m-val').nth(1).locator('[data-report-field]').first();
+    await editedMetric.fill('Ручне значення');
     await page.evaluate(()=>reports.update({...window.recoveredArchive,items:[]},null,{completeAt:Date.now()}));
-    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'Ручне значення');
+    assert.equal(await editedMetric.textContent(),'Ручне значення');
 
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
