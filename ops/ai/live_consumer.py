@@ -306,7 +306,7 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
                               guard, input_bound, recurring, transport_factory, review_counts)
         # Only this outcome is guaranteed to precede every reservation attempt.
         # Keep time for the next candidate's independent pre-send validation.
-        if status != 'excerpt_requires_review' or time.monotonic() + 45 >= deadline:
+        if status not in ('excerpt_requires_review', 'awaiting_current_capture') or time.monotonic() + 45 >= deadline:
             break
     result = {'status': status, 'reconciled': repaired}
     if review_counts:
@@ -368,6 +368,15 @@ def assess_claim(db, review, model, job, archive, receipts, queue, policy,
                       SET lease_until=to_timestamp(published_at+%s+2)
                       WHERE job_key=%s AND fence=%s AND state='leased' AND request_sha IS NULL""",
                    (REPORT_WINDOW_SECONDS,job['job_key'],job['fence']))
+    if status=='awaiting_current_capture':
+        # This outcome is returned strictly before reservation. Keep the same
+        # job, fence and immutable binding; an actual later capture can revive
+        # its eligibility without admission acquiring queue UPDATE privileges.
+        guard()
+        db.execute(f"""UPDATE {SCHEMA}.argus_typesafe_queue
+                      SET lease_until=clock_timestamp()+interval '15 minutes'
+                      WHERE job_key=%s AND fence=%s AND state='leased' AND request_sha IS NULL""",
+                   (job['job_key'],job['fence']))
     if status=='no_valid_permit' and budget_denied:status='recurring_budget_wait'
     if status=='provider_unknown_do_not_retry' and not transport_started:
         status='reserved_no_transport'
@@ -387,7 +396,7 @@ def child():
         with closing(connect(review)) as db:
             result=tick(db,review,model)
         report(result)
-        return 0 if result['status'] in ('completed','excerpt_requires_review','no_eligible_job','consumer_singleton_busy','no_valid_permit','recurring_budget_wait') else 21
+        return 0 if result['status'] in ('completed','excerpt_requires_review','awaiting_current_capture','no_eligible_job','consumer_singleton_busy','no_valid_permit','recurring_budget_wait') else 21
     except Exception:
         report({'status':'consumer_blocked_or_unconfirmed'})
         return 21

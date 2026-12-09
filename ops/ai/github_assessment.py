@@ -20,7 +20,7 @@ BATCH_SECONDS = 300
 JOB_PROCESSING_SECONDS = 390
 BATCH_DEADLINE = 'ARGUS_TYPESAFE_GITHUB_BATCH_DEADLINE'
 SAFE_STOPS = {'excerpt_requires_review', 'no_eligible_job', 'consumer_singleton_busy',
-              'no_valid_permit', 'recurring_budget_wait'}
+              'no_valid_permit', 'recurring_budget_wait', 'awaiting_current_capture'}
 
 
 def consumer_batch(limit=MAX_BATCH, *, run=subprocess.run, clock=time.monotonic, wall_clock=time.time):

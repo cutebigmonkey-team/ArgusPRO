@@ -64,6 +64,10 @@ class DB:
         if 'SET lease_until=to_timestamp' in q:
             assert self.permits == 0 and 'request_sha IS NULL' in q
             return Shim()
+        if "SET lease_until=clock_timestamp()+interval '15 minutes'" in q:
+            assert self.permits == 0 and "state='leased' AND request_sha IS NULL" in q
+            assert 'SET binding' not in q and "SET state=" not in q
+            return Shim()
         if 'WITH candidate AS' in q:
             if self.current or self.permits:return Shim()
             self.current=self.test.claim
@@ -160,6 +164,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['status'], 'completed')
         self.assertEqual(result['review_counts'], {'source_registration':1})
         self.assertEqual((claim.call_count,self.db.permits,len(self.sent)), (2,1,1))
+
+    def test_recurring_missing_capture_defers_without_reservation_and_continues(self):
+        self.recurring()
+        first = {**self.ticket, 'job_key': 'e'*64}
+        with patch.dict(os.environ, FLAGS), patch.object(consumer, 'Queue', Ack), \
+                patch.object(consumer, 'claim_fresh', side_effect=[first, self.ticket]) as claim, \
+                patch.object(consumer, 'process', side_effect=['awaiting_current_capture', 'completed']):
+            result = consumer.tick(self.db, self.review, MODEL, archives=self.archives,
+                                   transport_factory=self.transport)
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(claim.call_count, 2)
+        self.assertEqual((self.db.permits, self.sent), (0, []))
+        self.assertEqual(sum("interval '15 minutes'" in query for query in self.db.calls), 1)
 
     def test_default_off_no_db_archive_or_transport(self):
         self.assertEqual(self.tick({consumer.FLAG:''}),{'status':'disabled'})
