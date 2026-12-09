@@ -137,7 +137,8 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
-    assert.match(await frame.locator('.ph-date').textContent(),/За завантаженими/);
+    const periods=await frame.locator('.ph-date').allTextContents();
+    assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
 
     // With no authorized rows and Drive offline, the original scrubbed template stays visible.
