@@ -36,12 +36,12 @@ def validate_hashes(values):
     if not isinstance(values, list) or len(values) != 7:
         raise ValueError('invalid_scope')
     hashes = [sha(value) for value in values]
-    if hashes[5] != seal(policy.MODEL):
-        raise ValueError('sealed_model_changed')
+    policy.model_for_hash(hashes[5])
     return hashes
 
 
 def run_worker(mode, hashes):
+    model = policy.model_for_hash(hashes[5])
     folder = valid_id(os.environ['ARGUS_DRIVE_FOLDER_ID'])
     if policy.digest(folder.encode()) != sha(os.environ['ARCHIVE_FOLDER_SHA256']):
         raise ValueError('registered_archive_changed')
@@ -67,7 +67,7 @@ def run_worker(mode, hashes):
     os.environ.update({
         consumer.FLAG: '1', consumer.EGRESS_FLAG: '1', consumer.PERMIT_FLAG: '1', consumer.RECURRING: '1',
         consumer.PREFIX+'SEAL': canonical(review).decode(), consumer.PREFIX+'SEAL_SHA256': seal(review),
-        consumer.PREFIX+'MODEL_CONFIG': canonical(policy.MODEL).decode(),
+        consumer.PREFIX+'MODEL_CONFIG': canonical(model).decode(),
         consumer.PREFIX+'ARCHIVE_FOLDER_ID': store.root, consumer.PREFIX+'RECEIPTS_FOLDER_ID': receipts.root,
     })
     if mode == 'publish':
@@ -75,7 +75,7 @@ def run_worker(mode, hashes):
         usage = dict(count=0, input_tokens=0, output_tokens=0)
         try:
             with closing(consumer.connect(review)) as db:
-                count = publish(db,review,store,receipts,policy.MODEL,usage=usage)
+                count = publish(db,review,store,receipts,model,usage=usage)
         finally:
             # A later export failure can follow a successful immutable readback.
             # One microdollar per thousand tokens equals one nanodollar per token.

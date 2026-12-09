@@ -115,3 +115,12 @@ jobs:
             -f ops/ai/install_continuous_budget.sql -f ops/ai/install_budget_roles.sql -f ops/ai/test_continuous_budget.sql
           psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname owner_fixture \
             -f ops/ai/install_admission_recovery.sql -f ops/ai/test_admission_recovery.sql
+
+      - name: Verify explicit public-news model transition preserves all spending and holds
+        env:
+          PGPORT: ${{ job.services.pg.ports[5432] }}
+          PGPASSWORD: disposable_canary_test_only
+        run: |
+          PYTHONPATH=ops/ai python3 -B -m unittest discover -s ops/ai -p 'test_public_model_transition.py' -v
+          psql -X -v ON_ERROR_STOP=1 --host 127.0.0.1 --user postgres --dbname owner_fixture \
+            -f ops/ai/install_public_model_transition.sql -f ops/ai/test_public_model_transition.sql

@@ -1,13 +1,20 @@
 """Publish verified classifications to the archive readers without exposing excerpts or receipts."""
 import json
+import os
 import re
+import sys
+from pathlib import Path
+from contextlib import closing
 from datetime import datetime, timezone
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'drive'))
 from feed_journal import read_page
 from live_policy import automatic_text
 from typesafe import VERSION, request_body
 from hashlib import sha256
 from live_consumer import SCHEMA, SessionFence, verify_scope
+from live_consumer import (PREFIX as CONSUMER_PREFIX, FLAG as CONSUMER_FLAG, EGRESS_FLAG, PERMIT_FLAG,
+                           connect, connect_archives, sealed_configuration)
 from live_egress import checked_normalized
 from live_queue import (MAX_RECEIPT, MAX_RESULT, POST_ID, QUEUE_FORMAT, RECEIPT_FORMAT, canonical, checked_bytes,
                         revision, seal, sha, ticket)
@@ -104,3 +111,36 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         if count == 16:
             break
     return count
+
+
+def main():
+    """Bounded publication child for the recurring worker, with no provider key."""
+    usage = dict(count=0,input_tokens=0,output_tokens=0)
+    try:
+        if any(os.getenv(name) for name in
+               (CONSUMER_PREFIX+'PROVIDER_KEY',CONSUMER_FLAG,EGRESS_FLAG,PERMIT_FLAG)):
+            raise ValueError('publisher_transport_binding')
+        review, model = sealed_configuration()
+        if review['format'] != 'argus-typesafe-consumer-recurring-v1':
+            raise ValueError('publisher_recurring_scope_required')
+        with closing(connect(review)) as db:
+            guard = SessionFence(db)
+            if not guard.owned:
+                print('{"status":"score_export_singleton_busy"}',flush=True)
+                return 0
+            guard()
+            verify_scope(db,review)
+            archive, receipts = connect_archives(guard,review)
+            publish(db,review,archive._store,receipts.store,model,usage=usage)
+        print(json.dumps({'status':'scores_published',**usage},separators=(',',':')),flush=True)
+        return 0
+    except Exception:
+        # Keep failures and unconfirmed writes eligible for an immutable export
+        # retry, without exposing private rows or retrying provider transport.
+        print(json.dumps({'status':'score_export_blocked_or_unconfirmed',**usage},
+                         separators=(',',':')),flush=True)
+        return 21
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -80,3 +80,23 @@ All registered platforms share that consent rule. Admission also requires a
 writer-verified original live publication with an exact date. The collector
 has no anonymous WhatsApp message reader. A channel invitation, search
 preview, undated stream, or incomplete caption cannot supply that proof.
+
+## Registered public publications, version 2
+
+`argus-public-registered-posts-v2` restores the explicitly authorized public
+archive scope inside the same protected consumer. It sends only the complete
+stored publication text, including ordinary public reporting, names, dates,
+places, quotations and criticism. Attachments, comments, archive metadata,
+derived video text and retained previews are not part of the request.
+
+The exact publisher registration, canonical key, first-insert writer proof,
+publication window and private policy are verified before reservation. Existing
+individual refusals still take precedence. Private, internal, confidential,
+restricted, incomplete, estimated and credential-bearing inputs remain blocked.
+Oversized bodies go to review before reservation; text is never truncated.
+
+Both sealed v1 and v2 configurations are supported during rollout. Code
+deployment alone keeps the current database binding. An explicitly authorized
+atomic model transition activates v2 while retaining all legacy request denies,
+debits, checkpoint and existing queue states. The ordinary recent admission
+creates distinct v2 queue jobs without releasing or rewriting v1 review holds.

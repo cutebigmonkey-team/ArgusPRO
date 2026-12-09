@@ -118,6 +118,11 @@ class ContinuousBudget(unittest.TestCase):
             runner.supervise('enroll')
             with patch.dict(runner.ENV,{},clear=True):
                 runner.supervise('renew')
+                # A separately authorized model transition keeps the same
+                # renewal account, limits, liabilities and registration.
+                binding = control['binding']
+                control['binding'] = (*binding[:5], b.seal(b.PUBLIC_MODEL), *binding[6:])
+                runner.supervise('renew')
         checkpoint.assert_called_once()
         self.assertEqual(control['starts'],1)
         self.assertEqual(captured[0],captured[1])
