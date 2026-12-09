@@ -21,7 +21,7 @@ from drive_store import DriveStore, service_from_info, valid_id
 from feed_journal import HEAD
 from live_queue import MAX_ROWS, Queue, descriptor, sha
 from live_recovery import RecoveryEdges, recover_prefix
-from live_selector import MAX_JOBS, discover_batches
+from live_selector import MAX_JOBS, discover_batches, recent_jobs
 
 FLAG='ARGUS_TYPESAFE_ADMISSION_RUNNER'
 PREFIX='ARGUS_TYPESAFE_ADMISSION_'
@@ -34,7 +34,8 @@ EXIT_UNCERTAIN=22
 READ_PAGE_NAME=re.compile(r'live-[a-f0-9]{64}[.]json')
 HOST=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9.-]{0,251}[a-zA-Z0-9]')
 CHILD_MARKER='ARGUS_TYPESAFE_ADMISSION_CHILD'
-ENV=(FLAG,PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DRIVE_OAUTH',PREFIX+'DRIVE_FOLDER_ID',
+RECHECK = PREFIX + 'RECHECK_RECENT'
+ENV=(FLAG,RECHECK,PREFIX+'DSN',PREFIX+'DB_HOST',PREFIX+'DRIVE_OAUTH',PREFIX+'DRIVE_FOLDER_ID',
      PREFIX+'POLICY_SHA256',PREFIX+'MODEL_SHA256',PREFIX+'DB_SSLROOTCERT',
      'PATH','HOME','LANG','LC_ALL','TZ','SSL_CERT_FILE','SSL_CERT_DIR')
 TRANSIENT_SQL_STATES={'40001','40P01','53300','55006','55P03','57014','57P01','57P02','57P03'}
@@ -142,6 +143,22 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None
     return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha)
 
 
+def recheck_recent(archive, queue, policy, model, now):
+    checkpoint = queue.checkpoint()
+    if checkpoint is None:
+        return {'status': 'needs_verified_bootstrap'}
+    head, activated = checkpoint
+    if archive.read_json(HEAD) != head:
+        return {'status': 'recheck_deferred_head_advanced'}
+    jobs, pages, rows = recent_jobs(archive, descriptor(head), activated, now)
+    queued = 0
+    for offset in range(0, len(jobs), MAX_SQL_ROWS):
+        batch = jobs[offset:offset + MAX_SQL_ROWS]
+        queued += queue.enqueue_recent(head, batch, policy_sha256=policy, model_sha256=model)
+    return {'status': 'recent_rechecked', 'pages': pages, 'rows_examined': rows,
+            'eligible': len(jobs), 'queued': queued}
+
+
 def enqueue_batches(queue,expected,batches,policy_sha,model_sha):
     eligible=queued=0
     for target,jobs in batches:
@@ -224,6 +241,9 @@ def child(*, catch_up=False):
                     if result['status'] != 'recovery_pending' or not result['pages_verified'] or attempt == 4:
                         break
                     report(result)
+                if catch_up and os.getenv(RECHECK) == '1' and result['status'] in ('up_to_date','committed'):
+                    report(result)
+                    result = recheck_recent(archive, queue, policy, model, int(time.time()))
         except psycopg.Error as error:
             state=error.sqlstate
             if (state in TRANSIENT_SQL_STATES or (state and state.startswith('08'))

@@ -37,7 +37,7 @@ class RecoveryTest(unittest.TestCase):
         self.queue = Queue((self.drive.head,NOW-6000))
         self.seed = self.drive.head
         self.edges = Edges()
-        with patch('test_live_admission_runner.NOW', NOW-1200):
+        with patch('test_live_admission_runner.NOW', NOW-8*86400):
             for _ in range(8):
                 self.drive.add('expired')
         self.drive.add('fresh')

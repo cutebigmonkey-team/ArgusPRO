@@ -85,7 +85,7 @@ class TestPoll(unittest.TestCase):
     def test_catch_up_validates_long_ancestry_and_queues_only_fresh(self):
         self.q.cp = (self.d.head, NOW-8000)
         for _ in range(20):
-            with patch(__name__+'.NOW', NOW-1200):
+            with patch(__name__+'.NOW', NOW-8*86400):
                 self.d.add('old')
         self.d.add('fresh')
         with patch.dict(os.environ, {runner.FLAG:'1'}):
@@ -96,6 +96,28 @@ class TestPoll(unittest.TestCase):
         self.assertEqual(result, {'status':'committed','queued':1,'eligible':1})
         self.assertEqual(self.q.cp[0], self.d.head)
         self.assertEqual(self.q.jobs[0][1]['published_at'], NOW-1)
+
+    def test_delayed_social_first_insert_and_bounded_recheck(self):
+        from live_egress import revalidate
+        from live_selector import recent_jobs
+        posted = NOW - 7200
+        self.q.cp = (self.d.head, posted)
+        self.d.add('social', platform='x', social_key='x:654', source_url='https://x.com/fixture',
+                   url='https://x.com/fixture/status/654', published_at=utc(posted))
+        with patch.dict(os.environ, {runner.FLAG:'1'}):
+            result = runner.poll(self.d, self.q, POLICY, MODEL, now=NOW, catch_up=True)
+        self.assertEqual(result['queued'], 1)
+        binding = self.q.jobs[0][1]
+        self.assertEqual(revalidate(self.d, binding, NOW)[0]['id'], 'x:654')
+        # The same revision and current head can be reused after the old
+        # worker already committed a zero-job batch at this position.
+        self.assertEqual(recent_jobs(self.d, self.d.head, posted, NOW)[0], self.q.jobs)
+        self.assertEqual(recent_jobs(self.d, self.d.head, posted, posted + 7*86400+1)[0], [])
+        self.assertEqual(recent_jobs(self.d, self.d.head, posted+1, NOW)[0], [])
+        self.d.add('edit', platform='x', social_key='x:654', live=False)
+        self.assertEqual(recent_jobs(self.d, self.d.head, posted, NOW)[0], [])
+        self.assertEqual(runner.recheck_recent(self.d,self.q,POLICY,MODEL,NOW)['status'],
+                         'recheck_deferred_head_advanced')
 
     def test_catch_up_rejects_an_old_page_with_wrong_hash(self):
         self.d.add('first')

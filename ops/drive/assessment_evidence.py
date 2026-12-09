@@ -8,6 +8,7 @@ from drive_store import encoded
 
 FORMAT='argus-typesafe-archive-first-insert-v1'
 MAX_COLLECTION_AGE=600
+REPORT_WINDOW_SECONDS = 7 * 24 * 60 * 60
 _ROOT=r'https://t\.me/(?:s/)?'
 _PROFILE=re.compile(_ROOT+r'([a-z0-9_]{1,64})/?',re.ASCII|re.IGNORECASE)
 _POST=re.compile(_ROOT+r'([a-z0-9_]{1,64})/([1-9][0-9]{0,19})/?',re.ASCII|re.IGNORECASE)
@@ -213,13 +214,13 @@ def native_public_row(row):
     return key is not None and row['id'] == platform + ':' + key
 
 
-def verified_page(page,now):
+def verified_page(page,now,*,max_social_age=MAX_COLLECTION_AGE):
     """Only call after read_page has checked the descriptor within anchored ancestry."""
     telegram=_read_proof(page,now,'assessment_provenance',FORMAT,exact_public_row)
     social=_read_proof(page,now,'social_assessment_provenance',SOCIAL_FORMAT,social_public_row)
     native = _read_proof(page, now, NATIVE_FIELD, NATIVE_FORMAT, native_public_row)
     return {**telegram, **{key: posted for key, posted in (social | native).items()
-                           if now-posted <= MAX_COLLECTION_AGE}}
+                           if now-posted <= max_social_age}}
 
 
 def _read_proof(page,now,field,version,valid_row):

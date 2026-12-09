@@ -17,8 +17,7 @@ from live_queue import (
     descriptor, digest, integer, seal, sha,
 )
 from live_selector import MAX_PAGES, MAX_ROWS, Meter
-from push_provenance import MAX_AGE
-from assessment_evidence import verified_page
+from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from live_policy import AUTO_FORMAT, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
 
@@ -53,9 +52,9 @@ def revalidate(store, binding, now):
             row = page['items'][offset]
             if any(r['id'] == binding['post_id'] for r in page['items'][offset+1:]):
                 raise AuthorityError('superseded')
-            publication=verified_page(page,now).get(binding['post_id'])
+            publication=verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS).get(binding['post_id'])
             if (row['id'] != binding['post_id'] or row.get('source_id') != binding['source_id']
-                    or publication != binding['published_at'] or not now-MAX_AGE <= publication <= now
+                    or publication != binding['published_at'] or not now-REPORT_WINDOW_SECONDS <= publication <= now
                     or content_hash(row) != binding['content_sha256']):
                 raise AuthorityError('binding_mismatch')
             if store.read_json(HEAD) != head:
@@ -144,7 +143,7 @@ def process(ticket, *, archive, receipts, queue, policy, config,
         if archive.read_json(HEAD) != head:
             return 'head_changed_after_permit_no_send'
         if auto and (not registered_source(row, archive.read_json('sources.json'))
-                     or int(clock()) - ticket['binding']['published_at'] > MAX_AGE):
+                     or int(clock()) - ticket['binding']['published_at'] > REPORT_WINDOW_SECONDS):
             return 'authority_changed_after_permit_no_send'
         if (automatic_text(row, config) if auto else approved_text(row,policy,int(clock()))) != text:
             return 'policy_expired_after_permit_no_send'
