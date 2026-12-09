@@ -336,6 +336,16 @@ body {
   line-height: 1.55;
 }
 
+.page { overflow-wrap: anywhere; }
+.m-col, .m-row > *, .two > * { min-width: 0; }
+@media screen and (min-width: 801px) {
+  .page { width: min(calc(100% - 32px), 1150px); }
+  .m-val, .m-lbl, .txt, .bi, .ri, .ev { font-size: 13px; line-height: 1.45; }
+  .nt { width: 100%; table-layout: fixed; }
+  .nt :is(th,td) { white-space: normal; font-size: 12px; }
+  .ph-date { white-space: normal; }
+}
+
 /* Phone reading view; printing still uses the original A4 stylesheet. */
 @media screen and (max-width: 800px) {
   body { background: #e8edf5; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const root=path.resolve(__dirname,'..');
 const templates=Object.fromEntries(['daily','zvit'].map(n=>[n,fs.readFileSync(path.join(root,'frontend/web/report-templates',n+'.html'),'utf8')]));
 const csp=fs.readFileSync(path.join(root,'frontend/cloud/workspace.html'),'utf8').match(/<meta http-equiv="Content-Security-Policy"[^>]+>/i)[0];
-const post={id:'test:1',platform:'rss',source_name:'Тестове джерело',url:'https://example.org/source',text:'SYNTHETIC <img src=x onerror=alert(1)> publication',published_at:'2026-10-30T10:00:00Z',files:[]};
+const post={id:'test:1',platform:'rss',source_name:'Тестове джерело',origin:'dsns',url:'https://example.org/source',text:'SYNTHETIC <img src=x onerror=alert(1)> publication',published_at:'2026-10-30T10:00:00Z',files:[]};
 const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:1792756800,end:1793361600},
   statistics:{posts:1,assessed:1,sources:1,positive:0,neutral:0,negative:1,sentiment_classified:1,positive_neutral_percent:0,negative_percent:100,critical:1,complaints:1,resonance:0,engagement:null},
   evidence:{positive:[],negative:['test:1'],critical:['test:1'],complaints:['test:1'],resonance:[],innovation:[],partners:[]},
@@ -37,7 +37,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         result.push({template,headingsSame:JSON.stringify(headings)===JSON.stringify([...source.querySelectorAll(template==='daily'?'.doc-title,.sec-title,.card-lbl,.top5-label':'.ph-title,.sec,.m-lbl')].map(e=>e.textContent)),
           structureSame:JSON.stringify(structure)===JSON.stringify([...source.body.querySelectorAll('*')].map(e=>e.tagName+':'+e.className)),stylesSame:styles===source.querySelector('style').textContent,
           fakeNames:source.body.textContent.includes('Хорунжий Олександр'),fakeNumbers:source.body.textContent.includes('47 вибухонебезпечних'),
-          fakeSentiment:source.querySelector('.sent-pos')?.style.width,unknown:source.body.textContent.includes('Не підтверджено*'),
+          fakeSentiment:source.querySelector('.sent-pos')?.style.width,unknown:!!source.querySelector('[data-review="true"]'),
           injectedImages:source.querySelectorAll('img[src="x"]').length});
       }
       const latest={items:[{...post,published_at:new Date(Date.now()-60000).toISOString()}],snapshot_sha256:'b'.repeat(64)};
@@ -70,7 +70,14 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         assert(await page.locator('body').evaluate(el=>el.scrollWidth<=document.documentElement.clientWidth+1));
         const targets=await page.getByRole('button').evaluateAll(controls=>controls.map(el=>el.getBoundingClientRect().height));
         assert(targets.every(value=>value>=44),JSON.stringify(targets));
-      } else assert.equal(dimensions.width,794);
+      } else {
+        assert(dimensions.width>794 && dimensions.width<=1150,JSON.stringify(dimensions));
+        assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
+        if(template==='daily')assert(await child.evaluate(el=>{
+          const grid=el.querySelector('.cards').getBoundingClientRect();
+          return [...el.querySelectorAll('.card-val')].every(v=>v.getBoundingClientRect().right<=grid.right+1 && v.scrollWidth<=v.clientWidth+1);
+        }));
+      }
       await page.emulateMedia({media:'print'});
       assert.equal(await child.evaluate(el=>el.getBoundingClientRect().width),794);
       await page.emulateMedia({media:'screen'});

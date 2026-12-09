@@ -12,7 +12,7 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
 function publisherMetric(item,key) {
   for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
   return null;
@@ -65,6 +65,7 @@ function postImage(item) {
 }
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
+  const reach=publisherMetric(item,'reach');
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   let text = string(item.text)||string(item.content);
@@ -82,6 +83,7 @@ export function toPost(item) {
     discoveredAt: string(item.discovered_at) || string(item.observed_at) || string(item.discoveredAt) || string(item.collectedAt),
     publicationAt: published,
     publicationDay: publicationDay(published),
+    reach:reach??0,reachKnown:reach!==null,
     text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
     provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),

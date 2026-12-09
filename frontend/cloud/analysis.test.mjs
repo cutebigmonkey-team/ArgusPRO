@@ -118,3 +118,18 @@ test('verified TypeSafe reconciliation bounds concurrent hashes and retains only
   assert.equal(Object.keys(verified.assessments).length,40);
   assert.equal(Object.hasOwn(verified.assessments,'batch:17'),false);
 });
+
+test('report blocks use period evidence, explicit quotations and publisher reach independently of views',()=>{
+  const now=new Date('2026-12-09T09:00:00Z');
+  const article={...p,published_at:'2026-12-09T07:00:00Z',text:'Речник ДСНС Іван Коваль зазначив: «Навчання з пожежогасіння завершено».',reach:100};
+  const report=archiveReport({items:[article,{...article,id:'two',reach:80},{...article,id:'unrelated',text:'Новини економіки',views:1800,reach:null}]},
+    null,{period:'24h',platform:'all',region:'all'},now);
+  assert.deepEqual(report.recent,['one','two']);
+  assert.equal(report.daily_topics[0].topic,'fire');
+  assert.equal(report.daily_topics[0].count,2);
+  assert.equal(report.speakers[0].name,'Іван Коваль');
+  assert.equal(report.speakers[0].count,2);
+  assert.equal(report.statistics.media_mentions_lower_bound,2);
+  assert.equal(report.statistics.reach_lower_bound,100);
+  assert.equal(report.statistics.negative_percent,null);
+});
