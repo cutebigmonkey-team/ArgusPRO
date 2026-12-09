@@ -60,6 +60,32 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       return result;
     },{templates,post,report});
     for(const r of results){assert(r.headingsSame,r.template+' headings');assert(r.structureSame,r.template+' structure');assert(r.stylesSame,r.template+' CSS');assert(!r.fakeNames);assert(!r.fakeNumbers);assert(r.unknown);assert.equal(r.injectedImages,0);if(r.template==='daily')assert.equal(r.fakeSentiment,'0%');}
+    const toneCases=await page.evaluate(async({templates,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const render=values=>{
+        const items=[...values.map((value,i)=>({...post,id:'tone:'+i})),{...post,id:'unassessed'}];
+        const analysis={assessments:Object.fromEntries(values.map((value,i)=>['tone:'+i,{
+          status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value},critical:{value:i===0},
+            complaint:{value:false},resonance:{value:false}}}]))};
+        const snapshot={items,partial:true};
+        const report=archiveReport(snapshot,analysis,{period:'all',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+        const daily=new DOMParser().parseFromString(templates.daily,'text/html');
+        const weekly=new DOMParser().parseFromString(templates.zvit,'text/html');
+        fillReport(daily,'daily',report,snapshot,analysis);fillReport(weekly,'zvit',report,snapshot,analysis);
+        return {criticism:weekly.querySelectorAll('.m-val')[4].textContent,
+          tone:[...daily.querySelectorAll('.sent-lbl')].map(el=>el.textContent),
+          neutral:report.statistics.neutral,critical:report.statistics.critical};
+      };
+      return {notApplicable:render(['not_applicable','not_applicable','not_applicable']),
+        uncertain:render(['not_applicable',null]),negative:render(['negative','not_applicable']),none:render([])};
+    },{templates,post});
+    assert.equal(toneCases.notApplicable.criticism,'0 (оцінено 3 із 4)');
+    assert.equal(toneCases.notApplicable.critical,1);assert.equal(toneCases.notApplicable.neutral,0);
+    assert(toneCases.notApplicable.tone.every(label=>label.includes('не застосовується до ДСНС: 3; невизначено: 0; не оцінено: 1')));
+    assert.equal(toneCases.uncertain.criticism,'0 (оцінено 1 із 3)');
+    assert(toneCases.uncertain.tone.every(label=>label.includes('не застосовується до ДСНС: 1; невизначено: 1; не оцінено: 1')));
+    assert.equal(toneCases.negative.criticism,'1 (оцінено 2 із 3)');
+    assert.equal(toneCases.none.criticism,'Немає даних');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
     const frame=page.frameLocator('iframe');
     const width=Number(process.env.REPORT_VIEWPORT||1440);
     async function verifyLayout(template) {
@@ -153,6 +179,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     if(process.env.REPORT_SCREENSHOT)await page.screenshot({path:process.env.REPORT_SCREENSHOT,fullPage:true});
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'13'}).waitFor();
+    assert.equal(await frame.locator('.m-val').nth(4).textContent(),'1 (оцінено 1 із 13)');
     assert((await frame.locator('.ev').first().textContent()).includes('SYNTHETIC'));
     assert.match(await frame.locator('.person').filter({hasText:'Командувач НГУ'}).textContent(),/Іван Коваль/);
     await verifyLayout('zvit');

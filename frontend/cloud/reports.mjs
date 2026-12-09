@@ -479,7 +479,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     const interactions=s.engagement ?? s.known_interactions;
     const lowerBound=partial || s.engagement==null;
     set(doc,'.m-val',interactions==null?REVIEW:(lowerBound?'≥ ':'')+number(interactions),2);
-    set(doc,'.m-val',reportFlag(s,'critical'),4);
+    set(doc,'.m-val',reportFlag(s,'criticism'),4);
     if(s.negative_media!=null)set(doc,'.m-val',s.negative_media,5);
     if(Number.isFinite(s.official_rebuttals))set(doc,'.m-val','Спростувань: '+s.official_rebuttals+(partial?' у вибірці':''),6);
     if(Number.isFinite(s.declaration_mentions))set(doc,'.m-val','Публікацій: '+s.declaration_mentions+(partial?' у вибірці':''),7);
@@ -539,8 +539,12 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     missing('.prop-text > strong','Офіційних спростувань не виявлено');
     missing('.factcheck > span:last-child','Окремої перевірки не зафіксовано');
     if(!s.sentiment_classified){
-      missing('.pn-card-title','Немає оцінок тональності');
-      for(const field of doc.querySelectorAll('.sent-lbl'))direct(field,field.textContent.replace(REVIEW+' '+REVIEW,REVIEW+' без оцінок'));
+      const known=Number.isInteger(s.sentiment_not_applicable) && Number.isInteger(s.sentiment_unknown);
+      const status=s.assessed && known
+        ? `не застосовується до ДСНС: ${s.sentiment_not_applicable}; невизначено: ${s.sentiment_unknown}; не оцінено: ${s.posts-s.assessed}`
+        : 'без оцінок';
+      missing('.pn-card-title',s.assessed&&known?'Немає визначеної тональності до ДСНС':'Немає оцінок тональності');
+      for(const field of doc.querySelectorAll('.sent-lbl'))direct(field,field.textContent.replace(REVIEW+' '+REVIEW,REVIEW+' '+status));
     }
     for(const card of doc.querySelectorAll('.sm-platform-card')){
       const total=card.querySelector('.sm-total');
