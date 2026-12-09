@@ -7,6 +7,8 @@ const labels=['Всі пости','ДСНС ресурси','Джерела','К
 const english=['All posts','DSNS resources','Sources','Keywords','Analytics','Comments','Maps','Television','ARGUS_AI','Analytical reports','Notifications','Settings'];
 const dictionary=Object.fromEntries([...labels.map((v,i)=>[v,english[i]]),
   ['Персоналізація','Personalization'],['Профіль','Profile'],['Довідка','Help'],['Вийти','Sign out'],['Пости','Posts'],
+  ['Період публікації','Publication period'],['Закрити','Close'],
+  ['Попередній місяць','Previous month'],['Наступний місяць','Next month'],
   ['Оновити','Refresh'],['Завантаження…','Loading…'],['Згенерувати довідку','Generate report'],['Фільтри','Filters'],
   ['Усі платформи','All platforms'],['Усі регіони','All regions'],['Усі джерела','All sources'],['Застосувати','Apply'],
   ['Скасувати','Cancel'],['Зберегти','Save'],['Скинути','Reset'],['Пошук','Search'],['Попередня','Previous'],['Наступна','Next'],
@@ -51,8 +53,10 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     const name=document.querySelector('.sidebar__user-name'),role=document.querySelector('.sidebar__user-role'),avatar=document.querySelector('.sidebar__avatar');
     const display=profileDisplayName(identity,preferences,t('Обліковий запис ARGUS','ARGUS account'));
     if(name&&name.textContent!==display)name.textContent=display;
+    if(name&&name.title!==display)name.title=display;
     const email=identity.emailAddress||'';
     if(role&&role.textContent!==email)role.textContent=email;
+    if(role&&role.title!==email)role.title=email;
     const src=preferences.avatar||identity.photoLink;
     if(avatar&&src&&avatar.querySelector('img')?.getAttribute('src')!==src){const img=el('img');img.src=src;img.alt='';img.referrerPolicy='no-referrer';avatar.replaceChildren(img);}
     if(avatar&&!src){const initials=String(display||'ARGUS').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]||'').join('').toLocaleUpperCase();if(avatar.textContent!==initials||avatar.querySelector('img'))avatar.textContent=initials;}

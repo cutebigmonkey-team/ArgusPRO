@@ -10,18 +10,21 @@ export function assessment(analysis,id) {
   const row = analysis?.assessments?.[id];
   return row?.status === 'completed' && row.version === 'argus-dsns-v1' ? row.assessments : null;
 }
+export function rowChecksum(item,checksum) {
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?
+    Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  return checksum(new TextEncoder().encode(JSON.stringify(canonical(item))));
+}
 export async function analysisForArchive(result,snapshot,checksum) {
   if(!snapshot.liveSequence && result.snapshot_sha256===snapshot.snapshot_sha256) return result;
   // The worker hashes each complete item as compact, sorted UTF-8 JSON.
   // The verified archive arrives in that key order. An edited item or a
   // representation that cannot reproduce the digest gets no assessment.
-  const assessments=Object.create(null), encoder=new TextEncoder();
-  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?
-    Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  const assessments=Object.create(null);
   let pending=[];
   const flush=async()=>{
     const checked=await Promise.all(pending.map(async([item,row])=>
-      await checksum(encoder.encode(JSON.stringify(canonical(item))))===row.content_sha256?[item.id,row]:null));
+      await rowChecksum(item,checksum)===row.content_sha256?[item.id,row]:null));
     for(const match of checked) if(match)assessments[match[0]]=match[1];
     pending=[];
   };

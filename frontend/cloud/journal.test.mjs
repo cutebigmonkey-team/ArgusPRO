@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createJournal,readRecentJournalPreview} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,createRecentFeedRetry} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
@@ -78,4 +78,98 @@ test('recent preview cannot cross an invalid head, gap or unverified page',async
   const result=await readRecentJournalPreview(ref(3),r=>{seen.push(r.last);return {items:[post],previous:ref(1)};},{now});
   assert.deepEqual(seen,[3]);
   assert.deepEqual(result,[post]);
+});
+
+test('fresh preview emits the first verified page before a slow second page', async()=>{
+  const {readRecentJournalPreview}=await import('./journal.mjs');
+  const now=Date.UTC(2026,11,4,12);
+  const row={id:'fresh',origin:'general',platform:'rss',text:'fixture',files:[],published_at:new Date(now-1000).toISOString()};
+  const first={id:'fixtureOlder1',first:1,last:1,sha:'a'.repeat(64)};
+  const head={id:'fixtureLatest2',first:2,last:2,sha:'b'.repeat(64)};
+  let release;
+  const slow=new Promise(r=>release=r), updates=[];
+  let firstReady;const emitted=new Promise(r=>firstReady=r);
+  const replay=readRecentJournalPreview(head,async descriptor=>descriptor===head
+    ? {items:[row],previous:first} : slow,
+  {now,onReady:items=>{updates.push(items.map(p=>p.id));firstReady();}});
+  await emitted;
+  assert.deepEqual(updates,[['fresh']]);
+  release({items:[{...row,id:'old',published_at:new Date(now-86400001).toISOString()}],previous:null});
+  assert.deepEqual((await replay).map(p=>p.id),['fresh']);
+});
+
+test('missing compact index recovers during an outstanding archive replay',async()=>{
+  let time=100,calls=0,finish;
+  const compact={sha:'digest',items:[{id:'fresh'}]};
+  const retry=createRecentFeedRetry(()=>{calls++;return calls===1?new Promise(r=>{finish=r;}):compact;},{now:()=>time,retryMs:12000,successMs:30000});
+  const first=retry.tryRead();
+  assert.equal(await retry.tryRead(),null);
+  finish(null);
+  assert.equal(await first,null);
+  time+=11999;
+  assert.equal(await retry.tryRead(),null);
+  time++;
+  assert.equal(await retry.tryRead(),compact);
+  time+=30000;
+  assert.equal(await retry.tryRead(),null,'unchanged data does not redraw the feed');
+  assert.equal(calls,3);
+});
+
+test('stale compact request cannot leak data or interfere after a session change',async()=>{
+  let finish,calls=0;
+  const retry=createRecentFeedRetry(()=>++calls===1?new Promise(r=>{finish=r;}):{sha:'new',items:[{id:'new-session'}]});
+  const old=retry.tryRead();
+  retry.reset();
+  assert.equal((await retry.tryRead()).items[0].id,'new-session');
+  finish({sha:'old',items:[{id:'old-session'}]});
+  assert.equal(await old,null);
+  assert.equal(await retry.tryRead(),null);
+});
+
+test('saved journal originals reach both All posts and a lagging platform without refreshing the index', async()=>{
+  const {readLiveFeedWindow,mergeLiveFeedRows}=await import('./journal.mjs');
+  const ref=n=>({id:'archivepage'+n,first:n,last:n,sha:String(n).padStart(64,'0')});
+  const row=(id,platform,origin,time)=>({id,platform,origin,text:id,files:[],url:'https://example.org/'+id,published_at:time});
+  const old=row('old','instagram','general','2025-01-01T00:00:00Z');
+  const official=row('official','rss','dsns','2026-12-05T11:02:00Z');
+  const newPost=row('new','instagram','unknown','2026-12-05T11:01:00Z');
+  const undated={...row('undated','tiktok','general',null),discovered_at:'2026-12-05T11:00:00Z'};
+  const edit={...newPost,text:'updated caption'};
+  const events=[old,newPost,undated,official,edit];
+  const calls=[];
+  const load=async cursor=>{
+    calls.push(cursor.last);
+    return {items:[events[cursor.last-1]],previous:cursor.last>1?ref(cursor.last-1):null};
+  };
+  const initial=await readLiveFeedWindow(ref(1),load);
+  const updated=await readLiveFeedWindow(ref(5),load,initial);
+  assert.deepEqual(calls,[1,5,4,3,2]);
+  assert.equal(await readLiveFeedWindow(ref(5),()=>assert.fail('unchanged journal re-read'),updated),updated);
+  const body=(items,path)=>JSON.parse(createWorkspaceData({items,packages:[]})(path)).body;
+  const rows=mergeLiveFeedRows([old],ref(1),updated);
+  const all='/api/posts?pagination=cursor&origin=all&limit=50';
+  assert.deepEqual(body(rows,all).posts.map(p=>p.id),['official','new','undated','old']);
+  assert.deepEqual(body(rows,all+'&platform=instagram').posts.map(p=>p.id),['new','old']);
+  assert.deepEqual(body(rows,all.replace('origin=all','origin=dsns')).posts.map(p=>p.id),['official']);
+  assert.equal(body(rows,all).posts[1].text,'updated caption');
+  assert.equal(body(rows,all).posts[2].publishedAt,'');
+  const seed=[{...edit,text:'later index'}];
+  assert.equal(mergeLiveFeedRows(seed,ref(6),updated),seed);
+  const first=body(rows,all.replace('limit=50','limit=2'));
+  assert.deepEqual(body(rows,all+'&cursor='+encodeURIComponent(first.nextCursor)).posts.map(p=>p.id),['undated','old']);
+  await assert.rejects(readLiveFeedWindow(ref(6),()=>({items:[old],previous:ref(2)}),updated),/журналу/);
+  await assert.rejects(readLiveFeedWindow(ref(6),()=>{throw Object.assign(new Error('denied'),{status:403});},updated),{status:403});
+  const fixed=await readLiveFeedWindow(ref(6),()=>({items:[old],previous:ref(5)}),updated);
+  assert.equal(fixed.head.last,6);
+});
+
+test('backward replay keeps the newest payload and original order for shared aliases',async()=>{
+  const ref=(first,last)=>({first,last,id:'journalpage'+last,sha:String(last).padStart(64,'0')});
+  const stamp='2026-12-09T08:00:00Z';
+  const row=(id,text,aliases=[])=>({id,text,identity_aliases:aliases,platform:'rss',files:[],observed_at:stamp});
+  const early=ref(1,2),late=ref(3,5);
+  const pages=new Map([[early,{items:[row('first','v1',['shared']),row('other','v1')],previous:null}],
+    [late,{items:[row('first','v2',['shared']),row('last','merged',['shared']),row('other','v2')],previous:early}]]);
+  const result=await createJournal()({items:[],packages:[]},late,r=>pages.get(r));
+  assert.deepEqual(result.items.map(p=>[p.id,p.text]),[['first','merged'],['other','v2']]);
 });

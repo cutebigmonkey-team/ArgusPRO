@@ -3,9 +3,11 @@
  * Secrets: ARGUS_SESSION_SECRET, ARGUS_BOOTSTRAP_TOKEN, ARGUS_DRIVE_OAUTH.
  * Vars: ARGUS_DRIVE_FOLDER_ID, ARGUS_ALLOWED_ORIGINS.
  */
+import {askClaude} from './claude.mjs';
+import {createAccountEmail} from './account-email.mjs';
 import {D1AuthStore} from './d1-store.mjs';
 import {DriveReader} from './drive.mjs';
-import {createHandler} from './handler.mjs';
+import {createHandler, cors} from './handler.mjs';
 import {createPushApi} from './push-api.mjs';
 import {D1PushStore} from './push-store.mjs';
 import {canaryPushSender,scheduledPush} from './push-scheduler.mjs';
@@ -20,12 +22,15 @@ export default {
     const allowedOrigins = String(env.ARGUS_ALLOWED_ORIGINS || 'https://argusnews.online')
       .split(',').map(value => value.trim()).filter(Boolean);
     const origin = request.headers.get('Origin') || '';
+    // A preflight negotiates browser transport, not authentication. It must
+    // not touch D1, Drive configuration or any other runtime dependency.
+    const corsHeaders = cors(origin, allowedOrigins);
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {status: 204, headers: corsHeaders});
+    }
     const unavailable = () => Response.json({error: 'auth_unavailable'}, {
       status: 503,
-      headers: allowedOrigins.includes(origin) ? {
-        'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
-        'Cache-Control': 'no-store', 'Vary': 'Origin',
-      } : {'Cache-Control': 'no-store'},
+      headers: {...corsHeaders, 'Cache-Control': 'no-store', Vary: 'Origin'},
     });
     if (!env.AUTH_DB || !/^[A-Za-z0-9_-]{10,200}$/.test(env.ARGUS_DRIVE_FOLDER_ID || '')
         || !/^\S{32,}$/.test(env.ARGUS_SESSION_SECRET || '')) return unavailable();
@@ -42,7 +47,12 @@ export default {
       store,
       drive,
       sessionSecret: env.ARGUS_SESSION_SECRET,
+      emailConfigured: Boolean(env.RESEND_API_KEY && (env.RESEND_FROM || env.RESEND_FROM_EMAIL)),
+      accountEmail: createAccountEmail({db: env.AUTH_DB, apiKey: env.RESEND_API_KEY,
+        from: env.RESEND_FROM || env.RESEND_FROM_EMAIL, ownerEmail: env.ARGUS_OWNER_RECOVERY_EMAIL,
+        ownerDigest: env.ARGUS_OWNER_RECOVERY_EMAIL_SHA256}),
       allowedOrigins,
+      claude:(messages,signal)=>askClaude(env,messages,signal),
       push: createPushApi({store:new D1PushStore(env.AUTH_DB),sender:canaryPushSender(env)}),
       bootstrapToken: env.ARGUS_BOOTSTRAP_TOKEN || '',
       secureCookies: true,

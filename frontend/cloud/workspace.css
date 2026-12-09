@@ -131,6 +131,9 @@ body.cloud-authenticated #app-root .rag-source{background:#17212c;border-color:#
 .comments-sync-notice[hidden],.feed-sync-notice progress[hidden]{display:none}
 .feed-sync-notice button[hidden]{display:none}
 .feed-sync-notice button{min-height:44px}
+.feed-sync-notice--background{gap:4px 10px;margin-block:4px;padding:4px 8px;font-size:12px}
+.feed-sync-notice--background .feed-sync-copy{display:flex;flex:1 1 160px;align-items:baseline;flex-wrap:wrap;gap:3px 7px}
+.feed-sync-notice--background progress:not([hidden]){flex:0 1 96px;width:96px;max-width:24vw;height:4px}
 
 /* Visible without restoring the top bar or moving the reader on arrival. */
 #app-root>.argus-new-chip--floating{position:fixed;z-index:80;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));min-height:44px;max-width:calc(100vw - 24px);white-space:normal;box-shadow:var(--shadow-lg)}
@@ -173,6 +176,7 @@ html.dark #app-root .feed-read-divider--new span:last-child{background:#a7d6ff;c
   #app-root .post-card.post-card--unread{outline:1px solid Highlight;outline-offset:-1px}
 }
 
+.reports-one-click .report-summary-box:empty { display: none; }
 .reports-one-click { display: grid; gap: 1rem; }
 .report-generation-actions { display: flex; }
 .report-generation-actions .report-toolbar-btn { min-height: 44px; }

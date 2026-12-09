@@ -1,11 +1,12 @@
 import {parseJson} from './json-parse.mjs';
-import {createJournal,readRecentJournalPreview} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,readLiveFeedWindow} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
-import {fileId,validateCatalog,readSnapshot} from './catalog.mjs';
-import {validateAnalysis,analysisForArchive} from './analysis.mjs';
+import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
+import {analysisForArchive,rowChecksum} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 export const AUTH_TIMEOUT_MS=12000;
 export const DRIVE_TIMEOUT_MS=20000;
+const CHAT_TIMEOUT_MS=50000;
 export const GSI_TIMEOUT_MS=8000;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
@@ -20,10 +21,11 @@ const clearLiveReplay=()=>{liveReplay.clear();liveReplayBytes=0;};
 const MAX_LIVE_REPLAY_BYTES=64*1024*1024;
 const MAX_LIVE_REPLAY_PAGES=1024;
 let registryCache=null, writeToken='', writeExpires=0;
-let analysisCache=null;
+let analysisCache=null, scoreCache=new Map(), combinedScores=null;
 let descriptiveCache=null;
 let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
 const controllers=new Set(), urls=new Set();
+let passwordResume=null;
 const config=window.ARGUS_CLOUD_CONFIG || {};
 function authBase() {
   try {
@@ -34,6 +36,7 @@ function authBase() {
   } catch { return null; }
 }
 function abortError(kind='drive') {
+  if(kind==='chat')return Object.assign(new Error('Час очікування відповіді вичерпано.'),{status:408,timeout:true});
   const message=kind==='auth'
     ? 'Сервер входу не відповів вчасно. Перевірте мережу або спробуйте знову.'
     : 'Читання архіву перевищило ліміт очікування. Інтерфейс уже доступний — оновіть стрічку пізніше.';
@@ -43,7 +46,7 @@ function networkError(kind='drive', error) {
   if(error?.name==='AbortError' || error?.timeout) return abortError(kind);
   const raw=String(error?.message || error || '');
   if(kind==='auth' && /Failed to fetch|NetworkError|DNS|NXDOMAIN|ERR_NAME|getaddrinfo|Load failed/i.test(raw)) {
-    return Object.assign(new Error('Сервер логіна auth.argusnews.online зараз недоступний (DNS або мережа). Google Sign-In працює окремо.'),{status:503, network:true});
+    return Object.assign(new Error('Не вдалося з’єднатися із сервером входу. Перевірте мережу та спробуйте ще раз.'),{status:503, network:true});
   }
   if(kind==='drive' && /Failed to fetch|NetworkError|Load failed/i.test(raw)) {
     return Object.assign(new Error('Немає відповіді від Google Drive. Інтерфейс доступний — повторіть оновлення пізніше.'),{status:503, network:true});
@@ -63,22 +66,11 @@ function withTimeout(ms, kind='drive') {
 export function emptyArchive() {
   return {items:[],packages:[],updated_at:null,snapshot_sha256:null};
 }
-export let passwordAuthReady=!!authBase();
-export async function probePasswordAuth() {
-  const base=authBase();
-  if(!base) {passwordAuthReady=false; return false;}
-  const timed=withTimeout(Math.min(AUTH_TIMEOUT_MS,4000),'auth');
-  try {
-    const response=await fetch(new URL('/health', base), {
-      method:'GET', credentials:'omit', cache:'no-store', redirect:'error', signal:timed.signal,
-    });
-    passwordAuthReady=response.ok;
-  } catch {
-    passwordAuthReady=false;
-  } finally {
-    timed.done();
-  }
-  return passwordAuthReady;
+export const passwordAuthReady=!!authBase();
+export function supportsHostedClaude() { return authMode==='password' && !!sessionToken; }
+export function askHaiku(messages,signal) {
+  if (!supportsHostedClaude()) throw new Error('Увійдіть у ARGUS.');
+  return authFetch('/api/ai/haiku',{method:'POST',payload:{messages},signal});
 }
 export function requiresPasswordChange() { return mustChangePassword; }
 export async function aiRequest(path,options={}) {
@@ -109,23 +101,34 @@ export function prepareSignIn() {
   }).finally(()=>{prepareSignIn.pending=null;});
   return prepareSignIn.pending;
 }
-export function clearSession() {
+export function cancelPasswordResume() {
+  const pending=passwordResume;
+  passwordResume=null;
+  pending?.controller.abort();
+}
+export function clearSession({revoke=false}={}) {
+  const mayHaveCookie=Boolean(token || passwordResume);
+  cancelPasswordResume();
   archiveFlight=null;
-  analysisCache=null;
+  hotFeedMemo=null;
+  platformFeedMemo.clear();
+  analysisCache=null; scoreCache=new Map(); combinedScores=null;
   descriptiveCache=null;
   const previous=sessionToken;
   token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
   generation++; journal=createJournal(); clearLiveReplay(); cached=null; registryCache=null; writeToken=''; writeExpires=0;
   for (const c of controllers) c.abort(); controllers.clear();
   for (const url of urls) URL.revokeObjectURL(url); urls.clear();
-  if(previous && authBase()) {
+  if(revoke && mayHaveCookie && authBase()) {
     void fetch(new URL('/api/auth/logout', authBase()), {
-      method:'POST', credentials:'include', cache:'no-store', redirect:'error',
-      headers:{Authorization:'Bearer '+previous},
+      method:'POST', credentials:'include', cache:'no-store', redirect:'error', keepalive:true,
+      headers:{'Content-Type':'application/json',...(previous?{Authorization:'Bearer '+previous}:{})},
+      body:'{}',
     }).catch(()=>{});
   }
 }
 export function signIn() {
+  cancelPasswordResume();
   if (!secure) return Promise.reject(new Error('Вхід дозволений лише через HTTPS.'));
   if (!ready) return Promise.reject(new Error('Власник ще не підключив сховище Argus.'));
   if (!window.google?.accounts?.oauth2) return Promise.reject(new Error('Вхід Google ще не завантажився. Спробуйте знову.'));
@@ -144,7 +147,24 @@ export function signIn() {
     oauth.requestAccessToken({prompt:'select_account'});
   });
 }
+export async function accountEmailRequest(purpose, action, body) {
+  const base=authBase();
+  if (!secure || !base) throw new Error('Захищений сервер входу недоступний.');
+  const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
+  try {
+    const response=await fetch(new URL('/api/auth/'+purpose+'/'+action,base), {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+      credentials:'omit', redirect:'error', cache:'no-store', signal:timed.signal,
+    });
+    const result=await response.json().catch(()=>({}));
+    if (!response.ok || result.ok!==true) throw new Error(
+      response.status===404 ? 'Сервер облікових записів ще оновлюється. Спробуйте пізніше.' :
+        result.error || 'Не вдалося виконати запит. Спробуйте ще раз.');
+    return result;
+  } catch(error) {timed.failed(error);} finally {timed.done();}
+}
 export async function passwordSignIn(username, password) {
+  cancelPasswordResume();
   if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
   const base=authBase();
   if (!base) throw new Error('Сервер логіна ще не підключено власником.');
@@ -174,6 +194,43 @@ export async function passwordSignIn(username, password) {
   } finally {
     timed.done();
   }
+}
+export function resumePasswordSession() {
+  const base=authBase();
+  if (!secure || !base || token) return Promise.resolve(null);
+  if (passwordResume) return passwordResume.promise;
+  const current=generation, started=Date.now(), controller=new AbortController();
+  const pending={controller,promise:null};
+  passwordResume=pending;
+  const timeout=setTimeout(()=>controller.abort(),Math.min(AUTH_TIMEOUT_MS,4000));
+  pending.promise=(async()=>{
+    try {
+      const response=await fetch(new URL('/api/auth/resume',base),{
+        method:'POST', credentials:'include', cache:'no-store', redirect:'error',
+        headers:{'Content-Type':'application/json'}, body:'{}', signal:controller.signal,
+      });
+      if (!response.ok) return null;
+      const data=await response.json();
+      if (passwordResume!==pending || controller.signal.aborted || current!==generation || token) return null;
+      if (typeof data?.session_token!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(data.session_token) ||
+          typeof data.account_id!=='string' || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(data.account_id) ||
+          !Number.isSafeInteger(data.expires_in) || data.expires_in<=0 || data.expires_in>3600 ||
+          started+data.expires_in*1000<=Date.now()) return null;
+      passwordIdentity=verifiedPasswordIdentity(data);
+      authMode='password';
+      sessionToken=data.session_token;
+      mustChangePassword=!!data.must_change_password;
+      token='password-session';
+      expires=started+data.expires_in*1000;
+      return {account_id:data.account_id,must_change_password:mustChangePassword};
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      if(passwordResume===pending)passwordResume=null;
+    }
+  })();
+  return pending.promise;
 }
 export async function changePassword(currentPassword, newPassword) {
   const base=authBase();
@@ -208,20 +265,21 @@ export function devicePushRequest(action, data) {
   const [method,path]=routes[action];
   return authFetch('/api/push/'+path,{method,payload:method==='GET'?undefined:data,limit:8*1024});
 }
-async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload}={}) {
+async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload, signal}={}) {
   const base=authBase();
   if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   if (mustChangePassword && !path.startsWith('/api/auth/')) {
     throw Object.assign(new Error('Спочатку змініть тимчасовий пароль.'),{status:403, must_change_password:true});
   }
   const current=generation;
-  const timed=withTimeout(path.startsWith('/api/auth/')?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,
-    path.startsWith('/api/auth/')?'auth':'drive');
+  const auth=path.startsWith('/api/auth/');
+  const timed=path==='/api/ai/haiku' ? withTimeout(CHAT_TIMEOUT_MS,'chat')
+    : withTimeout(auth?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,auth?'auth':'drive');
   try {
     const response=await fetch(new URL(path, base), {
       method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
       headers:{Authorization:'Bearer '+sessionToken,...(payload===undefined?{}:{'Content-Type':'application/json'})},
-      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:timed.signal,
+      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:signal?AbortSignal.any([timed.signal,signal]):timed.signal,
     });
     if (!response.ok) {
       if (response.status===401) clearSession();
@@ -337,7 +395,220 @@ async function readBaseArchive() {
 export function readVerifiedBase() {
   return readBaseArchive();
 }
-async function loadArchive(basePromise,onProgress,onRecent) {
+const MAX_RECENT_FEED=2*1024*1024;
+// Producer keeps 150 rows where they fit, degrading to 100/50 as needed.
+const MAX_RECENT_PER_ORIGIN=150;
+const precisePostTime=value=>typeof value==='string'&&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+async function verifyStartupEnvelope(envelope,now,maxBytes) {
+  const generated=Date.parse(envelope?.generated_at);
+  if(envelope?.schema!==1||typeof envelope.payload!=='string'||
+    !/^[a-f0-9]{64}$/.test(envelope.sha256||'')||!Number.isFinite(generated)||generated>now+60000)
+    throw new Error('Невірний покажчик свіжих публікацій.');
+  const head=envelope.head;
+  if(head!==null && (!fileId(head?.id)||!(/^[a-f0-9]{64}$/).test(head?.sha||'')||
+    !Number.isSafeInteger(head?.first)||!Number.isSafeInteger(head?.last)||head.first<1||head.first>head.last))
+    throw new Error('Невірний покажчик журналу.');
+  if(envelope.payload.length>maxBytes)throw new Error('Завеликий покажчик публікацій.');
+  const bytes=new TextEncoder().encode(envelope.payload);
+  if(bytes.length>maxBytes||await checksum(bytes)!==envelope.sha256)
+    throw new Error('Не збігається контрольна сума свіжих публікацій.');
+  return {payload:JSON.parse(envelope.payload),head,generatedAt:generated,sha:envelope.sha256};
+}
+async function includeFeedSupplements(envelope, feed, now, platform=null) {
+  for(const key of ['undated','unclassified']){
+    if(envelope[key]!==undefined)feed=await verifySupplement(key,envelope,feed,now,platform);
+  }
+  return feed;
+}
+async function verifySupplement(key,envelope,feed,now,platform) {
+  const extra=envelope[key];
+  const unknown=key==='unclassified';
+  const invalid=()=>new Error('Невірні додаткові публікації стрічки.');
+  if(!extra||typeof extra.payload!=='string'||!/^([0-9a-f]{64})$/.test(extra.sha256||'')||
+     extra.payload.length>MAX_PLATFORM_FEED)throw invalid();
+  const bytes=new TextEncoder().encode(extra.payload);
+  if(bytes.length>MAX_PLATFORM_FEED||await checksum(bytes)!==extra.sha256)throw invalid();
+  const group=JSON.parse(extra.payload);
+  if(!group||group.base!==envelope.sha256||!Array.isArray(group.items)||group.items.length>(unknown?50:100)||
+     (group.head===null)!==(feed.head===null)||
+     (feed.head&&(!group.head||['id','first','last','sha'].some(key=>group.head[key]!==feed.head[key]))))throw invalid();
+  validateSnapshot({items:group.items,packages:[]});
+  const ids=new Set(feed.items.map(post=>post.id));
+  const counts={general:0,dsns:0};
+  for(const post of group.items){
+    const discovered=precisePostTime(post.discovered_at);
+    let original;
+    try{original=new URL(post.url);}catch{throw invalid();}
+    const published=precisePostTime(post.published_at);
+    const validTime=post.published_at===null
+      ?Number.isFinite(discovered)&&discovered<=now
+      :unknown&&Number.isFinite(published)&&published<=now&&[null,'source','exact'].includes(post.published_at_precision??null);
+    const validOrigin=unknown?post.origin==='unknown':
+      ['general','dsns'].includes(post.origin)&&++counts[post.origin]<=50;
+    if(!post.id||ids.has(post.id)||post.sample||post.published_at_is_estimated||!validTime||!validOrigin||
+       (platform&&post.platform!==platform)||!['http:','https:'].includes(original.protocol)||
+       original.username||original.password)throw invalid();
+    ids.add(post.id);
+  }
+  return {...feed,items:[...feed.items,...group.items],
+    sha:await checksum(new TextEncoder().encode(feed.sha+extra.sha256))};
+}
+export async function verifyRecentFeed(envelope,now=Date.now()) {
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_RECENT_FEED);
+  const rows=[],ids=new Set();
+  for(const origin of ['general','dsns']){
+    const list=payload?.[origin];
+    if(!Array.isArray(list)||list.length>MAX_RECENT_PER_ORIGIN)throw new Error('Невірна сторінка свіжих публікацій.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity;
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      if(post.origin!==origin||!post.id||ids.has(post.id)||post.sample||post.published_at_is_estimated||
+        ![null,'source','exact'].includes(post.published_at_precision??null)||!Number.isFinite(date)||date>now+60000||date>prior)
+        throw new Error('Невірний запис свіжої публікації.');
+      prior=date;ids.add(post.id);
+      // The verified index is the full publication-ranked prefix, not a 24-hour sample.
+      if(date<=now)rows.push(post);
+    }
+  }
+  return includeFeedSupplements(envelope,{items:rows,...meta},now);
+}
+const MAX_HOT_FEED=4*1024*1024;
+const HOT_STARTUP_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
+export async function verifyHotFeed(envelope,now=Date.now()) {
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_HOT_FEED);
+  if(!payload?.byPlatform||Array.isArray(payload.byPlatform)||typeof payload.byPlatform!=='object' ||
+     Object.keys(payload.byPlatform).some(platform=>!HOT_STARTUP_PLATFORMS.has(platform)))
+    throw new Error('Невірні платформи покажчика.');
+  const ids=new Set();
+  function validSlice(list,origin,platform,maxRows) {
+    if(!Array.isArray(list)||list.length>maxRows)throw new Error('Невірна сторінка свіжих публікацій.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity;
+    const accepted=[];
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      if(post.origin!==origin||platform&&post.platform!==platform||!post.id||ids.has(post.id)||
+         post.sample||post.published_at_is_estimated||![null,'source','exact'].includes(post.published_at_precision??null)||
+         !Number.isFinite(date)||date>now+60000||date>prior)
+        throw new Error('Невірний запис свіжої публікації.');
+      prior=date;ids.add(post.id);
+      if(date<=now)accepted.push(post);
+    }
+    return accepted;
+  }
+  const items=[...validSlice(payload.general,'general',null,630),...validSlice(payload.dsns,'dsns',null,100)];
+  const byPlatform=new Map();
+  for(const [platform,slices] of Object.entries(payload.byPlatform)){
+    if(!slices||Array.isArray(slices)||typeof slices!=='object')throw new Error('Невірні платформи покажчика.');
+    // Absent origin means this platform had no supplemental rows for that origin.
+    byPlatform.set(platform,[
+      ...validSlice(slices.general??[],'general',platform,15),
+      ...validSlice(slices.dsns??[],'dsns',platform,15)
+    ]);
+  }
+  return includeFeedSupplements(envelope,{items,byPlatform,...meta},now);
+}
+let hotFeedMemo=null;
+export async function readHotFeed() {
+  const current=generation;
+  const mode=authMode, credential=mode==='password'?sessionToken:token;
+  const allowed=()=>current===generation&&mode===authMode&&
+    credential===(mode==='password'?sessionToken:token);
+  const record=await named('hot-feed.json');
+  if(!allowed())throw new Error('Сеанс завершено.');
+  if(!record)return null;
+  if(!fileId(record.id)||Number(record.size||0)>MAX_HOT_FEED)throw new Error('Завеликий або невірний покажчик публікацій.');
+  // Never re-download or parse a verified Drive version on later refreshes in
+  // the same authenticated session. Missing version never grants cache reuse.
+  const version=record.version?record.id+':'+record.version:null;
+  if(version&&hotFeedMemo?.version===version&&hotFeedMemo.credential===credential&&hotFeedMemo.mode===mode)return hotFeedMemo.result;
+  const bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_HOT_FEED);
+  const result=await verifyHotFeed(await parseJson(new TextDecoder().decode(bytes)));
+  if(!allowed())throw new Error('Сеанс завершено.');
+  if(version)hotFeedMemo={version,result,credential,mode};
+  return result;
+}
+const MAX_PLATFORM_FEED=1024*1024;
+const platformFeedMemo=new Map();
+export function hasPlatformFeed(platform) {return HOT_STARTUP_PLATFORMS.has(platform);}
+export async function verifyPlatformFeed(platform,envelope,now=Date.now()) {
+  if(!hasPlatformFeed(platform))throw new Error('Невідома платформа покажчика.');
+  const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_PLATFORM_FEED);
+  if(!payload||Object.keys(payload).length!==2)throw new Error('Невірна сторінка платформи.');
+  const ids=new Set(),items=[];
+  for(const origin of ['general','dsns']){
+    const list=payload[origin];
+    if(!Array.isArray(list)||list.length>150)throw new Error('Невірна сторінка платформи.');
+    validateSnapshot({items:list,packages:[]});
+    let prior=Infinity, priorId='';
+    for(const post of list){
+      const date=precisePostTime(post.published_at);
+      const fraction=typeof post.published_at==='string'
+        ?post.published_at.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'':'';
+      const micros=date*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
+      const id=typeof post.id==='string'?post.id:'';
+      // Python/SQLite use lexicographic UTF-8 byte order on timestamp ties.
+      const follows=id&&priorId&&micros===prior&&utf8IdOrder(id,priorId)>=0;
+      if(post.platform!==platform||post.origin!==origin||!id||ids.has(id)||
+         post.sample||post.published_at_is_estimated||![null,'source','exact'].includes(post.published_at_precision??null)||
+         !Number.isSafeInteger(micros)||date>now||micros>prior||follows)
+        throw new Error('Невірний запис свіжої публікації платформи.');
+      ids.add(id);items.push(post);prior=micros;priorId=id;
+    }
+  }
+  return includeFeedSupplements(envelope,{items,...meta},now,platform);
+}
+function utf8IdOrder(left,right) {
+  if(!/[\uD800-\uDFFF]/.test(left+right))return left<right?-1:left>right?1:0;
+  const a=[...left],b=[...right];
+  for(let i=0;i<Math.min(a.length,b.length);i++){
+    const cmp=a[i].codePointAt(0)-b[i].codePointAt(0);
+    if(cmp)return cmp;
+  }
+  return a.length-b.length;
+}
+export async function readPlatformFeed(platform) {
+  if(!hasPlatformFeed(platform))return null;
+  const current=generation, mode=authMode, credential=mode==='password'?sessionToken:token;
+  const check=()=>{
+    if(current!==generation||mode!==authMode||credential!==(mode==='password'?sessionToken:token))
+      throw new Error('Сеанс завершено.');
+  };
+  const record=await named('platform-feed-'+platform+'.json');
+  check();
+  if(!record)return null;
+  if(!fileId(record.id)||Number(record.size||0)>MAX_PLATFORM_FEED)
+    throw new Error('Завеликий або невірний покажчик платформи.');
+  const version=record.version?record.id+':'+record.version:null;
+  const memo=platformFeedMemo.get(platform);
+  if(version&&memo?.version===version&&memo.credential===credential&&memo.mode===mode)return memo.result;
+  const bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_PLATFORM_FEED);
+  const result=await verifyPlatformFeed(platform,await parseJson(new TextDecoder().decode(bytes)));
+  check();
+  if(version)platformFeedMemo.set(platform,{version,result,credential,mode});
+  return result;
+}
+export async function readRecentFeed() {
+  const current=generation;
+  let bytes;
+  if(authMode==='password'){
+    try {bytes=await authFetch('/api/drive/recent-feed',{raw:true,limit:MAX_RECENT_FEED});}
+    catch(error){if(error?.status!==404)throw error;}
+  }
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  if(!bytes){
+    const record=await named('recent-feed.json');
+    if(!record)return null;
+    bytes=await fetchBytes('files/'+record.id+'?alt=media',MAX_RECENT_FEED);
+  }
+  const envelope=await parseJson(new TextDecoder().decode(bytes));
+  const result=await verifyRecentFeed(envelope);
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  return {...result,envelope};
+}
+async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
   const read=journal, current=generation;
   const assertSession=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
   const pendingPages=new Map();
@@ -382,8 +653,15 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     assertSession();
     return parseJson(new TextDecoder().decode(bytes));
   }
-  if(onRecent)void headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024)))
-    .then(items=>{if(current===generation&&items.length)onRecent(items);}).catch(()=>{});
+  if(previewWindow!==undefined){
+    const result=await readLiveFeedWindow(await headPromise,readPage,previewWindow);
+    assertSession();
+    return result;
+  }
+  const preview=onRecent?headPromise.then(head=>readRecentJournalPreview(head,r=>readPage(r,2*1024*1024),{
+    onReady:(items,platforms)=>{if(current===generation&&items.length)onRecent(items,head,platforms);},
+  })):null;
+  void preview?.catch(()=>{});
   const base=await basePromise;
   try {
     const head=await headPromise;
@@ -408,6 +686,9 @@ async function loadArchive(basePromise,onProgress,onRecent) {
     if(Array.isArray(fallback.items) && fallback.items.length) return fallback;
     throw error;
   }
+}
+export function readRecentTail(previous=null) {
+  return loadArchive(null,null,null,previous);
 }
 export function readArchive(basePromise,onProgress,onRecent) {
   if (archiveFlight) return archiveFlight;
@@ -693,26 +974,109 @@ export async function submitControl(command) {
   // Receipt is NOT application: the UI must wait for the worker's durable result.
   return result.id;
 }
-export async function readAnalysis(snapshot=cached?.value) {
+async function readLegacyAnalysis(snapshot) {
   const current=generation;
   if(!snapshot) return null;
   const pointerFile = await named('typesafe-catalog.json');
   if (!pointerFile) return null;
   const pointer = await json('files/'+pointerFile.id+'?alt=media');
-  if (pointer.format !== 'argus-typesafe-catalog-v1' || !fileId(pointer.id) || !/^[a-f0-9]{64}$/.test(pointer.sha256))
-    throw new Error('Пошкоджений індекс аналітики.');
+  const {readAnalysisArtifact,validateAnalysisPointer}=await import('./typesafe-artifact.mjs');
+  if(current!==generation) throw new Error('Сеанс завершено.');
+  validateAnalysisPointer(pointer);
   let result=analysisCache?.digest===pointer.sha256?analysisCache.raw:null;
-  if(!result) {
-    const bytes = await fetchBytes('files/'+pointer.id+'?alt=media',MAX_INDEX);
-    if (await checksum(bytes) !== pointer.sha256) throw new Error('Не збігається контрольна сума аналітики.');
-    result = validateAnalysis(JSON.parse(new TextDecoder().decode(bytes)));
-  }
+  if(!result) result=await readAnalysisArtifact(pointer,(id,limit)=>{
+    if(current!==generation) throw new Error('Сеанс завершено.');
+    return fetchBytes('files/'+id+'?alt=media',limit);
+  },checksum);
   if(result.snapshot_sha256!==pointer.snapshot_sha256) throw new Error('Індекс аналітики посилається на іншу версію архіву.');
   if(analysisCache?.digest===pointer.sha256 && analysisCache.snapshot===snapshot) return analysisCache.value;
   const analysis=await analysisForArchive(result,snapshot,checksum);
   if(current!==generation) throw new Error('Сеанс завершено.');
   analysisCache={digest:pointer.sha256,raw:result,snapshot,value:analysis};
   return analysis;
+}
+export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}) {
+  if (!snapshot) return null;
+  const current=generation;
+  let base=null, legacyError;
+  try {
+    base=await readLegacyAnalysis(snapshot);
+  } catch(error) {
+    if(current!==generation || [401,403].includes(error.status))throw error;
+    legacyError=error;
+  }
+  signal?.throwIfAborted();
+  if(base)onVerified?.(base);
+  const value=await readVerifiedScores(snapshot,base,current,signal,onVerified);
+  if(!value && legacyError)throw legacyError;
+  return value;
+}
+async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  const files=[], seen=new Set(), cache=scoreCache;
+  let token='';
+  do {
+    signal?.throwIfAborted();
+    if(seen.has(token)) throw new Error('Повтор сторінки оцінок TypeSafe.');
+    seen.add(token);
+    const next=token?{pageToken:token}:{};
+    const page=authMode==='password'
+      ? await authFetch('/api/drive/score-page?'+new URLSearchParams(next)).catch(error=>{
+        // During a rolling upgrade the existing auth service still serves the legacy catalog.
+        if(error.status===404 && !token)return {files:[]};
+        throw error;
+      })
+      : await json('files?'+new URLSearchParams({
+        q:`'${config.folderId}' in parents and trashed=false and name contains 'typesafe-score-'`,
+        fields:'nextPageToken,incompleteSearch,files(id,name,owners(permissionId),lastModifyingUser(permissionId),sha256Checksum)',
+        pageSize:'200',...next}));
+    if(!Array.isArray(page.files)||page.incompleteSearch)throw new Error('Неповний перелік оцінок TypeSafe.');
+    files.push(...page.files);token=page.nextPageToken;
+  } while(token);
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  if(!files.some(f=>f.name?.startsWith('typesafe-score-')))return base;
+  const root=await json('files/'+config.folderId+'?fields=owners(permissionId)');
+  const owners=new Set(root.owners?.map(owner=>owner.permissionId).filter(Boolean));
+  const trusted=files.filter(file=>fileId(file.id) && /^[a-f0-9]{64}$/.test(file.sha256Checksum) &&
+    /^typesafe-score-[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(file.name) &&
+    file.name.endsWith('-'+file.sha256Checksum+'.json') &&
+    file.owners?.some(o=>owners.has(o.permissionId)) && owners.has(file.lastModifyingUser?.permissionId))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  if(!trusted.length)return base;
+  const key=trusted.map(f=>f.name).join('/');
+  if(current===generation && combinedScores?.key===key && combinedScores.snapshot===snapshot && combinedScores.base===base)
+    return combinedScores.value;
+  const byId=new Map(snapshot.items.map(p=>[p.id,p]));
+  const assessments=Object.assign(Object.create(null),base?.assessments);
+  let updated=base?.updated_at||'', applied=false;
+  const partial={...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,assessments,reports:[],updated_at:updated};
+  for(const f of trusted){
+    signal?.throwIfAborted();
+    if(current!==generation)throw new Error('Сеанс завершено.');
+    let score=cache.get(f.name);
+    if(!score){
+      const bytes=await fetchBytes('files/'+f.id+'?alt=media',16384);
+      if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
+      score=JSON.parse(new TextDecoder().decode(bytes));cache.set(f.name,score);
+    }
+    const post=byId.get(score.post_id);
+    if(!post || score.version!=='argus-dsns-v1' || !score.assessments) continue;
+    if(await rowChecksum(post,checksum)!==score.content_sha256)continue;
+    const scoreTime=Date.parse(score.updated_at);
+    if(!Number.isFinite(scoreTime) || Date.parse(assessments[post.id]?.updated_at)>scoreTime)continue;
+    signal?.throwIfAborted();
+    if(current!==generation)throw new Error('Сеанс завершено.');
+    assessments[post.id]={...score,status:'completed'};
+    if(!updated || scoreTime>Date.parse(updated))updated=score.updated_at;
+    partial.updated_at=updated;
+    onVerified?.(partial);
+    applied=true;
+  }
+  if(current!==generation)throw new Error('Сеанс завершено.');
+  const value=applied?{...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,
+    assessments,reports:[],updated_at:updated}:base;
+  combinedScores={key,base,snapshot,value};
+  return value;
 }
 export async function readPublishedAnalytics(snapshot) {
   const current=generation;

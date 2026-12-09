@@ -12,11 +12,11 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const TEMP = 'TempPassword!234567890';
 const NEXT = 'NewPassword!23456789012';
 
-async function harness() {
+async function harness(providedDrive) {
   const dir = await mkdtemp(path.join(tmpdir(), 'argus-auth-'));
   const store = await new AuthStore(path.join(dir, 'users.json')).load();
   await store.setTempPassword('Franchuk', TEMP);
-  const drive = await new FixtureDriveReader(path.join(root, '../fixtures')).load();
+  const drive = providedDrive || await new FixtureDriveReader(path.join(root, '../fixtures')).load();
   const handle = createHandler({
     store,
     drive,
@@ -155,4 +155,37 @@ test('file store temp password and account survive reload', async () => {
   const identity = await second.authenticate('Franchuk', TEMP);
   assert.equal(identity.must_change, true);
   await rm(dir, {recursive: true, force: true});
+});
+
+test('recent feed uses fixed private object, size and session access', async t => {
+  const limit=2*1024*1024;
+  const calls=[];
+  let file={id:'RecentFixed12345',size:40},bytes=Buffer.from('{"schema":1}');
+  const drive={
+    async named(name,cap){calls.push([name,cap]);return file;},
+    async media(id,cap,options){calls.push([id,cap,options]);return {bytes};},
+  };
+  const {dir,handle}=await harness(drive);
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const origin='https://argusnews.online';
+  const url='/api/drive/recent-feed?name=other.json&limit=99999999';
+  assert.equal((await call(handle,'GET',url,{origin})).status,401);
+  const temporary=await call(handle,'POST','/api/auth/login',{origin,body:{username:'Franchuk',password:TEMP}});
+  assert.equal((await call(handle,'GET',url,{origin,token:temporary.data.session_token})).status,403);
+  assert.equal(calls.length,0);
+  const changed=await call(handle,'POST','/api/auth/change-password',{origin,token:temporary.data.session_token,
+    body:{current_password:TEMP,new_password:NEXT}});
+  const token=changed.data.session_token;
+  const good=await call(handle,'GET',url,{origin,token});
+  assert.equal(good.status,200);
+  assert.deepEqual(good.data,{schema:1});
+  assert.equal(good.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(calls,[['recent-feed.json',16384],['RecentFixed12345',limit,{bounded:true}]]);
+  file={...file,size:limit+1};
+  assert.equal((await call(handle,'GET',url,{origin,token})).status,413);
+  assert.equal(calls.length,3);
+  file={...file,size:1};bytes=Buffer.alloc(limit+1);
+  assert.equal((await call(handle,'GET',url,{origin,token})).status,413);
+  file=null;
+  assert.equal((await call(handle,'GET',url,{origin,token})).status,404);
 });

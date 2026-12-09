@@ -72,9 +72,10 @@ export class D1AuthStore {
     const updated = await this.db.prepare(
       `update auth_users
        set salt = ?, hash = ?, must_change = 0, temp_expires = null, version = version + 1
-       where username = ?
+       where username = ? and version = ? and enabled = 1
        returning username, version, must_change`,
-    ).bind(salt.toString('base64'), hash.toString('base64'), row.username).first();
+    ).bind(salt.toString('base64'), hash.toString('base64'), row.username, row.version).first();
+    if (!updated) throw new Error('auth_failed');
     await this.revokeUserSessions(row.username);
     return {username: updated.username, version: updated.version, must_change: false};
   }

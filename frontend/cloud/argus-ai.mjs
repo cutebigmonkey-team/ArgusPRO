@@ -223,6 +223,7 @@ async function consumeDeepSeek(body,onText,signal) {
 function createDirectAI(drive,{fetcher=fetch}={}) {
   let key='',history=null,active=null,epoch=0,providerName='DeepSeek';
   async function configure(value) {
+    if(typeof value==='string' && value.trim().startsWith('sk-ant-')) throw new Error('Цей ключ не підтримується в цьому полі.');
     if(typeof value!=='string'||! /^(?:sk-[\x21-\x7e]{12,250}|ix_[A-Za-z0-9._-]{12,500})$/.test(value.trim()))throw new Error('Введіть ключ InferX (ix_…) або офіційного DeepSeek (sk-…).');
     if(active)throw new Error('Спочатку зупиніть генерацію.');
     const current=epoch,scope=await drive.authorizeAIHistory();if(current!==epoch)throw new Error('Сеанс завершено.');
@@ -383,13 +384,14 @@ function createRagChat(request,settings={}) {
   let host=null,life=0,connection=null,stream=null,snapshot=null,busy=false,ready=false,conversation=null,revision=null;
   let messages=[],title='Нова розмова',requestId=null,historySeq=0,contextSeq=0,searchTimer=null,nextOffset=null,historyRows=[];
   let transcript,notice,history,search,archive,mode,field,form,send,stop,newChat,heading,context,sourceCount,connectionBadge,from,to,platform,origin,retry,more,download;
-  let editing=null,contextMessage=null,stopPending=false,loading=false,configureAI=null,draft='';
+  let pendingHosted=null,editing=null,contextMessage=null,stopPending=false,loading=false,configureAI=null,draft='';
   const alive=epoch=>host?.isConnected&&epoch===life;
   const json=async(path,options={})=>{const response=await request(path,options);if(!response.ok)throw new Error('Запит не виконано. Спробуйте ще раз.');return response.json();};
   const mutation=data=>json('/api/ai/conversations',{method:'POST',body:JSON.stringify(data)});
   const status=text=>{if(notice)notice.textContent=text;};
   const unmount=()=>{
     if(field)draft=field.value;
+    if(pendingHosted){messages=pendingHosted.previous;draft=pendingHosted.question;pendingHosted=null;}
     if(busy&&conversation&&requestId)void mutation({id:conversation,action:'cancel',request_id:requestId}).catch(()=>{});
     life++;historySeq++;contextSeq++;connection?.abort();stream?.abort();clearTimeout(searchTimer);host=null;busy=false;ready=false;
   };
@@ -397,7 +399,7 @@ function createRagChat(request,settings={}) {
   function update(value){snapshot=value;if(platform&&host?.isConnected){const selected=platform.value;fillPlatforms();platform.value=selected;}}
   function fillPlatforms(){platform.replaceChildren(new Option('Усі платформи',''));for(const value of [...new Set((snapshot?.items||[]).map(r=>r.platform).filter(Boolean))].sort())platform.add(new Option(value,value));}
   function controls(){
-    send.disabled=(!ready&&!settings.configure&&!settings.openSettings)||busy||loading;newChat.disabled=!ready||busy;mode.disabled=busy||loading;stop.hidden=!busy;stop.disabled=stopPending;
+    send.disabled=(!ready&&!settings.configure&&!settings.openSettings)||busy||loading;newChat.disabled=(!ready&&!settings.hosted?.())||busy;mode.disabled=busy||loading;stop.hidden=!busy;stop.disabled=stopPending;
     archive.disabled=busy;download.disabled=!conversation||busy;field.readOnly=busy;
     for(const node of transcript.querySelectorAll?.('button[data-mutate]')||[])node.disabled=busy;
     for(const node of history.querySelectorAll?.('button')||[])node.disabled=busy||loading;
@@ -527,8 +529,36 @@ function createRagChat(request,settings={}) {
     if(from.value&&to.value&&from.value>to.value)throw new Error('Початкова дата має бути не пізнішою за кінцеву.');
     const result=dateFilters(from.value,to.value);if(platform.value)result.platforms=[platform.value];if(origin.value)result.origins=[origin.value];return result;
   }
+  async function sendHosted(question,replaceFrom,selectedMode){
+    const prior=replaceFrom==null?messages:messages.slice(0,replaceFrom);
+    const turn={role:'user',content:question,ai_mode:selectedMode,hosted:true};
+    const payload=[...prior,turn].map(({role,content})=>({role,content:content.slice(0,4000)}));
+    while(payload.length>1 && (payload.length>9 || payload.reduce((n,m)=>n+m.content.length,0)>6500 ||
+        new TextEncoder().encode(JSON.stringify({messages:payload})).length>8000))payload.splice(0,2);
+    const epoch=life, previous=messages;
+    const controller=new AbortController();
+    pendingHosted={previous,question};stream=controller;busy=true;editing=null;messages=[...prior,turn];field.value='';renderMessages();status('');
+    try {
+      const {answer}=await settings.askHosted(payload,controller.signal);
+      if(controller.signal.aborted||!alive(epoch))return;
+      if(typeof answer!=='string'||!answer.trim())throw new Error();
+      messages.push({role:'assistant',basis:'general',content:answer,hosted:true});renderMessages();
+      heading.textContent=messages[0].content.slice(0,80);
+    } catch(error) {
+      if(alive(epoch) && !controller.signal.aborted)status(error.status===429?'Досягнуто ліміту запитів.':'Чат тимчасово недоступний.');
+    } finally {
+      if(alive(epoch)){
+        pendingHosted=null;
+        if(messages.at(-1)===turn){messages=previous;field.value=question;editing=replaceFrom;renderMessages();}
+        busy=false;stream=null;controls();transcript.scrollTop=transcript.scrollHeight;
+      }
+    }
+  }
   async function generate(question,replaceFrom=null,savedFilters=null,savedMode=null){
     if(busy||loading||!question.trim())return;
+    const modeForTurn=savedMode||mode.value;
+    if(settings.hosted?.() && !conversation && ['auto','general'].includes(modeForTurn) && messages.every(m=>m.hosted))
+      return sendHosted(question,replaceFrom,modeForTurn);
     if(!ready){if(settings.openSettings){draft=question;settings.openSettings();}else if(settings.configure)configureAI?.(()=>generate(question,replaceFrom,savedFilters,savedMode));return;}
     let selected;try{selected=savedFilters||filters();}catch(error){status(error.message);return;}
     const epoch=life,previous=messages.slice(),selectedMode=savedMode||mode.value;
@@ -544,7 +574,7 @@ function createRagChat(request,settings={}) {
       await readEvents(response.body,event=>{
         if(!alive(epoch))return;
         if(event.conversation_id){conversation=event.conversation_id;if(Number.isSafeInteger(event.revision))revision=event.revision;if(stopPending&&event.type==='status')void stopGeneration();}
-        if(event.type==='status')status(({searching:'Шукаю в доступному архіві…',generating:'DeepSeek аналізує відібрані матеріали…',generating_general:'DeepSeek відповідає…'})[event.stage]||'Опрацьовую запит…');
+        if(event.type==='status')status(({searching:'Шукаю в доступному архіві…',generating:'Опрацювання…',generating_general:'Опрацювання…'})[event.stage]||'Опрацьовую запит…');
         if(event.type==='retrieval'){status(`Знайдено ${event.matched_count} матеріалів · опрацьовано ${event.examined_count}`);showContext(event);}
         if(event.type==='delta'){content+=event.text;markdown(reply.body,content);}
         if(event.type==='done'){
@@ -629,6 +659,7 @@ function createRagChat(request,settings={}) {
         ready=state.transport==='direct'?state.history_ready:true;retry.hidden=true;connectionBadge.textContent=state.providers?.configured?'● DeepSeek · персональний ключ':state.transport==='direct'?'○ Підключіть DeepSeek':'● Доступний архівний пошук';
         status(state.providers?.configured||state.transport==='direct'?'':'AI-провайдер не налаштовано. Доступний пошук у матеріалах ARGUS.');controls();if(ready)await refreshHistory();
         if(alive(epoch)&&conversation)await loadConversation(conversation);
+        else if(alive(epoch)&&messages.length&&messages.every(m=>m.hosted)){renderMessages();heading.textContent=messages[0].content.slice(0,80);}
       }catch(error){if(alive(epoch)){status(error.message);connectionBadge.textContent='○ Немає з’єднання з AI API';retry.hidden=false;}}
       finally{if(alive(epoch))retry.disabled=false;}
     }
@@ -705,7 +736,7 @@ async function aiHistoryTransport(url,options={}){
 }
 const direct=createDirectAI({...drive,authorizeAIHistory,aiHistoryTransport});
 const openAISettings=installAISettings(window.ArgusCloud.control,direct);
-const chat=createRagChat(direct.request,{openSettings:openAISettings});
+const chat=createRagChat(direct.request,{openSettings:openAISettings,hosted:drive.supportsHostedClaude,askHosted:drive.askHaiku});
 let mounting=0;
 function archiveState(snapshot){
   return window.ArgusCloud.archiveSnapshot?.() || {snapshot:snapshot||drive.emptyArchive(), phase:snapshot?.items?.length?'ready':'empty', error:''};

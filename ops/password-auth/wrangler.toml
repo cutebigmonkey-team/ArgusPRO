@@ -5,6 +5,8 @@ compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]
 workers_dev = true
 
 [vars]
+# Reserve the existing owner's confirmed mailbox for recovery, including before the first reset.
+ARGUS_OWNER_RECOVERY_EMAIL_SHA256 = "7006ab55f3e4c967edb4a469fcd52de59930bc6d30727f1ee78245472cf100a6"
 ARGUS_ALLOWED_ORIGINS = "https://argusnews.online"
 ARGUS_DRIVE_FOLDER_ID = "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn"
 ARGUS_PUSH_ARCHIVE_STAGING = "0"

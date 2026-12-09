@@ -1,8 +1,9 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
+import {createDsnsUnitIndex} from './dsns-units.mjs';
 import {captureLabel} from './catalog.mjs';
-import {publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
+import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
 export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
@@ -11,7 +12,7 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
 function publisherMetric(item,key) {
   for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
   return null;
@@ -64,6 +65,7 @@ function postImage(item) {
 }
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
+  const reach=publisherMetric(item,'reach');
   const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   let text = string(item.text)||string(item.content);
@@ -81,11 +83,83 @@ export function toPost(item) {
     discoveredAt: string(item.discovered_at) || string(item.observed_at) || string(item.discoveredAt) || string(item.collectedAt),
     publicationAt: published,
     publicationDay: publicationDay(published),
+    reach:reach??0,reachKnown:reach!==null,
     text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
     provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),
   };
+}
+// Opaque, filter-scoped keyset; an undated original uses its recorded discovery.
+const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
+function cursorTime(post) {
+  const time=post.publicationAt || (post.url && post.discoveredAt);
+  const ms=publicationTime(time);
+  if(!Number.isFinite(ms))return null;
+  // Drive's bounded writer selects in exact microseconds, not rounded JS
+  // milliseconds. Preserve that precision before ordering/encoding the key.
+  const fraction=time.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1]||'';
+  const micros=ms*1000+Number(fraction.slice(3,6).padEnd(3,'0'));
+  return Number.isSafeInteger(micros)?micros:null;
+}
+const keyOf=post=>[cursorTime(post),post.id];
+function compareKeys([a,idA],[b,idB]) {
+  if(a!==b)return a===null?1:b===null?-1:b-a;
+  // SQLite BINARY compares UTF-8, whose lexicographic order is code-point
+  // order. ASCII (normal source IDs) never takes the Unicode fallback.
+  let ids=idA<idB?-1:idA>idB?1:0;
+  if(ids&&/[\uD800-\uDFFF]/.test(idA+idB)){
+    const left=[...idA],right=[...idB];
+    ids=left.length-right.length;
+    for(let i=0;i<Math.min(left.length,right.length);i++){
+      const diff=left[i].codePointAt(0)-right[i].codePointAt(0);
+      if(diff){ids=diff;break;}
+    }
+  }
+  return a===null?ids:-ids;
+}
+function packCursor(value){
+  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
+    .replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+function readCursor(token,scope){
+  if(!/^[A-Za-z0-9_-]{1,4096}$/.test(token))return null;
+  try{
+    const [,bound,time,id]=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(
+      Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))));
+    const key=[time,id];
+    if(bound===scope&&(time===null||Number.isSafeInteger(time))&&typeof id==='string'&&id.length>0&&
+       packCursor([2,scope,...key])===token)return key;
+  }catch{/* Malformed or stale filter scope. */}
+  return null;
+}
+function cursorPage(rows,q,filterKey,saved,cache,estimated){
+  const search=cursorText(q.get('search')).trim();
+  const origin=q.get('origin');
+  const scope=JSON.stringify([filterKey,saved,search]);
+  const token=q.get('cursor');
+  const anchor=token?readCursor(token,scope):null;
+  if(token&&!anchor)return {posts:[],nextCursor:null,totalMatched:0,error:'invalid_cursor'};
+  const raw=q.get('limit');
+  const limit=raw&&/^\d{1,3}$/.test(raw)?Math.max(1,Math.min(50,Number(raw))):50;
+  if(!cache.has(scope)){
+    const ordered=rows.filter(p=>p.id&&(!saved||[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved)))&&(!search||(origin==='dsns'
+      ?[p.text,p.sourceName,p.region]:[p.text,p.title,p.sourceName])
+      .some(v=>cursorText(v).includes(search)))).map(p=>({p,key:estimated.has(p.id)?[null,p.id]:keyOf(p)}))
+      .sort((a,b)=>compareKeys(a.key,b.key));
+    if(cache.size>=8)cache.delete(cache.keys().next().value);
+    cache.set(scope,ordered);
+  }
+  const ordered=cache.get(scope);
+  let lo=0,hi=ordered.length;
+  if(anchor)while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(compareKeys(ordered[mid].key,anchor)<=0)lo=mid+1;
+    else hi=mid;
+  }
+  const page=ordered.slice(lo,lo+limit);
+  return {posts:page.map(row=>row.p),totalMatched:ordered.length,
+    nextCursor:lo+page.length<ordered.length?packCursor([2,scope,...page.at(-1).key]):null};
 }
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
@@ -93,11 +167,15 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     return Number.isFinite(time) ? time : -Infinity;
   };
   const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
+  const unitIndex=createDsnsUnitIndex(registered);
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
-  const posts = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()].map(item=>{
+  const unique = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()];
+  const posts = unique.map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
-    return toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
+    const post=toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
       region:item.region||source.region});
+    if(post.origin==='dsns')post.dsnsUnit=unitIndex.forPost(item);
+    return post;
   }).sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
@@ -121,6 +199,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   }
   const matchCache = new Map();
   const encoded = new Map();
+  const cursorCache = new Map();
+  const estimated=new Set(unique.filter(p=>p.published_at_is_estimated||['estimated','approximate'].includes(p.published_at_precision)).map(p=>p.id));
   return function response(path) {
     const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
     if (encoded.has(cacheKey)) return encoded.get(cacheKey);
@@ -131,14 +211,18 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   };
   function respond(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    if(u.pathname==='/api/dsns/units')return JSON.stringify({status:200,body:{dsnsUnits:unitIndex.options}});
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
-    const filterKey=[q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].join('\0');
+    const generalFeed=u.pathname==='/api/posts'&&q.get('origin')==='general';
+    const unit=q.get('origin')==='dsns'?(q.get('unit')||''):'';
+    const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].concat(unit?[unit]:[]).join('\0');
     let match=matchCache.get(filterKey);
     if(!match){
       match = posts.filter(p =>
-        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin')) &&
+        (!['dsns','general'].includes(q.get('origin')) || p.origin === q.get('origin') || generalFeed && p.origin==='unknown') &&
         (!q.get('platform') || q.get('platform') === 'all' || p.platform === q.get('platform')) &&
+        (!unit || p.dsnsUnit===unit) &&
         (!q.get('region') || p.region === q.get('region')) &&
         (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
         (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
@@ -149,12 +233,15 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     switch (u.pathname) {
       case '/api/posts': case '/fixtures/posts.json': {
         const saved=String(preferences.feedKeyword||'').normalize('NFC').toLocaleLowerCase();
+        if(u.pathname==='/api/posts'&&q.get('pagination')==='cursor'&&['general','dsns','all'].includes(q.get('origin'))){
+          body=cursorPage(match,q,filterKey,saved,cursorCache,estimated);break;
+        }
         const filtered=saved?match.filter(p=>[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved))):match;
         const ordered=q.get('sort')==='discovered_at'?filtered.slice().sort(newest('discoveredAt')):filtered;
         body = {posts: ordered}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
-      case '/fixtures/regions.json': body = {regions,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
+      case '/fixtures/regions.json': body = {regions,dsnsUnits:unitIndex.options,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/maps/geo': {
         const cacheKey='geo\0'+filterKey+'\0'+(q.get('limit')||'');
@@ -196,10 +283,11 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       }
       case '/api/analytics/summary': {
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
-        const prepared=!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
+        const prepared=!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         if(prepared) {
           body=structuredClone(prepared);
-          Object.assign(body,metricSummary(match));
+          Object.assign(body,metricSummary(match),{totalPosts:match.length,
+            uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
           body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
           enrichSummary(body,match,analysis);
           body.aggregation={mode:'cloud',generatedAt:published.generated_at};

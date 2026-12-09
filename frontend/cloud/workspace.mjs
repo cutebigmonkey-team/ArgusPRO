@@ -1,5 +1,9 @@
+import {mountAccountForm} from './account-form.mjs';
 import * as drive from './drive.mjs';
 import {clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
+import {createFeedCache} from './feed-cache.mjs';
+
+const feedCache=createFeedCache();
 import {ensureApp, ensureStyles} from './shell-load.mjs';
 import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
@@ -9,12 +13,19 @@ import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
+import {createPlatformPreviewCache,createRecentFeedRetry,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows} from './journal.mjs';
 
-const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout()});
+const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
 const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
-const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message)));
+const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message),async()=>{
+  if(startupFeedItems?.length)return {items:startupFeedItems,head:startupFeedHead};
+  const envelope=await feedCache.read();
+  if(!envelope)return null;
+  try {return await drive.verifyRecentFeed(envelope);}
+  catch {return null;}
+}),()=>sources);
 
 let ragChat=null;
 let television=null;
@@ -45,15 +56,17 @@ async function ensureMaps() {
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const passwordPanel = document.getElementById('login-password');
-const passwordFields = document.getElementById('password-fields');
+const passwordSubmit = document.getElementById('signin-password');
 const passwordAvailability = document.getElementById('password-availability');
 const loginMethods = document.getElementById('login-methods');
 const changePanel = document.getElementById('login-change-password');
 const passwordError = document.getElementById('password-login-error');
 const changeError = document.getElementById('change-password-error');
 const status = document.getElementById('cloud-status'), toolbar = document.getElementById('cloud-toolbar');
-let passwordProbeDone = false;
+const accountForm = mountAccountForm(document, drive.accountEmailRequest);
+let passwordSubmitting = false;
 function showLoginPanel(mode='google') {
+  accountForm.close();
   const changing = mode === 'change';
   loginMethods.hidden = changing;
   changePanel.hidden = !changing;
@@ -73,20 +86,22 @@ let generation = 0, booted = false, refreshTimer, response = null, snapshotDate,
 let sources=[], sourceRevision=0, currentAnalysis=null;
 let publishedAnalytics=null;
 let pendingCritical=new Map();
-let hydrating=false;
+let hydrating=false, archiveDemanded=false;
 const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=false;
 const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
+const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments';
 function holdStartupPosts(path,hash,pending) {
   if(!pending || !path.startsWith('/api/posts?'))return false;
   const origin=new URLSearchParams(path.split('?')[1]).get('origin');
-  return hash==='#/dsns'?origin==='dsns':['#/','#/feed'].includes(hash)&&origin==='general';
+  return hash==='#/dsns'?origin==='dsns':['#/','#/feed'].includes(hash)&&['general','all'].includes(origin);
 }
 const unreadMax=5000, unreadAge=24*60*60*1000;
 function createUnreadState(store,now=()=>Date.now()) {
   let scope='', marks=new Set(), candidates=new Set(), arrivals=new Map(), selected=new Set(), last=[];
   const valid=id=>typeof id==='string' && id.length>0 && id.length<=512;
+  const eligible=p=>!p.sample&&valid(p.id)&&(p.origin==='general'||isOfficialSocialPost(p));
   const unread=id=>candidates.has(id) && !marks.has(id);
   const key=()=>scope?'argus-read-v1:'+scope:'';
   const save=()=>{
@@ -109,11 +124,11 @@ function createUnreadState(store,now=()=>Date.now()) {
     observe(items,fresh=[]){
       const at=now(), since=at-unreadAge;
       for(const [id,time] of arrivals)if(time<since)arrivals.delete(id);
-      for(const p of fresh)if(!p.sample && p.origin==='general' && valid(p.id))arrivals.set(p.id,at);
+      for(const p of fresh)if(eligible(p))arrivals.set(p.id,at);
       while(arrivals.size>unreadMax)arrivals.delete(arrivals.keys().next().value);
       candidates=new Set();
       for(const p of items||[]){
-        if(p.sample || p.origin!=='general' || !valid(p.id))continue;
+        if(!eligible(p))continue;
         const date=Date.parse(p.published_at||p.publishedAt||p.discovered_at||p.observed_at);
         if(arrivals.has(p.id) || (date>=since && date<=at+60*60*1000))candidates.add(p.id);
       }
@@ -180,10 +195,8 @@ function stopLoginWait(kind) {
 }
 function syncLoginButtons() {
   button.disabled = !canUseGoogle();
-  const enabled = passwordProbeDone && canUsePassword();
-  passwordFields.disabled = !enabled;
-  passwordAvailability.textContent = !passwordProbeDone ? 'Перевіряю доступність входу за паролем…' :
-    enabled ? '' : 'Вхід за паролем тимчасово недоступний.';
+  passwordSubmit.disabled = passwordSubmitting || !canUsePassword();
+  passwordAvailability.textContent = canUsePassword() ? '' : 'Вхід за паролем тимчасово недоступний.';
   if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
@@ -240,25 +253,40 @@ window.ArgusCloud = {
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
-    if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked))
-      return startupFeedResponse?.(path)||JSON.stringify({status:200,body:{posts:[]}});
+    if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked)) {
+      const result=startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
+      if(!archiveDemanded) {
+        const q=new URLSearchParams(path.split('?')[1]);
+        const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
+        if(q.get('unit')||q.get('search')||q.get('keyword')||q.get('from')||q.get('to')||
+          q.get('cursor')&&!preview?.nextCursor) demandHistory();
+      }
+      return result||JSON.stringify({status:200,body:{posts:[]}});
+    }
     return response(path);
   },
-  archiveSnapshot() {return {snapshot:activeSnapshot, phase:initialFeedPending && onPostsRoute()?'loading':archivePhase, error:archiveError};},
+  archiveSnapshot() {
+    // HomePage renders a skeleton for 'loading'. The verified feed-only
+    // preview can render without unlocking the compact archive or other tabs.
+    const phase=initialFeedPending&&onPostsRoute()?(startupFeedCounts?.general?'ready':'loading'):archivePhase;
+    return {snapshot:activeSnapshot,phase,error:archiveError};
+  },
   logout(message = '', options = {}) {
-    if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); }
+    if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); void feedCache.clear(); }
+    else feedCache.unbind();
     ragChat?.clear();
     television?.clear();
     maps?.clear();
     pendingCritical.clear();
     control.clear();
     feedUnread.reset();
+    feedAutoMore.clear();
     comments.clear();
-    generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession(); reports.clear(); response = null;
-    hydrating=false; analysisPending=false;
+    generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession({revoke:options.revoke===true}); reports.clear(); response = null;
+    hydrating=false; archiveDemanded=false; analysisPending=false;
     this.keywords = createKeywords();
     pushPost.hide();
-    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
+    activeSnapshot=undefined; analysisWarning=''; archivePhase='ready'; archiveError=''; feedReadFailed=false;feedCatchingUp=false;initialFeedPending=false;startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;feedLoad=null; sources=[]; sourceRevision++; currentAnalysis=null;
     publishedAnalytics=null;
     document.querySelectorAll('.modal-overlay').forEach(el=>el.remove());
     this.authenticated = false;
@@ -283,18 +311,24 @@ const mapsRoot = document.getElementById('app-root');
 if (mapsRoot) new MutationObserver(() => healMapsStub()).observe(mapsRoot, {childList: true, subtree: true});
 async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}) {
   sources=rows; activeSnapshot=snapshot; analysisWarning='';
-  archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;
-  startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;
+  archivePhase=pendingArchive?'loading':'ready'; archiveError='';initialFeedPending=pendingArchive;archiveDemanded=!pendingArchive;
+  startupFeedBlocked=false;clearStartupFeed();recentIndexAvailable=false;recentStartup.reset();lastCompletePostRead=0;
   update(snapshot,null,''); ArgusCloud.authenticated = true;
   document.body.classList.add('cloud-authenticated');
   login.hidden = true; root.hidden = false; document.title = 'ARGUS';
   if (!location.hash || location.hash === '#/login' || location.hash === '#/') {
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
+  // Start the small authenticated request before the WASM or full archive.
+  if(pendingArchive&&onFeedRoute()){
+    void restoreCachedFeed(current);
+    void requestStartupFeed(current);
+  }
   // Preferences load refreshes bindings. It must not put the boot notice back.
   void control.load().then(identity=>{
     if(current!==generation) return;
     feedUnread.bind(identity);
+    if(startupFeedItems||liveWindow)refreshStartupView();
     const visible=status.textContent;
     update(activeSnapshot,currentAnalysis,analysisWarning);
     if(archivePhase==='loading'||archivePhase==='error') status.textContent=visible;
@@ -309,10 +343,12 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   refreshTimer = setInterval(() => {
     if(document.hidden)return;
     if(feedLoad && onFeedRoute())scheduleChrome();
-    if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh();}
+    if(initialFeedPending||startupFeedBlocked)void requestStartupFeed(current);
+    if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
   }, 1000);
   if(pendingArchive) {
-    void hydrateWorkspace(current);
+    if(!deferArchiveHere())demandHistory();
+    else void ArgusCloud.keywords.refresh();
     void refreshSources(current);
   }
   else void refreshAnalysis(snapshot,current);
@@ -330,7 +366,15 @@ function refreshSources(current) {
     if(current!==generation || revision!==sourceRevision || JSON.stringify(rows)===JSON.stringify(sources)) return;
     sources=rows; sourceRevision++;
     update(activeSnapshot,currentAnalysis,analysisWarning);
-    if(location.hash==='#/sources') redraw();
+    if(onFeedRoute()&&(startupFeedItems||liveWindow))refreshStartupView();
+    if(location.hash==='#/dsns'||location.hash==='#/analytics'){
+      const view=root.querySelector('[data-argus-on-argus-dsns-units]');
+      if(view){
+        const options=JSON.parse(response('/api/dsns/units')).body;
+        view.dispatchEvent(new CustomEvent('argus-dsns-units',{detail:JSON.stringify(options)}));
+      }
+      redraw();
+    }else if(location.hash==='#/sources')redraw();
   }).catch(e=>optionalReadError(e,current,'Джерела')).finally(()=>{
     if(sourcesFlight?.promise===promise) sourcesFlight=null;
   });
@@ -345,6 +389,217 @@ function applyInitialArchive(snapshot) {
   update(snapshot,null,'');
   redraw();
 }
+function clearStartupFeed() {
+  startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;
+  startupJournalPlatforms=null;startupScopedResponses.clear();
+  startupHot=null;startupHotAttempt=null;liveWindow=null;nextTailRead=0;startupTailFlight=null;
+  startupSelectedPlatform='';platformPreview.reset();platformResponses.clear();
+}
+function startupResponse(items,head=startupFeedHead) {
+  items=mergeLiveFeedRows(items,head,liveWindow);
+  return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
+}
+const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
+const platformResponses=new Map();
+let startupSelectedPlatform='';
+function requestSelectedPlatform(current,platform) {
+  if(!drive.hasPlatformFeed(platform))return;
+  void platformPreview.request(platform,()=>{
+    if(current===generation&&platform===startupSelectedPlatform&&onFeedRoute()&&booted&&!readingOlder())redraw();
+  },error=>{
+    if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
+  });
+}
+function startupSelectedPlatformPosts(path) {
+  const q=new URL(path,'https://argus.invalid').searchParams;
+  const platform=q.get('platform'), origin=q.get('origin');
+  startupSelectedPlatform=drive.hasPlatformFeed(platform)?platform:'';
+  if(!startupSelectedPlatform||!['general','dsns','all'].includes(origin))return null;
+  requestSelectedPlatform(generation,platform);
+  const lane=platformPreview.peek(platform);
+  // A platform projection can lag behind the authoritative journal.
+  if(!lane)return null;
+  const cached=platformResponses.get(platform);
+  if(cached?.lane===lane&&cached?.base===startupFeedResponse)return cached.response(path);
+  let items=lane.items;
+  if(startupFeedHead&&hotHeadKey(startupFeedHead)===hotHeadKey(lane.head)){
+    const official=[...currentOfficialSocialRows(),...(startupFeedItems||[])].filter(isOfficialSocialPost);
+    items=startupPlatformRows(official,lane.items,platform);
+  }
+  const scoped=startupResponse(items,lane.head);
+  platformResponses.set(platform,{lane,base:startupFeedResponse,response:scoped});
+  return scoped(path);
+}
+function startupPlatformPosts(path) {
+  if(!startupJournalPlatforms||!startupFeedItems)return null;
+  const query=new URL(path,'https://argus.invalid').searchParams;
+  const platform=query.get('platform');
+  const extra=startupJournalPlatforms.rows.get(platform);
+  const head=startupJournalPlatforms.head;
+  if(!extra||!head||head.last!==startupFeedHead?.last||head.sha!==startupFeedHead?.sha)return null;
+  let cached=startupScopedResponses.get(platform);
+  if(cached?.base!==startupFeedResponse){
+    const items=startupPlatformRows(startupFeedItems,extra,platform);
+    cached={base:startupFeedResponse,response:startupResponse(items)};
+    startupScopedResponses.set(platform,cached);
+  }
+  return cached.response(path);
+}
+let startupJournalPlatforms=null;
+const startupScopedResponses=new Map();
+function publishStartupFeed(items,current,source,head,platforms=null) {
+  if(current!==generation||!(initialFeedPending||startupFeedBlocked)||!items.length)return;
+  const sequence=head?.last||0, prior=startupFeedHead?.last||0;
+  if(startupFeedSource && (sequence<prior ||
+     sequence===prior && startupFeedHead?.sha!==head?.sha))return;
+  if(source==='journal'&&platforms?.size&&head){
+    startupJournalPlatforms={head,rows:platforms};
+    startupScopedResponses.clear();
+    startupHot?.responses.clear();
+  }
+  if(source==='journal'&&['index','cache'].includes(startupFeedSource)){
+    if(platforms?.size)refreshStartupView();
+    return;
+  }
+  // Feed-only view: never pass this bounded slice to Analytics, reports,
+  // the AI archive or unread processing as a complete archive.
+  startupFeedItems=items;
+  startupFeedSource=source;startupFeedHead=head;
+  refreshStartupView();
+}
+function currentOfficialSocialRows(){
+  const key=hotHeadKey(startupFeedHead);
+  if(!key)return [];
+  return officialSocialRows(
+    hotHeadKey(startupJournalPlatforms?.head)===key?startupJournalPlatforms.rows:null,
+    startupHot?.key===key?startupHot.feed.byPlatform:null
+  );
+}
+function refreshStartupView(){
+  // The compact writer index wins if a supplemental row has since been reclassified.
+  const base=[...currentOfficialSocialRows(),...(startupFeedItems||[])];
+  const items=mergeLiveFeedRows([...new Map(base.map(row=>[row.id,row])).values()],startupFeedHead,liveWindow);
+  startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
+  if(!archiveDemanded)feedUnread.observe(items);
+  startupFeedCounts={general:items.filter(p=>!p.sample).length,dsns:items.filter(p=>!p.sample&&p.origin==='dsns').length};
+  if(onFeedRoute()&&booted){
+    if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
+    else redraw();
+  }
+  scheduleChrome();
+}
+let startupHot=null,startupHotAttempt=null;
+function hotHeadKey(head) {
+  return head?head.id+':'+head.first+':'+head.last+':'+head.sha:'';
+}
+function startupHotPosts(path) {
+  if(!startupHot||startupHot.key!==hotHeadKey(startupFeedHead))return null;
+  const query=new URL(path,'https://argus.invalid').searchParams;
+  const origin=query.get('origin'), platform=query.get('platform');
+  if(!['general','dsns','all'].includes(origin)||platform==='reddit')return null;
+  const scope=platform&&platform!=='all'?platform:'all', scopeKey=origin+':'+scope;
+  const {items,byPlatform}=startupHot.feed;
+  if(startupHot.base!==startupFeedResponse){
+    startupHot.base=startupFeedResponse;
+    startupHot.responses.clear();
+  }
+  if(!startupHot.responses.has(scopeKey)){
+    if(origin==='all'){
+      const extra=scope==='all'?currentOfficialSocialRows():byPlatform.get(scope)||[];
+      const rows=[...extra,...items,...startupFeedItems];
+      const scoped=startupResponse(rows);
+      startupHot.responses.set(scopeKey,scoped);
+      return scoped(path);
+    }
+    const compact=startupFeedItems.filter(post=>post.origin===origin&&post.published_at);
+    const hot=items.filter(post=>post.origin===origin&&post.published_at);
+    const undated=items.filter(post=>post.origin===origin&&!post.published_at);
+    // Any issued compact cursor must have the same anchor and predecessor
+    // sequence in HOT. Check the whole visible prefix per origin: a shorter
+    // DSNS extension cannot invalidate a compatible General extension.
+    const samePrefix=compact.slice(0,hot.length).every((post,i)=>post.id===hot[i]?.id&&
+      post.published_at===hot[i].published_at);
+    if(!samePrefix||(scope==='all'&&hot.length<compact.length))return null;
+    const journal=hotHeadKey(startupJournalPlatforms?.head)===startupHot.key
+      ?startupJournalPlatforms.rows.get(scope)||[]:[];
+    const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin||(origin==='general'&&post.origin==='unknown'));
+    const unclassified=origin==='general'
+      ?[...startupFeedItems,...items].filter(post=>post.origin==='unknown'):[];
+    const main=[...(hot.length>=compact.length?hot:compact),...undated,...unclassified];
+    const rows=scope==='all'?main:startupPlatformRows(main,supplemental,scope);
+    if(!rows.length)return null;
+    startupHot.responses.set(scopeKey,startupResponse(rows));
+  }
+  return startupHot.responses.get(scopeKey)(path);
+}
+function requestHotStartupFeed(current,head) {
+  const key=hotHeadKey(head);
+  if(!key||startupHotAttempt?.key===key)return;
+  const attempt={key};startupHotAttempt=attempt;
+  // The small, already validated index paints first. Only then allow the
+  // optional larger cursor seed to run, independently of the archive replay.
+  setTimeout(async ()=>{
+    const active=()=>current===generation&&startupHotAttempt===attempt&&
+      key===hotHeadKey(startupFeedHead)&&(initialFeedPending||startupFeedBlocked)&&onFeedRoute();
+    if(!active())return;
+    try{
+      const feed=await drive.readHotFeed();
+      if(!active()||!feed?.items.length||key!==hotHeadKey(feed.head))return;
+      startupHot={feed,key,base:null,responses:new Map()};
+      refreshStartupView();
+    }catch(error){
+      if(active()&&error.status===401)ArgusCloud.logout(error.message);
+    }
+  },350);
+}
+async function restoreCachedFeed(current) {
+  try {
+    const envelope=await feedCache.read();
+    if(!envelope||current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||startupFeedSource)return;
+    const cached=await drive.verifyRecentFeed(envelope);
+    if(current===generation&&!startupFeedSource)publishStartupFeed(cached.items,current,'cache',cached.head);
+  } catch { /* Network verification runs independently. */ }
+}
+let liveWindow=null,nextTailRead=0,startupTailFlight=null;
+function requestBoundedTail(current) {
+  if(startupTailFlight||Date.now()<nextTailRead||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+  const flight=drive.readRecentTail(liveWindow).then(result=>{
+    if(current!==generation||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+    nextTailRead=Date.now()+30000;
+    if(!result||result===liveWindow)return;
+    liveWindow=result;
+    refreshStartupView();
+  }).catch(error=>{
+    if(current!==generation)return;
+    nextTailRead=Date.now()+12000;
+    if(error?.status===401)ArgusCloud.logout(error.message);
+  }).finally(()=>{if(startupTailFlight===flight)startupTailFlight=null;});
+  startupTailFlight=flight;
+}
+function demandHistory() {
+  if(archiveDemanded||!ArgusCloud.authenticated)return;
+  archiveDemanded=true;
+  void hydrateWorkspace(generation);
+}
+const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
+async function requestStartupFeed(current) {
+  if(current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||!(initialFeedPending||startupFeedBlocked))return;
+  requestSelectedPlatform(current,startupSelectedPlatform);
+  requestBoundedTail(current);
+  try{
+    const index=await recentStartup.tryRead();
+    if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
+    if(index?.items?.length){
+      recentIndexAvailable=true;
+      if(index.envelope)void feedCache.remember(index.envelope);
+      publishStartupFeed(index.items,current,'index',index.head);
+      requestHotStartupFeed(current,index.head);
+    }
+  }catch(e){
+    if(current===generation&&e.status===401)ArgusCloud.logout(e.message);
+    // Failed, absent or not-yet-published indexes retry independently of archive hydration.
+  }
+}
 async function hydrateWorkspace(current) {
   if(hydrating) return;
   hydrating=true;
@@ -352,15 +607,8 @@ async function hydrateWorkspace(current) {
   const load=startFeedLoad(current,true);
   try {
     const basePromise=drive.readVerifiedBase();
-    const livePromise=drive.readArchive(basePromise,load.progress,items=>{
-      if(current!==generation||!initialFeedPending)return;
-      // Feed-only view: never pass this bounded slice to Analytics, reports,
-      // the AI archive or unread processing as a complete archive.
-      startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
-      startupFeedCounts={general:items.filter(p=>p.origin==='general').length,dsns:items.filter(p=>p.origin==='dsns').length};
-      if(onFeedRoute()&&booted)redraw();
-      scheduleChrome();
-    });
+    const livePromise=drive.readArchive(basePromise,load.progress,(items,head,platforms)=>
+      publishStartupFeed(items,current,'journal',head,platforms));
     void livePromise.catch(()=>{});
     const base=await basePromise;
     if(current!==generation) return;
@@ -371,7 +619,7 @@ async function hydrateWorkspace(current) {
     const same=snapshot===activeSnapshot;
     feedCatchingUp=false;initialFeedPending=false;
     startupFeedBlocked=Boolean(snapshot.live_degraded);
-    if(!startupFeedBlocked){startupFeedResponse=null;startupFeedCounts=null;}
+    if(!startupFeedBlocked){clearStartupFeed();lastCompletePostRead=Date.now();}
     if(snapshot!==base && !snapshot.live_degraded){
       const prior=new Set(base.items.map(post=>post.id));
       feedUnread.observe(snapshot.items,snapshot.items.filter(post=>!prior.has(post.id)));
@@ -381,7 +629,10 @@ async function hydrateWorkspace(current) {
     if(same){feedUnread.observe(snapshot.items);if(onFeedRoute())redraw();}
     scheduleChrome();
     ArgusCloud.syncAiArchive?.(activeSnapshot);
-    await refreshAnalysis(activeSnapshot,current);
+    analysisPending=true;
+    void refreshAnalysis(activeSnapshot,current)
+      .catch(e=>optionalReadError(e,current,'Аналітика'))
+      .finally(()=>{if(current===generation)analysisPending=false;});
     void ArgusCloud.keywords.refresh();
   } catch(e) {
     if(current!==generation) return;
@@ -418,6 +669,7 @@ function update(snapshot,analysis,warning='') {
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
 let feedLoad=null, initialFeedPending=false, startupFeedBlocked=false, startupFeedResponse=null, startupFeedCounts=null;
+let startupFeedItems=null,startupFeedSource='',startupFeedHead=null,recentIndexAvailable=false,lastCompletePostRead=0;
 function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
@@ -460,24 +712,38 @@ async function refreshAnalysis(snapshot,current) {
     if(booted && (location.hash==='#/analytics' || !readingOlder())) redraw();
   }
 }
-async function refresh() {
+async function refresh({scheduled=false}={}) {
   if(!ArgusCloud.authenticated) return;
   const current=generation;
   // Comment revisions do not depend on the post archive hydration/refresh.
   if(location.hash==='#/comments') void comments.refresh().catch(e=>{
     if(current===generation&&location.hash==='#/comments')status.textContent=e.message;
   });
+  if(!archiveDemanded&&deferArchiveHere()){
+    if(onFeedRoute())void requestStartupFeed(current);
+    return;
+  }
   if(busy || hydrating) return;
   busy=true;
   const load=startFeedLoad(current);
   void ArgusCloud.keywords.refresh();
   try {
     const details=Date.now()-lastDetails>=60000;
+    if(scheduled&&!details&&onFeedRoute()&&recentIndexAvailable&&activeSnapshot&&!activeSnapshot.live_degraded&&
+       Date.now()-lastCompletePostRead<90000) {
+      let index;
+      try {index=await drive.readRecentFeed();}catch(e){if(e.status===401)throw e;}
+      if(current!==generation)return;
+      const last=activeSnapshot.liveSequence||activeSnapshot.live_checkpoint?.last;
+      const sha=activeSnapshot.live_sha256||activeSnapshot.live_checkpoint?.sha;
+      if(index?.head&&index.head.last===last&&index.head.sha===sha)return;
+    }
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
     feedReadFailed=false;
     const unblock=!!startupFeedBlocked&&!snapshot.live_degraded;
-    if(unblock){startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;}
+    if(!snapshot.live_degraded)lastCompletePostRead=Date.now();
+    if(unblock){startupFeedBlocked=false;clearStartupFeed();}
     scheduleChrome();
     if(unblock&&snapshot===activeSnapshot&&onFeedRoute())redraw();
     if(snapshot!==activeSnapshot && (snapshot.items.length || !activeSnapshot?.items?.length)) {
@@ -542,18 +808,20 @@ button.onclick = async () => {
     await drive.signIn();
     if (current !== generation) return;
     bindArchiveScope('google');
+    void feedCache.clear();
     startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {if (current === generation) ArgusCloud.logout(e.message);}
   finally {stopLoginWait(); syncLoginButtons();}
 };
-document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout();
+document.getElementById('change-password-logout').onclick = () => ArgusCloud.logout('',{revoke:true});
 passwordPanel.addEventListener('submit', async event => {
   event.preventDefault();
-  if(!passwordProbeDone || !canUsePassword() || passwordFields.disabled) return;
+  if(passwordSubmitting || !canUsePassword()) return;
+  passwordSubmitting = true;
   const current = generation;
-  const submit = passwordPanel.querySelector('button[type=submit]');
-  submit.disabled = true; passwordError.textContent = '';
+  syncLoginButtons();
+  passwordError.textContent = '';
   startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
   try {
     const username = document.getElementById('login-username').value;
@@ -562,7 +830,9 @@ passwordPanel.addEventListener('submit', async event => {
       document.getElementById('login-password-input').value,
     );
     if (current !== generation) return;
-    bindArchiveScope('password:' + username.trim().toLocaleLowerCase('uk-UA'));
+    bindArchiveScope('password:' + (result.account_id || username.trim().toLocaleLowerCase('uk-UA')));
+    if(result.must_change_password || drive.requiresPasswordChange())void feedCache.clear();
+    else void feedCache.bind(result.account_id);
     document.getElementById('login-password-input').value = '';
     if (result.must_change_password || drive.requiresPasswordChange()) {
       showLoginPanel('change');
@@ -572,7 +842,7 @@ passwordPanel.addEventListener('submit', async event => {
     await openAuthenticatedSession(current);
   } catch(e) {
     if (current === generation) passwordError.textContent = e.message;
-  } finally {stopLoginWait(); submit.disabled = false;}
+  } finally {passwordSubmitting = false; stopLoginWait(); syncLoginButtons();}
 });
 changePanel.addEventListener('submit', async event => {
   event.preventDefault();
@@ -581,13 +851,14 @@ changePanel.addEventListener('submit', async event => {
   submit.disabled = true; changeError.textContent = '';
   startLoginWait('password', 'Зміна пароля', drive.AUTH_TIMEOUT_MS);
   try {
-    await drive.changePassword(
+    const result=await drive.changePassword(
       document.getElementById('change-current').value,
       document.getElementById('change-new').value,
     );
     document.getElementById('change-current').value = '';
     document.getElementById('change-new').value = '';
     if (current !== generation) return;
+    void feedCache.bind(result?.account_id);
     startLoginWait('open', 'Відкриваю систему', drive.DRIVE_TIMEOUT_MS);
     await openAuthenticatedSession(current);
   } catch(e) {
@@ -605,7 +876,7 @@ login.addEventListener('click', event => {
   toggle.setAttribute('aria-pressed',String(show));
 });
 document.getElementById('cloud-alerts').onclick=()=>{location.hash='#/notifications';document.getElementById('cloud-alerts').hidden=true;};
-document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout();
+document.getElementById('cloud-logout').onclick = () => ArgusCloud.logout('',{revoke:true});
 document.getElementById('cloud-refresh').onclick = refresh;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 const menu = document.getElementById('cloud-menu');
@@ -616,16 +887,69 @@ document.addEventListener('click', event => {
   }
 });
 const menuIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+function createFeedAutoMore({getOrigin,getScroll,makeObserver,now=()=>Date.now(),visibleDocument=()=>!document.hidden}) {
+  let origin='',button=null,observer=null,inView=false,armedAt=-Infinity,lastAt=-Infinity,lastY=0,touchY=null;
+  function clear() {
+    observer?.disconnect();observer=null;button=null;inView=false;
+    origin='';armedAt=lastAt=-Infinity;lastY=0;touchY=null;
+  }
+  function maybeLoad() {
+    const time=now(),y=getScroll();
+    if(!visibleDocument()||!origin||origin!==getOrigin()||!button?.isConnected||!inView||button.disabled||button.hidden||
+       button.getAttribute('data-argus-auto-more')!==origin||button.getAttribute('aria-disabled')==='true'||time-armedAt>1200||time-lastAt<600||y<lastY+64)return;
+    // Consume the gesture before dispatch. Replacing a sentinel or getting
+    // another observer callback does not itself page through the archive.
+    armedAt=-Infinity;lastY=y;lastAt=time;
+    button.click();
+  }
+  return {
+    bind(app) {
+      const current=getOrigin();
+      if(current!==origin){clear();origin=current;}
+      if(!origin||!makeObserver)return;
+      const next=app.querySelector(origin==='dsns'?'[data-argus-auto-more="dsns"]':'[data-argus-auto-more="general"]');
+      if(next===button)return;
+      observer?.disconnect();observer=null;button=next;inView=false;
+      if(!next)return;
+      observer=makeObserver(records=>{
+        if(button!==next)return;
+        const record=records.find(entry=>entry.target===next);
+        if(record){inView=record.isIntersecting;maybeLoad();}
+      },{root:app.querySelector('.dashboard-shell__wrapper'),threshold:.25});
+      observer.observe(next);
+    },
+    clear,
+    wheel(event){if(event.isTrusted&&event.deltaY>0&&getOrigin()&&visibleDocument())armedAt=now();},
+    touchStart(event){touchY=event.isTrusted&&event.touches.length===1?event.touches[0].clientY:null;},
+    touchMove(event){
+      if(!event.isTrusted||event.touches.length!==1){touchY=null;return;}
+      const y=event.touches[0].clientY;
+      if(touchY!==null&&touchY-y>=8&&getOrigin()&&visibleDocument())armedAt=now();
+      touchY=y;
+    },
+    scroll(){maybeLoad();},
+  };
+}
+const feedAutoMore=createFeedAutoMore({
+  getOrigin:()=>ArgusCloud.authenticated?(location.hash==='#/dsns'?'dsns':onPostsRoute()?'general':''):'',
+  getScroll:()=>Math.max(document.querySelector('.dashboard-shell__wrapper')?.scrollTop||0,window.scrollY||0),
+  makeObserver:typeof IntersectionObserver==='function'?(callback,options)=>new IntersectionObserver(callback,options):null,
+});
+document.addEventListener('wheel',feedAutoMore.wheel,{passive:true});
+document.addEventListener('touchstart',feedAutoMore.touchStart,{passive:true});
+document.addEventListener('touchmove',feedAutoMore.touchMove,{passive:true});
+document.addEventListener('scroll',feedAutoMore.scroll,{capture:true,passive:true});
 function syncFeedNotice(app,header) {
-  let notice=app.querySelector('.feed-sync-notice');
+  let notice=app.querySelector('.feed-sync-notice:not(.comments-sync-notice)');
   if(!header){notice?.remove();return;}
   const failure=activeSnapshot?.live_degraded;
-  const waitingForFirst=initialFeedPending&&onFeedRoute();
   const previewCount=startupFeedCounts?.[location.hash==='#/dsns'?'dsns':'general']||0;
+  const deferred=initialFeedPending&&!archiveDemanded&&onFeedRoute();
+  const waitingForFirst=initialFeedPending&&onFeedRoute()&&(!deferred||!previewCount);
   const hasItems=Boolean(activeSnapshot?.items?.length)&&!waitingForFirst&&!startupFeedBlocked;
   const showLoad=feedLoad && (feedLoad.initial || feedLoad.total>0 || Date.now()-feedLoad.started>=2000);
   const state=showLoad || feedCatchingUp || waitingForFirst ? 'catching_up' :
-    startupFeedBlocked||hasItems&&(failure||feedReadFailed) ? 'degraded' : '';
+    startupFeedBlocked||hasItems&&(failure||feedReadFailed) ? 'degraded' : deferred?'preview':'';
   if(!state){notice?.remove();return;}
   if(!notice){
     notice=document.createElement('div');notice.className='feed-sync-notice';
@@ -636,13 +960,14 @@ function syncFeedNotice(app,header) {
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn--secondary';
     retry.onclick=()=>void refresh();
     const archive=document.createElement('button');archive.type='button';archive.className='btn btn--secondary';
-    archive.onclick=()=>{startupFeedBlocked=false;startupFeedResponse=null;startupFeedCounts=null;redraw();scheduleChrome();};
+    archive.onclick=()=>{if(!archiveDemanded){demandHistory();return;}startupFeedBlocked=false;clearStartupFeed();redraw();scheduleChrome();};
     notice.append(copy,progress,retry,archive);
   }
   if(header.nextElementSibling!==notice)header.after(notice);
   const en=document.documentElement.lang==='en';
   const loading=state==='catching_up';
-  const text=loading ?
+  notice.classList.toggle('feed-sync-notice--background',(loading||deferred)&&Boolean(previewCount||hasItems));
+  const text=state==='preview'?(en?'Showing the latest verified posts.':'Показано найсвіжіші перевірені публікації.'):loading ?
     (previewCount&&waitingForFirst
       ? (en?'Showing fresh verified posts. Loading the rest…':'Показано свіжі перевірені публікації. Завантажую решту…')
       : hasItems
@@ -665,7 +990,7 @@ function syncFeedNotice(app,header) {
   const retryLabel=en?'Retry':'Спробувати ще';
   if(retry.textContent!==retryLabel)retry.textContent=retryLabel;
   retry.hidden=state!=='degraded';
-  archive.hidden=!startupFeedBlocked||loading||!activeSnapshot?.items?.length;
+  archive.hidden=deferred?false:!startupFeedBlocked||loading||!activeSnapshot?.items?.length;
   const archiveLabel=en?'Show verified archive':'Показати перевірений архів';
   if(archive.textContent!==archiveLabel)archive.textContent=archiveLabel;
   notice.dataset.liveReason=/^(?:(?:head_lookup|head_read|page_read)_http_[45]\d{2}|checksum|missing_head|bad_checkpoint|gap|incomplete|incomplete_page|changed|(?:head_lookup|head_read|page_read|page_invalid|sequence)_unavailable)$/.test(failure||'')?failure:'';
@@ -770,6 +1095,7 @@ function syncChrome() {
   if (!ArgusCloud.authenticated) return;
   const app = document.getElementById('app-root');
   if (!app) return;
+  feedAutoMore.bind(app);
   pushPost.render(app,activeSnapshot,{loading:archivePhase==='loading'||feedCatchingUp||initialFeedPending||hydrating,en:control.preferences().language==='en'});
   const en = control.preferences().language === 'en';
   const sidebar = app.querySelector('.sidebar');
@@ -864,20 +1190,32 @@ new MutationObserver(scheduleChrome).observe(document.getElementById('app-root')
 new MutationObserver(scheduleChrome).observe(document.getElementById('cloud-toolbar'), {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['hidden']});
 window.addEventListener('hashchange', () => {
   if(pushPost.capture())scheduleChrome();
+  if(ArgusCloud.authenticated){
+    if((initialFeedPending||startupFeedBlocked)&&onFeedRoute())void requestStartupFeed(generation);
+    else if(location.hash!=='#/archive'&&!deferArchiveHere())demandHistory();
+  }
   if (location.hash === '#/archive' && ArgusCloud.authenticated) location.assign('./archive/');
   else if (booted) window.dispatchEvent(new PopStateEvent('popstate'));
 });
+async function restorePasswordWorkspace() {
+  const current=generation;
+  const resumed=await drive.resumePasswordSession();
+  if (!resumed || current!==generation || ArgusCloud.authenticated) return;
+  bindArchiveScope('password:'+resumed.account_id);
+  if (resumed.must_change_password) {void feedCache.clear();showLoginPanel('change');return;}
+  void feedCache.bind(resumed.account_id);
+  try {await openAuthenticatedSession(current);}
+  catch(error) {if(current===generation) ArgusCloud.logout(error.message);}
+}
 window.addEventListener('pagehide', () => ArgusCloud.logout('', {retainArchive:true}));
+window.addEventListener('pageshow',event=>{if(event.persisted)void restorePasswordWorkspace();});
+void restorePasswordWorkspace();
 startRuntimePerf();
 startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS);
 syncLoginButtons();
-void drive.probePasswordAuth().finally(()=>{
-  passwordProbeDone = true;
-  syncLoginButtons();
-});
 drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
   stopLoginWait('boot');
-  if(passwordProbeDone && canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
+  if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
   else error.textContent = e.message;
   syncLoginButtons();
 });

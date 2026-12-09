@@ -1,3 +1,4 @@
+import {isOfficialSocialPost} from './journal.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -61,10 +62,10 @@ test('the Graphite login shows password fields before Google regardless of servi
   const google = html.indexOf('id="login-google"');
   assert.ok(password > 0 && google > password);
   assert.match(html, /<form id="login-password" method="post">/);
-  assert.match(html, /<fieldset id="password-fields" disabled/);
+  assert.doesNotMatch(html, /<fieldset id="password-fields"[^>]*disabled/);
   assert.doesNotMatch(workspace, /passwordPanel\.hidden\s*=/);
-  assert.match(workspace, /passwordFields\.disabled = !enabled/);
-  assert.match(workspace, /if\(!passwordProbeDone \|\| !canUsePassword\(\)/);
+  assert.match(workspace, /passwordSubmit\.disabled = passwordSubmitting \|\| !canUsePassword\(\)/);
+  assert.doesNotMatch(workspace, /probePasswordAuth|passwordFields\.disabled/);
   assert.match(html, /href="\.\/product-skin\.css"/);
   assert.match(html, /class="login-skin__globe" src="\.\/login-globe\.svg"/);
   const graphite = readFileSync(new URL('./product-skin.css', import.meta.url), 'utf8');
@@ -85,16 +86,16 @@ test('workspace polish is scoped to existing controls and keeps motion and touch
 });
 
 
-test('login discloses actual state of recovery and DSNS signup without an outbound form',()=>{
-  const help=html.slice(html.indexOf('class="login-skin__account-help"'),html.indexOf('id="login-google"'));
-  assert.match(help,/<summary>Забули пароль\?<\/summary>/);
-  assert.match(help,/<summary>Зареєструватися<\/summary>/);
-  assert.match(help,/@dsns\.gov\.ua/);
-  assert.match(help,/Лист не надсилатиметься/);
-  assert.doesNotMatch(help,/<form|<input|type="submit"/);
+test('registration and reset have dedicated actions and a separate verification step',()=>{
+  assert.match(html,/data-account-action="reset">Забули пароль/);
+  assert.match(html,/data-account-action="register">Зареєструватися/);
+  assert.match(html,/<fieldset id="account-confirm" hidden disabled>/);
+  assert.match(html,/name="organization"[^>]*required/);
+  assert.match(html,/autocomplete="one-time-code"/);
+  assert.match(workspace,/mountAccountForm\(document, drive.accountEmailRequest\)/);
 });
 test('periodic comments refresh is not gated by post archive hydration',()=>{
-  const refresh=workspace.slice(workspace.indexOf('async function refresh()'),workspace.indexOf('async function openAuthenticatedSession'));
+  const refresh=workspace.slice(workspace.indexOf('async function refresh('),workspace.indexOf('async function openAuthenticatedSession'));
   assert(refresh.indexOf('comments.refresh()')>0);
   assert(refresh.indexOf('comments.refresh()')<refresh.indexOf('if(busy || hydrating) return;'));
 });
@@ -147,20 +148,28 @@ test('both feeds use a verified preview without withholding other routes',async(
   assert.equal(gate('/api/platforms','#/',true),false);
   assert.equal(gate(posts,'#/',false),false);
   const body=workspace.slice(workspace.indexOf('async function hydrateWorkspace'),workspace.indexOf('function update(snapshot'));
-  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,items=>')<body.indexOf('const base=await basePromise'));
-  assert.ok(body.includes('startupFeedResponse=createWorkspaceData({items,packages:[]},null'));
+  assert.ok(body.indexOf('drive.readArchive(basePromise,load.progress,(items,head,platforms)=>')<body.indexOf('const base=await basePromise'));
+  assert.ok(body.includes("publishStartupFeed(items,current,'journal',head,platforms)"));
+  assert.ok(workspace.includes('return createWorkspaceData({items,packages:[]},null'));
+  const enter=workspace.slice(workspace.indexOf('async function enterWorkspace'),workspace.indexOf('function optionalReadError'));
+  assert.ok(enter.indexOf('void requestStartupFeed(current)')>=0 && enter.indexOf('void requestStartupFeed(current)')<enter.indexOf('await ensureApp()'));
+  assert.ok(enter.includes('if(!deferArchiveHere())demandHistory();'));
+  assert.ok(workspace.includes('if(!archiveDemanded&&deferArchiveHere())'));
+  assert.ok(workspace.includes("q.get('cursor')&&!preview?.nextCursor"));
+  assert.ok(workspace.includes('drive.readRecentTail('));
+  assert.match(workspace,/if\(scheduled&&!details&&onFeedRoute\(\)&&recentIndexAvailable/);
   assert.ok(body.indexOf('const snapshot=await livePromise;')<body.lastIndexOf('applyInitialArchive(snapshot)'));
   assert.ok(body.includes('initialFeedPending=false;feedCatchingUp=false;startupFeedBlocked=true;'));
   assert.ok(workspace.includes('initialFeedPending||startupFeedBlocked'));
   assert.ok(workspace.includes('startupFeedResponse?.(path)'));
   assert.ok(workspace.includes(".dsns-res-header':'.page-header"));
-  assert.ok(workspace.includes('archive.hidden=!startupFeedBlocked||loading'));
+  assert.ok(workspace.includes('archive.hidden=deferred?false:!startupFeedBlocked||loading'));
   assert.match(css,/\.feed-sync-notice progress\{flex:0 0 100%;width:100%;/);
 });
 
 test('unread state prefers publication date, highlights real arrivals, selects, marks and restores per device account',async()=>{
   const {runInNewContext}=await import('node:vm');
-  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState');
+  const create=runInNewContext(workspace.slice(workspace.indexOf('const unreadMax'),workspace.indexOf('const feedUnread'))+'\ncreateUnreadState',{isOfficialSocialPost});
   const db=new Map(), storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
   const now=Date.parse('2026-12-03T20:00:00Z'), mk=(id,stamp,origin='general')=>({id,origin,published_at:stamp,observed_at:'2026-12-03T19:00:00Z'});
   const rows=[mk('new','2026-12-03T19:00:00Z'),mk('old','2026-11-30T00:00:00Z'),mk('archive-arrival','2026-11-29T00:00:00Z'),mk('dsns','2026-12-03T19:00:00Z','dsns')];
@@ -174,6 +183,12 @@ test('unread state prefers publication date, highlights real arrivals, selects, 
   a.undo();assert.equal(a.count(),2);assert.equal(a.mark(),2);assert.equal(a.count(),0);
   a=create(()=>storage,()=>now);a.bind(profile);a.observe(rows,[rows[2]]);assert.equal(a.count(),0);
   a.bind({provider:'password',displayName:'Different'});assert.equal(a.count(),2);
+  const official=['facebook','instagram','tiktok','vk','x'].map(platform=>({...rows[3],id:'official-'+platform,platform}));
+  a.observe([...rows,...official]);
+  for(const row of official)assert.equal(a.unread(row.id),true);
+  assert.equal(a.unread('dsns'),false);
+  const old={...official[0],published_at:rows[1].published_at};
+  a.observe([old],[old]);assert.equal(a.unread(old.id),true);
   assert.ok([...db.values()].every(v=>!v.includes('2026')));
 });
 
@@ -225,7 +240,22 @@ test('cabinet generates a report from the authenticated archive independently of
   const load=workspaceReportInputs(drive,e=>{denied=e;});
   assert.deepEqual(await load(),{snapshot,analysis});
   drive.readAnalysis=async()=>{throw Object.assign(new Error('unavailable'),{status:503});};
-  assert.match((await load()).warning,/Довідку сформовано за архівом/);
+  assert.match((await load()).warning,/Оцінки недоступні/);
+  const sessionInputs={snapshot,analysis};
+  assert.deepEqual(await load(()=>sessionInputs),sessionInputs);
+  const newScores={updated_at:'now',assessments:{}};
+  drive.readAnalysis=async received=>{assert.equal(received,snapshot);return newScores;};
+  assert.deepEqual(await load(()=>sessionInputs,true),{snapshot,analysis:newScores});
+  let archiveCalls=0;
+  const offline=new Error('Drive timeout');
+  const fallback=workspaceReportInputs({
+    async readArchive(){archiveCalls++;throw offline;},
+    async readRecentFeed(){throw offline;}
+  },()=>assert.fail('ordinary timeout ended the session'),async()=>({items:snapshot.items}));
+  const partial=await fallback();
+  assert.equal(partial.snapshot.partial,true);
+  assert.deepEqual(partial.snapshot.items,snapshot.items);
+  assert.equal(partial.analysis,null);assert.equal(archiveCalls,0);
   const expired=Object.assign(new Error('expired'),{status:401});
   drive.readAnalysis=async()=>{throw expired;};
   await assert.rejects(load,e=>e===expired);
@@ -234,6 +264,40 @@ test('cabinet generates a report from the authenticated archive independently of
   drive.readArchive=async()=>{throw expired;};
   await assert.rejects(load,e=>e===expired);
   assert.equal(denied,expired);
+});
+
+test('Generate waits for the complete archive even when a feed uses a different ID and the full read is slow',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let finish, scored;
+  const full={items:[{id:'canonical',identity_aliases:['preview']},{id:'other-platform'}]};
+  const reading=new Promise(resolve=>{finish=resolve;});
+  const load=workspaceReportInputs({readArchive:()=>reading,readAnalysis:async s=>{scored=s;return null;}},()=>{});
+  const result=load(()=>({snapshot:{items:[{id:'preview'}],partial:true}}),true);
+  t.mock.timers.tick(8000);
+  assert.equal(scored,undefined);
+  finish(full);
+  assert.equal((await result).snapshot,full);
+  assert.equal(scored,full);
+});
+
+test('report scores include unique hot and platform rows only for the same journal head',async()=>{
+  const initial={id:'first'}, extra={id:'extra'}, lane={id:'lane'};
+  const recent={items:[initial],head:{sha:'same'}};
+  let hotHead='same';
+  const tailOnly={id:'journal-only'};
+  let scored;
+  const load=workspaceReportInputs({
+    readArchive:async()=>null,
+    readRecentTail:async()=>({head:{sha:hotHead},entries:[{row:tailOnly}]}),
+    readHotFeed:async()=>({head:{sha:hotHead},items:[initial,extra],byPlatform:new Map([['rss',[extra,lane]]])}),
+    readAnalysis:async snapshot=>{scored=snapshot;return null;},
+  },()=>assert.fail('unexpected logout'),async()=>recent);
+  const result=await load(()=>({}),true);
+  assert.equal(result.snapshot,scored);
+  assert.equal(scored.partial,true);
+  assert.deepEqual(scored.items,[initial,extra,lane,tailOnly]);
+  hotHead='older';
+  assert.deepEqual((await load(()=>({}),true)).snapshot.items,[initial]);
 });
 
 test('Notifications is a first-class cloud sidebar route and stays compact on phones',()=>{
@@ -247,4 +311,154 @@ test('Notifications is a first-class cloud sidebar route and stays compact on ph
   assert.match(controls, /notifications \.control-grid\s*\{\s*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(controls, /@media \(max-width:560px\)\s*\{\s*\.control-center--notifications \.control-grid\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
   assert.match(controls, /\.control-center--notifications \.settings-card\s*\{[\s\S]*?background:var\(--graphite-raised,var\(--bg-surface\)\)/);
+});
+
+test('home skeleton clears when the general feed-only preview is verified',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('  archiveSnapshot() {');
+  const end=workspace.indexOf('\n  logout(',start);
+  const context={initialFeedPending:true,onPostsRoute:()=>true,startupFeedCounts:null,activeSnapshot:{items:[]},archivePhase:'loading',archiveError:''};
+  const archiveSnapshot=runInNewContext('({'+workspace.slice(start,end)+'}).archiveSnapshot',context);
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.startupFeedCounts={general:0,dsns:4};
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.startupFeedCounts={general:2,dsns:0};
+  assert.equal(archiveSnapshot().phase,'ready');
+  context.onPostsRoute=()=>false;
+  assert.equal(archiveSnapshot().phase,'loading');
+  context.initialFeedPending=false;
+  context.archivePhase='error';
+  assert.equal(archiveSnapshot().phase,'error');
+});
+
+test('global feed notice removal cannot remove the loader owned by Comments',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('function syncFeedNotice(');
+  const end=workspace.indexOf('function syncChrome(',start);
+  const sync=runInNewContext(workspace.slice(start,end)+'\nsyncFeedNotice');
+  const removed=[];
+  const comments={remove:()=>removed.push('comments')};
+  const feed={remove:()=>removed.push('feed')};
+  const app={querySelector:selector=>selector==='.feed-sync-notice'?comments:
+    selector==='.feed-sync-notice:not(.comments-sync-notice)'?feed:null};
+  sync(app,null);
+  assert.deepEqual(removed,['feed']);
+});
+
+test('automatic paging consumes one trusted downward scroll on the current route and honors control state',async()=>{
+  assert.match(workspace,/function syncChrome\(\)[\s\S]*?feedAutoMore\.bind\(app\);/);
+  const {runInNewContext}=await import('node:vm');
+  const start=workspace.indexOf('function createFeedAutoMore(');
+  const end=workspace.indexOf('const feedAutoMore=',start);
+  const create=runInNewContext(workspace.slice(start,end)+'\ncreateFeedAutoMore');
+  let origin='general',y=0,time=0,clicks=0,callback,oldCallback,disconnects=0;
+  const make=id=>({isConnected:true,disabled:false,hidden:false,getAttribute:key=>key==='data-argus-auto-more'?id:null,click:()=>clicks++});
+  let general=make('general'),dsns=make('dsns');
+  const app={querySelector:selector=>selector.includes('"general"')?general:selector.includes('"dsns"')?dsns:null};
+  const auto=create({getOrigin:()=>origin,getScroll:()=>y,now:()=>time,visibleDocument:()=>true,
+    makeObserver(cb){callback=cb;return {observe(){},disconnect(){disconnects++;}};}});
+  auto.bind(app);
+  y=100;callback([{target:general,isIntersecting:true}]);assert.equal(clicks,0);
+  auto.wheel({isTrusted:false,deltaY:10});auto.scroll();assert.equal(clicks,0);
+  auto.wheel({isTrusted:true,deltaY:10});auto.scroll();assert.equal(clicks,1);
+  time=100;oldCallback=callback;const old=general;general=make('general');auto.bind(app);
+  callback([{target:general,isIntersecting:true}]);assert.equal(clicks,1);
+  oldCallback([{target:old,isIntersecting:true}]);assert.equal(clicks,1);
+  time=900;y=120;auto.wheel({isTrusted:true,deltaY:10});auto.scroll();assert.equal(clicks,1);
+  y=170;general.disabled=true;auto.scroll();assert.equal(clicks,1);
+  general.disabled=false;auto.scroll();assert.equal(clicks,2);
+  origin='dsns';auto.bind(app);callback([{target:dsns,isIntersecting:true}]);assert.equal(clicks,2);
+  origin='';auto.wheel({isTrusted:true,deltaY:50});auto.scroll();assert.equal(clicks,2);
+  auto.clear();assert.ok(disconnects>=3);
+});
+
+test('open feed polls the live journal independently of its unchanged index and ignores a previous session',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const poll=workspace.slice(workspace.indexOf('let liveWindow='),workspace.indexOf('function demandHistory()'));
+  const request=workspace.slice(workspace.indexOf('async function requestStartupFeed'),workspace.indexOf('async function hydrateWorkspace'));
+  const first={},second={};
+  let time=1,head=first,reads=0;
+  const renders=[];
+  const context={generation:1,initialFeedPending:true,startupFeedBlocked:false,archiveDemanded:false,
+    onFeedRoute:()=>true,requestSelectedPlatform(){},startupSelectedPlatform:'',ArgusCloud:{authenticated:true},
+    Date:{now:()=>time},drive:{async readRecentTail(){reads++;return head;}},
+    recentStartup:{async tryRead(){return null;}},refreshStartupView(){renders.push(context.windowState());}};
+  const session=runInNewContext(poll+request+'\n({tick:()=>requestStartupFeed(generation),settle:()=>startupTailFlight,state:()=>liveWindow})',context);
+  context.windowState=session.state;
+  await session.tick();await session.settle();
+  time=1000;head=second;await session.tick();assert.equal(reads,1);
+  time=30001;await session.tick();await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  time+=30000;await session.tick();await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  let release;
+  time+=30000;context.drive.readRecentTail=()=>new Promise(resolve=>{release=resolve;});
+  await session.tick();context.generation++;release({});await session.settle();
+  assert.deepEqual(renders,[first,second]);
+  const home=readFileSync(new URL('../src/pages/HomePage.cpp',import.meta.url),'utf8');
+  assert.match(home,/pagination=cursor&limit=50&origin=all/);
+});
+
+test('stalled full replay returns a compact partial draft and a later retry can complete',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const compact={items:[{id:'compact',identity_aliases:['feed-id']}]}, full={items:[...compact.items,{id:'another'}]};
+  const recent={id:'feed-id',text:'complete fixture row'};
+  const drive={readArchive:()=>new Promise(()=>{}),readVerifiedBase:async()=>compact,readRecentFeed:async()=>({items:[recent]}),readAnalysis:async()=>null};
+  const load=workspaceReportInputs(drive,()=>assert.fail('unexpected logout'));
+  const first=load(()=>({}),true);
+  t.mock.timers.tick(45000);
+  const partial=await first;
+  assert.equal(partial.snapshot.partial,true);
+  assert.deepEqual(partial.snapshot.items,[recent]);
+  drive.readArchive=async()=>full;
+  assert.equal((await load(()=>({}),true)).snapshot,full);
+});
+test('score deadline preserves results already verified against this snapshot',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const verified={assessments:{one:{status:'completed'}}}, snapshot={items:[{id:'one'}]};
+  const load=workspaceReportInputs({readArchive:async()=>snapshot,readAnalysis:(_,{onVerified})=>{
+    onVerified(verified);started();return new Promise(()=>{});
+  }},()=>{});
+  const result=load(()=>({}),true);
+  await ready;
+  t.mock.timers.tick(30000);
+  assert.equal((await result).analysis,verified);
+});
+
+test('the same replay upgrades a bounded partial result when it finishes without a retry',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let release,reads=0,active=true;
+  const full={items:[{id:'one'},{id:'two'}]},score={assessments:{}};
+  const replay=new Promise(resolve=>{release=resolve;});
+  const drive={readArchive:()=>{reads++;return replay;},readAnalysis:async()=>score};
+  const load=workspaceReportInputs(drive,()=>assert.fail('unexpected logout'));
+  const first=load(()=>active?{}:null,true);
+  t.mock.timers.tick(45000);
+  const partial=await first;
+  assert.equal(partial.snapshot.partial,true);
+  const completion=partial.completeArchive();
+  release(full);
+  assert.deepEqual(await completion,{snapshot:full,analysis:score});
+  assert.equal(reads,1);
+  active=false;
+  assert.equal(await partial.completeArchive(),null);
+});
+
+test('reports retry a transient degraded Drive read once, leaving integrity and permission failures alone',async()=>{
+  const rows=[{id:'verified'}],full={items:rows};
+  for(const [reason,recover,expectedReads] of [
+    ['page_read_http_503',true,2],['head_lookup_http_429',false,2],['checksum',false,1],['page_read_http_403',false,1]
+  ]){
+    const partial={items:rows,live_degraded:reason};
+    let reads=0;
+    const load=workspaceReportInputs({
+      readArchive:async()=>++reads===2 && recover?full:partial,readAnalysis:async()=>null,
+    },()=>{});
+    const result=await load(()=>({}),true);
+    assert.equal(reads,expectedReads);
+    if(recover)assert.equal(result.snapshot,full);
+    else assert.equal(result.snapshot.partial,true);
+  }
 });

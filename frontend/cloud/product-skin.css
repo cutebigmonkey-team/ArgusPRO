@@ -75,6 +75,46 @@ body.cloud-authenticated #app-root .rag-history-search{background:var(--graphite
 body.cloud-authenticated #app-root .rag-prompts button:hover:not(:disabled){background:var(--graphite-hover);border-color:var(--graphite-focus)}
 body.cloud-authenticated #app-root .rag-quick-preview{background:var(--graphite-raised)}
 
+/* Keep conversation surfaces and their text in the same theme. */
+#app-root .rag-chat .rag-user,
+#app-root .rag-chat .rag-history-row.is-current {
+  background: var(--graphite-selected);
+  color: var(--ai-text);
+}
+#app-root .rag-chat .rag-user .rag-message-meta strong { color: var(--ai-accent); }
+#app-root .rag-chat :is(.rag-search-options, .rag-history-menu[open], .rag-top select) {
+  background: var(--ai-panel);
+  border: 1px solid var(--ai-line);
+  color: var(--ai-text);
+}
+#app-root .rag-chat .rag-search-options summary { width: 100%; }
+#app-root .rag-chat :is(.rag-filters input, .rag-filters select, .rag-markdown pre, .rag-markdown tr:first-child) {
+  background: var(--graphite-field);
+  color: var(--ai-text);
+  border-color: var(--ai-line);
+}
+#app-root .rag-chat .rag-markdown blockquote,
+#app-root .rag-chat .rag-compose textarea::placeholder { color: var(--ai-muted); }
+#app-root .rag-chat .rag-message-actions button:hover:not(:disabled),
+#app-root .rag-chat .rag-search-options summary:hover {
+  background: var(--graphite-hover);
+  color: var(--ai-text);
+}
+#app-root .rag-chat .rag-message-meta { margin-bottom: 5px; }
+#app-root .rag-chat .rag-markdown > :first-child { margin-top: 0; }
+#app-root .rag-chat .rag-markdown > :last-child { margin-bottom: 0; }
+#app-root .rag-chat .rag-message-actions { gap: 4px; margin-top: 5px; }
+#app-root .rag-chat .rag-message-actions button { font-size: 12px; }
+@media (max-width: 800px) {
+  #app-root .rag-chat .rag-transcript { gap: 16px; padding: 16px 2px; }
+  #app-root .rag-chat .rag-user { max-width: 94%; padding: 10px 12px 4px; }
+  #app-root .rag-chat .rag-assistant { padding: 4px 2px 8px; }
+  #app-root .rag-chat .rag-markdown { font-size: 16px; line-height: 1.55; }
+  #app-root .rag-chat .rag-markdown p { line-height: inherit; }
+  #app-root .rag-chat :is(.rag-compose textarea, .rag-filters input, .rag-filters select) { font-size: 16px; }
+  #app-root .rag-chat :is(.rag-message-actions button, .rag-top select, .rag-compose button) { min-height: 44px; }
+}
+
 /* Authenticated workspace only. The login, content and action bindings are unchanged. */
 body.cloud-authenticated #app-root {
   --graphite-gutter:clamp(20px,3.1vw,46px);
@@ -305,10 +345,10 @@ html.dark .login-screen.login-skin{
 
 
 .login-skin__account-help{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;margin:4px 0 8px}
-.login-skin__account-option summary{box-sizing:border-box;display:flex;align-items:center;min-height:44px;gap:7px;list-style:none;color:var(--login-text);font-size:13px;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
-.login-skin__account-option summary::-webkit-details-marker{display:none}
-.login-skin__account-option summary::after{content:'+';font-size:16px;line-height:1;text-decoration:none;color:var(--login-muted)}
-.login-skin__account-option[open] summary::after{content:'−'}
-.login-skin__account-option summary:focus-visible{outline:2px solid var(--login-focus);outline-offset:3px;border-radius:4px}
-.login-skin__account-option p{margin:0 0 8px;max-width:38ch;color:var(--login-muted);font-size:12px;line-height:1.5}
+.login-skin__account-help button{min-height:44px;background:transparent;border:0;padding:4px 0;text-align:left;color:var(--login-text);font-size:13px;font-weight:650;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+#account-panel[hidden],#account-panel [hidden]{display:none}
+#account-panel fieldset{border:0;margin:0;padding:0;min-width:0}
+#account-panel label{display:block;margin-top:12px}
+#account-status{color:var(--login-text);margin-top:12px;line-height:1.5}
+#account-status:empty{display:none}
 @media(max-width:390px){.login-skin__account-help{gap:0 9px}}

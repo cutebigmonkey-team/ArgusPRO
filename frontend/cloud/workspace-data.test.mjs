@@ -60,7 +60,7 @@ test('unknown functions fail explicitly and analytics do not invent sentiment', 
   assert.deepEqual(read(response,'/api/analytics/summary').body.sentiment,{positive:0,neutral:0,negative:0});
 });
 
-test('the two tab requests partition confirmed sources and preserve unknowns in analytics', () => {
+test('general posts include unclassified sources while official posts and analytics keep their attribution', () => {
   const items = [
     item('unit-fb',{platform:'facebook',origin:'dsns',source_name:'Обухівське РУ'}),
     item('unit-tg',{origin:'dsns'}),
@@ -72,7 +72,8 @@ test('the two tab requests partition confirmed sources and preserve unknowns in 
   const response=createWorkspaceData({items},{assessments:{news:{official_source:true}}});
   const ids = origin => read(response,'/api/posts?limit=1000&origin='+origin).body.posts.map(p=>p.id);
   assert.deepEqual(ids('dsns'),['unit-fb','unit-tg','unit-site']);
-  assert.deepEqual(ids('general'),['news','repost']);
+  assert.deepEqual(ids('general'),['news','repost','unverified']);
+  assert.equal(read(response,'/api/analytics/summary?origin=general').body.totalPosts,2);
   assert.equal(toPost(items.at(-1)).origin,'unknown');
   assert.equal(read(response,'/api/analytics/summary').body.totalPosts,6);
 });
@@ -83,4 +84,43 @@ test('repeated feed queries reuse one payload and a later sort does not replace 
   assert.equal(response('/api/posts'), first);
   response('/api/posts?sort=discovered_at');
   assert.equal(response('/api/posts'), first);
+});
+
+test('DSNS resources, cursor pages and analytics use the same registry units',()=>{
+  const ref=n=>({sheet:'ДСНС ресурси',cell:'C'+n});
+  const registered=[
+    {id:'hq-facebook',origin:'dsns',platform:'facebook',name:'ДСНС України',references:[ref(3)]},
+    {id:'hq-insta',origin:'dsns',platform:'instagram',name:'ДСНС України',references:[ref(5)]},
+    {id:'kyiv',origin:'dsns',platform:'rss',name:'Ресурс Київщини',references:[ref(9)]},
+    {id:'west',origin:'dsns',platform:'facebook',name:'АРЗ СП',references:[ref(130)]},
+    {id:'north',origin:'dsns',platform:'facebook',name:'АРЗ СП',references:[ref(179)]},
+    {id:'added',origin:'dsns',platform:'rss',name:'Доданий підрозділ',references:[ref(376)]},
+  ];
+  const rows=registered.map(r=>item(r.id,{platform:r.platform,source_id:r.id,source_name:r.name,origin:r.origin,region:'Україна'}));
+  rows.push(item('unregistered',{platform:'facebook',origin:'dsns',source_name:'АРЗ СП',region:'Україна'}));
+  rows.push(item('news',{source_name:'ДСНС України',text:'ДСНС України',region:'Україна'}));
+  const allKey=JSON.stringify(['dsns','','','']);
+  const response=createWorkspaceData({items:rows},null,registered,{summaries:{[allKey]:{totalPosts:999,postsByDay:[]}}});
+  const api=path=>read(response,path).body;
+  const options=api('/fixtures/regions.json').dsnsUnits;
+  assert.deepEqual(api('/api/dsns/units').dsnsUnits,options);
+  assert.equal(options.length,173);
+  assert(options.some(o=>o.name==='Обухівське РУ'));
+  assert(!options.some(o=>o.name==='Україна'));
+  const pair=options.filter(o=>o.name.startsWith('АРЗ СП · '));
+  assert.equal(pair.length,2);
+  assert.notEqual(pair[0].name,pair[1].name);
+  const q='/api/posts?origin=dsns&unit=unit-2&pagination=cursor&limit=1';
+  const first=api(q),next=api(q+'&cursor='+encodeURIComponent(first.nextCursor));
+  assert.equal(first.totalMatched,2);
+  assert.deepEqual(new Set([first.posts[0].id,next.posts[0].id]),new Set(['hq-insta','hq-facebook']));
+  assert.equal(api(q.replace('unit-2','unit-9')+'&cursor='+encodeURIComponent(first.nextCursor)).error,'invalid_cursor');
+  assert.deepEqual(api('/api/posts?origin=dsns&unit=unit-2&platform=instagram').posts.map(p=>p.id),['hq-insta']);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2').totalPosts,2);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2&platform=instagram').totalPosts,1);
+  assert.equal(api('/api/analytics/summary?origin=dsns&unit=unit-2&from=2026-10-31').totalPosts,0);
+  for(const [id,source] of [['unit-130','west'],['unit-179','north'],['unit-9','kyiv']]){
+    assert.deepEqual(api('/api/posts?origin=dsns&unit='+id).posts.map(p=>p.id),[source]);
+  }
+  assert.equal(api('/api/analytics/summary?origin=general').totalPosts,1);
 });

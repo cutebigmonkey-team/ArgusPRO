@@ -31,7 +31,7 @@ std::string formatDateRangeLabel()
     return g_dateFrom + " — " + g_dateTo;
 }
 
-void buildBar(val parent)
+void buildBar(val parent, bool home)
 {
     val bar = dom::createEl("div", "topbar");
 
@@ -61,16 +61,19 @@ void buildBar(val parent)
     });
 
     val dateBtn = dom::createEl("button", "topbar__date-btn");
+    if (home) dom::setAttr(dateBtn, "id", "feed-period");
     dom::appendChild(dateBtn, dom::icon("calendar", 16));
     val dateLabel = dom::createEl("span");
     dom::setText(dateLabel, formatDateRangeLabel());
     dom::appendChild(dateBtn, dateLabel);
     dom::appendChild(bar, dateBtn);
-    dom::on(dateBtn, "click", [dateBtn](val) {
+    dom::on(dateBtn, "click", [dateBtn, dateLabel](val) {
         components::openDateRangePopover(dateBtn, g_dateFrom, g_dateTo,
-                                          [](std::string from, std::string to) {
+                                          [dateLabel, dateBtn](std::string from, std::string to) {
                                               g_dateFrom = std::move(from);
                                               g_dateTo = std::move(to);
+                                              dom::setText(dateLabel, formatDateRangeLabel());
+                                              dom::setAttr(dateBtn, "data-period", g_dateFrom.empty() ? "" : formatDateRangeLabel());
                                               fireChange();
                                           });
     });
@@ -95,7 +98,7 @@ void Topbar::mount(val parent, const std::string &path)
     g_dateFrom.clear();
     g_dateTo.clear();
     g_onChange = [] {};
-    buildBar(parent);
+    buildBar(parent, path == routes::kHome);
 }
 
 std::string Topbar::currentQuery() { return g_query; }

@@ -111,6 +111,19 @@ function syncFilterButton(button) {
   const available = document.body.classList.contains('cloud-authenticated') &&
     (hash === '#/' || hash === '#/dsns' || hash === '#/comments');
   document.body.classList.toggle('argus-has-filters', available);
+  if (hash === '#/') {
+    const dateButton = document.getElementById('feed-period');
+    const period = dateButton?.dataset.period;
+    button.disabled = !dateButton;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.removeAttribute('aria-expanded');
+    button.classList.toggle('has-period', !!period);
+    button.textContent = period || (english() ? 'Filter by date' : 'Фільтр за датою');
+    return;
+  }
+  button.disabled = false;
+  button.removeAttribute('aria-haspopup');
+  button.classList.remove('has-period');
   const open = document.body.classList.contains('argus-filters-open');
   button.setAttribute('aria-expanded', open ? 'true' : 'false');
   button.textContent = open
@@ -172,7 +185,7 @@ function watchUpdates() {
   if (!('serviceWorker' in navigator)) return;
   const secure = window.isSecureContext && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
   if (!secure) return;
-  navigator.serviceWorker.register('/sw.js', {scope: '/'}).then(registration => {
+  navigator.serviceWorker.register('/sw.js', {scope: '/', updateViaCache: 'none'}).then(registration => {
     const offer = worker => {
       if (!worker || !navigator.serviceWorker.controller) return;
       let note = document.querySelector('.argus-update');
@@ -185,20 +198,31 @@ function watchUpdates() {
         button.type = 'button';
         button.textContent = english() ? 'Update' : 'Оновити';
         button.onclick = () => {
-          worker.postMessage('skip-waiting');
+          registration.waiting?.postMessage('skip-waiting');
           note.remove();
         };
         note.append(text, button);
         document.body.append(note);
       }
     };
-    if (registration.waiting) offer(registration.waiting);
-    registration.addEventListener('updatefound', () => {
+    const watchInstalling = () => {
       const worker = registration.installing;
       worker?.addEventListener('statechange', () => {
         if (worker.state === 'installed') offer(worker);
       });
-    });
+    };
+    registration.addEventListener('updatefound', watchInstalling);
+    watchInstalling();
+    if (registration.waiting) offer(registration.waiting);
+    const interval = 5 * 60 * 1000;
+    let lastCheck = Date.now();
+    const check = () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastCheck < interval) return;
+      lastCheck = Date.now();
+      registration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', check);
+    window.setInterval(check, interval);
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloading) return;
@@ -246,6 +270,11 @@ export function startRuntimePerf() {
   filters.type = 'button';
   filters.className = 'argus-filter-fab';
   filters.onclick = () => {
+    if ((location.hash || '#/') === '#/') {
+      filters.focus();
+      document.getElementById('feed-period')?.click();
+      return;
+    }
     document.body.classList.toggle('argus-filters-open');
     syncFilterButton(filters);
   };
@@ -281,7 +310,11 @@ export function startRuntimePerf() {
     scrollTick = true;
     requestAnimationFrame(() => { scrollTick = false; loadNearby(); });
   }, true);
+  const closeFeedPeriod = () => document.querySelector('.feed-period-dialog[open]')
+    ?.dispatchEvent(new Event('cancel', {cancelable: true}));
+  window.matchMedia('(max-width: 800px)').addEventListener('change', closeFeedPeriod);
   window.addEventListener('hashchange', () => {
+    closeFeedPeriod();
     document.body.classList.remove('argus-filters-open');
     refreshChrome();
   });

@@ -1,4 +1,4 @@
-/** HTTP API for password login and read-only Drive proxy. No public registration. */
+/** HTTP API for password login and read-only Drive proxy. Verified DSNS registration and password recovery. */
 import {LOGIN_LIMIT, LOGIN_WINDOW_MS, SESSION_SECONDS, randomToken} from './crypto.mjs';
 
 const COOKIE = 'argus_password_session';
@@ -15,7 +15,7 @@ function json(data, status = 200, headers = {}) {
   });
 }
 
-function cors(origin, allowed) {
+export function cors(origin, allowed) {
   if (!origin || !allowed.includes(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
@@ -62,7 +62,7 @@ async function readJson(request) {
   return text ? JSON.parse(text) : {};
 }
 
-export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, push = null, secureCookies = true}) {
+export function createHandler({store, drive, sessionSecret, allowedOrigins, bootstrapToken, accountEmail = null, emailConfigured = false, push = null, claude = null, secureCookies = true}) {
   const attempts = new Map();
 
   function rateLimited(key) {
@@ -119,7 +119,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
 
     try {
       if (request.method === 'GET' && url.pathname === '/health') {
-        return json({ok: true, service: 'argus-password-auth'}, 200, headers);
+        return json({ok: true, service: 'argus-password-auth', account_email_configured: emailConfigured}, 200, headers);
       }
 
       if (request.method === 'GET' && url.pathname === '/setup') {
@@ -147,6 +147,17 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         return json({ok: true, username: result.username, must_change: true, temp_expires: result.temp_expires, one_time: true}, 200, headers);
       }
 
+      const accountRoute = /^\/api\/auth\/(register|reset)\/(request|confirm)$/.exec(url.pathname);
+      if (request.method === 'POST' && accountRoute) {
+        if (!allowedOrigins.includes(origin)) return json({error: 'Доступ заборонено.'}, 403, headers);
+        if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json')
+          return json({error: 'Потрібен JSON.'}, 415, headers);
+        if (!accountEmail) return json({error: 'Поштовий сервіс тимчасово недоступний.'}, 503, headers);
+        const result = await accountEmail({purpose: accountRoute[1], action: accountRoute[2],
+          body: await readJson(request), ip: clientKey(request)});
+        return json(result.data, result.status, headers);
+      }
+
       if (request.method === 'POST' && url.pathname === '/api/auth/login') {
         if (rateLimited(clientKey(request))) return json({error: 'Забагато спроб. Спробуйте за хвилину.'}, 429, headers);
         const body = await readJson(request);
@@ -156,6 +167,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         return json({
           authenticated: true,
           username: identity.display || identity.username,
+          account_id: identity.username,
           role: identity.role,
           must_change_password: identity.must_change,
           session_token: session.token,
@@ -167,6 +179,10 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
       }
 
       if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+        // Trusted non-browser clients may continue to revoke their explicit bearer.
+        if (origin ? !allowedOrigins.includes(origin) : !request.headers.get('Authorization')?.startsWith('Bearer ')) {
+          return json({error:'forbidden'},403,headers);
+        }
         const session = await sessionFrom(request);
         if (session) {
           await store.deleteSessionAsync(session.token);
@@ -176,6 +192,25 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           ...headers,
           'Set-Cookie': cookieHeader('', 0, secureCookies),
         });
+      }
+
+      if (request.method === 'POST' && url.pathname === '/api/auth/resume') {
+        // Dedicated browser operation: an allowlisted Origin, a preflighted JSON
+        // request and the host-only HttpOnly cookie are all required.
+        if (!allowedOrigins.includes(origin) || request.headers.has('Authorization') ||
+            !/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) {
+          return json({error:'forbidden'},403,headers);
+        }
+        if (!readCookie(request)) return json({authenticated:false},401,headers);
+        const session = await sessionFrom(request);
+        if (!session) return json({authenticated:false},401,headers);
+        const expiresIn = session.expires - Math.floor(Date.now() / 1000);
+        if (expiresIn <= 0) return json({authenticated:false},401,headers);
+        // No Set-Cookie, renewal, or change in privileges. The bearer is
+        // restored into the current document's memory only.
+        return json({authenticated:true, username:session.display || session.username,
+          account_id:session.username, role:session.role, must_change_password:!!session.must_change,
+          session_token:session.token, expires_in:expiresIn},200,headers);
       }
 
       if (request.method === 'GET' && url.pathname === '/api/auth/session') {
@@ -223,6 +258,18 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         }
       }
 
+      if (url.pathname === '/api/ai/haiku' && request.method === 'POST') {
+        if (!allowedOrigins.includes(origin)) return json({error:'forbidden'},403,headers);
+        if (!request.headers.get('Authorization')?.startsWith('Bearer ')) return json({error:'auth_required'},401,headers);
+        const session = await sessionFrom(request);
+        if (!session) return json({error:'auth_required'},401,headers);
+        if (session.must_change) return json({error:'password_change_required'},403,headers);
+        if (!claude) return json({error:'Чат ще не налаштовано.'},503,headers);
+        const body = await readJson(request);
+        const result = await claude(body.messages,request.signal);
+        return json(result.data,result.status,headers);
+      }
+
       if (url.pathname.startsWith('/api/push/')) {
         // Writes need explicit authorization, never an ambient session cookie.
         if (!allowedOrigins.includes(origin)) return json({error:'forbidden'},403,headers);
@@ -248,6 +295,21 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           return json({id: drive.folderId, ok: true}, 200, headers);
         }
 
+        if (request.method === 'GET' && url.pathname === '/api/drive/recent-feed') {
+          // Fixed, folder-scoped read only. No user-supplied name, ID or size.
+          const limit = 2 * 1024 * 1024;
+          const file = await drive.named('recent-feed.json', 16384);
+          if (!file) return json({error: 'not_found'}, 404, headers);
+          if (Number(file.size || 0) > limit) return json({error: 'too_large'}, 413, headers);
+          const {bytes} = await drive.media(file.id, limit, {bounded:true});
+          if (bytes.length > limit) return json({error: 'too_large'}, 413, headers);
+          return new Response(bytes, {
+            status: 200,
+            headers: {...headers, 'Content-Type':'application/json; charset=utf-8',
+              'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'},
+          });
+        }
+
         if (request.method === 'GET' && url.pathname.startsWith('/api/drive/named/')) {
           const name = decodeURIComponent(url.pathname.slice('/api/drive/named/'.length));
           const file = await drive.named(name);
@@ -270,6 +332,9 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           return json(meta, 200, headers);
         }
 
+        if (request.method === 'GET' && url.pathname === '/api/drive/score-page') {
+          return json(await drive.scorePage(url.searchParams.get('pageToken') || ''),200,headers);
+        }
         if (request.method === 'GET' && url.pathname === '/api/drive/list') {
           const page = await drive.listByName(url.searchParams.get('name') || '', url.searchParams.get('pageToken') || '');
           return json(page, 200, headers);

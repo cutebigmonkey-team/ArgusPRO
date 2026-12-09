@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {validateAnalysis,analysisForArchive} from './analysis.mjs';
-import {archiveReport} from './archive-report.mjs';
+import {archiveReport,readReportComments} from './archive-report.mjs';
 import {createHash} from 'node:crypto';
 const p={id:'one',platform:'rss',source_name:'ДСНС',text:'synthetic',published_at:'2026-10-30T10:00:00Z',files:[]};
 const a={format:'argus-typesafe-v1',snapshot_sha256:'a'.repeat(64),reports:[],assessments:{one:{status:'completed',version:'argus-dsns-v1',needs_review:false,
@@ -117,4 +117,123 @@ test('verified TypeSafe reconciliation bounds concurrent hashes and retains only
   assert.equal(peak,16);
   assert.equal(Object.keys(verified.assessments).length,40);
   assert.equal(Object.hasOwn(verified.assessments,'batch:17'),false);
+});
+
+test('report blocks use period evidence, explicit quotations and publisher reach independently of views',()=>{
+  const now=new Date('2026-12-09T09:00:00Z');
+  const article={...p,published_at:'2026-12-09T07:00:00Z',text:'Речник ДСНС Іван Коваль зазначив: «Навчання з пожежогасіння завершено».',reach:100};
+  const report=archiveReport({items:[article,{...article,id:'two',reach:80},{...article,id:'unrelated',text:'Новини економіки',views:1800,reach:null}]},
+    null,{period:'24h',platform:'all',region:'all'},now);
+  assert.deepEqual(report.recent,['one','two','unrelated']);
+  assert.equal(report.daily_topics[0].topic,'fire');
+  assert.equal(report.daily_topics[0].count,2);
+  assert.equal(report.speakers[0].name,'Іван Коваль');
+  assert.equal(report.speakers[0].count,2);
+  assert.equal(report.statistics.media_mentions_lower_bound,2);
+  assert.equal(report.statistics.reach_lower_bound,100);
+  assert.equal(report.statistics.negative_percent,null);
+});
+
+test('weekly fields distinguish explicit public correspondence, rebuttals, media tone and missing interaction counts',()=>{
+  const items=[
+    {...p,origin:'dsns',text:'ДСНС: отримано письмове звернення. Спростовуємо фейк.',likes:3},
+    {...p,id:'video',platform:'youtube',source_name:'Канал ДСНС',text:'ДСНС про щорічне декларування: подано щорічну декларацію.'},
+    {...p,id:'misc',text:'Фейк? Декларація?'}
+  ];
+  const r=archiveReport({items},a,{period:'all',platform:'all',region:'all'},new Date('2026-11-03T12:00:00Z'));
+  assert.deepEqual(r.evidence.correspondence,['one']);
+  assert.equal(r.statistics.official_rebuttals,1);
+  assert.equal(r.statistics.declaration_mentions,1);
+  assert.equal(r.statistics.negative_media,1);
+  assert.equal(r.statistics.engagement,null);
+  assert.equal(r.statistics.known_interactions,3);
+  assert.deepEqual(r.statistics.video_channels,['Канал ДСНС']);
+});
+
+test('one primary score can support several separate report sections',()=>{
+  const record={...p,text:'Про це повідомила речниця ДСНС Анна Коваль. ДСНС отримала гуманітарну допомогу для впровадження інновацій.'};
+  const when=new Date('2026-11-03T12:00:00Z');
+  const selection={period:'all',platform:'all',region:'all'};
+  const r=archiveReport({items:[record]},a,selection,when);
+  assert.deepEqual(r.evidence.partners,[record.id]);
+  assert.deepEqual(r.evidence.innovation,[record.id]);
+  assert.deepEqual(r.evidence.negative,[record.id]);
+  assert.equal(r.speakers[0].name,'Анна Коваль');
+  assert.equal(r.statistics.assessed,1);
+  const denied=archiveReport({items:[{...p,text:'ДСНС не отримала гуманітарну допомогу.'}]},a,selection,when);
+  assert.deepEqual(denied.evidence.partners,[]);
+});
+
+test('report includes newsroom social posts and international rescue evidence outside official accounts',()=>{
+  const items=[
+    {...p,id:'mention',platform:'instagram',source_id:'outlet',origin:'general',text:'ДСНС повідомила про навчання.'},
+    {...p,id:'other',platform:'facebook',source_id:'outlet',origin:'general',text:'ДСНС повідомила про навчання.'},
+    {...p,id:'donation',origin:'general',text:'Благодійний фонд передав пожежникам нове обладнання.'},
+    {...p,id:'tech',origin:'general',text:'Вогнеборці випробували робот для гасіння пожеж.'}
+  ];
+  const sources=[{platform:'instagram',id:'outlet',references:[{kind:'verified_public_profile',owner_kind:'media'}]}];
+  const report=archiveReport({items},null,{period:'all',platform:'all',region:'all'},new Date(),sources);
+  assert.equal(report.statistics.media_mentions_lower_bound,1);
+  assert.deepEqual(report.evidence.partners,['donation']);
+  assert.deepEqual(report.evidence.innovation,['tech']);
+  assert.equal(report.statistics.sentiment_classified,0);
+});
+
+test('daily and weekly report flags distinguish false, unknown and out-of-period assessments',()=>{
+  const copy=structuredClone(a);
+  copy.assessments.one.assessments.critical.value=false;
+  copy.assessments.older=structuredClone(a.assessments.one);
+  const snapshot={items:[p,{...p,id:'older',published_at:'2026-10-27T10:00:00Z'}]};
+  const generate=period=>archiveReport(snapshot,copy,{period,platform:'all',region:'all',dsns:false},new Date('2026-10-30T12:00:00Z')).statistics;
+  const daily=generate('24h'),weekly=generate('7d');
+  assert.equal(daily.critical,0);
+  assert.equal(weekly.critical,1);
+  assert.equal(daily.resonance,null);
+  assert.equal(weekly.resonance,null);
+  assert.deepEqual(daily.flag_coverage,{critical:1,complaint:1,resonance:0});
+  assert.deepEqual(weekly.flag_coverage,{critical:2,complaint:2,resonance:0});
+});
+
+test('general feed evidence enters both reports without an official mention or assessment',()=>{
+  const items=[{...p,id:'media',platform:'facebook',origin:'general',text:'У місті сталася пожежа',published_at:'2026-12-09T07:00:00Z'},
+    {...p,id:'press',platform:'rss',origin:'general',text:'Новини освіти',published_at:'2026-12-09T06:00:00Z'}];
+  for(const period of ['24h','7d']){
+    const result=archiveReport({items},null,{period,platform:'all',region:'all',dsns:false},new Date('2026-12-09T09:00:00Z'));
+    assert.deepEqual(result.recent,['media','press']);
+    assert.equal(result.daily_topics[0].post_id,'media');
+    assert.equal(result.statistics.media_mentions_lower_bound,0);
+    assert.equal(result.statistics.negative_percent,null);
+  }
+});
+
+
+test('comment pages contribute distinct in-period comments for matching parent posts as lower bounds',async()=>{
+  const now=new Date('2026-12-09T12:00:00Z'),stamp='2026-12-09T08:00:00Z';
+  const items=[{...p,id:'one',identity_aliases:['old'],published_at:stamp},{...p,id:'two',published_at:stamp,comments:9}];
+  const descriptor={platforms:['rss'],posts:['old','two'],first:stamp,last:stamp,sha256:'a'};
+  const pages=[descriptor,{...descriptor,sha256:'b'},{...descriptor,posts:['absent'],sha256:'c'}];
+  const comment=(id,post_id,published_at=stamp)=>({id,post_id,platform:'rss',published_at});
+  const data=[comment('c1','old'),comment('c1','one'),comment('c2','one'),comment('c3','two'),comment('c4','one','2026-11-01T01:00:00Z'),{...comment('c5','old'),platform:'vk'}];
+  const seen=[];
+  const drive={readCommentsCatalog:async()=>({pages}),readCommentsPage:async desc=>{seen.push(desc.sha256);return data;}};
+  const evidence=new Map();
+  await readReportComments(drive,items,now,new AbortController().signal,evidence);
+  assert.deepEqual(seen,['a','b']);
+  const report=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},now,[],evidence);
+  assert.equal(report.platform_metrics.rss.comments.total,11);
+  assert.equal(report.platform_metrics.rss.comments.lower_bound,true);
+  assert.equal(report.statistics.known_interactions,11);
+  assert.equal(report.statistics.engagement,null);
+  assert.deepEqual({...report.observed_comments},{one:2});
+});
+
+test('both report periods count overlapping feed identities once',()=>{
+  const now=new Date('2026-12-09T09:00:00Z');
+  const row={...p,published_at:'2026-12-09T08:00:00Z',origin:'general',likes:3};
+  for(const period of ['24h','7d']){
+    const r=archiveReport({items:[row,{...row,origin:'dsns'}]},null,{period,platform:'all',region:'all',dsns:false},now);
+    assert.equal(r.statistics.posts,1);
+    assert.equal(r.statistics.known_interactions,3);
+    assert.deepEqual(r.recent,[row.id]);
+  }
 });

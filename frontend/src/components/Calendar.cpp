@@ -20,6 +20,7 @@ std::string g_selFrom;
 std::string g_selTo;
 std::function<void(std::string, std::string)> g_onApply;
 val g_popover = val::undefined();
+val g_dialog = val::undefined();
 
 const std::array<const char *, 12> kMonthNames = {
     "Січень", "Лютий",  "Березень", "Квітень", "Травень",  "Червень",
@@ -74,6 +75,12 @@ void close()
     {
         dom::removeEl(g_popover);
     }
+    if (!g_dialog.isUndefined())
+    {
+        g_dialog.call<void>("close");
+        dom::removeEl(g_dialog);
+        g_dialog = val::undefined();
+    }
     g_popover = val::undefined();
     g_open = false;
     ++g_token;
@@ -114,10 +121,12 @@ void rebuild()
 
     val header = dom::createEl("div", "calendar__header");
     val prevBtn = dom::createEl("button", "calendar__nav-btn");
+    dom::setAttr(prevBtn, "aria-label", "Попередній місяць");
     dom::appendChild(prevBtn, dom::icon("chevron-left", 16));
     val label = dom::createEl("div", "calendar__month-label");
     dom::setText(label, std::string(kMonthNames[g_viewMonth]) + " " + std::to_string(g_viewYear));
     val nextBtn = dom::createEl("button", "calendar__nav-btn");
+    dom::setAttr(nextBtn, "aria-label", "Наступний місяць");
     dom::appendChild(nextBtn, dom::icon("chevron-right", 16));
     dom::appendChild(header, prevBtn);
     dom::appendChild(header, label);
@@ -166,6 +175,10 @@ void rebuild()
         }
         val cell = dom::createEl("button", cls);
         dom::setText(cell, std::to_string(d));
+        dom::setAttr(cell, "aria-label", dateStr);
+        dom::setAttr(cell, "aria-pressed", !g_selFrom.empty() && dateStr >= g_selFrom &&
+                     dateStr <= (g_selTo.empty() ? g_selFrom : g_selTo) ? "true" : "false");
+        if (dateStr > today) cell.set("disabled", true);
         if (dateStr <= today)
         {
             dom::on(cell, "click", [dateStr, token](val) {
@@ -223,18 +236,51 @@ void openDateRangePopover(val anchorEl, const std::string &initialFrom,
     g_viewMonth = base.m0;
 
     g_popover = dom::createEl("div", "popover popover--calendar");
-    val rect = anchorEl.call<val>("getBoundingClientRect");
-    const double top = rect["bottom"].as<double>() + 8.0;
-    const double left = rect["left"].as<double>();
-    dom::setStyle(g_popover, "position", "fixed");
-    dom::setStyle(g_popover, "top", std::to_string(top) + "px");
-    dom::setStyle(g_popover, "left", std::to_string(left) + "px");
-    dom::appendChild(dom::body(), g_popover);
+    const bool mobileFeed = dom::val2str(anchorEl["id"]) == "feed-period" &&
+        !dom::query(".argus-filter-fab").isNull() &&
+        dom::windowVal().call<val>("matchMedia", std::string("(max-width: 800px)"))["matches"].as<bool>();
+    if (mobileFeed)
+    {
+        g_dialog = dom::createEl("dialog", "feed-period-dialog");
+        dom::setAttr(g_dialog, "aria-labelledby", "feed-period-title");
+        val header = dom::createEl("header");
+        val title = dom::createEl("h2");
+        dom::setAttr(title, "id", "feed-period-title");
+        dom::setText(title, "Період публікації");
+        val dismiss = dom::createEl("button", "btn btn--ghost");
+        dom::setText(dismiss, "Закрити");
+        dom::on(dismiss, "click", [](val) { close(); });
+        dom::appendChild(header, title);
+        dom::appendChild(header, dismiss);
+        dom::appendChild(g_dialog, header);
+        dom::appendChild(g_dialog, g_popover);
+        dom::appendChild(dom::body(), g_dialog);
+        dom::on(g_dialog, "cancel", [](val event) { event.call<void>("preventDefault"); close(); });
+        dom::on(g_dialog, "click", [](val event) {
+            if (event["target"].strictlyEquals(g_dialog)) close();
+        });
+    }
+    else
+    {
+        val rect = anchorEl.call<val>("getBoundingClientRect");
+        const double top = rect["bottom"].as<double>() + 8.0;
+        const double left = rect["left"].as<double>();
+        dom::setStyle(g_popover, "position", "fixed");
+        dom::setStyle(g_popover, "top", std::to_string(top) + "px");
+        dom::setStyle(g_popover, "left", std::to_string(left) + "px");
+        dom::appendChild(dom::body(), g_popover);
+    }
     g_open = true;
     ++g_token;
     const int myToken = g_token;
 
     rebuild();
+
+    if (mobileFeed)
+    {
+        g_dialog.call<void>("showModal");
+        return;
+    }
 
     // Close on outside click / Escape. Registered fresh each open; guarded
     // by `myToken` so a stale listener from a previous popover is a no-op.
@@ -248,7 +294,7 @@ void openDateRangePopover(val anchorEl, const std::string &initialFrom,
             close();
         }
     });
-    dom::on(dom::document(), "keydown", [myToken](val event) {
+    dom::on(dom::body(), "keydown", [myToken](val event) {
         if (myToken != g_token || !g_open) return;
         if (dom::val2str(event["key"]) == "Escape")
         {
