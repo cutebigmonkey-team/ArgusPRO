@@ -74,7 +74,7 @@ def _bootstrap_stage(w,store,lock,journal,guard,registry):
     # Existing reconciled scheduler only; no schema, catalog, settings or cursor write.
     row=schedule.execute('SELECT value FROM runtime_control WHERE id=1').fetchone()
     if not row:return None
-    shipped=json.loads((w.OPS/'collect/sources.json').read_bytes())
+    shipped=w.shipped_catalog()
     merged=w.merge_catalog(shipped,store.read_json('sources.json') or {'sources':[]})
     catalog=apply_catalog(merged,json.loads(row['value']))
     cursor=CursorJournal(store)
@@ -201,7 +201,7 @@ def run(w):
         with phases.phase('journal_verification'):
             guard();feed.verify_head();feed.cursor.verify()
         with phases.phase('source_configuration'):
-            shipped=json.loads((w.OPS/'collect/sources.json').read_bytes())
+            shipped=w.shipped_catalog()
             remote=w.with_submissions(store,store.read_json('sources.json') or {'sources':[]})
             from archive_source_roster import site_roster
             def reconcile_roster(remote):
