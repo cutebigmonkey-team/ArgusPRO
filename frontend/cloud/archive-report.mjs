@@ -13,7 +13,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
-  const posts=snapshot.items.filter(p=>{
+  const posts=[...new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p])).values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at);
     return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
@@ -25,6 +25,14 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[]};
   const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
+  const candidates={innovation:[],partners:[],dsns:[],youtubePositive:[],youtubeNegative:[]};
+  const origins={dsns:0,general:0,unknown:0};
+  const dsnsMention=/(?:^|[^\p{L}])(?:ДСНС|Державн\p{L}* служб\p{L}* (?:України )?з надзвичайн\p{L}* ситуац\p{L}*)(?=$|[^\p{L}])/iu;
+  const rescueContext=/(?:ДСНС|рятуваль|пожеж|цивільн\p{L}* захист|firefight|rescue|civil protection)/iu;
+  const innovationContext=/(?:інновац|роботиз|робот\p{L}*|технолог|екзоскелет|innovation|robotic|technology)/iu;
+  const partnerContext=/(?:передал[аио]|передан[оіа]|отримал[аио]|отримано|гуманітарн\p{L}* допомог|міжнародн\p{L}* допомог|donated|delivered|humanitarian aid)/iu;
+  let mediaMentions=0, engagementKnown=0, engagementComplete=0, engagementTotal=0;
+  const push=(list,id)=>{if(list.length<5)list.push(id);};
   for(const p of posts) {
     platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
     const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
@@ -34,8 +42,21 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
       ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
       if(known){row[key].known++;row[key].total+=value;}
     }
+    origins[p.origin]++;
+    if(p.likesKnown||p.commentsKnown){engagementKnown++;engagementTotal+=p.likes+p.commentsCount;}
+    if(p.engagementKnown)engagementComplete++;
     const a=assessment(analysis,p.id);
+    const body=[p.title,p.text].join(' ');
+    const relevant=p.origin==='dsns'||a?.relevance?.value===true||dsnsMention.test(body);
+    if(relevant)push(candidates.dsns,p.id);
+    if(['rss','web','website'].includes(p.platform) && dsnsMention.test(body))mediaMentions++;
+    // Local report evidence only: never submit these matches to TypeSafe or
+    // treat a lexical hit as a verified category/sentiment.
+    if(rescueContext.test(body) && innovationContext.test(body))push(candidates.innovation,p.id);
+    if(rescueContext.test(body) && partnerContext.test(body))push(candidates.partners,p.id);
     if(!a) continue;
+    if(p.platform==='youtube' && a.sentiment?.value==='positive')push(candidates.youtubePositive,p.id);
+    if(p.platform==='youtube' && a.sentiment?.value==='negative')push(candidates.youtubeNegative,p.id);
     const topic=a.topic?.value;
     if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
     const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
@@ -46,8 +67,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
     statistics:{posts:posts.length,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
-      engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
-    evidence,topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
+      engagement:engagementKnown?engagementTotal:null,engagement_known:engagementKnown,engagement_complete:engagementComplete,
+      media_mentions:mediaMentions,origins},
+    evidence,candidates,topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     recent:posts.slice(0,5).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
     platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
