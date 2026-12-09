@@ -569,7 +569,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
 
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
-  let completeInput=null, resumeFromWorkspace=null;
+  let completeInput=null, resumeFromWorkspace=null, selectedPeriod='daily';
   const drafts=new Map();
   return {
     update(s,a,{completeAt=0}={}) {
@@ -579,7 +579,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       if(completeInput)resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;drafts.clear();session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;selectedPeriod='daily';drafts.clear();session++;},
     mount(main) {
       resumeFromWorkspace=null;
       const current=session;
@@ -596,7 +596,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
-      let userDraft=false, period='daily';
+      let userDraft=false, period=selectedPeriod;
       let editRevision=0, generationRequest=null, latestGeneration=null;
       const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report,edited:active.edited});};
       const editState=()=>{
@@ -668,7 +668,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           if(active){editRevision++;active.edited=true;approve.disabled=false;capture();}
         });
       };
-      const generate=async()=>{
+      const generate=async(resumeCutoff=null)=>{
         if(generationRequest){
           generationRequest.abort(new Error('Генерацію скасовано.'));
           return;
@@ -677,7 +677,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         latestGeneration?.abort();
         latestGeneration=generationRequest=controller;
         generateButton.textContent='Скасувати генерацію';
-        const revision=editRevision,now=new Date();
+        const revision=editRevision,now=resumeCutoff || new Date();
         const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
         const getCurrent=()=>valid()?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
@@ -712,11 +712,13 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             }).catch(()=>{});
           };
           const preview=async inputs=>present(await templates,inputs,true);
-          const [docs,inputs]=await Promise.all([templates,loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
+          const [docs,inputs]=await Promise.all([templates,resumeCutoff?null:
+            loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
           finalized=true;
           if(valid()){
-            present(docs,inputs,false);
-            if(inputs.completeArchive){
+            if(resumeCutoff)resumeFromWorkspace?.();
+            else present(docs,inputs,false);
+            if(inputs?.completeArchive){
               const failed=error=>{
                 if(!valid() || completedFromWorkspace)return;
                 generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
@@ -744,7 +746,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const showGenerated=(name,seq=begin())=>{
         if(!generated)return;
         approve.textContent='Затвердити та завантажити';
-        period=name;
+        period=selectedPeriod=name;
         const {inputs,summary}=generated;
         const {report,doc}=summary[name];
         const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
@@ -764,7 +766,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const openPeriod=name=>{
         if(generated){showGenerated(name);return;}
         const seq=begin();
-        period=name;
+        period=selectedPeriod=name;
         markPeriod(name);
         const currentForm=()=>session===current && title.isConnected && seq===request && !generated;
         loadTemplate(name).then(doc=>{
@@ -779,7 +781,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           if(currentForm() && !notice.textContent)notice.textContent=error.message;
         });
       };
-      const generateButton=button(card,'Згенерувати довідку',generate);
+      const generateButton=button(card,'Згенерувати довідку',()=>generate());
       const dailyButton=button(tools,'Довідка за добу',()=>openPeriod('daily'));
       const weekButton=button(tools,'Огляд за тиждень',()=>openPeriod('zvit'));
       const edit=button(tools,'Редагувати',()=>{
@@ -808,7 +810,19 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Завантажити затверджену довідку';
       });
       edit.disabled=approve.disabled=print.disabled=true;
-      openPeriod('daily');
+      openPeriod(selectedPeriod);
+      // Navigation disconnects the original generation's view. Rebind an
+      // untouched partial draft to this mount and the same verified-completion
+      // path, retaining its original period cutoff without rereading the archive.
+      if(generated && (generated.inputs.snapshot.partial || generated.inputs.snapshot.live_degraded)){
+        resumeFromWorkspace=()=>{
+          const cutoff=new Date(generated.summary.daily.report.generated_at);
+          if(current!==session || !title.isConnected || drafts.size || generationRequest ||
+              !completeInput || !Number.isFinite(cutoff.getTime()) || completeInput.completeAt<cutoff.getTime())return;
+          void generate(cutoff);
+        };
+        resumeFromWorkspace();
+      }
     }
   };
 }
