@@ -19,7 +19,7 @@ from live_admission_runner import ArchiveReader, HOST, HEAD
 from drive_store import DriveStore, service_from_info, valid_id
 from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
-from live_policy import AUTOMATIC_FORMATS
+from live_policy import AUTO_FORMAT, AUTOMATIC_FORMATS
 from assessment_evidence import REPORT_WINDOW_SECONDS
 from live_queue import MAX_RECEIPT, Queue, canonical, integer, seal, sha, ticket
 from typesafe import Client, NoRedirect
