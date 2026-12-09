@@ -18,7 +18,7 @@ class TestEntrypoint(unittest.TestCase):
                'TYPESAFE_API_KEY': 'legacy', 'HTTPS_PROXY': 'forbidden', 'PGOPTIONS': 'forbidden',
                'PYTHONPATH': '/forbidden', 'SSL_CERT_FILE': '/public-ca'}
         cmd, forwarded = plan('admission', env, Path('/app/ops/ai'))
-        self.assertEqual(cmd[1:], ('-EBu', '/app/ops/ai/live_admission_runner.py'))
+        self.assertEqual(cmd[1:], ('-EBu', '/app/ops/ai/live_admission_runner.py', '--catch-up-loop'))
         self.assertEqual(forwarded, {'ARGUS_TYPESAFE_ADMISSION_DSN': 'own',
                          'SSL_CERT_FILE': '/public-ca',
                          'ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT': '/app/ops/ai/supabase-prod-ca-2021.pem'})

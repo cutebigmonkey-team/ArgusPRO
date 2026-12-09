@@ -292,9 +292,15 @@ def worker(once=False,*,catch_up=False,run=subprocess.run,sleep=time.sleep):
         report({'status':'disabled'})
         return 0
     failures=0
+    polls=0
     while enabled():
         env={name:os.environ[name] for name in ENV if name in os.environ}
         env[CHILD_MARKER]='1'
+        # Reuse the protected job's bounded recovery after an outage or a
+        # reviewed model transition. Recheck recent verified rows on startup
+        # and every twenty regular three-minute polls thereafter.
+        if catch_up and not once and polls % 20 == 0:
+            env[RECHECK]='1'
         start=time.monotonic()
         try:
             mode = '--internal-catch-up' if catch_up else '--internal-poll'
@@ -310,6 +316,7 @@ def worker(once=False,*,catch_up=False,run=subprocess.run,sleep=time.sleep):
             report({'status':'admission_runner_unavailable'})
             return EXIT_FATAL
         if once:return code
+        polls+=1
         if code==0:
             failures=0
             delay=max(1,POLL_SECONDS-(time.monotonic()-start))
@@ -328,6 +335,7 @@ def main(argv=None):
     if argv in (['--internal-poll'], ['--internal-catch-up']) and os.getenv(CHILD_MARKER)=='1':
         return child(catch_up=argv==['--internal-catch-up'])
     if argv==['--catch-up-once']:return worker(once=True,catch_up=True)
+    if argv==['--catch-up-loop']:return worker(catch_up=True)
     if argv in ([],['--once']):return worker(once=bool(argv))
     report({'status':'invalid_runner_arguments'})
     return EXIT_FATAL

@@ -97,6 +97,41 @@ class TestPoll(unittest.TestCase):
         self.assertEqual(self.q.cp[0], self.d.head)
         self.assertEqual(self.q.jobs[0][1]['published_at'], NOW-1)
 
+    def test_runtime_admission_recovers_an_outage_then_keeps_polling(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from runtime_entrypoint import plan
+        self.q.cp = (self.d.head, NOW-8000)
+        for _ in range(20):
+            with patch(__name__+'.NOW', NOW-8*86400):
+                self.d.add('old')
+        self.d.add('fresh')
+        with self.assertRaisesRegex(ValueError, 'tail_page_limit'):
+            self.poll()
+        observed = []
+
+        def run(command, **kwargs):
+            self.assertEqual(kwargs['timeout'], 240)
+            result = runner.poll(self.d, self.q, POLICY, MODEL, now=NOW,
+                                 catch_up=command[-1]=='--internal-catch-up')
+            observed.append((result, kwargs['env'].get(runner.RECHECK)))
+            if len(observed) == 1:
+                self.d.add('next-new-post')
+            if len(observed) == 21:
+                os.environ[runner.FLAG] = ''
+            return SimpleNamespace(returncode=0)
+
+        worker = runner.worker
+        with patch.dict(os.environ, {runner.FLAG:'1'}, clear=True), \
+             patch.object(runner, 'worker', side_effect=lambda **kw: worker(
+                 **kw, run=run, sleep=lambda _: None)):
+            command, _ = plan('admission', os.environ, Path('/app/ops/ai'))
+            self.assertEqual(runner.main([command[-1]]), 0)
+        self.assertEqual([result['queued'] for result, _ in observed[:2]], [1, 1])
+        self.assertTrue(all(result['status']=='up_to_date' for result, _ in observed[2:]))
+        self.assertEqual((self.q.cp[0], len(self.q.jobs)), (self.d.head, 2))
+        self.assertEqual([i for i, (_, recheck) in enumerate(observed) if recheck=='1'], [0, 20])
+
     def test_delayed_social_first_insert_and_bounded_recheck(self):
         from live_egress import revalidate
         from live_selector import recent_jobs
