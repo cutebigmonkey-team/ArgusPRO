@@ -22,42 +22,6 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       analysis:null,
     } : null;
     const withScores=async inputs=>{
-      // A click can arrive while only the hot feed is visible. Join the existing
-      // archive read before matching scores, retaining the feed during an outage.
-      if(refreshScores && inputs.snapshot.partial){
-        let timeout;
-        try {
-          const deadline=new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),6500);});
-          const optional=async read=>{
-            try {return await Promise.race([read(),deadline]);}
-            catch(error){if([401,403].includes(error.status))throw error;return null;}
-          };
-          const [full,hot,tail]=await Promise.all([
-            optional(()=>drive.readArchive()), optional(()=>drive.readHotFeed?.()), optional(()=>drive.readRecentTail?.()),
-          ]);
-          if(hot?.head?.sha && hot.head.sha===inputs.snapshot.live_sha256){
-            const posts=new Map(inputs.snapshot.items.map(post=>[post.id,post]));
-            for(const group of [hot.items,...hot.byPlatform.values()]){
-              for(const post of group)if(!posts.has(post.id))posts.set(post.id,post);
-            }
-            inputs={snapshot:{...inputs.snapshot,items:[...posts.values()]},analysis:null};
-          }
-          // Score digests refer to original journal rows. A compact feed can
-          // omit fields even for the same post at the same checkpoint.
-          if(tail?.head?.sha && tail.head.sha===inputs.snapshot.live_sha256){
-            const originals=new Map(inputs.snapshot.items.map(row=>[row.id,row]));
-            for(const {row} of tail.entries)originals.set(row.id,row);
-            inputs={snapshot:{...inputs.snapshot,items:[...originals.values()]},analysis:null};
-          }
-          if(full?.items?.length && !full.live_degraded && !full.partial){
-            const ids=new Set(full.items.map(p=>p.id));
-            if(inputs.snapshot.items.every(p=>ids.has(p.id)))inputs={snapshot:full,analysis:null};
-          }
-        } catch(error){
-          if([401,403].includes(error.status))throw error;
-        } finally {clearTimeout(timeout);}
-        if(!current())throw new Error('Сеанс завершено.');
-      }
       try {
         const fresh=await drive.readAnalysis(inputs.snapshot);
         return {...inputs,analysis:fresh};
@@ -67,8 +31,42 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       }
     };
     try {
+      if(refreshScores){
+        // A completed archive read is authoritative, even when a compact feed
+        // used an alias or the base snapshot arrived before journal replay.
+        let full, readError;
+        try {full=await drive.readArchive();}
+        catch(error){if([401,403].includes(error.status))throw error;readError=error;}
+        if(!current())throw new Error('Сеанс завершено.');
+        if(full && !full.live_degraded && !full.partial){
+          const cached=fromWorkspace();
+          return await withScores({snapshot:full,analysis:cached?.snapshot===full?cached.analysis:null});
+        }
+        const optional=async read=>{
+          try {return await read();}
+          catch(error){if([401,403].includes(error.status))throw error;return null;}
+        };
+        const cached=fromWorkspace();
+        const [recent,hot,tail]=await Promise.all([
+          optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
+          optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
+        ]);
+        if(!current())throw new Error('Сеанс завершено.');
+        const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
+        const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
+        const base=full || cached?.snapshot;
+        const posts=new Map((base?.items || []).map(row=>[row.id,row]));
+        const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
+        if(accept(recent))for(const row of recent.items || [])posts.set(row.id,row);
+        if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
+          for(const row of group)posts.set(row.id,row);
+        if(accept(tail))for(const {row} of tail.entries)posts.set(row.id,row);
+        if(!posts.size)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+        const partial=await withScores({snapshot:{items:[...posts.values()],packages:[],partial:true,live_sha256:head?.sha},analysis:null});
+        return {...partial,warning:['Повний архів недоступний. Довідку сформовано за частиною публікацій.',partial.warning].filter(Boolean).join(' ')};
+      }
       const loaded = fromWorkspace();
-      if (loaded) return refreshScores ? await withScores(loaded) : loaded;
+      if (loaded) return loaded;
       if (recentForSession) {
         let feed = await recentForSession();
         if (!feed?.items?.length && current()) {
@@ -76,7 +74,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           catch (error) {if ([401,403].includes(error.status)) throw error;}
         }
         const recent = fromWorkspace() || fromFeed(feed);
-        if (recent) return refreshScores ? await withScores(recent) : recent;
+        if (recent) return recent;
       }
       const snapshot = await drive.readArchive();
       return await withScores({snapshot,analysis:null});
@@ -86,7 +84,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
         throw error;
       }
       const loaded = fromWorkspace();
-      if (loaded) return loaded;
+      if (!refreshScores && loaded) return loaded;
       throw error;
     }
   };
@@ -447,7 +445,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   return doc;
 }
 
-export function createReportsController(loadInputs) {
+export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
   const drafts=new Map();
   return {
@@ -562,9 +560,10 @@ export function createReportsController(loadInputs) {
           const {inputs}=outcome;
           const now=new Date();
           const summary={};
+          const sources=reportSources();
           for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
             const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
-            const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now);
+            const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources);
             summary[name]={report:r,doc:fillReport(doc,name,r,inputs.snapshot,inputs.analysis)};
           }
           const next=begin();drafts.clear();

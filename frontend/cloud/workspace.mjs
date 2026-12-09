@@ -25,7 +25,7 @@ const reports = createReportsController(workspaceReportInputs(drive,error=>Argus
   if(!envelope)return null;
   try {return await drive.verifyRecentFeed(envelope);}
   catch {return null;}
-}));
+}),()=>sources);
 
 let ragChat=null;
 let television=null;
