@@ -126,8 +126,7 @@ def collector_environment(run_id):
                      'ARGUS_APIFY_RESERVE_USD_PER_RUN','ARGUS_CLOUD_ACTOR_BATCH_SIZE',
                      'ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS',
                      'ARGUS_APIFY_MIN_INTERVAL_SECONDS',
-                     'ARGUS_APIFY_MAX_USD_PER_RUN','ARGUS_APIFY_MAX_USD_PER_RUN_INSTAGRAM','ARGUS_APIFY_MAX_USD_PER_RUN_X',
-                     'ARGUS_APIFY_MAX_USD_PER_RUN_OK'):
+                     'ARGUS_APIFY_MAX_USD_PER_RUN'):
             value=os.environ.get(name)
             if value:env[name]=value
         mode=(os.environ.get('ARGUS_CLOUD_MODE') or '').strip().lower()
@@ -157,6 +156,11 @@ def collector_environment(run_id):
         if os.environ.get('ARGUS_APIFY_VK_INCLUDE_COMMENTS')=='1':
             env['ARGUS_APIFY_VK_INCLUDE_COMMENTS']='1'
         for platform in ('facebook','instagram','threads','tiktok','x','vk','ok'):
+            # Preserve every platform's explicit ceiling, including zero (off).
+            # Omitting Facebook/TikTok/VK silently restored the larger default.
+            cap='ARGUS_APIFY_MAX_USD_PER_RUN_'+platform.upper()
+            if cap in os.environ:
+                env[cap]=os.environ[cap]
             key='ARGUS_CLOUD_ACTOR_'+platform.upper()
             value=os.environ.get(key)
             if value and not value.lower().startswith('apify_api_') and re.fullmatch(r'[A-Za-z0-9_~./-]{3,120}', value):

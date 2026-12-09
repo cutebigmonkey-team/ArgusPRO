@@ -671,7 +671,7 @@ class CloudProviderChainTests(unittest.TestCase):
             pin = chain.PINS['actors'][platform]
             self.assertEqual(pin.get('pricing'), 'PAY_PER_EVENT')
             self.assertTrue(pin.get('anonymous_public'))
-            self.assertTrue(pin.get('comments'))
+            self.assertEqual(pin.get('comments'), platform not in {'facebook', 'x'})
 
     def test_oracle_alias_env_does_not_break_apify_actor_id(self):
         with patch.dict(os.environ, {
@@ -690,7 +690,7 @@ class CloudProviderChainTests(unittest.TestCase):
             'ARGUS_CLOUD_APIFY_PRIMARY': 'apify_api_not_a_platform_list',
         }, clear=False):
             primary = chain.apify_primary_platforms()
-        self.assertEqual(primary, frozenset({'facebook', 'x', 'vk', 'ok', 'threads'}))
+            self.assertEqual(primary, frozenset({'facebook', 'vk', 'ok', 'threads'}))
         self.assertNotIn('apify_api_not_a_platform_list', primary)
         with patch.dict(os.environ, {**self.base_env, 'ARGUS_CLOUD_APIFY_PRIMARY': ''}, clear=False):
             self.assertEqual(chain.apify_primary_platforms(), frozenset())

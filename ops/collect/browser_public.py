@@ -45,13 +45,20 @@ def wall_owner(source, row, permalink):
     author = urlsplit(row.get('ownerUrl') or '')
     author_path = author.path.strip('/').lower() if author.hostname in HOSTS[platform] else ''
     if platform == 'vk':
-        club = re.fullmatch(r'(?:public|club)(\d+)', owner)
-        user = re.fullmatch(r'id(\d+)', owner)
-        wall = re.fullmatch(r'/wall(-?\d+)_\d+', urlsplit(permalink).path)
-        return bool(wall and (
-            (club and wall[1] == '-' + club[1]) or
-            (user and wall[1] == user[1]) or
-            ((not club and not user) and author_path == owner)))
+        from apify_store_vk import target
+        requested, candidate = urlsplit(source['url']), urlsplit(permalink)
+        if requested.hostname not in HOSTS[platform] or candidate.hostname not in HOSTS[platform]:
+            return False
+        # Browser permalinks can carry tracking queries; the signed wall/post
+        # identity is entirely in the path, as in the existing native reader.
+        seed, wall = (target('https://vk.com' + url.path) for url in (requested, candidate))
+        if not seed or not wall or wall[1] != 'post':
+            return False
+        if seed[1] == 'post':
+            return seed == wall
+        if seed[1] == 'wall':
+            return seed[2] == wall[2]
+        return author_path == owner
     if row.get('privateCard'):
         return False
     path = urlsplit(permalink).path.strip('/').lower()
@@ -74,10 +81,13 @@ def wall_owner(source, row, permalink):
 
 
 def normalize_rows(source,rows,limit):
+    import depth
     from run import HOSTS, IDENTITIES, post, social_url
     from public_embeds import timestamp
     from candidate_audit import count, reject
+    from record_quality import latest_publications, merge_observations
     platform=source['platform'];items={}
+    live = depth.live_polling() and platform in {'facebook','instagram','tiktok','x','vk'}
     for row in rows:
         count('raw_input')
         if not isinstance(row,dict):
@@ -124,8 +134,14 @@ def normalize_rows(source,rows,limit):
             item.update(text_may_be_truncated=False,facebook_text_source='expanded_card')
         if platform=='facebook' and item.get('published_at'):
             item['facebook_date_source']='card_timestamp'
-        items[item['canonical_key']]=item
-        if len(items)>=limit and platform not in ('vk','ok'):break
+        key = item['canonical_key']
+        items[key] = merge_observations(items.get(key), item) if live else item
+        if not live and len(items)>=limit and platform not in ('vk','ok'):break
+    if live:
+        # A pinned card must not consume the budget before a newer card that
+        # is already in the same response. VK keeps all wall rows for its
+        # subsequent bounded date probes, including undated publications.
+        return latest_publications(items.values(), len(items) if platform == 'vk' else limit)
     return list(items.values())
 
 

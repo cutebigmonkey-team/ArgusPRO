@@ -38,7 +38,7 @@ class XLatestTests(unittest.TestCase):
             {'id':'115','url':'https://x.com/alice/status/115','createdAt':'2026-12-04T13:11:00Z','text':'future'},
             {'id':'116','url':'https://x.com/alice/status/116','text':'undated'},
         ]
-        with patch.dict(os.environ,{},clear=True), patch.object(chain,'datetime') as clock, \
+        with patch.dict(os.environ,{'ARGUS_APIFY_ACTOR_X':'apidojo/tweet-scraper'},clear=True), patch.object(chain,'datetime') as clock, \
              patch.object(chain,'_apify_reserve',return_value=(True,'',.05)) as budget, \
              patch.object(chain,'_apify_release'), patch.object(chain,'run_actor',return_value=rows) as remote:
             clock.now.return_value=NOW
@@ -53,7 +53,7 @@ class XLatestTests(unittest.TestCase):
     def test_invalid_x_input_is_rejected_before_usd_lookup_or_reservation(self):
         for seeds in ([seed('search')],[seed('alice','/status/123'),seed('bob')],
                       [seed('alice'),seed('ALICE')],[seed('alice','/statuses')]):
-            with self.subTest(seeds=seeds), patch.dict(os.environ,{},clear=True), \
+            with self.subTest(seeds=seeds), patch.dict(os.environ,{'ARGUS_APIFY_ACTOR_X':'apidojo/tweet-scraper'},clear=True), \
                  patch.object(chain,'_apify_reserve') as budget, patch.object(chain,'run_actor') as run:
                 _,attempt=asyncio.run(chain.try_provider('apify',BASE,'fake',seeds,2))
                 self.assertEqual(attempt['status'],'actor_input_invalid')
@@ -65,7 +65,7 @@ class XLatestTests(unittest.TestCase):
                 chain.run_actor(BASE,'fake','apidojo~tweet-scraper',{},2,sync_only=True)
         http.assert_called_once()
         self.assertLessEqual(http.call_args.kwargs['params']['timeout'],55)
-        with patch.dict(os.environ,{},clear=True), \
+        with patch.dict(os.environ,{'ARGUS_APIFY_ACTOR_X':'apidojo/tweet-scraper'},clear=True), \
              patch.object(chain,'_apify_reserve',return_value=(True,'',.05)), \
              patch.object(chain,'_apify_release') as release, \
              patch.object(chain,'run_actor',side_effect=TimeoutError) as actor:
