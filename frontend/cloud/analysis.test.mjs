@@ -138,3 +138,17 @@ test('report uses both archive origins, deduplicates and exposes partial factual
   assert.deepEqual(report.evidence.partners,[]);
   assert.deepEqual(report.evidence.innovation,[]);
 });
+
+test('report office mentions remain distinct from attributed speeches and topic counts remain assessed',()=>{
+  const posts=[
+    {...p,id:'one',origin:'general',text:'Голова ДСНС повідомив про навчання',likes:2,comments:4},
+    {...p,id:'two',origin:'general',text:'Заступник голови ДСНС повідомив про навчання'},
+    {...p,id:'three',origin:'general',text:'Міністр внутрішніх справ повідомив про навчання'},
+    {...p,id:'four',origin:'dsns',text:'Речник ДСНС повідомив про навчання'}];
+  const r=archiveReport({items:posts},a,{period:'7d',platform:'all',region:'all',dsns:false},new Date('2026-10-31T12:00:00Z'));
+  assert.deepEqual(r.roles.rescue,{count:1,ids:['one']});
+  assert.deepEqual(r.roles.minister,{count:1,ids:['three']});
+  assert.deepEqual(r.roles.spokesperson,{count:1,ids:['four']});
+  assert.deepEqual(r.topic_sentiment,[{topic:'fire',positive:0,negative:1,criticalNegative:1}]);
+  assert.deepEqual(r.risk_details.one,{risk:'high',likes:2,comments:4});
+});
