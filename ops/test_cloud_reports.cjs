@@ -295,7 +295,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
     await page.evaluate(()=>reports.update(window.recoveredArchive,null,{completeAt:Date.now()}));
     await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
-    assert.equal(await page.getByRole('status').textContent(),'');
+    assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await frame.locator('.ph-date').first().textContent(),originalPeriod.replace(' · За завантаженими публікаціями',''));
     await page.evaluate(()=>reports.update(window.recoveredArchive,window.recoveredAnalysis,{completeAt:Date.now()}));
     await page.getByRole('button',{name:'Довідка за добу'}).click();
