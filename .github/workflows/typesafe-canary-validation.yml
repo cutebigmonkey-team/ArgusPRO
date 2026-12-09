@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/typesafe-canary-validation.yml'
+      - '.github/workflows/typesafe-github-assessment.yml'
       - 'ops/ai/**'
       - 'ops/drive/**'
 
