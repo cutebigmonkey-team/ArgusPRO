@@ -19,7 +19,13 @@ const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(
 const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
-const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message)));
+const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message),async()=>{
+  if(startupFeedItems?.length)return {items:startupFeedItems,head:startupFeedHead};
+  const envelope=await feedCache.read();
+  if(!envelope)return null;
+  try {return await drive.verifyRecentFeed(envelope);}
+  catch {return null;}
+}));
 
 let ragChat=null;
 let television=null;

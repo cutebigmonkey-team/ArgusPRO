@@ -48,6 +48,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     for(const [key,match] of Object.entries(matches)) if(match===true && evidence[key].length<5) evidence[key].push(p.id);
   }
   return {
+    ...(snapshot.partial ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
     statistics:{posts:posts.length,media_mentions_lower_bound:mediaMentions,video_sentiment:videoSentiment,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
