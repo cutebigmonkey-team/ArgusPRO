@@ -86,6 +86,32 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert(toneCases.uncertain.tone.every(label=>label.includes('не застосовується до ДСНС: 1; невизначено: 1; не оцінено: 1')));
     assert.equal(toneCases.negative.criticism,'1 (оцінено 2 із 3)');
     assert.equal(toneCases.none.criticism,'Немає даних');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
+    const reputationCases=await page.evaluate(async({templates,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const unrelated=Array.from({length:6},(_,i)=>({id:'general:'+i,text:'GENERAL_RISK: пожежа на іноземному нафтоскладі.',
+        tone:'not_applicable',risk:'high',complaint:true,at:'2026-10-30T11:00:00Z'}));
+      const render=cases=>{
+        const snapshot={items:cases.map(c=>({...post,id:c.id,origin:'general',text:c.text,published_at:c.at}))};
+        const analysis={assessments:Object.fromEntries(cases.map(c=>[c.id,{status:'completed',version:'argus-dsns-v1',
+          assessments:{sentiment:{value:c.tone},risk:{value:c.risk},complaint:{value:c.complaint},critical:{value:true}}}]))};
+        const report=archiveReport(snapshot,analysis,{period:'7d',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+        const doc=new DOMParser().parseFromString(templates.zvit,'text/html');
+        fillReport(doc,'zvit',report,snapshot,analysis);
+        return [...doc.querySelectorAll('.ri')].map(el=>el.textContent);
+      };
+      return {unrelated:render(unrelated),mixed:render([...unrelated,
+        {id:'criticism',text:'DSNS_CRITICISM: критика дій ДСНС.',tone:'negative',risk:'medium',complaint:false,at:'2026-10-30T10:00:00Z'},
+        {id:'complaint',text:'DSNS_COMPLAINT: повідомлення про скаргу на реагування ДСНС.',tone:'neutral',risk:'low',complaint:true,at:'2026-10-30T09:00:00Z'},
+        {id:'urgent',text:'URGENT_EVENT: ДСНС евакуює людей.',tone:'neutral',risk:'high',complaint:false,at:'2026-10-30T08:00:00Z'},
+        {id:'uncertain',text:'UNCERTAIN_COMPLAINT: непевна оцінка скарги.',tone:null,risk:'high',complaint:true,at:'2026-10-30T07:00:00Z'},
+      ])};
+    },{templates,post});
+    assert(reputationCases.unrelated.every(text=>text==='Немає даних за період'));
+    assert(reputationCases.mixed[0].includes('DSNS_CRITICISM'));
+    assert(reputationCases.mixed[1].includes('DSNS_COMPLAINT'));
+    assert(reputationCases.mixed.slice(2).every(text=>text==='Немає даних за період'));
+    assert(reputationCases.mixed.every(text=>!text.includes('GENERAL_RISK')&&!text.includes('URGENT_EVENT')&&!text.includes('UNCERTAIN_COMPLAINT')));
+    console.log('PASS: weekly reputation blocks exclude unrelated and uncertain risks before the evidence cap; applicable DSNS criticism and complaints retain source excerpts');
     const frame=page.frameLocator('iframe');
     const width=Number(process.env.REPORT_VIEWPORT||1440);
     async function verifyLayout(template) {

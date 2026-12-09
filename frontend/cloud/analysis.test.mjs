@@ -170,6 +170,28 @@ test('weekly fields distinguish explicit public correspondence, rebuttals, media
   assert.deepEqual(r.statistics.video_channels,['Канал ДСНС']);
 });
 
+test('weekly reputation evidence excludes unrelated risks before applying its display limit',()=>{
+  const now=new Date('2026-12-09T20:45:00Z');
+  const cases=[
+    ...Array.from({length:6},(_,i)=>({id:'unrelated:'+i,text:'ІЗОЛЬОВАНИЙ ТЕСТ: пожежа на іноземному нафтоскладі.',
+      tone:'not_applicable',risk:'high',complaint:true,at:'2026-12-09T19:00:00Z'})),
+    {id:'criticism',text:'ІЗОЛЬОВАНИЙ ТЕСТ: критика дій ДСНС.',tone:'negative',risk:'medium',complaint:false,at:'2026-12-09T18:00:00Z'},
+    {id:'complaint',text:'ІЗОЛЬОВАНИЙ ТЕСТ: повідомлення про скаргу на реагування ДСНС.',tone:'neutral',risk:'low',complaint:true,at:'2026-12-09T17:00:00Z'},
+    {id:'urgent',text:'ІЗОЛЬОВАНИЙ ТЕСТ: ДСНС евакуює людей із небезпечної зони.',tone:'neutral',risk:'high',complaint:false,at:'2026-12-09T16:00:00Z'},
+    {id:'uncertain',text:'ІЗОЛЬОВАНИЙ ТЕСТ: непевна оцінка скарги.',tone:null,risk:'high',complaint:true,at:'2026-12-09T15:00:00Z'},
+    {id:'older',text:'ІЗОЛЬОВАНИЙ ТЕСТ: попередній період.',tone:'negative',risk:'high',complaint:true,at:'2026-12-01T19:00:00Z'},
+  ];
+  const items=cases.map(c=>({...p,id:c.id,origin:'general',source_name:'Синтетичне джерело',text:c.text,published_at:c.at}));
+  const analysis={assessments:Object.fromEntries(cases.map(c=>[c.id,{status:'completed',version:'argus-dsns-v1',
+    assessments:{sentiment:{value:c.tone},risk:{value:c.risk},complaint:{value:c.complaint},critical:{value:true}}}]))};
+  const r=archiveReport({items},analysis,{period:'7d',platform:'all',region:'all'},now);
+  assert.deepEqual(r.evidence.informationRisks,cases.slice(0,5).map(c=>c.id));
+  assert.deepEqual(r.evidence.reputationRisks,['criticism','complaint']);
+  assert.equal(r.statistics.posts,10);assert.equal(r.statistics.assessed,10);
+  assert.equal(r.generated_at,now.toISOString());
+  assert.equal(r.filters.end-r.filters.start,7*86400);
+});
+
 test('one primary score can support several separate report sections',()=>{
   const record={...p,text:'Про це повідомила речниця ДСНС Анна Коваль. ДСНС отримала гуманітарну допомогу для впровадження інновацій.'};
   const when=new Date('2026-11-03T12:00:00Z');
