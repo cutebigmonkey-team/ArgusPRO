@@ -24,7 +24,11 @@ const root=path.resolve(__dirname,'..');
     {id:'isolated:2',platform:'telegram',origin:'dsns',source_id:'official',source_name:'Ізольоване офіційне джерело',text:'ІЗОЛЬОВАНИЙ ТЕСТ ДСНС',published_at:now,files:[],engagement:{views:50,comments:0,shares:3}}];
    window.testAnalysis=null;
    window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},testAnalysis,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
-   rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
+   rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),
+    archiveSnapshot:()=>({phase:'ready',items:testItems}),
+    control:{translate:text=>text,preferences:()=>({pageSize:50,language:'uk'}),
+     formatDate:iso=>new Date(iso).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})},
+    keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
    await ArgusModule();
   });
   assert((await page.locator('body').innerText()).includes('Всього постів'));
