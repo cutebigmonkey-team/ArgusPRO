@@ -476,7 +476,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     const interactions=s.engagement ?? s.known_interactions;
     const lowerBound=partial || s.engagement==null;
     set(doc,'.m-val',interactions==null?REVIEW:(lowerBound?'≥ ':'')+number(interactions),2);
-    if(s.sentiment_classified)set(doc,'.m-val',s.negative,4);
+    set(doc,'.m-val',reportFlag(s,'critical'),4);
     if(s.negative_media!=null)set(doc,'.m-val',s.negative_media,5);
     if(Number.isFinite(s.official_rebuttals))set(doc,'.m-val','Спростувань: '+s.official_rebuttals+(partial?' у вибірці':''),6);
     if(Number.isFinite(s.declaration_mentions))set(doc,'.m-val','Публікацій: '+s.declaration_mentions+(partial?' у вибірці':''),7);
@@ -487,7 +487,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       set(table,'thead th',period,2);
       for(const [n,tr] of [...table.querySelectorAll('tbody tr')].entries()){
         const entry=rows[n], p=items.get(entry?.post_id);if(!p)continue;
-        set(tr,'td',topicLabels[entry.topic]+' · '+excerpt(p),0);
+        set(tr,'td','Тема оцінених публікацій (не підтверджений наратив): '+topicLabels[entry.topic]+' · '+excerpt(p),0);
         if(!partial)set(tr,'td',new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(entry.count/7)+' публ./добу',1);
         set(tr,'td',(partial?'≥ ':'')+entry.count,2);
       }
