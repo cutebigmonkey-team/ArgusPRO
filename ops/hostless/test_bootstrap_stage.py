@@ -98,7 +98,7 @@ class BootstrapStageTests(unittest.TestCase):
         factory=native_environment(lambda _: {'PATH':'/bin','ARGUS_CLOUD_PROVIDERS':'1',
             'ARGUS_APIFY_TOKEN':'fixture-token','DATABASE_URL':'fixture-dsn','TINYFISH_API_KEY':'fixture-key'})
         self.assertEqual(factory('fixture-id'),{'PATH':'/bin','ARGUS_CLOUD_PROVIDERS':'0',
-                                               'ARGUS_ANONYMOUS_ONLY':'1'})
+                                               'ARGUS_ANONYMOUS_ONLY':'1','ARGUS_COLLECTOR_RUNTIME':'hostless'})
 
 
 class MultiNativeFixture(unittest.TestCase):

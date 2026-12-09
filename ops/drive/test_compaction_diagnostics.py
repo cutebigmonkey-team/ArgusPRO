@@ -51,10 +51,10 @@ class CompactionDiagnosticsTests(unittest.TestCase):
                 self.journal.compact()
         self.assertEqual(before, self.journal.store.files)
         event, fields = self.events[-1]
-        self.assertEqual(event, 'feed_compaction_serialized')
-        self.assertGreater(fields['snapshot_bytes'], fields['cap_bytes'])
+        self.assertEqual(event, 'feed_compaction_size_limit')
+        self.assertGreater(fields['minimum_snapshot_bytes'], fields['cap_bytes'])
+        self.assertLessEqual(fields['written_bytes'], fields['cap_bytes'])
         self.assertEqual(fields['cap_bytes'], 12)
-        self.assertIs(fields['over_cap'], True)
 
     def test_existing_full_readback_is_the_verified_event(self):
         self.enable()

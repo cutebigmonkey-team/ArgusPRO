@@ -31,6 +31,7 @@ import candidate_audit
 from url_identity import url_ok
 
 PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp','gdelt')
+MAX_STREAM_RESULT_BYTES = 8*1024**2
 HOSTS = {
     'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
     'x': ('x.com','www.x.com','twitter.com','www.twitter.com'),
@@ -52,6 +53,21 @@ IDENTITIES = {
 }
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def write_stream_result(path,payload):
+    # Hostless already rejects a result above 8 MiB before parsing it. Preserve
+    # that exact quarantine outcome while bounding the temporary file itself.
+    remaining=MAX_STREAM_RESULT_BYTES+1 if os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless' else None
+    with path.open('wb') as stream:
+        for token in json.JSONEncoder(ensure_ascii=False).iterencode(payload):
+            block=token.encode('utf-8')
+            if remaining is not None:
+                block=block[:remaining]
+                remaining-=len(block)
+            stream.write(block)
+            if remaining==0:break
+
 
 @lru_cache(maxsize=4096)
 def public_host(host):
@@ -865,7 +881,7 @@ async def run(args):
             spool=root/'spool';spool.mkdir(exist_ok=True)
             name=hashlib.sha256(source['id'].encode()).hexdigest()
             temporary=spool/(name+'.tmp')
-            temporary.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+            write_stream_result(temporary,payload)
             temporary.replace(spool/(name+'.json'))
             streamed.add(source['id'])
             # Once exported, parent persists this result before acknowledging a
@@ -1313,6 +1329,11 @@ async def run(args):
                 if isinstance(outcome,BaseException):raise outcome
         finally:
             await browser.close()
+    # Hostless consumes only the individually bounded source results. Its
+    # supervisor builds the delivery report after durable staging; writing a
+    # second aggregate here could materialize an otherwise rejected huge result.
+    if getattr(args,'stream_results',False) and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+        return
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]
         summary['posts']=sum(r['posts'] for r in records)

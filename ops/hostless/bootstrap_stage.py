@@ -123,7 +123,8 @@ def native_environment(collector_environment):
     def build(run_id):
         incoming = collector_environment(run_id)
         return {**{key: value for key, value in incoming.items() if key in SAFE_ENV},
-                'ARGUS_CLOUD_PROVIDERS': '0', 'ARGUS_ANONYMOUS_ONLY': '1'}
+                'ARGUS_CLOUD_PROVIDERS': '0', 'ARGUS_ANONYMOUS_ONLY': '1',
+                'ARGUS_COLLECTOR_RUNTIME': 'hostless'}
     return build
 
 

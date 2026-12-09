@@ -10,7 +10,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from archive_index import ArchiveIndex,Rows,configured_capacity,verify_scratch
+from archive_index import ArchiveIndex,Rows,configured_capacity,temporary_capacity,verify_scratch
 import warm_index
 import platform_feed
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
@@ -87,13 +87,13 @@ class IndexedFeedJournal(FeedJournal):
             restored=self._restore_warm(path,observe) if warm_read else None
             if restored is not None:
                 self.index=ArchiveIndex(str(path),max_bytes=max_bytes,
-                    max_temp_bytes=max_bytes if guarded_capacity else None,restored=True,track_sources=True)
+                    max_temp_bytes=temporary_capacity(max_bytes) if guarded_capacity else None,restored=True,track_sources=True)
                 meta=restored.meta;checkpoint=restored.base_checkpoint
                 boot_pages=restored.replayed_pages;rows_put=self.index.count()
                 observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
             else:
                 self.index=ArchiveIndex(str(path),max_bytes=max_bytes,
-                    max_temp_bytes=max_bytes if guarded_capacity else None,track_sources=True)
+                    max_temp_bytes=temporary_capacity(max_bytes) if guarded_capacity else None,track_sources=True)
                 if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':self._platform_open()
                 with self.index.db:
                     meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
