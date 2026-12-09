@@ -4,8 +4,8 @@ on:
     inputs:
       operation:
         type: choice
-        description: Check historical costs, enroll the pinned VM, or renew the current budget
-        options: [observe, enroll, renew]
+        description: Check costs, enroll the pinned VM, renew, or deliver its renewal-only binding
+        options: [observe, enroll, renew, deliver-renewal]
         default: observe
         required: true
   schedule:
@@ -21,7 +21,7 @@ jobs:
       github.repository == 'cutebigmonkey-team/ArgusPRO' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || vars.ARGUS_TYPESAFE_BUDGET_SCHEDULE == 'true')
     runs-on: ubuntu-24.04
-    environment: ${{ (github.event_name == 'schedule' || inputs.operation == 'renew') && 'typesafe-budget-renewal' || 'typesafe-runtime-preflight' }}
+    environment: ${{ (github.event_name == 'schedule' || inputs.operation == 'renew' || inputs.operation == 'deliver-renewal') && 'typesafe-budget-renewal' || 'typesafe-runtime-preflight' }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -47,7 +47,7 @@ jobs:
           OPERATION: ${{ inputs.operation || 'renew' }}
           ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
           ARGUS_TYPESAFE_CATALOG_BINDING: ${{ (inputs.operation == 'enroll' || inputs.operation == 'observe') && secrets.ARGUS_TYPESAFE_CATALOG_BINDING || '' }}
-          BUDGET_DSN: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_BUDGET_ENROLL_DSN || (github.event_name == 'schedule' || inputs.operation == 'renew') && secrets.ARGUS_TYPESAFE_BUDGET_RENEW_DSN || '' }}
+          BUDGET_DSN: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_BUDGET_ENROLL_DSN || (github.event_name == 'schedule' || inputs.operation == 'renew' || inputs.operation == 'deliver-renewal') && secrets.ARGUS_TYPESAFE_BUDGET_RENEW_DSN || '' }}
           ACCOUNT_EVIDENCE: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_ACCOUNT_EVIDENCE || '' }}
           ARGUS_TYPESAFE_ADMISSION_DB_HOST: ${{ vars.ARGUS_TYPESAFE_ADMISSION_DB_HOST }}
           ARGUS_TYPESAFE_ADMISSION_DB_SSLROOTCERT: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
@@ -55,7 +55,7 @@ jobs:
           ARGUS_TYPESAFE_CONSUMER_DSN: ${{ inputs.operation == 'enroll' && secrets.ARGUS_TYPESAFE_CONSUMER_DSN || '' }}
           ARGUS_TYPESAFE_CONSUMER_DB_HOST: ${{ vars.ARGUS_TYPESAFE_CONSUMER_DB_HOST }}
           ARGUS_TYPESAFE_CONSUMER_DB_CA: ${{ github.workspace }}/ops/ai/supabase-prod-ca-2021.pem
-          ORACLE_CERT_DER: ${{ inputs.operation == 'enroll' && vars.ARGUS_TYPESAFE_ORACLE_CERT || '' }}
-          ORACLE_CERT_SHA256: ${{ inputs.operation == 'enroll' && vars.ARGUS_TYPESAFE_ORACLE_CERT_SHA256 || '' }}
+          ORACLE_CERT_DER: ${{ (inputs.operation == 'enroll' || inputs.operation == 'deliver-renewal') && vars.ARGUS_TYPESAFE_ORACLE_CERT || '' }}
+          ORACLE_CERT_SHA256: ${{ (inputs.operation == 'enroll' || inputs.operation == 'deliver-renewal') && vars.ARGUS_TYPESAFE_ORACLE_CERT_SHA256 || '' }}
           TYPESAFE_API_KEY: ${{ inputs.operation == 'enroll' && secrets.TYPESAFE_API_KEY || '' }}
         run: timeout --kill-after=5s 210s "$RUNNER_TEMP/budget/bin/python" -EB ops/ai/budget_supervisor.py "$OPERATION"
