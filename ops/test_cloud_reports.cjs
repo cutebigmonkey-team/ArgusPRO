@@ -202,6 +202,33 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
 
+    // One click exposes both interim periods and replaces them with the full
+    // week, even when the user switches to that period during replay.
+    await page.evaluate(async({post})=>{
+      reports.clear();const main=document.getElementById('main');main.replaceChildren();
+      const m=await import('/reports.mjs');
+      const row=(id,platform,age)=>({...post,id,platform,published_at:new Date(Date.now()-age).toISOString()});
+      const recent=row('recent','vk',60000),older=row('older','facebook',3*86400000);
+      window.archiveReads=0;
+      window.reports=m.createReportsController(m.workspaceReportInputs({
+        readArchive:()=>{window.archiveReads++;return new Promise(resolve=>{
+          window.completeArchive=()=>resolve({items:[recent,older],snapshot_sha256:'a'.repeat(64)});
+        });},
+        readRecentFeed:async()=>({items:[recent]}),readAnalysis:async()=>null
+      },()=>{throw Error("unexpected logout");}));
+      reports.update({items:[]},null);reports.mount(main);
+    },{post});
+    await generate.click();
+    await page.getByRole('status').filter({hasText:'Часткова довідка'}).waitFor();
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(1).filter({hasText:'≥ 1'}).waitFor();
+    await page.evaluate(()=>window.completeArchive());
+    await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
+    assert.equal(await page.getByRole('status').textContent(),'');
+    await page.getByRole('button',{name:'Довідка за добу'}).click();
+    await frame.locator('.sm-platform-card').filter({hasText:'VK'}).filter({hasText:'Публікацій: 1'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.archiveReads),1);
+
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();

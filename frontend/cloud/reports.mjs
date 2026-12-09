@@ -12,7 +12,7 @@ const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead 
 
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
 export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
-  return async (current = () => ({}), refreshScores = false) => {
+  return async (current = () => ({}), refreshScores = false, onPreview) => {
     const fromWorkspace = () => {
       const {snapshot, analysis} = current() || {};
       return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
@@ -32,38 +32,54 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
     };
     try {
       if(refreshScores){
-        // A completed archive read is authoritative, even when a compact feed
-        // used an alias or the base snapshot arrived before journal replay.
-        let full, readError;
-        try {full=await drive.readArchive();}
-        catch(error){if([401,403].includes(error.status))throw error;readError=error;}
-        if(!current())throw new Error('Сеанс завершено.');
-        if(full && !full.live_degraded && !full.partial){
-          const cached=fromWorkspace();
-          return await withScores({snapshot:full,analysis:cached?.snapshot===full?cached.analysis:null});
-        }
         const optional=async read=>{
           try {return await read();}
           catch(error){if([401,403].includes(error.status))throw error;return null;}
         };
-        const cached=fromWorkspace();
-        const [recent,hot,tail]=await Promise.all([
-          optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
-          optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
-        ]);
-        if(!current())throw new Error('Сеанс завершено.');
-        const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
-        const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
-        const base=full || cached?.snapshot;
-        const posts=new Map((base?.items || []).map(row=>[row.id,row]));
-        const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
-        if(accept(recent))for(const row of recent.items || [])posts.set(row.id,row);
-        if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
-          for(const row of group)posts.set(row.id,row);
-        if(accept(tail))for(const {row} of tail.entries)posts.set(row.id,row);
-        if(!posts.size)throw readError || new Error('Не вдалося завантажити архів для довідки.');
-        const partial=await withScores({snapshot:{items:[...posts.values()],packages:[],partial:true,live_sha256:head?.sha},analysis:null});
-        return {...partial,warning:['Повний архів недоступний. Довідку сформовано за частиною публікацій.',partial.warning].filter(Boolean).join(' ')};
+        let feedPromise,finished=false;
+        const partialInputs=async(full,readError)=>{
+          feedPromise??=Promise.all([
+            optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
+            optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
+          ]);
+          const [recent,hot,tail]=await feedPromise;
+          if(!current())throw new Error('Сеанс завершено.');
+          const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
+          const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
+          const base=full || fromWorkspace()?.snapshot;
+          const posts=new Map((base?.items || []).map(row=>[row.id,row]));
+          const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
+          if(accept(recent))for(const row of recent.items || [])posts.set(row.id,row);
+          if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
+            for(const row of group)posts.set(row.id,row);
+          if(accept(tail))for(const {row} of tail.entries)posts.set(row.id,row);
+          if(!posts.size)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+          const partial=await withScores({snapshot:{items:[...posts.values()],packages:[],partial:true,live_sha256:head?.sha},analysis:null});
+          return partial;
+        };
+        // Render an interim draft during a slow replay. Only the verified
+        // archive can produce a complete draft. A fast read skips the preview.
+        const timer=onPreview && setTimeout(async()=>{
+          try{
+            const preview=await partialInputs();
+            if(!finished && current())await onPreview(preview);
+          }catch(error){
+            if(!finished && current() && [401,403].includes(error.status))onUnauthorized(error);
+          }
+        },1200);
+        try{
+          let full,readError;
+          try{full=await drive.readArchive();}
+          catch(error){if([401,403].includes(error.status))throw error;readError=error;}
+          if(!current())throw new Error('Сеанс завершено.');
+          if(full && !full.live_degraded && !full.partial){
+            const cached=fromWorkspace();
+            return await withScores({snapshot:full,analysis:cached?.snapshot===full?cached.analysis:null});
+          }
+          const partial=await partialInputs(full,readError);
+          return {...partial,warning:['Повний архів недоступний. Довідку сформовано за частиною публікацій.',partial.warning].filter(Boolean).join(' ')};
+        }finally{finished=true;clearTimeout(timer);}
+
       }
       const loaded = fromWorkspace();
       if (loaded) return loaded;
@@ -544,34 +560,38 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const generate=async()=>{
         if(generateButton.disabled)return;
         generateButton.disabled=true;
-        const seq=request, revision=editRevision;
-        const valid=()=>current===session && seq===request && title.isConnected;
+        const revision=editRevision,now=new Date();
+        const valid=()=>current===session && title.isConnected && editRevision===revision;
         const getCurrent=()=>current===session?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
+        let finalized=false;
         try {
           const templates=Promise.all([loadTemplate('daily'),loadTemplate('zvit')]);
-          const [outcome,[dailyDoc,zvitDoc]]=await Promise.all([
-            Promise.resolve().then(()=>loadInputs?loadInputs(getCurrent,true):getCurrent())
-              .then(inputs=>({inputs}),error=>({error})), templates,
-          ]);
-          if(!valid())return;
-          if(revision!==editRevision){notice.textContent='';return;}
-          if(outcome.error)throw outcome.error;
-          const {inputs}=outcome;
-          const now=new Date();
-          const summary={};
-          const sources=reportSources();
-          for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
-            const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
-            const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources);
-            summary[name]={report:r,doc:fillReport(doc,name,r,inputs.snapshot,inputs.analysis)};
+          const present=([dailyDoc,zvitDoc],inputs,interim)=>{
+            if(!valid() || (interim && finalized))return;
+            const summary={}, sources=reportSources();
+            for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
+              const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
+              const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources);
+              summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,inputs.snapshot,inputs.analysis)};
+            }
+            const next=begin();drafts.clear();
+            generated={inputs,summary,interim};
+            userDraft=false;showGenerated(period,next);
+          };
+          const preview=async inputs=>present(await templates,inputs,true);
+          const [docs,inputs]=await Promise.all([templates,loadInputs?loadInputs(getCurrent,true,preview):getCurrent()]);
+          finalized=true;
+          if(valid())present(docs,inputs,false);
+          else if(current===session && title.isConnected && editRevision!==revision){
+            if(generated)generated.interim=false;
+            notice.textContent='Збережено відредаговану чернетку.';
           }
-          const next=begin();drafts.clear();
-          generated={inputs,summary};
-          userDraft=false;showGenerated(period,next);
-        }catch(e){if(seq===request && current===session){
+        }catch(e){if(current===session && title.isConnected){
+          if(generated)generated.interim=false;
           notice.textContent=e.message;
         }} finally {
+          finalized=true;
           generateButton.disabled=false;
         }
       };
@@ -591,11 +611,11 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         dailyButton.hidden=weekButton.hidden=false;
         dailyButton.setAttribute('aria-pressed',String(name==='daily'));
         weekButton.setAttribute('aria-pressed',String(name==='zvit'));
-        notice.textContent=inputs.warning||'';
+        notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||'';
       };
       const generateButton=button(card,'Згенерувати довідку',generate);
-      const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
-      const weekButton=button(tools,'Огляд за тиждень',()=>{if(!generateButton.disabled)showGenerated('zvit');});
+      const dailyButton=button(tools,'Довідка за добу',()=>{if(generated)showGenerated('daily');});
+      const weekButton=button(tools,'Огляд за тиждень',()=>{if(generated)showGenerated('zvit');});
       const edit=button(tools,'Редагувати',()=>{
         if(!ready || !active)return;
         if(active.status==='approved'){
