@@ -264,6 +264,51 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await frame.locator('.sm-platform-card').filter({hasText:'VK'}).filter({hasText:'Публікацій: 1'}).waitFor();
     assert.equal(await page.evaluate(()=>window.archiveReads),1);
 
+    // A later workspace refresh must rescue an untouched partial draft after
+    // its original replay failed, without mistaking a compact base for full data.
+    await page.evaluate(async({post})=>{
+      reports.clear();const main=document.getElementById('main');main.replaceChildren();
+      const {createReportsController}=await import('/reports.mjs');
+      const now=Date.now(),row=(id,age)=>({...post,id,published_at:new Date(now-age).toISOString()});
+      const recent=row('recovered-recent',60000),older=row('recovered-older',3*86400000);
+      window.recoveredArchive={items:[recent,older,row('after-cutoff',-60000)]};
+      window.recoveredAnalysis={assessments:{[recent.id]:{status:'completed',version:'argus-dsns-v1',
+        assessments:{sentiment:{value:'positive'},topic:{value:'rescue'}}}}};
+      window.recoveryReads=0;
+      window.reports=createReportsController(async()=>{
+        window.recoveryReads++;
+        return {snapshot:{items:[recent],partial:true},analysis:null,
+          completeArchive:async()=>{throw new Error('Original replay timed out');}};
+      });
+      reports.update({items:[]},null);reports.mount(main);
+    },{post});
+    await generate.click();
+    await page.getByRole('status').filter({hasText:'Original replay timed out'}).waitFor();
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(1).filter({hasText:'≥ 1'}).waitFor();
+    const originalPeriod=await frame.locator('.ph-date').first().textContent();
+    await page.evaluate(()=>reports.update(window.recoveredArchive,null));
+    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
+    await page.evaluate(()=>reports.update(window.recoveredArchive,null,{completeAt:Date.now()-3600000}));
+    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
+    await page.evaluate(()=>reports.update({...window.recoveredArchive,live_degraded:'page_read_http_408'},null,{completeAt:Date.now()}));
+    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
+    await page.evaluate(()=>reports.update(window.recoveredArchive,null,{completeAt:Date.now()}));
+    await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
+    assert.equal(await page.locator('.report-summary-box').textContent(),'');
+    assert.equal(await frame.locator('.ph-date').first().textContent(),originalPeriod.replace(' · За завантаженими публікаціями',''));
+    await page.evaluate(()=>reports.update(window.recoveredArchive,window.recoveredAnalysis,{completeAt:Date.now()}));
+    await page.getByRole('button',{name:'Довідка за добу'}).click();
+    await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.recoveryReads),1);
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
+    await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+    const editedMetric=frame.locator('.m-val').nth(1).locator('[data-report-field]').first();
+    await editedMetric.fill('Ручне значення');
+    await page.evaluate(()=>reports.update({...window.recoveredArchive,items:[]},null,{completeAt:Date.now()}));
+    assert.equal(await editedMetric.textContent(),'Ручне значення');
+
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();

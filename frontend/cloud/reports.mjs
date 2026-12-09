@@ -569,14 +569,19 @@ export function fillReport(doc,template,report,snapshot,analysis) {
 
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
+  let completeInput=null, resumeFromWorkspace=null;
   const drafts=new Map();
   return {
-    update(s,a) {
+    update(s,a,{completeAt=0}={}) {
       snapshot=s;analysis=a;
+      completeInput=Number.isFinite(completeAt) && completeAt>0 && s && !s.partial && !s.live_degraded
+        ? {snapshot:s,analysis:a,completeAt} : null;
+      if(completeInput)resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;drafts.clear();session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;drafts.clear();session++;},
     mount(main) {
+      resumeFromWorkspace=null;
       const current=session;
       const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
       const title=el('h1','page-header__title','Аналітична довідка');main.append(title);mountedTitle=title;
@@ -676,11 +681,11 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
         const getCurrent=()=>valid()?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
-        let finalized=false;
+        let finalized=false, completedFromWorkspace=false;
         try {
           const templates=waitForReport(Promise.all([loadTemplate('daily'),loadTemplate('zvit')]),15000,controller.signal);
-          const present=([dailyDoc,zvitDoc],inputs,interim)=>{
-            if(!valid() || (interim && finalized))return;
+          const present=([dailyDoc,zvitDoc],inputs,interim,fromWorkspace=false)=>{
+            if(!valid() || (interim && finalized) || (completedFromWorkspace && !fromWorkspace))return;
             const summary={}, sources=reportSources();
             for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
               const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
@@ -690,6 +695,21 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             const next=begin();drafts.clear();
             generated={inputs,summary,interim};
             userDraft=false;showGenerated(period,next);
+            if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded))resumeFromWorkspace?.();
+          };
+          // A timed-out replay can fail before the workspace's next refresh
+          // succeeds. Upgrade this untouched draft from that verified result,
+          // keeping its original period cutoff and the selected template.
+          resumeFromWorkspace=()=>{
+            const ready=completeInput;
+            if(!valid() || !ready || ready.completeAt<now.getTime() || !generated ||
+              (!completedFromWorkspace && !generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded) ||
+              (ready.snapshot===generated.inputs.snapshot && ready.analysis===generated.inputs.analysis))return;
+            void templates.then(docs=>{
+              if(!valid() || ready!==completeInput)return;
+              completedFromWorkspace=true;
+              present(docs,{...ready,commentEvidence:generated.inputs.commentEvidence},false,true);
+            }).catch(()=>{});
           };
           const preview=async inputs=>present(await templates,inputs,true);
           const [docs,inputs]=await Promise.all([templates,loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
@@ -698,7 +718,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             present(docs,inputs,false);
             if(inputs.completeArchive){
               const failed=error=>{
-                if(!valid())return;
+                if(!valid() || completedFromWorkspace)return;
                 generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
                 notice.textContent=generated.inputs.warning;
               };
@@ -712,7 +732,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             if(generated)generated.interim=false;
             notice.textContent='Збережено відредаговану чернетку.';
           }
-        }catch(e){if(current===session && title.isConnected){
+        }catch(e){if(current===session && title.isConnected && !completedFromWorkspace){
           if(generated){generated.interim=false;generated.inputs={...generated.inputs,warning:e.message};}
           notice.textContent=e.message;
         }} finally {
