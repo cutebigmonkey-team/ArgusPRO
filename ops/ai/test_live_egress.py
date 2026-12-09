@@ -135,6 +135,19 @@ class Tests(unittest.TestCase):
         self.a.catalog['sources'][0].update(change)
         self.assertEqual(self.runonce(),'excerpt_requires_review')
     self.assertEqual((self.permits,self.call_count), (0,0))
+ def test_closed_public_statements_accept_feed_nonbreaking_spaces(self):
+    expected = 'Рятувальники ліквідували пожежу. Пожежна безпека важлива для дітей.'
+    for gap in ('\u00a0', '\u202f'):
+        self.automatic_fixture(expected.replace(' ',gap))
+        self.assertEqual(automatic_text(self.row,self.config),expected)
+        for tail in (' Київ.', ' user@example.com', ' 12345', ' Для службового користування.', ' https://example.org', ' \u200b'):
+            self.assertIsNone(automatic_text({**self.row,'text':self.row['text']+tail},self.config))
+        requests=[]
+        self.permits=0
+        self.req=None
+        self.assertEqual(self.runonce(send_once=lambda body:(requests.append(json.loads(body)) or fake_result())),'completed')
+        self.assertEqual(self.permits,1)
+        self.assertEqual(requests[0]['state'],expected)
  def test_removed_source_after_reservation_cannot_be_sent(self):
     self.automatic_fixture('Firefighters contained the fire.')
     def reserve(*args):
