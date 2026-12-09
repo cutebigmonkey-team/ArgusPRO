@@ -84,7 +84,9 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     }
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
     assert.equal(await page.evaluate(()=>window.reportReads),0);
-    assert(await page.locator('iframe').isHidden());
+    await frame.locator('.doc-title').waitFor();
+    assert.equal(await frame.locator('.card-val').first().textContent(),'—');
+    assert.equal(await frame.locator('.post-text').first().textContent(),'—');
     await page.evaluate(()=>reports.update({items:[],snapshot_sha256:'c'.repeat(64)},null));
     assert.equal(await page.evaluate(()=>window.reportReads),0);
     await generate.click();
@@ -158,7 +160,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
 
-    // A failed first click leaves no empty or sample document in the preview.
+    // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();
       const m=await import('/reports.mjs');
@@ -167,7 +169,9 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     });
     await generate.click();
     await page.getByRole('status').filter({hasText:'Drive timeout'}).waitFor();
-    assert(await page.locator('iframe').isHidden());
+    await frame.locator('.doc-title').waitFor();
+    assert.equal(await frame.locator('.card-val').first().textContent(),'—');
+    assert.equal(await frame.locator('.post-text').first().textContent(),'—');
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
     assert.equal(external,0);assert.deepEqual(errors,[]);

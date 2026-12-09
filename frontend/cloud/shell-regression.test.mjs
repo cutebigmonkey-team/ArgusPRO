@@ -266,6 +266,24 @@ test('cabinet generates a report from the authenticated archive independently of
   assert.equal(denied,expired);
 });
 
+test('report scores include unique hot and platform rows only for the same journal head',async()=>{
+  const initial={id:'first'}, extra={id:'extra'}, lane={id:'lane'};
+  const recent={items:[initial],head:{sha:'same'}};
+  let hotHead='same';
+  let scored;
+  const load=workspaceReportInputs({
+    readArchive:async()=>null,
+    readHotFeed:async()=>({head:{sha:hotHead},items:[initial,extra],byPlatform:new Map([['rss',[extra,lane]]])}),
+    readAnalysis:async snapshot=>{scored=snapshot;return null;},
+  },()=>assert.fail('unexpected logout'),async()=>recent);
+  const result=await load(()=>({}),true);
+  assert.equal(result.snapshot,scored);
+  assert.equal(scored.partial,true);
+  assert.deepEqual(scored.items,[initial,extra,lane]);
+  hotHead='older';
+  assert.deepEqual((await load(()=>({}),true)).snapshot.items,[initial]);
+});
+
 test('Notifications is a first-class cloud sidebar route and stays compact on phones',()=>{
   const sidebar=readFileSync(new URL('../src/layout/Sidebar.cpp',import.meta.url),'utf8');
   const router=readFileSync(new URL('../src/main.cpp',import.meta.url),'utf8');

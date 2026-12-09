@@ -26,10 +26,21 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       if(refreshScores && inputs.snapshot.partial){
         let timeout;
         try {
-          const full=await Promise.race([
-            drive.readArchive(),
-            new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),6500);}),
+          const deadline=new Promise(resolve=>{timeout=setTimeout(()=>resolve(null),6500);});
+          const optional=async read=>{
+            try {return await Promise.race([read(),deadline]);}
+            catch(error){if([401,403].includes(error.status))throw error;return null;}
+          };
+          const [full,hot]=await Promise.all([
+            optional(()=>drive.readArchive()), optional(()=>drive.readHotFeed?.()),
           ]);
+          if(hot?.head?.sha && hot.head.sha===inputs.snapshot.live_sha256){
+            const posts=new Map(inputs.snapshot.items.map(post=>[post.id,post]));
+            for(const group of [hot.items,...hot.byPlatform.values()]){
+              for(const post of group)if(!posts.has(post.id))posts.set(post.id,post);
+            }
+            inputs={snapshot:{...inputs.snapshot,items:[...posts.values()]},analysis:null};
+          }
           if(full?.items?.length && !full.live_degraded && !full.partial){
             const ids=new Set(full.items.map(p=>p.id));
             if(inputs.snapshot.items.every(p=>ids.has(p.id)))inputs={snapshot:full,analysis:null};
@@ -343,7 +354,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     : ['.p-body .bi','.ev > div:last-child','.ri','.txt','.box-bd .bi','table.nt tbody td:first-child'];
   for(const field of doc.querySelectorAll(emptyText.join(','))){
     if(field.dataset.review!=='true')continue;
-    direct(field,'Немає даних за період');
+    direct(field,partial?'Немає даних у вибірці':'Немає даних за період');
     field.dataset.review='true';
   }
   return doc;
@@ -527,6 +538,16 @@ export function createReportsController(loadInputs) {
         approve.textContent='Завантажити затверджену довідку';
       });
       if(generated)showGenerated('daily');
+      else {
+        const seq=request;
+        // Display only the scrubbed form until Generate loads this session's posts.
+        const stillBlank=()=>session===current && title.isConnected && seq===request && !generated;
+        loadTemplate('daily').then(doc=>{
+          if(stillBlank())show(cleanTemplate(doc,'daily'),seq);
+        }).catch(error=>{
+          if(stillBlank() && !notice.textContent)notice.textContent=error.message;
+        });
+      }
     }
   };
 }
