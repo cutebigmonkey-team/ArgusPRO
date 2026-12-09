@@ -18,7 +18,7 @@ from live_queue import (
 )
 from live_selector import MAX_PAGES, MAX_ROWS, MAX_TARGET_PAGES, Meter
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
-from live_policy import AUTO_FORMAT, approved_text, automatic_text, content_hash, registered_source
+from live_policy import AUTOMATIC_FORMATS, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
 
 FLAG = 'ARGUS_TYPESAFE_LIVE_EGRESS'
@@ -117,7 +117,7 @@ def process(ticket, *, archive, receipts, queue, policy, config,
         max_bytes=config.get('max_request_bytes',MAX_REQUEST_BYTES)
         if type(max_bytes) is not int or not 1<=max_bytes<=65536:return 'not_authorized'
         seen_now = int(clock())
-        auto = (config.get('automatic_public_excerpts') == AUTO_FORMAT
+        auto = (config.get('automatic_public_excerpts') in AUTOMATIC_FORMATS
                 and ticket['binding']['post_id'] not in policy.get('publications', {}))
         row, head = revalidate(archive, ticket['binding'], seen_now, civilian_history=auto)
         if auto:
@@ -127,10 +127,15 @@ def process(ticket, *, archive, receipts, queue, policy, config,
         else:
             text = approved_text(row, policy, seen_now)
         if text is None:
-            if config.get('automatic_public_excerpts') == AUTO_FORMAT:
+            if config.get('automatic_public_excerpts') in AUTOMATIC_FORMATS:
                 return needs_review('automatic_excerpt' if auto else 'individual_review')
             return 'not_authorized'
-        body = request_body(text, config['model'], min(MAX_REQUEST_BYTES,max_bytes))
+        try:
+            body = request_body(text, config['model'], min(MAX_REQUEST_BYTES,max_bytes))
+        except ValueError as exc:
+            if auto and exc.args == ('payload_limit',):
+                return needs_review('request_size')
+            raise
         request_sha = sha256(body + VERSION.encode()).hexdigest()
         fingerprint = seal(ticket)
     except Exception:

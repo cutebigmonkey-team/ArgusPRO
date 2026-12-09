@@ -19,7 +19,7 @@ from live_admission_runner import ArchiveReader, HOST, HEAD
 from drive_store import DriveStore, service_from_info, valid_id
 from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
-from live_policy import AUTO_FORMAT
+from live_policy import AUTOMATIC_FORMATS
 from assessment_evidence import REPORT_WINDOW_SECONDS
 from live_queue import MAX_RECEIPT, Queue, canonical, integer, seal, sha, ticket
 from typesafe import Client, NoRedirect
@@ -68,7 +68,7 @@ def sealed_configuration():
             or value['connection_mode']!='session'
             or seal(value)!=sha(os.getenv(PREFIX+'SEAL_SHA256',''))
             or not isinstance(model,dict) or model.get('model') not in PINNED_MODELS
-            or ('automatic_public_excerpts' in model and (not recurring or model['automatic_public_excerpts'] != AUTO_FORMAT))
+            or ('automatic_public_excerpts' in model and (not recurring or model['automatic_public_excerpts'] not in AUTOMATIC_FORMATS))
             or seal(model)!=sha(value['model_sha256'])):
         raise Blocked('consumer_configuration')
     for field in ('import_sha256','epoch_sha256','ownership_sha256','usage_sha256','policy_sha256',
@@ -410,6 +410,16 @@ def main(argv=None):
             report({'status':'consumer_deadline_or_launcher_unconfirmed'})
             return 21
         if code or argv!=['--loop']:return code
+        # The long-running worker must deliver acknowledged scores too. Keep
+        # publication in a separate bounded child without transport authority;
+        # retrying an immutable export must never repeat the paid request.
+        export_env={name:value for name,value in env.items()
+                    if name not in (PREFIX+'PROVIDER_KEY',FLAG,EGRESS_FLAG,PERMIT_FLAG,MARKER)}
+        try:
+            subprocess.run([sys.executable,'-EB',str(Path(__file__).with_name('live_score_export.py'))],
+                           env=export_env,timeout=WORK_SECONDS,check=False)
+        except (subprocess.TimeoutExpired,OSError):
+            report({'status':'score_export_deadline_or_launcher_unconfirmed'})
         time.sleep(max(1,POLL_SECONDS-(time.monotonic()-start)))
     return 0
 

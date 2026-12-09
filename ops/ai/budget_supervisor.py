@@ -64,8 +64,7 @@ def receipt_store(store, *, create=True):
 
 def consumer_review(binding, archive, target):
     epoch, imported, usage, owner, private_policy, model, review, *_ = binding
-    if model != seal(policy.MODEL):
-        raise ValueError('sealed_model_changed')
+    policy.model_for_hash(model)
     return dict(format='argus-typesafe-consumer-recurring-v1', epoch_sha256=epoch,
         import_sha256=imported, usage_sha256=usage, ownership_sha256=owner, policy_sha256=private_policy,
         model_sha256=model, recurring_review_sha256=review, output_bound=1000000,
@@ -88,7 +87,7 @@ def runtime_bundle(binding, archive, target):
                  POLICY_SHA256=private_policy, MODEL_SHA256=model),
             'consumer.env': role(consumer.PREFIX, DSN=ENV['ARGUS_TYPESAFE_CONSUMER_DSN'],
                  DB_HOST=ENV['ARGUS_TYPESAFE_CONSUMER_DB_HOST'], DRIVE_OAUTH=creds, ARCHIVE_FOLDER_ID=archive,
-                 RECEIPTS_FOLDER_ID=target, SEAL=review_value, SEAL_SHA256=seal(review_value), MODEL_CONFIG=policy.MODEL),
+                 RECEIPTS_FOLDER_ID=target, SEAL=review_value, SEAL_SHA256=seal(review_value), MODEL_CONFIG=policy.model_for_hash(model)),
             'provider.env': role(consumer.PREFIX, PROVIDER_KEY=ENV['TYPESAFE_API_KEY'])}
     for group in data.values():
         if any(not isinstance(v,str) or not v or any(ord(c)<32 for c in v) for v in group.values()):
@@ -155,8 +154,9 @@ def supervise(operation):
                 if db.execute(f'SELECT {SCHEMA}.typesafe_register_renewal_v1(%s,%s)',
                               (store.root, canonical(account).decode())).fetchone() != (True,):
                     raise ValueError('registration_unconfirmed')
+        policy.model_for_hash(binding[5])
         if (binding[2] != seal({'ledger_sha':ledger['ledger_sha'],'account':bounds['account_sha']})
-                or binding[3:6] != (bounds['owner'],private_policy,seal(policy.MODEL))
+                or binding[3:5] != (bounds['owner'],private_policy)
                 or binding[7] != ledger['ledger_sha']
                 or binding[9:] != (bounds['day_limit'],bounds['rolling_limit'])):
             raise ValueError('budget_scope_changed')

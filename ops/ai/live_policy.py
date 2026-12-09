@@ -3,8 +3,10 @@ import datetime as dt
 import hashlib
 import re
 import unicodedata
+from urllib.parse import parse_qsl, urlsplit
 
 from drive_store import encoded
+from assessment_evidence import exact_public_row, native_public_row, public_https, social_public_row
 
 RESTRICTED = re.compile(r'для\s+службового\s+користування|конфіденційно|цілком\s+таємно|не\s+для\s+(?:поширення|оприлюднення)|(?:api[_ -]?key|password|bearer)\s*[:=]', re.I)
 
@@ -38,6 +40,63 @@ def approved_text(item, policy, now):
 
 
 AUTO_FORMAT = 'argus-clean-public-excerpts-v1'
+PUBLIC_FORMAT = 'argus-public-registered-posts-v2'
+AUTOMATIC_FORMATS = frozenset((AUTO_FORMAT, PUBLIC_FORMAT))
+_CREDENTIAL_FIELD = re.compile(
+    r'(?:token|(?:access|refresh|id|auth)[_-]?token|signature|sig|credentials?'
+    r'|authorization|auth|session(?:[_-]?id)?|(?:client[_-]?)?secret|password'
+    r'|api[_-]?key|(?:x-amz|x-goog)-(?:credential|signature|security-token))', re.I)
+_CREDENTIAL_TEXT = re.compile(
+    r'\bauthorization\s*:\s*(?:bearer|basic)\s+\S+'
+    r'|\bbearer\s+[A-Za-z0-9._~+/=-]{8,}'
+    r'|\b(?:api[_ -]?key|password|client[_ -]?secret|access[_ -]?token|refresh[_ -]?token)'
+    r'[\"\']?\s*[:=]\s*[\"\']?\S+'
+    r'|-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----'
+    r'|\b(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}'
+    r'|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b', re.I)
+_TEXT_URL = re.compile(r'https?://[^\s<>\"\'«»]+', re.I)
+
+
+def credential_url(value):
+    """Recognize URL authentication; ordinary article/tracking queries are fine."""
+    try:
+        url = urlsplit(value)
+        return (url.username is not None or url.password is not None
+                or any(_CREDENTIAL_FIELD.fullmatch(key) for key, _ in parse_qsl(url.query)))
+    except (TypeError, ValueError):
+        return True
+
+
+def public_registered_text(item):
+    """Return only the exact body of an attested, registered public publication.
+
+    The caller separately verifies the immutable writer proof and private source
+    registry before this selection and again before transport. Public reporting
+    may contain names, dates, places, links, criticism and quotations; none of
+    those make it a private record. This explicit v2 scope never changes v1.
+    """
+    text = item.get('text')
+    if (item.get('sample') is not False or item.get('internal') or item.get('confidential')
+            or item.get('visibility', 'public') != 'public' or not item.get('source_id')
+            or item.get('source_match') == 'search_query_only'
+            or item.get('text_may_be_truncated') or item.get('capture_mode') == 'search_preview'
+            or item.get('published_at_is_estimated') or item.get('video_analysis_text')
+            or item.get('facebook_retained_text') or item.get('retained_text_observed_at')
+            or not isinstance(text, str) or not 1 <= len(text) <= 16000
+            or not text.strip() or RESTRICTED.search(text) or _CREDENTIAL_TEXT.search(text)
+            or any(credential_url(match.group().rstrip('.,;:!?)]}')) for match in _TEXT_URL.finditer(text))):
+        return None
+    # Keep the producer's supported platform/reader, canonical identity and
+    # publisher checks. A public profile or a search result alone is insufficient.
+    if not (exact_public_row(item) or social_public_row(item) or native_public_row(item)):
+        return None
+    for value in (item.get('url'), item.get('source_url')):
+        url = public_https(value)
+        if url is None or credential_url(value):
+            return None
+    # No reconstruction, name removal, whitespace rewriting or silent truncation.
+    # Request serialization applies the independent byte cap before reservation.
+    return text
 
 # Accept complete public statements with known subjects, verbs and objects.
 # Full matching retains sentence meaning and cannot copy a free-form name,
@@ -230,6 +289,8 @@ def registered_source(item, catalog):
 
 
 def automatic_text(item, config):
+    if config.get('automatic_public_excerpts') == PUBLIC_FORMAT:
+        return public_registered_text(item)
     if config.get('automatic_public_excerpts') != AUTO_FORMAT:
         return None
     text = item.get('text')

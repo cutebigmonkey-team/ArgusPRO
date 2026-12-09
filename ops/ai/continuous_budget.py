@@ -14,7 +14,16 @@ CONTEXT = 65536  # maximum default per-request context, no long-context header
 PRICE = 42  # microdollars per 1,000 input tokens, all output is free
 DAILY_CAP, ROLLING_CAP = 160000, 5000000
 MODEL = {'model': 'jev-1.14.0', 'automatic_public_excerpts': 'argus-clean-public-excerpts-v1'}
+PUBLIC_MODEL = {'model': 'jev-1.14.0', 'automatic_public_excerpts': 'argus-public-registered-posts-v2'}
 MAX_CALL = (CONTEXT * PRICE + 999) // 1000
+
+
+def model_for_hash(model_sha):
+    """Resolve only reviewed configs; deployment never changes the active scope."""
+    for model in (MODEL, PUBLIC_MODEL):
+        if seal(model) == sha(model_sha):
+            return dict(model)
+    raise ValueError('sealed_model_changed')
 
 
 def digest(data):

@@ -78,3 +78,20 @@ class GitHubAssessment(TestCase):
              patch.object(worker.consumer, 'main') as consume, self.assertRaises(ValueError):
             worker.run_worker('consumer', HASHES)
         consume.assert_not_called()
+
+    def test_registered_v2_binding_selects_exact_v2_runtime_configuration(self):
+        hashes = [*HASHES[:5], worker.seal(worker.policy.PUBLIC_MODEL), HASHES[-1]]
+        self.assertEqual(worker.validate_hashes(hashes), hashes)
+        reader = Mock(spec=['assert_private', '_store'])
+        reader._store.root = FOLDER
+        with patch.dict(worker.os.environ, FOLDER_ENV, clear=True), \
+             patch.object(worker.budget.commission, 'scoped_archive', return_value=reader), \
+             patch.object(worker.consumer.ConsumerArchive, 'read_json', return_value=POLICY), \
+             patch.object(worker.budget, 'receipt_store') as receipts, \
+             patch.object(worker.consumer, 'main', return_value=0) as consume:
+            receipts.return_value.root = 'private_results_folder'
+            self.assertEqual(worker.run_worker('consumer', hashes), 0)
+            consume.assert_called_once_with(['--once'])
+            review, model = worker.consumer.sealed_configuration()
+            self.assertEqual(model, worker.policy.PUBLIC_MODEL)
+            self.assertEqual(review['model_sha256'], hashes[5])
