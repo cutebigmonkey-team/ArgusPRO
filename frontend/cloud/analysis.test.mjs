@@ -124,7 +124,7 @@ test('report blocks use period evidence, explicit quotations and publisher reach
   const article={...p,published_at:'2026-12-09T07:00:00Z',text:'Речник ДСНС Іван Коваль зазначив: «Навчання з пожежогасіння завершено».',reach:100};
   const report=archiveReport({items:[article,{...article,id:'two',reach:80},{...article,id:'unrelated',text:'Новини економіки',views:1800,reach:null}]},
     null,{period:'24h',platform:'all',region:'all'},now);
-  assert.deepEqual(report.recent,['one','two']);
+  assert.deepEqual(report.recent,['one','two','unrelated']);
   assert.equal(report.daily_topics[0].topic,'fire');
   assert.equal(report.daily_topics[0].count,2);
   assert.equal(report.speakers[0].name,'Іван Коваль');
@@ -192,4 +192,16 @@ test('daily and weekly report flags distinguish false, unknown and out-of-period
   assert.equal(weekly.resonance,null);
   assert.deepEqual(daily.flag_coverage,{critical:1,complaint:1,resonance:0});
   assert.deepEqual(weekly.flag_coverage,{critical:2,complaint:2,resonance:0});
+});
+
+test('general feed evidence enters both reports without an official mention or assessment',()=>{
+  const items=[{...p,id:'media',platform:'facebook',origin:'general',text:'У місті сталася пожежа',published_at:'2026-12-09T07:00:00Z'},
+    {...p,id:'press',platform:'rss',origin:'general',text:'Новини освіти',published_at:'2026-12-09T06:00:00Z'}];
+  for(const period of ['24h','7d']){
+    const result=archiveReport({items},null,{period,platform:'all',region:'all',dsns:false},new Date('2026-12-09T09:00:00Z'));
+    assert.deepEqual(result.recent,['media','press']);
+    assert.equal(result.daily_topics[0].post_id,'media');
+    assert.equal(result.statistics.media_mentions_lower_bound,0);
+    assert.equal(result.statistics.negative_percent,null);
+  }
 });
