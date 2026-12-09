@@ -1,0 +1,147 @@
+import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
+import {publicationDay, publicationTime} from './analytics-date.mjs';
+import {toPost} from './workspace-data.mjs';
+
+function startOfKyivDay(now) {
+  const midnight=publicationDay(now.toISOString())+'T00:00:00';
+  const zone=new Intl.DateTimeFormat('en',{timeZone:'Europe/Kyiv',timeZoneName:'longOffset'});
+  const offset=zone.formatToParts(new Date(midnight+'Z')).find(p=>p.type==='timeZoneName').value.slice(3);
+  return Date.parse(midnight+offset);
+}
+
+const dsnsMention = /(?:ДСНС|Державн[а-яіїєґ]* служб[а-яіїєґ]* України з надзвичайних ситуацій)/iu;
+
+// Count posts once per topic. Literal subjects are a fallback for reporting,
+// never a substitute for a model sentiment, risk or relevance assessment.
+const literalTopics = [
+  ['fire', /пожеж[аіу]|пожежогасін/iu],
+  ['rescue', /врятува|порятун|рятувальн.{0,8}робот/iu],
+  ['mines', /розмінуван|мінн.{0,6}безпек/iu],
+  ['weather', /повін|павод|підтоплен|негод/iu],
+  ['prevention', /профілакти|запобіган|правил.{0,8}безпек/iu],
+];
+
+// Attribute statements only where a publication explicitly names the office,
+// the person and a reporting verb together. Names in passing are not speakers.
+const statement = /(?<role>голова ДСНС|речни[кц]я? ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?\s+(?<name>[А-ЯІЇЄҐ][а-яіїєґ’'-]+\s+[А-ЯІЇЄҐ][а-яіїєґ’'-]+)\s+(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила)(?=[\s,:.])/iu;
+
+export function archiveReport(snapshot,analysis,selection,now=new Date()) {
+  const {period,platform,region,dsns}=selection, end=now.getTime();
+  const hours={'24h':24,'48h':48,'7d':168,'30d':720};
+  const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
+  const posts=snapshot.items.filter(p=>{
+    if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
+    const t=publicationTime(p.published_at || p.publishedAt);
+    return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
+  }).map(toPost);
+  const orderTime=p=>{const t=publicationTime(p.publishedAt);return Number.isFinite(t)?t:-Infinity;};
+  posts.sort((a,b)=>orderTime(b)-orderTime(a)||a.id.localeCompare(b.id));
+  const summary=enrichSummary({postsByDay:[]},posts,analysis);
+  const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
+  const percent=n=>classified?Math.round(1000*n/classified)/10:null;
+  const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[]};
+  const narratives={positive:new Map(),negative:new Map()};
+  const informationRisks=[];
+  let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
+  const recentRelevant=[], reportTopics=new Map();
+  const addTopic=(topic,p,verified)=>{
+    const group=reportTopics.get(topic) || {topic,count:0,post_id:p.id,verified:false};
+    if(verified && !group.verified){group.post_id=p.id;group.verified=true;}
+    group.count++;
+    reportTopics.set(topic,group);
+  };
+  const speakers=new Map();
+  const videoSentiment={positive:0,neutral:0,negative:0};
+  const videoChannels=new Map();
+  const correspondence=[],negativeVideos=[];
+  let knownInteractions=0, measuredPosts=0, negativeMedia=0, mediaWithTone=0;
+  let rebuttals=0, declarations=0;
+  const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
+  for(const p of posts) {
+    platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
+    const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
+      shares:{known:0,total:0},views:{known:0,total:0}};
+    row.posts++;
+    if(p.likesKnown || p.commentsKnown){
+      knownInteractions+=p.likes+p.commentsCount;
+      measuredPosts++;
+    }
+    if(p.platform==='youtube' && p.sourceName && p.sourceName!==p.platform)
+      videoChannels.set(p.sourceName,(videoChannels.get(p.sourceName)||0)+1);
+    for(const [key,value,known] of [['likes',p.likes,p.likesKnown],['comments',p.commentsCount,p.commentsKnown],
+      ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
+      if(known){row[key].known++;row[key].total+=value;}
+    }
+    if(p.reachKnown)reachLowerBound=Math.max(reachLowerBound??0,p.reach);
+    const a=assessment(analysis,p.id);
+    const body=[p.title,p.text].filter(Boolean).join(' ');
+    const mentions=dsnsMention.test(body);
+    const media=['rss','website','web','news'].includes(p.platform);
+    if(media){
+      mediaArticles++;
+      if(mentions)mediaMentions++;
+    }
+    const match=statement.exec(body);
+    if(match && /^[А-ЯІЇЄҐ][а-яіїєґ’'-]+ [А-ЯІЇЄҐ][а-яіїєґ’'-]+$/u.test(match.groups.name) && (mentions || p.origin==='dsns' || /МВС|внутрішніх справ/iu.test(match.groups.role))){
+      const {role,name}=match.groups, key=(role+' '+name).toLocaleLowerCase('uk');
+      const speaker=speakers.get(key) || {role,name,count:0,ids:[]};
+      speaker.count++;
+      if(speaker.ids.length<5)speaker.ids.push(p.id);
+      speakers.set(key,speaker);
+    }
+    const subject=a?.topic?.value;
+    const relevant=a?.relevance?.value !== false &&
+      (p.origin==='dsns' || mentions || a?.relevance?.value===true);
+    if(relevant){
+      if(p.origin==='dsns' && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності/iu.test(body))rebuttals++;
+      if(/(?:електронн.{1,4}|щорічн.{1,4}) деклараці|деклараці.{1,4} (?:про доходи|посадов)/iu.test(body))declarations++;
+      if(correspondence.length<3 && /(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body))
+        correspondence.push(p.id);
+      if(recentRelevant.length<5)recentRelevant.push(p.id);
+      if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
+      else {
+        const match=literalTopics.find(([,pattern])=>pattern.test(body));
+        if(match)addTopic(match[0],p,false);
+      }
+    }
+    if(relevant && !Object.hasOwn(topicLabels,subject)){
+      const transfer=/(передал[аи]|отримал[аи]|отримано|передано)/iu.test(body);
+      if(transfer && /гуманітарн|допомог.{0,20}партнер|від партнерів/iu.test(body) && evidence.partners.length<5)evidence.partners.push(p.id);
+      if(/інноваці|нов[а-яіїєґ]+ технологі/iu.test(body) && evidence.innovation.length<5)evidence.innovation.push(p.id);
+    }
+    if(!a) continue;
+    if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
+    const tone=a.sentiment?.value, topic=a.topic?.value;
+    if(media && ['positive','neutral','negative'].includes(tone)){
+      mediaWithTone++;
+      if(tone==='negative')negativeMedia++;
+    }
+    if(tone==='negative' && p.platform==='youtube' && negativeVideos.length<3)negativeVideos.push(p.id);
+    if(Object.hasOwn(topicLabels,topic) && Object.hasOwn(narratives,tone)){
+      const bucket=narratives[tone], item=bucket.get(topic) || {topic,count:0,post_id:p.id};
+      item.count++;bucket.set(topic,item);
+    }
+    if(['high','medium'].includes(a.risk?.value) && informationRisks.length<5)informationRisks.push(p.id);
+    if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
+    const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
+      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative',innovation:topic==='innovation',partners:topic==='partners'};
+    for(const [key,match] of Object.entries(matches)) if(match===true && evidence[key].length<5) evidence[key].push(p.id);
+  }
+  return {
+    ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
+    filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
+    statistics:{posts:posts.length,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+      video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
+      official_rebuttals:rebuttals,declaration_mentions:declarations,
+      negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
+      positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
+      engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
+    narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
+      [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
+    evidence:{...evidence,informationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
+    speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
+    daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
+    recent:recentRelevant,platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
+    platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
+  };
+}
