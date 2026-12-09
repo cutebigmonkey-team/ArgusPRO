@@ -190,8 +190,30 @@ test('daily and weekly report flags distinguish false, unknown and out-of-period
   assert.equal(weekly.critical,1);
   assert.equal(daily.resonance,null);
   assert.equal(weekly.resonance,null);
-  assert.deepEqual(daily.flag_coverage,{critical:1,complaint:1,resonance:0});
-  assert.deepEqual(weekly.flag_coverage,{critical:2,complaint:2,resonance:0});
+  assert.deepEqual(daily.flag_coverage,{critical:1,complaint:1,resonance:0,criticism:1});
+  assert.deepEqual(weekly.flag_coverage,{critical:2,complaint:2,resonance:0,criticism:2});
+});
+
+test('DSNS criticism uses validated tone and keeps urgent threats, not-applicable and uncertain results distinct',()=>{
+  const values=['not_applicable','not_applicable','negative','positive','neutral',null];
+  const items=values.map((value,i)=>({...p,id:'tone:'+i}));
+  items.push({...p,id:'unassessed'});
+  const analysis={assessments:Object.fromEntries(values.map((value,i)=>['tone:'+i,{
+    status:'completed',version:'argus-dsns-v1',assessments:{
+      sentiment:{value,choice:value??'negative',confidence:value===null ? .6 : .99},
+      critical:{value:i===0||i===5},complaint:{value:false},resonance:{value:false},
+    }}]))};
+  const stats=archiveReport({items,partial:true},analysis,{period:'all',platform:'all',region:'all'}).statistics;
+  assert.equal(stats.critical,2);assert.equal(stats.criticism,1);assert.equal(stats.flag_coverage.criticism,5);
+  assert.equal(stats.assessed,6);assert.equal(stats.sentiment_classified,3);
+  assert.equal(stats.sentiment_not_applicable,2);assert.equal(stats.sentiment_unknown,1);
+  assert.equal(stats.neutral,1);
+  const notApplicable=archiveReport({items:items.slice(0,2),partial:true},analysis,{period:'all',platform:'all',region:'all'}).statistics;
+  assert.equal(notApplicable.critical,1);assert.equal(notApplicable.criticism,0);
+  assert.equal(notApplicable.flag_coverage.criticism,2);assert.equal(notApplicable.sentiment_classified,0);
+  const uncertain=archiveReport({items:[items[5],items[6]]},analysis,{period:'all',platform:'all',region:'all'}).statistics;
+  assert.equal(uncertain.criticism,null);assert.equal(uncertain.flag_coverage.criticism,0);
+  assert.equal(uncertain.sentiment_unknown,1);assert.equal(uncertain.assessed,1);
 });
 
 test('general feed evidence enters both reports without an official mention or assessment',()=>{
