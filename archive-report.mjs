@@ -23,7 +23,7 @@ const literalTopics = [
 
 // Attribute statements only where a publication explicitly names the office,
 // the person and a reporting verb together. Names in passing are not speakers.
-const office='(?<role>голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?';
+const office='(?<role>голова ДМС України|голова НПУ|командувач НГУ|т\\.в\\.о\\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?';
 const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’'-]+\s+[А-ЯІЇЄҐ][а-яіїєґ’'-]+)`;
 const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила)`;
 const statements=[
@@ -45,7 +45,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const summary=enrichSummary({postsByDay:[]},posts,analysis);
   const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
-  const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[]};
+  const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[]};
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[];
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
@@ -88,9 +88,10 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
       if(mentions)mediaMentions++;
     }
     const match=statements[0].exec(body) || statements[1].exec(body);
-    if(match && /^[А-ЯІЇЄҐ][а-яіїєґ’'-]+ [А-ЯІЇЄҐ][а-яіїєґ’'-]+$/u.test(match.groups.name) && (mentions || p.origin==='dsns' || /МВС|внутрішніх справ/iu.test(match.groups.role))){
+    if(match && /^[А-ЯІЇЄҐ][а-яіїєґ’'-]+ [А-ЯІЇЄҐ][а-яіїєґ’'-]+$/u.test(match.groups.name) && (mentions || p.origin==='dsns' || /МВС|внутрішніх справ|НПУ|НГУ|ДПСУ|ДМС/iu.test(match.groups.role))){
       const {role,name}=match.groups, key=(role+' '+name).toLocaleLowerCase('uk');
-      const speaker=speakers.get(key) || {role,name,count:0,ids:[]};
+      const speaker=speakers.get(key) || {role,name,count:0,ids:[],reach_lower_bound:null};
+      if(p.reachKnown)speaker.reach_lower_bound=Math.max(speaker.reach_lower_bound??0,p.reach);
       speaker.count++;
       if(speaker.ids.length<5)speaker.ids.push(p.id);
       speakers.set(key,speaker);
@@ -98,8 +99,15 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     const subject=a?.topic?.value;
     const relevant=a?.relevance?.value !== false &&
       (p.origin==='dsns' || mentions || a?.relevance?.value===true);
+    // Use attributed civil-protection notices and official corrections only.
+    const emergencyService=/МЧС (?:России|РФ)|МЧС Москв/iu.test(p.sourceName);
+    if(emergencyService && /павод|затоплен|подтоплен|наводнен|пожар|эвакуаци/iu.test(body)
+      && evidence.civilEmergencies.length<5)evidence.civilEmergencies.push(p.id);
     if(relevant){
-      if(p.origin==='dsns' && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності/iu.test(body))rebuttals++;
+      if(p.origin==='dsns' && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності/iu.test(body)){
+        rebuttals++;
+        if(/пропаганд|ворож.{1,12}медіа|російськ.{1,12}(?:медіа|канал)/iu.test(body) && evidence.officialCorrections.length<3)evidence.officialCorrections.push(p.id);
+      }
       if(/(?:електронн.{1,4}|щорічн.{1,4}) деклараці|деклараці.{1,4} (?:про доходи|посадов)/iu.test(body))declarations++;
       if(correspondence.length<3 && /(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body))
         correspondence.push(p.id);
