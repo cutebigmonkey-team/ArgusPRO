@@ -82,13 +82,14 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       assert.equal(await child.evaluate(el=>el.getBoundingClientRect().width),794);
       await page.emulateMedia({media:'screen'});
     }
-    assert.equal(await page.evaluate(()=>window.reportReads),1);
-    assert.equal(await page.locator('select').count(),0);
-    assert.match(await page.getByRole('status').textContent(),/Завантаження/);
-    await frame.locator('.doc-title').waitFor();
-    assert(await page.locator('iframe').isVisible());
-    assert(!(await frame.locator('body').textContent()).includes('Хорунжий Олександр'));
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
+    assert.equal(await page.evaluate(()=>window.reportReads),0);
+    assert(await page.locator('iframe').isHidden());
+    await page.evaluate(()=>reports.update({items:[],snapshot_sha256:'c'.repeat(64)},null));
+    assert.equal(await page.evaluate(()=>window.reportReads),0);
+    await generate.click();
+    assert.match(await page.getByRole('status').textContent(),/Завантаження/);
+    await page.evaluate(()=>reports.update({items:[],snapshot_sha256:'d'.repeat(64)},null));
     assert(await generate.isDisabled());
     await page.evaluate(()=>{document.querySelector('.report-generation-actions button').click();window.finishReportRead();});
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
@@ -147,27 +148,26 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       },()=>{throw new Error('unexpected logout');},async()=>null));
       reports.update({items:[]},null);reports.mount(main);
     },{post});
-    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
-    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
-    await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportScoreReads),0);
     await generate.click();
+    await frame.locator('.post-text').first().filter({hasText:'Очищений уривок'}).waitFor();
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('table.nt').first().locator('tbody tr').first().filter({hasText:'Очищений уривок'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportScoreReads),1);
     const periods=await frame.locator('.ph-date').allTextContents();
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
 
-    // With no authorized rows and Drive offline, the original scrubbed template stays visible.
+    // A failed first click leaves no empty or sample document in the preview.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();
       const m=await import('/reports.mjs');
       window.reports=m.createReportsController(async()=>{throw new Error('Drive timeout');});
       reports.update({items:[]},null);reports.mount(main);
     });
+    await generate.click();
     await page.getByRole('status').filter({hasText:'Drive timeout'}).waitFor();
-    await frame.locator('.doc-title').waitFor();
-    assert(!(await frame.locator('body').textContent()).includes('Хорунжий Олександр'));
+    assert(await page.locator('iframe').isHidden());
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
     assert.equal(external,0);assert.deepEqual(errors,[]);
