@@ -110,7 +110,20 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           }
         },1200);
         try{
-          const replay=drive.readArchive();
+          // A transient Drive failure can resolve to a verified but degraded snapshot.
+          // Retry that read once, reusing the Drive reader's checksum-verified page cache.
+          const replay=(async()=>{
+            let first;
+            try{first=await drive.readArchive();}
+            catch(error){
+              if(![408,429,500,502,503,504].includes(error.status))throw error;
+              if(!current() || signal?.aborted)throw error;
+              return drive.readArchive();
+            }
+            if(!/^(?:head_lookup|head_read|page_read)_http_(?:408|429|500|502|503|504)$/.test(first?.live_degraded))return first;
+            if(!current() || signal?.aborted)return first;
+            return drive.readArchive();
+          })();
           const scoredFull=async snapshot=>{
             const cached=fromWorkspace();
             return withScores({snapshot,analysis:cached?.snapshot===snapshot?cached.analysis:null});
