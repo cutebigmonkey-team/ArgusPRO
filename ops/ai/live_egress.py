@@ -17,7 +17,7 @@ from live_queue import (
     descriptor, digest, integer, seal, sha,
 )
 from live_selector import MAX_PAGES, MAX_ROWS, MAX_TARGET_PAGES, Meter
-from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
+from assessment_evidence import REPORT_WINDOW_SECONDS, assessment_revision, verified_page
 from live_policy import AUTOMATIC_FORMATS, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
 
@@ -37,6 +37,7 @@ def revalidate(store, binding, now, *, civilian_history=False):
     if head['last'] < proof['last'] or head['last'] - target['first'] + 1 > MAX_ROWS:
         raise AuthorityError('head_outside_bound')
     seen, cursor, metered = False, head, Meter(store)
+    newer_revisions = set()
     for _ in range(MAX_TARGET_PAGES if civilian_history else MAX_PAGES):
         if cursor is None or sequence(cursor) < target['last']:
             raise AuthorityError('page_not_in_live_chain')
@@ -50,20 +51,22 @@ def revalidate(store, binding, now, *, civilian_history=False):
                 raise AuthorityError('proof_head_mismatch')
             offset = binding['row_sequence']-target['first']
             row = page['items'][offset]
-            if any(r['id'] == binding['post_id'] for r in page['items'][offset+1:]):
-                raise AuthorityError('superseded')
+            newer_revisions.update(assessment_revision(r) for r in page['items'][offset+1:]
+                                   if r['id'] == binding['post_id'])
             publication=verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS).get(binding['post_id'])
             if (row['id'] != binding['post_id'] or row.get('source_id') != binding['source_id']
                     or publication != binding['published_at'] or not now-REPORT_WINDOW_SECONDS <= publication <= now
                     or content_hash(row) != binding['content_sha256']):
                 raise AuthorityError('binding_mismatch')
+            if newer_revisions - {assessment_revision(row)}:
+                raise AuthorityError('superseded')
             if store.read_json(HEAD) != head:
                 raise AuthorityError('live_head_changed')
             return row, head
         if cursor['first'] <= target['last'] <= cursor['last']:
             raise AuthorityError('target_page_mismatch')
-        if any(r['id'] == binding['post_id'] for r in page['items']):
-            raise AuthorityError('superseded')
+        newer_revisions.update(assessment_revision(r) for r in page['items']
+                               if r['id'] == binding['post_id'])
         cursor = page.get('previous')
     raise AuthorityError('page_walk_limit')
 

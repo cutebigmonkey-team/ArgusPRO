@@ -32,6 +32,20 @@ def digest(value):
     return hashlib.sha256(encoded(value)).hexdigest()
 
 
+# These values describe later observations of the same publication. They are
+# not part of the text or authority sent for assessment. All other fields,
+# including publication time, source, origin, visibility and retention markers,
+# remain exact. This comparison never replaces the full-row writer attestation.
+OBSERVATION_FIELDS = frozenset({
+    'engagement', 'likes', 'views', 'comments_count', 'shares',
+    'observed_at', 'collected_at', 'imported_at', 'updated_at',
+})
+
+
+def assessment_revision(row):
+    return digest({key: value for key, value in row.items() if key not in OBSERVATION_FIELDS})
+
+
 def candidates(report):
     attempt_time=instant(report.get('archive_attempt_at'))
     authored=int(attempt_time.timestamp()) if attempt_time is not None else None
