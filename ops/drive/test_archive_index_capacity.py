@@ -1,14 +1,158 @@
 """Offline regression for the bounded disposable archive read model."""
 from datetime import datetime, timezone
 import os
+from pathlib import Path
+import random
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from archive_index import ArchiveIndex
+from unittest.mock import Mock, patch
+from archive_index import (ArchiveIndex, CAPACITY_ENV, DEFAULT_MAX_BYTES,
+                           SCRATCH_RESERVE_BYTES, configured_capacity, disk_backed, verify_scratch)
 
 
 class ArchiveIndexCapacityTests(unittest.TestCase):
+    def test_capacity_is_default_off_and_explicitly_bounded(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(configured_capacity(), (DEFAULT_MAX_BYTES, False))
+        for value in ('384', '512', '768', '1024'):
+            with self.subTest(value=value), patch.dict(os.environ, {CAPACITY_ENV: value}):
+                self.assertEqual(configured_capacity(), (int(value)*1024**2, True))
+        for value in ('', '383', '1025', '-1', '1.5', '1048576', ' 1024'):
+            with self.subTest(value=value), patch.dict(os.environ, {CAPACITY_ENV: value}):
+                with self.assertRaisesRegex(ValueError, 'archive_index_capacity_configuration'):
+                    configured_capacity()
+
+    def test_mount_check_rejects_nested_memory_mount_and_unknown_filesystem(self):
+        mounts = ('1 0 0:1 / / rw - overlay overlay rw\n'
+                  '2 1 0:2 / /var/lib/argus-index rw - tmpfs tmpfs rw\n'
+                  '3 1 0:3 / /unknown rw - unreviewed disk rw\n')
+        with patch.object(Path, 'read_text', return_value=mounts):
+            for path, device, expected in (('/disk/index', 1, True),
+                    ('/var/lib/argus-index/child', 2, False), ('/unknown/index', 3, False)):
+                with self.subTest(path=path), patch('archive_index.os.stat',
+                        return_value=SimpleNamespace(st_dev=os.makedev(0, device))):
+                    self.assertEqual(disk_backed(path), expected)
+        with patch.object(Path, 'read_text', return_value=''), \
+                patch('archive_index.os.stat', return_value=SimpleNamespace(st_dev=os.makedev(0, 1))):
+            self.assertFalse(disk_backed('/disk/index'))
+
+    def test_stacked_tmpfs_mount_cannot_be_hidden_by_xfs_name_order(self):
+        mounts = ('1 0 8:1 / / rw - ext4 disk rw\n'
+                  '2 1 8:2 / /var/lib/argus-index rw - xfs disk rw\n'
+                  '3 2 0:3 / /var/lib/argus-index rw - tmpfs tmpfs rw\n')
+        with patch.object(Path, 'read_text', return_value=mounts), \
+                patch('archive_index.os.stat', return_value=SimpleNamespace(st_dev=os.makedev(0, 3))):
+            self.assertFalse(disk_backed('/var/lib/argus-index/child'))
+
+    def test_guard_requires_same_disk_scratch_and_full_reserve(self):
+        cap = 1024*1024**2
+        required = 4*cap+SCRATCH_RESERVE_BYTES
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)/'index'
+            directory.mkdir()
+            events = []
+            for available, backed, same, reason in (
+                (required, True, True, None),
+                (required-1, True, True, 'archive_index_storage_reserve'),
+                (required*2, False, True, 'archive_index_scratch_unverified'),
+                (required*2, True, False, 'archive_index_scratch_unverified'),
+            ):
+                with self.subTest(available=available, backed=backed, same=same), \
+                        patch.dict(os.environ, {'SQLITE_TMPDIR':tmp}), \
+                        patch('archive_index.tempfile.gettempdir', return_value=tmp if same else '/different'), \
+                        patch('archive_index.disk_backed', return_value=backed), \
+                        patch('archive_index.os.statvfs', return_value=SimpleNamespace(f_bavail=available, f_frsize=1)):
+                    observe = lambda phase, **fields: events.append((phase, fields))
+                    if reason:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            verify_scratch(directory, cap, observe)
+                    else:
+                        verify_scratch(directory, cap, observe)
+                    self.assertTrue(all(type(value) is int for value in events[-1][1].values()))
+                    self.assertEqual(events[-1][1]['scratch_required_bytes'], required)
+
+    def test_guard_refuses_before_archive_reads_and_does_not_fall_back(self):
+        from indexed_journal import IndexedFeedJournal
+        store = Mock()
+        store.read_json.side_effect = AssertionError('archive read before storage verification')
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {CAPACITY_ENV:'1024', 'SQLITE_TMPDIR':tmp}), \
+                    patch('archive_index.tempfile.gettempdir', return_value=tmp), \
+                    patch('archive_index.disk_backed', return_value=False):
+                with self.assertRaisesRegex(ValueError, 'archive_index_scratch_unverified'):
+                    IndexedFeedJournal(store)
+            with patch.dict(os.environ, {CAPACITY_ENV:'1024', 'SQLITE_TMPDIR':tmp+'/missing'}):
+                with self.assertRaisesRegex(ValueError, 'archive_index_scratch_unverified'):
+                    IndexedFeedJournal(store)
+        store.read_json.assert_not_called()
+
+    def test_guarded_bootstrap_applies_requested_cap_without_archive_writes(self):
+        from indexed_journal import IndexedFeedJournal
+        from test_publish import MemoryStore
+        store = MemoryStore()
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {CAPACITY_ENV:'1024', 'SQLITE_TMPDIR':tmp}), \
+                patch('archive_index.tempfile.gettempdir', return_value=tmp), \
+                patch('archive_index.disk_backed', return_value=True), \
+                patch('archive_index.os.statvfs', return_value=SimpleNamespace(f_bavail=8*1024**3, f_frsize=1)):
+            feed = IndexedFeedJournal(store, restore_cursors=False)
+            try:
+                stats = feed.index.storage_stats()
+                self.assertEqual(stats['main_limit_bytes'], 1024**3)
+                self.assertEqual(stats['temp_limit_bytes'], 1024**3)
+                self.assertEqual(store.files, {})
+            finally:
+                feed.close()
+
+    def test_larger_cap_completes_same_rows_without_retry_after_sqlite_full(self):
+        rng = random.Random(481)
+        stamp = '2026-12-09T12:00:00Z'
+        items = [{'id':f'rss:capacity-{i}', 'platform':'rss',
+                  'text':rng.randbytes(2048).hex(), 'published_at':stamp,
+                  'observed_at':stamp, 'url':f'https://example.com/{i}'} for i in range(40)]
+        with tempfile.TemporaryDirectory() as tmp:
+            small = ArchiveIndex(str(Path(tmp)/'small.sqlite'), max_bytes=64*1024)
+            try:
+                with self.assertRaises(sqlite3.DatabaseError) as caught:
+                    with small.db:
+                        for item in items:small.put(item, initial=True)
+                self.assertEqual(caught.exception.sqlite_errorcode & 255, sqlite3.SQLITE_FULL)
+                # FULL can roll back every prior row: never retry just the last row.
+                self.assertEqual(small.count(), 0)
+            finally:
+                small.close()
+            larger = ArchiveIndex(str(Path(tmp)/'larger.sqlite'), max_bytes=512*1024)
+            try:
+                with larger.db:
+                    for item in items:larger.put(item, initial=True)
+                self.assertEqual(larger.count(), len(items))
+                self.assertEqual(larger.get(items[-1]['id']), items[-1])
+                self.assertEqual(larger.db.execute('PRAGMA cache_size').fetchone()[0], -2048)
+                self.assertEqual(larger.db.execute('PRAGMA mmap_size').fetchone()[0], 0)
+                self.assertGreater(larger.storage_stats()['main_bytes'], 64*1024)
+            finally:
+                larger.close()
+
+    def test_capacity_uses_actual_page_size_and_bounds_temp_projection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp)/'index.sqlite')
+            with sqlite3.connect(path) as db:
+                db.execute('PRAGMA page_size=8192')
+                db.execute('CREATE TABLE fixture(value INTEGER)')
+            index = ArchiveIndex(path, max_bytes=512*1024, max_temp_bytes=256*1024, track_sources=True)
+            try:
+                stats = index.storage_stats()
+                self.assertEqual(index.db.execute('PRAGMA main.page_size').fetchone()[0], 8192)
+                self.assertEqual(stats['main_limit_bytes'], 512*1024)
+                self.assertEqual(stats['temp_limit_bytes'], 256*1024)
+                self.assertTrue(all(type(value) is int for value in stats.values()))
+            finally:
+                index.close()
+
     @unittest.skipUnless(hasattr(os,'POSIX_FADV_DONTNEED'),'Linux clean-page cache hint')
     def test_cache_hint_keeps_sqlite_writer_lock_and_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

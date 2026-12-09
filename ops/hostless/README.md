@@ -98,3 +98,27 @@ memory/database pressure. Archive publication remains on its normal cadence.
 only. Compare `comments_checked` with the verified private comments catalog/page
 before attributing any change in real throughput or feed latency. Access walls,
 source pacing, queue pressure and publication scheduling still apply.
+
+## Bounded archive-index capacity
+
+The disposable SQLite index defaults to 384 MiB. An existing worker may explicitly
+set `ARGUS_ARCHIVE_INDEX_MAX_MIB=1024`; accepted values are integers from 384 through
+1024. This changes the local file ceiling, not the worker plan, memory allocation,
+collector concurrency, archive contents, or TypeSafe spending limits.
+
+An explicit setting requires `SQLITE_TMPDIR` and Python's temporary directory to
+resolve to the same existing disk path. The image sets both `SQLITE_TMPDIR` and
+`TMPDIR` to `/var/lib/argus-index`. Unknown or memory-backed mounts and fallback
+directories are refused before archive reads. Available space must cover four
+times the configured ceiling plus 768 MiB: the main and TEMP databases, their
+rollback journals, replay/base spools, and other bounded scratch work. At 1024 MiB,
+the startup check requires 4864 MiB free. It allocates no new volume or resources.
+
+`index_storage_configuration` reports numeric capacity, available-space and path
+verification fields. Bootstrap progress adds numeric main/TEMP allocations and
+ceilings; `index_storage_last_progress` preserves the last pre-failure sample
+because SQLite FULL may roll back the entire transaction. No row content, identity,
+path, credentials or raw exception text is emitted. The page cache remains 2 MiB,
+memory mapping remains off, and a failed row is never retried inside an implicitly
+rolled-back bootstrap transaction. A successful restart must reach
+`startup_completed` and `runtime_recovery_completed` before collection is ready.

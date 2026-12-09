@@ -63,7 +63,9 @@ RUN sh /app/ops/hostless/check_comments_build.sh
 FROM worker-source AS production
 # Activate the private projections in the same rollout as their verified writer.
 # An explicit runtime override of 0 remains available.
-ENV ARGUS_HOT_FEED_ENABLED=1 ARGUS_PLATFORM_FEEDS_ENABLED=1
+# The directory exists by this stage. Keep build-tool/Postgres scratch unchanged;
+# runtime Python replay/base spools share SQLite's existing disk path.
+ENV ARGUS_HOT_FEED_ENABLED=1 ARGUS_PLATFORM_FEEDS_ENABLED=1 TMPDIR=/var/lib/argus-index
 COPY --from=comments-backend-check /comments-backend-verified.json /app/comments-backend-verified.json
 COPY --from=comments-ui-check /comments-ui-verified.json /app/comments-ui-verified.json
 CMD ["python","/app/ops/hostless/worker.py"]

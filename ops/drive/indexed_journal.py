@@ -10,7 +10,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from archive_index import ArchiveIndex,Rows
+from archive_index import ArchiveIndex,Rows,configured_capacity,verify_scratch
 import warm_index
 import platform_feed
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
@@ -29,11 +29,13 @@ MAX_BOOTSTRAP_PAGES=2048
 class IndexedFeedJournal(FeedJournal):
     def __init__(self,store,*,observe=lambda phase,**fields:None,restore_cursors=True,warm_read=False,warm_cache=None):
         self.store=store
+        max_bytes, guarded_capacity = configured_capacity()
         scratch=os.getenv('SQLITE_TMPDIR') or None
         try:
             self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-',dir=scratch)
         except OSError:
             if scratch is None:raise
+            if guarded_capacity:raise ValueError('archive_index_scratch_unverified') from None
             self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
             observe('index_scratch_fallback')
         self.index=None
@@ -49,9 +51,11 @@ class IndexedFeedJournal(FeedJournal):
         self._warm_read=warm_read
         self._warm_cache=warm_cache
         self._warm_verified_base=None
+        last_storage={}
         try:
             path=Path(self.directory.name)/'archive.sqlite'
             observe('index_bootstrap_before')
+            if guarded_capacity:verify_scratch(self.directory.name,max_bytes,observe)
             self.base=store.read_json('catalog.json')
             self.head=store.read_json(HEAD)
             rows_put=0
@@ -64,7 +68,7 @@ class IndexedFeedJournal(FeedJournal):
                 platform_bootstrap.clear()
             last_beat=time.monotonic()
             def consume(row,*,initial=False):
-                nonlocal rows_put,last_beat
+                nonlocal rows_put,last_beat,last_storage
                 self.index.put(row,initial=initial)
                 if self._platform_order is not None:
                     try:
@@ -77,16 +81,19 @@ class IndexedFeedJournal(FeedJournal):
                 now=time.monotonic()
                 # Heartbeat every 2500 rows or 15s so Hostless logs show progress.
                 if rows_put%2500==0 or now-last_beat>=15:
-                    observe('index_bootstrap_progress',rows=rows_put,pages=0)
+                    last_storage=self.index.storage_stats()
+                    observe('index_bootstrap_progress',rows=rows_put,pages=0,**last_storage)
                     last_beat=now
             restored=self._restore_warm(path,observe) if warm_read else None
             if restored is not None:
-                self.index=ArchiveIndex(str(path),restored=True,track_sources=True)
+                self.index=ArchiveIndex(str(path),max_bytes=max_bytes,
+                    max_temp_bytes=max_bytes if guarded_capacity else None,restored=True,track_sources=True)
                 meta=restored.meta;checkpoint=restored.base_checkpoint
                 boot_pages=restored.replayed_pages;rows_put=self.index.count()
                 observe('index_bootstrap_warm_hit',rows=rows_put,pages=boot_pages)
             else:
-                self.index=ArchiveIndex(str(path),track_sources=True)
+                self.index=ArchiveIndex(str(path),max_bytes=max_bytes,
+                    max_temp_bytes=max_bytes if guarded_capacity else None,track_sources=True)
                 if os.getenv('ARGUS_PLATFORM_FEEDS_ENABLED')=='1':self._platform_open()
                 with self.index.db:
                     meta=load_base_snapshot(store,self.base,item_consumer=lambda row:consume(row,initial=True))
@@ -158,6 +165,12 @@ class IndexedFeedJournal(FeedJournal):
             self.changed=[];self.reconciled=False
             observe('index_bootstrap_after',rows=rows_put,pages=boot_pages)
         except BaseException:
+            if last_storage:
+                # SQLITE_FULL may roll back the entire bootstrap transaction.
+                # Preserve the last successful allocation sample, not a false
+                # post-rollback zero, without retrying any skipped row.
+                try:observe('index_storage_last_progress',**last_storage)
+                except Exception:pass
             self.close();raise
 
     def _warm_binding(self,base,head,schema):

@@ -32,6 +32,7 @@ DATABASE_CODES={'database_session_conflict','database_writer_lock_occupied','dat
     'database_pooler_tenant_required','database_transaction_pool_unsupported',
     'database_initialization_failed','database_initialization_retryable','database_startup_cancelled'}
 ARCHIVE_CODES={'archive_index_storage_full','archive_index_storage_io','archive_index_replay_capacity',
+               'archive_index_capacity_configuration','archive_index_scratch_unverified','archive_index_storage_reserve',
                'archive_index_checkpoint_invalid','archive_index_integrity_failed',
                'archive_drive_permission_denied','archive_drive_not_found','archive_drive_rate_limited',
                'archive_drive_upstream_unavailable','archive_drive_credentials_failed',
@@ -72,6 +73,9 @@ def archive_index_code(error):
             if primary in (sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN):return 'archive_index_storage_io'
     if isinstance(error, ValueError) and len(error.args)==1 and type(error.args[0]) is str:
         return {
+            'archive_index_capacity_configuration':'archive_index_capacity_configuration',
+            'archive_index_scratch_unverified':'archive_index_scratch_unverified',
+            'archive_index_storage_reserve':'archive_index_storage_reserve',
             'verified_replay_capacity_exceeded':'archive_index_replay_capacity',
             'feed_compaction_required':'archive_index_replay_capacity',
             'feed_checkpoint_mismatch':'archive_index_checkpoint_invalid',
