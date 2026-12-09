@@ -10,11 +10,63 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from archive_index import (ArchiveIndex, CAPACITY_ENV, DEFAULT_MAX_BYTES,
+from archive_index import (ArchiveIndex, CAPACITY_ENV, DEFAULT_MAX_BYTES, PROFILE_ENV,
                            SCRATCH_RESERVE_BYTES, configured_capacity, disk_backed, verify_scratch)
 
 
 class ArchiveIndexCapacityTests(unittest.TestCase):
+    def test_two_gib_profile_requires_exact_caps_and_quota_reserve(self):
+        from indexed_journal import IndexedFeedJournal
+        from test_publish import MemoryStore
+        for capacity in ('384','768','1024',''):
+            with self.subTest(capacity=capacity), patch.dict(os.environ,
+                    {PROFILE_ENV:'hostless-2g',CAPACITY_ENV:capacity}):
+                with self.assertRaisesRegex(ValueError,'archive_index_capacity_configuration'):
+                    configured_capacity()
+        store=MemoryStore();events=[]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,
+                {PROFILE_ENV:'hostless-2g',CAPACITY_ENV:'512','SQLITE_TMPDIR':tmp}), \
+                patch('archive_index.PROFILE_SCRATCH_PATH',tmp), \
+                patch('archive_index.tempfile.gettempdir',return_value=tmp), \
+                patch('archive_index.disk_backed',return_value=True), \
+                patch('archive_index.os.statvfs',return_value=SimpleNamespace(f_bavail=1968*1024**2,f_frsize=1)):
+            feed=IndexedFeedJournal(store,restore_cursors=False,
+                observe=lambda phase,**fields:events.append((phase,fields)))
+            try:
+                stats=feed.index.storage_stats()
+                self.assertEqual(stats['main_limit_bytes'],512*1024**2)
+                self.assertEqual(stats['temp_limit_bytes'],192*1024**2)
+                config=next(fields for phase,fields in events if phase=='index_storage_configuration')
+                self.assertEqual(config['scratch_required_bytes'],1968*1024**2)
+                self.assertEqual(config['scratch_quota_bytes'],2048*1024**2)
+                self.assertEqual(store.files,{})
+            finally:feed.close()
+
+    def test_two_gib_profile_fails_closed_before_reads_on_memory_or_low_space(self):
+        from indexed_journal import IndexedFeedJournal
+        store=Mock();store.read_json.side_effect=AssertionError('must verify scratch first')
+        for backed,available,reason in ((False,2*1024**3,'archive_index_scratch_unverified'),
+                (True,1968*1024**2-1,'archive_index_storage_reserve')):
+            with self.subTest(backed=backed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ,{PROFILE_ENV:'hostless-2g',CAPACITY_ENV:'512','SQLITE_TMPDIR':tmp}), \
+                    patch('archive_index.PROFILE_SCRATCH_PATH',tmp), \
+                    patch('archive_index.tempfile.gettempdir',return_value=tmp), \
+                    patch('archive_index.disk_backed',return_value=backed), \
+                    patch('archive_index.os.statvfs',return_value=SimpleNamespace(f_bavail=available,f_frsize=1)):
+                with self.assertRaisesRegex(ValueError,reason):IndexedFeedJournal(store)
+        store.read_json.assert_not_called()
+
+    def test_two_gib_profile_cannot_borrow_host_space_from_tmp_quota(self):
+        from indexed_journal import IndexedFeedJournal
+        store=Mock();store.read_json.side_effect=AssertionError('must reject wrong quota path')
+        with patch.dict(os.environ,{PROFILE_ENV:'hostless-2g',CAPACITY_ENV:'512','SQLITE_TMPDIR':'/tmp'}), \
+                patch('archive_index.tempfile.gettempdir',return_value='/tmp'), \
+                patch('archive_index.disk_backed',return_value=True), \
+                patch('archive_index.os.statvfs',return_value=SimpleNamespace(f_bavail=333*1024**3,f_frsize=1)):
+            with self.assertRaisesRegex(ValueError,'archive_index_scratch_unverified'):
+                IndexedFeedJournal(store)
+        store.read_json.assert_not_called()
+
     def test_capacity_is_default_off_and_explicitly_bounded(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(configured_capacity(), (DEFAULT_MAX_BYTES, False))

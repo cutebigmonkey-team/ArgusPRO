@@ -18,19 +18,47 @@ from url_identity import identity_keys
 
 DEFAULT_MAX_BYTES = 384 * 1024**2
 CAPACITY_ENV = 'ARGUS_ARCHIVE_INDEX_MAX_MIB'
+PROFILE_ENV = 'ARGUS_ARCHIVE_SCRATCH_PROFILE'
+PROFILE_MAIN_BYTES = 512 * 1024**2
+PROFILE_TEMP_BYTES = 192 * 1024**2
+PROFILE_PACKAGE_BYTES = 128 * 1024**2
+PROFILE_QUOTA_BYTES = 2 * 1024**3
+PROFILE_SCRATCH_PATH = '/app/.cache'
+# Existing-index rollback + bounded TEMP rollback can coexist with replay.
+# The platform rollback runs only after the main transaction commits. Base
+# and compaction spools (128 MiB) close before replay/readback respectively.
+# Remaining allowance: sidecar 96, replay 256, pending ZIP 32, source results
+# 48, and 128 MiB for journals' headers, packaging and other small scratch.
+PROFILE_OTHER_BYTES = (96 + 256 + 32 + 48 + 128) * 1024**2
 # Main and TEMP databases, their rollback journals, and bounded replay/base
 # spools must fit on the existing filesystem before a larger index is allowed.
 SCRATCH_RESERVE_BYTES = 768 * 1024**2
 DISK_FILESYSTEMS = frozenset(('overlay', 'ext4', 'xfs', 'btrfs', 'zfs'))
 
 
+def bounded_hostless_profile():
+    value = os.getenv(PROFILE_ENV)
+    if value is None:
+        return False
+    if value != 'hostless-2g':
+        raise ValueError('archive_index_capacity_configuration')
+    return True
+
+
 def configured_capacity():
     raw = os.getenv(CAPACITY_ENV)
+    profile = bounded_hostless_profile()
+    if profile and raw != '512':
+        raise ValueError('archive_index_capacity_configuration')
     if raw is None:
         return DEFAULT_MAX_BYTES, False
     if not re.fullmatch(r'[0-9]{3,4}', raw) or not 384 <= int(raw) <= 1024:
         raise ValueError('archive_index_capacity_configuration')
     return int(raw) * 1024**2, True
+
+
+def temporary_capacity(max_bytes):
+    return PROFILE_TEMP_BYTES if bounded_hostless_profile() else max_bytes
 
 
 def disk_backed(path):
@@ -52,7 +80,17 @@ def disk_backed(path):
 
 def verify_scratch(directory, max_bytes, observe):
     """Opt-in capacity never falls back to an unverified temporary filesystem."""
-    info = {'index_limit_bytes': max_bytes, 'scratch_required_bytes': 4*max_bytes+SCRATCH_RESERVE_BYTES,
+    profile = bounded_hostless_profile()
+    if profile and max_bytes != PROFILE_MAIN_BYTES:
+        raise ValueError('archive_index_capacity_configuration')
+    temp_bytes = temporary_capacity(max_bytes)
+    required = (2*(max_bytes+temp_bytes)+PROFILE_OTHER_BYTES if profile
+                else 4*max_bytes+SCRATCH_RESERVE_BYTES)
+    if profile and required>PROFILE_QUOTA_BYTES:
+        raise ValueError('archive_index_capacity_configuration')
+    info = {'index_limit_bytes': max_bytes, 'index_temp_limit_bytes': temp_bytes,
+            'scratch_profile': 2 if profile else 0, 'scratch_required_bytes': required,
+            'scratch_quota_bytes': PROFILE_QUOTA_BYTES if profile else 0,
             'scratch_available_bytes': -1, 'scratch_disk_backed': 0, 'scratch_paths_match': 0}
     try:
         configured = os.getenv('SQLITE_TMPDIR')
@@ -60,7 +98,8 @@ def verify_scratch(directory, max_bytes, observe):
             raise ValueError('archive_index_scratch_unverified')
         root = Path(configured).resolve(strict=True)
         info['scratch_paths_match'] = int(Path(directory).resolve().parent == root
-                                          and Path(tempfile.gettempdir()).resolve() == root)
+                                          and Path(tempfile.gettempdir()).resolve() == root
+                                          and (not profile or root == Path(PROFILE_SCRATCH_PATH)))
         info['scratch_disk_backed'] = int(disk_backed(root))
         stats = os.statvfs(root)
         info['scratch_available_bytes'] = stats.f_bavail * stats.f_frsize

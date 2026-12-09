@@ -101,18 +101,53 @@ source pacing, queue pressure and publication scheduling still apply.
 
 ## Bounded archive-index capacity
 
-The disposable SQLite index defaults to 384 MiB. An existing worker may explicitly
-set `ARGUS_ARCHIVE_INDEX_MAX_MIB=1024`; accepted values are integers from 384 through
-1024. This changes the local file ceiling, not the worker plan, memory allocation,
-collector concurrency, archive contents, or TypeSafe spending limits.
+The disposable SQLite index defaults to 384 MiB. `ARGUS_ARCHIVE_INDEX_MAX_MIB`
+accepts integers from 384 through 1024. An explicit setting requires a verified
+disk-backed scratch path with sufficient free space before archive reads.
 
 An explicit setting requires `SQLITE_TMPDIR` and Python's temporary directory to
-resolve to the same existing disk path. The image sets both `SQLITE_TMPDIR` and
-`TMPDIR` to `/var/lib/argus-index`. Unknown or memory-backed mounts and fallback
-directories are refused before archive reads. Available space must cover four
-times the configured ceiling plus 768 MiB: the main and TEMP databases, their
-rollback journals, replay/base spools, and other bounded scratch work. At 1024 MiB,
-the startup check requires 4864 MiB free. It allocates no new volume or resources.
+resolve to the same existing disk path. The production image sets both
+`SQLITE_TMPDIR` and `TMPDIR` to `/app/.cache`; build stages retain their previous
+paths. Hostless documents a read-only image root and an existing 2 GiB ephemeral
+quota for `/app/.cache`: <https://docs.hostless.cloud/app/filesystem>. Unknown or
+memory-backed mounts and fallback directories are refused. The generic capacity
+guard requires four times the ceiling plus 768 MiB (4864 MiB for a 1024 MiB index).
+
+For this existing 2 GiB path, set both `ARGUS_ARCHIVE_SCRATCH_PROFILE=hostless-2g`
+and `ARGUS_ARCHIVE_INDEX_MAX_MIB=512`. This profile requires the resolved scratch
+root to be exactly `/app/.cache`; `/tmp` cannot borrow the host-wide free-space
+reading to bypass its smaller quota. The profile fixes the main database at
+512 MiB and its temporary source projection at 192 MiB. It checks the following
+1968 MiB worst-phase budget against the documented 2048 MiB quota as well as
+actual filesystem free space. `statvfs` can report host-wide space, so a large
+reported filesystem never increases the profile's quota or database caps.
+
+| Scratch component | MiB |
+| --- | ---: |
+| Main database and full rollback journal | 1024 |
+| TEMP database and full rollback journal | 384 |
+| Platform projection | 96 |
+| Verified replay spool | 256 |
+| Durable pending ZIP | 32 |
+| Reserved collector results | 48 |
+| Journal headers, packaging, and other scratch allowance | 128 |
+| Total | 1968 |
+
+The platform rollback occurs after the main transaction commits; its peak is
+lower than the table's main-journal phase. A base read closes its 128 MiB spool
+before replay, and compaction closes its output spool before readback. The
+serializer now stops before writing beyond the existing 128 MiB archive format
+limit. The profile rejects a pending ZIP above 32 MiB or declared expanded
+content above 128 MiB before writing it to scratch, for both PostgreSQL and
+legacy Drive recovery; the durable package and its
+cursor remain pending. The unchanged package validator still checks every
+record, file path, declared size, and digest. Collector outputs stop at 8 MiB
+plus one byte, preserving the existing oversized-result quarantine while
+bounding the local file, including the native bootstrap child. Hostless streaming
+omits the unused duplicate aggregate report; the supervisor already assembles
+reports from durably staged source results. Neither partial snapshots nor partial results are
+acknowledged. All journals, archive formats, writer fencing, collector limits,
+and TypeSafe spending rules remain in force.
 
 `index_storage_configuration` reports numeric capacity, available-space and path
 verification fields. Bootstrap progress adds numeric main/TEMP allocations and

@@ -54,12 +54,17 @@ def load_base_snapshot(store, catalog=None, *, item_consumer=None):
 
 def commit_snapshot(store, snapshot, raw=None, *, base=None, previous=None, compaction_observe=None):
     if raw is None:
-        from drive_store import encoded_file,write_file_parts
+        from drive_store import encoded_file,write_file_parts,EncodedSizeLimit,PART_BYTES,MAX_PARTS
+        cap=PART_BYTES*MAX_PARTS
         with tempfile.TemporaryFile(mode='w+b') as spool:
-            sha,size=encoded_file(snapshot,spool)
+            try:
+                sha,size=encoded_file(snapshot,spool,max_bytes=cap)
+            except EncodedSizeLimit as error:
+                if compaction_observe is not None:
+                    compaction_observe('feed_compaction_size_limit',written_bytes=error.written,
+                        minimum_snapshot_bytes=error.minimum_size,cap_bytes=cap)
+                raise
             if compaction_observe is not None:
-                from drive_store import PART_BYTES, MAX_PARTS
-                cap=PART_BYTES*MAX_PARTS
                 compaction_observe('feed_compaction_serialized',snapshot_bytes=size,
                                    cap_bytes=cap,over_cap=size>cap)
             catalog={'snapshot_sha256':sha,'updated_at':snapshot['updated_at'],

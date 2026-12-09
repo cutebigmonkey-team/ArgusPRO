@@ -35,9 +35,10 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
                   '<a class="tme_messages_more" href="/s/example?before=42">Older</a>').encode()
             runtime=MagicMock();runtime.__aenter__.return_value.chromium.launch=AsyncMock()
             async def metrics(source,items,previous):return items,None
-            with patch('runtime_policy.require_cloud'),patch('cloud_social.require_cloud'),patch('playwright.async_api.async_playwright',return_value=runtime),patch('post_metrics.bounded_refresh',side_effect=metrics),patch('run.fetch',return_value=(body,'https://t.me/s/example')) as fetch:
+            with patch.dict(run.os.environ,{'ARGUS_COLLECTOR_RUNTIME':'hostless'}),patch('runtime_policy.require_cloud'),patch('cloud_social.require_cloud'),patch('playwright.async_api.async_playwright',return_value=runtime),patch('post_metrics.bounded_refresh',side_effect=metrics),patch('run.fetch',return_value=(body,'https://t.me/s/example')) as fetch:
                 await run.run(args)
             self.assertEqual(fetch.call_count,1)
+            self.assertFalse((root/'result/report.json').exists())
             payload=json.loads(next((root/'result/spool').glob('*.json')).read_text())
             self.assertEqual(payload['record']['status'],'ok')
             self.assertEqual(len(payload['posts']),1)
@@ -59,8 +60,9 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
                 fetcher('https://t.me/s/example?before=42')
                 return [post],'ok',[{'tool':'telegram_public_history','status':'ok','posts':1}],None
             runtime=MagicMock();runtime.__aenter__.return_value.chromium.launch=AsyncMock()
-            with patch('runtime_policy.require_cloud'),patch('playwright.async_api.async_playwright',return_value=runtime),patch('telegram_history.collect',side_effect=history),patch('post_metrics.bounded_refresh',new=AsyncMock(return_value=([post],None))),patch('run.fetch',return_value=(b'page','https://t.me/s/example')) as fetch:
+            with patch.dict(run.os.environ,{'ARGUS_COLLECTOR_RUNTIME':'fixture'}),patch('runtime_policy.require_cloud'),patch('playwright.async_api.async_playwright',return_value=runtime),patch('telegram_history.collect',side_effect=history),patch('post_metrics.bounded_refresh',new=AsyncMock(return_value=([post],None))),patch('run.fetch',return_value=(b'page','https://t.me/s/example')) as fetch:
                 await run.run(args)
+            self.assertTrue((root/'result/report.json').exists())
             self.assertGreater(fetch.call_args.kwargs['timeout'],0)
             self.assertLess(fetch.call_args.kwargs['timeout'],.25)
             payload=json.loads(next((root/'result/spool').glob('*.json')).read_text())
