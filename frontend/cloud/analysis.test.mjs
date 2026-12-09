@@ -133,3 +133,19 @@ test('report blocks use period evidence, explicit quotations and publisher reach
   assert.equal(report.statistics.reach_lower_bound,100);
   assert.equal(report.statistics.negative_percent,null);
 });
+
+test('weekly fields distinguish explicit public correspondence, rebuttals, media tone and missing interaction counts',()=>{
+  const items=[
+    {...p,origin:'dsns',text:'ДСНС: отримано письмове звернення. Спростовуємо фейк.',likes:3},
+    {...p,id:'video',platform:'youtube',source_name:'Канал ДСНС',text:'ДСНС про щорічне декларування: подано щорічну декларацію.'},
+    {...p,id:'misc',text:'Фейк? Декларація?'}
+  ];
+  const r=archiveReport({items},a,{period:'all',platform:'all',region:'all'},new Date('2026-11-03T12:00:00Z'));
+  assert.deepEqual(r.evidence.correspondence,['one']);
+  assert.equal(r.statistics.official_rebuttals,1);
+  assert.equal(r.statistics.declaration_mentions,1);
+  assert.equal(r.statistics.negative_media,1);
+  assert.equal(r.statistics.engagement,null);
+  assert.equal(r.statistics.known_interactions,3);
+  assert.deepEqual(r.statistics.video_channels,['Канал ДСНС']);
+});

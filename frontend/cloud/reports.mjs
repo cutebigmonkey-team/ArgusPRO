@@ -171,7 +171,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString())+coverage;
   if(template==='daily') {
     set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at));
-    if(s.media_articles>0 || s.media_mentions_lower_bound>0)
+    if(s.media_mentions_lower_bound>0 || (!partial && Number.isFinite(s.media_mentions_lower_bound)))
       set(doc,'.card-val',(partial && s.media_mentions_lower_bound>0?'≥ ':'')+s.media_mentions_lower_bound,0);
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
@@ -241,7 +241,10 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       set(card,'.crisis-quote',excerpt(p));set(card,'.crisis-platform-badge',p.platform);
       set(card,'.crisis-meta span',text(p.source_name)||REVIEW,0);
       set(card,'.crisis-meta span',date(p.published_at || p.publishedAt),1);
-      const risk=assessment(analysis,p.id)?.risk?.value;
+      const a=assessment(analysis,p.id);
+      const kind=[a?.complaint?.value===true?'Скарга':'',a?.critical?.value===true?'Критичне повідомлення':''].filter(Boolean).join(' · ');
+      if(kind)set(card,'.crisis-card-head > span:nth-child(2)',kind);
+      const risk=a?.risk?.value;
       const levels={high:'Високий',medium:'Середній',low:'Низький'};
       if(Object.hasOwn(levels,risk))set(card,'.crisis-level',levels[risk]);
       sourceLink(card,'.crisis-meta a',p);
@@ -289,7 +292,14 @@ export function fillReport(doc,template,report,snapshot,analysis) {
         set(person,'.bi',excerpt(p)+' '+safeUrl(p.url),i);
       });
     }
-    set(doc,'.m-val',number(s.posts),1);set(doc,'.m-val',number(s.engagement),2);
+    set(doc,'.m-val',(partial && s.posts?'≥ ':'')+number(s.posts),1);
+    const interactions=s.engagement ?? s.known_interactions;
+    const lowerBound=partial || s.engagement==null;
+    set(doc,'.m-val',interactions==null?REVIEW:(lowerBound?'≥ ':'')+number(interactions),2);
+    if(s.sentiment_classified)set(doc,'.m-val',s.negative,4);
+    if(s.negative_media!=null)set(doc,'.m-val',s.negative_media,5);
+    if(s.official_rebuttals)set(doc,'.m-val','Спростувань: '+s.official_rebuttals,6);
+    if(s.declaration_mentions)set(doc,'.m-val','Публікацій: '+s.declaration_mentions,7);
     set(doc,'.m-val',percent(s.negative_percent),3);
 
     for(const [i,table] of [...doc.querySelectorAll('table.nt')].entries()){
@@ -298,8 +308,8 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       for(const [n,tr] of [...table.querySelectorAll('tbody tr')].entries()){
         const entry=rows[n], p=items.get(entry?.post_id);if(!p)continue;
         set(tr,'td',topicLabels[entry.topic]+' · '+excerpt(p),0);
-        if(!snapshot.partial)set(tr,'td',new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(entry.count/7)+' публ./добу',1);
-        set(tr,'td',(snapshot.partial?'≥ ':'')+entry.count,2);
+        if(!partial)set(tr,'td',new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(entry.count/7)+' публ./добу',1);
+        set(tr,'td',(partial?'≥ ':'')+entry.count,2);
       }
     }
     // Distinct incidents, disinformation and named-person activity have no
@@ -310,30 +320,44 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     });
     const tv=(report.platforms||[]).find(p=>p.platform==='youtube');
     const descriptions=doc.querySelectorAll('.page:last-of-type .txt');
-    if(descriptions[0] && tv)direct(descriptions[0],`YouTube — ${tv.posts}`);
+    if(descriptions[0] && tv)direct(descriptions[0],['YouTube — '+tv.posts,...(s.video_channels||[])].join(' · '));
     if(descriptions[1] && s.video_sentiment){
       const v=s.video_sentiment;
       if(v.positive+v.neutral+v.negative)direct(descriptions[1],`Позитивні — ${v.positive}, нейтральні — ${v.neutral}, негативні — ${v.negative}.`);
+    }
+    const videos=(report.evidence.negativeVideos||[]).map(id=>items.get(id)).filter(Boolean);
+    if(descriptions[1] && videos.length)direct(descriptions[1],[descriptions[1].textContent,...videos.map(headline)].join(' · '));
+    const letters=doc.querySelector('.box-hd.yel')?.parentElement;
+    if(letters)for(const [i,id] of (report.evidence.correspondence||[]).entries()){
+      const p=items.get(id);if(p)set(letters,'.bi',excerpt(p)+' '+safeUrl(p.url),i);
     }
     const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
     if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${s.complaints}, критичних повідомлень — ${s.critical}.`);
     const risks=[...new Set([...(report.evidence.informationRisks||[]),...report.evidence.complaints])];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
   }
+  // Keep unavailable quantities compact in the metric grid. Mark missing
+  // evidence explicitly in the corresponding narrative section.
+  const emptyText=template==='daily'
+    ? ['.spk-name','.pn-card-title','.inno-summary','.inno-title','.partner-sum-what','.partner-donor-name','.enemy-event-title','.civil-list li > strong','.prop-text > strong','.crisis-quote','.pn-priority']
+    : ['.p-body .bi','.ev > div:last-child','.ri','.txt','.box-bd .bi','table.nt tbody td:first-child'];
+  for(const field of doc.querySelectorAll(emptyText.join(','))){
+    if(field.dataset.review!=='true')continue;
+    direct(field,'Немає даних за період');
+    field.dataset.review='true';
+  }
   return doc;
 }
 
 export function createReportsController(loadInputs) {
-  let snapshot=null, analysis=null, session=0, mountedTitle, generated=null, onData;
+  let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
   const drafts=new Map();
   return {
     update(s,a) {
-      const changed=snapshot!==s || analysis!==a;
       snapshot=s;analysis=a;
-      if(changed && mountedTitle?.isConnected)onData?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {onData=null;snapshot=null;analysis=null;generated=null;mountedTitle=null;drafts.clear();session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;drafts.clear();session++;},
     mount(main) {
       const current=session;
       const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
@@ -350,7 +374,7 @@ export function createReportsController(loadInputs) {
       grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
       let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
-      let pendingData=false, userDraft=false, period='daily';
+      let userDraft=false, period='daily';
       let editRevision=0;
       const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report});};
       const editState=()=>{
@@ -422,20 +446,17 @@ export function createReportsController(loadInputs) {
           if(active)capture();
         });
       };
-      const generate=async(refreshScores=false)=>{
+      const generate=async()=>{
         if(generateButton.disabled)return;
-        generateButton.disabled=true;pendingData=false;
+        generateButton.disabled=true;
         const seq=request, revision=editRevision;
         const valid=()=>current===session && seq===request && title.isConnected;
         const getCurrent=()=>current===session?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
         try {
-          const templates=Promise.all([loadTemplate('daily'),loadTemplate('zvit')]).then(docs=>{
-            if(valid() && !active) show(cleanTemplate(docs[0].cloneNode(true),'daily'),seq);
-            return docs;
-          });
+          const templates=Promise.all([loadTemplate('daily'),loadTemplate('zvit')]);
           const [outcome,[dailyDoc,zvitDoc]]=await Promise.all([
-            Promise.resolve().then(()=>loadInputs?loadInputs(getCurrent,refreshScores):getCurrent())
+            Promise.resolve().then(()=>loadInputs?loadInputs(getCurrent,true):getCurrent())
               .then(inputs=>({inputs}),error=>({error})), templates,
           ]);
           if(!valid())return;
@@ -451,14 +472,12 @@ export function createReportsController(loadInputs) {
           }
           const next=begin();drafts.clear();
           generated={inputs,summary};
-          if(refreshScores && inputs.snapshot===snapshot && inputs.analysis)analysis=inputs.analysis;
           userDraft=false;showGenerated(period,next);
         }catch(e){if(seq===request && current===session){
           notice.textContent=e.message;
           tools.hidden=!generated;
         }} finally {
           generateButton.disabled=false;
-          if(pendingData && title.isConnected && current===session)onData?.();
         }
       };
       const showGenerated=(name,seq=begin())=>{
@@ -479,7 +498,7 @@ export function createReportsController(loadInputs) {
         weekButton.setAttribute('aria-pressed',String(name==='zvit'));
         notice.textContent=inputs.warning||'';
       };
-      const generateButton=button(card,'Згенерувати довідку',()=>generate(true));
+      const generateButton=button(card,'Згенерувати довідку',generate);
       const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
       const weekButton=button(tools,'Огляд за тиждень',()=>{if(!generateButton.disabled)showGenerated('zvit');});
       const edit=button(tools,'Редагувати',()=>{
@@ -507,15 +526,7 @@ export function createReportsController(loadInputs) {
         notice.textContent='Довідку завантажено.';
         approve.textContent='Завантажити затверджену довідку';
       });
-      onData=()=>{
-        pendingData=false;
-        if(userDraft || (!snapshot?.items?.length && !snapshot?.snapshot_sha256))return;
-        if(generated?.inputs.snapshot===snapshot && generated.inputs.analysis===analysis)return;
-        if(generateButton.disabled)pendingData=true;
-        else void generate();
-      };
       if(generated)showGenerated('daily');
-      else void generate();
     }
   };
 }
