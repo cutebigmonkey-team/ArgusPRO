@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone
-from live_score_export import publish, score_bytes
+from live_score_export import publish, score_and_usage
 from unittest.mock import Mock, patch
 from live_queue import QUEUE_FORMAT, RECEIPT_FORMAT, seal, canonical, revision, ticket
 from test_live_egress import Store, fake_result
@@ -20,17 +20,18 @@ class ScoreExport(unittest.TestCase):
         self.stored_at = datetime.now(timezone.utc)
 
     def test_exact_acknowledged_result_only(self):
-        value=score_bytes(self.row,self.private,self.stored_at)
+        value, usage=score_and_usage(self.row,self.private,self.stored_at)
         self.assertEqual(set(value),{'post_id','content_sha256','updated_at','version','needs_review','assessments'})
         self.assertEqual(value['post_id'],'test:1')
+        self.assertEqual(usage, {'input_tokens':120,'output_tokens':100})
         self.row[4]+=1
         with self.assertRaisesRegex(ValueError,'receipt_mismatch'):
-            score_bytes(self.row,self.private,self.stored_at)
+            score_and_usage(self.row,self.private,self.stored_at)
 
     def test_edited_page_binding_fails(self):
         self.row[1]['content_sha256']='0'*64
         with self.assertRaisesRegex(ValueError,'binding_changed'):
-            score_bytes(self.row,self.private,self.stored_at)
+            score_and_usage(self.row,self.private,self.stored_at)
 
     @patch('live_score_export.verify_scope')
     @patch('live_score_export.SessionFence')

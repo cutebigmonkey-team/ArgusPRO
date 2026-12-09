@@ -51,6 +51,20 @@ class GitHubAssessment(TestCase):
             self.assertEqual(review['recurring_review_sha256'], HASHES[-1])
             self.assertEqual(model, worker.policy.MODEL)
 
+    def test_periodic_archive_recheck_uses_existing_admission(self):
+        for event, number, enabled in [('schedule', '23', False), ('schedule', '24', True),
+                                       ('schedule', '', False), ('workflow_dispatch', '25', True)]:
+            env = {**FOLDER_ENV, 'GITHUB_EVENT_NAME':event, 'GITHUB_RUN_NUMBER':number}
+            reader = Mock(spec=['assert_private', '_store'])
+            reader._store.root = FOLDER
+            with self.subTest(event=event, number=number), patch.dict(worker.os.environ, env, clear=True), \
+                 patch.object(worker.budget.commission, 'scoped_archive', return_value=reader), \
+                 patch.object(worker.consumer.ConsumerArchive, 'read_json', return_value=POLICY), \
+                 patch.object(worker.admission, 'main', return_value=0) as admit:
+                self.assertEqual(worker.run_worker('admission', HASHES), 0)
+                self.assertEqual(worker.os.getenv(worker.admission.RECHECK) == '1', enabled)
+                admit.assert_called_once_with(['--catch-up-once'])
+
     def test_different_folder_never_contacts_drive(self):
         with patch.dict(worker.os.environ, {**FOLDER_ENV, 'ARGUS_DRIVE_FOLDER_ID':'other_folder_id'}), \
              patch.object(worker.budget.commission, 'scoped_archive') as archive, self.assertRaises(ValueError):

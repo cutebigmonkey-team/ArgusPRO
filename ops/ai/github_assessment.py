@@ -55,7 +55,11 @@ def run_worker(mode, hashes):
             admission.FLAG: '1', admission.PREFIX+'POLICY_SHA256': hashes[4],
             admission.PREFIX+'MODEL_SHA256': hashes[5], admission.PREFIX+'DRIVE_FOLDER_ID': store.root,
         })
-        if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+        event = os.getenv('GITHUB_EVENT_NAME')
+        run_number = os.getenv('GITHUB_RUN_NUMBER', '')
+        scheduled_recheck = (event == 'schedule' and run_number.isdecimal()
+                             and int(run_number) > 0 and int(run_number) % 12 == 0)
+        if event == 'workflow_dispatch' or scheduled_recheck:
             os.environ[admission.RECHECK] = '1'
         return admission.main(['--catch-up-once'])
     receipts = budget.receipt_store(store, create=False)
@@ -68,8 +72,15 @@ def run_worker(mode, hashes):
     })
     if mode == 'publish':
         from live_score_export import publish
-        with closing(consumer.connect(review)) as db:
-            count = publish(db,review,store,receipts,policy.MODEL)
+        usage = dict(count=0, input_tokens=0, output_tokens=0)
+        try:
+            with closing(consumer.connect(review)) as db:
+                count = publish(db,review,store,receipts,policy.MODEL,usage=usage)
+        finally:
+            # A later export failure can follow a successful immutable readback.
+            # One microdollar per thousand tokens equals one nanodollar per token.
+            print(json.dumps({'status':'newly_published_receipt_usage', **usage,
+                              'tariff_cost_nano_usd': usage['input_tokens'] * policy.PRICE}))
         print(json.dumps({'status':'scores_published','count':count}))
         return 0
     return consumer.main(['--once'])
