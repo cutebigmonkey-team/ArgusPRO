@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from feed_journal import HEAD, read_page
 from live_queue import MAX_ROWS, descriptor
-from live_selector import MAX_BYTES
+from live_selector import MAX_BYTES, MAX_TARGET_PAGES
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,14 @@ class RecoveryEdges:
             self.high = last
             self.low = rows[-1][3] if len(rows) == 256 else 0
         return self.window.get(page['sha'])
+
+    def history_targets(self, head, oldest):
+        # Hints only. The consumer and selector each verify original Drive pages.
+        rows = self.db.execute(
+            f'SELECT {self.columns} FROM {self.table} WHERE last_seq BETWEEN %s AND %s '
+            'AND latest_publication >= %s ORDER BY last_seq DESC LIMIT %s',
+            (max(1, head['last']-MAX_ROWS+1), head['last'], oldest, MAX_TARGET_PAGES)).fetchall()
+        return [Edge.from_values(row).page for row in rows]
 
     def record(self, edge):
         row = self.db.execute(

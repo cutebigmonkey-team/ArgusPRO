@@ -5,6 +5,7 @@ from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page, sequence
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 
 MAX_PAGES=12
+MAX_TARGET_PAGES=48
 MAX_ROWS=16000
 MAX_BYTES=64*1024**2
 MAX_JOBS=300
@@ -41,8 +42,8 @@ def page_jobs(page, cursor, seen, oldest, now):
     return rows
 
 
-def recent_jobs(store, head, activated_at, now):
-    """Recheck only pages that a consumer can still revalidate from this HEAD."""
+def recent_jobs(store, head, activated_at, now, *, targets=()):
+    """Walk beyond the live tail only toward identified, potentially eligible pages."""
     if not 0 < activated_at <= now:
         raise ValueError('invalid_activation')
     meter = Meter(store)
@@ -52,7 +53,11 @@ def recent_jobs(store, head, activated_at, now):
     jobs = []
     pages = 0
     visited_rows = 0
-    for _ in range(MAX_PAGES):
+    targets_by_sha = {target['sha']: target for target in targets}
+    oldest_target = min((target['first'] for target in targets), default=head['last']+1)
+    for _ in range(MAX_TARGET_PAGES):
+        if pages >= MAX_PAGES and (not cursor or cursor['last'] < oldest_target):
+            break
         if not cursor or head['last'] - cursor['first'] + 1 > MAX_ROWS:
             break
         try:
@@ -63,6 +68,12 @@ def recent_jobs(store, head, activated_at, now):
             break
         pages += 1
         visited_rows += len(page['items'])
+        # Every intervening update, including an edit followed by a revert,
+        # supersedes an older insertion. Only exact hinted pages get extra jobs.
+        if pages > MAX_PAGES and targets_by_sha.get(cursor['sha']) != cursor:
+            seen.update(row['id'] for row in page['items'])
+            cursor = page.get('previous')
+            continue
         for key, binding in page_jobs(page, cursor, seen, oldest, now):
             binding['proof_head'] = head
             jobs.append((key, binding))
