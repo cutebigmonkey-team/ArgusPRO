@@ -309,6 +309,66 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.evaluate(()=>reports.update({...window.recoveredArchive,items:[]},null,{completeAt:Date.now()}));
     assert.equal(await editedMetric.textContent(),'Ручне значення');
 
+    // Leaving the report must not strand an untouched partial draft. Completion
+    // while another tab is open keeps the selected template and original cutoff.
+    async function navigationDraft(){
+      await page.evaluate(async({post})=>{
+        reports.clear();const main=document.getElementById('main');main.replaceChildren();
+        const {createReportsController}=await import('/reports.mjs');
+        const now=Date.now(),row=(id,age)=>({...post,id,published_at:new Date(now-age).toISOString()});
+        const recent=row('navigation-recent',60000);
+        window.navigationArchive={items:[recent,row('navigation-older',3*86400000),row('navigation-future',-60000)]};
+        window.navigationReads=0;
+        window.reports=createReportsController(async(_current,_refresh,_preview,_signal,cutoff)=>{
+          window.navigationReads++;window.navigationCutoff=cutoff.toISOString();
+          return {snapshot:{items:[recent],partial:true},analysis:null,warning:'Partial navigation fixture'};
+        });
+        reports.update({items:[]},null);reports.mount(main);
+      },{post});
+      await generate.click();
+      await page.getByRole('status').filter({hasText:'Partial navigation fixture'}).waitFor();
+      await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+      await frame.locator('.m-val').nth(1).filter({hasText:'≥ 1'}).waitFor();
+    }
+    async function leaveCompleteReturn(){
+      await page.evaluate(()=>{
+        const main=document.getElementById('main');main.replaceChildren();
+        reports.update(window.navigationArchive,null,{completeAt:Date.now()});
+        reports.mount(main);
+      });
+    }
+    await navigationDraft();
+    const navigationPeriod=await frame.locator('.ph-date').first().textContent();
+    await leaveCompleteReturn();
+    await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
+    assert.equal(await frame.locator('.ph-date').first().textContent(),navigationPeriod.replace(' · За завантаженими публікаціями',''));
+    assert.equal(await page.locator('.report-summary-box').textContent(),'');
+    assert.equal(await page.evaluate(()=>window.navigationReads),1);
+    const completedExport=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Затвердити та завантажити'}).click();
+    const completedDownload=await completedExport;
+    const completedArtifact=JSON.parse(fs.readFileSync(await completedDownload.path(),'utf8'));
+    assert.equal(completedArtifact.report.generated_at,await page.evaluate(()=>window.navigationCutoff));
+    assert.equal(completedArtifact.report.statistics.posts,2);
+
+    for(const protectedState of ['edited','approved']){
+      await navigationDraft();
+      if(protectedState==='edited'){
+        await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+        await frame.locator('.m-val').nth(1).locator('[data-report-field]').first().fill('Збережене ручне значення');
+      }else{
+        const approval=page.waitForEvent('download');
+        await page.getByRole('button',{name:'Затвердити та завантажити'}).click();
+        await approval;
+      }
+      await leaveCompleteReturn();
+      await frame.locator('.m-val').nth(1).filter({hasText:protectedState==='edited'?'Збережене ручне значення':'≥ 1'}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
+      assert.equal(await page.evaluate(()=>window.navigationReads),1);
+      if(protectedState==='approved')assert(await page.getByRole('button',{name:'Завантажити затверджену довідку'}).isEnabled());
+    }
+
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();
