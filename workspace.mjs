@@ -625,6 +625,7 @@ async function hydrateWorkspace(current) {
       feedUnread.observe(snapshot.items,snapshot.items.filter(post=>!prior.has(post.id)));
     }
     applyInitialArchive(snapshot);
+    if(same)reports.update(snapshot,currentAnalysis,{completeAt:!snapshot.live_degraded?lastCompletePostRead:0});
     archivePhase='ready'; archiveError='';
     if(same){feedUnread.observe(snapshot.items);if(onFeedRoute())redraw();}
     scheduleChrome();
@@ -660,7 +661,7 @@ function update(snapshot,analysis,warning='') {
   ragChat?.update(snapshot);
   currentAnalysis=analysis;
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
-  reports.update(snapshot,analysis);
+  reports.update(snapshot,analysis,{completeAt:!initialFeedPending && !feedCatchingUp?lastCompletePostRead:0});
   ArgusCloud.syncAiArchive?.(snapshot);
   const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
   status.textContent = 'Оновлено: ' +
@@ -743,6 +744,7 @@ async function refresh({scheduled=false}={}) {
     feedReadFailed=false;
     const unblock=!!startupFeedBlocked&&!snapshot.live_degraded;
     if(!snapshot.live_degraded)lastCompletePostRead=Date.now();
+    if(snapshot===activeSnapshot)reports.update(snapshot,currentAnalysis,{completeAt:!snapshot.live_degraded?lastCompletePostRead:0});
     if(unblock){startupFeedBlocked=false;clearStartupFeed();}
     scheduleChrome();
     if(unblock&&snapshot===activeSnapshot&&onFeedRoute())redraw();
