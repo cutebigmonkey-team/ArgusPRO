@@ -45,6 +45,10 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       for(const platform of platforms){
         latest.items.push({...post,id:'mixed:'+platform,platform,origin:'general',text:platform==='tiktok'?'ДСНС отримала гуманітарну допомогу.\nДонор: Фонд з TikTok':'Огляд дня',
           views:24,published_at:latest.items[0].published_at});
+        const entry=latest.items.at(-1);
+        if(platform==='vk')Object.assign(entry,{source_name:'МЧС России',text:'Опубликована сводка о паводке в России.'});
+        if(platform==='facebook')Object.assign(entry,{origin:'dsns',text:'ДСНС: спростовуємо фейк. Його поширили російські медіа.'});
+        if(platform==='website')entry.text='Командувач НГУ Іван Коваль повідомив про участь у навчаннях.';
       }
       window.reportReads=0;
       const analysis={updated_at:new Date().toISOString(),assessments:{[post.id]:{version:'argus-dsns-v1',
@@ -123,6 +127,9 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       assert.match(await platformCard.locator('.sm-total').textContent(),/Публікацій: 1/);
     }
     assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
+    assert.match(await frame.locator('.civil-list li').first().textContent(),/паводке/);
+    assert.match(await frame.locator('.enemy-card').first().textContent(),/паводке/);
+    assert.match(await frame.locator('.prop-text').first().textContent(),/спростовуємо фейк/);
     await verifyLayout('daily');
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
     await edit.click();
@@ -139,6 +146,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('.m-val').nth(1).filter({hasText:'13'}).waitFor();
     assert((await frame.locator('.ev').first().textContent()).includes('SYNTHETIC'));
+    assert.match(await frame.locator('.person').filter({hasText:'Командувач НГУ'}).textContent(),/Іван Коваль/);
     await verifyLayout('zvit');
     await page.getByRole('button',{name:'Довідка за добу'}).click();
     await frame.locator('.post-text').first().filter({hasText:'Перевірений текст редактора'}).waitFor();
