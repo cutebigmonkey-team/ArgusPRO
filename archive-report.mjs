@@ -90,7 +90,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[]};
   const narratives={positive:new Map(),negative:new Map()};
-  const informationRisks=[];
+  const informationRisks=[],reputationRisks=[];
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
   let sentimentNotApplicable=0;
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
@@ -203,6 +203,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       item.count++;bucket.set(topic,item);
     }
     if(['high','medium'].includes(a.risk?.value) && informationRisks.length<5)informationRisks.push(p.id);
+    // General information risks and urgent events do not establish a risk to
+    // DSNS's reputation. Keep only applicable complaints or assessed criticism.
+    const dsnsTone=['positive','neutral','negative'].includes(tone);
+    if(dsnsTone && (a.complaint?.value===true || tone==='negative' && ['high','medium'].includes(a.risk?.value)) &&
+      reputationRisks.length<5)reputationRisks.push(p.id);
     if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
     const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
       positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative',innovation:subject==='innovation',partners:subject==='partners'};
@@ -223,7 +228,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       engagement:!Object.keys(observedComments).length && posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
       [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
-    evidence:{...evidence,informationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
+    evidence:{...evidence,informationRisks,reputationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
     daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
     recent:posts.filter(p=>p.title || p.text).slice(0,10).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),

@@ -517,7 +517,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
     if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${reportFlag(s,'complaints','complaint')}, критичних повідомлень — ${reportFlag(s,'critical')}.`);
     if(attention && !s.assessed)direct(attention,'Оцінено дописів: 0 із '+s.posts);
-    const risks=[...new Set([...(report.evidence.informationRisks||[]),...report.evidence.complaints])];
+    const risks=report.evidence.reputationRisks||[];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
   }
   // Give missing measurements and classifications a specific result on Generate.
