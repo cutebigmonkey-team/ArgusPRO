@@ -62,6 +62,7 @@ body.cloud-authenticated #app-root .page-header > label.keyword-tools > select {
   .area-chart svg { width: 100%; height: auto; }
   .topbar { position: sticky; top: 0; z-index: 6; background: var(--bg-surface, #fff); }
   html.dark .topbar { background: var(--bg-surface, #0f172a); }
+  body.argus-has-filters #feed-period { display: none; }
   body:not(.argus-filters-open) .topbar__date-btn,
   body:not(.argus-filters-open) .cloud-comments .filter-row > :not([type="search"]) {
     position: absolute;
@@ -238,3 +239,28 @@ html.dark .argus-tabbar a.is-active { color: #93c5fd; }
     scroll-behavior: auto !important;
   }
 }
+
+/* The feed date picker opens above the scrolled list and the bottom navigation. */
+.feed-period-dialog {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  box-sizing: border-box;
+  width: min(100%, 28rem);
+  max-width: 100%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 0 env(safe-area-inset-bottom);
+  border: 1px solid var(--border-default);
+  border-radius: 18px 18px 0 0;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+}
+.feed-period-dialog::backdrop { background: rgb(8 15 24 / 58%); }
+.feed-period-dialog > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--border-default); }
+.feed-period-dialog h2 { margin: 0; font-size: 18px; }
+.feed-period-dialog .popover--calendar { position: static; box-sizing: border-box; width: 100%; padding: 12px 16px 16px; box-shadow: none; border: 0; animation: none; }
+.feed-period-dialog button { min-height: 44px; }
+.feed-period-dialog .calendar__day { font-size: 16px; }
+.argus-filter-fab.has-period::before { content: '✓'; margin-inline-end: 6px; }
