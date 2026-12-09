@@ -22,7 +22,8 @@ const root=path.resolve(__dirname,'..');
    const now=new Date(Date.now()-60000).toISOString();
    window.testItems=[{id:'isolated:1',platform:'rss',origin:'general',source_id:'source',text:'ІЗОЛЬОВАНИЙ ТЕСТ пожежа',published_at:now,files:[],engagement:{views:120,likes:0,comments:2,shares:1}},
     {id:'isolated:2',platform:'telegram',origin:'dsns',source_id:'official',source_name:'Ізольоване офіційне джерело',text:'ІЗОЛЬОВАНИЙ ТЕСТ ДСНС',published_at:now,files:[],engagement:{views:50,comments:0,shares:3}}];
-   window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},null,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
+   window.testAnalysis=null;
+   window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},testAnalysis,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
    rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
    await ArgusModule();
   });
@@ -39,14 +40,40 @@ const root=path.resolve(__dirname,'..');
   });
   assert(await page.getByRole('button',{name:'24 години',exact:true}).isVisible());
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'2');
+  await page.evaluate(()=>{
+   const completed=()=>({status:'completed',version:'argus-dsns-v1',assessments:{
+    sentiment:{value:'not_applicable'},topic:{value:'fire'}}});
+   testAnalysis={assessments:{'isolated:1':completed(),'isolated:2':completed()}};
+   rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  const allAssessedText=await page.locator('body').innerText();
+  assert(allAssessedText.includes('Оцінено дописів: 1 із 2; не застосовується до ДСНС: 1; невизначено: 0; не оцінено: 1'));
+  assert(allAssessedText.includes('Немає позитивних, нейтральних або негативних оцінок'));
+  assert(!allAssessedText.includes('Немає перевірених оцінок тональності'));
+  assert(allAssessedText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
+  assert(!allAssessedText.includes('без оцінки'));
+  assert.equal(await page.locator('.analytics-card').filter({hasText:'Тональність (загальна)'}).locator('.analytics-donut-row').count(),0);
   await page.getByRole('button',{name:'ДСНС',exact:true}).click();
   for(const name of ['Тональність','Тематики','Джерела','Пости','Огляд']){
    await page.getByRole('main').getByRole('button',{name,exact:true}).click();
    const body=await page.locator('body').innerText();
    assert(!body.includes('Завантаження аналітики'));
+   if(['Тональність','Тематики'].includes(name)){
+    assert(body.includes('Оцінено дописів: 1 із 1; не застосовується до ДСНС: 1; невизначено: 0; не оцінено: 0'));
+    assert(!body.includes('Немає перевірених оцінок тональності'));
+   }
+   if(name==='Тематики')assert(body.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
    if(name==='Пости')assert(body.includes('Немає даних про взаємодії'));
    if(name==='Джерела')assert(body.includes('Ізольоване офіційне джерело'));
   }
+  await page.getByRole('main').getByRole('button',{name:'Тематики',exact:true}).click();
+  await page.evaluate(()=>{
+   testAnalysis.assessments['isolated:2'].assessments.sentiment.value=null;
+   rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  const uncertainText=await page.locator('body').innerText();
+  assert(uncertainText.includes('Оцінено дописів: 1 із 1; не застосовується до ДСНС: 0; невизначено: 1; не оцінено: 0'));
+  assert(uncertainText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / невизначено 1'));
   await page.screenshot({path:path.join(root,'../ARGUS-analytics-isolated.png'),fullPage:true});
   await page.getByRole('link',{name:'Всі пости',exact:true}).click();
   await page.locator('.post-card__stat').first().waitFor();
@@ -66,6 +93,6 @@ const root=path.resolve(__dirname,'..');
   assert((await page.locator('body').innerText()).includes('Не вдалося завантажити аналітику'));
   assert.equal(await page.locator('.kpi-card__value').count(),0);
   assert.deepEqual(errors,[]);assert.equal(external,0);
-  console.log('PASS: built WASM, every analytics section, filter preservation, live insertion, unknown metrics; zero external requests');
+  console.log('PASS: built WASM, both-origin assessment coverage, not-applicable and uncertain topics, every analytics section, live insertion, unknown metrics; zero external requests');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

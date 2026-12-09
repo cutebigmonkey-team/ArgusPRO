@@ -23,6 +23,26 @@ test('missing, blocked and uncertain results are never neutral or assessed',()=>
     assert.equal(s.ai.assessed,0);assert.equal(s.ai.unassessed,1);assert.equal(s.sentiment.neutral,0);
   }
 });
+test('valid not-applicable assessments retain topics and stay distinct from uncertain and unassessed posts',()=>{
+  const items=[{...p,id:'general',origin:'general'},{...p,id:'official',origin:'dsns'},
+    {...p,id:'unassessed',origin:'general'}];
+  const completed=()=>({status:'completed',version:'argus-dsns-v1',assessments:{
+    sentiment:{value:'not_applicable'},topic:{value:'fire'}}});
+  const analysis={assessments:{general:completed(),official:completed()}};
+  const read=origin=>JSON.parse(createWorkspaceData({items},analysis)('/api/analytics/summary'+(origin?'?origin='+origin:''))).body;
+  const all=read('');
+  assert.deepEqual(all.sentiment,{positive:0,neutral:0,negative:0});
+  assert.equal(all.ai.assessed,2);assert.equal(all.ai.unassessed,1);
+  assert.equal(all.ai.sentimentNotApplicable,2);assert.equal(all.ai.sentimentUncertain,0);
+  assert.equal(all.topics[0].count,2);assert.equal(all.topicSentiment[0].notApplicable,2);
+  assert.equal(all.topicSentiment[0].unknown,0);
+  assert.equal(read('general').ai.assessed,1);assert.equal(read('dsns').ai.sentimentNotApplicable,1);
+  analysis.assessments.general.assessments.sentiment.value=null;
+  const mixed=read('');
+  assert.equal(mixed.ai.sentimentNotApplicable,1);assert.equal(mixed.ai.sentimentUncertain,1);
+  assert.equal(mixed.ai.unassessed,1);assert.equal(mixed.topicSentiment[0].notApplicable,1);
+  assert.equal(mixed.topicSentiment[0].unknown,1);assert.equal(mixed.sentiment.neutral,0);
+});
 test('invalid analysis format fails closed',()=>{assert.throws(()=>validateAnalysis({}));assert.equal(validateAnalysis(a),a);});
 
 test('after the archive changes only byte-matching completed assessments are reused',async()=>{
