@@ -445,3 +445,20 @@ test('the same replay upgrades a bounded partial result when it finishes without
   active=false;
   assert.equal(await partial.completeArchive(),null);
 });
+
+test('reports retry a transient degraded Drive read once, leaving integrity and permission failures alone',async()=>{
+  const rows=[{id:'verified'}],full={items:rows};
+  for(const [reason,recover,expectedReads] of [
+    ['page_read_http_503',true,2],['head_lookup_http_429',false,2],['checksum',false,1],['page_read_http_403',false,1]
+  ]){
+    const partial={items:rows,live_degraded:reason};
+    let reads=0;
+    const load=workspaceReportInputs({
+      readArchive:async()=>++reads===2 && recover?full:partial,readAnalysis:async()=>null,
+    },()=>{});
+    const result=await load(()=>({}),true);
+    assert.equal(reads,expectedReads);
+    if(recover)assert.equal(result.snapshot,full);
+    else assert.equal(result.snapshot.partial,true);
+  }
+});
