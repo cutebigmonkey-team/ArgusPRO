@@ -119,7 +119,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert((await frame.locator('.inno-summary').textContent()).includes('SYNTHETIC'));
     assert.equal(await frame.locator('.sm-platform-card').count(),13);
     for(const label of ['RSS','YouTube','VK','OK','TikTok','Mail.ru','MAX','Сайти']){
-      const platformCard=frame.locator('.sm-platform-card').filter({hasText:label});
+      const platformCard=frame.getByText(label,{exact:true}).locator('..');
       assert.match(await platformCard.locator('.sm-total').textContent(),/Публікацій: 1/);
     }
     assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
