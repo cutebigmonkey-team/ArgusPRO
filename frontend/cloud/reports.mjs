@@ -18,7 +18,7 @@ export function workspaceReportInputs(drive, onUnauthorized) {
         return {snapshot, analysis:await drive.readAnalysis(snapshot)};
       } catch (error) {
         if (error.status === 401) throw error;
-        return {snapshot, analysis:null, warning:'Оцінки TypeSafe не вдалося прочитати. Довідку сформовано за архівом.'};
+        return {snapshot, analysis:null, warning:'Оцінки недоступні.'};
       }
     } catch (error) {
       if (error.status === 401) onUnauthorized(error);
@@ -58,8 +58,8 @@ export function cleanTemplate(doc, template) {
   }
   // The original Zvit footer attributes data to YouScan; this is a data-source
   // field, not a heading. Never misattribute ARGUS statistics to another system.
-  set(doc,'.fn','*За даними архіву ARGUS. Оцінки TypeSafe AI потребують перевірки.');
-  set(doc,'.nt-foot','Наративне кодування та середні показники потребують окремої перевірки.');
+  set(doc,'.fn','Джерело: ARGUS');
+  set(doc,'.nt-foot','');
   return doc;
 }
 function direct(el,value) {
@@ -116,7 +116,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'excerpt','.pn-card-text':'excerpt','.pn-date':'date'});
     fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt','.inno-country':'source'});
     const innovation=items.get(report.evidence.innovation[0]);
-    set(doc,'.inno-summary',innovation?excerpt(innovation):'За цей період немає оцінених матеріалів про рятувальні інновації.');
+    set(doc,'.inno-summary',innovation?excerpt(innovation):'—');
     fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-donor':'source','.partner-sum-what':'excerpt'});
     fillCards(doc,'.partner-card',report.evidence.partners,items,{'.partner-org':'source'});
     const crisis=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
@@ -138,7 +138,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const partial=keys.filter(key=>['likes','comments','shares'].includes(key)).map(key=>row[key]).filter(stat=>stat?.known);
       if(partial.length)set(card,'.sm-total','Відомі взаємодії: ≥ '+partial.reduce((n,s)=>n+s.total,0));
     }
-    set(doc,'.pn-priority',(recent?'Картки без оцінки теми показують останні публікації. ':'')+`Оцінено ${s.assessed} з ${s.posts} публікацій. `+(s.assessed?`Серед оцінених: критичні — ${s.critical}, скарги — ${s.complaints}, сигнали резонансу — ${s.resonance}.`:'Оцінок TypeSafe для цієї вибірки поки немає.'));
+    set(doc,'.pn-priority',s.assessed?`Критичні — ${s.critical}, скарги — ${s.complaints}, резонанс — ${s.resonance}.`:REVIEW);
     for(const [i,key,label] of [[0,'positive','Позитивний'],[1,'neutral','Нейтральний'],[2,'negative','Негативний']])
       set(doc,'.sent-lbl',`${label} — ${s.sentiment_classified ? s[key]+' / '+s.sentiment_classified : REVIEW}`,i);
     for(const [selector,key] of [['.sent-pos','positive'],['.sent-neu','neutral'],['.sent-neg','negative']]){
@@ -158,10 +158,10 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     });
     const tv=(report.platforms||[]).find(p=>p.platform==='youtube');
     const descriptions=doc.querySelectorAll('.page:last-of-type .txt');
-    if(descriptions[0])direct(descriptions[0],(tv?`У вибірці ${tv.posts} публікацій YouTube. `:'У вибірці немає публікацій YouTube. ')+'Кількість сюжетів та включень телеефіру не підтверджено.');
-    if(descriptions[1] && s.video_sentiment) {
-      const v=s.video_sentiment, total=v.positive+v.neutral+v.negative;
-      direct(descriptions[1],total?`TypeSafe визначив тональність ${total} публікацій YouTube. Позитивні — ${v.positive}, нейтральні — ${v.neutral}, негативні — ${v.negative}.`:'Для публікацій YouTube у цій вибірці немає підтвердженої тональності.');
+    if(descriptions[0] && tv)direct(descriptions[0],`YouTube — ${tv.posts}`);
+    if(descriptions[1] && s.video_sentiment){
+      const v=s.video_sentiment;
+      if(v.positive+v.neutral+v.negative)direct(descriptions[1],`Позитивні — ${v.positive}, нейтральні — ${v.neutral}, негативні — ${v.negative}.`);
     }
     const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
     if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${s.complaints}, критичних повідомлень — ${s.critical}.`);
@@ -268,7 +268,7 @@ export function createReportsController(loadInputs) {
         if(generateButton.disabled)return;
         generateButton.disabled=true;
         const seq=begin();
-        notice.textContent='Читаємо актуальний архів та перевірені оцінки TypeSafe…';
+        notice.textContent='Завантаження…';
         try {
           const [inputs,dailyDoc,zvitDoc]=await Promise.all([
             loadInputs?loadInputs():{snapshot,analysis},loadTemplate('daily'),loadTemplate('zvit'),
@@ -303,8 +303,7 @@ export function createReportsController(loadInputs) {
         tools.hidden=false;
         dailyButton.setAttribute('aria-pressed',String(name==='daily'));
         weekButton.setAttribute('aria-pressed',String(name==='zvit'));
-        const count=report.statistics;
-        notice.textContent=(inputs.warning?inputs.warning+' ':'')+`Оцінки TypeSafe: ${count.assessed} з ${count.posts} публікацій.`;
+        notice.textContent=inputs.warning||'';
       };
       const generateButton=button(card,'Згенерувати довідку',generate);
       const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
@@ -331,7 +330,7 @@ export function createReportsController(loadInputs) {
           unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].map(e=>e.dataset.reportField||e.className)};
         const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));
         const a=el('a');a.href=url;a.download='argus-report-reviewed.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-        notice.textContent='Затверджений знімок завантажено. Файл містить джерела, параметри розрахунку та поля для перевірки.';
+        notice.textContent='Довідку завантажено.';
         approve.textContent='Завантажити затверджену довідку';
       });
       if(generated)showGenerated('daily');

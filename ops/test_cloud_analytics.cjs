@@ -28,7 +28,7 @@ const root=path.resolve(__dirname,'..');
   });
   assert((await page.locator('body').innerText()).includes('Всього постів'));
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'1');
-  assert((await page.locator('body').innerText()).includes('Індекс оцінок тимчасово недоступний'));
+  assert(!(await page.locator('body').innerText()).includes('Індекс оцінок тимчасово недоступний'));
   const allText=await page.locator('body').innerText();assert(!allText.includes('Серед цих постів поки немає згадок'));
   await page.getByRole('button',{name:'Весь час',exact:true}).click();
   await page.getByText('24 години',{exact:true}).click();
