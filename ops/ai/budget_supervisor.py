@@ -21,7 +21,8 @@ FOLDER_TYPE = 'application/vnd.google-apps.folder'
 
 
 def db_connect(operation):
-    expected = {'enroll':'argus_ts_budget_enroll','renew':'argus_ts_budget_renew'}[operation]
+    expected = {'enroll':'argus_ts_budget_enroll','renew':'argus_ts_budget_renew',
+                'deliver-renewal':'argus_ts_budget_renew'}[operation]
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
     dsn = conninfo_to_dict(ENV['BUDGET_DSN'])
@@ -95,10 +96,26 @@ def runtime_bundle(binding, archive, target):
     return canonical(data)
 
 
+def renewal_bundle(binding, archive):
+    """Deliver only the existing renewal role to the same pinned recipient."""
+    drive = json.loads(ENV['ARGUS_DRIVE_OAUTH'])
+    creds = {k:drive[k] for k in ('client_id','client_secret','refresh_token')}
+    values = {'BUDGET_DSN':ENV['BUDGET_DSN'],
+              'ARGUS_TYPESAFE_ADMISSION_DB_HOST':ENV['ARGUS_TYPESAFE_ADMISSION_DB_HOST'],
+              'ARGUS_DRIVE_OAUTH':canonical(creds).decode()}
+    if (any(not isinstance(v,str) or not v for v in creds.values())
+            or any(not isinstance(v,str) or not v or any(ord(c)<32 for c in v)
+                   for v in values.values())):
+        raise ValueError('invalid_renewal_binding')
+    return canonical({'format':'argus-typesafe-oracle-renewal-v1',
+        'archive_folder_sha256':policy.digest(archive.encode()),
+        'review_sha256':sha(binding[6]),'budget.env':values})
+
+
 def supervise(operation):
     with ExitStack() as stack:
         db = stack.enter_context(closing(db_connect(operation))) if operation != 'observe' else None
-        if operation == 'renew':
+        if operation in ('renew','deliver-renewal'):
             private = db.execute(f'SELECT folder,account FROM {SCHEMA}.typesafe_read_registration_v1()').fetchone()
             if private is None:
                 raise ValueError('enrollment_required')
@@ -123,13 +140,16 @@ def supervise(operation):
         # Enrollment, renewal, read-only preflight and dispatch read the same
         # policy bytes. Any explicit publication entry overrides automatic mode.
         private_policy = seal(consumer.ConsumerArchive(store).read_json('typesafe-policy.json'))
-        if operation == 'enroll':
+        if operation in ('enroll','deliver-renewal'):
             cert = base64.b64decode(ENV['ORACLE_CERT_DER'],validate=True)
             fingerprint = sha(ENV['ORACLE_CERT_SHA256'])
             policy.encrypt_for_oracle(b'recipient check',cert,fingerprint)
+        if operation == 'enroll':
             commission.check_connection('admission')
             commission.check_connection('consumer')
             receipts = receipt_store(store)
+        elif operation == 'deliver-renewal':
+            receipts = receipt_store(store,create=False)
         get_binding = f'SELECT * FROM {SCHEMA}.typesafe_budget_binding_v1()'
         binding = db.execute(get_binding).fetchone()
         if binding is None:
@@ -175,9 +195,12 @@ def supervise(operation):
             return
         if binding[8] <= int(time.time()) + 10:
             raise ValueError('budget_window_closed')
-        cipher = policy.encrypt_for_oracle(runtime_bundle(binding,store.root,receipts.root),cert,fingerprint)
+        plaintext = (renewal_bundle(binding,store.root) if operation == 'deliver-renewal'
+                     else runtime_bundle(binding,store.root,receipts.root))
+        cipher = policy.encrypt_for_oracle(plaintext,cert,fingerprint)
         # Only independently digest-verifiable ciphertext leaves this process.
-        name = 'argus-oracle-' + policy.digest(cipher) + '.cms'
+        prefix = 'argus-oracle-renewal-' if operation == 'deliver-renewal' else 'argus-oracle-'
+        name = prefix + policy.digest(cipher) + '.cms'
         receipts.put(name,cipher,mutable=False)
         if receipts.read_bytes(name,512*1024) != cipher:
             raise ValueError('oracle_delivery_unconfirmed')
@@ -185,7 +208,7 @@ def supervise(operation):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] not in (['observe'],['enroll'],['renew']):
+    if sys.argv[1:] not in (['observe'],['enroll'],['renew'],['deliver-renewal']):
         sys.exit(2)
     try:
         supervise(sys.argv[1])

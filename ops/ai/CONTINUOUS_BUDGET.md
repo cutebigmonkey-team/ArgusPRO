@@ -67,5 +67,37 @@ into the existing prepared configuration directory and preserves a different
 preexisting configuration. Then run the Oracle excerpt launcher's `start`.
 Subsequent budget renewals do not require retransferring credentials.
 
+## Renewal on the existing Oracle VM
+
+When GitHub schedules are unavailable, the existing renewal role can run in a
+separate Oracle service. First install the current three-file runtime bundle
+with `enroll`; an existing matching database binding is validated and exported
+without replaying enrollment or a model transition.
+
+For the separate renewal delivery, pin the same verified public recipient
+certificate and DER fingerprint in `typesafe-budget-renewal`. Set its
+`ARGUS_TYPESAFE_BUDGET_RELEASE_SHA` to the reviewed full main commit containing
+this workflow, then dispatch `typesafe-continuous-budget.yml` on `main` with
+`operation=deliver-renewal`. The protected job verifies the existing
+`argus_ts_budget_renew` session, registered account, legacy ledger and current
+budget scope. It neither enrolls nor extends the budget. It uploads only a
+CMS-encrypted `argus-oracle-renewal-<ciphertext-sha256>.cms` to the already
+private results folder; no credential appears in workflow output or artifacts.
+
+Use the same pinned recipient key and reviewed receiver to install that exact
+ciphertext. The receiver checks the archive, review, database host and Drive
+credential against the installed runtime before atomically adding root-only
+`/etc/argus-typesafe/budget.env`. It refuses a different preexisting file and
+does not change admission, consumer or provider bindings.
+
+Run `budget_supervisor.py renew` from a separate oneshot systemd service that
+loads only `budget.env`, under a separate restricted process identity and the
+existing memory slice. Use a persistent four-hour timer. The file contains only
+the existing renewal DSN, database host and scoped Drive OAuth credential;
+it has no enrollment DSN or provider key. Existing SQL grants, the 2145 denied
+fingerprints and all spending caps remain unchanged. Verify a successful
+renewal and the live account-attestation end time before relying on the timer:
+it cannot extend past that attested end or reopen an expired/stopped scope.
+
 Pricing and context specifications are maintained by the provider.
 [Pricing](https://typesafe.ai/pricing) · [Model limits](https://docs.typesafe.ai/models)

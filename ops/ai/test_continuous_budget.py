@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import copy
+import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +11,7 @@ from unittest.mock import Mock, patch
 import budget_supervisor as runner
 
 import continuous_budget as b
+import receive_oracle_budget as receiver
 
 NOW = int(datetime(2026,12,8,12,tzinfo=timezone.utc).timestamp())
 
@@ -102,7 +106,8 @@ class ContinuousBudget(unittest.TestCase):
         env=dict(ACCOUNT_EVIDENCE=json.dumps(evidence),ORACLE_CERT_DER=base64.b64encode(b'fixture').decode(),
             ORACLE_CERT_SHA256='a'*64,ARGUS_DRIVE_OAUTH=json.dumps(dict(client_id='test',client_secret='test',refresh_token='test')),
             ARGUS_TYPESAFE_ADMISSION_DSN='test-a',ARGUS_TYPESAFE_CONSUMER_DSN='test-c',
-            ARGUS_TYPESAFE_ADMISSION_DB_HOST='test',ARGUS_TYPESAFE_CONSUMER_DB_HOST='test',TYPESAFE_API_KEY='test-key')
+            ARGUS_TYPESAFE_ADMISSION_DB_HOST='test',ARGUS_TYPESAFE_CONSUMER_DB_HOST='test',TYPESAFE_API_KEY='test-key',
+            BUDGET_DSN='test-renew')
         captured=[]
         def encrypt(data,cert,fp):
             if data!=b'recipient check':captured.append(json.loads(data))
@@ -123,12 +128,110 @@ class ContinuousBudget(unittest.TestCase):
                 binding = control['binding']
                 control['binding'] = (*binding[:5], b.seal(b.PUBLIC_MODEL), *binding[6:])
                 runner.supervise('renew')
+            before_delivery = control.copy()
+            with patch.object(runner.commission,'check_connection') as roles:
+                runner.supervise('deliver-renewal')
+                roles.assert_not_called()
+            self.assertEqual(control,before_delivery)
         checkpoint.assert_called_once()
         self.assertEqual(control['starts'],1)
         self.assertEqual(captured[0],captured[1])
         self.assertNotIn('test-key',str(captured[0]['admission.env'])+str(captured[0]['consumer.env']))
         self.assertEqual(list(captured[0]['provider.env'].values()),['test-key'])
-        self.assertNotIn('BUDGET_DSN',str(captured))
+        self.assertNotIn('BUDGET_DSN',str(captured[:2]))
+        self.assertEqual(set(captured[2]['budget.env']),{
+            'BUDGET_DSN','ARGUS_TYPESAFE_ADMISSION_DB_HOST','ARGUS_DRIVE_OAUTH'})
+        self.assertEqual(captured[2]['review_sha256'],control['binding'][6])
+        self.assertEqual(captured[2]['archive_folder_sha256'],b.digest(store.root.encode()))
+        self.assertNotIn('test-key',str(captured[2]))
+        self.assertNotIn('test-a',str(captured[2]))
+        self.assertNotIn('test-c',str(captured[2]))
+
+    def test_renewal_delivery_requires_existing_renewal_role(self):
+        from types import SimpleNamespace
+        host='aws-1-eu-west-1.pooler.supabase.com'
+        db=Mock()
+        fake=SimpleNamespace(connect=Mock(return_value=db))
+        conninfo=SimpleNamespace(conninfo_to_dict=lambda _:dict(host=host,port='5432',user='fixture'))
+        with patch.dict('sys.modules',{'psycopg':fake,'psycopg.conninfo':conninfo}), \
+             patch.dict(runner.ENV,{'BUDGET_DSN':'private-fixture','ARGUS_TYPESAFE_ADMISSION_DB_HOST':host},clear=True):
+            db.execute.return_value.fetchone.return_value=('argus_ts_budget_renew',)
+            self.assertIs(runner.db_connect('deliver-renewal'),db)
+            db.execute.return_value.fetchone.return_value=('argus_ts_budget_enroll',)
+            with self.assertRaisesRegex(ValueError,'budget_role_mismatch'):
+                runner.db_connect('deliver-renewal')
+            db.close.assert_called_once()
+
+    @staticmethod
+    def renewal_fixture(directory):
+        drive={'client_id':'fixture','client_secret':'private$`\\"value','refresh_token':'token'}
+        host='aws-1-eu-west-1.pooler.supabase.com'
+        seal={'recurring_review_sha256':'a'*64}
+        groups={'admission.env':{'ARGUS_TYPESAFE_ADMISSION_DRIVE_FOLDER_ID':'archive_12345',
+                    'ARGUS_TYPESAFE_ADMISSION_DB_HOST':host,
+                    'ARGUS_TYPESAFE_ADMISSION_DRIVE_OAUTH':b.canonical(drive).decode()},
+                'consumer.env':{'ARGUS_TYPESAFE_CONSUMER_SEAL':b.canonical(seal).decode(),
+                    'ARGUS_TYPESAFE_CONSUMER_SEAL_SHA256':b.seal(seal)},
+                'provider.env':{'ARGUS_TYPESAFE_CONSUMER_PROVIDER_KEY':'provider-fixture'}}
+        for name,values in groups.items():
+            (directory/name).write_bytes(receiver.environment_bytes(values))
+            (directory/name).chmod(0o600)
+        envelope={'format':'argus-typesafe-oracle-renewal-v1',
+            'archive_folder_sha256':b.digest(b'archive_12345'),'review_sha256':'a'*64,
+            'budget.env':{'BUDGET_DSN':'host='+host+' user=argus_ts_budget_renew password=fixture',
+                          'ARGUS_TYPESAFE_ADMISSION_DB_HOST':host,
+                          'ARGUS_DRIVE_OAUTH':b.canonical(drive).decode()}}
+        return envelope,{name:(directory/name).read_bytes() for name in groups}
+
+    def test_renewal_receiver_adds_one_private_file_and_preserves_workers(self):
+        from types import SimpleNamespace
+        original_lstat=Path.lstat
+        def root_lstat(path):
+            metadata=original_lstat(path)
+            return SimpleNamespace(st_mode=metadata.st_mode,st_uid=0,
+                                   st_nlink=metadata.st_nlink,st_size=metadata.st_size)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            envelope,originals=self.renewal_fixture(directory)
+            with patch.object(receiver,'DEST',directory),patch.object(Path,'lstat',root_lstat):
+                receiver.install_renewal(envelope,Mock())
+                target=directory/'budget.env'
+                inode=target.stat().st_ino
+                self.assertEqual(receiver.read_environment(target),envelope['budget.env'])
+                receiver.install_renewal(envelope,Mock())
+                self.assertEqual(target.stat().st_ino,inode)
+                self.assertEqual(target.stat().st_mode & 0o777,0o600)
+                changed=copy.deepcopy(envelope)
+                changed['budget.env']['BUDGET_DSN']+='different'
+                with self.assertRaisesRegex(ValueError,'existing_configuration_differs'):
+                    receiver.install_renewal(changed,Mock())
+                self.assertEqual(receiver.read_environment(target),envelope['budget.env'])
+            self.assertEqual({name:(directory/name).read_bytes() for name in originals},originals)
+
+    def test_renewal_receiver_rejects_changed_scope_extra_credentials_and_symlink(self):
+        from types import SimpleNamespace
+        original_lstat=Path.lstat
+        def root_lstat(path):
+            metadata=original_lstat(path)
+            return SimpleNamespace(st_mode=metadata.st_mode,st_uid=0,
+                                   st_nlink=metadata.st_nlink,st_size=metadata.st_size)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            envelope,originals=self.renewal_fixture(directory)
+            changes=[('review_sha256','b'*64),('archive_folder_sha256','b'*64),
+                     ('ARGUS_TYPESAFE_ADMISSION_DB_HOST','different'),
+                     ('ARGUS_DRIVE_OAUTH','{}'),('TYPESAFE_API_KEY','unexpected')]
+            with patch.object(receiver,'DEST',directory),patch.object(Path,'lstat',root_lstat):
+                for key,value in changes:
+                    changed=copy.deepcopy(envelope)
+                    (changed if key.endswith('sha256') else changed['budget.env'])[key]=value
+                    with self.subTest(field=key),self.assertRaises(ValueError):
+                        receiver.install_renewal(changed,Mock())
+                    self.assertFalse((directory/'budget.env').exists())
+                (directory/'budget.env').symlink_to(directory/'provider.env')
+                with self.assertRaisesRegex(ValueError,'unexpected_configuration_file'):
+                    receiver.install_renewal(envelope,Mock())
+            self.assertEqual({name:(directory/name).read_bytes() for name in originals},originals)
 
     def test_missing_manual_file_does_not_grant_an_exception(self):
         store = Mock()
