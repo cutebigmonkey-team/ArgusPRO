@@ -1,7 +1,7 @@
 """Publish verified classifications to the archive readers without exposing excerpts or receipts."""
 import json
 import re
-from datetime import timezone
+from datetime import datetime, timezone
 
 from feed_journal import read_page
 from live_policy import automatic_text
@@ -16,8 +16,8 @@ PREFIX = 'typesafe-score-'
 NAME = re.compile(r'typesafe-score-([a-f0-9]{64})-([a-f0-9]{64})\.json\Z')
 
 
-def score_bytes(row, receipts):
-    key, binding, policy, model, fence, request, receipt, result, completed = row
+def score_bytes(row, receipts, stored_at):
+    key, binding, policy, model, fence, request, receipt, result = row
     if seal([QUEUE_FORMAT, revision(binding), policy, model]) != key or not POST_ID.fullmatch(binding['post_id']):
         raise ValueError('score_binding_changed')
     expected = {'format': RECEIPT_FORMAT, 'ticket_sha256': seal(ticket(key,binding,policy,model,fence)),
@@ -29,7 +29,7 @@ def score_bytes(row, receipts):
     if canonical(value) != raw or not checked_normalized(value):
         raise ValueError('score_result_invalid')
     return {'post_id': binding['post_id'], 'content_sha256': sha(binding['content_sha256']),
-            'updated_at': completed.astimezone(timezone.utc).isoformat(), 'version': value['version'],
+            'updated_at': stored_at.astimezone(timezone.utc).isoformat(), 'version': value['version'],
             'needs_review': value['needs_review'], 'assessments': value['assessments']}
 
 
@@ -37,9 +37,9 @@ def publish(db, review, archive, receipts, model):
     guard = SessionFence(db)
     guard()
     verify_scope(db, review)
-    sql = f"""SELECT job_key,binding,policy_sha,model_sha,fence,request_sha,receipt_sha,result_sha,completed_at
+    sql = f"""SELECT job_key,binding,policy_sha,model_sha,fence,request_sha,receipt_sha,result_sha
               FROM {SCHEMA}.argus_typesafe_queue WHERE state='completed' AND policy_sha=%s AND model_sha=%s
-              ORDER BY completed_at,job_key"""
+              ORDER BY published_at DESC,row_sequence DESC,job_key"""
     rows = db.execute(sql,(review['policy_sha256'], review['model_sha256'])).fetchall()
     if not rows:
         return 0
@@ -69,7 +69,16 @@ def publish(db, review, archive, receipts, model):
         receipt = sha(row[6])
         if receipt in existing:
             continue
-        value = score_bytes(row, receipts)
+        meta = receipts.find('typesafe-receipt-' + receipt + '.json')
+        if not meta:
+            raise ValueError('score_receipt_missing')
+        file = receipts.service.files().get(fileId=meta['id'], fields='createdTime,sha256Checksum').execute()
+        if file.get('sha256Checksum') != receipt:
+            raise ValueError('score_receipt_mismatch')
+        stored_at = datetime.fromisoformat(file['createdTime'].replace('Z', '+00:00'))
+        if stored_at.tzinfo is None:
+            raise ValueError('score_receipt_time_invalid')
+        value = score_bytes(row, receipts, stored_at)
         # Only reproduce the exact automatic excerpt whose request was reserved.
         # Human-reviewed excerpts may carry a separately expiring approval.
         binding = row[1]
