@@ -13,7 +13,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostles
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 # Keep the disposable archive index and SQLite temporary tables on the existing
 # worker filesystem, including on hosts that mount /tmp as memory-backed storage.
-ENV SQLITE_TMPDIR=/var/lib/argus-index
+# Python replay/base spools use the same existing disk path as SQLite TEMP.
+ENV SQLITE_TMPDIR=/var/lib/argus-index TMPDIR=/var/lib/argus-index
 # Postgres verify-full root for Supabase Session Pooler (*.pooler.supabase.com).
 # Do not point SSL_CERT_FILE here — Drive/HTTPS must keep the public CA bundle.
 ENV ARGUS_PG_SSLROOTCERT=/app/certs/supabase-prod-ca-2021.crt

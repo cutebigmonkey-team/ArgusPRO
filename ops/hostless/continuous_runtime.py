@@ -166,7 +166,11 @@ def run(w):
                 if phase=='index_bootstrap_progress':
                     boot['rows']=int(fields.get('rows') or boot['rows'])
                     w.emit('index_bootstrap_progress',elapsed_ms=elapsed,
-                           rows=boot['rows'],pages=int(fields.get('pages') or 0))
+                           rows=boot['rows'],pages=int(fields.get('pages') or 0),
+                           **{key:value for key,value in fields.items() if key not in ('rows','pages') and type(value) is int})
+                    return
+                if phase in ('index_storage_configuration','index_storage_last_progress'):
+                    w.emit(phase,elapsed_ms=elapsed,**{key:value for key,value in fields.items() if type(value) is int})
                     return
                 w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,
                        rows=boot['rows'],**w.measurement())
