@@ -39,7 +39,7 @@ export async function analysisForArchive(result,snapshot,checksum) {
 }
 export function enrichSummary(body, posts, analysis) {
   const topics = new Map();
-  const counters = {assessed:0,unassessed:0,needsReview:0,relevant:0,critical:0,complaints:0,resonance:0,highRisk:0};
+  const counters = {assessed:0,unassessed:0,sentimentNotApplicable:0,sentimentUncertain:0,needsReview:0,relevant:0,critical:0,complaints:0,resonance:0,highRisk:0};
   const days = new Map(body.postsByDay.map(d => [d.date,d]));
   for (const d of days.values()) Object.assign(d,{positive:0,neutral:0,negative:0});
   body.sentiment = {positive:0,neutral:0,negative:0};
@@ -55,12 +55,14 @@ export function enrichSummary(body, posts, analysis) {
       body.sentiment[sentiment]++;
       const day = days.get(publicationDay(post.publicationAt));
       if (day) day[sentiment]++;else body.undatedSentiment[sentiment]++;
-    }
+    } else if (sentiment === 'not_applicable') counters.sentimentNotApplicable++;
+    else counters.sentimentUncertain++;
     const topic = a.topic?.value;
     if (Object.hasOwn(topicLabels,topic)) {
-      if (!topics.has(topic)) topics.set(topic,{topic,label:topicLabels[topic],count:0,positive:0,neutral:0,negative:0});
+      if (!topics.has(topic)) topics.set(topic,{topic,label:topicLabels[topic],count:0,positive:0,neutral:0,negative:0,notApplicable:0});
       const bucket = topics.get(topic);bucket.count++;
       if (Object.hasOwn(body.sentiment,sentiment)) bucket[sentiment]++;
+      else if (sentiment === 'not_applicable') bucket.notApplicable++;
     } else if(Object.hasOwn(body.sentiment,sentiment)) {
       unclassified.count++;unclassified[sentiment]++;
     }
@@ -70,7 +72,7 @@ export function enrichSummary(body, posts, analysis) {
   }
   body.ai = {...counters,updatedAt:analysis?.updated_at || '',available:!!analysis};
   body.topics = [...topics.values()].sort((a,b) => b.count-a.count || a.topic.localeCompare(b.topic));
-  body.topicSentiment=body.topics.map(t=>({...t,unknown:t.count-t.positive-t.neutral-t.negative}));
+  body.topicSentiment=body.topics.map(t=>({...t,unknown:t.count-t.positive-t.neutral-t.negative-t.notApplicable}));
   if(unclassified.count)body.topicSentiment.push({...unclassified,unknown:0});
   return body;
 }

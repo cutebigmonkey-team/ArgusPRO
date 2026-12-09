@@ -29,6 +29,7 @@ export const interfaceEnglish={
  'Топ постів за взаємодіями':'Top posts by engagement','Топ тем':'Top topics','Тематики':'Topics',
  'Розподіл постів за платформами':'Posts by platform','Динаміка постів':'Posts over time','Географія постів (топ)':'Top regions',
  'Немає оцінених тем':'No assessed topics','Немає перевірених оцінок тональності':'No verified sentiment assessments',
+ 'Немає позитивних, нейтральних або негативних оцінок':'No positive, neutral or negative assessments',
  'Платформа джерел':'Source platform','Категорія джерел':'Source category','Усі категорії джерел':'All source categories',
  'Усе походження':'All origins','Загальна':'General','ДСНС аналітика':'DSNS analytics','ДСНС':'DSNS',
  'Сайти / RSS':'Websites / RSS','Сайти ДСНС':'DSNS websites','Спеціальні підрозділи':'Special units',
