@@ -160,6 +160,53 @@ test('exact score evidence fills partial reports, preserves current rows and rej
   const untrusted={items:[],partial:true};assert.equal(await drive.readAnalysis(untrusted),null);assert.deepEqual(untrusted.items,[]);
 });
 
+test('recovered rows follow verified receipt time, reject tied revisions and never replace current rows',async t=>{
+  const folder='folder_ident_12345',owner='fixture-owner';
+  const older={...row,text:'Older revision'},newer={...row,text:'Newer revision'};
+  const score=(archive_row,updated_at,sentiment)=>({post_id:row.id,version:'argus-dsns-v1',updated_at,
+    archive_row,content_sha256:hash(JSON.stringify(sorted(archive_row))),assessments:{sentiment:{value:sentiment}}});
+  const oldScore=score(older,'2026-12-09T16:00:00Z','positive');
+  const newScore=score(newer,'2026-12-09T17:00:00Z','negative');
+  let values=[];
+  const fixtures=()=>values.map((value,i)=>{
+    const raw=JSON.stringify(value),sum=hash(raw);
+    return {raw,file:{id:'verified_file_1234'+i,name:'typesafe-score-'+String(i+1).repeat(64)+'-'+sum+'.json',
+      sha256Checksum:sum,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner}}};
+  });
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname,files=fixtures();
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null});
+    if(path==='/api/drive/score-page')return Response.json({files:files.map(x=>x.file)});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    const file=files.find(x=>path==='/api/drive/file/'+x.file.id+'/media');
+    if(file)return new Response(file.raw);
+    throw new Error('Unexpected fixture request');
+  });
+  const drive=await import('./drive.mjs?recovered-revisions');await drive.passwordSignIn('tester','fixture');
+  t.after(()=>drive.clearSession());
+  for(const order of [[oldScore,newScore],[newScore,oldScore]]){
+    values=order;
+    const snapshot={items:[],partial:true},result=await drive.readAnalysis(snapshot);
+    assert.deepEqual(snapshot.items,[newer]);
+    assert.equal(result.assessments[row.id].assessments.sentiment.value,'negative');
+  }
+  values=[oldScore,newScore];
+  const current={...row,text:'Current authoritative revision'},snapshot={items:[current],partial:true};
+  assert.equal(await drive.readAnalysis(snapshot),null);assert.equal(snapshot.items[0],current);
+  const tied={...oldScore,updated_at:newScore.updated_at};
+  for(const order of [[tied,newScore],[newScore,tied]]){
+    values=order;
+    const snapshot={items:[],partial:true},result=await drive.readAnalysis(snapshot);
+    assert.deepEqual(snapshot.items,[]);assert.equal(result.assessments[row.id],undefined);
+  }
+  values=[tied,newScore,{...newScore,updated_at:'2026-12-09T18:00:00Z'}];
+  const resolved={items:[],partial:true},result=await drive.readAnalysis(resolved);
+  assert.deepEqual(resolved.items,[newer]);assert.equal(result.assessments[row.id].updated_at,'2026-12-09T18:00:00Z');
+});
+
 test('live scores become usable while the legacy TypeSafe catalog is stalled',async t=>{
   const folder='folder_ident_12345',owner='fixture-owner';
   const score={post_id:row.id,version:'argus-dsns-v1',updated_at:'2026-12-09T17:00:00Z',

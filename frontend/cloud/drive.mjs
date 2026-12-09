@@ -1065,6 +1065,7 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   if(current===generation && combinedScores?.key===key && combinedScores.snapshot===snapshot && combinedScores.base===base)
     return combinedScores.value;
   const byId=new Map(snapshot.items.map(p=>[p.id,p]));
+  const recovered=new Map();
   const assessments=Object.assign(Object.create(null),base?.assessments);
   let updated=base?.updated_at||'', applied=false;
   const partial={...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,assessments,reports:[],updated_at:updated};
@@ -1077,27 +1078,46 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
       if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
       score=JSON.parse(new TextDecoder().decode(bytes));cache.set(f.name,score);
     }
-    if(score.version!=='argus-dsns-v1' || !score.assessments || !Number.isFinite(Date.parse(score.updated_at)))continue;
+    const scoreTime=Date.parse(score.updated_at);
+    if(score.version!=='argus-dsns-v1' || !score.assessments || !Number.isFinite(scoreTime))continue;
     let post=byId.get(score.post_id), original=null;
     if(score.archive_row){
       const row=score.archive_row;
       try{validateSnapshot({items:[row],packages:[]});}catch{continue;}
       if(row.id!==score.post_id || row.sample || await rowChecksum(row,checksum)!==score.content_sha256)continue;
       original=row;
-      // A partial preview may omit today's assessed post. Keep the exact owner-
-      // published row; never replace a present revision or claim full coverage.
-      if(!post && snapshot.partial===true){
-        const identities=new Set([row.id,...(row.identity_aliases||[])]);
-        if(snapshot.items.some(item=>[item.id,...(item.identity_aliases||[])].some(id=>identities.has(id))))continue;
+      const prior=recovered.get(row.id);
+      if(prior && scoreTime<prior.time)continue;
+      if(prior && scoreTime===prior.time && (prior.ambiguous || prior.sha!==score.content_sha256)){
+        // Equal-time different revisions provide no ordering proof. Withdraw
+        // this read's recovered row and score until a strictly newer receipt.
         signal?.throwIfAborted();
         if(current!==generation)throw new Error('Сеанс завершено.');
-        snapshot.items.push(row);byId.set(row.id,row);post=row;
+        if(!prior.ambiguous){
+          const at=snapshot.items.indexOf(prior.row);if(at>=0)snapshot.items.splice(at,1);
+          byId.delete(row.id);delete assessments[row.id];
+          recovered.set(row.id,{...prior,ambiguous:true});
+          onVerified?.(partial);applied=true;
+        }
+        continue;
+      }
+      // A partial preview may omit today's assessed post. Keep the exact owner-
+      // published row; only a newer receipt may replace a row recovered here.
+      // Rows present before this read remain authoritative and unchanged.
+      if((!post || (prior && scoreTime>prior.time)) && snapshot.partial===true){
+        const identities=new Set([row.id,...(row.identity_aliases||[])]);
+        if(snapshot.items.some(item=>item!==prior?.row && [item.id,...(item.identity_aliases||[])].some(id=>identities.has(id))))continue;
+        signal?.throwIfAborted();
+        if(current!==generation)throw new Error('Сеанс завершено.');
+        const at=prior?snapshot.items.indexOf(prior.row):-1;
+        if(at>=0)snapshot.items[at]=row;else snapshot.items.push(row);
+        byId.set(row.id,row);post=row;
+        recovered.set(row.id,{row,time:scoreTime,sha:score.content_sha256,ambiguous:false});
       }
     }
     if(!post)continue;
     if(await rowChecksum(post,checksum)!==score.content_sha256 &&
       (!original || await rowChecksum(assessmentContent(post),checksum)!==await rowChecksum(assessmentContent(original),checksum)))continue;
-    const scoreTime=Date.parse(score.updated_at);
     if(!Number.isFinite(scoreTime) || Date.parse(assessments[post.id]?.updated_at)>scoreTime)continue;
     if(Date.parse(assessments[post.id]?.updated_at)===scoreTime && assessments[post.id].archive_row && !score.archive_row)continue;
     signal?.throwIfAborted();
