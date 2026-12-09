@@ -102,20 +102,33 @@ class FeedJournal:
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')
         if self.store.read_json('catalog.json')!=self.base:raise ValueError('archive_writer_conflict')
 
-    def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None):
+    def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None,reobservation=None):
         """Only remotely read-back bytes enter the cached acknowledged snapshot."""
         started=time.monotonic()
         self.verify_head()
         old={p['id']:p for p in previous['items']}
+        observed={}
+        if reobservation is not None:
+            from assessment_reobservation import bind as bind_observation
+            observation_authored, evidence = reobservation
+            for row in snapshot['items']:
+                if row['id'] in evidence:
+                    proof = bind_observation(row, evidence[row['id']])
+                    if proof is not None:
+                        observed[row['id']] = proof
         # Existing normalized rows are reused by identity; only changed/new rows
         # are copied into the immutable journal, including edits and origin fixes.
-        changed=[p for p in snapshot['items'] if p is not old.get(p['id']) and p!=old.get(p['id'])]
+        changed=[p for p in snapshot['items'] if p['id'] in observed
+                 or (p is not old.get(p['id']) and p!=old.get(p['id']))]
         if not changed:raise ValueError('empty_feed_commit')
         changed.sort(key=lambda p:(p.get('published_at') or '',p['id']),reverse=True)
         package=snapshot['packages'][-1]
         metadata={'package_id':package,
                   'new_keys':snapshot.get('collection_deltas',{}).get(package,[]),
                   'updated_at':snapshot['updated_at']}
+        if observed:
+            from assessment_reobservation import FIELD as observation_field, FORMAT as observation_format
+            metadata[observation_field]={'format':observation_format,'authored_at':observation_authored,'rows':{}}
         live_ids=set()
         if push_receipt is not None:
             receipt,candidates=push_receipt
@@ -151,6 +164,9 @@ class FeedJournal:
                     entries={row['id']:assessed[row['id']][1] for row in rows
                              if row['id'] in assessed and assessed[row['id']][0]==field}
                     page[field]={**metadata[field],'rows':entries}
+            if observed:
+                page[observation_field]={**metadata[observation_field],
+                    'rows':{row['id']:observed[row['id']] for row in rows if row['id'] in observed}}
             raw=encoded(page)
             if len(raw)>MAX_JSON:raise ValueError('feed_item_too_large')
             sha=hashlib.sha256(raw).hexdigest()
@@ -165,6 +181,7 @@ class FeedJournal:
             # Allow for the same ID in the provenance list (including a comma).
             if item['id'] in live_ids:item_bytes+=len(encoded(item['id']))+1
             if item['id'] in assessed:item_bytes+=len(encoded({item['id']:assessed[item['id']][1]}))-1
+            if item['id'] in observed:item_bytes+=len(encoded({item['id']:observed[item['id']]}))-1
             envelope=len(encoded({**metadata,'previous':previous_head,'items':[]}))
             if batch and envelope+batch_bytes+item_bytes+len(batch)>MAX_JSON:
                 previous_head,size=upload(batch,previous_head)

@@ -230,9 +230,10 @@ class IndexedFeedJournal(FeedJournal):
         # Historical cursor pages are durable; compact only growth from this process.
         self.cursor.pages=0;self.cursor.bytes=0;self.cursor.compacted=time.monotonic()
 
-    def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None):
+    def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None,reobservation=None):
         # Existing upload, page integrity, fencing and final HEAD readback protocol.
-        FeedJournal.commit(self,snapshot,previous,base,push_receipt=push_receipt,assessment=assessment)
+        FeedJournal.commit(self,snapshot,previous,base,push_receipt=push_receipt,assessment=assessment,
+                           reobservation=reobservation)
         with self.index.db:
             for item in snapshot['items']:self.index.put(item)
         self.changed=snapshot['items']
@@ -293,6 +294,7 @@ class IndexedFeedJournal(FeedJournal):
         report.setdefault('archive_attempt_at',now())
         push_receipt=None
         assessment=None
+        reobservation=None
         # Normalization/dedup touches only identities in this bounded package.
         with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (manifest,posts,_):
             previous={**self.snapshot,'items':self.index.touched(posts)}
@@ -305,11 +307,44 @@ class IndexedFeedJournal(FeedJournal):
                 from social_assessment_writer import social_candidates
                 authored,telegram=candidates(report)
                 assessment=(authored,telegram,social_candidates(report,posts))
+                from assessment_reobservation import candidates as reobservation_candidates
+                reobservation=reobservation_candidates(report,posts)
+                # This disposable cache suppresses unchanged proof-only writes,
+                # never capture checks. Content/metric changes still follow the
+                # normal publication path. A restart can only repeat evidence.
+                from assessment_evidence import digest
+                from publish_hourly import changes
+                changed_keys={post['canonical_key'] for post in changes(posts,previous)[0]}
+                remembered=getattr(self,'_reobserved',{})
+                old_rows={row['id']:row for row in previous['items']}
+                authored, evidence=reobservation
+                selected={}
+                for key, observation in evidence.items():
+                    old=old_rows.get(key)
+                    prior=remembered.get(key)
+                    signature=digest(observation[:-1])
+                    if (key in changed_keys or prior is None or prior[:2]!=(signature,digest(old))
+                            or not 0<=authored-prior[2]<1800 or sequence(self.head)-prior[3]>=8000):
+                        selected[key]=observation
+                reobservation=authored,selected
         result=publish(self.store,package,measure=True,changes_only=True,
                        previous_snapshot=previous,
-                       commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt,assessment=assessment),
-                       import_time=report['archive_attempt_at'])
+                       commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt,assessment=assessment,reobservation=reobservation),
+                       import_time=report['archive_attempt_at'],
+                       force_observations=tuple(reobservation[1]) if reobservation else ())
         self.verify_head()
+        if reobservation and reobservation[1]:
+            from assessment_reobservation import bind as bind_observation
+            from assessment_evidence import digest
+            remembered=getattr(self,'_reobserved',{})
+            for row in self.changed:
+                key=row['id'];observation=reobservation[1].get(key)
+                if observation is not None and bind_observation(row,observation) is not None:
+                    remembered.pop(key,None)
+                    remembered[key]=(digest(observation[:-1]),digest(row),reobservation[0],sequence(self.head))
+            while len(remembered)>16000:
+                remembered.pop(next(iter(remembered)))
+            self._reobserved=remembered
         with tempfile.TemporaryDirectory() as temp,validate_package(package,temp) as (_,posts,_):
             touched={**self.snapshot,'items':self.index.touched(posts)}
         confirm_collection(touched,result,report)

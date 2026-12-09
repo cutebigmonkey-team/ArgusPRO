@@ -119,7 +119,7 @@ def oracle_comment_excerpt(post):
 
 
 def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False,
-            previous_snapshot=None,commit_callback=None,import_time=None):
+            previous_snapshot=None,commit_callback=None,import_time=None,force_observations=()):
     imported=timestamp(import_time) if import_time is not None else now()
     store.assert_private()
     base = store.read_json('catalog.json')
@@ -141,6 +141,12 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
             if changes_only:
                 from publish_hourly import changes
                 observations, _ = changes(posts, previous)
+                # The fenced writer can retain exact adapter captures needed
+                # for new proof metadata even when article content is unchanged.
+                forced = set(force_observations)
+                selected = {post['canonical_key'] for post in observations}
+                observations += [post for post in posts if post['canonical_key'] in forced
+                                 and post['canonical_key'] not in selected]
                 if not observations:
                     return {'status':'unchanged','posts':len(previous['items']),'new_keys':[]}
             media = {}
