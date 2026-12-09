@@ -16,7 +16,7 @@ PREFIX = 'typesafe-score-'
 NAME = re.compile(r'typesafe-score-([a-f0-9]{64})-([a-f0-9]{64})\.json\Z')
 
 
-def score_bytes(row, receipts, stored_at):
+def score_and_usage(row, receipts, stored_at):
     key, binding, policy, model, fence, request, receipt, result = row
     if seal([QUEUE_FORMAT, revision(binding), policy, model]) != key or not POST_ID.fullmatch(binding['post_id']):
         raise ValueError('score_binding_changed')
@@ -30,10 +30,10 @@ def score_bytes(row, receipts, stored_at):
         raise ValueError('score_result_invalid')
     return {'post_id': binding['post_id'], 'content_sha256': sha(binding['content_sha256']),
             'updated_at': stored_at.astimezone(timezone.utc).isoformat(), 'version': value['version'],
-            'needs_review': value['needs_review'], 'assessments': value['assessments']}
+            'needs_review': value['needs_review'], 'assessments': value['assessments']}, value['usage']
 
 
-def publish(db, review, archive, receipts, model):
+def publish(db, review, archive, receipts, model, *, usage=None):
     guard = SessionFence(db)
     guard()
     verify_scope(db, review)
@@ -78,7 +78,7 @@ def publish(db, review, archive, receipts, model):
         stored_at = datetime.fromisoformat(file['createdTime'].replace('Z', '+00:00'))
         if stored_at.tzinfo is None:
             raise ValueError('score_receipt_time_invalid')
-        value = score_bytes(row, receipts, stored_at)
+        value, measured = score_and_usage(row, receipts, stored_at)
         # Only reproduce the exact automatic excerpt whose request was reserved.
         # Human-reviewed excerpts may carry a separately expiring approval.
         binding = row[1]
@@ -96,6 +96,10 @@ def publish(db, review, archive, receipts, model):
         archive.put(name, canonical(value), mutable=False)
         if archive.read_bytes(name, MAX_RESULT) != canonical(value):
             raise ValueError('score_export_readback')
+        if usage is not None:
+            usage['count'] += 1
+            for field in ('input_tokens', 'output_tokens'):
+                usage[field] += measured[field]
         count += 1
         if count == 16:
             break

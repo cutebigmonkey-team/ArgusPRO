@@ -190,21 +190,50 @@ def fixed_client():
     return client
 
 
+# Window functions include previously attempted rows as well as available work.
+# A successful lease increments fence, so the next tick favors less-served
+# cohorts even when an individual source continually publishes new rows.
+FAIR_RANK = """
+    SELECT job_key,
+        sum(fence) OVER (PARTITION BY fresh) AS age_claims,
+        sum(fence) OVER (PARTITION BY fresh,platform) AS platform_claims,
+        sum(fence) OVER (PARTITION BY fresh,platform,source_id) AS source_claims,
+        fresh
+    FROM scoped
+"""
+# Target two claims in the last 24 hours for every one in the older report window.
+FAIR_ORDER = """CASE WHEN fresh THEN age_claims ELSE age_claims * 2 END,
+                fresh DESC, platform_claims, source_claims,
+                q.fence, q.published_at DESC, q.row_sequence DESC, q.job_key"""
+
+
 def claim_fresh(db,review):
-    # Same native queue fence semantics as Queue.claim; narrow candidates to
-    # current approved model/policy and source publication freshness.
+    recurring = review.get('format') == 'argus-typesafe-consumer-recurring-v1'
     row=db.execute(f"""WITH candidate AS (
-        SELECT job_key FROM {SCHEMA}.argus_typesafe_queue WHERE
-         (state='ready' OR (state='leased' AND lease_until<=clock_timestamp()))
-         AND policy_sha=%s AND model_sha=%s
-         AND published_at BETWEEN extract(epoch FROM clock_timestamp())::bigint-%s
-                              AND extract(epoch FROM clock_timestamp())::bigint
-         ORDER BY published_at DESC,row_sequence DESC,job_key LIMIT 1 FOR UPDATE SKIP LOCKED
+        WITH scoped AS (
+            SELECT job_key,fence,
+                published_at >= extract(epoch FROM statement_timestamp())::bigint-86400 AS fresh,
+                split_part(binding->>'post_id', ':', 1) AS platform,
+                binding->>'source_id' AS source_id
+            FROM {SCHEMA}.argus_typesafe_queue
+            WHERE policy_sha=%s AND model_sha=%s
+              AND published_at BETWEEN extract(epoch FROM statement_timestamp())::bigint-%s
+                                   AND extract(epoch FROM statement_timestamp())::bigint
+        ), ranked AS ({FAIR_RANK})
+        SELECT q.job_key FROM {SCHEMA}.argus_typesafe_queue q JOIN ranked USING (job_key)
+        WHERE q.request_sha IS NULL AND
+              (q.state='ready' OR (q.state='leased' AND
+                (q.lease_until<=statement_timestamp() OR
+                 (%s AND q.lease_until=to_timestamp(q.published_at+%s+1)
+                     AND q.lease_until>statement_timestamp()+interval '90 seconds'))))
+        ORDER BY {FAIR_ORDER if recurring else 'q.published_at DESC,q.row_sequence DESC,q.job_key'}
+        LIMIT 1 FOR UPDATE OF q SKIP LOCKED
         ) UPDATE {SCHEMA}.argus_typesafe_queue q SET state='leased',fence=q.fence+1,
                 lease_until=clock_timestamp()+interval '90 seconds' FROM candidate
           WHERE q.job_key=candidate.job_key
           RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""",
-        (review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS)).fetchone()
+        (review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS,
+         recurring,REPORT_WINDOW_SECONDS)).fetchone()
     return ticket(*row) if row else None
 
 
@@ -323,6 +352,8 @@ def assess_claim(db, review, model, job, archive, receipts, queue, policy,
                    usage_guard=lambda usage:usage['input_tokens']<=input_bound
                                      and usage['output_tokens']<=review['output_bound'])
     if status=='excerpt_requires_review':
+        # +2 distinguishes a hold reviewed by this excerpt release from the
+        # earlier +1 marker. Both extend past the publication eligibility window.
         # Preserve an operator-visible, private reference without copying text.
         # Stable by version and policy; retry a lost acknowledgement by reading it back.
         name='typesafe-manual-review-'+seal([job['job_key'],job['policy_sha256']])+'.json'
@@ -334,7 +365,7 @@ def assess_claim(db, review, model, job, archive, receipts, queue, policy,
             raise Blocked('manual_review_receipt_unconfirmed')
         guard()
         db.execute(f"""UPDATE {SCHEMA}.argus_typesafe_queue
-                      SET lease_until=to_timestamp(published_at+%s+1)
+                      SET lease_until=to_timestamp(published_at+%s+2)
                       WHERE job_key=%s AND fence=%s AND state='leased' AND request_sha IS NULL""",
                    (REPORT_WINDOW_SECONDS,job['job_key'],job['fence']))
     if status=='no_valid_permit' and budget_denied:status='recurring_budget_wait'

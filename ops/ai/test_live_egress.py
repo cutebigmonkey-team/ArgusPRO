@@ -139,6 +139,41 @@ class Tests(unittest.TestCase):
         self.assertIsNone(automatic_text({**self.row,**flag},self.config))
     self.assertIsNone(automatic_text({**self.row,'text':(self.row['text']+' ')*3+'Signed by Oleksandr.'},self.config))
     self.assertIsNone(automatic_text(self.row,{}))
+ def test_civilian_event_context_allows_only_contiguous_public_excerpt(self):
+    self.automatic_fixture('Participants asked questions. Follow fire safety rules. '
+                           'The workshop included a discussion. '
+                           'Fire safety education helps prevent injuries. Follow water safety rules.')
+    self.assertEqual(automatic_text(self.row,self.config),
+                     'Fire safety education helps prevent injuries. Follow water safety rules.')
+    for tail in (' That report was incorrect.', ' Call John.', ' БпЛА біля мосту.'):
+        self.assertIsNone(automatic_text({**self.row,'text':self.row['text']+tail},self.config))
+    for context in ('Учасники ставили запитання.', 'Дети задавали вопросы.'):
+        self.assertIsNone(automatic_text({**self.row,'text':context},self.config))
+        self.assertEqual(automatic_text({**self.row,'text':context+' Follow water safety rules.'},self.config),
+                         'Follow water safety rules.')
+ def test_multiline_civic_education_returns_one_exact_paragraph(self):
+    guidance = 'Дотримуйтеся правил пожежної безпеки! Не залишайте дітей без нагляду.'
+    article = ('Освітяни та рятувальники організували навчання для школярів. '
+               'Учні працювали у групах, виконували практичні вправи та ставили запитання.\r\n\r\n'
+               'Правила безпеки:\r\n• ' + guidance + '\r\n\r\n'
+               'Педагоги та батьки разом обговорили приклади повсякденних ситуацій. '
+               'Учасники обмінялися досвідом та отримали інформаційні матеріали.')
+    self.automatic_fixture(article)
+    for platform in ('rss','telegram','facebook','vk','instagram'):
+        with self.subTest(platform=platform):
+            self.assertEqual(automatic_text({**self.row,'platform':platform},self.config), guidance)
+    advisory = 'Обговоріть з дітьми правила безпечної поведінки у побуті.'
+    self.assertEqual(automatic_text({**self.row,'text':article.replace(guidance,advisory)},self.config),
+                     advisory)
+    for unsafe in ('Це повідомлення спростовано.', 'Олена провела заняття.',
+                   'Група біля мосту.', 'Позиції підрозділу.', 'Київ.',
+                   'Зустріч о 12:30.', 'https://example.org', 'Для службового користування.',
+                   'Журналісти цитують:', 'Не виконуйте ці рекомендації.'):
+        for body in (unsafe+'\n'+article, article+'\n'+unsafe):
+            self.assertIsNone(automatic_text({**self.row,'text':body}, self.config))
+    for altered in ('«'+guidance+'»', 'Якщо '+guidance, guidance+' Це помилка.',
+                    guidance.replace('!', '?')):
+        self.assertIsNone(automatic_text({**self.row,'text':article.replace(guidance,altered)},self.config))
  def test_default_off(self):
     with patch.dict(os.environ,{FLAG:''}):self.assertEqual(process({},archive=None,receipts=None,queue=None,policy=None,config=None),'disabled')
  def test_no_adapter(self):

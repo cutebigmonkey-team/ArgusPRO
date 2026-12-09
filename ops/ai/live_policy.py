@@ -99,12 +99,91 @@ _EDUCATION_WORDS = _EDUCATION_TOPICS | frozenset("""
 """.split())
 
 
+# These incidental civilian event details can accompany an excerpt. Keep this
+# grammar closed so a correction, attribution or sensitive detail anywhere in
+# the article still sends the whole item to review.
+_CIVIC_CONTEXT = tuple(re.compile(pattern, re.I) for pattern in (
+    r'(?:Participants|Residents|Students|Children) (?:asked questions|received informational leaflets|took part in the discussion)',
+    r'(?:The event|The workshop|The session) (?:was open to the public|included a discussion)',
+    r'(?:Учасники|Учні|Діти|Мешканці) (?:ставили запитання|отримали інформаційні матеріали|долучилися до обговорення)',
+    r'(?:Участники|Ученики|Дети|Жители) (?:задавали вопросы|получили информационные материалы|приняли участие в обсуждении)',
+))
+
+
 def education_sentence(sentence):
     words = sentence.split()
     lower = [word.lower() for word in words]
     return (len(words) >= 3 and bool(_EDUCATION_TOPICS.intersection(lower))
             and all(word in _EDUCATION_WORDS for word in lower)
             and all(word.islower() for word in words[1:]))
+
+
+# Context may describe a civilian education event in free word order. Its
+# vocabulary is closed, because accepting arbitrary surrounding prose would
+# lose the archive's whole-publication sensitive-content guard. Negation,
+# contrast, quotations, corrections and attribution are outside this grammar.
+_CIVIL_CONTEXT_WORDS = (_EDUCATION_WORDS - set("""
+    а але не лише щоб як но только чтобы как but not only should
+""".split())) | frozenset("""
+    рятувальники освітяни педагоги вчителі батьки фахівці волонтери учні
+    діти школярі родини учасники учасниці мешканці організатори разом
+    провели підготували організували відвідали обговорили розглянули
+    виконували виконали вправи завдання навчальні практичні спільні
+    ставили запитання обмінялися досвідом отримали інформаційні матеріали
+    пам’ятки листівки зустріч зустрічі заняття занять занятті заходу
+    захід взяли участь працювали групах групи розбирали приклади
+    побуті побутових повсякденних ситуацій вдома родинами
+    тематичний тематичні відкритий відкритому відкритого пояснювали
+    teachers parents students participants educators organisers organizers
+    discussed attended prepared organized hosted workshops workshop sessions
+    session event took part shared experiences asked questions received
+    leaflets materials activities exercises worked together groups families
+    practical examples household home everyday learning discussed prevention
+    учителя родители участники ученики дети организаторы провели обсудили
+    занятия занятии встречу встречи вопросы задавали получили материалы
+    работали группах упражнения задания практические примеры поделились опытом
+""".split())
+
+# Select only a complete paragraph of standalone public instructions. Never
+# extract a statement of fact, a substring of a sentence, or a quoted claim
+# from this broader class of mixed documents.
+_GUIDANCE = re.compile(
+    r'(?:Дотримуйтеся|Дотримуйтесь) правил (?:пожежної безпеки|безпеки на воді)'
+    r'|Не залишайте (?:дітей без нагляду|без нагляду увімкнені електроприлади)'
+    r'|Соблюдайте правила (?:пожарной безопасности|безопасности на воде)'
+    r'|(?:Обговоріть|Повторіть|Вивчайте) (?:з дітьми |з родиною )?правила '
+    r'(?:пожежної безпеки|безпечної поведінки (?:на воді|вдома|у побуті))'
+    r'|(?:Обсудите|Повторите|Изучайте) (?:с детьми |с семьёй )?правила '
+    r'(?:пожарной безопасности|безопасного поведения (?:на воде|дома))'
+    r'|(?:Review|Discuss|Learn) (?:fire|water|home) safety rules(?: with (?:children|your family))?'
+    r'|Follow (?:fire|water) safety rules', re.I)
+
+
+def civic_guidance_paragraph(text):
+    excerpt = None
+    for line in text.replace('\r\n', '\n').split('\n'):
+        line = line.strip(' \t\u00a0')
+        if not line:
+            continue
+        # A single list marker belongs to the layout, outside the payload.
+        line = re.sub(r'^(?:•|–|-) [ ]*', '', line)
+        if line in ('Правила безпеки:', 'Правила безопасности:', 'Safety rules:'):
+            continue
+        sentences = re.split(r'(?<=[.!])[ \t\u00a0]+', line)
+        if len(sentences) <= 3 and all(
+                sentence.endswith(('.', '!')) and _GUIDANCE.fullmatch(sentence[:-1])
+                for sentence in sentences):
+            if excerpt is None:
+                excerpt = line
+            continue
+        for sentence in sentences:
+            if not re.fullmatch(r"[^\W\d_]+(?:[’'][^\W\d_]+)*(?:(?:,? +| +[—–] +)[^\W\d_]+(?:[’'][^\W\d_]+)*)*[.!]", sentence):
+                return None
+            words = re.findall(r"[^\W\d_]+(?:[’'][^\W\d_]+)*", sentence)
+            if (not all(word.lower().replace("'", "’") in _CIVIL_CONTEXT_WORDS for word in words)
+                    or any(not word.islower() for word in words[1:])):
+                return None
+    return excerpt
 
 
 def registered_source(item, catalog):
@@ -129,17 +208,29 @@ def automatic_text(item, config):
         return None
     # Validate the entire input before selecting a contiguous excerpt.
     # Unknown, mixed or ambiguous content stays available for manual review.
+    if RESTRICTED.search(text):
+        return None
+    excerpt = civic_guidance_paragraph(text)
+    if excerpt is not None:
+        return excerpt
     text = unicodedata.normalize('NFC', text).replace("'", "’").replace('ʼ', '’')
     if any(not (c.isalpha() or c in ' .,!?-’\r\n\t') for c in text):
         return None
     sentences = re.findall(r'[^.!?\n]+[.!?]?|[.!?]', text)
     accepted = []
+    run = []
     for sentence in sentences:
         sentence = ' '.join(sentence.split())
         if not sentence:
             continue
         words = sentence.rstrip('.!?')
-        if not (education_sentence(words) or any(pattern.fullmatch(words) for pattern in _PUBLIC_STATEMENTS)):
+        if education_sentence(words) or any(pattern.fullmatch(words) for pattern in _PUBLIC_STATEMENTS):
+            if len(run) < 3:
+                run.append(sentence)
+            if len(run) > len(accepted):
+                accepted = run.copy()
+        elif any(pattern.fullmatch(words) for pattern in _CIVIC_CONTEXT):
+            run = []
+        else:
             return None
-        accepted.append(sentence)
-    return ' '.join(accepted[:3]) if accepted else None
+    return ' '.join(accepted) if accepted else None

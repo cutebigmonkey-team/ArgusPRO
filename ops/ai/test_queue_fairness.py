@@ -1,0 +1,72 @@
+"""Exercise candidate selection offline with synthetic, content-free queue rows."""
+import json
+import sqlite3
+import unittest
+from unittest.mock import Mock
+
+from live_consumer import REPORT_WINDOW_SECONDS, claim_fresh
+
+NOW = 2_000_000_000
+DAY = 86400
+
+
+class QueueSelection(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.db.execute("""CREATE TABLE jobs (
+            job_key TEXT PRIMARY KEY, fence INTEGER, binding TEXT, published_at INTEGER,
+            row_sequence INTEGER, policy_sha TEXT, model_sha TEXT, state TEXT,
+            request_sha TEXT, lease_until INTEGER)""")
+        self.db.create_function('split_part', 3, lambda s, delim, i: s.split(delim)[i-1])
+        self.db.create_function('statement_timestamp', 0, lambda: NOW)
+        self.db.create_function('to_timestamp', 1, lambda epoch: epoch)
+
+    def add(self, ident, platform='telegram', source='a', age=1, state='ready',
+            fence=0, lease=None, request=None):
+        binding = json.dumps({'post_id': platform+':fixture', 'source_id': source})
+        self.db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',
+                        (ident, fence, binding, NOW-age, 1, 'p', 'm', state, request, lease))
+
+    def pick(self, recurring=True):
+        adapter = Mock()
+        adapter.execute.return_value.fetchone.return_value = None
+        review = {'policy_sha256':'p', 'model_sha256':'m'}
+        if recurring:
+            review['format'] = 'argus-typesafe-consumer-recurring-v1'
+        claim_fresh(adapter, review)
+        query, args = adapter.execute.call_args.args
+        # Run the actual candidate SELECT. SQLite supplies equivalent clock and
+        # JSON functions. Locking and the lease UPDATE require PostgreSQL.
+        query = query.split('WITH candidate AS (', 1)[1].split('FOR UPDATE OF q', 1)[0]
+        query = query.replace('argus_typesafe_private.argus_typesafe_queue', 'jobs')
+        query = query.replace('extract(epoch FROM statement_timestamp())::bigint', str(NOW))
+        query = query.replace("interval '90 seconds'", '90').replace('%s', '?')
+        row = self.db.execute(query, args).fetchone()
+        return row[0] if row else None
+
+    def test_live_and_archive_sources_share_available_turns(self):
+        self.add('done', state='completed', fence=1)
+        self.add('fresh')
+        self.add('archive-b', source='b', age=2*DAY)
+        self.add('archive-a', source='a', age=DAY+1)
+        self.add('archive-other-platform', platform='vk', age=3*DAY)
+        self.add('other-source', source='c')
+        for expected in ('archive-a', 'other-source', 'fresh', 'archive-other-platform', 'archive-b'):
+            self.assertEqual(self.pick(), expected)
+            self.db.execute("UPDATE jobs SET state='completed', fence=fence+1 WHERE job_key=?", (expected,))
+        self.assertIsNone(self.pick())
+
+    def test_only_unpaid_prior_review_hold_can_be_revisited(self):
+        prior_hold = NOW-1+REPORT_WINDOW_SECONDS+1
+        for state in ('completed', 'uncertain', 'reserved'):
+            self.add(state, state=state, lease=prior_hold)
+        self.add('latched', state='leased', lease=prior_hold, request='request')
+        self.add('new-review', state='leased', lease=prior_hold+1)
+        self.add('normal-lease', state='leased', lease=NOW+60)
+        self.add('stale', age=REPORT_WINDOW_SECONDS+1)
+        self.add('old-review', state='leased', lease=prior_hold)
+        self.assertIsNone(self.pick(recurring=False))
+        self.assertEqual(self.pick(), 'old-review')
+        self.db.execute("UPDATE jobs SET lease_until=lease_until+1 WHERE job_key='old-review'")
+        self.assertIsNone(self.pick())
