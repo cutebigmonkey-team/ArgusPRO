@@ -52,3 +52,78 @@ test('archive row count is independent of the verified byte budget',()=>{
  assert.equal(validateCatalog({format:'argus-drive-catalog-v2',snapshot_sha256:part.sha256,
    snapshot_parts:[part],posts:rows.length,packages:0}).posts,50001);
 });
+
+let resumeFixture=0;
+async function resumableArchive(t) {
+ globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https://auth.fixture.invalid'}};
+ globalThis.location={protocol:'https:',hostname:'fixture.invalid'};
+ const drive=await import('./drive.mjs?archive-resume-fixture='+(++resumeFixture));
+ const fixture={reads:Array(6).fill(0),version:0,onPart:null};
+ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+ fixture.setSnapshot=snapshot=>{
+  const bytes=Buffer.from(JSON.stringify(snapshot)), size=Math.ceil(bytes.length/6);
+  fixture.chunks=Array.from({length:6},(_,i)=>bytes.subarray(i*size,Math.min((i+1)*size,bytes.length)));
+  fixture.catalog={format:'argus-drive-catalog-v2',snapshot_sha256:sha(bytes),posts:snapshot.items.length,
+   packages:snapshot.packages.length,snapshot_parts:fixture.chunks.map((chunk,i)=>({id:'resume_part_'+i,sha256:sha(chunk),size:chunk.length}))};
+  fixture.snapshot=snapshot;fixture.version++;
+ };
+ fixture.setSnapshot({items,packages:['first']});
+ t.mock.method(globalThis,'fetch',async url=>{
+  const {pathname}=new URL(url);
+  if(pathname==='/api/auth/login')return Response.json({authenticated:true,username:'fixture',session_token:'fixture',expires_in:3600});
+  if(pathname==='/api/drive/folder')return Response.json({});
+  if(pathname==='/api/drive/named/catalog.json')return Response.json({file:{id:'resume_catalog',version:String(fixture.version)}});
+  if(pathname==='/api/drive/file/resume_catalog/media')return Response.json(fixture.catalog);
+  const match=pathname.match(/^\/api\/drive\/file\/resume_part_([0-5])\/media$/);
+  assert.ok(match,pathname);
+  const i=Number(match[1]), count=++fixture.reads[i];
+  return new Response(await fixture.onPart?.(i,count) || fixture.chunks[i]);
+ });
+ await drive.passwordSignIn('fixture','fixture');
+ t.after(()=>drive.clearSession());
+ return {drive,fixture};
+}
+
+test('concurrent archive consumers resume verified parts after separate transient timeouts',async t=>{
+ const {drive,fixture}=await resumableArchive(t);
+ fixture.onPart=(i,count)=>{
+  if((i===2 || i===4) && count===1)throw new DOMException('fixture timeout','AbortError');
+ };
+ const first=drive.readVerifiedBase(), second=drive.readVerifiedBase();
+ assert.equal(first,second,'workspace and report share one base read');
+ const failed=await Promise.allSettled([first,second]);
+ assert(failed.every(result=>result.status==='rejected' && result.reason.status===408));
+ await assert.rejects(drive.readVerifiedBase(),{status:408});
+ const complete=await drive.readVerifiedBase();
+ assert.deepEqual(complete,{...fixture.snapshot,snapshot_sha256:fixture.catalog.snapshot_sha256});
+ assert.deepEqual(fixture.reads,[1,1,2,1,2,1],'each successful part survives both failed attempts');
+ assert.equal(await drive.readVerifiedBase(),complete);
+ assert.deepEqual(fixture.reads,[1,1,2,1,2,1]);
+});
+
+test('resumed archive still rejects corrupt parts and a mismatched complete snapshot',async t=>{
+ const {drive,fixture}=await resumableArchive(t);
+ fixture.onPart=(i,count)=>i===0 && count===1 ? Buffer.alloc(fixture.chunks[i].length) : null;
+ await assert.rejects(drive.readVerifiedBase(),/контрольна сума частини/);
+ const expected=fixture.catalog.snapshot_sha256;
+ fixture.catalog.snapshot_sha256='0'.repeat(64);
+ await assert.rejects(drive.readVerifiedBase(),/контрольна сума індексу/);
+ fixture.catalog.snapshot_sha256=expected;
+ const complete=await drive.readVerifiedBase();
+ assert.deepEqual(complete.items,items);
+ assert.deepEqual(fixture.reads,[2,1,1,1,1,1],'corrupt part is retried; verified bytes are reused');
+});
+
+test('partial archive bytes are bound to exact catalog parts and cleared across sessions',async t=>{
+ const {drive,fixture}=await resumableArchive(t);
+ fixture.onPart=i=>{if(i===2)throw new DOMException('fixture timeout','AbortError');};
+ await assert.rejects(drive.readVerifiedBase(),{status:408});
+ fixture.setSnapshot({items:[{...items[0],id:'new'},items[1]],packages:['first']});
+ await assert.rejects(drive.readVerifiedBase(),{status:408});
+ assert.deepEqual(fixture.reads,[2,1,2,1,0,0],'same file ID with changed digest must be downloaded again');
+ drive.clearSession();
+ await drive.passwordSignIn('fixture','fixture');
+ fixture.onPart=null;
+ assert.deepEqual((await drive.readVerifiedBase()).items,fixture.snapshot.items);
+ assert.deepEqual(fixture.reads,[3,2,3,2,1,1],'new session cannot reuse the prior session partial bytes');
+});
