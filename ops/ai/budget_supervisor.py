@@ -95,10 +95,26 @@ def runtime_bundle(binding, archive, target):
     return canonical(data)
 
 
+def renewal_bundle(binding, archive, target):
+    """The existing renewal role and Drive scope; no worker or provider key."""
+    drive = json.loads(ENV['ARGUS_DRIVE_OAUTH'])
+    creds = {key: drive[key] for key in ('client_id','client_secret','refresh_token')}
+    group = {'BUDGET_DSN': ENV['BUDGET_DSN'],
+             'ARGUS_TYPESAFE_ADMISSION_DB_HOST': ENV['ARGUS_TYPESAFE_ADMISSION_DB_HOST'],
+             'ARGUS_DRIVE_OAUTH': canonical(creds).decode()}
+    if any(not isinstance(value,str) or not value or any(ord(c)<32 for c in value)
+           for value in (*creds.values(), *group.values())):
+        raise ValueError('invalid_renewal_binding')
+    return canonical({'format':'argus-typesafe-oracle-renewal-v1',
+        'consumer_seal_sha256':seal(consumer_review(binding,archive,target)),
+        'renewal.env':group})
+
+
 def supervise(operation):
     with ExitStack() as stack:
-        db = stack.enter_context(closing(db_connect(operation))) if operation != 'observe' else None
-        if operation == 'renew':
+        renewal = operation in ('renew','deliver-renewal')
+        db = stack.enter_context(closing(db_connect('renew' if renewal else operation))) if operation != 'observe' else None
+        if renewal:
             private = db.execute(f'SELECT folder,account FROM {SCHEMA}.typesafe_read_registration_v1()').fetchone()
             if private is None:
                 raise ValueError('enrollment_required')
@@ -160,6 +176,19 @@ def supervise(operation):
                 or binding[7] != ledger['ledger_sha']
                 or binding[9:] != (bounds['day_limit'],bounds['rolling_limit'])):
             raise ValueError('budget_scope_changed')
+        if operation == 'deliver-renewal':
+            if binding[8] <= int(time.time()) + 10:
+                raise ValueError('budget_window_closed')
+            cert = base64.b64decode(ENV['ORACLE_CERT_DER'],validate=True)
+            fingerprint = sha(ENV['ORACLE_CERT_SHA256'])
+            receipts = receipt_store(store,create=False)
+            cipher = policy.encrypt_for_oracle(renewal_bundle(binding,store.root,receipts.root),cert,fingerprint)
+            name = 'argus-oracle-renewal-' + policy.digest(cipher) + '.cms'
+            receipts.put(name,cipher,mutable=False)
+            if receipts.read_bytes(name,512*1024) != cipher:
+                raise ValueError('oracle_delivery_unconfirmed')
+            print('Private Oracle renewal delivery: ' + name)
+            return
         if operation == 'renew':
             timestamp = db.execute('SELECT floor(extract(epoch FROM clock_timestamp()))::bigint').fetchone()[0]
             if binding[8] > timestamp + 18*3600:
@@ -185,7 +214,7 @@ def supervise(operation):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] not in (['observe'],['enroll'],['renew']):
+    if sys.argv[1:] not in (['observe'],['enroll'],['renew'],['deliver-renewal']):
         sys.exit(2)
     try:
         supervise(sys.argv[1])
