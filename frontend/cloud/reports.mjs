@@ -1,4 +1,4 @@
-import {topicLabels} from './analysis.mjs';
+import {assessment,topicLabels} from './analysis.mjs';
 import {archiveReport} from './archive-report.mjs';
 const REVIEW = 'Не підтверджено*';
 const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
@@ -11,7 +11,7 @@ const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead 
 
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
 export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
-  return async (current = () => ({})) => {
+  return async (current = () => ({}), refreshScores = false) => {
     const fromWorkspace = () => {
       const {snapshot, analysis} = current() || {};
       return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
@@ -20,9 +20,18 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       snapshot:{items:feed.items, packages:[], live_sha256:feed.head?.sha || null, partial:true},
       analysis:null,
     } : null;
+    const withScores=async inputs=>{
+      try {
+        const fresh=await drive.readAnalysis(inputs.snapshot);
+        return {...inputs,analysis:fresh};
+      } catch(error) {
+        if ([401,403].includes(error.status))throw error;
+        return {...inputs,warning:'Оцінки недоступні.'};
+      }
+    };
     try {
       const loaded = fromWorkspace();
-      if (loaded) return loaded;
+      if (loaded) return refreshScores ? await withScores(loaded) : loaded;
       if (recentForSession) {
         let feed = await recentForSession();
         if (!feed?.items?.length && current()) {
@@ -30,15 +39,10 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           catch (error) {if ([401,403].includes(error.status)) throw error;}
         }
         const recent = fromWorkspace() || fromFeed(feed);
-        if (recent) return recent;
+        if (recent) return refreshScores ? await withScores(recent) : recent;
       }
       const snapshot = await drive.readArchive();
-      try {
-        return {snapshot, analysis:await drive.readAnalysis(snapshot)};
-      } catch (error) {
-        if ([401,403].includes(error.status)) throw error;
-        return {snapshot, analysis:null, warning:'Оцінки недоступні.'};
-      }
+      return await withScores({snapshot,analysis:null});
     } catch (error) {
       if ([401,403].includes(error.status)) {
         if (current()) onUnauthorized(error);
@@ -118,7 +122,8 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   cleanTemplate(doc,template);
   const s=report.statistics, items=new Map(snapshot.items.map(post=>{
     const score=analysis?.assessments?.[post.id];
-    return [post.id,score?.status==='completed' && typeof score.excerpt==='string' ? {...post,text:score.excerpt} : post];
+    return [post.id,assessment(analysis,post.id) && typeof score.excerpt==='string' && score.excerpt.trim()
+      ? {...post,text:score.excerpt} : post];
   }));
   const percent = value => value == null ? REVIEW : `${value}%`;
   const coverage=snapshot.partial?' · За завантаженими публікаціями':'';
@@ -139,13 +144,31 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     });
     const columns=doc.querySelectorAll('.pn-col');
     for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'excerpt','.pn-card-text':'excerpt','.pn-date':'date'});
-    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt','.inno-country':'source'});
+    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'excerpt'});
+    for(const [i,card] of [...doc.querySelectorAll('.inno-card')].entries()){
+      const p=items.get(report.evidence.innovation[i]);if(!p)continue;
+      set(card,'.inno-row-content',excerpt(p),0);
+      set(card,'.inno-card-footer span',[p.source_name,date(p.published_at)].filter(Boolean).join(' · '));
+    }
     const innovation=items.get(report.evidence.innovation[0]);
     set(doc,'.inno-summary',innovation?excerpt(innovation):'—');
-    fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-donor':'source','.partner-sum-what':'excerpt'});
-    fillCards(doc,'.partner-card',report.evidence.partners,items,{'.partner-org':'source'});
+    fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-what':'excerpt'});
+    for(const [i,card] of [...doc.querySelectorAll('.partner-card')].entries()){
+      const p=items.get(report.evidence.partners[i]);if(!p)continue;
+      set(card,'.partner-row-val',excerpt(p),2);
+      sourceLink(card,'.partner-sources a',p);
+    }
     const crisis=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
-    fillCards(doc,'.crisis-card',crisis,items,{'.crisis-quote':'excerpt','.crisis-platform-badge':'source'});
+    for(const [i,card] of [...doc.querySelectorAll('.crisis-card')].entries()){
+      const p=items.get(crisis[i]);if(!p)continue;
+      set(card,'.crisis-quote',excerpt(p));set(card,'.crisis-platform-badge',p.platform);
+      set(card,'.crisis-meta span',text(p.source_name)||REVIEW,0);
+      set(card,'.crisis-meta span',date(p.published_at),1);
+      const risk=assessment(analysis,p.id)?.risk?.value;
+      const levels={high:'Високий',medium:'Середній',low:'Низький'};
+      if(Object.hasOwn(levels,risk))set(card,'.crisis-level',levels[risk]);
+      sourceLink(card,'.crisis-meta a',p);
+    }
     for(const [selector,platform,keys] of [
       ['.sm-tg','telegram',['likes','comments','views']],
       ['.sm-fb','facebook',['likes','comments','shares']],
@@ -175,6 +198,16 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     set(doc,'.m-val',number(s.posts),1);set(doc,'.m-val',number(s.engagement),2);
     set(doc,'.m-val',percent(s.negative_percent),3);
     set(doc,'.m-val',s.sentiment_classified ? number(s.negative) : REVIEW,4);
+    for(const [i,table] of [...doc.querySelectorAll('table.nt')].entries()){
+      const tone=['positive','negative'][i], rows=report.narratives?.[tone] || [];
+      set(table,'thead th',period,2);
+      for(const [n,tr] of [...table.querySelectorAll('tbody tr')].entries()){
+        const entry=rows[n], p=items.get(entry?.post_id);if(!p)continue;
+        set(tr,'td',topicLabels[entry.topic]+' · '+excerpt(p),0);
+        if(!snapshot.partial)set(tr,'td',new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(entry.count/7)+' публ./добу',1);
+        set(tr,'td',(snapshot.partial?'≥ ':'')+entry.count,2);
+      }
+    }
     // Distinct incidents, disinformation and named-person activity have no
     // verified structured evidence. Their existing slots remain marked.
     const highlights=[...new Set([...(report.evidence.top||[]),...(report.evidence.critical||[]),...(report.recent||[])])];
@@ -190,7 +223,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     }
     const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
     if(attention && s.assessed)direct(attention,`Серед ${s.assessed} оцінених дописів: скарг — ${s.complaints}, критичних повідомлень — ${s.critical}.`);
-    const risks=[...new Set([...report.evidence.critical,...report.evidence.complaints])];
+    const risks=[...new Set([...(report.evidence.informationRisks||[]),...report.evidence.complaints])];
     [...doc.querySelectorAll('.ri')].forEach((el,i)=>{const p=items.get(risks[i]);if(p)direct(el,excerpt(p)+' '+safeUrl(p.url));});
   }
   return doc;
@@ -295,7 +328,7 @@ export function createReportsController(loadInputs) {
           if(active)capture();
         });
       };
-      const generate=async()=>{
+      const generate=async(refreshScores=false)=>{
         if(generateButton.disabled)return;
         generateButton.disabled=true;pendingData=false;
         const seq=request, revision=editRevision;
@@ -308,7 +341,7 @@ export function createReportsController(loadInputs) {
             return docs;
           });
           const [outcome,[dailyDoc,zvitDoc]]=await Promise.all([
-            Promise.resolve().then(()=>loadInputs?loadInputs(getCurrent):getCurrent())
+            Promise.resolve().then(()=>loadInputs?loadInputs(getCurrent,refreshScores):getCurrent())
               .then(inputs=>({inputs}),error=>({error})), templates,
           ]);
           if(!valid())return;
@@ -351,7 +384,7 @@ export function createReportsController(loadInputs) {
         weekButton.setAttribute('aria-pressed',String(name==='zvit'));
         notice.textContent=inputs.warning||'';
       };
-      const generateButton=button(card,'Згенерувати довідку',generate);
+      const generateButton=button(card,'Згенерувати довідку',()=>generate(true));
       const dailyButton=button(tools,'Довідка за добу',()=>{if(!generateButton.disabled)showGenerated('daily');});
       const weekButton=button(tools,'Огляд за тиждень',()=>{if(!generateButton.disabled)showGenerated('zvit');});
       const edit=button(tools,'Редагувати',()=>{

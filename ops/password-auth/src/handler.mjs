@@ -264,7 +264,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         const session = await sessionFrom(request);
         if (!session) return json({error:'auth_required'},401,headers);
         if (session.must_change) return json({error:'password_change_required'},403,headers);
-        if (!claude) return json({error:'Claude Haiku ще не налаштовано.'},503,headers);
+        if (!claude) return json({error:'Чат ще не налаштовано.'},503,headers);
         const body = await readJson(request);
         const result = await claude(body.messages,request.signal);
         return json(result.data,result.status,headers);

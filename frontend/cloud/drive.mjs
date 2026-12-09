@@ -6,6 +6,7 @@ import {analysisForArchive,rowChecksum} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 export const AUTH_TIMEOUT_MS=12000;
 export const DRIVE_TIMEOUT_MS=20000;
+const CHAT_TIMEOUT_MS=50000;
 export const GSI_TIMEOUT_MS=8000;
 const scope='https://www.googleapis.com/auth/drive.readonly';
 const writeScope='https://www.googleapis.com/auth/drive.file';
@@ -35,6 +36,7 @@ function authBase() {
   } catch { return null; }
 }
 function abortError(kind='drive') {
+  if(kind==='chat')return Object.assign(new Error('Час очікування відповіді вичерпано.'),{status:408,timeout:true});
   const message=kind==='auth'
     ? 'Сервер входу не відповів вчасно. Перевірте мережу або спробуйте знову.'
     : 'Читання архіву перевищило ліміт очікування. Інтерфейс уже доступний — оновіть стрічку пізніше.';
@@ -270,8 +272,9 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payloa
     throw Object.assign(new Error('Спочатку змініть тимчасовий пароль.'),{status:403, must_change_password:true});
   }
   const current=generation;
-  const timed=withTimeout(path.startsWith('/api/auth/')?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,
-    path.startsWith('/api/auth/')?'auth':'drive');
+  const auth=path.startsWith('/api/auth/');
+  const timed=path==='/api/ai/haiku' ? withTimeout(CHAT_TIMEOUT_MS,'chat')
+    : withTimeout(auth?AUTH_TIMEOUT_MS:DRIVE_TIMEOUT_MS,auth?'auth':'drive');
   try {
     const response=await fetch(new URL(path, base), {
       method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
