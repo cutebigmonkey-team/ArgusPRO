@@ -23,7 +23,13 @@ const literalTopics = [
 
 // Attribute statements only where a publication explicitly names the office,
 // the person and a reporting verb together. Names in passing are not speakers.
-const statement = /(?<role>голова ДСНС|речни[кц]я? ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?\s+(?<name>[А-ЯІЇЄҐ][а-яіїєґ’'-]+\s+[А-ЯІЇЄҐ][а-яіїєґ’'-]+)\s+(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила)(?=[\s,:.])/iu;
+const office='(?<role>голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?';
+const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’'-]+\s+[А-ЯІЇЄҐ][а-яіїєґ’'-]+)`;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила)`;
+const statements=[
+  new RegExp(String.raw`${office}\s+${person}\s+${attribution}(?=[\s,:.!?]|$)`,'iu'),
+  new RegExp(String.raw`${attribution}\s+${office}\s+${person}(?=[\s,:.!?]|$)`,'iu'),
+];
 
 export function archiveReport(snapshot,analysis,selection,now=new Date()) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
@@ -81,7 +87,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
       mediaArticles++;
       if(mentions)mediaMentions++;
     }
-    const match=statement.exec(body);
+    const match=statements[0].exec(body) || statements[1].exec(body);
     if(match && /^[А-ЯІЇЄҐ][а-яіїєґ’'-]+ [А-ЯІЇЄҐ][а-яіїєґ’'-]+$/u.test(match.groups.name) && (mentions || p.origin==='dsns' || /МВС|внутрішніх справ/iu.test(match.groups.role))){
       const {role,name}=match.groups, key=(role+' '+name).toLocaleLowerCase('uk');
       const speaker=speakers.get(key) || {role,name,count:0,ids:[]};
@@ -103,11 +109,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
         const match=literalTopics.find(([,pattern])=>pattern.test(body));
         if(match)addTopic(match[0],p,false);
       }
-    }
-    if(relevant && !Object.hasOwn(topicLabels,subject)){
-      const transfer=/(передал[аи]|отримал[аи]|отримано|передано)/iu.test(body);
-      if(transfer && /гуманітарн|допомог.{0,20}партнер|від партнерів/iu.test(body) && evidence.partners.length<5)evidence.partners.push(p.id);
-      if(/інноваці|нов[а-яіїєґ]+ технологі/iu.test(body) && evidence.innovation.length<5)evidence.innovation.push(p.id);
+      // A primary topic does not exclude a second, explicitly documented subject.
+      const transfer=/(?:передали|передав|передала|передано|отримали|отримала|отримано)/iu.test(body);
+      const aid=/(?:гуманітарн|допомог.{0,20}партнер|від партнерів|(?:донор|партнер)\s*:)/iu.test(body);
+      if(evidence.partners.length<5 && subject!=='partners' && transfer && aid && !/не\s+(?:отрима|переда)/iu.test(body))evidence.partners.push(p.id);
+      if(evidence.innovation.length<5 && subject!=='innovation' && /інноваці|нов[а-яіїєґ]+ технологі/iu.test(body))evidence.innovation.push(p.id);
     }
     if(!a) continue;
     if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
@@ -124,7 +130,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     if(['high','medium'].includes(a.risk?.value) && informationRisks.length<5)informationRisks.push(p.id);
     if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
     const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
-      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative',innovation:topic==='innovation',partners:topic==='partners'};
+      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative',innovation:subject==='innovation',partners:subject==='partners'};
     for(const [key,match] of Object.entries(matches)) if(match===true && evidence[key].length<5) evidence[key].push(p.id);
   }
   return {

@@ -31,8 +31,8 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
             try {return await Promise.race([read(),deadline]);}
             catch(error){if([401,403].includes(error.status))throw error;return null;}
           };
-          const [full,hot]=await Promise.all([
-            optional(()=>drive.readArchive()), optional(()=>drive.readHotFeed?.()),
+          const [full,hot,tail]=await Promise.all([
+            optional(()=>drive.readArchive()), optional(()=>drive.readHotFeed?.()), optional(()=>drive.readRecentTail?.()),
           ]);
           if(hot?.head?.sha && hot.head.sha===inputs.snapshot.live_sha256){
             const posts=new Map(inputs.snapshot.items.map(post=>[post.id,post]));
@@ -40,6 +40,12 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
               for(const post of group)if(!posts.has(post.id))posts.set(post.id,post);
             }
             inputs={snapshot:{...inputs.snapshot,items:[...posts.values()]},analysis:null};
+          }
+          // Score digests refer to original journal rows. A compact feed can
+          // omit fields even for the same post at the same checkpoint.
+          if(tail?.head?.sha && tail.head.sha===inputs.snapshot.live_sha256){
+            const originals=new Map(tail.entries.map(({row})=>[row.id,row]));
+            inputs={snapshot:{...inputs.snapshot,items:inputs.snapshot.items.map(post=>originals.get(post.id) || post)},analysis:null};
           }
           if(full?.items?.length && !full.live_degraded && !full.partial){
             const ids=new Set(full.items.map(p=>p.id));
@@ -143,11 +149,11 @@ function sourceLink(root,selector,post) {
   direct(a,text(post.source_name)||'Джерело ARGUS');a.href=url;a.target='_blank';a.rel='noopener noreferrer';
 }
 function excerpt(post) {
-  const value=(text(post?.text)||text(post?.content)||text(post?.title)).trim();
+  const value=(text(post?.reportExcerpt)||text(post?.text)||text(post?.content)||text(post?.title)).trim();
   return value ? 'У джерелі: «'+value.slice(0,360)+(value.length>360?'…':'')+'»' : REVIEW;
 }
 function headline(post) {
-  const title=(text(post?.title)||text(post?.text)||text(post?.content)).trim().split(/[\n]|(?<=[.!?])\s/u)[0];
+  const title=(text(post?.reportExcerpt)||text(post?.title)||text(post?.text)||text(post?.content)).trim().split(/[\n]|(?<=[.!?])\s/u)[0];
   return title.length>100 ? title.slice(0,99).trimEnd()+'…' : title||REVIEW;
 }
 // Use a named detail only when the source explicitly supplies it.
@@ -174,7 +180,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const s=report.statistics, items=new Map(snapshot.items.map(post=>{
     const score=analysis?.assessments?.[post.id];
     return [post.id,assessment(analysis,post.id) && typeof score.excerpt==='string' && score.excerpt.trim()
-      ? {...post,text:score.excerpt,title:''} : post];
+      ? {...post,reportExcerpt:score.excerpt} : post];
   }));
   const percent = value => value == null ? REVIEW : `${value}%`;
   const partial=!!(snapshot.partial || snapshot.live_degraded);
@@ -182,8 +188,10 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString())+coverage;
   if(template==='daily') {
     set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at));
-    if(s.media_mentions_lower_bound>0 || (!partial && Number.isFinite(s.media_mentions_lower_bound)))
-      set(doc,'.card-val',(partial && s.media_mentions_lower_bound>0?'≥ ':'')+s.media_mentions_lower_bound,0);
+    if(Number.isFinite(s.media_mentions_lower_bound) && (!partial || s.media_articles>0)){
+      const mentions=partial && !s.media_mentions_lower_bound?'0 у вибірці':(partial?'≥ ':'')+s.media_mentions_lower_bound;
+      set(doc,'.card-val',mentions,0);
+    }
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
     if(Number.isFinite(s.reach_lower_bound)){
@@ -274,8 +282,10 @@ export function fillReport(doc,template,report,snapshot,analysis) {
         const stat=row[key];
         if(stat?.known) set(card,'.sm-stat-val',(stat.known<row.posts?'≥ ':'')+stat.total,i);
       });
-      const partial=keys.filter(key=>['likes','comments','shares'].includes(key)).map(key=>row[key]).filter(stat=>stat?.known);
-      if(partial.length)set(card,'.sm-total','Відомі взаємодії: ≥ '+partial.reduce((n,s)=>n+s.total,0));
+      const interactionStats=keys.filter(key=>['likes','comments','shares'].includes(key)).map(key=>row[key]).filter(stat=>stat?.known);
+      const totals=['Публікацій: '+(partial?'≥ ':'')+row.posts];
+      if(interactionStats.length)totals.push('Відомі взаємодії: ≥ '+interactionStats.reduce((n,stat)=>n+stat.total,0));
+      set(card,'.sm-total',totals.join(' · '));
     }
     set(doc,'.pn-priority',s.assessed?`Критичні — ${s.critical}, скарги — ${s.complaints}, резонанс — ${s.resonance}.`:REVIEW);
     for(const [i,key,label] of [[0,'positive','Позитивний'],[1,'neutral','Нейтральний'],[2,'negative','Негативний']])

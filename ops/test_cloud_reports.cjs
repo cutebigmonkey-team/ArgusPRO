@@ -140,11 +140,16 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       const m=await import('/reports.mjs');
       const timeout=()=>Promise.reject(new Error('Drive timeout'));
       window.reportScoreReads=0;
+      const time=new Date(Date.now()-60000).toISOString();
+      const original={...post,platform:'telegram',published_at:time,text:'ДСНС отримала гуманітарну допомогу. Про це повідомила речниця ДСНС Анна Коваль. Інноваційні технології для рятувальників.\nДонор: Благодійний фонд\nПередано: Генератор\nПроблема: Перебої живлення'};
+      const head={sha:'a'.repeat(64)};
       window.reports=m.createReportsController(m.workspaceReportInputs({
-        readArchive:timeout,readRecentFeed:async()=>({items:[{...post,published_at:new Date(Date.now()-60000).toISOString()}]}),
+        readArchive:timeout,readRecentFeed:async()=>({items:[{...original,text:'Скорочена стрічка ДСНС'}],head}),
+        readRecentTail:async()=>({head,entries:[{row:original}]}),
         readAnalysis:async snapshot=>{
           window.reportScoreReads++;
-          return {assessments:{[snapshot.items[0].id]:{status:'completed',version:'argus-dsns-v1',
+          if(snapshot.items[0].text!==original.text)return null;
+          return {assessments:{[post.id]:{status:'completed',version:'argus-dsns-v1',
             excerpt:'Очищений уривок',assessments:{sentiment:{value:'positive'},topic:{value:'prevention'}}}}};
         },
       },()=>{throw new Error('unexpected logout');},async()=>null));
@@ -153,6 +158,12 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await page.evaluate(()=>window.reportScoreReads),0);
     await generate.click();
     await frame.locator('.post-text').first().filter({hasText:'Очищений уривок'}).waitFor();
+    assert.equal(await frame.locator('.spk-name').first().textContent(),'Анна Коваль');
+    assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Благодійний фонд');
+    assert.equal(await frame.locator('.partner-row-val').first().textContent(),'Генератор');
+    assert((await frame.locator('.inno-row-content').nth(1).textContent()).includes('Перебої живлення'));
+    assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('Очищений уривок'));
+    assert((await frame.locator('.sm-total').first().textContent()).includes('Публікацій: ≥ 1'));
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('table.nt').first().locator('tbody tr').first().filter({hasText:'Очищений уривок'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportScoreReads),1);

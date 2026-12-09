@@ -149,3 +149,17 @@ test('weekly fields distinguish explicit public correspondence, rebuttals, media
   assert.equal(r.statistics.known_interactions,3);
   assert.deepEqual(r.statistics.video_channels,['Канал ДСНС']);
 });
+
+test('one primary score can support several separate report sections',()=>{
+  const record={...p,text:'Про це повідомила речниця ДСНС Анна Коваль. ДСНС отримала гуманітарну допомогу для впровадження інновацій.'};
+  const when=new Date('2026-11-03T12:00:00Z');
+  const selection={period:'all',platform:'all',region:'all'};
+  const r=archiveReport({items:[record]},a,selection,when);
+  assert.deepEqual(r.evidence.partners,[record.id]);
+  assert.deepEqual(r.evidence.innovation,[record.id]);
+  assert.deepEqual(r.evidence.negative,[record.id]);
+  assert.equal(r.speakers[0].name,'Анна Коваль');
+  assert.equal(r.statistics.assessed,1);
+  const denied=archiveReport({items:[{...p,text:'ДСНС не отримала гуманітарну допомогу.'}]},a,selection,when);
+  assert.deepEqual(denied.evidence.partners,[]);
+});
