@@ -76,7 +76,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
-  const posts=snapshot.items.filter(p=>{
+  // The same archive identity can be visible in both feed views. Count the
+  // latest non-sample row once, without modifying the verified source record.
+  const posts=[...new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p])).values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at || p.publishedAt);
     return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;

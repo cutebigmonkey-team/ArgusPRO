@@ -226,3 +226,14 @@ test('comment pages contribute distinct in-period comments for matching parent p
   assert.equal(report.statistics.engagement,null);
   assert.deepEqual({...report.observed_comments},{one:2});
 });
+
+test('both report periods count overlapping feed identities once',()=>{
+  const now=new Date('2026-12-09T09:00:00Z');
+  const row={...p,published_at:'2026-12-09T08:00:00Z',origin:'general',likes:3};
+  for(const period of ['24h','7d']){
+    const r=archiveReport({items:[row,{...row,origin:'dsns'}]},null,{period,platform:'all',region:'all',dsns:false},now);
+    assert.equal(r.statistics.posts,1);
+    assert.equal(r.statistics.known_interactions,3);
+    assert.deepEqual(r.recent,[row.id]);
+  }
+});
