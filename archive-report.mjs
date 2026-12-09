@@ -91,7 +91,8 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[]};
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[];
-  const flagCoverage={critical:0,complaint:0,resonance:0};
+  const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
+  let sentimentNotApplicable=0;
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
   const reportTopics=new Map();
   const addTopic=(topic,p,verified)=>{
@@ -183,11 +184,15 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       if(evidence.innovation.length<5 && subject!=='innovation' && innovation)evidence.innovation.push(p.id);
     }
     if(!a) continue;
-    for(const field of Object.keys(flagCoverage)){
+    for(const field of ['critical','complaint','resonance']){
       if(typeof a[field]?.value==='boolean')flagCoverage[field]++;
     }
     if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
     const tone=a.sentiment?.value, topic=a.topic?.value;
+    // TypeSafe sentiment is explicitly about DSNS. An urgent threat is a
+    // separate flag; it must never become criticism in the weekly report.
+    if(['positive','neutral','negative','not_applicable'].includes(tone))flagCoverage.criticism++;
+    if(tone==='not_applicable')sentimentNotApplicable++;
     if(media && ['positive','neutral','negative'].includes(tone)){
       mediaWithTone++;
       if(tone==='negative')negativeMedia++;
@@ -211,8 +216,10 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       official_rebuttals:rebuttals,declaration_mentions:declarations,
       negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
       critical:flagCoverage.critical?summary.ai.critical:null,complaints:flagCoverage.complaint?summary.ai.complaints:null,
+      criticism:flagCoverage.criticism?negative:null,
       resonance:flagCoverage.resonance?summary.ai.resonance:null,flag_coverage:flagCoverage,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
+      sentiment_not_applicable:sentimentNotApplicable,sentiment_unknown:summary.ai.assessed-classified-sentimentNotApplicable,
       engagement:!Object.keys(observedComments).length && posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
       [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
