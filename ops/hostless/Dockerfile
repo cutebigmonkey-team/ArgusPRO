@@ -13,8 +13,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ARGUS_COLLECTOR_RUNTIME=hostles
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 # Keep the disposable archive index and SQLite temporary tables on the existing
 # worker filesystem, including on hosts that mount /tmp as memory-backed storage.
-# Python replay/base spools use the same existing disk path as SQLite TEMP.
-ENV SQLITE_TMPDIR=/var/lib/argus-index TMPDIR=/var/lib/argus-index
+ENV SQLITE_TMPDIR=/var/lib/argus-index
 # Postgres verify-full root for Supabase Session Pooler (*.pooler.supabase.com).
 # Do not point SSL_CERT_FILE here — Drive/HTTPS must keep the public CA bundle.
 ENV ARGUS_PG_SSLROOTCERT=/app/certs/supabase-prod-ca-2021.crt
@@ -64,7 +63,9 @@ RUN sh /app/ops/hostless/check_comments_build.sh
 FROM worker-source AS production
 # Activate the private projections in the same rollout as their verified writer.
 # An explicit runtime override of 0 remains available.
-ENV ARGUS_HOT_FEED_ENABLED=1 ARGUS_PLATFORM_FEEDS_ENABLED=1
+# The directory exists by this stage. Keep build-tool/Postgres scratch unchanged;
+# runtime Python replay/base spools share SQLite's existing disk path.
+ENV ARGUS_HOT_FEED_ENABLED=1 ARGUS_PLATFORM_FEEDS_ENABLED=1 TMPDIR=/var/lib/argus-index
 COPY --from=comments-backend-check /comments-backend-verified.json /app/comments-backend-verified.json
 COPY --from=comments-ui-check /comments-ui-verified.json /app/comments-ui-verified.json
 CMD ["python","/app/ops/hostless/worker.py"]
