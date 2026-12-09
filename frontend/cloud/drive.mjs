@@ -4,6 +4,9 @@ import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences
 import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
 import {analysisForArchive,rowChecksum} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
+const ASSESSMENT_METRICS=new Set(['engagement','likes','views','comments_count','shares',
+  'observed_at','collected_at','imported_at','updated_at']);
+const assessmentContent=row=>Object.fromEntries(Object.entries(row).filter(([key])=>!ASSESSMENT_METRICS.has(key)));
 export const AUTH_TIMEOUT_MS=12000;
 export const DRIVE_TIMEOUT_MS=20000;
 const CHAT_TIMEOUT_MS=50000;
@@ -998,16 +1001,31 @@ async function readLegacyAnalysis(snapshot) {
 export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}) {
   if (!snapshot) return null;
   const current=generation;
-  let base=null, legacyError;
-  try {
-    base=await readLegacyAnalysis(snapshot);
-  } catch(error) {
-    if(current!==generation || [401,403].includes(error.status))throw error;
-    legacyError=error;
-  }
-  signal?.throwIfAborted();
-  if(base)onVerified?.(base);
-  const value=await readVerifiedScores(snapshot,base,current,signal,onVerified);
+  let base=null, live=null, legacyError;
+  const combined=()=>{
+    if(!base)return live;
+    if(!live)return base;
+    const assessments=Object.assign(Object.create(null),base.assessments);
+    for(const [id,row] of Object.entries(live.assessments))
+      if(!(Date.parse(assessments[id]?.updated_at)>Date.parse(row.updated_at)))assessments[id]=row;
+    return {...base,...live,assessments,reports:[],updated_at:
+      Date.parse(base.updated_at)>Date.parse(live.updated_at)?base.updated_at:live.updated_at};
+  };
+  const publish=()=>{
+    signal?.throwIfAborted();
+    if(current!==generation)throw new Error('Сеанс завершено.');
+    const value=combined();if(value)onVerified?.(value);
+  };
+  // Small receipt-verified scores must not wait for a large historical catalog.
+  await Promise.all([
+    readLegacyAnalysis(snapshot).then(value=>{base=value;publish();}).catch(error=>{
+      if(current!==generation || [401,403].includes(error.status))throw error;
+      legacyError=error;
+    }),
+    readVerifiedScores(snapshot,null,current,signal,value=>{live=value;publish();})
+      .then(value=>{live=value;publish();}),
+  ]);
+  const value=combined();
   if(!value && legacyError)throw legacyError;
   return value;
 }
@@ -1055,15 +1073,33 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
     if(current!==generation)throw new Error('Сеанс завершено.');
     let score=cache.get(f.name);
     if(!score){
-      const bytes=await fetchBytes('files/'+f.id+'?alt=media',16384);
+      const bytes=await fetchBytes('files/'+f.id+'?alt=media',1024*1024);
       if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
       score=JSON.parse(new TextDecoder().decode(bytes));cache.set(f.name,score);
     }
-    const post=byId.get(score.post_id);
-    if(!post || score.version!=='argus-dsns-v1' || !score.assessments) continue;
-    if(await rowChecksum(post,checksum)!==score.content_sha256)continue;
+    if(score.version!=='argus-dsns-v1' || !score.assessments || !Number.isFinite(Date.parse(score.updated_at)))continue;
+    let post=byId.get(score.post_id), original=null;
+    if(score.archive_row){
+      const row=score.archive_row;
+      try{validateSnapshot({items:[row],packages:[]});}catch{continue;}
+      if(row.id!==score.post_id || row.sample || await rowChecksum(row,checksum)!==score.content_sha256)continue;
+      original=row;
+      // A partial preview may omit today's assessed post. Keep the exact owner-
+      // published row; never replace a present revision or claim full coverage.
+      if(!post && snapshot.partial===true){
+        const identities=new Set([row.id,...(row.identity_aliases||[])]);
+        if(snapshot.items.some(item=>[item.id,...(item.identity_aliases||[])].some(id=>identities.has(id))))continue;
+        signal?.throwIfAborted();
+        if(current!==generation)throw new Error('Сеанс завершено.');
+        snapshot.items.push(row);byId.set(row.id,row);post=row;
+      }
+    }
+    if(!post)continue;
+    if(await rowChecksum(post,checksum)!==score.content_sha256 &&
+      (!original || await rowChecksum(assessmentContent(post),checksum)!==await rowChecksum(assessmentContent(original),checksum)))continue;
     const scoreTime=Date.parse(score.updated_at);
     if(!Number.isFinite(scoreTime) || Date.parse(assessments[post.id]?.updated_at)>scoreTime)continue;
+    if(Date.parse(assessments[post.id]?.updated_at)===scoreTime && assessments[post.id].archive_row && !score.archive_row)continue;
     signal?.throwIfAborted();
     if(current!==generation)throw new Error('Сеанс завершено.');
     assessments[post.id]={...score,status:'completed'};
