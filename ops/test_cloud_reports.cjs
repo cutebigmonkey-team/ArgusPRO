@@ -45,7 +45,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       const analysis={updated_at:new Date().toISOString(),assessments:{[post.id]:{version:'argus-dsns-v1',
         status:'completed',assessments:{sentiment:{value:'negative'},topic:{value:'innovation'},relevance:{value:true},
           complaint:{value:true},critical:{value:false}}}}};
-      window.reports=m.createReportsController(async()=>{window.reportReads++;await new Promise(r=>{window.finishReportRead=r;});return {snapshot:latest,analysis};});
+      window.reports=m.createReportsController(async()=>{window.reportReads++;await new Promise((resolve,reject)=>{window.finishReportRead=resolve;window.failReportRead=()=>reject(new Error("Drive timeout"));});return {snapshot:latest,analysis};});
       reports.update({items:[]},null);
       reports.mount(document.getElementById('main'));
       return result;
@@ -78,7 +78,9 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await page.evaluate(()=>window.reportReads),1);
     assert.equal(await page.locator('select').count(),0);
     assert.match(await page.getByRole('status').textContent(),/Завантаження/);
-    assert(await page.locator('iframe').isHidden());
+    await frame.locator('.doc-title').waitFor();
+    assert(await page.locator('iframe').isVisible());
+    assert(!(await frame.locator('body').textContent()).includes('Хорунжий Олександр'));
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
     assert(await generate.isDisabled());
     await page.evaluate(()=>{document.querySelector('.report-generation-actions button').click();window.finishReportRead();});
@@ -112,6 +114,42 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.evaluate(()=>window.finishReportRead());
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportReads),2);
+    // A failed refresh keeps the last filled document and its controls.
+    await page.evaluate(()=>{window.finishReportRead=null;});
+    await generate.click();
+    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
+    await page.evaluate(()=>window.failReportRead());
+    await page.getByRole('status').filter({hasText:'Drive timeout'}).waitFor();
+    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
+    assert(await edit.isEnabled());
+
+    // First visit, no full archive: the verified feed still fills both templates.
+    await page.evaluate(async({post})=>{
+      reports.clear();
+      const main=document.getElementById('main'); main.replaceChildren();
+      const m=await import('/reports.mjs');
+      const timeout=()=>Promise.reject(new Error('Drive timeout'));
+      window.reports=m.createReportsController(m.workspaceReportInputs({
+        readArchive:timeout,readRecentFeed:async()=>({items:[{...post,published_at:new Date().toISOString()}]}),
+      },()=>{throw new Error('unexpected logout');},async()=>null));
+      reports.update({items:[]},null);reports.mount(main);
+    },{post});
+    await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(1).filter({hasText:'1'}).waitFor();
+    assert.match(await frame.locator('.ph-date').textContent(),/За завантаженими/);
+    assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
+
+    // With no authorized rows and Drive offline, the original scrubbed template stays visible.
+    await page.evaluate(async()=>{
+      reports.clear();const main=document.getElementById('main');main.replaceChildren();
+      const m=await import('/reports.mjs');
+      window.reports=m.createReportsController(async()=>{throw new Error('Drive timeout');});
+      reports.update({items:[]},null);reports.mount(main);
+    });
+    await page.getByRole('status').filter({hasText:'Drive timeout'}).waitFor();
+    await frame.locator('.doc-title').waitFor();
+    assert(!(await frame.locator('body').textContent()).includes('Хорунжий Олександр'));
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
     assert.equal(external,0);assert.deepEqual(errors,[]);

@@ -241,6 +241,18 @@ test('cabinet generates a report from the authenticated archive independently of
   assert.deepEqual(await load(),{snapshot,analysis});
   drive.readAnalysis=async()=>{throw Object.assign(new Error('unavailable'),{status:503});};
   assert.match((await load()).warning,/Оцінки недоступні/);
+  const sessionInputs={snapshot,analysis};
+  assert.deepEqual(await load(()=>sessionInputs),sessionInputs);
+  let archiveCalls=0;
+  const offline=new Error('Drive timeout');
+  const fallback=workspaceReportInputs({
+    async readArchive(){archiveCalls++;throw offline;},
+    async readRecentFeed(){throw offline;}
+  },()=>assert.fail('ordinary timeout ended the session'),async()=>({items:snapshot.items}));
+  const partial=await fallback();
+  assert.equal(partial.snapshot.partial,true);
+  assert.deepEqual(partial.snapshot.items,snapshot.items);
+  assert.equal(partial.analysis,null);assert.equal(archiveCalls,0);
   const expired=Object.assign(new Error('expired'),{status:401});
   drive.readAnalysis=async()=>{throw expired;};
   await assert.rejects(load,e=>e===expired);
