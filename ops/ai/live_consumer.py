@@ -31,6 +31,7 @@ RECURRING=PREFIX+'RECURRING'
 NAMESPACE=1095911253
 LOCK_KEY=1415139397
 WORK_SECONDS=110
+MAX_REVIEW_CANDIDATES = 3
 POLL_SECONDS=240
 RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt|manual-review)-[a-f0-9]{64}[.]json')
 PINNED_MODELS={'jev-1.14.0','jev-1.13.0'}
@@ -264,8 +265,28 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
     archive.assert_private()
     policy=archive.read_json('typesafe-policy.json')
     if seal(policy)!=review['policy_sha256']:raise Blocked('consumer_policy_changed')
-    job=claim_fresh(db,review)
-    if job is None:return {'status':'no_eligible_job','reconciled':repaired}
+    review_counts = {}
+    status = 'no_eligible_job'
+    deadline = time.monotonic() + WORK_SECONDS
+    for _ in range(MAX_REVIEW_CANDIDATES if recurring else 1):
+        guard()
+        job = claim_fresh(db, review)
+        if job is None:
+            break
+        status = assess_claim(db, review, model, job, archive, receipts, queue, policy,
+                              guard, input_bound, recurring, transport_factory, review_counts)
+        # Only this outcome is guaranteed to precede every reservation attempt.
+        # Keep time for the next candidate's independent pre-send validation.
+        if status != 'excerpt_requires_review' or time.monotonic() + 45 >= deadline:
+            break
+    result = {'status': status, 'reconciled': repaired}
+    if review_counts:
+        result['review_counts'] = review_counts
+    return result
+
+
+def assess_claim(db, review, model, job, archive, receipts, queue, policy,
+                 guard, input_bound, recurring, transport_factory, review_counts):
     authority=PostgreSQLPermit(db,review['epoch_sha256'],permit_factory=CostPermit)
     budget_denied=False
     def reserve(*args):
@@ -298,7 +319,7 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
         transport_started=True
         return client.call(body)
     status=process(job,archive=archive,receipts=receipts,queue=queue,policy=policy,config=model,
-                   reserve_budget_and_latch=reserve,send_once=authority.one_shot(send),
+                   reserve_budget_and_latch=reserve,send_once=authority.one_shot(send),review_counts=review_counts,
                    usage_guard=lambda usage:usage['input_tokens']<=input_bound
                                      and usage['output_tokens']<=review['output_bound'])
     if status=='excerpt_requires_review':
@@ -321,7 +342,7 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
         status='reserved_no_transport'
     if status in ('provider_unknown_do_not_retry','usage_bound_exceeded_stop','candidate_not_acknowledged_do_not_retry'):
         record_halt(receipts,review)
-    return {'status':status,'reconciled':repaired}
+    return status
 
 
 def report(value):
