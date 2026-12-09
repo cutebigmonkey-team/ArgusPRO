@@ -16,7 +16,7 @@ from live_queue import (
     MAX_RECEIPT, MAX_RESULT, RECEIPT_FORMAT, canonical, checked_binding,
     descriptor, digest, integer, seal, sha,
 )
-from live_selector import MAX_PAGES, MAX_ROWS, Meter
+from live_selector import MAX_PAGES, MAX_ROWS, MAX_TARGET_PAGES, Meter
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from live_policy import AUTO_FORMAT, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
@@ -29,7 +29,7 @@ class AuthorityError(ValueError):
     pass
 
 
-def revalidate(store, binding, now):
+def revalidate(store, binding, now, *, civilian_history=False):
     target = descriptor(binding['page'])
     proof = descriptor(binding['proof_head'])
     checked_binding(binding, {'last':target['first']-1}, proof, 1)
@@ -37,7 +37,7 @@ def revalidate(store, binding, now):
     if head['last'] < proof['last'] or head['last'] - target['first'] + 1 > MAX_ROWS:
         raise AuthorityError('head_outside_bound')
     seen, cursor, metered = False, head, Meter(store)
-    for _ in range(MAX_PAGES):
+    for _ in range(MAX_TARGET_PAGES if civilian_history else MAX_PAGES):
         if cursor is None or sequence(cursor) < target['last']:
             raise AuthorityError('page_not_in_live_chain')
         if cursor == proof:
@@ -117,9 +117,9 @@ def process(ticket, *, archive, receipts, queue, policy, config,
         max_bytes=config.get('max_request_bytes',MAX_REQUEST_BYTES)
         if type(max_bytes) is not int or not 1<=max_bytes<=65536:return 'not_authorized'
         seen_now = int(clock())
-        row, head = revalidate(archive, ticket['binding'], seen_now)
         auto = (config.get('automatic_public_excerpts') == AUTO_FORMAT
-                and row['id'] not in policy.get('publications', {}))
+                and ticket['binding']['post_id'] not in policy.get('publications', {}))
+        row, head = revalidate(archive, ticket['binding'], seen_now, civilian_history=auto)
         if auto:
             if not registered_source(row, archive.read_json('sources.json')):
                 return needs_review('source_registration')

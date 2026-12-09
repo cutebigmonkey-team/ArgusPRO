@@ -18,6 +18,7 @@ import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from drive_store import DriveStore, service_from_info, valid_id
+from assessment_evidence import REPORT_WINDOW_SECONDS
 from feed_journal import HEAD
 from live_queue import MAX_ROWS, Queue, descriptor, sha
 from live_recovery import RecoveryEdges, recover_prefix
@@ -143,14 +144,16 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None
     return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha)
 
 
-def recheck_recent(archive, queue, policy, model, now):
+def recheck_recent(archive, queue, policy, model, now, *, edges=None):
     checkpoint = queue.checkpoint()
     if checkpoint is None:
         return {'status': 'needs_verified_bootstrap'}
     head, activated = checkpoint
     if archive.read_json(HEAD) != head:
         return {'status': 'recheck_deferred_head_advanced'}
-    jobs, pages, rows = recent_jobs(archive, descriptor(head), activated, now)
+    head = descriptor(head)
+    targets = edges.history_targets(head, max(activated, now-REPORT_WINDOW_SECONDS)) if edges else ()
+    jobs, pages, rows = recent_jobs(archive, head, activated, now, targets=targets)
     queued = 0
     for offset in range(0, len(jobs), MAX_SQL_ROWS):
         batch = jobs[offset:offset + MAX_SQL_ROWS]
@@ -243,7 +246,7 @@ def child(*, catch_up=False):
                     report(result)
                 if catch_up and os.getenv(RECHECK) == '1' and result['status'] in ('up_to_date','committed'):
                     report(result)
-                    result = recheck_recent(archive, queue, policy, model, int(time.time()))
+                    result = recheck_recent(archive, queue, policy, model, int(time.time()), edges=edges)
         except psycopg.Error as error:
             state=error.sqlstate
             if (state in TRANSIENT_SQL_STATES or (state and state.startswith('08'))

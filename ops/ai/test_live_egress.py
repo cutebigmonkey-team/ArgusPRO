@@ -72,6 +72,26 @@ class Tests(unittest.TestCase):
            reserve_budget_and_latch=self.budget,send_once=self.send,clock=lambda: NOW)
     d.update(opts)
     with patch.dict(os.environ,{FLAG:'1'}):return process(self.ticket,**d)
+ def test_deep_bound_job_requires_original_civilian_proof(self):
+    from live_selector import MAX_PAGES, MAX_TARGET_PAGES
+    self.automatic_fixture('Follow fire safety rules.')
+    for i in range(MAX_PAGES):
+        self.a.page([{'id':'fixture:later'+str(i)}],False)
+    self.assertEqual(self.runonce(send_once=lambda body:fake_result()),'completed')
+    self.assertEqual((self.permits, self.q.acks), (1,1))
+    self.a.page([self.row],False)
+    self.assertEqual(self.runonce(),'not_authorized')
+    self.assertEqual(self.permits, 1)
+    self.automatic_fixture('Unrecognized material.')
+    for i in range(MAX_PAGES):
+        self.a.page([{'id':'fixture:later'+str(i)}],False)
+    self.assertEqual(self.runonce(),'excerpt_requires_review')
+    self.assertEqual(self.permits, 1)
+    for i in range(MAX_TARGET_PAGES):
+        self.a.page([{'id':'fixture:more'+str(i)}],False)
+    self.assertEqual(self.runonce(),'not_authorized')
+    self.assertEqual(self.permits, 1)
+
  def automatic_fixture(self, text):
     self.a = Store()
     self.row['text'] = text

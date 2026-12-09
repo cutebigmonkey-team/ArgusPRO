@@ -119,6 +119,32 @@ class TestPoll(unittest.TestCase):
         self.assertEqual(runner.recheck_recent(self.d,self.q,POLICY,MODEL,NOW)['status'],
                          'recheck_deferred_head_advanced')
 
+    def test_historical_page_hint_requires_exact_chain_and_current_first_insert(self):
+        from live_selector import MAX_PAGES, MAX_TARGET_PAGES, recent_jobs
+        posted = NOW-7200
+        self.d.add('social', platform='x', social_key='x:654', source_url='https://x.com/fixture',
+                   url='https://x.com/fixture/status/654', published_at=utc(posted))
+        target = self.d.head
+        for _ in range(MAX_PAGES+2):
+            self.d.add('update', live=False)
+
+        def scan(targets, activated=posted):
+            return recent_jobs(self.d, self.d.head, activated, NOW, targets=targets)
+
+        self.assertEqual(scan([])[:2], ([], MAX_PAGES))
+        self.assertEqual(scan([{**target,'sha':'0'*64}])[0], [])
+        self.assertEqual(scan([target], posted+1)[0], [])
+        jobs, pages, _ = scan([target])
+        self.assertEqual((len(jobs), pages), (1, MAX_PAGES+3))
+        self.assertEqual(jobs[0][1]['page'], target)
+        self.assertEqual(jobs[0][1]['proof_head'], self.d.head)
+        # Any later occurrence invalidates the original proof, including the same text.
+        self.d.add('repeat', platform='x', social_key='x:654', live=False)
+        self.assertEqual(scan([target])[0], [])
+        for _ in range(MAX_TARGET_PAGES):
+            self.d.add('update', live=False)
+        self.assertEqual(scan([target])[:2], ([], MAX_TARGET_PAGES))
+
     def test_catch_up_rejects_an_old_page_with_wrong_hash(self):
         self.d.add('first')
         corrupt = self.d.head
