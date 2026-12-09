@@ -125,6 +125,13 @@ class Queue:
 
     def enqueue(self, expected, head, jobs, *, policy_sha256, model_sha256):
         """Commit selector metadata with compare-and-swap; no advance on conflicts."""
+        return self._enqueue(expected, head, jobs, policy_sha256, model_sha256, replay=False)
+
+    def enqueue_recent(self, head, jobs, *, policy_sha256, model_sha256):
+        """Insert missing revisions under a locked, stationary checkpoint."""
+        return self._enqueue(head, head, jobs, policy_sha256, model_sha256, replay=True)
+
+    def _enqueue(self, expected, head, jobs, policy_sha256, model_sha256, *, replay):
         from psycopg.types.json import Jsonb
         descriptor(expected)
         descriptor(head)
@@ -132,7 +139,7 @@ class Queue:
         sha(model_sha256)
         if not isinstance(jobs, (list, tuple)) or len(jobs) > MAX_JOBS:
             raise ValueError('invalid_job_count')
-        if head == expected and not jobs:
+        if head == expected and (replay or not jobs):
             pass
         elif not (expected['last'] < head['first'] <= head['last'] <= expected['last'] + MAX_ROWS):
             raise ValueError('checkpoint_range')
@@ -145,8 +152,9 @@ class Queue:
             inserted = 0
             seen = set()
             positions = set()
+            floor = {'last': max(0, head['last'] - MAX_ROWS)} if replay else expected
             for stable_key, data in jobs:
-                binding = checked_binding(data, expected, head, record[1])
+                binding = checked_binding(data, floor, head, record[1])
                 if (sha(stable_key) != revision(binding) or stable_key in seen or
                         binding['row_sequence'] in positions):
                     raise ValueError('invalid_or_duplicate_revision')
@@ -167,6 +175,8 @@ class Queue:
                             {k:v for k,v in binding.items() if k != 'proof_head'} !=
                             {k:v for k,v in old.items() if k != 'proof_head'}):
                         raise ValueError('revision_binding_conflict')
+            if replay:
+                return inserted
             cur.execute("""UPDATE argus_typesafe_private.argus_typesafe_checkpoint SET head=%s
                            WHERE singleton AND head=%s""", (Jsonb(head), Jsonb(expected)))
             if cur.rowcount != 1:

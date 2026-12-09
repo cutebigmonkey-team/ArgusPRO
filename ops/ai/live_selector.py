@@ -2,8 +2,7 @@
 import hashlib
 from drive_store import encoded
 from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page, sequence
-from assessment_evidence import verified_page
-from push_provenance import MAX_AGE
+from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 
 MAX_PAGES=12
 MAX_ROWS=16000
@@ -27,6 +26,52 @@ class Meter:
             if self.remaining<0: raise ValueError('tail_byte_limit')
         return raw
 
+def page_jobs(page, cursor, seen, oldest, now):
+    qualified=verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS)
+    rows=[]
+    for index,row in reversed(tuple(enumerate(page['items']))):
+        identity=row['id']
+        if identity in seen: continue
+        seen.add(identity)
+        posted=qualified.get(identity)
+        if posted is None or posted<oldest:continue
+        binding={'format':FORMAT,'post_id':identity,'source_id':row['source_id'],'content_sha256':digest(row),
+                 'row_sequence':cursor['first']+index,'page':cursor,'published_at':posted}
+        rows.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
+    return rows
+
+
+def recent_jobs(store, head, activated_at, now):
+    """Recheck only pages that a consumer can still revalidate from this HEAD."""
+    if not 0 < activated_at <= now:
+        raise ValueError('invalid_activation')
+    meter = Meter(store)
+    oldest = max(activated_at, now - REPORT_WINDOW_SECONDS)
+    cursor = head
+    seen = set()
+    jobs = []
+    pages = 0
+    visited_rows = 0
+    for _ in range(MAX_PAGES):
+        if not cursor or head['last'] - cursor['first'] + 1 > MAX_ROWS:
+            break
+        try:
+            page = read_page(meter, cursor)
+        except ValueError as exc:
+            if not pages or exc.args not in (('Archive JSON is too large',), ('tail_byte_limit',)):
+                raise
+            break
+        pages += 1
+        visited_rows += len(page['items'])
+        for key, binding in page_jobs(page, cursor, seen, oldest, now):
+            binding['proof_head'] = head
+            jobs.append((key, binding))
+        cursor = page.get('previous')
+    if store.read_json(HEAD) != head:
+        raise ValueError('head_changed_during_scan')
+    return jobs, pages, visited_rows
+
+
 def discover(store, checkpoint, activated_at, now):
     """The normal selector retains one verified batch per poll."""
     return discover_batches(store, checkpoint, activated_at, now)[0]
@@ -47,7 +92,7 @@ def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, jo
     if end-floor > (MAX_ROWS*8 if catch_up else MAX_ROWS):
         raise ValueError('tail_row_limit')
     page_limit = MAX_REPLAY_PAGES if catch_up else MAX_PAGES
-    oldest = max(activated_at, now - MAX_AGE) if catch_up else activated_at
+    oldest = max(activated_at, now - REPORT_WINDOW_SECONDS)
     seen=set()
     meter=Meter(store)
     groups=[]
@@ -59,17 +104,7 @@ def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, jo
         if pages>=page_limit: raise ValueError('tail_page_limit')
         page=read_page(meter,cursor)
         pages+=1
-        qualified=verified_page(page,now)
-        rows=[]
-        for index,row in reversed(tuple(enumerate(page['items']))):
-            identity=row['id']
-            if identity in seen: continue
-            seen.add(identity)
-            posted=qualified.get(identity)
-            if posted is None or posted<oldest:continue
-            binding={'format':FORMAT,'post_id':identity,'source_id':row['source_id'],'content_sha256':digest(row),
-                     'row_sequence':cursor['first']+index,'page':cursor,'published_at':posted}
-            rows.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
+        rows = page_jobs(page, cursor, seen, oldest, now)
         if len(rows)>job_limit: raise ValueError('tail_job_limit')
         if len(page['items'])>MAX_ROWS: raise ValueError('tail_row_limit')
         if batch_head['last']-cursor['first']+1>MAX_ROWS or len(batch)+len(rows)>job_limit:

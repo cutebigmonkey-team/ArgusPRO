@@ -94,6 +94,14 @@ class Tests(unittest.TestCase):
     self.assertEqual(self.permits,1)
     self.assertEqual(requests[0]['state'],body)
     self.assertEqual(set(requests[0]),{'model','state','questions'})
+ def test_delayed_assessment_uses_the_same_reservation_and_age_boundary(self):
+    self.automatic_fixture('Fire safety education helps prevent injuries.')
+    published = self.ticket['binding']['published_at']
+    self.assertEqual(self.runonce(clock=lambda: published+7*86400+1), 'not_authorized')
+    self.assertEqual(self.permits, 0)
+    self.assertEqual(self.runonce(clock=lambda: published+7*86400,
+                                 send_once=lambda body: fake_result()), 'completed')
+    self.assertEqual(self.permits, 1)
  def test_ambiguous_sensitive_or_unregistered_posts_consume_no_permit(self):
     body = 'Fire crews contained the fire.'
     for tail in (' Call John at noon.', ' Київ.', ' БпЛА біля мосту.', ' 50.42,30.52',

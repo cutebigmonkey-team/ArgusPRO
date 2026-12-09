@@ -20,9 +20,9 @@ from drive_store import DriveStore, service_from_info, valid_id
 from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
 from live_policy import AUTO_FORMAT
+from assessment_evidence import REPORT_WINDOW_SECONDS
 from live_queue import MAX_RECEIPT, Queue, canonical, integer, seal, sha, ticket
 from typesafe import Client, NoRedirect
-from push_provenance import MAX_AGE
 
 FLAG='ARGUS_TYPESAFE_QUEUE_CONSUMER'
 PREFIX='ARGUS_TYPESAFE_CONSUMER_'
@@ -203,7 +203,7 @@ def claim_fresh(db,review):
                 lease_until=clock_timestamp()+interval '90 seconds' FROM candidate
           WHERE q.job_key=candidate.job_key
           RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""",
-        (review['policy_sha256'],review['model_sha256'],MAX_AGE)).fetchone()
+        (review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS)).fetchone()
     return ticket(*row) if row else None
 
 
@@ -315,7 +315,7 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
         db.execute(f"""UPDATE {SCHEMA}.argus_typesafe_queue
                       SET lease_until=to_timestamp(published_at+%s+1)
                       WHERE job_key=%s AND fence=%s AND state='leased' AND request_sha IS NULL""",
-                   (MAX_AGE,job['job_key'],job['fence']))
+                   (REPORT_WINDOW_SECONDS,job['job_key'],job['fence']))
     if status=='no_valid_permit' and budget_denied:status='recurring_budget_wait'
     if status=='provider_unknown_do_not_retry' and not transport_started:
         status='reserved_no_transport'

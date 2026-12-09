@@ -1,11 +1,10 @@
 """Resume a private journal proof without storing posts, skipping a gap, or resetting the queue."""
 from dataclasses import dataclass
 
-from assessment_evidence import verified_page
+from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from feed_journal import HEAD, read_page
 from live_queue import MAX_ROWS, descriptor
 from live_selector import MAX_BYTES
-from push_provenance import MAX_AGE
 
 
 @dataclass(frozen=True)
@@ -108,7 +107,7 @@ def recover_prefix(archive, queue, edges, expected, head, activated, now, policy
             except SliceFull:
                 return expected, {'status':'recovery_pending', 'pages_verified':verified}
             parent = descriptor(page['previous'])
-            latest = max(verified_page(page, now).values(), default=0)
+            latest = max(verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS).values(), default=0)
             edge = Edge(descriptor(cursor), parent, latest)
             edges.record(edge)
             verified += 1
@@ -125,7 +124,7 @@ def recover_prefix(archive, queue, edges, expected, head, activated, now, policy
     # ineligible. The ordinary selector reads and validates the remaining live tail.
     target = expected
     for edge in reversed(path):
-        if edge.latest_publication >= max(activated, now-MAX_AGE):
+        if edge.latest_publication >= max(activated, now-REPORT_WINDOW_SECONDS):
             break
         if edge.page['last'] - edge.page['first'] + 1 > MAX_ROWS:
             raise ValueError('tail_row_limit')
