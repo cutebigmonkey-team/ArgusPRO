@@ -270,16 +270,18 @@ test('report scores include unique hot and platform rows only for the same journ
   const initial={id:'first'}, extra={id:'extra'}, lane={id:'lane'};
   const recent={items:[initial],head:{sha:'same'}};
   let hotHead='same';
+  const tailOnly={id:'journal-only'};
   let scored;
   const load=workspaceReportInputs({
     readArchive:async()=>null,
+    readRecentTail:async()=>({head:{sha:hotHead},entries:[{row:tailOnly}]}),
     readHotFeed:async()=>({head:{sha:hotHead},items:[initial,extra],byPlatform:new Map([['rss',[extra,lane]]])}),
     readAnalysis:async snapshot=>{scored=snapshot;return null;},
   },()=>assert.fail('unexpected logout'),async()=>recent);
   const result=await load(()=>({}),true);
   assert.equal(result.snapshot,scored);
   assert.equal(scored.partial,true);
-  assert.deepEqual(scored.items,[initial,extra,lane]);
+  assert.deepEqual(scored.items,[initial,extra,lane,tailOnly]);
   hotHead='older';
   assert.deepEqual((await load(()=>({}),true)).snapshot.items,[initial]);
 });
