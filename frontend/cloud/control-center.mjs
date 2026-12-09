@@ -53,8 +53,10 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     const name=document.querySelector('.sidebar__user-name'),role=document.querySelector('.sidebar__user-role'),avatar=document.querySelector('.sidebar__avatar');
     const display=profileDisplayName(identity,preferences,t('Обліковий запис ARGUS','ARGUS account'));
     if(name&&name.textContent!==display)name.textContent=display;
+    if(name&&name.title!==display)name.title=display;
     const email=identity.emailAddress||'';
     if(role&&role.textContent!==email)role.textContent=email;
+    if(role&&role.title!==email)role.title=email;
     const src=preferences.avatar||identity.photoLink;
     if(avatar&&src&&avatar.querySelector('img')?.getAttribute('src')!==src){const img=el('img');img.src=src;img.alt='';img.referrerPolicy='no-referrer';avatar.replaceChildren(img);}
     if(avatar&&!src){const initials=String(display||'ARGUS').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]||'').join('').toLocaleUpperCase();if(avatar.textContent!==initials||avatar.querySelector('img'))avatar.textContent=initials;}
