@@ -32,6 +32,54 @@ def document(source, http):
     return http.request('https://' + host + u.path + ('?' + u.query if u.query else ''))
 
 
+def vk_wall_rows(source, rows, soup):
+    from apify_store_vk import target, publication
+    seed = target(source['url'])
+    if not seed:
+        return []
+    by_id = {row['id']: row for row in rows if isinstance(row.get('id'), str)}
+    result = []
+    for card in soup.select('.post'):
+        authors = [target(urljoin(source['url'], a['href'])) for a in card.select(
+            '.PostHeaderTitle a[href], .post_author[href], .post_author a[href], .pi_author[href], header a[href]')
+            if a.find_parent(class_='post') is card]
+        headers = card.select('a.PostHeaderSubtitle__link[href], a.post_link[href], a.wi_date[href]')
+        # Older markup has a plain permalink. Keep it when the author also matches.
+        candidates = [(link, True) for link in headers]
+        if seed in authors:
+            candidates.extend((link, False) for link in card.select('a[href]') if link not in headers)
+        for link, is_header in candidates:
+            if link.find_parent(class_='post') is not card:
+                continue
+            wall = target(urljoin(source['url'], link['href']))
+            if not wall or wall[1] != 'post':
+                continue
+            key = 'wall' + wall[2] + '_' + wall[3]
+            row = by_id.get(key)
+            if not row:
+                continue
+            if seed[1] == 'handle' and seed not in authors:
+                continue
+            if seed[1] == 'wall' and seed[2] != wall[2]:
+                continue
+            if seed[1] == 'post' and seed != wall:
+                continue
+            # Only the exact post's own header supplies its publication time.
+            stamp = None
+            if is_header:
+                for node in [link, *link.select('time[datetime], [time], [data-time]')]:
+                    raw = node.get('datetime') or node.get('time') or node.get('data-time')
+                    if raw:
+                        stamp = (publication(None, int(raw)) if re.fullmatch(r'[0-9]{10}', raw)
+                                 else publication(raw))
+                        if stamp:
+                            break
+            result.append({**row, 'url': wall[0], 'source_owner': owner(source['url']),
+                           'vk_header_published': stamp})
+            break
+    return result
+
+
 def evidence_rows(source, rows, body):
     """Bind Skraper IDs to actual permalinks and authors in its input response."""
     platform, expected = source['platform'], owner(source['url'])
@@ -53,7 +101,9 @@ def evidence_rows(source, rows, body):
             result.append({**row, 'url':'https://www.instagram.com/p/'+code+'/', 'source_owner':expected})
         return result
     soup = BeautifulSoup(body, 'html.parser')
-    selector = {'facebook':'article', 'vk':'.post', 'ok':'[data-feed-id]'}[platform]
+    if platform == 'vk':
+        return vk_wall_rows(source, rows, soup)
+    selector = {'facebook':'article', 'ok':'[data-feed-id]'}[platform]
     for card in soup.select(selector):
         links = [urljoin(source['url'], a['href']) for a in card.select('a[href]')]
         if platform == 'ok' and card.get('data-seen-params'):
@@ -100,8 +150,6 @@ def evidence_rows(source, rows, body):
                 if card.get('data-feed-id') != rid:
                     continue
                 urls = [u for u in links if re.search(r'/(?:topic|statuses)/\d+', u)]
-            elif platform == 'vk':
-                urls = [u for u in links if urlsplit(u).path.strip('/') == rid and re.fullmatch(r'wall-?\d+_\d+', rid)]
             else:
                 from run import IDENTITIES
                 urls = [u for u in links if (m := re.search(IDENTITIES['facebook'], u)) and m[1] == rid]
@@ -321,7 +369,10 @@ def main():
     try:
         # This flag affects rows already returned. Every upstream request keeps its original limit.
         live_selection = job.get('live_selection') is True
-        if tool == 'skraper': rows = skraper(source, tools, http, request.parent, diagnostics,limit)
+        if tool == 'skraper':
+            # Only the JVM's in-memory parse window grows; document() fetches once.
+            parse_limit = 100 if live_selection and source['platform'] == 'vk' else limit
+            rows = skraper(source, tools, http, request.parent, diagnostics, parse_limit)
         elif tool == 'fbgql': rows = fbgql(source, http,limit,diagnostics,live_selection=live_selection)
         elif tool in ('TikTok-Api', 'snscrape'):
             from short_posts import read

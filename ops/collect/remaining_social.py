@@ -74,7 +74,8 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
         if not text and not media:
             reasons['no_public_content']+=1
             continue
-        stamp = row.get('published')
+        stamp = (row.get('vk_header_published') if tool == 'skraper' and source['platform'] == 'vk'
+                 else row.get('published'))
         if isinstance(stamp, (int, float)):
             try:
                 stamp = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat() if stamp > 0 else None
@@ -94,8 +95,6 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
             item['facebook_story_id'] = str(row['facebook_story_id'])
             if item['published_at']:
                 item['facebook_date_source'] = 'story_creation_time'
-        if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
-            item['published_at'] = None
         if key in result:reasons['duplicate_in_response']+=1
         result[key] = merge_observations(result[key], item) if live and key in result else item
         if not live and len(result) >= limit:
