@@ -266,6 +266,20 @@ test('cabinet generates a report from the authenticated archive independently of
   assert.equal(denied,expired);
 });
 
+test('Generate waits for the complete archive even when a feed uses a different ID and the full read is slow',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let finish, scored;
+  const full={items:[{id:'canonical',identity_aliases:['preview']},{id:'other-platform'}]};
+  const reading=new Promise(resolve=>{finish=resolve;});
+  const load=workspaceReportInputs({readArchive:()=>reading,readAnalysis:async s=>{scored=s;return null;}},()=>{});
+  const result=load(()=>({snapshot:{items:[{id:'preview'}],partial:true}}),true);
+  t.mock.timers.tick(8000);
+  assert.equal(scored,undefined);
+  finish(full);
+  assert.equal((await result).snapshot,full);
+  assert.equal(scored,full);
+});
+
 test('report scores include unique hot and platform rows only for the same journal head',async()=>{
   const initial={id:'first'}, extra={id:'extra'}, lane={id:'lane'};
   const recent={items:[initial],head:{sha:'same'}};

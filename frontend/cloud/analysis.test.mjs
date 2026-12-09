@@ -163,3 +163,18 @@ test('one primary score can support several separate report sections',()=>{
   const denied=archiveReport({items:[{...p,text:'ДСНС не отримала гуманітарну допомогу.'}]},a,selection,when);
   assert.deepEqual(denied.evidence.partners,[]);
 });
+
+test('report includes newsroom social posts and international rescue evidence outside official accounts',()=>{
+  const items=[
+    {...p,id:'mention',platform:'instagram',source_id:'outlet',origin:'general',text:'ДСНС повідомила про навчання.'},
+    {...p,id:'other',platform:'facebook',source_id:'outlet',origin:'general',text:'ДСНС повідомила про навчання.'},
+    {...p,id:'donation',origin:'general',text:'Благодійний фонд передав пожежникам нове обладнання.'},
+    {...p,id:'tech',origin:'general',text:'Вогнеборці випробували робот для гасіння пожеж.'}
+  ];
+  const sources=[{platform:'instagram',id:'outlet',references:[{kind:'verified_public_profile',owner_kind:'media'}]}];
+  const report=archiveReport({items},null,{period:'all',platform:'all',region:'all'},new Date(),sources);
+  assert.equal(report.statistics.media_mentions_lower_bound,1);
+  assert.deepEqual(report.evidence.partners,['donation']);
+  assert.deepEqual(report.evidence.innovation,['tech']);
+  assert.equal(report.statistics.sentiment_classified,0);
+});

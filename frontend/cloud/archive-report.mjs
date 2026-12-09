@@ -31,7 +31,7 @@ const statements=[
   new RegExp(String.raw`${attribution}\s+${office}\s+${person}(?=[\s,:.!?]|$)`,'iu'),
 ];
 
-export function archiveReport(snapshot,analysis,selection,now=new Date()) {
+export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[]) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
@@ -56,6 +56,10 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     group.count++;
     reportTopics.set(topic,group);
   };
+  const mediaSources=new Set(sources.filter(source=>
+    source.references?.some(ref=>ref.kind==='verified_public_profile' && ref.owner_kind==='media')
+    || /^(?:media|змі|медіа)$/iu.test(source.category || '')
+  ).map(source=>source.platform+':'+source.id));
   const speakers=new Map();
   const videoSentiment={positive:0,neutral:0,negative:0};
   const videoChannels=new Map();
@@ -82,7 +86,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
     const a=assessment(analysis,p.id);
     const body=[p.title,p.text].filter(Boolean).join(' ');
     const mentions=dsnsMention.test(body);
-    const media=['rss','website','web','news'].includes(p.platform);
+    const media=['rss','website','web','news'].includes(p.platform) || mediaSources.has(p.platform+':'+p.sourceId);
     if(media){
       mediaArticles++;
       if(mentions)mediaMentions++;
@@ -117,11 +121,15 @@ export function archiveReport(snapshot,analysis,selection,now=new Date()) {
         const match=literalTopics.find(([,pattern])=>pattern.test(body));
         if(match)addTopic(match[0],p,false);
       }
-      // A primary topic does not exclude a second, explicitly documented subject.
-      const transfer=/(?:передали|передав|передала|передано|отримали|отримала|отримано)/iu.test(body);
-      const aid=/(?:гуманітарн|допомог.{0,20}партнер|від партнерів|(?:донор|партнер)\s*:)/iu.test(body);
+    }
+    // International coverage often names a local rescue service rather than DSNS.
+    const civilProtection=relevant || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    if(civilProtection && a?.relevance?.value!==false){
+      const transfer=/(?:передали|передав|передала|передано|отримали|отримала|отримано|подарува|donated|handed over)/iu.test(body);
+      const aid=/(?:гуманітарн|допомог.{0,20}партнер|від партнерів|благодійн|міжнародн.{0,12}партнер|(?:донор|партнер)\s*:|humanitarian|donated)/iu.test(body);
       if(evidence.partners.length<5 && subject!=='partners' && transfer && aid && !/не\s+(?:отрима|переда)/iu.test(body))evidence.partners.push(p.id);
-      if(evidence.innovation.length<5 && subject!=='innovation' && /інноваці|нов[а-яіїєґ]+ технологі/iu.test(body))evidence.innovation.push(p.id);
+      const innovation=/інноваці|нов[а-яіїєґ]+ технологі|випробува.{0,70}(?:робот|датчик|сенсор)|tested.{0,65}(?:rescue robot|firefighting robot)/iu.test(body);
+      if(evidence.innovation.length<5 && subject!=='innovation' && innovation)evidence.innovation.push(p.id);
     }
     if(!a) continue;
     if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
