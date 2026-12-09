@@ -8,7 +8,7 @@ from live_admission_runner import ENV as ADMISSION_ENV
 from live_consumer import ENV as CONSUMER_ENV, RECURRING
 
 WORKERS = {
-    'admission': ('live_admission_runner.py', (), ADMISSION_ENV),
+    'admission': ('live_admission_runner.py', ('--catch-up-loop',), ADMISSION_ENV),
     'consumer-canary': ('live_consumer.py', ('--once',), CONSUMER_ENV),
     'consumer-recurring': ('live_consumer.py', ('--loop',), CONSUMER_ENV),
 }
