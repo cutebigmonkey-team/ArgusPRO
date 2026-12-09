@@ -30,14 +30,38 @@ class ScoreHydration(unittest.TestCase):
         self.row = [key,binding,'a'*64,'b'*64,1,'c'*64,seal(receipt),seal(result)]
         self.archive.root = 'private_archive_root'
         self.archive.service = Mock()
-        files = self.archive.service.files.return_value
-        files.get.return_value.execute.return_value = {'ownedByMe': True}
+        files = self.files = self.archive.service.files.return_value
+        self.properties, self.readbacks = {}, set()
+        self.fail_marker = False
+        def metadata(name):
+            return {'id':name, 'name':name, 'ownedByMe':True, 'parents':[self.archive.root],
+                    'sha256Checksum':seal(json.loads(self.archive.objects[name])),
+                    'lastModifyingUser':{'me':True}, 'appProperties':self.properties.get(name, {})}
+        self.metadata = metadata
         def listing():
-            return {'files': [{'name': name, 'sha256Checksum': seal(json.loads(raw)),
-                               'lastModifyingUser': {'me': True}}
-                              for name, raw in self.archive.objects.items()
-                              if name.startswith(exporter.PREFIX)]}
+            return {'files':[metadata(name) for name in self.archive.objects if name.startswith(exporter.PREFIX)]}
         files.list.return_value.execute.side_effect = listing
+        files.get.side_effect = lambda fileId, fields: Mock(execute=lambda **kwargs:
+            {'ownedByMe':True} if fileId == self.archive.root else metadata(fileId))
+        def update(fileId, body, fields):
+            def execute(**kwargs):
+                self.assertIn(fileId, self.readbacks)
+                if self.fail_marker:
+                    raise TimeoutError('marker not written')
+                self.properties[fileId] = body['appProperties']
+                return metadata(fileId)
+            return Mock(execute=execute)
+        files.update.side_effect = update
+        put, read = self.archive.put, self.archive.read_bytes
+        def put_file(name, raw, mutable=False):
+            put(name, raw, mutable)
+            return name
+        def read_file(name, limit):
+            raw = read(name, limit)
+            self.readbacks.add(name)
+            return raw
+        self.archive.put = Mock(side_effect=put_file)
+        self.archive.read_bytes = Mock(side_effect=read_file)
         self.receipts.find = Mock(return_value={'id': 'private_receipt_id'})
         self.receipts.service = Mock()
         self.receipts.service.files.return_value.get.return_value.execute.return_value = {
@@ -74,6 +98,48 @@ class ScoreHydration(unittest.TestCase):
         self.assertEqual(self.publish(usage), 0)
         self.assertEqual(usage, {'count': 1, 'input_tokens': 120, 'output_tokens': 100})
 
+    def test_hydrated_history_skips_receipt_and_archive_reads(self):
+        usage = {'count':0, 'input_tokens':0, 'output_tokens':0}
+        self.assertEqual(self.publish(usage), 1)
+        self.receipts.find.reset_mock()
+        self.archive.read_bytes.reset_mock()
+        with patch.object(self.receipts, 'find', side_effect=AssertionError('receipt re-read')), \
+             patch.object(self.receipts, 'read_bytes', side_effect=AssertionError('result re-read')), \
+             patch.object(self.archive, 'read_bytes', side_effect=AssertionError('archive re-read')), \
+             patch.object(exporter, 'read_page', side_effect=AssertionError('page re-read')):
+            self.assertEqual(self.publish(usage), 0)
+        self.assertEqual(usage, {'count':1, 'input_tokens':120, 'output_tokens':100})
+
+    def test_failed_marker_is_repaired_without_rewriting_or_recounting(self):
+        usage = {'count':0, 'input_tokens':0, 'output_tokens':0}
+        self.fail_marker = True
+        with self.assertRaisesRegex(TimeoutError, 'marker not written'):
+            self.publish(usage)
+        self.assertEqual(len(self.archive.puts), 1)
+        name = self.archive.puts[0]
+        original = self.archive.objects[name]
+        self.assertEqual(self.properties, {})
+        self.fail_marker = False
+        self.assertEqual(self.publish(usage), 0)
+        self.assertEqual(len(self.archive.puts), 1)
+        self.assertEqual(self.archive.objects[name], original)
+        self.assertEqual(self.properties[name][exporter.MARKER_KEY], exporter.MARKER_FORMAT+seal(json.loads(original)))
+        self.assertEqual(usage, {'count':1, 'input_tokens':120, 'output_tokens':100})
+        with patch.object(self.receipts, 'find', side_effect=AssertionError('receipt re-read')):
+            self.assertEqual(self.publish(usage), 0)
+
+    def test_marker_cannot_bypass_owner_checksum_or_modifier_checks(self):
+        self.publish({'count':0, 'input_tokens':0, 'output_tokens':0})
+        name = self.archive.puts[0]
+        for change in ({'ownedByMe':False}, {'sha256Checksum':'0'*64},
+                       {'lastModifyingUser':{'me':False}},
+                       {'appProperties':{exporter.MARKER_KEY:exporter.MARKER_FORMAT+'0'*64}}):
+            with self.subTest(change=change):
+                bad = {**self.metadata(name), **change}
+                self.files.list.return_value.execute.side_effect = lambda: {'files':[bad]}
+                with patch.object(self.receipts, 'find', side_effect=AssertionError('verification required')):
+                    with self.assertRaisesRegex(AssertionError, 'verification required'):
+                        self.publish({'count':0, 'input_tokens':0, 'output_tokens':0})
     def test_mismatched_archive_row_cannot_be_added_to_score(self):
         changed = {**self.item, 'views': 99}
         page = self.archive.page([changed], True)

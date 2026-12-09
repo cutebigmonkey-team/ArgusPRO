@@ -21,6 +21,27 @@ from live_queue import (MAX_RECEIPT, MAX_RESULT, POST_ID, QUEUE_FORMAT, RECEIPT_
 
 PREFIX = 'typesafe-score-'
 NAME = re.compile(r'typesafe-score-([a-f0-9]{64})-([a-f0-9]{64})\.json\Z')
+MARKER_KEY = 'argus_typesafe_score'
+MARKER_FORMAT = 'archive-row-v1:'
+MARKER_FIELDS = 'id,name,parents,ownedByMe,trashed,sha256Checksum,appProperties,lastModifyingUser(me)'
+
+
+def mark_hydrated(files, file_id, name, checksum, root, guard):
+    """Called only after the exact authenticated envelope has passed readback."""
+    def checked(meta):
+        return (meta.get('id') == file_id and meta.get('name') == name
+                and meta.get('ownedByMe') is True and not meta.get('trashed')
+                and root in meta.get('parents', []) and meta.get('sha256Checksum') == checksum
+                and meta.get('lastModifyingUser', {}).get('me') is True)
+    meta = files.get(fileId=file_id, fields=MARKER_FIELDS).execute(num_retries=1)
+    if not checked(meta):
+        raise ValueError('score_marker_scope')
+    properties = {**meta.get('appProperties', {}), MARKER_KEY: MARKER_FORMAT + checksum}
+    guard()
+    saved = files.update(fileId=file_id, body={'appProperties': properties},
+                         fields=MARKER_FIELDS).execute(num_retries=0)
+    if not checked(saved) or saved.get('appProperties', {}).get(MARKER_KEY) != MARKER_FORMAT + checksum:
+        raise ValueError('score_marker_unconfirmed')
 
 
 def score_and_usage(row, receipts, stored_at):
@@ -56,26 +77,32 @@ def publish(db, review, archive, receipts, model, *, usage=None):
     root = files.get(fileId=archive.root,fields='ownedByMe').execute()
     if root.get('ownedByMe') is not True:
         raise ValueError('score_archive_owner_required')
-    existing = set()
+    existing = {}
     existing_receipts = set()
+    hydrated_receipts = set()
     token = None
     while True:
         page = files.list(q=f"'{archive.root}' in parents and trashed=false and 'me' in owners and name contains '{PREFIX}'",
-                          fields='nextPageToken,incompleteSearch,files(name,sha256Checksum,lastModifyingUser(me))',
+                          fields='nextPageToken,incompleteSearch,files(id,name,ownedByMe,sha256Checksum,appProperties,lastModifyingUser(me))',
                           pageSize=1000,pageToken=token).execute()
         if page.get('incompleteSearch'):
             raise ValueError('score_listing_incomplete')
         for file in page.get('files', []):
             match = NAME.fullmatch(file['name'])
-            if match and file.get('lastModifyingUser',{}).get('me') and file.get('sha256Checksum') == match[2]:
-                existing.add(file['name'])
+            if (match and file.get('ownedByMe') is True and file.get('lastModifyingUser',{}).get('me')
+                    and file.get('sha256Checksum') == match[2]):
+                existing[file['name']] = file['id']
                 existing_receipts.add(match[1])
+                if file.get('appProperties', {}).get(MARKER_KEY) == MARKER_FORMAT + match[2]:
+                    hydrated_receipts.add(match[1])
         token = page.get('nextPageToken')
         if not token:
             break
-    count = 0
+    count = processed = 0
     for row in rows:
         receipt = sha(row[6])
+        if receipt in hydrated_receipts:
+            continue
         meta = receipts.find('typesafe-receipt-' + receipt + '.json')
         if not meta:
             raise ValueError('score_receipt_missing')
@@ -102,24 +129,29 @@ def publish(db, review, archive, receipts, model, *, usage=None):
             raw = request_body(excerpt,model['model'],8000)
             if sha256(raw + VERSION.encode()).hexdigest() == row[5]:
                 value['excerpt'] = excerpt
-        name = PREFIX + receipt + '-' + seal(value) + '.json'
-        if name in existing:
-            continue
+        checksum = seal(value)
+        name = PREFIX + receipt + '-' + checksum + '.json'
         encoded = canonical(value)
         if len(encoded) > MAX_RESULT:
             raise ValueError('score_export_size_limit')
-        guard()
-        archive.put(name, encoded, mutable=False)
+        file_id = existing.get(name)
+        created = file_id is None
+        if created:
+            guard()
+            file_id = archive.put(name, encoded, mutable=False)
         if archive.read_bytes(name, MAX_RESULT) != encoded:
             raise ValueError('score_export_readback')
         if usage is not None and receipt not in existing_receipts:
             usage['count'] += 1
             for field in ('input_tokens', 'output_tokens'):
                 usage[field] += measured[field]
-        existing.add(name)
+        mark_hydrated(files, file_id, name, checksum, archive.root, guard)
+        existing[name] = file_id
         existing_receipts.add(receipt)
-        count += 1
-        if count == 16:
+        hydrated_receipts.add(receipt)
+        count += int(created)
+        processed += 1
+        if processed == 16:
             break
     return count
 
