@@ -1029,7 +1029,11 @@ void render()
     }
     dom::appendChild(titleWrap, tabsBar);
     dom::appendChild(g_main, titleWrap);
-    if (deployment::cloud && !g_loading) {
+    // Local summaries can succeed before the shared archive has hydrated.
+    // Keep that initial empty snapshot in the existing loading state.
+    const bool archiveLoading = deployment::cloud &&
+        val::global("ArgusCloud").call<val>("archiveSnapshot")["phase"].as<std::string>() == "loading";
+    if (deployment::cloud && !g_loading && !archiveLoading) {
         val filters = dom::createEl("div", "analytics-toolbar");
         dom::appendChild(filters, components::selectDropdown(g_platform, g_platformOptions, [](const std::string &v) {
             g_platform=v; fetchAllSummary(); fetchDsnsSummary();
@@ -1039,7 +1043,7 @@ void render()
         }, "Категорія джерел"));
         dom::appendChild(g_main,filters);
     }
-    if (g_loading)
+    if (g_loading || archiveLoading)
     {
         dom::appendChild(g_main, components::loadingState("Завантаження аналітики..."));
         return;

@@ -20,17 +20,25 @@ const root=path.resolve(__dirname,'..');
   await page.evaluate(async()=>{
    const {createWorkspaceData}=await import('/workspace-data.mjs');
    const now=new Date(Date.now()-60000).toISOString();
-   window.testItems=[{id:'isolated:1',platform:'rss',origin:'general',source_id:'source',text:'ІЗОЛЬОВАНИЙ ТЕСТ пожежа',published_at:now,files:[],engagement:{views:120,likes:0,comments:2,shares:1}},
+   window.readyTestItems=[{id:'isolated:1',platform:'rss',origin:'general',source_id:'source',text:'ІЗОЛЬОВАНИЙ ТЕСТ пожежа',published_at:now,files:[],engagement:{views:120,likes:0,comments:2,shares:1}},
     {id:'isolated:2',platform:'telegram',origin:'dsns',source_id:'official',source_name:'Ізольоване офіційне джерело',text:'ІЗОЛЬОВАНИЙ ТЕСТ ДСНС',published_at:now,files:[],engagement:{views:50,comments:0,shares:3}}];
+   window.testItems=[];window.testArchivePhase='loading';
    window.testAnalysis=null;
    window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},testAnalysis,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
    rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),
-    archiveSnapshot:()=>({phase:'ready',items:testItems}),
+    archiveSnapshot:()=>({phase:testArchivePhase,snapshot:{items:testItems},error:''}),
     control:{translate:text=>text,preferences:()=>({pageSize:50,language:'uk'}),
      formatDate:iso=>new Date(iso).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})},
     keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
    await ArgusModule();
   });
+  assert((await page.locator('body').innerText()).includes('Завантаження аналітики...'));
+  assert.equal(await page.locator('.kpi-card__value').count(),0);
+  await page.evaluate(()=>{
+   testItems=readyTestItems;testArchivePhase='ready';rebuild();
+   document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  assert(!(await page.locator('body').innerText()).includes('Завантаження аналітики...'));
   assert((await page.locator('body').innerText()).includes('Всього постів'));
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'1');
   assert(!(await page.locator('body').innerText()).includes('Індекс оцінок тимчасово недоступний'));
@@ -97,6 +105,6 @@ const root=path.resolve(__dirname,'..');
   assert((await page.locator('body').innerText()).includes('Не вдалося завантажити аналітику'));
   assert.equal(await page.locator('.kpi-card__value').count(),0);
   assert.deepEqual(errors,[]);assert.equal(external,0);
-  console.log('PASS: built WASM, both-origin assessment coverage, not-applicable and uncertain topics, every analytics section, live insertion, unknown metrics; zero external requests');
+  console.log('PASS: built WASM, pending archive to ready Analytics, both-origin assessment coverage, not-applicable and uncertain topics, every analytics section, live insertion, unknown metrics; zero external requests');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
