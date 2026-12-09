@@ -45,6 +45,22 @@ class VKNormalizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'invalid_store_actor_output'):
             vk.normalize(req,[None]*241,body)
 
+    def test_per_wall_limit_keeps_newest_distinct_posts_from_one_response(self):
+        other = {**SOURCE, 'id':'other', 'url':'https://vk.com/club8'}
+        req = vk.targets([SOURCE, other])
+        def row(owner, pid, day):
+            key = f'-{owner}_{pid}'
+            return {**POST, 'id':key, 'url':'https://vk.com/wall' + key, 'ownerId':-owner,
+                    'input':f'https://vk.com/club{owner}', 'postId':pid,
+                    'publishedAt':f'2025-12-{day:02}T00:00:00Z'}
+        recent = row(30854744, 22, 8)
+        rows = [row(30854744, 19, 4), row(8, 30, 5), recent, recent,
+                row(30854744, 20, 6), row(30854744, 21, 7)]
+        result = vk.normalize(req, rows, vk.input_body(req, 2, True))
+        self.assertEqual([r['canonical_key'] for r in result['approved']],
+                         ['vk:-30854744_22', 'vk:-30854744_21'])
+        self.assertEqual([r['canonical_key'] for r in result['other']], ['vk:-8_30'])
+
     def test_dates_identity_group_metadata_never_promoted(self):
         req=vk.targets([SOURCE]);body=vk.input_body(req,10,True)
         rows=[{**POST,'publishedAt':None}, {**POST,'publishedAt':'2026-12-04T03:16:09'},

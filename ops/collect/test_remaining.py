@@ -53,6 +53,19 @@ class IdentityTests(unittest.TestCase):
         body = HTML['vk'].replace('href="/example">Example', 'href="/foreign">Foreign') + '<a href="/example">Example</a>'
         self.assertEqual(evidence_rows(source('vk'), [{'id':'wall-7_42','text':'x'}], body), [])
 
+    def test_vk_numeric_wall_with_vanity_author_uses_own_header_time(self):
+        seed = {**source('vk'), 'url': 'https://vk.com/club7'}
+        clock = '<time datetime="2025-12-04T03:00:00+03:00"></time>'
+        html = HTML['vk'].replace('>Date</a>', '>' + clock + '</a>')
+        rows = [{'id':'wall-7_42', 'text':'Post', 'published':'2020-01-01T00:00:00Z'}]
+        def collect(seed, html, rows):
+            return social.normalize(seed, evidence_rows(seed, rows, html), 1, 'skraper')
+        self.assertEqual(collect(seed, html, rows)[0]['published_at'], '2025-12-04T00:00:00+00:00')
+        self.assertEqual(collect(source('vk'), html, rows)[0]['canonical_key'], 'vk:-7_42')
+        self.assertIsNone(collect(seed, HTML['vk'] + clock, rows)[0]['published_at'])
+        self.assertEqual(collect(seed, html.replace('wall-7_', 'wall7_'), [{**rows[0], 'id':'wall7_42'}]), [])
+        self.assertEqual(collect(source('vk'), html.replace('href="/example"', 'href="https://other.invalid/example"'), rows), [])
+
     def test_ok_numeric_group_matches_vanity_permalink_using_card_context(self):
         import html
         s = {**source('ok'),'url':'https://ok.ru/group/7'}

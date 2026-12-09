@@ -191,7 +191,7 @@ def normalize(requests, rows, body):
         source,_=choices[0]
         text=scrub(row.get('text'))
         stamp=publication(row.get('publishedAt'),row.get('timestamp'))
-        if not text or not stamp or key in posts or len(output[source['id']])>=body['maxPostsPerTarget']:
+        if not text or not stamp or key in posts:
             continue
         item=post(source,'vk:'+key,wall[0],text,stamp)
         item.update(provider='apify',tool='apify',capture_mode='apify',actor_id=ACTOR,
@@ -225,9 +225,8 @@ def normalize(requests, rows, body):
                 comments.append(reply)
     for item in posts.values():
         _attached_replies(item['public_comments'])
-    for items in output.values():
-        items.sort(key=lambda p:p['published_at'],reverse=True)
-    return output
+    from record_quality import latest_publications
+    return {sid: latest_publications(items, body['maxPostsPerTarget']) for sid, items in output.items()}
 
 
 def archived_comments(post):
