@@ -105,7 +105,7 @@ export function fillReport(doc,template,report,snapshot) {
     set(doc,'.card-val',percent(s.positive_neutral_percent),1);
     set(doc,'.card-val',percent(s.negative_percent),2);
     const fallback=[...new Set([...(report.relevant_recent||[]),...(report.recent||[])])].filter(id=>!report.topics?.some(t=>t.post_id===id));
-    const recent=!!fallback.length;
+    const recent=fallback.length>0 && (report.topics?.length||0)<5;
     [...doc.querySelectorAll('.post-card')].forEach((card,i)=>{
       const topic=report.topics?.[i], p=items.get(topic?.post_id||fallback[i-(report.topics?.length||0)]);if(!p)return;
       set(card,'.post-title',!topic?('Без оцінки теми: '+(text(p.title)||'публікація архіву')):(topicLabels[topic.topic] || REVIEW));
@@ -206,7 +206,7 @@ export function fillReport(doc,template,report,snapshot) {
       });
     });
     set(doc,'.nt-foot','Наведено теми оцінених публікацій, не підтверджені наративи. Середні показники наративів не визначені.');
-    const roleKeys=['minister','secretary',null,null,null,null,null,'police','guard','migration','border','rescue'];
+    const roleKeys=['minister','secretary',null,null,null,null,'police','guard','migration','border','rescue'];
     [...doc.querySelectorAll('.person')].forEach((card,i)=>{
       const role=report.roles?.[roleKeys[i]];if(!role?.count)return;
       set(card,'.val',role.count+' (згадки посади)',0);
