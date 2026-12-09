@@ -48,6 +48,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[]};
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[];
+  const flagCoverage={critical:0,complaint:0,resonance:0};
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
   const recentRelevant=[], reportTopics=new Map();
   const addTopic=(topic,p,verified)=>{
@@ -132,6 +133,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       if(evidence.innovation.length<5 && subject!=='innovation' && innovation)evidence.innovation.push(p.id);
     }
     if(!a) continue;
+    for(const field of Object.keys(flagCoverage)){
+      if(typeof a[field]?.value==='boolean')flagCoverage[field]++;
+    }
     if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
     const tone=a.sentiment?.value, topic=a.topic?.value;
     if(media && ['positive','neutral','negative'].includes(tone)){
@@ -155,7 +159,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     statistics:{posts:posts.length,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
       official_rebuttals:rebuttals,declaration_mentions:declarations,
-      negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,critical:summary.ai.critical,complaints:summary.ai.complaints,resonance:summary.ai.resonance,
+      negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
+      critical:flagCoverage.critical?summary.ai.critical:null,complaints:flagCoverage.complaint?summary.ai.complaints:null,
+      resonance:flagCoverage.resonance?summary.ai.resonance:null,flag_coverage:flagCoverage,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
       engagement:posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
