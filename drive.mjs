@@ -66,9 +66,9 @@ export function emptyArchive() {
 }
 export const passwordAuthReady=!!authBase();
 export function supportsHostedClaude() { return authMode==='password' && !!sessionToken; }
-export function askHaiku(messages) {
-  if (!supportsHostedClaude()) throw new Error('Для серверного Claude потрібен вхід за паролем ARGUS.');
-  return authFetch('/api/ai/haiku',{method:'POST',payload:{messages}});
+export function askHaiku(messages,signal) {
+  if (!supportsHostedClaude()) throw new Error('Увійдіть у ARGUS.');
+  return authFetch('/api/ai/haiku',{method:'POST',payload:{messages},signal});
 }
 export function requiresPasswordChange() { return mustChangePassword; }
 export async function aiRequest(path,options={}) {
@@ -263,7 +263,7 @@ export function devicePushRequest(action, data) {
   const [method,path]=routes[action];
   return authFetch('/api/push/'+path,{method,payload:method==='GET'?undefined:data,limit:8*1024});
 }
-async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload}={}) {
+async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payload, signal}={}) {
   const base=authBase();
   if (!base || !sessionToken) { clearSession(); throw Object.assign(new Error('Сеанс завершено. Увійдіть знову.'),{status:401}); }
   if (mustChangePassword && !path.startsWith('/api/auth/')) {
@@ -276,7 +276,7 @@ async function authFetch(path, {raw=false, limit=MAX_INDEX, method='GET', payloa
     const response=await fetch(new URL(path, base), {
       method, credentials:'include', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
       headers:{Authorization:'Bearer '+sessionToken,...(payload===undefined?{}:{'Content-Type':'application/json'})},
-      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:timed.signal,
+      ...(payload===undefined?{}:{body:JSON.stringify(payload)}),signal:signal?AbortSignal.any([timed.signal,signal]):timed.signal,
     });
     if (!response.ok) {
       if (response.status===401) clearSession();
