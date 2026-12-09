@@ -15,9 +15,11 @@ from feed_journal import HEAD, read_page, sequence
 from live_queue import (
     MAX_RECEIPT, MAX_RESULT, RECEIPT_FORMAT, canonical, checked_binding,
     descriptor, digest, integer, seal, sha,
+    REOBSERVED_FORMAT,
 )
 from live_selector import MAX_PAGES, MAX_ROWS, MAX_TARGET_PAGES, Meter
 from assessment_evidence import REPORT_WINDOW_SECONDS, assessment_revision, verified_page
+from assessment_reobservation import verified_page as verified_reobservations
 from live_policy import AUTOMATIC_FORMATS, approved_text, automatic_text, content_hash, registered_source
 from typesafe import QUESTIONS, VERSION, request_body, validate
 
@@ -29,10 +31,65 @@ class AuthorityError(ValueError):
     pass
 
 
+class CaptureUnavailable(AuthorityError):
+    """A new-type publication has no current capture; always precedes a permit."""
+
+
+def revalidate_reobserved(store, binding, now):
+    """Refresh capture authority without mutating the original ticket or receipt.
+
+    The stored row remains immutable. A current writer capture of precisely the
+    same publication/source/body must independently occur in the bounded HEAD
+    ancestry. Metric observations do not create another job or paid request.
+    """
+    if now-binding['published_at'] > REPORT_WINDOW_SECONDS:
+        raise CaptureUnavailable('publication_expired')
+    target = descriptor(binding['page'])
+    head = descriptor(store.read_json(HEAD))
+    if head['last'] < binding['proof_head']['last']:
+        raise AuthorityError('head_outside_bound')
+    metered = Meter(store)
+    original = read_page(metered, target)
+    row = original['items'][binding['row_sequence']-target['first']]
+    proof = verified_reobservations(original, now).get(binding['post_id'])
+    if (proof is None or row['id'] != binding['post_id'] or row.get('source_id') != binding['source_id']
+            or content_hash(row) != binding['content_sha256']
+            or assessment_revision(row) != binding['publication_sha256']
+            or any(proof[field] != binding[field] for field in ('published_at', 'checked_at', 'authored_at'))):
+        raise AuthorityError('reobservation_binding_mismatch')
+    cursor = head
+    for _ in range(MAX_TARGET_PAGES):
+        if cursor is None or head['last']-cursor['first']+1 > MAX_ROWS:
+            break
+        try:
+            page = original if cursor == target else read_page(metered, cursor)
+        except ValueError as error:
+            if error.args in (('Archive JSON is too large',), ('tail_byte_limit',)):
+                raise CaptureUnavailable('current_reobservation_byte_bound') from None
+            raise
+        observations = verified_reobservations(page, now)
+        for current in reversed(page['items']):
+            if current['id'] != binding['post_id']:
+                continue
+            if assessment_revision(current) != binding['publication_sha256']:
+                raise CaptureUnavailable('superseded')
+            observed = observations.get(current['id'])
+            if (observed is not None and observed['published_at'] == binding['published_at']
+                    and observed['checked_at'] >= binding['checked_at']
+                    and observed['authored_at'] >= binding['authored_at']):
+                if store.read_json(HEAD) != head:
+                    raise CaptureUnavailable('live_head_changed')
+                return row, head
+        cursor = page.get('previous')
+    raise CaptureUnavailable('current_reobservation_missing')
+
+
 def revalidate(store, binding, now, *, civilian_history=False):
     target = descriptor(binding['page'])
     proof = descriptor(binding['proof_head'])
     checked_binding(binding, {'last':target['first']-1}, proof, 1)
+    if binding['format'] == REOBSERVED_FORMAT:
+        return revalidate_reobserved(store, binding, now)
     head = descriptor(store.read_json(HEAD))
     if head['last'] < proof['last'] or head['last'] - target['first'] + 1 > MAX_ROWS:
         raise AuthorityError('head_outside_bound')
@@ -141,6 +198,8 @@ def process(ticket, *, archive, receipts, queue, policy, config,
             raise
         request_sha = sha256(body + VERSION.encode()).hexdigest()
         fingerprint = seal(ticket)
+    except CaptureUnavailable:
+        return 'awaiting_current_capture'
     except Exception:
         return 'not_authorized'
     try:

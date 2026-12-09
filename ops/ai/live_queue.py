@@ -12,6 +12,7 @@ import json
 import re
 
 FORMAT = 'argus-typesafe-live-input-v1'
+REOBSERVED_FORMAT = 'argus-typesafe-reobserved-input-v1'
 QUEUE_FORMAT = 'argus-typesafe-pg-job-v1'
 RECEIPT_FORMAT = 'argus-typesafe-pg-receipt-v1'
 SHA = re.compile('[a-f0-9]{64}')
@@ -61,15 +62,27 @@ def descriptor(value):
 
 
 def checked_binding(value, expected, head, activated_at):
-    if (not isinstance(value, dict) or set(value) != {'format', 'post_id', 'source_id',
-            'content_sha256', 'row_sequence', 'page', 'proof_head', 'published_at'} or
-            value['format'] != FORMAT):
+    fields = {'format', 'post_id', 'source_id', 'content_sha256', 'row_sequence',
+              'page', 'proof_head', 'published_at'}
+    observed = isinstance(value, dict) and value.get('format') == REOBSERVED_FORMAT
+    if observed:
+        fields |= {'checked_at', 'authored_at', 'publication_sha256'}
+    if (not isinstance(value, dict) or set(value) != fields or
+            value['format'] not in (FORMAT, REOBSERVED_FORMAT)):
         raise ValueError('invalid_binding')
     for field, pattern in (('post_id', POST_ID), ('source_id', SOURCE_ID)):
         if not isinstance(value[field], str) or not pattern.fullmatch(value[field]):
             raise ValueError('invalid_identity')
     sha(value['content_sha256'])
-    integer(value['published_at'], activated_at)
+    integer(value['published_at'], 1 if observed else activated_at)
+    if observed:
+        # The current capture, not an invented publication or activation time,
+        # is what makes an existing public post eligible for the report week.
+        checked = integer(value['checked_at'], max(activated_at, value['published_at']))
+        authored = integer(value['authored_at'], checked)
+        if authored - value['published_at'] > 7 * 24 * 60 * 60:
+            raise ValueError('invalid_reobservation_window')
+        sha(value['publication_sha256'])
     page = descriptor(value['page'])
     if (descriptor(value['proof_head']) != head or not expected['last'] < page['first'] or
             page['last'] > head['last'] or
@@ -81,6 +94,8 @@ def checked_binding(value, expected, head, activated_at):
 
 def revision(binding):
     # Selector key must match the immutable full publication SHA, not a preview.
+    if binding['format'] == REOBSERVED_FORMAT:
+        return seal({key: binding[key] for key in ('format', 'post_id', 'publication_sha256')})
     return seal({k: binding[k] for k in ('format', 'post_id', 'content_sha256')})
 
 
@@ -171,6 +186,17 @@ class Queue:
                     cur.execute("""SELECT binding,policy_sha,model_sha FROM argus_typesafe_private.argus_typesafe_queue
                                    WHERE job_key=%s""", (key,))
                     old, policy, model = cur.fetchone()
+                    if binding['format'] == REOBSERVED_FORMAT:
+                        # Same immutable publication: retain the original ticket
+                        # and every state/latch. Admission has no queue UPDATE
+                        # privilege. Egress requires a current matching capture
+                        # before using this retained publication binding.
+                        checked_binding(old, {'last': old['page']['first']-1}, old['proof_head'], record[1])
+                        fixed = ('format', 'post_id', 'source_id', 'published_at', 'publication_sha256')
+                        if ((policy, model) != (policy_sha256, model_sha256)
+                                or any(old.get(field) != binding[field] for field in fixed)):
+                            raise ValueError('revision_binding_conflict')
+                        continue
                     if ((policy, model) != (policy_sha256, model_sha256) or
                             {k:v for k,v in binding.items() if k != 'proof_head'} !=
                             {k:v for k,v in old.items() if k != 'proof_head'}):

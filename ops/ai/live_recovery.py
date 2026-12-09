@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
+from assessment_reobservation import verified_page as verified_reobservations
 from feed_journal import HEAD, read_page
 from live_queue import MAX_ROWS, descriptor
 from live_selector import MAX_BYTES, MAX_TARGET_PAGES
@@ -115,7 +116,8 @@ def recover_prefix(archive, queue, edges, expected, head, activated, now, policy
             except SliceFull:
                 return expected, {'status':'recovery_pending', 'pages_verified':verified}
             parent = descriptor(page['previous'])
-            latest = max(verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS).values(), default=0)
+            latest = max((*verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS).values(),
+                          *(proof['checked_at'] for proof in verified_reobservations(page, now).values())), default=0)
             edge = Edge(descriptor(cursor), parent, latest)
             edges.record(edge)
             verified += 1

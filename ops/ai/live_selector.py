@@ -3,6 +3,8 @@ import hashlib
 from drive_store import encoded
 from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page, sequence
 from assessment_evidence import REPORT_WINDOW_SECONDS, assessment_revision, verified_page
+from assessment_reobservation import verified_page as verified_reobservations
+from live_queue import REOBSERVED_FORMAT, revision
 
 MAX_PAGES=12
 MAX_TARGET_PAGES=48
@@ -39,15 +41,24 @@ def unchanged_revision(seen, row):
 
 def page_jobs(page, cursor, seen, oldest, now):
     qualified=verified_page(page, now, max_social_age=REPORT_WINDOW_SECONDS)
+    observed=verified_reobservations(page, now)
     rows=[]
     for index,row in reversed(tuple(enumerate(page['items']))):
         identity=row['id']
         if not unchanged_revision(seen, row): continue
         posted=qualified.get(identity)
-        if posted is None or posted<oldest:continue
+        observation=observed.get(identity)
+        reobserved = observation is not None and observation['checked_at'] >= oldest
+        if reobserved:
+            posted=observation['published_at']
+        elif posted is None or posted < oldest:
+            continue
         binding={'format':FORMAT,'post_id':identity,'source_id':row['source_id'],'content_sha256':digest(row),
                  'row_sequence':cursor['first']+index,'page':cursor,'published_at':posted}
-        rows.append((digest({'format':FORMAT,'post_id':identity,'content_sha256':binding['content_sha256']}),binding))
+        if reobserved:
+            binding.update(format=REOBSERVED_FORMAT, checked_at=observation['checked_at'],
+                           authored_at=observation['authored_at'], publication_sha256=assessment_revision(row))
+        rows.append((revision(binding),binding))
         # At most one original attested version per identity enters this scan.
         seen[identity] = None
     return rows
