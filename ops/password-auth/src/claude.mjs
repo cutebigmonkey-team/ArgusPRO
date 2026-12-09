@@ -1,7 +1,8 @@
 // Only user-entered conversation text crosses this boundary.
 export async function askClaude(env, messages, signal, fetcher = fetch) {
-  const limit = Number(env.ARGUS_CLAUDE_DAILY_REQUESTS);
-  if (!env.ANTHROPIC_API_KEY || !Number.isSafeInteger(limit) || limit < 1)
+  const setting = env.ARGUS_CLAUDE_DAILY_REQUESTS;
+  const limit = setting === 'unlimited' ? null : Number(setting);
+  if (!env.ANTHROPIC_API_KEY || (limit !== null && (!Number.isSafeInteger(limit) || limit < 1)))
     return {status:503, data:{error:'Чат ще не налаштовано.'}};
   if (!Array.isArray(messages) || !messages.length || messages.length > 9 || !(messages.length % 2)
       || messages.some((m,i) => m?.role !== (i % 2 ? 'assistant' : 'user') ||
@@ -10,8 +11,11 @@ export async function askClaude(env, messages, signal, fetcher = fetch) {
     return {status:400, data:{error:'Повідомлення завелике або має неправильний формат.'}};
   const day = new Date().toISOString().slice(0,10);
   const slot = await env.AUTH_DB.prepare(
-    'INSERT INTO claude_usage(day, requests) VALUES (?,1) ON CONFLICT(day) DO UPDATE SET requests=requests+1 WHERE requests < ? RETURNING requests'
-  ).bind(day,limit).first();
+    `INSERT INTO claude_usage(day, requests) VALUES (?, 1)
+     ON CONFLICT(day) DO UPDATE SET requests = requests + 1
+     WHERE ? IS NULL OR requests < ?
+     RETURNING requests`
+  ).bind(day,limit,limit).first();
   if (!slot) return {status:429, data:{error:'Денний ліміт запитів вичерпано.'}};
   const response = await fetcher('https://api.anthropic.com/v1/messages',{
     method:'POST', redirect:'error', signal:AbortSignal.any([signal,AbortSignal.timeout(40000)]),
