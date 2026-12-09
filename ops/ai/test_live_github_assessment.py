@@ -1,4 +1,7 @@
 from contextlib import nullcontext
+import json
+import subprocess
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -95,3 +98,90 @@ class GitHubAssessment(TestCase):
             review, model = worker.consumer.sealed_configuration()
             self.assertEqual(model, worker.policy.PUBLIC_MODEL)
             self.assertEqual(review['model_sha256'], hashes[5])
+            with patch.object(worker, 'consumer_batch', return_value=0) as batch:
+                self.assertEqual(worker.run_worker('consumer-batch', hashes), 0)
+                batch.assert_called_once_with()
+                consume.assert_called_once_with(['--once'])
+
+
+class GitHubBatch(TestCase):
+    def batch(self, statuses, *, limit=8, deadline='490', clock=lambda:0, returncode=0):
+        run = Mock(side_effect=[SimpleNamespace(returncode=returncode,
+                       stdout=json.dumps({'status':status, 'ignored_private_field':'fixture-private'}),
+                       stderr='fixture-private-stderr') for status in statuses])
+        env = {worker.BATCH_DEADLINE:deadline,
+               worker.consumer.PREFIX+'PROVIDER_KEY':'fixture-provider-key',
+               'GITHUB_TOKEN':'fixture-unrelated-secret', 'TYPESAFE_API_KEY':'fixture-legacy-key'}
+        with patch.dict(worker.os.environ, env, clear=True), patch.object(worker.consumer, 'report') as report:
+            code = worker.consumer_batch(limit, run=run, clock=clock, wall_clock=lambda:100)
+        return code, run, [call.args[0] for call in report.call_args_list]
+
+    def test_no_job_stops_after_one_child(self):
+        code, run, reports = self.batch(['no_eligible_job', 'completed'])
+        self.assertEqual((code, run.call_count), (0,1))
+        self.assertEqual(reports[-1], {'status':'consumer_batch_stopped', 'attempted':1,
+                                      'completed':0, 'reason':'no_eligible_job'})
+
+    def test_completed_children_continue_to_eight_with_projected_environment(self):
+        code, run, reports = self.batch(['completed'] * 9)
+        self.assertEqual((code, run.call_count), (0,8))
+        self.assertEqual(reports[-1], {'status':'consumer_batch_completed', 'attempted':8, 'completed':8})
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][-1], '--internal-once')
+            self.assertIn('-EB', call.args[0])
+            self.assertEqual(call.kwargs['timeout'], worker.consumer.WORK_SECONDS)
+            env = call.kwargs['env']
+            self.assertLessEqual(set(env), set(worker.consumer.ENV) | {worker.consumer.MARKER})
+            self.assertEqual(env[worker.consumer.MARKER], '1')
+            self.assertEqual(env[worker.consumer.PREFIX+'PROVIDER_KEY'], 'fixture-provider-key')
+            self.assertNotIn(worker.BATCH_DEADLINE, env)
+        self.assertNotIn('fixture-', json.dumps(reports))
+
+    def test_limit_outside_cap_is_rejected_before_launch(self):
+        for limit in (0, -1, 9, True, '8'):
+            run = Mock()
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                worker.consumer_batch(limit, run=run)
+            run.assert_not_called()
+
+    def test_uncertain_or_failed_child_never_starts_another(self):
+        for status, returncode in (('provider_unknown_do_not_retry',21), ('reserved_no_transport',21),
+                                   ('consumer_halted',21), ('unexpected_state',0), ('completed',21)):
+            with self.subTest(status=status, returncode=returncode):
+                code, run, reports = self.batch([status, 'completed'], returncode=returncode)
+                self.assertEqual((code, run.call_count), (21,1))
+                self.assertEqual(reports[-1]['completed'], 0)
+
+    def test_budget_contention_and_review_stop_after_one_child(self):
+        for status in ('recurring_budget_wait', 'consumer_singleton_busy',
+                       'excerpt_requires_review', 'no_valid_permit'):
+            with self.subTest(status=status):
+                code, run, reports = self.batch([status, 'completed'])
+                self.assertEqual((code, run.call_count), (0,1))
+                self.assertEqual(reports[-1]['reason'], status)
+
+    def test_deadline_requires_full_child_allowance_and_preserves_completions(self):
+        code, run, reports = self.batch(['completed'], deadline='209')
+        self.assertEqual((code, run.call_count, reports[-1]['completed']), (0,0,0))
+        moments = iter((0,0,40))
+        code, run, reports = self.batch(['completed','completed'], deadline='250', clock=lambda:next(moments))
+        self.assertEqual((code, run.call_count), (0,1))
+        self.assertEqual(reports[-1], {'status':'consumer_batch_time_limit', 'attempted':1, 'completed':1})
+
+    def test_timeout_is_uncertain_and_not_retried(self):
+        run = Mock(side_effect=subprocess.TimeoutExpired('fixture-private',110))
+        with patch.dict(worker.os.environ,{worker.BATCH_DEADLINE:'490'},clear=True), \
+             patch.object(worker.consumer,'report') as report:
+            self.assertEqual(worker.consumer_batch(run=run,clock=lambda:0,wall_clock=lambda:100),21)
+        self.assertEqual(run.call_count,1)
+        self.assertNotIn('fixture-private',str(report.call_args_list))
+
+    def test_malformed_or_oversized_output_stops_without_logging_it(self):
+        for output in ('fixture-private', '{"status":[]}', 'x'*4097):
+            run = Mock(return_value=SimpleNamespace(returncode=0,stdout=output))
+            with self.subTest(output_size=len(output)), \
+                 patch.dict(worker.os.environ,{worker.BATCH_DEADLINE:'490'},clear=True), \
+                 patch.object(worker.consumer,'report') as report:
+                self.assertEqual(worker.consumer_batch(run=run,clock=lambda:0,wall_clock=lambda:100),21)
+            self.assertEqual(run.call_count,1)
+            self.assertNotIn(output,str(report.call_args_list))

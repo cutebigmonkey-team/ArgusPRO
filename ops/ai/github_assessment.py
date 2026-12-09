@@ -1,7 +1,9 @@
 """Run one normal ARGUS queue cycle inside protected GitHub jobs."""
 from contextlib import closing
+from pathlib import Path
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -12,6 +14,57 @@ import live_consumer as consumer
 from live_no_spend_preflight import read_only
 from live_queue import canonical, seal, sha
 from drive_store import valid_id
+
+MAX_BATCH = 8
+BATCH_SECONDS = 300
+JOB_PROCESSING_SECONDS = 390
+BATCH_DEADLINE = 'ARGUS_TYPESAFE_GITHUB_BATCH_DEADLINE'
+SAFE_STOPS = {'excerpt_requires_review', 'no_eligible_job', 'consumer_singleton_busy',
+              'no_valid_permit', 'recurring_budget_wait'}
+
+
+def consumer_batch(limit=MAX_BATCH, *, run=subprocess.run, clock=time.monotonic, wall_clock=time.time):
+    """Repeat only acknowledged one-shot children; never retry a failed attempt."""
+    if type(limit) is not int or not 1 <= limit <= MAX_BATCH:
+        raise ValueError('invalid_batch_limit')
+    wall_deadline = int(os.environ[BATCH_DEADLINE])
+    wall_now = wall_clock()
+    if not 0 < wall_deadline <= wall_now + JOB_PROCESSING_SECONDS:
+        raise ValueError('invalid_batch_deadline')
+    deadline = clock() + min(BATCH_SECONDS, max(0, wall_deadline - wall_now))
+    attempted = completed = 0
+    def finish(status, code=0, **details):
+        consumer.report({'status':status, 'attempted':attempted, 'completed':completed, **details})
+        return code
+    for _ in range(limit):
+        # Leave the existing child's entire allowance plus launcher overhead.
+        # The workflow deadline separately reserves time for keyless export.
+        if clock() + consumer.WORK_SECONDS + 5 > deadline:
+            return finish('consumer_batch_time_limit')
+        env = {name:os.environ[name] for name in consumer.ENV if name in os.environ}
+        env[consumer.MARKER] = '1'
+        attempted += 1
+        try:
+            result = run([sys.executable, '-EB', str(Path(consumer.__file__).resolve()), '--internal-once'],
+                         env=env, timeout=consumer.WORK_SECONDS, check=False,
+                         capture_output=True, text=True)
+        except (subprocess.TimeoutExpired, OSError):
+            return finish('consumer_batch_deadline_or_launcher_unconfirmed', 21)
+        try:
+            if not isinstance(result.stdout, str) or len(result.stdout) > 4096:
+                raise ValueError('invalid_child_output')
+            value = json.loads(result.stdout)
+            status = value.get('status') if isinstance(value, dict) else None
+        except (TypeError, ValueError):
+            return finish('consumer_batch_output_unconfirmed', 21)
+        if result.returncode != 0 or not isinstance(status, str) or status not in SAFE_STOPS | {'completed'}:
+            return finish('consumer_batch_child_unconfirmed', 21)
+        # Only fixed status labels and numeric counters enter parent logs.
+        consumer.report({'status':status, 'batch_index':attempted})
+        if status != 'completed':
+            return finish('consumer_batch_stopped', reason=status)
+        completed += 1
+    return finish('consumer_batch_completed')
 
 
 def read_scope(db, now):
@@ -83,6 +136,8 @@ def run_worker(mode, hashes):
                               'tariff_cost_nano_usd': usage['input_tokens'] * policy.PRICE}))
         print(json.dumps({'status':'scores_published','count':count}))
         return 0
+    if mode == 'consumer-batch':
+        return consumer_batch()
     return consumer.main(['--once'])
 
 
@@ -95,7 +150,7 @@ def main(mode):
             output.write('hashes=' + canonical(hashes).decode() + '\n')
             output.write('folder_sha=' + folder_sha + '\n')
         return 0
-    if mode not in ('admission', 'consumer', 'publish'):
+    if mode not in ('admission', 'consumer', 'consumer-batch', 'publish'):
         raise ValueError('unknown_worker')
     hashes = validate_hashes(json.loads(os.environ['SCOPE_HASHES']))
     return run_worker(mode, hashes)
