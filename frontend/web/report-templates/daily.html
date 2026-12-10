@@ -1134,7 +1134,17 @@ body {
 .post-img-placeholder:empty, .post-card[hidden] { display: none; }
 .post-card-top, .post-footer { flex-wrap: wrap; }
 .post-date, .post-source { white-space: normal; }
-.post-source { min-width: 0; }
+.post-card-top .post-source { min-width: 0; flex: 1 1 55%; overflow-wrap: break-word; line-height: 1.3; }
+.post-card-top .post-date { white-space: nowrap; }
+.inno-row-lbl, .inno-dsns strong, .factcheck strong { margin-right: 4px; }
+.doc-date { line-height: 1.55; }
+@media screen and (min-width: 801px) {
+  .doc-date { font-size: 12px; }
+  .spk-row, .spk-theses li, .pn-priority, .pn-card-text, .inno-row, .inno-dsns, .partner-row,
+  .enemy-row, .prop-text, .civil-list li, .factcheck, .sm-stat-row, .sent-lbl, .crisis-quote { font-size: 13px; line-height: 1.5; }
+  .spk-rating td, .spk-rating th, .spk-sources a, .partner-sources a { font-size: 12px; }
+  .spk-name, .inno-title, .partner-donor-name, .enemy-event-title { font-size: 15px; }
+}
 .page { overflow-wrap: anywhere; }
 @media screen and (min-width: 801px) {
   .page { width: min(calc(100% - 32px), 1150px); padding: 38px clamp(24px, 4vw, 56px); }
@@ -1177,6 +1187,12 @@ body {
   .spk-rating :is(th,td):last-child { width: 18% !important; }
   .spk-bar-wrap { min-width: 0; }
 }
+.daily-topics, .tone-note { margin: 0 0 12px; color: #475569; font-size: 13px; line-height: 1.5; }
+.post-footer a { color: inherit; text-underline-offset: 2px; }
+@media print {
+  .spk-card, .post-card, .inno-card, .partner-card, .pn-card { break-inside: avoid; }
+  .sec-title, .top5-label { break-after: avoid; }
+}
 </style>
 </head>
 <body>
@@ -1200,22 +1216,23 @@ body {
     <div class="cards">
       <div class="card">
         <span class="card-val">—</span>
-        <span class="card-lbl">Згадувань у ЗМІ</span>
+        <span class="card-lbl">Згадки ДСНС у ЗМІ</span>
       </div>
       <div class="card">
         <span class="card-val">—%</span>
-        <span class="card-lbl">Позитив/Нейтрал</span>
+        <span class="card-lbl">Позитивні й нейтральні оцінки ДСНС</span>
       </div>
       <div class="card">
         <span class="card-val" style="color:#c53030;">—%</span>
-        <span class="card-lbl">Негатив</span>
+        <span class="card-lbl">Негативні оцінки ДСНС</span>
       </div>
       <div class="card">
         <span class="card-val">— млн</span>
-        <span class="card-lbl">Охоплення (Reach)</span>
+        <span class="card-lbl">Відоме охоплення</span>
       </div>
     </div>
-    <div class="top5-label">Топ-5 тем дня</div>
+    <div class="top5-label">П’ять подій дня у висвітленні ДСНС</div>
+    <div class="daily-topics">—</div>
 
     <div class="post-grid">
 
@@ -1233,7 +1250,7 @@ body {
         </div>
         <div class="post-footer">
           <span class="post-mentions">18 згадувань</span>
-          <span>Укрінформ, Суспільне</span>
+          <a>Джерело</a>
         </div>
       </div>
 
@@ -1251,7 +1268,7 @@ body {
         </div>
         <div class="post-footer">
           <span class="post-mentions">14 згадувань</span>
-          <span>Цензор, РБК-Україна</span>
+          <a>Джерело</a>
         </div>
       </div>
 
@@ -1269,7 +1286,7 @@ body {
         </div>
         <div class="post-footer">
           <span class="post-mentions">11 згадувань</span>
-          <span>УП, 24 канал</span>
+          <a>Джерело</a>
         </div>
       </div>
 
@@ -1287,7 +1304,7 @@ body {
         </div>
         <div class="post-footer">
           <span class="post-mentions">9 згадувань</span>
-          <span>Telegram-канали</span>
+          <a>Джерело</a>
         </div>
       </div>
 
@@ -1305,22 +1322,22 @@ body {
         </div>
         <div class="post-footer">
           <span class="post-mentions">7 згадувань</span>
-          <span>УНІАН, Укрінформ</span>
+          <a>Джерело</a>
         </div>
       </div>
 
     </div>
 
     <!-- ── КЛЮЧОВІ СПІКЕРИ ── -->
-    <div class="top5-label" style="margin-top:4px;">Ключові спікери · Загальний рейтинг активності</div>
+    <div class="top5-label" style="margin-top:4px;">Спікери та кількість публікацій у добірці</div>
 
     <table class="spk-rating">
       <thead>
         <tr>
           <th>#</th>
-          <th>Прізвище, ім'я</th>
+          <th>Ім’я та прізвище</th>
           <th>Посада</th>
-          <th>Згадувань</th>
+          <th>Матеріалів</th>
           <th style="width:100px;">Активність</th>
         </tr>
       </thead>
@@ -1356,37 +1373,37 @@ body {
       </tbody>
     </table>
 
-    <div class="top5-label">Детальний аналіз виступів</div>
+    <div class="top5-label">Коментарі спікерів та публічні відгуки</div>
 
     <!-- СПІКЕР 1 -->
     <div class="spk-card">
       <div class="spk-card-head">
-        <div class="spk-avatar">ХО</div>
+        <div class="spk-avatar">—</div>
         <div class="spk-info">
-          <div class="spk-name">Хорунжий Олександр</div>
-          <div class="spk-pos">Речник ДСНС України</div>
+          <div class="spk-name">—</div>
+          <div class="spk-pos">—</div>
         </div>
-        <div class="spk-count">24 згадування</div>
+        <div class="spk-count">—</div>
       </div>
       <div class="spk-card-body">
         <div class="spk-row">
           <span class="spk-row-lbl">Головна тематика:</span>
-          <span class="spk-row-val">Брифінги щодо ліквідації наслідків нічних обстрілів у Харківській та Запорізькій областях. Коментарі про роботу піротехнічних підрозділів.</span>
+          <span class="spk-row-val">—</span>
         </div>
         <div class="spk-row" style="flex-direction:column; gap:2px;">
           <span class="spk-row-lbl">Ключові тези:</span>
           <ul class="spk-theses">
-            <li>«До ранку рятувальники повністю локалізували всі осередки займань після обстрілу»</li>
-            <li>«З початку доби піротехніки знешкодили 47 вибухонебезпечних предметів»</li>
+            <li>—</li>
+            <li>—</li>
           </ul>
         </div>
         <div class="spk-row" style="flex-direction:column; gap:2px;">
           <span class="spk-row-lbl">Джерела:</span>
           <ul class="spk-sources">
-            <li><a href="#">Укрінформ</a></li>
-            <li><a href="#">Суспільне</a></li>
-            <li><a href="#">РБК-Україна</a></li>
-            <li><a href="#">Телемарафон «Єдині новини»</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
           </ul>
         </div>
       </div>
@@ -1395,31 +1412,100 @@ body {
     <!-- СПІКЕР 2 -->
     <div class="spk-card">
       <div class="spk-card-head">
-        <div class="spk-avatar">ДА</div>
+        <div class="spk-avatar">—</div>
         <div class="spk-info">
-          <div class="spk-name">Даник Андрій</div>
-          <div class="spk-pos">Голова ДСНС України</div>
+          <div class="spk-name">—</div>
+          <div class="spk-pos">—</div>
         </div>
-        <div class="spk-count">18 згадувань</div>
+        <div class="spk-count">—</div>
       </div>
       <div class="spk-card-body">
         <div class="spk-row">
           <span class="spk-row-lbl">Головна тематика:</span>
-          <span class="spk-row-val">Зустріч з американською делегацією, питання міжнародної допомоги та постачання рятувальної техніки.</span>
+          <span class="spk-row-val">—</span>
         </div>
         <div class="spk-row" style="flex-direction:column; gap:2px;">
           <span class="spk-row-lbl">Ключові тези:</span>
           <ul class="spk-theses">
-            <li>«Партнери надають системну підтримку: техніка, навчання, обмін досвідом»</li>
-            <li>«ДСНС адаптує роботу під умови активних бойових дій»</li>
+            <li>—</li>
+            <li>—</li>
           </ul>
         </div>
         <div class="spk-row" style="flex-direction:column; gap:2px;">
           <span class="spk-row-lbl">Джерела:</span>
           <ul class="spk-sources">
-            <li><a href="#">Цензор.НЕТ</a></li>
-            <li><a href="#">Українська правда</a></li>
-            <li><a href="#">УНІАН</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- СПІКЕР 3 -->
+    <div class="spk-card">
+      <div class="spk-card-head">
+        <div class="spk-avatar">—</div>
+        <div class="spk-info">
+          <div class="spk-name">—</div>
+          <div class="spk-pos">—</div>
+        </div>
+        <div class="spk-count">—</div>
+      </div>
+      <div class="spk-card-body">
+        <div class="spk-row">
+          <span class="spk-row-lbl">Головна тематика:</span>
+          <span class="spk-row-val">—</span>
+        </div>
+        <div class="spk-row" style="flex-direction:column; gap:2px;">
+          <span class="spk-row-lbl">Ключові тези:</span>
+          <ul class="spk-theses">
+            <li>—</li>
+            <li>—</li>
+          </ul>
+        </div>
+        <div class="spk-row" style="flex-direction:column; gap:2px;">
+          <span class="spk-row-lbl">Джерела:</span>
+          <ul class="spk-sources">
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- СПІКЕР 4 -->
+    <div class="spk-card">
+      <div class="spk-card-head">
+        <div class="spk-avatar">—</div>
+        <div class="spk-info">
+          <div class="spk-name">—</div>
+          <div class="spk-pos">—</div>
+        </div>
+        <div class="spk-count">—</div>
+      </div>
+      <div class="spk-card-body">
+        <div class="spk-row">
+          <span class="spk-row-lbl">Головна тематика:</span>
+          <span class="spk-row-val">—</span>
+        </div>
+        <div class="spk-row" style="flex-direction:column; gap:2px;">
+          <span class="spk-row-lbl">Ключові тези:</span>
+          <ul class="spk-theses">
+            <li>—</li>
+            <li>—</li>
+          </ul>
+        </div>
+        <div class="spk-row" style="flex-direction:column; gap:2px;">
+          <span class="spk-row-lbl">Джерела:</span>
+          <ul class="spk-sources">
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
+            <li><a>—</a></li>
           </ul>
         </div>
       </div>
@@ -1525,7 +1611,7 @@ body {
       Сьогодні у світі чітко простежується тренд на впровадження роботизованих та безпілотних систем для гасіння лісових пожеж і дій у зонах хімічного забруднення — без ризику для особового складу. Паралельно фіксується зростання інтересу до ШІ-систем прогнозування виникнення НС.
     </div>
 
-    <div class="top5-label">Головні технологічні прориви доби</div>
+    <div class="top5-label">Приклади застосування рятувальних технологій</div>
 
     <div class="inno-grid">
 
@@ -1541,11 +1627,11 @@ body {
         <div class="inno-card-body">
           <div class="inno-row">
             <span class="inno-row-icon">⚙️</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Суть:</span> Дистанційно керована машина подає воду до 2 500 л/хв у зони з токсичними випарами та обваленими конструкціями, куди не можна відправити людей.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Приклад</span> Дистанційно керована машина подає воду до 2 500 л/хв у зони з токсичними випарами та обваленими конструкціями, куди не можна відправити людей.</div>
           </div>
           <div class="inno-row">
             <span class="inno-row-icon">🎯</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Проблема:</span> Загибель пожежників при гасінні хімічних виробництв та складів боєприпасів.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Завдання</span> Загибель пожежників при гасінні хімічних виробництв та складів боєприпасів.</div>
           </div>
           <div class="inno-dsns">
             <strong>Потенціал для ДСНС:</strong> Актуально для гасіння пожеж на об'єктах після обстрілів, де є ризик вторинних вибухів або хімічного забруднення.
@@ -1569,11 +1655,11 @@ body {
         <div class="inno-card-body">
           <div class="inno-row">
             <span class="inno-row-icon">⚙️</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Суть:</span> Алгоритм аналізує дані про вологість, вітер, температуру та супутникові знімки й видає карту ризику займання з точністю до 2 км² за 72 години.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Приклад</span> Алгоритм аналізує дані про вологість, вітер, температуру та супутникові знімки й видає карту ризику займання з точністю до 2 км² за 72 години.</div>
           </div>
           <div class="inno-row">
             <span class="inno-row-icon">🎯</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Проблема:</span> Запізніле реагування через відсутність превентивного позиціонування техніки.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Завдання</span> Запізніле реагування через відсутність превентивного позиціонування техніки.</div>
           </div>
           <div class="inno-dsns">
             <strong>Потенціал для ДСНС:</strong> Критично актуально в умовах пожежонебезпечного сезону — дозволяє заздалегідь концентрувати сили в зонах ризику.
@@ -1597,11 +1683,11 @@ body {
         <div class="inno-card-body">
           <div class="inno-row">
             <span class="inno-row-icon">⚙️</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Суть:</span> БПЛА класу MALE висотою 3 000 м забезпечує захищений радіозв'язок між підрозділами на площі 150 км² при відмові наземної інфраструктури.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Приклад</span> БПЛА класу MALE висотою 3 000 м забезпечує захищений радіозв'язок між підрозділами на площі 150 км² при відмові наземної інфраструктури.</div>
           </div>
           <div class="inno-row">
             <span class="inno-row-icon">🎯</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Проблема:</span> Втрата зв'язку між підрозділами при масштабних НС або руйнуванні веж зв'язку.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Завдання</span> Втрата зв'язку між підрозділами при масштабних НС або руйнуванні веж зв'язку.</div>
           </div>
           <div class="inno-dsns">
             <strong>Потенціал для ДСНС:</strong> Вкрай актуально для координації в постраждалих від обстрілів районах із зруйнованою інфраструктурою зв'язку.
@@ -1625,11 +1711,11 @@ body {
         <div class="inno-card-body">
           <div class="inno-row">
             <span class="inno-row-icon">⚙️</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Суть:</span> Легкий (8 кг) карбоновий екзоскелет збільшує підйомну силу рятувальника до 180 кг і знижує навантаження на хребет на 60% при роботі у завалах.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Приклад</span> Легкий (8 кг) карбоновий екзоскелет збільшує підйомну силу рятувальника до 180 кг і знижує навантаження на хребет на 60% при роботі у завалах.</div>
           </div>
           <div class="inno-row">
             <span class="inno-row-icon">🎯</span>
-            <div class="inno-row-content"><span class="inno-row-lbl">Проблема:</span> Травматизм особового складу при деблокуванні постраждалих під завалами.</div>
+            <div class="inno-row-content"><span class="inno-row-lbl">Завдання</span> Травматизм особового складу при деблокуванні постраждалих під завалами.</div>
           </div>
           <div class="inno-dsns">
             <strong>Потенціал для ДСНС:</strong> Доцільно вивчити для підрозділів USAR, що працюють на зруйнованих об'єктах після ракетних ударів.
@@ -1645,7 +1731,7 @@ body {
 
     <!-- ── ДОПОМОГА ПАРТНЕРІВ ── -->
     <div class="sec-title" style="margin-top:8px;">Допомога партнерів (Верифікація та Моніторинг)</div>
-    <div class="top5-label">Зведений підсумок поставок за добу</div>
+    <div class="top5-label">Передачі техніки у повідомленнях за добу</div>
 
     <div class="partner-summary">
       <div class="partner-sum-card">
@@ -1779,7 +1865,7 @@ body {
     <div class="sec-title" style="margin-top:8px;">Моніторинг ворожих медіа та пропаганди</div>
 
     <!-- 1. ВОЄННІ ДІЇ / НС на ТОТ та рф -->
-    <div class="enemy-sec-title red">💥 1. Воєнні дії та надзвичайні події в рф та на ТОТ</div>
+    <div class="enemy-sec-title red">💥 1. Повідомлення про надзвичайні події в РФ та на ТОТ</div>
 
     <div class="enemy-card">
       <div class="enemy-card-head">
@@ -1860,7 +1946,7 @@ body {
     </ul>
 
     <!-- 3. ПРОПАГАНДИСТСЬКІ ТРЕНДИ -->
-    <div class="enemy-sec-title dark">⚠️ 3. Ключові пропагандистські тренди доби</div>
+    <div class="enemy-sec-title dark">⚠️ 3. Перевірка повідомлень і спростування</div>
 
     <div class="prop-card">
       <div class="prop-num">1</div>
@@ -1946,7 +2032,8 @@ body {
     </div>
 
     <!-- SENTIMENT BAR -->
-    <div class="top5-label">Загальний сентимент публікацій</div>
+    <div class="top5-label">Загальний тон публікацій</div>
+    <div class="tone-note">—</div>
     <div class="sentiment-wrap">
       <div class="sentiment-bar">
         <div class="sent-pos" style="width:62%"></div>
@@ -1961,7 +2048,7 @@ body {
     </div>
 
     <!-- CRISIS MONITORING -->
-    <div class="top5-label">Антикризовий моніторинг · Виявлені кризові прояви</div>
+    <div class="top5-label">Антикризовий моніторинг</div>
 
     <!-- HIGH -->
     <div class="crisis-card">
