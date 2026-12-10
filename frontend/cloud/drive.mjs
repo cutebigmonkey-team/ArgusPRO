@@ -705,10 +705,12 @@ async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
     step='sequence';
     const snapshot=await read(base,head,async cursor=>{
       step='page_read';
-      // Keep the verified suffix in this journal traversal when a single
-      // immutable page times out. A second failure still yields a partial view.
-      const value=await readPage(cursor).catch(error=>{
-        if(error?.status!==408)throw error;
+      // Retry just this immutable page once. Never retry access failures,
+      // rate limits or bad checksums here. Retain the same session guard.
+      const value=await readPage(cursor).catch(async error=>{
+        if([502,503,504].includes(error?.status)){
+          await new Promise(resolve=>setTimeout(resolve,1000));
+        }else if(error?.status!==408)throw error;
         assertSession();
         return readPage(cursor);
       });

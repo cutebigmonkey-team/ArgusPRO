@@ -173,8 +173,8 @@ async function journalFixture(t,failures){
   return {drive,reads,progress,read:()=>drive.readArchive(Promise.resolve(base),p=>progress.push(p.verified))};
 }
 
-for(const failure of [408,'abort']){
-  test('full replay retries only the timed-out page once ('+failure+')',async t=>{
+for(const failure of [408,'abort',503]){
+  test('full replay retries only the transiently failed page once ('+failure+')',async t=>{
     const {read,reads,progress}=await journalFixture(t,[failure]);
     const result=await read();
     assert.deepEqual(reads,['lookup','head',3,2,2,1]);
@@ -184,7 +184,7 @@ for(const failure of [408,'abort']){
   });
 }
 
-for(const [failures,reason] of [[[408,408],'page_read_http_408'],[[408,'corrupt'],'checksum'],[[403],'page_read_http_403']]){
+for(const [failures,reason] of [[[408,408],'page_read_http_408'],[[408,'corrupt'],'checksum'],[[503,'corrupt'],'checksum'],[[429],'page_read_http_429'],[[403],'page_read_http_403']]){
   test('full replay keeps verified data after '+failures.join(' then '),async t=>{
     const {read,reads,progress}=await journalFixture(t,[...failures]);
     const result=await read();

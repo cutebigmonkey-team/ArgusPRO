@@ -27,26 +27,51 @@ export function createJournal() {
     if(!head && last) return verified(base,'missing_head');
     if(head && (head.last<last || (head.last===last && head.sha!==digest))) return verified(base,'gap');
     if(head && head.last!==last) {
-      const resume=pending && pending.base===base && pending.last===last && pending.digest===digest &&
-        ['id','sha','first','last'].every(key=>pending.head[key]===head[key]) ? pending : null;
-      const latestById=resume?.latestById ?? new Map();
+      const compatible=pending && pending.base===base && pending.last===last && pending.digest===digest;
+      const matches=ref=>['id','sha','first','last'].every(key=>pending.head[key]===ref[key]);
+      const resume=compatible && matches(head) ? pending : null;
+      let prior=compatible && head.last>pending.head.last ? pending : null;
+      let latestById=resume?.latestById ?? new Map();
       let pages=resume?.pages ?? 0, nextUpdated=resume?.nextUpdated;
       let cursor=resume?.cursor ?? head, expected=cursor.last;
       const total=head.last-last;
-      const report=()=>onProgress?.({verified:head.last-expected,total,pages});
+      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})});
       if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
            !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
            cursor.last!==expected || cursor.first<=last || cursor.first>expected) return verified(base,'incomplete');
+        // New publications may have arrived during a long read. Only a
+        // verified previous pointer matching every field of the old head
+        // proves that the staged pages belong to this longer chain.
+        if(prior && expected<=prior.head.last){
+          if(matches(cursor)){
+            // Preserve the newest payload and the earliest insertion order.
+            for(const [id,entry] of latestById){
+              const older=prior.latestById.get(id);
+              if(older)entry.first=older.first;
+              prior.latestById.set(id,entry);
+            }
+            latestById=prior.latestById;
+            pages+=prior.pages;
+            cursor=prior.cursor;
+            const skipped=expected-cursor.last;
+            expected=cursor.last;
+            prior=null;
+            report(skipped);
+            continue;
+          }
+          prior=null;
+        }
         let page;
         try {page=await load(cursor);}
         catch(error) {
           const status=error?.status;
-          if(pages && (status===408 || status===429 || (status>=500 && status<600) || (!status && error?.network===true))){
+          if(status===408 || status===429 || (status>=500 && status<600) || (!status && error?.network===true)){
             // One session-only continuation, using the existing deduplicated
             // rows. The failing page still needs its normal integrity checks.
-            interrupted={base,last,digest,head:{...head},cursor:{...cursor},latestById,pages,nextUpdated};
+            if(prior)interrupted=prior;
+            else if(pages)interrupted={base,last,digest,head:{...head},cursor:{...cursor},latestById,pages,nextUpdated};
           }
           throw error;
         }
