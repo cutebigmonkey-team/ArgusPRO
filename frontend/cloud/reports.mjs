@@ -1,9 +1,10 @@
+import {dailyView} from './daily-content.mjs';
 import {assessment,recoverArchiveScores,topicLabels} from './analysis.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
-import {archiveReport,readReportComments,partnerDelivery,innovationQuote,publicFeedback,correspondenceQuote} from './archive-report.mjs';
+import {archiveReport,readReportComments,partnerDelivery,innovationQuote,publicFeedback} from './archive-report.mjs';
 import {publicationTime} from './analytics-date.mjs';
 const REVIEW = '—';
-const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
+const PERIODS = Object.freeze({daily:'24h'});
 const text = value => typeof value === 'string' ? value : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
 const date = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'}) : REVIEW;
@@ -32,7 +33,6 @@ function reportFlag(stats,key,field=key) {
   return Number.isFinite(known) && known<stats.posts ? count+' (оцінено '+known+' із '+stats.posts+')' : count;
 }
 const staticDaily = '.doc-title,.doc-org,.sec-title,.card-lbl,.top5-label,.post-num,thead th,.rank,.spk-row-lbl,.pn-head,.pn-head-icon,.inno-row-icon,.inno-row-lbl,.partner-row-lbl,.enemy-sec-title,.enemy-row-icon,.enemy-row-lbl,.prop-num,.sm-platform-head,.sm-stat-lbl';
-const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead th,.lbl,.ev-n,.risk-hd,.box-hd';
 
 // Match the registry fields used for media attribution. Ignore health,
 // polling timestamps and other unrelated changes to a source.
@@ -45,7 +45,7 @@ function reportSourceRevision(sources){
 // Ignore catalog timestamps and unrelated scores so routine workspace
 // refreshes do not keep rebuilding the document.
 function reportScoreRevision({snapshot,analysis},cutoff) {
-  const end=cutoff.getTime(),start=end-7*86400000,rows=new Map();
+  const end=cutoff.getTime(),start=end-86400000,rows=new Map();
   for(const post of uniqueArchivePosts(snapshot.items)){
     if(post.sample || !assessment(analysis,post.id))continue;
     const at=publicationTime(post.published_at || post.publishedAt);
@@ -57,10 +57,9 @@ function reportScoreRevision({snapshot,analysis},cutoff) {
   return JSON.stringify([...rows].sort(([a],[b])=>a.localeCompare(b)));
 }
 
-// Keep the latest real revision before filtering by time. Both templates
-// can share this window instead of indexing the whole archive four times.
+// Keep the latest real revision before filtering by time.
 function reportWindow(snapshot,cutoff){
-  const end=cutoff.getTime(),start=end-7*86400000;
+  const end=cutoff.getTime(),start=end-86400000;
   const items=uniqueArchivePosts(snapshot.items).filter(post=>{
     const at=publicationTime(post.published_at || post.publishedAt);
     return Number.isFinite(at) && at>=start && at<=end;
@@ -262,7 +261,8 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
 // Replace EVERY non-label text node before the document can be displayed;
 // otherwise the sample template contains plausible but fictitious incidents.
 export function cleanTemplate(doc, template) {
-  const keep = template === 'daily' ? staticDaily : staticZvit;
+  if(template!=='daily')throw new Error('Невідомий шаблон довідки');
+  const keep=staticDaily;
   let id = 0;
   const walker = doc.createTreeWalker(doc.body,4), nodes=[];
   while(walker.nextNode()) nodes.push(walker.currentNode);
@@ -271,7 +271,6 @@ export function cleanTemplate(doc, template) {
     const parent=node.parentElement;
     if (!node.textContent.trim() || parent.closest(keep)) continue;
     const key='field-'+(++id);
-    if(parent.matches('.p-name'))parent.dataset.office=node.textContent.split('[')[0].trim();
     if(parent.matches('.post-img-placeholder')){node.textContent='';continue;}
     node.textContent=seen.has(parent)?'':REVIEW;
     seen.add(parent);
@@ -293,10 +292,6 @@ export function cleanTemplate(doc, template) {
     if(label.closest('.inno-dsns'))direct(label,'Потенціал для ДСНС:');
     else direct(label,'Фактчекінг:');
   }
-  // The original Zvit footer attributes data to YouScan; this is a data-source
-  // field, not a heading. Never misattribute ARGUS statistics to another system.
-  set(doc,'.fn','Джерело: ARGUS');
-  set(doc,'.nt-foot','');
   return doc;
 }
 function direct(el,value) {
@@ -323,7 +318,7 @@ function excerpt(post) {
 function dailyMentions(evidence,negative){
   const rated=negative?evidence.negative:evidence.positive;
   const examples=negative?evidence.publicComplaints:evidence.publicThanks;
-  return [...new Set([...rated,...(examples||[])])];
+  return [...new Set([...rated,...(examples||[]),...(negative?evidence.editorialRisks||[]:[])])];
 }
 const crisisExamples=e=>[...new Set([...e.critical,...e.complaints,...(e.publicComplaints||[])])];
 function feedbackExample(post){
@@ -372,7 +367,10 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const coverage=partial?' · За завантаженими публікаціями':'';
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString())+coverage;
   if(template==='daily') {
-    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at)+'\n'+coverageLine(s));
+    report=dailyView(report,items);
+    const references=report.daily?.references||[];
+    const note=references.length?'\nДобірку доповнено відкритими джерелами. Показники розраховано лише за архівом ARGUS.':'';
+    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at)+'\n'+coverageLine(s)+note);
     for(const field of doc.querySelectorAll('.doc-date'))field.style.whiteSpace='pre-line';
     if(Number.isFinite(s.media_mentions_lower_bound) && (!partial || s.media_articles>0)){
       const mentions=partial && !s.media_mentions_lower_bound?'0 у вибірці':(partial?'≥ ':'')+s.media_mentions_lower_bound;
@@ -385,18 +383,25 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       doc.querySelectorAll('.card-val')[3].title='Найбільше опубліковане охоплення одного допису за період';
     }
     const topics=report.daily_topics || report.topics || [];
-    const represented=new Set(topics.map(t=>t.post_id));
-    const otherPosts=(report.recent || []).filter(id=>!represented.has(id));
+    const overview=topics.map(t=>(topicLabels[t.topic]||'Інше')+' ('+t.count+')');
+    set(doc,'.daily-topics',overview.length?'Теми за кількістю публікацій — '+overview.join(', ')+'.':'Теми за період не визначено.');
+    const events=report.daily?.events||topics.map(t=>({id:t.post_id}));
     [...doc.querySelectorAll('.post-card')].forEach((card,i)=>{
-      const topic=topics[i], p=items.get(topic?topic.post_id:otherPosts[i-topics.length]);
-      if(!p){card.hidden=i>0;if(!i)set(card,'.post-title','Теми за період не визначено');return;}
-      set(card,'.post-title',topic?(topicLabels[topic.topic] || REVIEW):headline(p));
-      set(card,'.post-text',excerpt(p));set(card,'.post-source',text(p.source_name)||p.platform);
-      set(card,'.post-date',date(p.published_at || p.publishedAt));set(card,'.post-mentions',topic?'Дописи: '+topic.count:p.platform);
-      set(card,'.post-footer span:last-child',safeUrl(p.url)?new URL(p.url).hostname:REVIEW);
-      const source=card.querySelector('.post-footer span:last-child');if(source)source.title=safeUrl(p.url);
+      const event=events[i],p=items.get(event?.id);
+      if(!p){card.hidden=i>0;if(!i)set(card,'.post-title','Подій за період не виявлено');return;}
+      const ref=report.citations?.get(p.id),source=ref||p;
+      set(card,'.post-title',event.title||headline(p));
+      set(card,'.post-text',p.reportExcerpt&&!ref?excerpt(p):event.summary||excerpt(p));
+      set(card,'.post-source',text(source.source_name)||p.platform);
+      const stamp=source.published_at||p.publishedAt,fullDate=date(stamp);
+      set(card,'.post-date',fullDate===REVIEW?REVIEW:new Date(stamp).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'}));
+      const when=card.querySelector('.post-date');
+      if(when)when.title=fullDate;
+      set(card,'.post-mentions',event.location||p.platform);
+      sourceLink(card,'.post-footer a',source);
+      if(safeUrl(source.url))set(card,'.post-footer a','Джерело');
     });
-    const speakers=(report.speakers||[]).filter(person=>/ДСНС/iu.test(person.role));
+    const speakers=report.speakers||[];
     [...doc.querySelectorAll('.spk-rating tbody tr')].forEach((row,i)=>{
       const person=speakers[i];if(!person)return;
       set(row,'td strong',person.name);set(row,'td',person.role,2);set(row,'.mentions',person.count);
@@ -409,8 +414,9 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       set(card,'.spk-count','Публікацій: '+person.count);
       for(const [n,id] of person.ids.entries()){
         const p=items.get(id);if(!p)continue;
-        if(!n)set(card,'.spk-row-val',headline(p),0);
-        set(card,'.spk-theses li',excerpt(p),n);
+        const statement=report.citations?.get(id)?.speaker;
+        if(!n)set(card,'.spk-row-val',statement?.[2]||headline(p),0);
+        set(card,'.spk-theses li',statement?.[3]||excerpt(p),n);
         const li=card.querySelectorAll('.spk-sources li')[n];if(li)sourceLink(li,'a',p);
       }
     });
@@ -422,8 +428,9 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       for(const [n,card] of [...col.querySelectorAll('.pn-card')].entries()){
         const post=items.get(ids[n]);
         if(!post || rated.includes(post.id))continue;
-        set(card,'.pn-card-title',i?'Публічна скарга · позиція автора':'Публічна подяка');
-        set(card,'.pn-card-text',excerpt(feedbackExample(post)));
+        const ref=report.citations?.get(post.id),comment=i?ref?.risk:ref?.thanks;
+        set(card,'.pn-card-title',comment?.[0]||(i?'Публічна скарга · позиція автора':'Публічна подяка'));
+        set(card,'.pn-card-text',comment?.[1]||excerpt(feedbackExample(post)));
       }
     }
     const innovations=report.evidence.innovation.map(id=>{
@@ -432,23 +439,25 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     });
     for(const [i,card] of [...doc.querySelectorAll('.inno-card')].entries()){
       const p=innovations[i];if(!p)continue;
-      set(card,'.inno-title',headline(p));
-      set(card,'.inno-row-content',excerpt(p),0);
-      set(card,'.inno-row-content',detail(p,['проблема','завдання']),1);
-      set(card,'.inno-dsns',detail(p,['потенціал для дснс','застосування для дснс']));
-      set(card,'.inno-country',detail(p,['країна','розробник']));
+      const tech=report.citations?.get(p.id)?.technology;
+      set(card,'.inno-title',tech?.title||headline(p));
+      set(card,'.inno-row-content',tech?.summary||excerpt(p),0);
+      set(card,'.inno-row-content',tech?.task||detail(p,['проблема','завдання']),1);
+      set(card,'.inno-dsns',tech?.use||detail(p,['потенціал для дснс','застосування для дснс']));
+      set(card,'.inno-country',tech?.location||detail(p,['країна','розробник']));
       set(card,'.inno-card-footer span',[p.source_name,date(p.published_at || p.publishedAt)].filter(Boolean).join(' · '));
       sourceLink(card,'a',p);
     }
-    set(doc,'.inno-summary',innovations[0]?excerpt(innovations[0]):REVIEW);
+    const examples=innovations.filter(Boolean).slice(0,4).map(p=>report.citations?.get(p.id)?.technology?.title||headline(p));
+    set(doc,'.inno-summary',examples.length?examples.join(' · '):REVIEW);
     for(const [i,card] of [...doc.querySelectorAll('.partner-card')].entries()){
       const p=items.get(report.evidence.partners[i]);if(!p)continue;
-      const delivery=partnerDelivery(p,assessment(analysis,p.id)?.topic?.value==='partners');
+      const delivery=report.citations?.get(p.id)?.delivery||partnerDelivery(p,assessment(analysis,p.id)?.topic?.value==='partners');
       if(!delivery)continue;
       const donor=delivery.donor || detail(p,['донор','партнер','передав','передала']);
       const delivered=delivery.delivered || detail(p,['що передано','передано','допомога']);
       const recipient=delivery.recipient || detail(p,['отримувач','одержувач']);
-      const quote=excerpt({reportExcerpt:delivery.quote});
+      const quote=delivery.context||excerpt({reportExcerpt:delivery.quote});
       set(card,'.partner-donor-name',donor);
       set(card,'.partner-org',detail(p,['організація']));
       set(card,'.partner-row-val',delivered,0);
@@ -464,7 +473,7 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const row=civilRows[i];
       if(row){
         set(row,'strong',headline(p));
-        direct(row,excerpt(p));
+        direct(row,report.citations?.get(p.id)?.civil||excerpt(p));
         sourceLink(row,'a',p);
       }
     }
@@ -544,19 +553,6 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const bar=doc.querySelector(selector);
       if(bar&&s.sentiment_classified>0)bar.style.width=(100*s[key]/s.sentiment_classified)+'%';
     }
-  } else {
-    set(doc,'.ph-date',period);
-    set(doc,'.m-val',(partial && s.posts?'≥ ':'')+number(s.posts),1);
-    const interactions=s.engagement ?? s.known_interactions;
-    const lowerBound=partial || s.engagement==null;
-    set(doc,'.m-val',interactions==null?REVIEW:(lowerBound?'≥ ':'')+number(interactions),2);
-    set(doc,'.m-val',reportFlag(s,'criticism'),4);
-    if(s.negative_media!=null)set(doc,'.m-val',s.negative_media,5);
-    if(Number.isFinite(s.official_rebuttals))set(doc,'.m-val','Спростувань: '+s.official_rebuttals+(partial?' у вибірці':''),6);
-    if(Number.isFinite(s.declaration_mentions))set(doc,'.m-val','Публікацій: '+s.declaration_mentions+(partial?' у вибірці':''),7);
-    set(doc,'.m-val',percent(s.negative_percent),3);
-
-    set(doc,'table.nt thead th:nth-child(3)',period);
   }
   // Use the same evidence in the preview, printed copy and approved document.
   if(template==='daily'){
@@ -574,8 +570,17 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       const total=card.querySelector('.sm-total');
       if(total.dataset.review==='true')direct(total,'Публікацій: 0'+(partial?' у вибірці':''));
     }
+    const tone=s.post_tone,known=tone?tone.positive+tone.neutral+tone.negative:0;
+    if(known){
+      set(doc,'.tone-note','Модель визначила загальний тон '+known+' із '+s.posts+' текстів. Без оцінки — '+tone.unclassified+'. Ставлення до ДСНС наведено окремо.');
+      for(const [i,key,label,selector] of [[0,'positive','Позитивний','.sent-pos'],[1,'neutral','Нейтральний','.sent-neu'],[2,'negative','Негативний','.sent-neg']]){
+        set(doc,'.sent-lbl',label+' — '+tone[key]+' / '+known,i);
+        const bar=doc.querySelector(selector);
+        if(bar)bar.style.width=(100*tone[key]/known)+'%';
+      }
+    }else set(doc,'.tone-note',s.sentiment_classified?'Загальний тон текстів не визначено. Нижче показано лише оцінки ставлення до ДСНС.':'Поки що немає оцінок загального тону текстів.');
     completeDaily(doc,report,items,analysis);
-  }else if(doc.body?.querySelectorAll)completeWeekly(doc,report,items,analysis);
+  }
   return doc;
 }
 
@@ -611,19 +616,19 @@ function completeDaily(doc,report,items,analysis){
     if(card.hidden){hide(card);continue;}
     if(card.querySelector('.post-text').dataset.review==='true'){
       omit(card,'.post-card-top,.post-footer');
-      reason(card.querySelector('.post-text'),total?'Немає текстів для тематичного добору.':'У вибраному періоді публікацій не виявлено.');
+      reason(card.querySelector('.post-text'),total?'Підтверджених повідомлень про події за участі рятувальників не знайдено.':'У вибраному періоді публікацій не виявлено.');
     }
     missing(card,'.post-title','Тему не встановлено');
-    missing(card,'.post-footer span:last-child','Без посилання');
+    missing(card,'.post-footer a','Без посилання');
     missing(card,'.post-date','Час не вказано');
   }
-  const people=(report.speakers||[]).filter(p=>/ДСНС/iu.test(p.role));
+  const people=report.speakers||[];
   const firstRow=compact('.spk-rating tbody tr',people.length);
   const firstSpeaker=compact('.spk-card',people.length);
   if(!people.length){
     omit(firstRow,'.rank,td:nth-child(n+3)');
     firstRow.cells[1].colSpan=5;
-    reason(firstRow.querySelector('strong'),scope+' не виявлено імен спікерів разом із посадою в ДСНС.');
+    reason(firstRow.querySelector('strong'),scope+' не виявлено імен спікерів із підтвердженою посадою та коментарем про роботу рятувальників.');
     omit(firstSpeaker,'.spk-avatar,.spk-pos,.spk-count,.spk-card-body');
     reason(firstSpeaker.querySelector('.spk-name'),'Виступи без підтвердженого авторства не включено до рейтингу.');
   }
@@ -669,13 +674,23 @@ function completeDaily(doc,report,items,analysis){
     const task=list(card,'.inno-row-content')[1];
     if(task.dataset.review==='true' && /(?:до|для) гасіння|вогонь гасили/iu.test(quote||''))direct(task,' Гасіння пожежі.');
     if(task.dataset.review==='true' && quote){
-      if(/odnaleźć zaginion|namierzyli .{0,60}zaginion/iu.test(quote))direct(task,' Пошук зниклої людини.');
+      if(/Wärmebildkamera|Brandherde/iu.test(quote))direct(task,' Тепловізійний огляд будівлі після пожежі.');
+      else if(/zaginion|thermal (?:camera|drone|imaging)/iu.test(quote))direct(task,' Пошук зниклої людини.');
       else if(/(?:інформує|попереджає|сповіщає) про .{0,50}(?:погодні|метеорологічні) явища/iu.test(quote))
         direct(task,' Попередження про небезпечні погодні явища.');
       else if(/тепловіз/iu.test(quote) && /(?:обстежили|перевірили) (?:будинок|будівл|приміщення)/iu.test(quote))
         direct(task,' Тепловізійне обстеження будівлі.');
       else if(/тепловіз/iu.test(quote) && /(?:знайшли|врятували) .{0,24}(?:люд|чоловіка|жінку|дитину|дітей)/iu.test(quote))
         direct(task,' Пошук людей.');
+    }
+    const potential=card.querySelector('.inno-dsns');
+    if(potential.dataset.review==='true' && quote){
+      if(/тепловіз|Wärmebildkamera|thermal (?:camera|drone|imaging)/iu.test(quote))
+        direct(potential,' Розглянути приклад на заняттях із тепловізійного пошуку та огляду.');
+      else if(/пожежн.{0,8}робот|робот.{0,10}гасін/iu.test(quote))
+        direct(potential,' Відпрацювати на навчаннях взаємодію пожежників з оператором робота.');
+      else if(/zaginion/iu.test(quote))direct(potential,' Відпрацювати на навчаннях передачу знайденої людини медикам.');
+      else if(/погодні|метеорологічні/iu.test(quote))direct(potential,' Пояснити жителям, як отримувати офіційні попередження про небезпечну погоду.');
     }
     missing(card,'.inno-row-content',' Джерело не уточнює завдання.');
     missing(card,'.inno-dsns',' Окремої оцінки впровадження в ДСНС у повідомленні не наведено.');
@@ -707,7 +722,9 @@ function completeDaily(doc,report,items,analysis){
     const check=card.querySelector('.factcheck');
     check.style.cssText='background:#f7fafc;border-color:#cbd5e0;color:#475569';
     const note=check.querySelector('span:last-child');
-    reason(note,' Окремої незалежної перевірки в архіві не зафіксовано.');
+    const review=report.citations?.get(post?.id)?.delivery?.note;
+    if(review)direct(note,' '+review);
+    else reason(note,' Окремої незалежної перевірки в архіві не зафіксовано.');
     note.prepend(note.querySelector('strong'));
   }
 
@@ -765,194 +782,9 @@ function completeDaily(doc,report,items,analysis){
   missing(doc,'a:not([href])','Без посилання на оригінал');
 }
 
-// Only use IDs and aggregates selected for this report. The items map can
-// also contain publications outside the selected period or feed.
-function completeWeekly(doc,report,items,analysis){
-  const s=report.statistics, evidence=report.evidence, partial=report.coverage==='partial';
-  const count=s.posts, assessed=s.assessed||0, classified=s.sentiment_classified||0;
-  const scope=partial?'у завантаженій вибірці':'за звітний період';
-  const unavailable=(el,value)=>{
-    if(!el)return;
-    direct(el,value);
-    el.dataset.review='true';
-  };
-  const hide=el=>{if(el)el.style.display='none';};
-  const posts=ids=>[...new Set(ids||[])].map(id=>items.get(id)).filter(p=>p && !p.sample);
-  const stamp=p=>date(p.published_at||p.publishedAt);
-  const cite=(p,withDate=true)=>{
-    const quote=excerpt(p);
-    return [quote===REVIEW?'Текст публікації не передано':quote,withDate && stamp(p)!==REVIEW && stamp(p),
-      text(p.source_name)||text(p.sourceName)||p.platform,safeUrl(p.url)].filter(Boolean).join(' · ');
-  };
-  const rows=(elements,examples,empty)=>{
-    [...elements].forEach((el,i)=>{
-      if(examples[i])direct(el,cite(examples[i]));
-      else if(i===0)unavailable(el,empty);
-      else hide(el);
-    });
-  };
-
-  const values=doc.querySelectorAll('.m-val');
-  const reasons=[s.topic_count?'Тем у добірці — '+s.topic_count:'Тем не виділено','Кількість не передано','Без метрик','Без оцінки','Без оцінки',
-    s.media_articles?'ЗМІ без оцінки':'ЗМІ не виявлено','Спростування не перевірено','Згадки не перевірено'];
-  for(const [i,el] of [...values].entries())if(el.dataset.review==='true')unavailable(el,reasons[i]);
-  const notes=[coverageLine(s),`Оцінки TypeSafe ${scope} — ${assessed} із ${count}.`,
-    'ARGUS підраховує теми публікацій. Кількість окремих подій не встановлено.'];
-  if(classified)notes.push('Позитивних — '+s.positive+', нейтральних — '+s.neutral+', негативних — '+s.negative+'.');
-  if(s.engagement==null)notes.push(s.known_interactions!=null?'Залучення враховує тільки доступні реакції та коментарі.':'Кількість реакцій і коментарів невідома.');
-  if(Number.isFinite(s.media_articles) && Number.isFinite(s.media_mentions_lower_bound))notes.push(`Матеріалів ЗМІ в архіві — ${s.media_articles}. Зі згадками ДСНС — ${s.media_mentions_lower_bound}.`);
-  set(doc,'.fn',notes.join(' '));
-
-  for(const [i,table] of [...doc.querySelectorAll('table.nt')].entries()){
-    const tone=i?'negative':'positive', entries=report.narratives?.[tone]||[];
-    const list=entries.filter(entry=>items.has(entry.post_id));
-    // A literal public statement is an example, not an additional rating.
-    const slots=[...table.querySelectorAll('tbody tr')];
-    const examples=posts(i?evidence.publicComplaints:evidence.publicThanks)
-      .filter(p=>!list.some(entry=>entry.post_id===p.id))
-      .slice(0,Math.max(0,slots.length-list.length));
-    for(const [j,tr] of slots.entries()){
-      const entry=list[j], cells=tr.querySelectorAll('td');
-      const example=examples[j-list.length];
-      if(example){
-        direct(cells[0],(i?'Публічна скарга · позиція автора':'Публічна подяка')+' · '+cite(feedbackExample(example)));
-        direct(cells[1],'Окремий приклад');
-        direct(cells[2],'1');
-        continue;
-      }
-      if(!entry){
-        if(j){hide(tr);continue;}
-        const label=i?'негативною':'позитивною';
-        unavailable(cells[0],classified
-          ?(s[tone]?`Публікацій з ${label} оцінкою ДСНС — ${s[tone]}. Теми цих матеріалів не визначено.`
-            :`Матеріалів з ${label} оцінкою ДСНС не виявлено. Кількість публікацій із визначеною тональністю — ${classified}.`)
-          :`Тональність щодо ДСНС не визначено для жодної публікації ${scope}.`);
-        cells[0].colSpan=3;hide(cells[1]);hide(cells[2]);continue;
-      }
-      direct(cells[0],(topicLabels[entry.topic]||'Тему не визначено')+' · '+cite(items.get(entry.post_id)));
-      if(partial)unavailable(cells[1],'Вибірка неповна');
-      else direct(cells[1],new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(entry.count/7)+' публ./добу');
-      direct(cells[2],(partial?'≥ ':'')+entry.count);
-    }
-    const foot=table.nextElementSibling;
-    if(foot?.matches('.nt-foot')){
-      if(examples.length)direct(foot,(i?'Скарга сама по собі не свідчить про деструктивний наратив. ':'')+
-        'Окремі приклади наведено за текстами публікацій. Вони не змінюють статистику тональності TypeSafe.');
-      else if(list.length)direct(foot,'Групування за темою й тональністю публікацій. Встановлення наративу потребує окремого аналізу.');
-      else hide(foot);
-    }
-  }
-
-  // Template slots have different numbers of date headings and examples.
-  // Keep each date with its own source, including consecutive bullet points.
-  const roles={'міністр':'міністр внутрішніх справ','державний секретар':'державний секретар мвс',
-    'заступник міністра':'заступник міністра внутрішніх справ'};
-  const available=[...(report.speakers||[])], shown=new Set(), unquoted=new Map();
-  // The first deputy card holds one line and no metrics. Assign the most
-  // cited deputies to the largest existing slots without moving any nodes.
-  const people=[...doc.querySelectorAll('.person')];
-  const deputy=person=>person.querySelector('.p-name').dataset.office.toLocaleLowerCase('uk')==='заступник міністра';
-  const capacity=person=>person.querySelectorAll('.p-body .bi').length*2+Number(!!person.querySelector('.p-stat'));
-  const deputies=people.filter(deputy).sort((a,b)=>capacity(b)-capacity(a));
-  for(const slot of people){
-    const person=deputy(slot)?deputies.shift():slot;
-    const field=person.querySelector('.p-name'), office=field.dataset.office;
-    const name=office.toLocaleLowerCase('uk'), role=roles[name]||name;
-    const index=available.findIndex(a=>{
-      const reported=a.role.toLocaleLowerCase('uk').replace(/^заступниця /u,'заступник ');
-      return reported===role || (role==='голова нпу' && /^(?:т\.)?в\.о\. голови нпу$/u.test(reported));
-    });
-    if(index<0 && shown.has(role)){hide(person);continue;}
-    shown.add(role);
-    const speaker=index<0?null:available.splice(index,1)[0], examples=posts(speaker?.ids);
-    const reported=speaker?.role.toLocaleLowerCase('uk');
-    const title=reported==='т.в.о. голови нпу'?'Т.в.о. голови НПУ':reported==='в.о. голови нпу'?'В.о. голови НПУ':
-      reported?.startsWith('заступниця ')?'Заступниця міністра':office;
-    direct(field,speaker?title+' · '+speaker.name:office);
-    const stats=person.querySelectorAll('.val');
-    if(!speaker){
-      const page=person.closest('.page');
-      const grouped=unquoted.get(page);
-      if(grouped){
-        direct(grouped,grouped.textContent+' · '+office);
-        hide(person);continue;
-      }
-      unquoted.set(page,field);
-      for(const stat of person.querySelectorAll('.p-stat'))hide(stat);
-    }else{
-      direct(stats[0],(partial?'≥ ':'')+speaker.count);
-      if(Number.isFinite(speaker.reach_lower_bound))direct(stats[1],'≥ '+speaker.reach_lower_bound);
-      else unavailable(stats[1],'Джерело не вказало');
-    }
-    for(const [i,line] of [...person.querySelectorAll('.p-body .bi')].entries()){
-      const p=examples[i], header=line.previousElementSibling;
-      const hasDate=header?.matches('.dh');
-      if(hasDate){
-        if(p && stamp(p)!==REVIEW)direct(header,stamp(p));
-        else hide(header);
-      }
-      if(p)direct(line,cite(p,!hasDate));
-      else if(!i)unavailable(line,`У публікаціях ${scope} не знайдено прямої заяви з іменем і посадою.`);
-      else hide(line);
-    }
-  }
-
-  const highlights=posts([...(evidence.top||[]),...(evidence.critical||[]),
-    ...(report.daily_topics||[]).map(t=>t.post_id),...(evidence.partners||[]),...(evidence.innovation||[]),
-    ...(report.recent||[])]).filter(p=>assessment(analysis,p.id)?.relevance?.value!==false);
-  for(const [i,el] of [...doc.querySelectorAll('.ev')].entries()){
-    if(highlights[i])direct(el.lastElementChild,cite(highlights[i]));
-    else if(!i)unavailable(el.lastElementChild,`Повідомлень для огляду ${scope} не виявлено.`);
-    else hide(el);
-  }
-  const risks=posts(evidence.reputationRisks);
-  for(const p of posts(evidence.publicComplaints)){
-    if(!risks.some(r=>r.id===p.id))risks.push(feedbackExample(p));
-  }
-  rows(doc.querySelectorAll('.ri'),risks,classified
-    ?`Ознак репутаційного ризику за критеріями звіту не виявлено. Кількість публікацій із визначеною тональністю щодо ДСНС — ${classified}.`
-    :`Для визначення репутаційного ризику бракує оцінок тональності щодо ДСНС. Оцінено ${assessed} із ${count}.`);
-
-  const [video,tone]=doc.querySelectorAll('.page:last-of-type .txt');
-  const total=report.platforms?.find(p=>p.platform==='youtube')?.posts||0;
-  const views=report.platform_metrics?.youtube?.views;
-  const summary=[`Публікацій YouTube ${scope} — ${total}.`];
-  if(s.video_channels?.length)summary.push('За кількістю публікацій лідирують '+s.video_channels.join(', ')+'.');
-  if(views?.known)summary.push(`За ${views.known} із ${total} відео зафіксовано ${views.total} переглядів.`);
-  summary.push('Архів не містить окремого обліку телеефірів.');
-  direct(video,summary.join(' '));
-  const v=s.video_sentiment, rated=v?v.positive+v.neutral+v.negative:0;
-  if(rated){
-    const counts=`Тональність щодо ДСНС визначено для ${rated} із ${total} відео. Позитивних — ${v.positive}, нейтральних — ${v.neutral}, негативних — ${v.negative}.`;
-    direct(tone,[counts,...posts(evidence.negativeVideos).map(p=>cite(p))].join(' '));
-  }else if(total)unavailable(tone,`Для ${total} відео тональність щодо ДСНС не визначено.`);
-  else hide(tone);
-  const letters=doc.querySelector('.box-hd.yel')?.parentElement;
-  if(letters)rows(letters.querySelectorAll('.bi'),posts(evidence.correspondence).map(p=>{
-    const quote=correspondenceQuote(p);
-    return quote?{...p,reportExcerpt:quote}:p;
-  }),
-    `У відкритих публікаціях ${scope} згадок про звернення чи запити до ДСНС не знайдено. Внутрішнє листування до архіву не входить.`);
-  const attention=doc.querySelector('.box-hd.red')?.parentElement.querySelector('.bi');
-  const flags=[['Скарги','complaints','complaint'],['Критичні повідомлення','critical','critical'],['Резонанс','resonance','resonance']];
-  const indicators=flags.map(([label,key,field])=>{
-    const value=s[key]==null?REVIEW:reportFlag(s,key,field);
-    return label+' — '+(value===REVIEW?'ознаку не оцінено':value)+'.';
-  });
-  const [example]=posts([...(evidence.complaints||[]),...(evidence.critical||[]),...(evidence.resonance||[])]);
-  if(example)indicators.push(cite(example));
-  else {
-    const [complaint]=posts(evidence.publicComplaints);
-    if(complaint)indicators.push('Публічна скарга за текстом джерела. '+cite(feedbackExample(complaint)));
-  }
-  direct(attention,indicators.join(' '));
-  if(attention && flags.some(([,key])=>s[key]==null))attention.dataset.review='true';
-}
-
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
-  let completeInput=null, resumeFromWorkspace=null, selectedPeriod='daily';
-  const drafts=new Map();
+  let completeInput=null, resumeFromWorkspace=null, draft=null;
   const staleScores=candidate=>{
     const prior=Date.parse(generated.inputs.analysis?.updated_at),next=Date.parse(candidate.analysis?.updated_at);
     return Number.isFinite(prior) && Number.isFinite(next) && next<prior;
@@ -983,7 +815,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       if(completeInput || generated)resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;selectedPeriod='daily';drafts.clear();session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;session++;},
     mount(main) {
       resumeFromWorkspace=null;
       const current=session;
@@ -999,10 +831,13 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
       grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
-      let active=null, activeKey='', editable=false, ready=false, request=0, previewSize;
-      let userDraft=false, period=selectedPeriod;
+      let active=null, editable=false, ready=false, request=0, previewSize;
+      let userDraft=false;
       let editRevision=0, generationRequest=null, latestGeneration=null;
-      const capture=()=>{if(userDraft && ready && active) drafts.set(activeKey,{html:frame.contentDocument.documentElement.outerHTML,status:active.status,report:active.report,edited:active.edited});};
+      const capture=()=>{
+        if(userDraft && ready && active)
+          draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited};
+      };
       const incomplete=()=>!!active && !active.manual && !!(active.interim || active.snapshot.partial ||
         active.snapshot.live_degraded || active.report.coverage==='partial');
       const updateActions=()=>{
@@ -1022,8 +857,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         previewSize?.disconnect(); frame.style.removeProperty('height');
         frame.hidden=true;return request;
       };
-      const loadTemplate=async name=>{
-        const response=await fetch('./report-templates/'+name+'.html',{credentials:'omit'});
+      const loadTemplate=async()=>{
+        const response=await fetch('./report-templates/daily.html',{credentials:'omit'});
         if(!response.ok)throw new Error('Шаблон недоступний. Оновіть сторінку та спробуйте ще раз.');
         return new DOMParser().parseFromString(await response.text(),'text/html');
       };
@@ -1094,8 +929,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         notice.textContent='Завантаження…';
         let finalized=false, completedFromWorkspace=false;
         try {
-          const templates=waitForReport(Promise.all([loadTemplate('daily'),loadTemplate('zvit')]),15000,controller.signal);
-          const present=([dailyDoc,zvitDoc],inputs,interim,fromWorkspace=false)=>{
+          const template=waitForReport(loadTemplate(),15000,controller.signal);
+          const present=(dailyDoc,inputs,interim,fromWorkspace=false)=>{
             if(!valid() || (interim && finalized && !fromWorkspace))return;
             if(completedFromWorkspace && !fromWorkspace){
               // The workspace can finish replay before this read finishes
@@ -1107,47 +942,45 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               inputs={...previous,analysis:newer?inputs.analysis:previous.analysis,
                 commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
             }
-            const summary={}, sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
-            for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
-              const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
-              const r=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
-              summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,recent,inputs.analysis)};
-            }
-            const next=begin();drafts.clear();
-            generated={inputs,recent,changes:new WeakMap(),summary,interim,scoreRevision:reportScoreRevision(inputs,now),
+            const sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
+            const selection={period:PERIODS.daily,platform:'all',region:'all',dsns:false};
+            const report=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
+            const doc=fillReport(dailyDoc.cloneNode(true),'daily',report,recent,inputs.analysis);
+            const next=begin();draft=null;
+            generated={inputs,recent,changes:new WeakMap(),report,doc,interim,scoreRevision:reportScoreRevision(inputs,now),
               sourceRevision:reportSourceRevision(sources)};
-            userDraft=false;showGenerated(period,next);
+            userDraft=false;showGenerated(next);
             if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded ||
                 (completeInput && completeInput!==initialComplete && completeInput.snapshot!==inputs.snapshot)))resumeFromWorkspace?.();
           };
           // A timed-out replay can fail before the workspace's next refresh
           // succeeds. Upgrade this untouched draft from that verified result,
-          // keeping its original period cutoff and the selected template.
+          // keeping its original 24-hour window.
           resumeFromWorkspace=()=>{
             const ready=completeInput;
-            if(!valid() || !generated || generated.summary.daily.report.generated_at!==now.toISOString())return;
+            if(!valid() || !generated || generated.report.generated_at!==now.toISOString())return;
             const prior=generated;
             const upgrade=refreshInputs(ready,now);
             if(!upgrade && prior.sourceRevision===reportSourceRevision(reportSources()))return;
-            void templates.then(docs=>{
+            void template.then(doc=>{
               if(!valid() || ready!==completeInput || generated!==prior)return;
               if(!upgrade){
                 // Registry-only refresh: keep even a partial draft's original
                 // cutoff, scores and comments, and let the full read finish.
-                present(docs,prior.inputs,prior.interim,true);
+                present(doc,prior.inputs,prior.interim,true);
                 return;
               }
               completedFromWorkspace=true;
-              present(docs,{...upgrade,commentEvidence:generated.inputs.commentEvidence},false,true);
+              present(doc,{...upgrade,commentEvidence:generated.inputs.commentEvidence},false,true);
             }).catch(()=>{});
           };
-          const preview=async inputs=>present(await templates,inputs,true);
-          const [docs,inputs]=await Promise.all([templates,resumeCutoff?null:
+          const preview=async inputs=>present(await template,inputs,true);
+          const [doc,inputs]=await Promise.all([template,resumeCutoff?null:
             loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
           finalized=true;
           if(valid()){
             if(resumeCutoff)resumeFromWorkspace?.();
-            else present(docs,inputs,false);
+            else present(doc,inputs,false);
             if(inputs?.completeArchive){
               const failed=error=>{
                 if(!valid() || completedFromWorkspace)return;
@@ -1156,7 +989,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               };
               inputs.completeArchive().then(full=>{
                 if(!valid())return;
-                if(full)present(docs,full,false);else failed();
+                if(full)present(doc,full,false);else failed();
               }).catch(failed);
             }
           }
@@ -1173,48 +1006,32 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           generateButton.textContent='Згенерувати довідку';
         }
       };
-      const showGenerated=(name,seq=begin())=>{
-        if(!generated)return;
+      const showGenerated=(seq=begin())=>{
         approve.textContent='Затвердити та завантажити';
-        period=selectedPeriod=name;
-        const {inputs,summary}=generated;
-        const {report,doc}=summary[name];
+        const {inputs,report,doc}=generated;
         const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
-        const key=JSON.stringify([digest,inputs.snapshot.live_sha256,name,inputs.analysis?.updated_at,report.generated_at]);
-        const saved=drafts.get(key);
-        const html=saved?.html||doc.documentElement.outerHTML;
-        active={report:saved?.report||report,snapshot:inputs.snapshot,interim:generated.interim,digest,status:saved?.status||'draft'};
-        activeKey=key;
+        const html=draft?.html||doc.documentElement.outerHTML;
+        active={report,snapshot:inputs.snapshot,interim:generated.interim,digest,status:draft?.status||'draft'};
+        userDraft=!!draft;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
-        markPeriod(name);
         notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||(inputs.analysis?.incomplete?'Завантажено частину перевірених оцінок.':'');
         if(incomplete())notice.textContent+=(notice.textContent?' ':'')+'Друк і затвердження стануть доступні після завантаження повного архіву.';
       };
-      const markPeriod=name=>{
-        dailyButton.setAttribute('aria-pressed',String(name==='daily'));
-        weekButton.setAttribute('aria-pressed',String(name==='zvit'));
-      };
-      const openPeriod=name=>{
-        if(generated){showGenerated(name);return;}
+      const openDaily=()=>{
+        if(generated){showGenerated();return;}
         const seq=begin();
-        period=selectedPeriod=name;
-        markPeriod(name);
         const currentForm=()=>session===current && title.isConnected && seq===request && !generated;
-        loadTemplate(name).then(doc=>{
+        loadTemplate().then(doc=>{
           if(!currentForm())return;
-          activeKey='manual-'+name;
-          const saved=drafts.get(activeKey);
-          active={manual:true,edited:!!saved?.edited,status:saved?.status||'draft',snapshot:{items:[]},digest:null,
-            report:{template:name,origin:'manual',evidence:{}}};
-          userDraft=!!saved;
-          show(saved?new DOMParser().parseFromString(saved.html,'text/html'):cleanTemplate(doc,name),seq);
+          active={manual:true,edited:!!draft?.edited,status:draft?.status||'draft',snapshot:{items:[]},digest:null,
+            report:{template:'daily',origin:'manual',evidence:{}}};
+          userDraft=!!draft;
+          show(draft?new DOMParser().parseFromString(draft.html,'text/html'):cleanTemplate(doc,'daily'),seq);
         }).catch(error=>{
           if(currentForm() && !notice.textContent)notice.textContent=error.message;
         });
       };
       const generateButton=button(card,'Згенерувати довідку',()=>generate());
-      const dailyButton=button(tools,'Довідка за добу',()=>openPeriod('daily'));
-      const weekButton=button(tools,'Огляд за тиждень',()=>openPeriod('zvit'));
       const edit=button(tools,'Редагувати',()=>{
         if(!ready || !active)return;
         if(active.status==='approved'){
@@ -1229,7 +1046,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         // Approval records review of the complete draft, including visibly
         // unresolved fields; no AI inference is promoted to a verified fact.
         editRevision++;userDraft=true;active.status='approved';editable=false;editState();capture();
-        const sourceIds=new Set([...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),...(active.report.recent||[])]);
+        const sourceIds=new Set([...(active.report.daily?.events||[]).map(e=>e.id),...(active.report.daily?.references||[]).map(r=>r.archiveId).filter(Boolean),...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),...(active.report.recent||[])]);
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
           sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
@@ -1241,14 +1058,14 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Завантажити затверджену довідку';
       });
       edit.disabled=approve.disabled=print.disabled=true;
-      openPeriod(selectedPeriod);
+      openDaily();
       // Navigation disconnects the original generation's view. Rebind an
       // untouched draft for archive completion or newly verified scores, retaining
       // its original period cutoff without rereading the archive or the provider.
       if(generated){
         resumeFromWorkspace=()=>{
-          const cutoff=new Date(generated.summary.daily.report.generated_at);
-          if(current!==session || !title.isConnected || drafts.size || generationRequest || !Number.isFinite(cutoff.getTime()))return;
+          const cutoff=new Date(generated.report.generated_at);
+          if(current!==session || !title.isConnected || draft || generationRequest || !Number.isFinite(cutoff.getTime()))return;
           if(generated.sourceRevision===reportSourceRevision(reportSources()) && !refreshInputs(completeInput,cutoff))return;
           void generate(cutoff);
         };
