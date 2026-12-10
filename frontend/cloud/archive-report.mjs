@@ -20,6 +20,9 @@ const literalTopics = [
   ['weather', /повін|павод|підтоплен|негод/iu],
   ['prevention', /профілакти|запобіган|правил.{0,8}безпек/iu],
 ];
+// Rescue words also occur in recipes and other figurative uses. Without an
+// explicit service context, require an operation or a person/animal being saved.
+const rescueOperation=/рятувальн.{0,8}робот|(?:врятува[а-яіїєґ]*|порятун[а-яіїєґ]*)\s+(?:(?:\d+|одну|одного|двох|трьох|кількох)\s+)?(?:людину|людей|дитину|дітей|осіб|постраждалих|потерпілих|чоловіка|жінку|хлопчика|дівчинку|туриста|туристів|тварину|тварин|кота|котів|кошеня|кошенят|собаку|собак|пса|псів)(?=$|[^\p{L}])/iu;
 
 // Attribute statements only where a publication explicitly names the office,
 // the person and a reporting verb together. Names in passing are not speakers.
@@ -169,13 +172,14 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       if(correspondence.length<3 && /(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body))
         correspondence.push(p.id);
     }
-    if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
-    else {
-      const match=literalTopics.find(([,pattern])=>pattern.test(body));
-      if(match)addTopic(match[0],p,false);
-    }
     // International coverage often names a local rescue service rather than DSNS.
     const civilProtection=relevant || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
+    else {
+      const match=literalTopics.find(([topic,pattern])=>pattern.test(body) &&
+        (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
+      if(match)addTopic(match[0],p,false);
+    }
     if(civilProtection && a?.relevance?.value!==false){
       const transfer=/(?:передали|передав|передала|передано|отримали|отримала|отримано|подарува|donated|handed over)/iu.test(body);
       const aid=/(?:гуманітарн|допомог.{0,20}партнер|від партнерів|благодійн|міжнародн.{0,12}партнер|(?:донор|партнер)\s*:|humanitarian|donated)/iu.test(body);
