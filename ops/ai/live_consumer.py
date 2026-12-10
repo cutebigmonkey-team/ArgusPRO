@@ -21,7 +21,7 @@ from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
 from live_policy import AUTO_FORMAT, AUTOMATIC_FORMATS
 from assessment_evidence import REPORT_WINDOW_SECONDS
-from live_queue import MAX_RECEIPT, Queue, canonical, integer, seal, sha, ticket
+from live_queue import MAX_RECEIPT, SOURCE_ID, Queue, canonical, integer, seal, sha, ticket
 from typesafe import Client, NoRedirect
 
 FLAG='ARGUS_TYPESAFE_QUEUE_CONSUMER'
@@ -190,6 +190,34 @@ def fixed_client():
     return client
 
 
+def dsns_sources(archive):
+    """Scheduling hints only. Each claim still needs independent source checks."""
+    try:
+        catalog = archive.read_json('sources.json')
+    except Exception:
+        # A failed optional lookup must neither suppress individually reviewed
+        # work nor stand in for the mandatory checks before automatic egress.
+        return ()
+    if not isinstance(catalog, dict) or not isinstance(catalog.get('sources'), list):
+        return ()
+    seen, unique = set(), {}
+    for entry in catalog['sources']:
+        if not isinstance(entry, dict):
+            continue
+        source, platform = entry.get('id'), entry.get('platform')
+        if not isinstance(source, str) or not SOURCE_ID.fullmatch(source):
+            continue
+        # registered_source requires a unique source id across all platforms.
+        if source in seen:
+            unique.pop(source, None)
+            continue
+        seen.add(source)
+        if (entry.get('origin') == 'dsns' and entry.get('enabled', True) is True
+                and isinstance(platform, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,23}', platform)):
+            unique[source] = platform + ':' + source
+    return tuple(sorted(unique.values()))
+
+
 # Window functions include previously attempted rows as well as available work.
 # A successful lease increments fence, so the next tick favors less-served
 # cohorts even when an individual source continually publishes new rows.
@@ -198,23 +226,28 @@ FAIR_RANK = """
         sum(fence) OVER (PARTITION BY fresh) AS age_claims,
         sum(fence) OVER (PARTITION BY fresh,platform) AS platform_claims,
         sum(fence) OVER (PARTITION BY fresh,platform,source_id) AS source_claims,
-        fresh
+        fresh, is_dsns
     FROM scoped
 """
-# Target two claims in the last 24 hours for every one in the older report window.
+# Target two fresh claims per older claim. Alternate feeds in each age window
+# without making one feed catch up on a large historic deficit. This only
+# orders eligible candidates, so either feed can use otherwise idle slots.
 FAIR_ORDER = """CASE WHEN fresh THEN age_claims ELSE age_claims * 2 END,
-                fresh DESC, platform_claims, source_claims,
+                fresh DESC, CASE WHEN is_dsns = (mod(age_claims, 2) = 0) THEN 0 ELSE 1 END,
+                platform_claims, source_claims,
                 q.fence, q.published_at DESC, q.row_sequence DESC, q.job_key"""
 
 
-def claim_fresh(db,review):
+def claim_fresh(db,review,dsns=()):
     recurring = review.get('format') == 'argus-typesafe-consumer-recurring-v1'
     row=db.execute(f"""WITH candidate AS (
         WITH scoped AS (
             SELECT job_key,fence,
                 published_at >= extract(epoch FROM statement_timestamp())::bigint-86400 AS fresh,
                 split_part(binding->>'post_id', ':', 1) AS platform,
-                binding->>'source_id' AS source_id
+                binding->>'source_id' AS source_id,
+                (split_part(binding->>'post_id', ':', 1) || ':' || (binding->>'source_id'))
+                    IN (SELECT jsonb_array_elements_text(%s::jsonb)) AS is_dsns
             FROM {SCHEMA}.argus_typesafe_queue
             WHERE policy_sha=%s AND model_sha=%s
               AND published_at BETWEEN extract(epoch FROM statement_timestamp())::bigint-%s
@@ -232,7 +265,8 @@ def claim_fresh(db,review):
                 lease_until=clock_timestamp()+interval '90 seconds' FROM candidate
           WHERE q.job_key=candidate.job_key
           RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""",
-        (review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS,
+        (json.dumps(dsns if recurring else ()),
+         review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS,
          recurring,REPORT_WINDOW_SECONDS)).fetchone()
     return ticket(*row) if row else None
 
@@ -297,9 +331,10 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
     review_counts = {}
     status = 'no_eligible_job'
     deadline = time.monotonic() + WORK_SECONDS
+    dsns = dsns_sources(archive) if recurring and model.get('automatic_public_excerpts') in AUTOMATIC_FORMATS else ()
     for _ in range(MAX_REVIEW_CANDIDATES if recurring else 1):
         guard()
-        job = claim_fresh(db, review)
+        job = claim_fresh(db, review, dsns)
         if job is None:
             break
         status = assess_claim(db, review, model, job, archive, receipts, queue, policy,
