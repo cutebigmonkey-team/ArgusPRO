@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {createPlatformPreviewCache} from './journal.mjs';
+import {runInNewContext} from 'node:vm';
+import {createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 const sha=payload=>createHash('sha256').update(payload).digest('hex');
@@ -129,10 +130,102 @@ test('existing platform route prefers authenticated dedicated page without globa
   const workspace=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
   const dedicated=workspace.indexOf('startupSelectedPlatformPosts(path)||startupHotPosts(path)');
   assert.ok(dedicated>=0);
-  assert.ok(workspace.includes('let items=lane.items;'));
-  assert.ok(workspace.includes('hotHeadKey(startupFeedHead)===hotHeadKey(lane.head)'));
-  assert.ok(workspace.includes('const scoped=startupResponse(items,lane.head);'));
+  assert.ok(workspace.includes('let items=lane.items, head=lane.head, tail=liveWindow;'));
+  assert.ok(workspace.includes('hotHeadKey(startupFeedHead)===hotHeadKey(head)'));
+  assert.ok(workspace.includes('const scoped=startupResponse(items,head,tail);'));
   assert.ok(workspace.includes('if(!startupSelectedPlatform||'));
+});
+
+// Exercise the same synchronous request and preview handlers as the WASM app.
+// Only Drive reads and the surrounding browser shell are stubbed.
+function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
+  const workspace=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
+  const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
+  const context={
+    URL,URLSearchParams,location:{hash:'#/feed'},generation:1,initialFeedPending:true,startupFeedBlocked:false,
+    archiveDemanded:false,booted:false,onFeedRoute:()=>true,scheduleChrome(){},demandHistory(){},feedUnread:{observe(){}},
+    drive:{hasPlatformFeed:drive.hasPlatformFeed,readPlatformFeed:async platform=>lanes.get(platform)},
+    createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows,
+    sources:[],control:{preferences:()=>({})},createWorkspaceData,liveWindow,
+    startupFeedItems:index.items,startupFeedHead:index.head,response:()=>assert.fail('full archive still pending')
+  };
+  const api=runInNewContext([
+    section('function holdStartupPosts(','const unreadMax'),
+    'const app={authenticated:true,',section('  response(path) {','  archiveSnapshot() {'),'};',
+    section('function startupResponse(','function requestHotStartupFeed('),
+    '({app,platformPreview,init(hot,journal){',
+    'if(hot)startupHot={key:hotHeadKey(hot.head),feed:hot,responses:new Map()};',
+    'startupJournalPlatforms=journal;refreshStartupView();}})'
+  ].join('\n'),context);
+  api.init(hot,journal);
+  return {
+    load:platform=>api.platformPreview.request(platform),
+    page(platform='',origin='all',cursor=''){
+      context.location.hash=origin==='dsns'?'#/dsns':'#/feed';
+      const path='/api/posts?pagination=cursor&limit=50&origin='+origin+
+        (platform?'&platform='+platform:'')+(cursor?'&cursor='+encodeURIComponent(cursor):'');
+      return JSON.parse(api.app.response(path)).body;
+    }
+  };
+}
+
+test('an empty or lagging platform preview cannot hide a visible All posts result',async()=>{
+  for(const platform of ['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube']){
+    const fresh=row('fresh',platform);
+    const index=await drive.verifyRecentFeed(create({general:[fresh],dsns:[]},head(101)),now);
+    const lane=await drive.verifyPlatformFeed(platform,create({general:[],dsns:[]},head(100)),now);
+    const api=previewRoute(index,new Map([[platform,lane]]));
+    const ids=()=>api.page(platform).posts.map(p=>p.id);
+    assert.deepEqual(ids(),['fresh']);
+    await api.load(platform);
+    assert.deepEqual(ids(),['fresh'],platform);
+  }
+});
+
+test('fresh index, HOT and journal rows extend quieter lanes without changing global ranking or cursors',async()=>{
+  const platform='max';
+  const first=row('latest',platform,1000);
+  const moved=row('moved','telegram',1500);
+  const official=row('unit',platform,2000,{origin:'dsns'});
+  const index=await drive.verifyRecentFeed(create({general:[first,moved],dsns:[official]}),now);
+  const hot=await drive.verifyHotFeed(create({general:[first,moved],dsns:[official],
+    byPlatform:{max:{general:[row('hot',platform,2500)]}}}),now);
+  const journal={head:index.head,rows:new Map([[platform,[row('journal',platform,3000)]]])};
+  const older=Array.from({length:98},(_,i)=>row('older-'+i,platform,4000+i));
+  for(const checkpoint of [head(299),head()]){
+    const lane=await drive.verifyPlatformFeed(platform,create({general:[
+      {...first,text:'outdated'}, {...moved,platform}, ...older],dsns:[]},checkpoint),now);
+    const api=previewRoute(index,new Map([[platform,lane]]),{hot,journal});
+    const ids=page=>page.posts.map(p=>p.id);
+    const unfiltered=ids(api.page());
+    assert.deepEqual(ids(api.page(platform)),['latest','unit','hot','journal']);
+    await api.load(platform);
+    const p1=api.page(platform),p2=api.page(platform,'all',p1.nextCursor),p3=api.page(platform,'all',p2.nextCursor);
+    assert.deepEqual([p1,p2,p3].map(p=>p.posts.length),[50,50,2]);
+    assert.deepEqual([p1,p2,p3].flatMap(ids),['latest','unit','hot','journal',...older.map(r=>r.id)]);
+    assert.equal(p1.posts[0].text,first.text);
+    assert.deepEqual(ids(api.page(platform,'dsns')),['unit']);
+    assert.equal(api.page(platform,'general').totalMatched,101);
+    assert.deepEqual(ids(api.page()),unfiltered);
+  }
+});
+
+test('the newest verified revision wins across a platform, index, and live updates',async()=>{
+  const platform='rutube';
+  const common=row('common',platform),quiet=row('quiet',platform,2000);
+  const lane=await drive.verifyPlatformFeed(platform,create({general:[common,quiet],dsns:[]},head(110)),now);
+  for(const seq of [105,110,115]){
+    const index=await drive.verifyRecentFeed(create({general:[{...common,text:'index'}],dsns:[]},head(seq)),now);
+    for(const last of [109,113,120]){
+      const liveWindow={head:head(last),entries:[
+        {sequence:last,row:{...common,text:'tail'}},{sequence:last-1,row:{...quiet,text:'edited quiet'}}
+      ]};
+      const api=previewRoute(index,new Map([[platform,lane]]),{liveWindow});
+      await api.load(platform);
+      const text=last>Math.max(110,seq)?'tail':seq>=110?'index':'common';
+      assert.deepEqual(api.page(platform).posts.map(p=>p.text),[text,last>111?'edited quiet':'quiet'],[seq,last].join('/'));
+    }
+  }
 });
 
 test('verified undated originals reach both feeds by discovery time and keep publication unknown',async()=>{
