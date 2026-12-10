@@ -85,6 +85,45 @@ test('regional speakers stay separate from central leadership and repeated menti
   assert.ok(speakers.every(s=>/ДСНС(?: України)? [ув] /u.test(s.role)));
 });
 
+test('a colon must introduce a complete quotation by the named official',()=>{
+  const title='Голова ДСНС України Іван Коваль';
+  for(const quote of ['«Сьогодні розпочали навчання»','“Сьогодні відкрили центр”','"Дякуємо волонтерам"']){
+    const text=title+': '+quote;
+    assert.deepEqual(report([post('q',{title:text,text})]).speakers,
+      [{role:'Голова ДСНС',name:'Іван Коваль',count:1,ids:['q'],reach_lower_bound:null}]);
+  }
+  const quoted=title+': «Сьогодні відкрили центр»';
+  const invalid=[title+': пресконференція',title+': «  »',title+': «Сьогодні відкрили центр',
+    title+' «Сьогодні відкрили центр»','Не '+quoted,'Екс-'+quoted,'Екс‑'+quoted,'Екс '+quoted,'Колишній '+quoted,
+    'Не повідомив '+quoted,'Т.в.о. '+quoted,
+    'Голова ДСНС України у Львівській області Іван Коваль: «Сьогодні відкрили центр»'];
+  for(const text of invalid)assert.deepEqual(report([post('q',{text})]).speakers,[],text);
+  assert.deepEqual(report([post('q',{title:title+':',text:'«Сьогодні відкрили центр»'})]).speakers,[]);
+  const regional='Речниця ДСНС у Львівській області Анна Рибак: «Запрошуємо на навчання»';
+  assert.equal(report([post('q',{text:regional})]).speakers[0].role,'Речниця ДСНС у Львівській області');
+});
+
+test('recognize explicit speech verbs in either order and reject negation',()=>{
+  for(const [role,name,verbs] of [
+    ['Заступник міністра внутрішніх справ','Іван Коваль',['поінформував','відзначив','закликав']],
+    ['Заступниця міністра внутрішніх справ','Анна Рибак',['поінформувала','відзначила','закликала']],
+  ])for(const verb of verbs){
+    const speaker=role+' України '+name;
+    const both=[speaker+' '+verb+' громаду.', 'Про це '+verb+' '+speaker+'.'];
+    const rows=both.map((text,i)=>post(String(i),{text}));
+    assert.deepEqual(report(rows).speakers.map(s=>[s.role,s.name,s.count]),[[role,name,2]],verb);
+    for(const text of [speaker+' не '+verb+' громаду.','Не '+verb+' '+speaker+'.'])
+      assert.deepEqual(report([post('n',{text})]).speakers,[],text);
+  }
+});
+
+test('police leadership aliases share one role while acting leadership stays separate',()=>{
+  const rows=['Голова Національної поліції України','Голова Нацполіції','Голова НПУ',
+    'т.в.о. голови Національної поліції України','т. в. о. голови НПУ'].map((office,i)=>
+    post(String(i),{text:office+' Іван Коваль закликав допомогти громаді.'}));
+  assert.deepEqual(report(rows).speakers.map(s=>[s.role,s.count]),[['Голова НПУ',3],['т.в.о. голови НПУ',2]]);
+});
+
 test('reject unconnected names, negation, former officials and split-field attribution',()=>{
   const rows=['Речниця ДСНС Олена Кравчук взяла участь у зустрічі.',
     'Колишня речниця ДСНС Олена Кравчук зазначила це.',

@@ -105,6 +105,32 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         ...[...daily.querySelectorAll('.partner-card .partner-row-val')].slice(0,2).map(el=>el.textContent.trim())];
     },{templates,post});
     assert.deepEqual(partnerFields,['італійських партнерів','новий генератор','італійських партнерів','новий генератор','Рятувальники Кам’янця']);
+    const speakersCheck=await page.evaluate(async({templates,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const now=new Date('2026-10-30T12:00:00Z');
+      return ['Т.в.о.','В.о.'].map(prefix=>{
+        const snapshot={items:[
+          {...post,id:'quote',title:'❗️',text:'❗️\n🔵 Рятувальники провели навчання. Голова ДСНС України Іван Коваль: «Усі учасники впоралися».'},
+          {...post,id:'acting',text:prefix+' голови Національної поліції України Анна Кравчук закликала бути обачними.'},
+          {...post,id:'deputy',text:'Заступниця міністра внутрішніх справ України Ірина Ткач поінформувала про зустріч.'}
+        ]};
+        const render=template=>{
+          const r=archiveReport(snapshot,null,{period:template==='daily'?'24h':'7d',platform:'all',region:'all'},now);
+          const doc=new DOMParser().parseFromString(templates[template],'text/html');
+          fillReport(doc,template,r,snapshot,null);
+          return doc;
+        };
+        return [render('daily').querySelector('.spk-row-val').textContent.trim(),
+          [...render('zvit').querySelectorAll('.person:not([hidden]) .p-name')].map(el=>el.textContent.trim())];
+      });
+    },{templates,post});
+    for(const [index,[subject,names]] of speakersCheck.entries()){
+      assert.equal(subject,'Рятувальники провели навчання.');
+      assert.ok(names.includes('Голова ДСНС · Іван Коваль'));
+      assert.ok(names.includes('Заступниця міністра · Ірина Ткач'));
+      assert.ok(names.includes((index?'В.о.':'Т.в.о.')+' голови НПУ · Анна Кравчук'));
+      assert.ok(!names.includes('Голова НПУ · Анна Кравчук'));
+    }
     const coverageCheck=await page.evaluate(async({templates,post})=>{
       const {archiveReport}=await import('/archive-report.mjs');
       const {fillReport}=await import('/reports.mjs');
