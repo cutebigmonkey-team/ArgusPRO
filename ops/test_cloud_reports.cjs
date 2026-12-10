@@ -110,11 +110,11 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     // independent denominators. Verify the actual chart widths and narrative.
     const plotChecks=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
-      const example=(positives,neutral,negative,extra,labels)=>{
+      const example=(positives,neutral,negative,extra,labels,additional={})=>{
         const texts=['Дякую вам за допомогу!','Сьогодні на засіданні обговорили питання роботи комісії.',
           'Страшна трагедія. Загинули люди у жахливій пожежі.','Огляд.'];
         const items=[positives,neutral,negative,extra].flatMap((n,index)=>Array.from({length:n},(_,i)=>
-          ({...post,id:'test-'+index+'-'+i,text:texts[index]})));
+          ({...post,id:'test-'+index+'-'+i,text:texts[index],...(index===3?additional:{})})));
         const assessments=Object.fromEntries(labels.map((value,i)=>[items[i].id,{
           status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value},
             complaint:{value:false},resonance:{value:i===0},...(i<2?{critical:{value:false}}:{})}}]));
@@ -129,6 +129,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       };
       return {checked:example(1,5,4,10,Array(3).fill('not_applicable')),
         scored:example(2,6,6,6,['negative','neutral','neutral','not_applicable']),
+        recovered:example(0,1,0,1,['not_applicable'],{
+          text:'У місті відбулися заходи з нагоди дня міста.',content:'Дякую вам за допомогу!'}),
         near:example(1,27,26,6,[]),noResults:example(0,0,0,0,[])};
     },{dailyTemplate,post});
     assert.deepEqual(plotChecks.checked.general,['10,0 %','50,0 %','40,0 %']);
@@ -141,6 +143,11 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.deepEqual(plotChecks.scored.scores,['0,0 %','66,7 %','33,3 %']);
     assert.match(plotChecks.scored.title[1],/3 із 4 перевірених/);
     assert.match(plotChecks.scored.note,/порівну — по 6/);
+    assert.doesNotMatch(plotChecks.scored.note,/за заголовком/i);
+    assert.deepEqual(plotChecks.recovered.general,['50,0 %','50,0 %','0,0 %']);
+    assert.match(plotChecks.recovered.note,/За заголовком або фрагментами тексту оцінено 1 із 2/);
+    assert.deepEqual(plotChecks.recovered.scores,[]);
+    assert.deepEqual(plotChecks.recovered.checks,['50,0 %','50,0 %']);
     assert.match(plotChecks.near.note,/майже порівну \(27 і 26\)/);
     assert.deepEqual(plotChecks.noResults.bars,[]);
     for(const check of Object.values(plotChecks))assert.doesNotMatch(check.text,/NaN|Infinity|undefined/);
