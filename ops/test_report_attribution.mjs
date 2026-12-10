@@ -124,3 +124,26 @@ test('successful replacement, failed changed snapshot and authentication errors 
     await assert.rejects(load(async()=>{throw Object.assign(new Error('unauthorized'),{status});}),{status});
   }
 });
+
+test('registered newsroom profiles require the right platform and exact publisher',()=>{
+  const source={id:'regional',platform:'telegram',url:'https://t.me/suspilneternopil'};
+  const sample=post('a',{source_id:source.id,source_url:source.url});
+  assert.equal(report([sample],[source]).statistics.media_mentions_lower_bound,1);
+  assert.equal(report([sample],[]).statistics.media_mentions_lower_bound,0);
+  assert.equal(report([sample],[{...source,url:source.url+'_copy'}]).statistics.media_mentions_lower_bound,0);
+  assert.equal(report([sample],[{...source,platform:'threads'}]).statistics.media_mentions_lower_bound,0);
+  assert.equal(report([post('region',{category:'regional_media'})]).statistics.media_mentions_lower_bound,1);
+});
+
+test('only attributed broadcasts and verifiable institutional corrections are included',()=>{
+  const source={id:'notice',platform:'telegram',url:'https://t.me/centercounteringdisinformation'};
+  const correction=post('a',{source_id:source.id,source_url:source.url,
+    text:'Російські медіа поширили чутку про ДСНС. Ця інформація не відповідає дійсності.'});
+  const statement=post('b',{text:'Про це повідомила в ефірі телемарафону речниця ДСНС України Анна Коваль.'});
+  const verified=report([correction,statement],[source]);
+  assert.equal(verified.statistics.official_rebuttals,1);
+  assert.deepEqual(verified.evidence.officialCorrections,['a']);
+  assert.deepEqual(verified.speakers.map(x=>x.name),['Анна Коваль']);
+  for(const overrides of [{source_url:source.url+'_copy'},{source_match:'search_query_only'},{platform:'threads'},{text:'ДСНС запитує, це фейк?'}])
+    assert.equal(report([{...correction,...overrides}],[source]).statistics.official_rebuttals,0);
+});
