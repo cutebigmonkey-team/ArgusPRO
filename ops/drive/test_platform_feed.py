@@ -163,6 +163,7 @@ class PlatformWriterTests(RecentWriterTests):
         self.assertEqual(report['new_to_archive'],1)
 
     def test_paces_platform_writes_and_ignores_unrelated_head_updates(self):
+        rounds=(len(platform_feed.PLATFORMS)+platform_feed.PUBLISH_PER_CYCLE-1)//platform_feed.PUBLISH_PER_CYCLE
         report={}
         obj=platform_feed.name('facebook')
         calls=[]
@@ -171,7 +172,7 @@ class PlatformWriterTests(RecentWriterTests):
             if k.startswith('platform-feed-'):calls.append(k)
             return original(k,*args,**kwargs)
         with patch.object(self.store,'put',side_effect=wrapped):
-            for i in range(5):
+            for i in range(rounds):
                 self.assertIsNone(self.feed.publish_platform_feeds())
                 self.assertLessEqual(len(calls),2*(i+1))
             self.assertEqual(len(calls),len(platform_feed.PLATFORMS))
@@ -180,7 +181,7 @@ class PlatformWriterTests(RecentWriterTests):
             self.feed.deliver(package,report)
             self.assertNotEqual(before['head'],self.store.read_json(HEAD))
             self.assertEqual(report['new_to_archive'],1)
-            for _ in range(5):
+            for _ in range(rounds):
                 self.assertIsNone(self.feed.publish_platform_feeds())
             self.assertEqual(len(calls),len(platform_feed.PLATFORMS))
             self.assertEqual(before,self.store.read_json(obj))

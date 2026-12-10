@@ -553,6 +553,19 @@ class ContinuousTests(unittest.TestCase):
         with patch('continuous.time.time',return_value=now+2):loop.tick()
         self.assertEqual({job.sources[0]['id'] for job in loop.jobs.values()},{'tg-one','tg-two','slow'})
 
+    def test_paired_public_checks_share_a_process_without_combining_leases(self):
+        sources=[{'id':name,'url':url,'platform':name} for name,url in
+                 [('rutube','https://rutube.ru/channel/123'),('max','https://max.ru/Desk')]]
+        self.schedule.sync({'sources':sources},{},{'max','rutube'})
+        loop=self.loop()
+        loop.start=lambda rows,**opts:Job(rows,ready=False)
+        with patch('memory.pressure_level',return_value=('ok',{})):
+            loop.tick()
+        self.assertEqual(set(loop.jobs),{'fast-0'})
+        selected=loop.jobs['fast-0'].sources
+        self.assertEqual({s['platform'] for s in selected},{'max','rutube'})
+        self.assertEqual(len({s['_lease_token'] for s in selected}),2)
+
     def test_spool_pressure_caps_new_telegram_lanes_before_leases(self):
         sources=[{'id':name,'url':'https://fixture.example/'+name,'platform':platform}
                  for name,platform in [('tg-one','telegram'),('tg-two','telegram'),('slow','rss')]]

@@ -9,7 +9,7 @@ SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_b
 LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
 EMPTY = {'no_public_posts', 'no_new_posts'}
-SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok'}
+SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok','max','rutube'}
 # These are provider admission failures. A public reader retains its normal
 # poll interval. Paid requests still require a separate budget reservation.
 PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable',
@@ -28,6 +28,8 @@ def effective_status(record):
         # Preserve a conditional feed read and an exhausted official response.
         validated=any(
             (a.get('tool')=='x_api_v2' and a.get('status')=='no_new_posts' and a.get('pages'))
+            or (record.get('platform')=='rutube' and a.get('tool')=='rutube_channel'
+                and a.get('status')=='no_new_posts' and a.get('verified_unchanged',0)>0)
             or (a.get('tool')=='public_feed_history' and isinstance(a.get('pages'),list)
                 and any(isinstance(page,dict) and page.get('not_modified') for page in a['pages']))
             for a in attempts)
@@ -102,7 +104,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         for a in record['attempts'])
     failures = 0 if success or publisher or tiktok_partial else previous.get('consecutive_errors', 0) + 1
     quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
-    base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
+    base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok') else 5
     interval = min(base * 2**min(quiet,3), base * 5)
     # A quiet poll immediately after a publication is common for a live publisher.
     # Keep it eligible for the next tick while its confirmed publication is recent.
@@ -195,6 +197,14 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                          'last_status':attempt['status'], 'last_error_type':attempt.get('error_type'), 'last_checked_at':when, 'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
                          'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
+        if platform=='rutube' and tool=='rutube_channel':
+            from rutube_public import remember
+            engines[tool]['recent']=remember(prior,attempt,record)
+            engines[tool]['head']=previous.get('last_post_published_at')
+            published=record.get('latest_published_at')
+            if (record.get('delivery',{}).get('saved_ids') and published and
+                    (not engines[tool]['head'] or instant(published)>instant(engines[tool]['head']))):
+                engines[tool]['head']=published
     if status in LIMITED:
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):

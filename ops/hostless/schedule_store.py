@@ -22,7 +22,7 @@ ASSEMBLY_PAGE = 16
 LIVE_SOCIAL_PLATFORMS = frozenset({'facebook','instagram','tiktok','vk','x'})
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
-_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube')
+_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max')
 _BROWSER_PLATFORMS = ('facebook','threads','vk','ok','whatsapp')
 
 
@@ -364,7 +364,7 @@ class ScheduleStore:
             if len(chosen)>=limit:break
             source=sources[row['id']]
             platform=source['platform']
-            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2}.get(platform,0)
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1}.get(platform,0)
             if spacing and platform not in reader_pacing:
                 reader_pacing[platform]=self.execute(
                     'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
@@ -389,7 +389,7 @@ class ScheduleStore:
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
-                    'facebook':1,'vk':2,'ok':2,'x':3}.get(platform,0)
+                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
             if free_batch:

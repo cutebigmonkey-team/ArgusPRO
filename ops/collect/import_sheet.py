@@ -75,7 +75,7 @@ def normalize(url):
             if len(targets)!=1 or not re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',targets[0]):
                 raise ValueError('instagram_public_profile_required')
             path=targets[0].rstrip('/')
-        if not re.search(r'/(?:p|reel|post|c)/',path,re.I):path=path.lower()
+        if platform!='max' and not re.search(r'/(?:p|reel|post|c)/',path,re.I):path=path.lower()
         if platform in ('instagram','tiktok','threads'):host='www.'+host
     elif host=='rutube.ru':platform='rutube'
     elif host=='mail.ru' or host.endswith('.mail.ru'):platform='mailru'
@@ -134,7 +134,7 @@ def extract(path):
     return result,audit
 
 def is_verified_profile(source):
-    return (source.get('origin') == 'general' and source.get('platform') in ('facebook','instagram','x','youtube','threads','tiktok','ok')
+    return (source.get('origin') == 'general' and source.get('platform') in ('facebook','instagram','x','youtube','threads','tiktok','ok','max','rutube')
             and any(ref.get('kind') == 'verified_public_profile' for ref in source.get('references', [])))
 
 

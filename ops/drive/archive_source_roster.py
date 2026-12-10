@@ -43,6 +43,9 @@ def publisher_url(platform, url):
     parts=urlsplit(url)
     host=(parts.hostname or '').lower().removeprefix('www.')
     path=parts.path
+    if platform=='max' and host=='max.ru':
+        match=re.fullmatch(r'/([a-zA-Z0-9_][a-zA-Z0-9_-]{2,63})/[a-zA-Z0-9_-]{11}/?',path)
+        return _address(platform,'https://max.ru/'+match[1]) if match else ''
     if platform=='telegram' and host in ('t.me','telegram.me'):
         match=re.fullmatch(r'/(?:s/)?([A-Za-z][\w]{2,63})/\d+/?',path,re.ASCII)
         return _address(platform,'https://t.me/'+match[1]) if match else ''

@@ -40,6 +40,9 @@ def profile(url):
         return None
     try:
         platform, canonical = normalize(url)
+        if platform == 'max':
+            from max_address import channel
+            return (platform, canonical) if channel({'platform':platform, 'url':url}) else None
         p = urlsplit(canonical)
         path = p.path + ('?' + p.query if p.query else '')
         if (p.hostname in ('youtu.be','vt.tiktok.com','vm.tiktok.com') or p.path.strip('/').lower() in RESERVED or

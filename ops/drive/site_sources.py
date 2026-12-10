@@ -17,6 +17,10 @@ def source_row(file):
         if not identity or not re.fullmatch(r'[\w-]{10,200}', file['id']):
             return None
         platform, canonical = identity
+        if platform == 'max':
+            from max_address import channel
+            if not channel({'platform':platform,'url':url}):
+                return None
         host = urlsplit(url).hostname
         if (platform not in ENGINES or ENGINES[platform] == 'unsupported'
                 or not re.fullmatch(r'(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,63}', host)
@@ -45,6 +49,10 @@ def site_address_key(url):
     except (ValueError,TypeError):
         return url
     host=(parts.hostname or '').lower().removeprefix('www.')
+    if host=='max.ru':
+        from max_address import channel
+        handle=channel({'platform':'max','url':url})
+        if handle:return 'max.ru/'+handle.lower()
     if host in {'t.me','web.telegram.org','telegram.me'}:
         identity=catalog_url(url)
         if identity and identity[0]=='telegram':

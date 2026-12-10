@@ -12,7 +12,7 @@ from datetime import timedelta
 from drive_store import encoded
 from recent_feed import ORIGINS, _card, epoch_us, precise_publication, supplemental_cards, include_supplements
 
-PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru')
+PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
 MAX_BYTES = 1024**2
 BACKFILL_ROWS = 16_384
 BACKFILL_SECONDS = 0.20
