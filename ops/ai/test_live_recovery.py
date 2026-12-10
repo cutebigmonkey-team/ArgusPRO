@@ -55,7 +55,10 @@ class RecoveryTest(unittest.TestCase):
                 if result['status'] != 'recovery_pending':
                     break
                 self.assertEqual(result['pages_verified'],1)
-                self.assertEqual(self.queue.cp[0],self.seed)
+                # Completing the edge proof may durably skip only the expired
+                # prefix, leaving the live page for the next fresh byte slice.
+                self.assertLess(self.queue.cp[0]['last'], self.head['first'])
+                self.assertEqual(self.queue.jobs, [])
                 if cycle == 1:
                     # Next invocation has only the records that were durably committed.
                     fresh_process = Edges()

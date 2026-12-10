@@ -17,7 +17,7 @@ import time
 import live_admission_runner as admission
 import live_consumer as consumer
 from live_queue import descriptor, seal, sha
-from live_selector import discover
+from live_selector import discover_batches
 
 
 class Gate(RuntimeError):
@@ -77,13 +77,15 @@ def preflight(review, *, admission_db, consumer_db, archive_factory,
         reader = archive_factory()
         reader.assert_private()
         actual = descriptor(reader.read_json(admission.HEAD))
-        # No enqueue, no checkpoint advancement. A changing HEAD aborts using
-        # the same bounds and validation as the actual admission runner.
-        jobs = [] if actual == expected else discover(
+        # No enqueue, recovery writes or checkpoint advancement. Verify the
+        # complete snapshot under the actual runner's existing catch-up bounds.
+        # Its 96-job SQL bound applies to transaction parts, not a whole page or
+        # the total selected jobs. Share its pure validation before any writes.
+        batches = [] if actual == expected else discover_batches(
             admission.HeadPin(reader, actual), expected, activated_at,
-            int(time.time()) if now is None else now)[1]
-        if len(jobs) > admission.MAX_SQL_ROWS:
-            raise Gate("admission_sql_work_limit")
+            int(time.time()) if now is None else now, catch_up=True,
+            job_limit=admission.MAX_SQL_ROWS)
+        proof_count = admission.validate_batches(expected,batches,activated_at)
     except Gate:
         raise
     except Exception:
@@ -113,7 +115,7 @@ def preflight(review, *, admission_db, consumer_db, archive_factory,
     except Exception:
         raise Gate("consumer_archive_or_receipt_scope_unverified") from None
     return {"status": "read_only_verified", "budget_gate": budget,
-            "new_proof_count": len(jobs), "provider_requests": 0}
+            "new_proof_count": proof_count, "provider_requests": 0}
 
 
 def report(value):

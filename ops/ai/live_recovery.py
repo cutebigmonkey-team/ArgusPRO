@@ -1,11 +1,12 @@
 """Resume a private journal proof without storing posts, skipping a gap, or resetting the queue."""
 from dataclasses import dataclass
+import re
 
 from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from assessment_reobservation import verified_page as verified_reobservations
-from feed_journal import HEAD, read_page
-from live_queue import MAX_ROWS, descriptor
-from live_selector import MAX_BYTES, MAX_TARGET_PAGES
+from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page
+from live_queue import MAX_ROWS, REOBSERVED_FORMAT, descriptor
+from live_selector import MAX_BYTES, MAX_TARGET_PAGES, page_jobs
 
 
 @dataclass(frozen=True)
@@ -80,8 +81,22 @@ class SliceReader:
     def __init__(self, archive):
         self.archive = archive
         self.remaining = MAX_BYTES
+        self.pages = {}
+        self.verified_edges = 0
+
+    def read_json(self, name):
+        # Mutable HEAD is always live. Only immutable page bytes from this
+        # bounded poll may be reused between proof and candidate selection.
+        return self.archive.read_json(name)
 
     def read_bytes(self, name, limit):
+        if not isinstance(name, str) or re.fullmatch(r'live-[a-f0-9]{64}[.]json', name) is None:
+            raise ValueError('archive_scope')
+        if name in self.pages:
+            raw = self.pages[name]
+            if len(raw) > limit:
+                raise ValueError('Archive JSON is too large')
+            return raw
         if self.remaining <= 0:
             raise SliceFull
         try:
@@ -94,13 +109,14 @@ class SliceReader:
             if len(raw) > min(limit, self.remaining):
                 raise ValueError('feed_page_size')
             self.remaining -= len(raw)
+            self.pages[name] = raw
         return raw
 
 
-def recover_prefix(archive, queue, edges, expected, head, activated, now, policy, model):
+def recover_prefix(archive, queue, edges, expected, head, activated, now, policy, model, *, meter=None):
     # A fresh capture always starts at the private writer's actual published HEAD.
     # Stored edges stand only for whole SHA-verified pages, never eligible jobs.
-    meter = SliceReader(archive)
+    meter = SliceReader(archive) if meter is None else meter
     cursor = head
     path = []
     verified = 0
@@ -121,6 +137,7 @@ def recover_prefix(archive, queue, edges, expected, head, activated, now, policy
             edge = Edge(descriptor(cursor), parent, latest)
             edges.record(edge)
             verified += 1
+            meter.verified_edges += 1
         if edge.page != cursor or edge.parent['last'] != cursor['first']-1:
             raise ValueError('recovery_edge_conflict')
         path.append(edge)
@@ -145,3 +162,64 @@ def recover_prefix(archive, queue, edges, expected, head, activated, now, policy
     if target != expected:
         queue.enqueue(expected, target, [], policy_sha256=policy, model_sha256=model)
     return target, None
+
+
+def reobserved_prefix(archive, meter, edges, expected, head, activated, now):
+    """Select historical candidates only after a complete current ancestry proof.
+
+    Unlike a whole-tail selection, this prefix does not suppress candidates
+    superseded in later pages. Only reobserved tickets may use it: the unchanged
+    consumer requires a current matching capture before reserving any budget.
+    Legacy candidates retain the whole-tail selector and its suppression rule.
+    """
+    if type(activated) is not int or type(now) is not int or not 0 < activated <= now:
+        raise ValueError('invalid_activation')
+    if archive.read_json(HEAD) != head:
+        raise ValueError('head_changed_during_scan')
+    cursor, path = head, []
+    while cursor['last'] > expected['last']:
+        if len(path) >= 8192:
+            raise ValueError('tail_page_limit')
+        if cursor['first'] <= expected['last']:
+            raise ValueError('checkpoint_inside_page')
+        edge = edges.get(cursor)
+        if edge is None or edge.page != cursor or edge.parent['last'] != cursor['first']-1:
+            raise ValueError('recovery_edge_conflict')
+        path.append(edge)
+        cursor = edge.parent
+    if cursor != expected:
+        raise ValueError('checkpoint_ancestry_mismatch')
+
+    selected = []
+    previous = expected
+    for edge in reversed(path):
+        count = edge.page['last'] - edge.page['first'] + 1
+        if count > MAX_ROWS:
+            raise ValueError('tail_row_limit')
+        if len(selected) >= MAX_REPLAY_PAGES or edge.page['last']-expected['last'] > MAX_ROWS:
+            break
+        try:
+            page = read_page(meter, edge.page)
+        except SliceFull:
+            break
+        if page['previous'] != previous or edge.parent != previous:
+            raise ValueError('recovery_edge_conflict')
+        selected.append(edge.page)
+        previous = edge.page
+        del page
+
+    batches, seen = [], {}
+    oldest = max(activated, now-REPORT_WINDOW_SECONDS)
+    for target in reversed(selected):
+        # Reuse bounded raw bytes, decode one page at a time, and revalidate
+        # its SHA/shape before deriving bindings with an explicit proof head.
+        page = read_page(meter, target)
+        jobs = page_jobs(page, target, seen, oldest, now)
+        for _, binding in jobs:
+            binding['proof_head'] = target
+        batches.append((target, list(reversed(jobs))))
+    if archive.read_json(HEAD) != head:
+        raise ValueError('head_changed_during_scan')
+    if any(binding['format'] != REOBSERVED_FORMAT for _, jobs in batches for _, binding in jobs):
+        return None
+    return list(reversed(batches))

@@ -21,7 +21,7 @@ from drive_store import DriveStore, service_from_info, valid_id
 from assessment_evidence import REPORT_WINDOW_SECONDS
 from feed_journal import HEAD
 from live_queue import MAX_ROWS, Queue, descriptor, sha, validate_jobs
-from live_recovery import RecoveryEdges, recover_prefix
+from live_recovery import RecoveryEdges, SliceFull, SliceReader, recover_prefix, reobserved_prefix
 from live_selector import MAX_JOBS, discover_batches, recent_jobs
 
 FLAG='ARGUS_TYPESAFE_ADMISSION_RUNNER'
@@ -122,8 +122,9 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None
     head=descriptor(archive.read_json(HEAD))
     if head==expected:return {'status':'up_to_date'}
     now = int(time.time()) if now is None else now
+    meter = SliceReader(archive) if catch_up and edges is not None else archive
     def select_tail(start):
-        return discover_batches(HeadPin(archive,head),start,activated_at,now,catch_up=catch_up,
+        return discover_batches(HeadPin(meter,head),start,activated_at,now,catch_up=catch_up,
                                 job_limit=MAX_SQL_ROWS if catch_up else MAX_JOBS)
 
     if catch_up and edges is not None:
@@ -131,17 +132,36 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None
         if head['last']-expected['last'] <= MAX_ROWS and not edges.overlaps(expected['last'],head['last']):
             try:
                 batches = select_tail(expected)
+            except SliceFull:
+                pass
             except ValueError as exc:
                 if exc.args not in (('Archive JSON is too large',),('tail_byte_limit',),('tail_page_limit',)):
                     raise
             else:
                 return enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at)
-        expected, pending = recover_prefix(archive,queue,edges,expected,head,activated_at,now,policy_sha,model_sha)
+        expected, pending = recover_prefix(archive,queue,edges,expected,head,activated_at,now,
+                                           policy_sha,model_sha,meter=meter)
         if pending is not None:
             return pending
         if expected == head:
             return {'status':'committed','queued':0,'eligible':0}
-    return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha,activated_at)
+        batches = reobserved_prefix(archive,meter,edges,expected,head,activated_at,now)
+        if batches is not None:
+            if not batches:
+                return {'status':'recovery_pending','pages_verified':meter.verified_edges}
+            result = enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at)
+            if batches[-1][0] != head:
+                result['remaining_rows'] = head['last']-batches[-1][0]['last']
+            return result
+    try:
+        batches = select_tail(expected)
+    except SliceFull:
+        # A newly verified/skipped prefix can consume this slice. Its durable
+        # progress permits a fresh bounded poll, never acceptance of the tail.
+        if meter.verified_edges or expected != checkpoint[0]:
+            return {'status':'recovery_pending','pages_verified':meter.verified_edges}
+        raise ValueError('tail_byte_limit') from None
+    return enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at)
 
 
 def recheck_recent(archive, queue, policy, model, now, *, edges=None):
@@ -162,12 +182,13 @@ def recheck_recent(archive, queue, policy, model, now, *, edges=None):
             'eligible': len(jobs), 'queued': queued}
 
 
-def enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at):
+def validate_batches(expected,batches,activated_at):
     # A page is an indivisible proof/cursor boundary, not an SQL transaction
     # bound. Validate the entire selection before staging any dense-page part.
     if type(MAX_SQL_ROWS) is not int or MAX_SQL_ROWS <= 0:
         raise ConfigError('admission_sql_work_limit')
     previous = descriptor(expected)
+    eligible = 0
     for target,jobs in batches:
         descriptor(target)
         if len(jobs)>MAX_ROWS:
@@ -176,7 +197,13 @@ def enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at):
             if not previous['last'] < target['first'] <= target['last'] <= previous['last']+MAX_ROWS:
                 raise ValueError('checkpoint_range')
         validate_jobs(jobs,previous,target,activated_at)
+        eligible+=len(jobs)
         previous=target
+    return eligible
+
+
+def enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at):
+    validate_batches(expected,batches,activated_at)
     eligible=queued=0
     for target,jobs in batches:
         for offset in range(0,max(1,len(jobs)),MAX_SQL_ROWS):
@@ -258,7 +285,9 @@ def child(*, catch_up=False):
                 queue = Queue(db)
                 for attempt in range(5):
                     result = poll(archive,queue,policy,model,catch_up=catch_up,edges=edges)
-                    if result['status'] != 'recovery_pending' or not result['pages_verified'] or attempt == 4:
+                    progressing = (result['status'] == 'recovery_pending' and result['pages_verified']
+                                   or result['status'] == 'committed' and result.get('remaining_rows'))
+                    if not progressing or attempt == 4:
                         break
                     report(result)
                 if catch_up and os.getenv(RECHECK) == '1' and result['status'] in ('up_to_date','committed'):
