@@ -516,6 +516,13 @@ export function fillReport(doc,template,report,snapshot,analysis) {
       set(card,'.sm-total',totals.join(' · '));
     }
     set(doc,'.pn-priority',s.assessed?`Критичні — ${reportFlag(s,'critical')}, скарги — ${reportFlag(s,'complaints','complaint')}, резонанс — ${reportFlag(s,'resonance')}.`:REVIEW);
+    // The denominator may be just one neutral publication in a large
+    // archive. Keep it next to the summary, including on printed copies.
+    const coverageLabel='Тональність визначено для '+(s.sentiment_classified || 0)+' із '+s.posts+' публікацій'+(partial?' у вибірці':'')+'.';
+    set(doc,'.pn-priority > span > strong',coverageLabel);
+    set(doc,'.pn-priority > span','');
+    set(doc,'.pn-empty',s.sentiment_classified?'Позитивних — '+s.positive+', нейтральних — '+s.neutral+', негативних — '+s.negative+'.':'');
+    set(doc,'.pn-empty strong',coverageLabel);
     for(const [i,key,label] of [[0,'positive','Позитивний'],[1,'neutral','Нейтральний'],[2,'negative','Негативний']])
       set(doc,'.sent-lbl',`${label} — ${s.sentiment_classified ? s[key]+' / '+s.sentiment_classified : REVIEW}`,i);
     for(const [selector,key] of [['.sent-pos','positive'],['.sent-neu','neutral'],['.sent-neg','negative']]){
