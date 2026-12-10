@@ -127,3 +127,84 @@ test('partial archive bytes are bound to exact catalog parts and cleared across 
  assert.deepEqual((await drive.readVerifiedBase()).items,fixture.snapshot.items);
  assert.deepEqual(fixture.reads,[3,2,3,2,1,1],'new session cannot reuse the prior session partial bytes');
 });
+
+// Exercise the full Drive consumer with a three-page immutable journal.
+const row=id=>({id,platform:'rss',text:id,files:[],observed_at:'2026-12-03T00:00:00Z'});
+const base={items:[row('compact')],packages:[]};
+const pages=new Map();
+let head=null;
+for(let n=1;n<=3;n++){
+  const bytes=JSON.stringify({items:[row('post'+n)],previous:head,updated_at:'2026-12-03T00:00:00Z'});
+  head={id:'retryFixture'+n,first:n,last:n,sha:createHash('sha256').update(bytes).digest('hex')};
+  pages.set(n,bytes);
+}
+
+async function journalFixture(t,failures){
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location={protocol:'https:',hostname:'fixture.invalid'};
+  const drive=await import('./drive.mjs?journal-page-retry');
+  drive.clearSession();
+  t.after(()=>drive.clearSession());
+  const reads=[],progress=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    const {pathname}=new URL(url);
+    if(pathname==='/api/auth/login')return Response.json({authenticated:true,username:'fixture',session_token:'fixture',expires_in:3600});
+    if(pathname==='/api/drive/named/live-feed.json'){
+      reads.push('lookup');
+      return Response.json({file:{id:'retryHead01'}});
+    }
+    if(pathname==='/api/drive/file/retryHead01/media'){reads.push('head');return Response.json(head);}
+    const n=Number(pathname.match(/^\/api\/drive\/file\/retryFixture([123])\/media$/)?.[1]);
+    assert.ok(pages.has(n),pathname);
+    reads.push(n);
+    if(n===2 && failures.length){
+      const failure=failures.shift();
+      if(failure==='logout'){
+        drive.clearSession();
+        await drive.passwordSignIn('next','fixture');
+      }
+      if(failure==='abort'||failure==='logout')throw new DOMException('Request aborted','AbortError');
+      if(failure==='corrupt')return new Response(pages.get(n)+' ');
+      return Response.json({error:'fixture'},{status:failure});
+    }
+    return new Response(pages.get(n));
+  });
+  await drive.passwordSignIn('fixture','fixture');
+  return {drive,reads,progress,read:()=>drive.readArchive(Promise.resolve(base),p=>progress.push(p.verified))};
+}
+
+for(const failure of [408,'abort']){
+  test('full replay retries only the timed-out page once ('+failure+')',async t=>{
+    const {read,reads,progress}=await journalFixture(t,[failure]);
+    const result=await read();
+    assert.deepEqual(reads,['lookup','head',3,2,2,1]);
+    assert.deepEqual(progress,[0,1,2,3]);
+    assert.equal(result.liveSequence,3);
+    assert.deepEqual(result.items.map(p=>p.id),['compact','post1','post2','post3']);
+  });
+}
+
+for(const [failures,reason] of [[[408,408],'page_read_http_408'],[[408,'corrupt'],'checksum'],[[403],'page_read_http_403']]){
+  test('full replay keeps verified data after '+failures.join(' then '),async t=>{
+    const {read,reads,progress}=await journalFixture(t,[...failures]);
+    const result=await read();
+    assert.deepEqual(reads,['lookup','head',3,...failures.map(()=>2)]);
+    assert.deepEqual(progress,[0,1]);
+    assert.equal(result.live_degraded,reason);
+    assert.deepEqual(result.items,base.items);
+  });
+}
+
+for(const failure of [401,'logout']){
+  test('full replay never retries across '+failure,async t=>{
+    const {read,reads}=await journalFixture(t,[failure]);
+    await assert.rejects(read());
+    assert.deepEqual(reads,['lookup','head',3,2]);
+  });
+}
+
+test('bounded tail preview does not retry a timed-out page',async t=>{
+  const {drive,reads}=await journalFixture(t,[408]);
+  await assert.rejects(drive.readRecentTail(),{status:408});
+  assert.deepEqual(reads,['lookup','head',3,2]);
+});
