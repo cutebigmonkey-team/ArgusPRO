@@ -29,28 +29,55 @@ function references(posts,selection,start,end,partial,rejected){
 }
 
 function dailySpeakers(people,byId,refs){
-  const result=new Map();
+  // Preserve distinct regional offices, even when two speakers share a
+  // name. A matching editorial citation and its archive row count once.
+  const result=new Map(),cited=new Map();
+  const key=(name,role)=>name+'|'+role.toLocaleLowerCase('uk')
+    .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ').replace(/ україни$/u,'');
   for(const source of refs){
     if(!source.speaker)continue;
-    const [name,role]=source.speaker;
-    const person=result.get(name)||{name,role,count:0,ids:[]};
-    person.ids.push(source.id);
-    person.count++;
-    result.set(name,person);
+    const [name,role]=source.speaker,identity=key(name,role);
+    const person=result.get(identity)||{name,role,ids:new Set()};
+    person.ids.add(source.id);
+    result.set(identity,person);
+    cited.set(name+'|'+source.id,identity);
   }
-  for(const person of people){
-    const service=/ДСНС/iu.test(person.role);
-    const ids=person.ids.filter(id=>{
+  for(const {name,role,ids} of people){
+    const service=/ДСНС|Державної служби(?: України)? з надзвичайних ситуацій/iu.test(role);
+    const eligible=ids.filter(id=>{
       const p=byId.get(id);
       return p && (service || rescue.test([p.title,p.text,p.content].join(' ')));
     });
-    if(!ids.length)continue;
-    const prior=result.get(person.name);
-    const joined=unique([...(prior?.ids||[]),...ids]);
-    const count=(service && ids.length===person.ids.length?person.count:ids.length)+joined.length-ids.length;
-    result.set(person.name,{name:person.name,role:prior?.role||person.role,count,ids:joined.slice(0,5)});
+    if(!eligible.length)continue;
+    const match=eligible.find(id=>cited.has(name+'|'+id));
+    const identity=match?cited.get(name+'|'+match):key(name,role);
+    const person=result.get(identity)||{name,role,ids:new Set()};
+    for(const id of eligible)person.ids.add(id);
+    result.set(identity,person);
   }
-  return [...result.values()].sort((a,b)=>b.count-a.count);
+  return [...result.values()].map(({name,role,ids})=>({name,role,count:ids.size,ids:[...ids].slice(0,5)}))
+    .sort((a,b)=>b.count-a.count);
+}
+
+// Only first-party service notices qualify here. Keep them separate from
+// named speakers and TypeSafe scores. Rows are already ordered newest first.
+function serviceStatements(posts,events){
+  const ids=[],publishers=new Set(),seen=new Set(),used=new Set(events.map(e=>e.id));
+  for(const post of posts){
+    if(post.origin!=='dsns' || used.has(post.id) || !address(post.url))continue;
+    const source=String(post.source_name||post.sourceName||'').trim();
+    if(!source||publishers.has(source))continue;
+    const content=[post.text,post.content,post.title].find(v=>typeof v==='string'&&v.trim().length>=32);
+    if(!content)continue;
+    const key=content.slice(0,500).toLocaleLowerCase('uk').replace(/https?:\/\/\S+/gu,'')
+      .replace(/[^\p{L}\d]+/gu,' ').trim();
+    if(seen.has(key)||!/попереджа|наголошу|нагаду|інформує|поясн|звертає|заклика|повідомля|рекоменду|провел|рятувальни|допомогли|ліквідува|врятува|загасил|евакуюва|пожежн/iu.test(key)||
+       /реклам|збір коштів|підпишіться на канал|номер картки/iu.test(key))continue;
+    ids.push(post.id);
+    seen.add(key);publishers.add(source);
+    if(ids.length===3)break;
+  }
+  return ids;
 }
 
 // The caller has already de-duplicated archive revisions and applied the
@@ -77,7 +104,9 @@ export function dailyContent(rows,selection,start,end,partial,people,score){
       [p.title,p.text,p.content].some(v=>typeof v==='string' && /\p{L}/u.test(v)));
     if(p)events.push({id:p.id});
   }
-  return {events,references:refs,speakers:dailySpeakers(people,byId,refs)};
+  const speakers=dailySpeakers(people,byId,refs);
+  const statements=speakers.length?[]:serviceStatements(posts,events);
+  return {events,references:refs,speakers,statements};
 }
 
 // Project the selected examples into the existing slots. The original

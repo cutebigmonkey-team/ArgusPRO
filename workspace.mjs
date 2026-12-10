@@ -20,7 +20,17 @@ const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
 const reports = createReportsController(workspaceReportInputs(drive,error=>ArgusCloud.logout(error.message),async()=>{
-  if(startupFeedItems?.length)return {items:startupFeedItems,head:startupFeedHead};
+  // The global prefix can omit quieter platforms. Offer already verified
+  // projections to the partial report without requesting each lane again.
+  const projections=[];
+  if(startupHot?.feed)projections.push(startupHot.feed);
+  if(startupJournalPlatforms)projections.push({head:startupJournalPlatforms.head,byPlatform:startupJournalPlatforms.rows});
+  for(const platform of new Set([...platformResponses.keys(),startupSelectedPlatform])){
+    const lane=platformPreview.peek(platform);
+    if(lane?.head)projections.push(lane);
+  }
+  if(startupFeedItems?.length)return {items:startupFeedItems,head:startupFeedHead,projections};
+  if(projections.length)return {items:[],projections};
   const envelope=await feedCache.read();
   if(!envelope)return null;
   try {return await drive.verifyRecentFeed(envelope);}
