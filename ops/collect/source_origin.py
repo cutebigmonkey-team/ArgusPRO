@@ -69,8 +69,10 @@ class SourceOrigins:
         return candidates.pop() if len(candidates) == 1 else 'unknown'
 
 
-def public_catalog():
+def public_catalog(*, active_channels=None):
     catalog=json.loads(Path(__file__).with_name('sources.json').read_bytes())
+    if active_channels is not None and not active_channels:
+        return catalog
     # Include independently verified public MAX channels without depending
     # on a workbook reimport. Preserve existing IDs and channel aliases.
     channels=json.loads(Path(__file__).with_name('public-max-publishers.json').read_bytes())
@@ -80,6 +82,8 @@ def public_catalog():
         key=channel_key(row)
         if not key or key[0]!='max' or row.get('origin')!='general' or not is_catalog_addition(row):
             raise ValueError('invalid_public_max_publisher')
+        if active_channels is not None and (row['id'],key) not in active_channels:
+            continue
         if key not in known and row['id'] not in identities:
             catalog['sources'].append(row)
             known.add(key)
@@ -89,7 +93,12 @@ def public_catalog():
 
 def catalog_origins(store, *, register=False, site_sources=()):
     catalog = store.read_json('sources.json')
-    shipped = public_catalog()
+    # Extra publishers are owned by the Hostless supervisor. Archive-only
+    # import and reclassification must not enrol them. Bind both ID and URL
+    # to the enabled, reconciled roster. Never grant that right to a post.
+    active={(s['id'],key) for s in site_sources if s.get('platform')=='max'
+            and s.get('enabled') is True and s.get('id') and (key:=channel_key(s))}
+    shipped = public_catalog(active_channels=active)
     # A newly submitted channel may already be leased before it is in
     # sources.json. Only trust site rows from the supervisor, never the post.
     submitted=[s for s in site_sources if s.get('platform') in ('max','rutube')
