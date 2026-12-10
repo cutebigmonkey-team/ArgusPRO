@@ -357,6 +357,46 @@ class IndexedJournalTests(unittest.TestCase):
             self.assertIn('analytics_deferred_until_delivery',monitor.get('maintenance_skipped',[]))
         finally:restored.close()
 
+    def test_oversized_optional_snapshot_preserves_delivery_and_monitor(self):
+        from drive_store import EncodedSizeLimit
+        self.feed.catalog={'sources':[self.source]}
+        self.feed.deliver(self.package(1),self.report())
+        self.feed.pages=120
+        report={**self.report(),'new_to_archive':1}
+        before=(self.store.read_json('catalog.json'),self.store.read_json(HEAD),
+                self.feed.pages,self.feed.bytes,self.feed.compacted)
+        with patch('drive_store.PART_BYTES',8),patch('drive_store.MAX_PARTS',1), \
+                patch.object(self.feed,'compact',wraps=self.feed.compact) as compact, \
+                patch.object(self.feed.cursor,'compact',wraps=self.feed.cursor.compact) as cursor:
+            for _ in range(2):
+                monitor=self.feed.maintenance(report)
+                self.assertIn('feed_compaction_size_limit',monitor['maintenance_skipped'])
+                self.assertEqual(self.store.read_json('monitor.json')['incremental']['run_id'],'test')
+            compact.assert_called_once_with()
+            self.assertEqual(cursor.call_count,2)
+            with self.assertRaises(EncodedSizeLimit):
+                self.feed.compact(force=True)
+        self.assertEqual(before,(self.store.read_json('catalog.json'),self.store.read_json(HEAD),
+                                 self.feed.pages,self.feed.bytes,self.feed.compacted))
+        self.feed.deliver(self.package(2),self.report())
+        restored=IndexedFeedJournal(self.store)
+        try:
+            self.assertEqual(list(restored.snapshot['items']),list(self.feed.snapshot['items']))
+            self.assertEqual(restored.index.count(),3)
+        finally:restored.close()
+        self.feed._compact_retry_at=0
+        self.assertNotIn('feed_compaction_size_limit',self.feed.maintenance(report).get('maintenance_skipped',[]))
+        self.assertEqual(self.feed.pages,0)
+
+    def test_oversize_recovery_does_not_mask_other_maintenance_errors(self):
+        from drive_store import EncodedSizeLimit
+        with patch.object(self.feed,'compact',side_effect=ValueError('unexpected_snapshot')):
+            with self.assertRaisesRegex(ValueError,'unexpected_snapshot'):
+                self.feed.maintenance(self.report())
+        with patch.object(self.feed.cursor,'compact',side_effect=EncodedSizeLimit(1,2)):
+            with self.assertRaises(EncodedSizeLimit):
+                self.feed.maintenance(self.report())
+
     def test_ambiguous_head_retry_never_reloads_full_archive(self):
         package=self.package(1);report=self.report();write=self.store.json;lost=[False]
         def lose(name,value,mutable=False):
