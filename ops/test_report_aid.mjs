@@ -54,6 +54,52 @@ test('innovation uses the cited test sentence, preserving report scope and exclu
   assert.deepEqual(report([post(direct,{published_at:'2026-12-08T10:00:00Z'})]).evidence.partners,[]);
 });
 
+test('attribute actual use of a rescue robot in either word order',()=>{
+  for(const quote of [
+    'До гасіння залучили модульного наземного пожежного робота.',
+    'Рятувальники, дві машини та пожежний робот — такі сили залучили до боротьби з пожежею в місті.',
+    'ДСНС застосувала пожежного робота для гасіння будівлі.',
+    'Для порятунку людей рятувальники використали рятувального робота.',
+    'Firefighters deployed a firefighting robot to extinguish a warehouse fire.',
+  ]){
+    const p=post('Хроніка. '+quote+' Подробиці далі.');
+    assert.equal(innovationQuote(p),quote);
+    assert.deepEqual(report([p]).evidence.innovation,[p.id]);
+    assert.deepEqual(report([p],score('other',false)).evidence.innovation,[]);
+  }
+});
+
+test('an innovation label cannot turn a planned or denied robot deployment into evidence',()=>{
+  for(const text of ['До гасіння залучили три бригади. Пожежного робота не було.',
+    'ДСНС планує залучити пожежного робота для гасіння.',
+    'Рятувальники не застосували пожежного робота для гасіння.',
+    'До гасіння залучили пожежного робота?',
+    'До гасіння залучили техніку, але пожежного робота ще чекають.',
+    'До гасіння залучили людей і замовили пожежного робота.',
+    'Для гасіння використали макет пожежного робота.',
+    'ДСНС отримала пожежного робота для майбутніх виїздів.',
+    'Firefighters might have used a firefighting robot to extinguish the fire.']){
+    assert.equal(innovationQuote(post(text)),undefined);
+    for(const analysis of [null,score('innovation')])
+      assert.deepEqual(report([post(text)],analysis).evidence.innovation,[],text);
+  }
+  for(const text of ['ДСНС залучила людей до роботи. Тривають пожежні роботи.',
+    'Рятувальники застосували новий метод роботи для гасіння пожежі.'])
+    assert.deepEqual(report([post(text)]).evidence.innovation,[]);
+});
+
+test('collapse matching accounts of a deployment only in the innovation cards',()=>{
+  const quote='До гасіння залучили пожежного робота.';
+  const first=post('У Львові загорівся склад. '+quote+' Виклик о 10:05. Ліквідовано о 11:35.',{origin:'dsns'});
+  const again=post('Пожежний робот — такі сили залучили до боротьби з пожежею у Львові. Час 10:05 та 11:35.',
+    {id:'tg:2',platform:'telegram',published_at:'2026-12-10T08:56:00Z'});
+  const other=post(first.text.replace('Львові','Києві'),{id:'rss:3'});
+  const later=post(first.text.replace('11:35','12:35'),{id:'rss:4'});
+  const result=report([first,again,other,later]);
+  assert.equal(result.statistics.posts,4);
+  assert.deepEqual(result.evidence.innovation.sort(),[first.id,other.id,later.id]);
+});
+
 test('daily cards and donor summary retain labels and cite the source',()=>{
   const field=()=>({childNodes:[{nodeType:3,textContent:''}],children:[],dataset:{}});
   const group=selectors=>({querySelectorAll:key=>selectors[key]||[],querySelector:key=>selectors[key]?.[0]});
