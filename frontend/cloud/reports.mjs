@@ -340,7 +340,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         // its edits without making the row's markup itself editable.
         if(!doc.documentElement.hasAttribute('data-editor-fields')) {
           [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
-            if(el.closest('script,style,svg,template'))return;
+            if(el.closest('script,style,svg,template,.tone-plots'))return;
             if(!el.children.length) {
               if(el.textContent.trim() || el.matches('td,th,[data-report-field]'))
                 el.dataset.reportField='field-'+index;
