@@ -657,7 +657,7 @@ function completeDaily(doc,report,items,analysis){
   for(const [i,card] of list(doc,'.inno-card').slice(0,e.innovation.length).entries()){
     const post=items.get(e.innovation[i]),quote=post&&innovationQuote(post);
     const task=list(card,'.inno-row-content')[1];
-    if(task.dataset.review==='true' && /(?:до|для) гасіння/iu.test(quote||''))direct(task,' Гасіння пожежі.');
+    if(task.dataset.review==='true' && /(?:до|для) гасіння|вогонь гасили/iu.test(quote||''))direct(task,' Гасіння пожежі.');
     missing(card,'.inno-row-content',' Джерело не уточнює завдання.');
     missing(card,'.inno-dsns',' Окремої оцінки впровадження в ДСНС у повідомленні не наведено.');
     const use=card.querySelector('.inno-dsns');
@@ -715,7 +715,7 @@ function completeDaily(doc,report,items,analysis){
   const prop=compact('.prop-card',e.officialCorrections?.length||0);
   if(!e.officialCorrections?.length){
     omit(prop,'.prop-num,strong');
-    reason(prop.querySelector('.prop-text'),scope+' не виявлено офіційних спростувань ДСНС, які вказують на поширення дезінформації ворожими медіа.');
+    reason(prop.querySelector('.prop-text'),scope+' не виявлено офіційних спростувань щодо ДСНС, які вказують на поширення дезінформації ворожими медіа.');
   }
   for(const card of list(doc,'.sm-platform-card')){
     const absent=list(card,'.sm-stat-row').filter(row=>row.querySelector('.sm-stat-val').dataset.review==='true');
