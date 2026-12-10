@@ -113,7 +113,7 @@ def discover(store, checkpoint, activated_at, now):
 
 
 def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, job_limit=MAX_JOBS):
-    """Verify the entire anchored snapshot before returning bounded batches in time order."""
+    """Verify the whole snapshot; keep a dense page intact for chunked admission."""
     if type(activated_at) is not int or type(now) is not int or not 0<activated_at<=now:
         raise ValueError('invalid_activation')
     if not isinstance(checkpoint,dict):
@@ -139,10 +139,11 @@ def discover_batches(store, checkpoint, activated_at, now, *, catch_up=False, jo
         if pages>=page_limit: raise ValueError('tail_page_limit')
         page=read_page(meter,cursor)
         pages+=1
-        rows = page_jobs(page, cursor, seen, oldest, now)
-        if len(rows)>job_limit: raise ValueError('tail_job_limit')
         if len(page['items'])>MAX_ROWS: raise ValueError('tail_row_limit')
-        if batch_head['last']-cursor['first']+1>MAX_ROWS or len(batch)+len(rows)>job_limit:
+        rows = page_jobs(page, cursor, seen, oldest, now)
+        if len(rows)>job_limit and not catch_up: raise ValueError('tail_job_limit')
+        if batch_head != cursor and (batch_head['last']-cursor['first']+1>MAX_ROWS
+                                     or len(batch)+len(rows)>job_limit):
             if not catch_up: raise ValueError('tail_job_limit')
             groups.append((batch_head,list(reversed(batch))))
             batch_head,batch=cursor,[]

@@ -99,6 +99,18 @@ def revision(binding):
     return seal({k: binding[k] for k in ('format', 'post_id', 'content_sha256')})
 
 
+def validate_jobs(jobs, expected, head, activated_at):
+    """Validate a complete selected group before any of its parts are committed."""
+    seen, positions = set(), set()
+    for stable_key, data in jobs:
+        binding = checked_binding(data, expected, head, activated_at)
+        if (sha(stable_key) != revision(binding) or stable_key in seen or
+                binding['row_sequence'] in positions):
+            raise ValueError('invalid_or_duplicate_revision')
+        seen.add(stable_key)
+        positions.add(binding['row_sequence'])
+
+
 def ticket(key, binding, policy, model, fence):
     return {'job_key': key, 'binding': binding, 'policy_sha256': policy,
             'model_sha256': model, 'fence': fence}
@@ -142,11 +154,16 @@ class Queue:
         """Commit selector metadata with compare-and-swap; no advance on conflicts."""
         return self._enqueue(expected, head, jobs, policy_sha256, model_sha256, replay=False)
 
+    def enqueue_part(self, expected, head, jobs, *, policy_sha256, model_sha256):
+        """Commit a bounded part, retaining the whole-page checkpoint for recovery."""
+        return self._enqueue(expected, head, jobs, policy_sha256, model_sha256,
+                             replay=False, advance=False)
+
     def enqueue_recent(self, head, jobs, *, policy_sha256, model_sha256):
         """Insert missing revisions under a locked, stationary checkpoint."""
         return self._enqueue(head, head, jobs, policy_sha256, model_sha256, replay=True)
 
-    def _enqueue(self, expected, head, jobs, policy_sha256, model_sha256, *, replay):
+    def _enqueue(self, expected, head, jobs, policy_sha256, model_sha256, *, replay, advance=True):
         from psycopg.types.json import Jsonb
         descriptor(expected)
         descriptor(head)
@@ -165,43 +182,54 @@ class Queue:
             if record is None or record[0] != expected:
                 raise ValueError('checkpoint_conflict')
             inserted = 0
-            seen = set()
-            positions = set()
             floor = {'last': max(0, head['last'] - MAX_ROWS)} if replay else expected
+            validate_jobs(jobs, floor, head, record[1])
+            # A killed child resumes from the stationary checkpoint. Read each
+            # already committed part in one bounded query, rather than spending
+            # the next child deadline repeating INSERT/SELECT for every old row.
+            existing = {}
+            if not advance:
+                keys = [seal([QUEUE_FORMAT, stable_key, policy_sha256, model_sha256])
+                        for stable_key, _ in jobs]
+                cur.execute("""SELECT job_key,binding,policy_sha,model_sha
+                               FROM argus_typesafe_private.argus_typesafe_queue
+                               WHERE job_key = ANY(%s)""", (keys,))
+                existing = {row[0]: row[1:] for row in cur.fetchall()}
             for stable_key, data in jobs:
-                binding = checked_binding(data, floor, head, record[1])
-                if (sha(stable_key) != revision(binding) or stable_key in seen or
-                        binding['row_sequence'] in positions):
-                    raise ValueError('invalid_or_duplicate_revision')
-                seen.add(stable_key)
-                positions.add(binding['row_sequence'])
+                binding = data
                 key = seal([QUEUE_FORMAT, stable_key, policy_sha256, model_sha256])
-                cur.execute("""INSERT INTO argus_typesafe_private.argus_typesafe_queue
-                    (job_key,binding,policy_sha,model_sha,published_at,row_sequence)
-                    VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(job_key) DO NOTHING""",
-                    (key, Jsonb(binding), policy_sha256, model_sha256, binding['published_at'], binding['row_sequence']))
-                if cur.rowcount:
-                    inserted += 1
-                else:
+                old_row = existing.get(key)
+                if old_row is None:
+                    cur.execute("""INSERT INTO argus_typesafe_private.argus_typesafe_queue
+                        (job_key,binding,policy_sha,model_sha,published_at,row_sequence)
+                        VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(job_key) DO NOTHING""",
+                        (key, Jsonb(binding), policy_sha256, model_sha256, binding['published_at'], binding['row_sequence']))
+                    if cur.rowcount:
+                        inserted += 1
+                        continue
+                    # Retain the conflict readback even after a prefetch miss.
                     cur.execute("""SELECT binding,policy_sha,model_sha FROM argus_typesafe_private.argus_typesafe_queue
                                    WHERE job_key=%s""", (key,))
-                    old, policy, model = cur.fetchone()
-                    if binding['format'] == REOBSERVED_FORMAT:
-                        # Same immutable publication: retain the original ticket
-                        # and every state/latch. Admission has no queue UPDATE
-                        # privilege. Egress requires a current matching capture
-                        # before using this retained publication binding.
-                        checked_binding(old, {'last': old['page']['first']-1}, old['proof_head'], record[1])
-                        fixed = ('format', 'post_id', 'source_id', 'published_at', 'publication_sha256')
-                        if ((policy, model) != (policy_sha256, model_sha256)
-                                or any(old.get(field) != binding[field] for field in fixed)):
-                            raise ValueError('revision_binding_conflict')
-                        continue
+                    old_row = cur.fetchone()
+                if old_row is None:
+                    raise ValueError('revision_binding_conflict')
+                old, policy, model = old_row
+                if binding['format'] == REOBSERVED_FORMAT:
+                    # Same immutable publication: retain the original ticket
+                    # and every state/latch. Admission has no queue UPDATE
+                    # privilege. Egress requires a current matching capture
+                    # before using this retained publication binding.
+                    checked_binding(old, {'last': old['page']['first']-1}, old['proof_head'], record[1])
+                    fixed = ('format', 'post_id', 'source_id', 'published_at', 'publication_sha256')
                     if ((policy, model) != (policy_sha256, model_sha256) or
-                            {k:v for k,v in binding.items() if k != 'proof_head'} !=
-                            {k:v for k,v in old.items() if k != 'proof_head'}):
+                            any(old.get(field) != binding[field] for field in fixed)):
                         raise ValueError('revision_binding_conflict')
-            if replay:
+                    continue
+                if ((policy, model) != (policy_sha256, model_sha256) or
+                        {k:v for k,v in binding.items() if k != 'proof_head'} !=
+                        {k:v for k,v in old.items() if k != 'proof_head'}):
+                    raise ValueError('revision_binding_conflict')
+            if replay or not advance:
                 return inserted
             cur.execute("""UPDATE argus_typesafe_private.argus_typesafe_checkpoint SET head=%s
                            WHERE singleton AND head=%s""", (Jsonb(head), Jsonb(expected)))
