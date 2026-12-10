@@ -58,6 +58,7 @@ test('daily cards and donor summary retain labels and cite the source',()=>{
   const field=()=>({childNodes:[{nodeType:3,textContent:''}],children:[],dataset:{}});
   const group=selectors=>({querySelectorAll:key=>selectors[key]||[],querySelector:key=>selectors[key]?.[0]});
   for(const [text,donor,delivered,recipient] of [
+    ['Рятувальники Кам’янця отримали генератор від італійських партнерів','італійських партнерів','генератор','Рятувальники Кам’янця'],
     [received,'благодійного фонду «Світло»','п’ять генераторів','ДСНС'],
     ['ДСНС отримала гуманітарну допомогу.\nДонор: Фонд\nПередано: Генератор','Фонд','Генератор','—']]){
     const items=[post(text),post(robot,{id:'rss:2'})],data=report(items);
@@ -100,4 +101,16 @@ test('delivery labels never turn disputed claims into a handoff',()=>{
   }
   assert.equal(partnerDelivery(post('ДСНС отримала від партнерів пропозицію допомоги.')),null);
   assert.equal(partnerDelivery(post('Волонтери передали обладнання школі. Рятувальники провели навчання.')),null);
+});
+
+test('local recipient and adjectival donor stay verbatim, with the verb delimiting the locality',()=>{
+  for(const recipient of ['Рятувальники Львова','Пожежники Київської області','Вогнеборці Івано-Франківська','Рятувальники Камʼянця']){
+    const quote=recipient+' отримали три генератори від польських партнерів.';
+    assert.deepEqual(partnerDelivery(post(quote)),{quote,donor:'польських партнерів',recipient,delivered:'три генератори'});
+  }
+  for(const adverb of ['знову','першими','вранці']){
+    const quote='Рятувальники '+adverb+' отримали три генератори від польських партнерів.';
+    assert.deepEqual(partnerDelivery(post(quote)),{quote});
+  }
+  assert.equal(partnerDelivery(post('Рятувальники Львова не отримали генератори від польських партнерів.')),null);
 });
