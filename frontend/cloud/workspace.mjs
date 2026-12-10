@@ -7,7 +7,7 @@ const feedCache=createFeedCache();
 import {ensureApp, ensureStyles} from './shell-load.mjs';
 import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
-import {assessment} from './analysis.mjs';
+import {assessment,recoverArchiveScores} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
@@ -665,7 +665,7 @@ function update(snapshot,analysis,warning='') {
   ArgusCloud.syncAiArchive?.(snapshot);
   const tail = snapshot?.live_degraded ? ' · Живий хвіст архіву недоступний, показано перевірений зріз' : '';
   status.textContent = 'Оновлено: ' +
-    (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') + tail;
+    (snapshotDate ? new Date(snapshotDate).toLocaleString('uk-UA') : 'архів порожній') + tail + (warning?' · '+warning:'');
   scheduleChrome();
 }
 let analysisWarning='', activeSnapshot, archivePhase='ready', archiveError='', feedReadFailed=false, feedCatchingUp=false;
@@ -697,10 +697,16 @@ function feedLoadDetails(load,en,now=Date.now()) {
 }
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='',published=null;
+  let failed=false;
   try { analysis=await drive.readAnalysis(snapshot); }
-  catch(e) { if(e.status===401) throw e; warning='Аналітика тимчасово недоступна'; }
+  catch(e) {if([401,403].includes(e.status))throw e;failed=true;}
+  if(current!==generation || snapshot!==activeSnapshot)return;
+  if(failed || analysis?.incomplete){
+    analysis=recoverArchiveScores(snapshot,{snapshot:activeSnapshot,analysis:currentAnalysis},analysis);
+    warning=analysis?'Завантажено частину перевірених оцінок.':'Оцінки тимчасово недоступні.';
+  }
   try {published=await drive.readPublishedAnalytics(snapshot);}
-  catch(e) {if(e.status===401)throw e;warning='Snapshot статистики тимчасово недоступний; показано перевірений архів';}
+  catch(e) {if([401,403].includes(e.status))throw e;warning||='Статистику розраховано з перевіреного архіву.';}
   if(current!==generation || snapshot!==activeSnapshot) return;
   for(const [id,post] of pendingCritical) {
     const a=assessment(analysis,id);

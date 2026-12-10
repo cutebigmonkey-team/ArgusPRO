@@ -93,6 +93,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.match(toneCases.single.totals,/нейтральних — 1, негативних — 0/);
     for(const label of [toneCases.single.header,toneCases.single.footnote])
       assert.match(label,/«Всі пости» — 0 · «ДСНС ресурси» — 3 · Тональність щодо ДСНС визначено для 1 із 3\./);
+    for(const label of [toneCases.single.header,toneCases.single.footnote]){
+      assert.match(label,/Усього публікацій — 3/);
+      assert.match(label,/Без визначеної тональності — 2/);
+    }
+    assert.match(toneCases.single.footnote,/Позитивних — 0, нейтральних — 1, негативних — 0/);
     assert.doesNotMatch(toneCases.single.narratives,/Серед 1 публікацій/);
     const partnerFields=await page.evaluate(async({templates,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
@@ -533,7 +538,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
     assert.equal(await frame.locator('.card-val').nth(2).textContent(),'0%');
     assert.match(scorePeriod,/Тональність щодо ДСНС визначено для 0 із 1\./);
-    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod.replace('для 0 із 1.','для 1 із 1.'));
+    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod.replace('для 0 із 1. Без визначеної тональності — 1.','для 1 із 1.'));
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('score-today'));
     await page.evaluate(()=>reports.update({...window.scoreArchive},window.staleAnalysis,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.card-val').nth(1).textContent(),'100%');

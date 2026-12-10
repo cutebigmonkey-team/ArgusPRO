@@ -1,6 +1,6 @@
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
 import {publicationDay, publicationTime} from './analytics-date.mjs';
-import {toPost} from './workspace-data.mjs';
+import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
 
 function startOfKyivDay(now) {
   const midnight=publicationDay(now.toISOString())+'T00:00:00';
@@ -120,15 +120,10 @@ function attributedSpeakers(post){
 export async function readReportComments(drive, items, now, signal, evidence) {
   const end=now.getTime(), start=end-7*86400000;
   const parents=new Map();
-  for(const post of items){
+  uniqueArchivePosts(items,(key,post)=>{
     const at=publicationTime(post.published_at || post.publishedAt);
-    if(post.sample || !Number.isFinite(at) || at<start || at>end)continue;
-    for(const id of [post.id,...(Array.isArray(post.identity_aliases)?post.identity_aliases:[])]){
-      if(typeof id!=='string'||!id)continue;
-      const key=post.platform+':'+id;
-      parents.set(key,parents.has(key)&&parents.get(key)!==post.id?null:post.id);
-    }
-  }
+    if(Number.isFinite(at) && at>=start && at<=end)parents.set(key,post.id);
+  });
   if(!parents.size)return;
   const catalog=await drive.readCommentsCatalog();
   const seenPages=new Set();
@@ -268,7 +263,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   // The same archive identity can be visible in both feed views. Count the
   // latest non-sample row once, without modifying the verified source record.
   const isMedia=mediaLookup(sources), registered=registeredNotices(sources);
-  const originalById=new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p]));
+  const originalById=new Map(uniqueArchivePosts(snapshot.items).map(p=>[p.id,p]));
   const posts=[...originalById.values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at || p.publishedAt);
@@ -277,13 +272,12 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const orderTime=p=>{const t=publicationTime(p.publishedAt);return Number.isFinite(t)?t:-Infinity;};
   posts.sort((a,b)=>orderTime(b)-orderTime(a)||a.id.localeCompare(b.id));
   const summary=enrichSummary({postsByDay:[]},posts,analysis);
-  const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
+  const {positive,neutral,negative}=summary.sentiment, classified=summary.ai.sentimentClassified;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[],civilResponse:[]};
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[],reputationRisks=[];
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
-  let sentimentNotApplicable=0;
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
   const origins={general:0,dsns:0,unknown:0};
   const reportTopics=new Map();
@@ -400,7 +394,6 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     // TypeSafe sentiment is explicitly about DSNS. An urgent threat is a
     // separate flag; it must never become criticism in the weekly report.
     if(['positive','neutral','negative','not_applicable'].includes(tone))flagCoverage.criticism++;
-    if(tone==='not_applicable')sentimentNotApplicable++;
     if(media && ['positive','neutral','negative'].includes(tone)){
       mediaWithTone++;
       if(tone==='negative')negativeMedia++;
@@ -432,7 +425,8 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       criticism:flagCoverage.criticism?negative:null,
       resonance:flagCoverage.resonance?summary.ai.resonance:null,flag_coverage:flagCoverage,
       positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
-      sentiment_not_applicable:sentimentNotApplicable,sentiment_unknown:summary.ai.assessed-classified-sentimentNotApplicable,
+      sentiment_unclassified:summary.ai.sentimentUnclassified,unassessed:summary.ai.unassessed,
+      sentiment_not_applicable:summary.ai.sentimentNotApplicable,sentiment_unknown:summary.ai.sentimentUncertain,
       engagement:!Object.keys(observedComments).length && posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
       [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),

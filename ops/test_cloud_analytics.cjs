@@ -59,19 +59,38 @@ const root=path.resolve(__dirname,'..');
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   const allAssessedText=await page.locator('body').innerText();
-  assert(allAssessedText.includes('Оцінено дописів: 1 із 2; не застосовується до ДСНС: 1; невизначено: 0; не оцінено: 1'));
+  assert(allAssessedText.includes('Оцінено дописів — 1. Тональність визначено для 0 із 2. Без визначеної тональності — 2 (не оцінено — 1, невизначено — 0, не застосовується до ДСНС — 1).'));
   assert(allAssessedText.includes('Немає позитивних, нейтральних або негативних оцінок'));
   assert(!allAssessedText.includes('Немає перевірених оцінок тональності'));
   assert(allAssessedText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
   assert(!allAssessedText.includes('без оцінки'));
   assert.equal(await page.locator('.analytics-card').filter({hasText:'Тональність (загальна)'}).locator('.analytics-donut-row').count(),0);
+  await page.evaluate(()=>{
+   const extra=['positive','neutral','negative',null].map((value,i)=>{
+    const id='isolated:mixed-'+i;
+    testAnalysis.assessments[id]={status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value}}};
+    const row={...testItems[0],id,text:'ІЗОЛЬОВАНИЙ ТЕСТ '+i};
+    if(i===2)delete row.origin;
+    return row;
+   });
+   testItems=readyTestItems.concat(extra);
+   rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  const mixed=page.locator('.analytics-card').filter({hasText:'Тональність (загальна)'});
+  assert.equal(await page.locator('.kpi-card__value').first().innerText(),'6');
+  assert((await mixed.innerText()).includes('Оцінено дописів — 5. Тональність визначено для 3 із 6. Без визначеної тональності — 3 (не оцінено — 1, невизначено — 1, не застосовується до ДСНС — 1).'));
+  assert.deepEqual(await mixed.locator('.analytics-donut-row__value').allTextContents(),['(1)','(1)','(1)']);
+  await page.evaluate(()=>{
+   testItems=readyTestItems;
+   rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
   await page.getByRole('button',{name:'ДСНС',exact:true}).click();
   for(const name of ['Тональність','Тематики','Джерела','Пости','Огляд']){
    await page.getByRole('main').getByRole('button',{name,exact:true}).click();
    const body=await page.locator('body').innerText();
    assert(!body.includes('Завантаження аналітики'));
    if(['Тональність','Тематики'].includes(name)){
-    assert(body.includes('Оцінено дописів: 1 із 1; не застосовується до ДСНС: 1; невизначено: 0; не оцінено: 0'));
+    assert(body.includes('Оцінено дописів — 1. Тональність визначено для 0 із 1. Без визначеної тональності — 1 (не оцінено — 0, невизначено — 0, не застосовується до ДСНС — 1).'));
     assert(!body.includes('Немає перевірених оцінок тональності'));
    }
    if(name==='Тематики')assert(body.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
@@ -84,7 +103,7 @@ const root=path.resolve(__dirname,'..');
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   const uncertainText=await page.locator('body').innerText();
-  assert(uncertainText.includes('Оцінено дописів: 1 із 1; не застосовується до ДСНС: 0; невизначено: 1; не оцінено: 0'));
+  assert(uncertainText.includes('Оцінено дописів — 1. Тональність визначено для 0 із 1. Без визначеної тональності — 1 (не оцінено — 0, невизначено — 1, не застосовується до ДСНС — 0).'));
   assert(uncertainText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / невизначено 1'));
   await page.screenshot({path:path.join(root,'../ARGUS-analytics-isolated.png'),fullPage:true});
   await page.getByRole('link',{name:'Всі пости',exact:true}).click();

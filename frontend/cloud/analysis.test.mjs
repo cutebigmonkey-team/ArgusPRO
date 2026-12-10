@@ -327,3 +327,82 @@ test('both report periods count overlapping feed identities once',()=>{
     assert.deepEqual(r.recent,[row.id]);
   }
 });
+
+test('both feeds, full and partial reports use the same identities and sentiment denominator',async()=>{
+  const {workspaceReportInputs}=await import('./reports.mjs');
+  const now=new Date('2026-10-30T12:00:00Z');
+  const post=(id,extra={})=>({...p,origin:'general',id,observed_at:'2026-10-30T11:00:00Z',...extra});
+  const first=post('old',{identity_aliases:['alias-a']});
+  const other=post('other',{identity_aliases:['alias-b']});
+  const final=post('final',{identity_aliases:['alias-a','alias-b'],origin:'dsns',observed_at:'2026-10-30T11:30:00Z'});
+  const items=[first,other,final,other,post('positive'),post('neutral'),post('unmarked',{origin:null}),
+    post('unclear'),post('unrelated'),post('other-platform',{platform:'facebook',identity_aliases:['alias-a']}),
+    post('sample',{sample:true,identity_aliases:['positive','neutral']}),post(''),post('future',{published_at:'2099-01-01T00:00:00Z'})];
+  const snapshot={items}, before=JSON.stringify(items);
+  const score=value=>({status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value}}});
+  const analysis={assessments:{old:score('positive'),final:score('negative'),positive:score('positive'),
+    neutral:score('neutral'),unclear:score(['neutral']),unrelated:score('not_applicable')}};
+  const stale={summaries:{'["","","",""]':{totalPosts:9,postsByDay:[{date:'2026-10-30',posts:9}],
+    undatedPosts:0,platformBreakdown:[{platform:'rss',count:9}]}}};
+  const response=createWorkspaceData(snapshot,analysis,[],stale);
+  const read=path=>JSON.parse(response(path)).body;
+  const api='/api/analytics/summary';
+  assert.equal(read(api+'?origin=general').totalPosts,5);
+  assert.equal(read(api+'?origin=general&includeUnmarked=1').totalPosts,6);
+  assert.equal(read('/api/posts?origin=general').posts.length,6);
+  assert.equal(read(api+'?origin=dsns').totalPosts,1);
+  assert.equal(read('/api/posts?origin=dsns').posts[0].id,'final');
+  const summary=read(api);
+  assert.equal(summary.totalPosts,7);
+  assert.equal(summary.postsByDay[0].posts,7);
+  assert.equal(summary.platformBreakdown.reduce((n,p)=>n+p.count,0),7);
+  assert.deepEqual(summary.sentiment,{positive:1,neutral:1,negative:1});
+  assert.equal(summary.ai.sentimentClassified,3);
+  assert.equal(summary.ai.sentimentUnclassified,4);
+  assert.deepEqual([summary.ai.unassessed,summary.ai.sentimentUncertain,summary.ai.sentimentNotApplicable],[2,1,1]);
+  const load=workspaceReportInputs({readArchive:async()=>null,readVerifiedBase:async()=>({items:items.slice(0,2)}),
+    readRecentFeed:async()=>({items:items.slice(2)}),readAnalysis:async()=>analysis},()=>assert.fail('logout'));
+  const partial=await load(()=>({}),true);
+  for(const input of [snapshot,partial.snapshot])for(const period of ['24h','7d']){
+    const r=archiveReport(input,analysis,{period,platform:'all',region:'all'},now);
+    const s=r.statistics;
+    assert.equal(s.posts,7);
+    assert.deepEqual(s.origins,{general:5,dsns:1,unknown:1});
+    assert.deepEqual([s.positive,s.neutral,s.negative,s.sentiment_unclassified],[1,1,1,4]);
+    assert.equal(s.posts,s.positive+s.neutral+s.negative+s.sentiment_unclassified);
+    assert.equal(s.sentiment_unclassified,s.unassessed+s.sentiment_not_applicable+s.sentiment_unknown);
+    assert.equal(s.negative_percent,33.3);
+    assert.equal(r.platforms.reduce((n,p)=>n+p.posts,0),s.posts);
+    assert.deepEqual(r.evidence.negative,['final']);
+    const offline=archiveReport(input,null,{period,platform:'all',region:'all'},now).statistics;
+    assert.equal(offline.posts,7);assert.equal(offline.sentiment_unclassified,7);assert.equal(offline.negative_percent,null);
+  }
+  assert.equal(JSON.stringify(items),before);
+});
+
+test('a replaced alias cannot bring an old score or out-of-period post into the current selection',async()=>{
+  const now=new Date('2026-10-30T12:00:00Z');
+  const previous={...p,identity_aliases:['alias']}, current={...p,id:'new',identity_aliases:['alias']};
+  const items=[previous,current], selection={period:'24h',platform:'all',region:'all'};
+  const report=()=>archiveReport({items},a,selection,now);
+  assert.equal(report().statistics.posts,1);assert.equal(report().statistics.assessed,0);
+  const evidence=new Map(), stamp=p.published_at;
+  const descriptor={platforms:['rss'],posts:['one','new'],first:stamp,last:stamp,sha256:'a'};
+  await readReportComments({readCommentsCatalog:async()=>({pages:[descriptor]}),
+    readCommentsPage:async()=>['one','new'].map(post_id=>({post_id,id:'c',platform:'rss',published_at:stamp}))},
+    items,now,new AbortController().signal,evidence);
+  assert.equal(evidence.get('new').size,1);
+  assert.equal(evidence.has('one'),false);
+  current.published_at='2026-10-28T11:00:00Z';
+  assert.equal(report().statistics.posts,0);
+});
+
+test('a partial score refresh keeps verified values only for the same snapshot',async()=>{
+  const {workspaceReportInputs}=await import('./reports.mjs');
+  const snapshot={items:[p],snapshot_sha256:a.snapshot_sha256};
+  const read=workspaceReportInputs({readArchive:async()=>snapshot,readAnalysis:async()=>({assessments:{},incomplete:true})},()=>{});
+  const prior=await read(()=>({snapshot,analysis:a}),true);
+  assert.match(prior.warning,/частину/);
+  assert.equal(prior.analysis.assessments.one,a.assessments.one);
+  assert.equal((await read(()=>({snapshot:{...snapshot},analysis:a}),true)).analysis.assessments.one,undefined);
+});
