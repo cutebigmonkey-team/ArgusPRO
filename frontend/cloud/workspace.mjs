@@ -8,6 +8,7 @@ import {ensureApp, ensureStyles} from './shell-load.mjs';
 import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
 import {assessment,recoverArchiveScores} from './analysis.mjs';
+import {syncAnalyticsLoad,syncArchiveProgress} from './analytics-preview.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createPushPostCard} from './push-post.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
@@ -263,6 +264,9 @@ window.ArgusCloud = {
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
     if(location.hash==='#/analytics' && path.split('?')[0]==='/api/analytics/summary'){
+      // Sidebar navigation uses pushState, which does not fire hashchange.
+      // Join the initial load before a scheduled refresh can bypass it.
+      if(initialFeedPending && !archiveDemanded)demandHistory();
       const {phase,error}=this.archiveSnapshot();
       if(phase!=='ready')return JSON.stringify({status:503,body:{error:error||'Завантаження аналітики…'}});
     }
@@ -341,7 +345,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
     history.replaceState(null, '', '#'+(control.preferences().startPage || 'feed'));
   }
   // Start the small authenticated request before the WASM or full archive.
-  if(pendingArchive&&onFeedRoute()){
+  if(pendingArchive&&(onFeedRoute()||location.hash==='#/analytics')){
     void restoreCachedFeed(current);
     void requestStartupFeed(current);
   }
@@ -363,7 +367,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   let lastRefresh=0;
   refreshTimer = setInterval(() => {
     if(document.hidden)return;
-    if(feedLoad && onFeedRoute())scheduleChrome();
+    if(feedLoad && (onFeedRoute() || location.hash==='#/analytics'))scheduleChrome();
     if(initialFeedPending||startupFeedBlocked)void requestStartupFeed(current);
     if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
   }, 1000);
@@ -498,7 +502,7 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
     if(platforms?.size)refreshStartupView();
     return;
   }
-  // Feed-only view: never pass this bounded slice to Analytics, reports,
+  // Preview only: never pass this bounded slice to Analytics, reports,
   // the AI archive or unread processing as a complete archive.
   startupFeedItems=items;
   startupFeedSource=source;startupFeedHead=head;
@@ -592,7 +596,7 @@ function requestHotStartupFeed(current,head) {
 async function restoreCachedFeed(current) {
   try {
     const envelope=await feedCache.read();
-    if(!envelope||current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||startupFeedSource)return;
+    if(!envelope||current!==generation||!ArgusCloud.authenticated||(!onFeedRoute()&&location.hash!=='#/analytics')||startupFeedSource)return;
     const cached=await drive.verifyRecentFeed(envelope);
     if(current===generation&&!startupFeedSource)publishStartupFeed(cached.items,current,'cache',cached.head);
   } catch { /* Network verification runs independently. */ }
@@ -620,9 +624,13 @@ function demandHistory() {
 }
 const recentStartup=createRecentFeedRetry(drive.readRecentFeed);
 async function requestStartupFeed(current) {
-  if(current!==generation||!ArgusCloud.authenticated||!onFeedRoute()||!(initialFeedPending||startupFeedBlocked))return;
-  requestSelectedPlatform(current,startupSelectedPlatform);
-  requestBoundedTail(current);
+  if(current!==generation||!ArgusCloud.authenticated||!(initialFeedPending||startupFeedBlocked))return;
+  if(onFeedRoute()){
+    requestSelectedPlatform(current,startupSelectedPlatform);
+    requestBoundedTail(current);
+  }else if(location.hash!=='#/analytics')return;
+  // Analytics shares only the verified compact index and journal preview.
+  // Its full summary stays unavailable until verification finishes.
   try{
     const index=await recentStartup.tryRead();
     if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
@@ -630,7 +638,7 @@ async function requestStartupFeed(current) {
       recentIndexAvailable=true;
       if(index.envelope)void feedCache.remember(index.envelope);
       publishStartupFeed(index.items,current,'index',index.head);
-      requestHotStartupFeed(current,index.head);
+      if(onFeedRoute())requestHotStartupFeed(current,index.head);
     }
   }catch(e){
     if(current===generation&&e.status===401)ArgusCloud.logout(e.message);
@@ -712,25 +720,9 @@ function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
   return {
-    progress(value){if(current===generation && feedLoad===load){Object.assign(load,value);scheduleChrome();}},
+    progress(value){if(current===generation && feedLoad===load){load.offset??=value.verified;Object.assign(load,value);scheduleChrome();}},
     finish(){if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
   };
-}
-function feedLoadDetails(load,en,now=Date.now()) {
-  const elapsed=Math.max(0,Math.floor((now-load.started)/1000));
-  const duration=seconds=>seconds>=60?Math.floor(seconds/60)+(en?'m ':' хв ')+(seconds%60)+(en?'s':' с'):seconds+(en?'s':' с');
-  let text=en?'Elapsed: '+duration(elapsed):'Минуло: '+duration(elapsed);
-  if(load.total>0) {
-    const number=new Intl.NumberFormat(en?'en':'uk');
-    text+=(en?' · Checked changes: ':' · Перевірено змін: ')+number.format(load.verified)+' / '+number.format(load.total);
-    if(load.verified===load.total)text+=(en?' · Applying the update…':' · Застосовую оновлення…');
-    if(load.pages>=4 && load.verified>0 && load.verified<load.total && elapsed>=5) {
-      const remaining=elapsed*(load.total-load.verified)/load.verified;
-      const band=Math.max(5,Math.ceil(remaining/5)*5);
-      if(band<=900)text+=(en?' · About ':' · Ще приблизно ')+duration(band);
-    }
-  }
-  return text;
 }
 async function refreshAnalysis(snapshot,current) {
   let analysis=null, warning='',published=null;
@@ -1030,14 +1022,8 @@ function syncFeedNotice(app,header) {
   const [copy,progress,retry,archive]=notice.children;
   const [label,details]=copy.children;
   if(label.textContent!==text)label.textContent=text;
-  const detail=loading&&feedLoad?feedLoadDetails(feedLoad,en):'';
-  if(details.textContent!==detail)details.textContent=detail;
-  details.hidden=!detail;
   progress.hidden=!loading;
-  progress.setAttribute('aria-label',en?'Feed update progress':'Перебіг оновлення стрічки');
-  if(loading && feedLoad?.total>0 && feedLoad.verified<feedLoad.total) {
-    progress.max=feedLoad.total;progress.value=feedLoad.verified;
-  } else progress.removeAttribute('value');
+  syncArchiveProgress(details,progress,loading?feedLoad:null,en,en?'Feed update progress':'Перебіг оновлення стрічки');
   const retryLabel=en?'Retry':'Спробувати ще';
   if(retry.textContent!==retryLabel)retry.textContent=retryLabel;
   retry.hidden=state!=='degraded';
@@ -1190,7 +1176,8 @@ function syncChrome() {
   if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
   const onFeed = onFeedRoute();
   const header=onFeed?app.querySelector(location.hash==='#/dsns'?'.dsns-res-header':'.page-header'):null;
-  syncFeedNotice(app,header);
+  if(location.hash==='#/analytics')syncAnalyticsLoad(app,en,feedLoad,startupFeedResponse,refresh);
+  else syncFeedNotice(app,header);
   syncUnreadTools(app,header);
   if(header && feedRenderPending && !readingOlder() && !document.querySelector('.modal-overlay')) applyPendingFeed();
   let chip = app.querySelector('.argus-new-chip');

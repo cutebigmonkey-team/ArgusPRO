@@ -48,6 +48,44 @@ test('disconnect midway through catch-up, retry, duplicate and late publication'
   assert.equal(await journal(base,ref(3),()=>assert.fail()),snap);
 });
 
+test('transient page errors resume only a verified suffix for the same base and head',async()=>{
+  const ref=n=>({first:n,last:n,id:'journalpage'+n,sha:String(n).padStart(64,'0')});
+  const row=(id,text)=>({id,text,platform:'rss',files:[]});
+  const base={items:[row('base','old')],packages:[],live_checkpoint:ref(1)};
+  const load=r=>({previous:ref(r.last-1),items:[row('repeated',String(r.last))],updated_at:'time'+r.last});
+  for(const failure of [{status:408},{status:429},{status:503},{network:true}]){
+    const read=createJournal();
+    await assert.rejects(read(base,ref(4),r=>{
+      if(r.last===2)throw Object.assign(Error('offline'),failure);
+      return load(r);
+    }),/offline/);
+    assert.deepEqual(read.fallback(base,'interrupted').items,base.items);
+    const requests=[],progress=[];
+    const result=await read(base,ref(4),r=>{requests.push(r.last);return load(r);},p=>progress.push(p));
+    assert.deepEqual(requests,[2]);
+    assert.deepEqual(progress,[{verified:2,total:3,pages:2},{verified:3,total:3,pages:3}]);
+    assert.equal(result.updated_at,'time4');
+    assert.equal(result.items[1].text,'4');
+    assert.equal(result.liveSequence,4);
+  }
+  for(const change of ['base','id','sha','first','last','checksum','denied','bad-link']){
+    const read=createJournal(),head=ref(4);
+    await assert.rejects(read(base,head,r=>{
+      if(r.last===2)throw Object.assign(Error('read failed'),change==='checksum'?{code:'live_checksum'}:{status:change==='denied'?403:408});
+      return load(r);
+    }),/read failed/);
+    if(change==='bad-link'){
+      const bad=await read(base,head,r=>({...load(r),previous:{...ref(1),sha:'e'.repeat(64)}}));
+      assert.equal(bad.live_degraded,'changed');
+      assert.deepEqual(bad.items,base.items);
+    }
+    Object.assign(head,({id:{id:'newjournalpage4'},sha:{sha:'f'.repeat(64)},first:{first:3},last:{last:5}})[change]);
+    const requests=[];
+    await read(change==='base'?{...base}:base,head,r=>{requests.push(r.last);return load(r);});
+    assert.equal(requests[0],head.last,change);
+  }
+});
+
 test('both cold feeds exclude November imports and sort by actual publication time',async()=>{
   const now=Date.parse('2026-12-04T10:00:00Z');
   const ref=(first,last)=>({first,last,id:'drivefile000'+last,sha:String(last).padStart(64,'0')});
