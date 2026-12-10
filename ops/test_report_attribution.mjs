@@ -160,3 +160,37 @@ test('only attributed broadcasts and verifiable institutional corrections are in
   for(const overrides of [{source_url:source.url+'_copy'},{source_match:'search_query_only'},{platform:'threads'},{text:'ДСНС запитує, це фейк?'}])
     assert.equal(report([{...correction,...overrides}],[source]).statistics.official_rebuttals,0);
 });
+
+test('new regional newsrooms and public rebuttals require the registered channel',()=>{
+  for(const name of ['suspilnechernihiv','ternopoliany_te_ua','spravdi']){
+    const source={id:'profile',platform:'telegram',url:'https://t.me/'+name};
+    const row=post('item',{source_id:source.id,source_url:source.url,
+      text:'Ворожі медіа поширили чутку про ДСНС. Спростовуємо фейк.'});
+    const good=report([row],[source]);
+    assert.equal(good.statistics.media_mentions_lower_bound,name==='spravdi'?0:1);
+    assert.deepEqual(good.evidence.officialCorrections,name==='spravdi'?['item']:[]);
+    for(const bad of [{source_url:source.url+'2'},{source_match:'search_query_only'},{source_id:'unverified'}]){
+      const other=report([{...row,...bad}],[source]);
+      assert.equal(other.statistics.media_mentions_lower_bound,0);
+      assert.equal(other.statistics.official_rebuttals,0);
+    }
+  }
+});
+
+test('a counted equipment list can document robot use, but only with its own rescue context',()=>{
+  const crew='Вогонь гасили понад 15 вогнеборців.';
+  const list='Залучили п’ять одиниць техніки та пожежного робота.';
+  for(const text of [crew+' '+list,'До гасіння залучили 6 одиниць техніки та пожежного робота.',
+    'За даними ДСНС області, вогонь гасили 12 рятувальників. '+list,
+    '«До гасіння залучили сім одиниць техніки та пожежного робота», – зазначили рятувальники.']){
+    const row=post('item',{text});
+    assert.deepEqual(report([row]).evidence.innovation,['item'],text);
+    assert.deepEqual(report([row],[],'7d').evidence.innovation,['item']);
+  }
+  for(const text of [list,crew+'\n'+list,crew+' Інша подія. '+list,crew+' '+list.replace('.','?'),
+    crew+' '+list.replace('та ','та макет '),crew+' '+list.replace('та ','та очікують '),
+    'До гасіння не залучили сім одиниць техніки та пожежного робота.',
+    'До гасіння залучили сім одиниць техніки та пожежного робота лише планують використати.']){
+    assert.deepEqual(report([post('item',{text,title:crew})]).evidence.innovation,[],text);
+  }
+});
