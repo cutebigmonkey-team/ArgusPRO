@@ -720,7 +720,12 @@ function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
   return {
-    progress(value){if(current===generation && feedLoad===load){load.offset??=value.verified;Object.assign(load,value);scheduleChrome();}},
+    progress(value){
+      if(current!==generation || feedLoad!==load)return;
+      load.offset??=value.verified;
+      load.offset+=value.skipped||0;
+      Object.assign(load,value);scheduleChrome();
+    },
     finish(){if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
   };
 }
