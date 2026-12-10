@@ -69,9 +69,27 @@ class SourceOrigins:
         return candidates.pop() if len(candidates) == 1 else 'unknown'
 
 
+def public_catalog():
+    catalog=json.loads(Path(__file__).with_name('sources.json').read_bytes())
+    # Include independently verified public MAX channels without depending
+    # on a workbook reimport. Preserve existing IDs and channel aliases.
+    channels=json.loads(Path(__file__).with_name('public-max-publishers.json').read_bytes())
+    known={key for row in catalog['sources'] if (key:=channel_key(row))}
+    identities={row['id'] for row in catalog['sources']}
+    for row in channels:
+        key=channel_key(row)
+        if not key or key[0]!='max' or row.get('origin')!='general' or not is_catalog_addition(row):
+            raise ValueError('invalid_public_max_publisher')
+        if key not in known and row['id'] not in identities:
+            catalog['sources'].append(row)
+            known.add(key)
+            identities.add(row['id'])
+    return catalog
+
+
 def catalog_origins(store, *, register=False, site_sources=()):
     catalog = store.read_json('sources.json')
-    shipped = json.loads(Path(__file__).with_name('sources.json').read_bytes())
+    shipped = public_catalog()
     # A newly submitted channel may already be leased before it is in
     # sources.json. Only trust site rows from the supervisor, never the post.
     submitted=[s for s in site_sources if s.get('platform') in ('max','rutube')

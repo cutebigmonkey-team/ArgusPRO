@@ -201,7 +201,8 @@ def collector_environment(run_id):
 
 def shipped_catalog():
     directory = OPS / 'collect'
-    catalog = json.loads((directory / 'sources.json').read_bytes())
+    from source_origin import public_catalog
+    catalog = public_catalog()
     publishers = json.loads((directory / 'vk-publishers.json').read_bytes())
     # Use the same precedence as private operator edits for any existing entry.
     return merge_catalog({'sources': publishers}, catalog)
