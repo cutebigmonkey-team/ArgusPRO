@@ -74,9 +74,10 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         fillReport(daily,'daily',report,snapshot,analysis);fillReport(weekly,'zvit',report,snapshot,analysis);
         return {criticism:weekly.querySelectorAll('.m-val')[4].textContent,
           tone:[...daily.querySelectorAll('.sent-lbl')].map(el=>el.textContent),
+          coverage:daily.querySelector('.pn-priority').textContent,totals:daily.querySelector('.pn-empty').textContent,
           neutral:report.statistics.neutral,critical:report.statistics.critical};
       };
-      return {notApplicable:render(['not_applicable','not_applicable','not_applicable']),
+      return {single:render(['neutral','not_applicable']),notApplicable:render(['not_applicable','not_applicable','not_applicable']),
         uncertain:render(['not_applicable',null]),negative:render(['negative','not_applicable']),none:render([])};
     },{templates,post});
     assert.equal(toneCases.notApplicable.criticism,'0 (оцінено 3 із 4)');
@@ -86,6 +87,19 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert(toneCases.uncertain.tone.every(label=>label.includes('не застосовується до ДСНС: 1; невизначено: 1; не оцінено: 1')));
     assert.equal(toneCases.negative.criticism,'1 (оцінено 2 із 3)');
     assert.equal(toneCases.none.criticism,'Немає даних');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
+    assert.match(toneCases.single.coverage,/Тональність визначено для 1 із 3 публікацій у вибірці/);
+    assert.match(toneCases.single.totals,/нейтральних — 1, негативних — 0/);
+    const partnerFields=await page.evaluate(async({templates,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const daily=new DOMParser().parseFromString(templates.daily,'text/html');
+      const snapshot={items:[{...post,text:'Рятувальники Кам’янця отримали новий генератор від італійських партнерів'}]};
+      const report=archiveReport(snapshot,null,{period:'all',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+      fillReport(daily,'daily',report,snapshot,null);
+      const field=selector=>daily.querySelector(selector).textContent.trim();
+      return [field('.partner-sum-donor'),field('.partner-sum-what'),field('.partner-donor-name'),
+        ...[...daily.querySelectorAll('.partner-card .partner-row-val')].slice(0,2).map(el=>el.textContent.trim())];
+    },{templates,post});
+    assert.deepEqual(partnerFields,['італійських партнерів','новий генератор','італійських партнерів','новий генератор','Рятувальники Кам’янця']);
     const reputationCases=await page.evaluate(async({templates,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const unrelated=Array.from({length:6},(_,i)=>({id:'general:'+i,text:'GENERAL_RISK: пожежа на іноземному нафтоскладі.',

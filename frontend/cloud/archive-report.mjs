@@ -128,9 +128,11 @@ function passages(post){
 const unconfirmed=/(?:^|[^\p{L}])(?:не|нібито|якби|якщо|щоб|аби|можливо|начебто|буцімто|би|б|буде|будуть|(?:плану|заплан|обіця|очіку)\p{L}*|спрост[\p{L}]*|фейк[\p{L}]*|not|never|would|will|may|might)(?!\p{L})|\?/iu;
 const completedTransfer=/(?<!\p{L})(?:переда(?:в|ла|ли|ло|но)|отрима(?:в|ла|ли|ло|но)|подарува(?:в|ла|ли|ло|но)|donated|handed over)(?!\p{L})/iu;
 const aidContext=/гуманітарн|благодійн|партнер|донор|волонтер|фонд(?:у)?\s+[«“„"]|humanitarian|donated/iu;
-const donor=String.raw`(?<donor>(?:(?:міжнародні|міжнародних)\s+)?(?:партнер(?:и|ів)|волонтер(?:и|ів)|донор(?:и|ів))(?:\s+(?:із|з|зі)\s+[\p{L}’'-]+)?|(?:благодійн(?:ий|ого)\s+)?фонд(?:у)?(?:\s+(?:«[^»]{1,80}»|“[^”]{1,80}”|„[^“]{1,80}“|"[^"]{1,80}"))?)`;
+const donor=String.raw`(?<donor>(?:(?:міжнародні|міжнародних|[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)(?:і|их))\s+)?(?:партнер(?:и|ів)|волонтер(?:и|ів)|донор(?:и|ів))(?:\s+(?:із|з|зі)\s+[\p{L}’'-]+)?|(?:благодійн(?:ий|ого)\s+)?фонд(?:у)?(?:\s+(?:«[^»]{1,80}»|“[^”]{1,80}”|„[^“]{1,80}“|"[^"]{1,80}"))?)`;
 const recipient=String.raw`(?<recipient>ДСНС(?: України)?|рятувальникам|вогнеборцям|пожежникам)`;
-const receiver=String.raw`(?<recipient>ДСНС(?: України)?|рятувальники|вогнеборці|пожежники)`;
+// In subject position the receipt verb delimits the locality. Do not
+// extend the indirect object of a transfer, where it could be the item.
+const receiver=String.raw`(?<recipient>ДСНС(?: України)?|(?:рятувальники|вогнеборці|пожежники)(?:\s+(?<place>[а-яіїєґ][а-яіїєґ’ʼ'-]{1,39}(?:\s+області)?))?)`;
 const delivered=String.raw`(?<delivered>[^,;:.!?]{1,140})`;
 const deliveries=[
   new RegExp(String.raw`^${donor}\s+(?:переда|подарува)(?:в|ла|ли|ло)\s+${recipient}\s+${delivered}$`,'iu'),
@@ -157,9 +159,10 @@ export function partnerDelivery(post,classified=false){
       if(!match)continue;
       // A region following "рятувальникам" can qualify the recipient.
       // Keep the sentence, never mislabel that region as the donated item.
-      const {recipient,delivered}=match.groups;
+      const {recipient,delivered,donor,place}=match.groups;
+      if(place && !/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+(?:-[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)*(?:\s+області)?$/u.test(place))break;
       if(/^[«“„"]/u.test(delivered) || (!/^ДСНС/iu.test(recipient) && /^\p{Lu}/u.test(delivered)))break;
-      return {quote,...match.groups};
+      return {quote,recipient,delivered,donor};
     }
     if(!classified && /(?:школі|лікарні|дитсадку|університету|притулку)(?!\p{L})/iu.test(quote)
         && !/(?:ДСНС|рятувальн|вогнебор|пожежник)/iu.test(quote))continue;
