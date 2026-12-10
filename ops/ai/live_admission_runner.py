@@ -20,7 +20,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from drive_store import DriveStore, service_from_info, valid_id
 from assessment_evidence import REPORT_WINDOW_SECONDS
 from feed_journal import HEAD
-from live_queue import MAX_ROWS, Queue, descriptor, sha
+from live_queue import MAX_ROWS, Queue, descriptor, sha, validate_jobs
 from live_recovery import RecoveryEdges, recover_prefix
 from live_selector import MAX_JOBS, discover_batches, recent_jobs
 
@@ -135,13 +135,13 @@ def poll(archive,queue,policy_sha,model_sha,*,now=None,catch_up=False,edges=None
                 if exc.args not in (('Archive JSON is too large',),('tail_byte_limit',),('tail_page_limit',)):
                     raise
             else:
-                return enqueue_batches(queue,expected,batches,policy_sha,model_sha)
+                return enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at)
         expected, pending = recover_prefix(archive,queue,edges,expected,head,activated_at,now,policy_sha,model_sha)
         if pending is not None:
             return pending
         if expected == head:
             return {'status':'committed','queued':0,'eligible':0}
-    return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha)
+    return enqueue_batches(queue,expected,select_tail(expected),policy_sha,model_sha,activated_at)
 
 
 def recheck_recent(archive, queue, policy, model, now, *, edges=None):
@@ -162,13 +162,30 @@ def recheck_recent(archive, queue, policy, model, now, *, edges=None):
             'eligible': len(jobs), 'queued': queued}
 
 
-def enqueue_batches(queue,expected,batches,policy_sha,model_sha):
+def enqueue_batches(queue,expected,batches,policy_sha,model_sha,activated_at):
+    # A page is an indivisible proof/cursor boundary, not an SQL transaction
+    # bound. Validate the entire selection before staging any dense-page part.
+    if type(MAX_SQL_ROWS) is not int or MAX_SQL_ROWS <= 0:
+        raise ConfigError('admission_sql_work_limit')
+    previous = descriptor(expected)
+    for target,jobs in batches:
+        descriptor(target)
+        if len(jobs)>MAX_ROWS:
+            raise ConfigError('admission_sql_work_limit')
+        if target != previous or jobs:
+            if not previous['last'] < target['first'] <= target['last'] <= previous['last']+MAX_ROWS:
+                raise ValueError('checkpoint_range')
+        validate_jobs(jobs,previous,target,activated_at)
+        previous=target
     eligible=queued=0
     for target,jobs in batches:
-        if len(jobs)>MAX_SQL_ROWS:raise ConfigError('admission_sql_work_limit')
-        count=queue.enqueue(expected,target,jobs,policy_sha256=policy_sha,model_sha256=model_sha)
-        if type(count) is not int or not 0<=count<=len(jobs):raise ConfigError('invalid_queue_receipt')
-        queued+=count
+        for offset in range(0,max(1,len(jobs)),MAX_SQL_ROWS):
+            part=jobs[offset:offset+MAX_SQL_ROWS]
+            final=offset+MAX_SQL_ROWS>=len(jobs)
+            enqueue=queue.enqueue if final else queue.enqueue_part
+            count=enqueue(expected,target,part,policy_sha256=policy_sha,model_sha256=model_sha)
+            if type(count) is not int or not 0<=count<=len(part):raise ConfigError('invalid_queue_receipt')
+            queued+=count
         eligible+=len(jobs)
         expected=target
     result={'status':'committed','queued':queued,'eligible':eligible}
@@ -274,6 +291,11 @@ def child(*, catch_up=False):
                    'invalid_assessment_attestation','admission_sql_work_limit','invalid_identity',
                    'checkpoint_conflict','checkpoint_range','archive_scope','pg_scope','recovery_edge_conflict'}
         code = error.args[0] if len(error.args) == 1 else None
+        if code == 'head_changed_during_scan':
+            # Discard this scan and start from a fresh durable checkpoint next
+            # poll. A busy writer must not permanently stop the admission loop.
+            report({'status':'archive_head_changed_retry_next_poll'})
+            return EXIT_UNCERTAIN
         reason = code if isinstance(code, str) and code in allowed else 'unclassified_validation'
         if code == 'Archive JSON is too large': reason = 'bounded_archive_read_limit'
         report({'status':'admission_proof_or_configuration_blocked', 'reason':reason})
