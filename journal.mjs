@@ -78,10 +78,11 @@ export function createJournal() {
 // caller's loader verifies each immutable page's SHA before decoding it.
 // Journal arrival order is not publication order: late historical imports
 // never belong in the first screen.
-const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
+const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube']);
+export const hasPlatformFeed=platform=>STARTUP_FILTER_PLATFORMS.has(platform);
 const SOURCE_TIME=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-const officialSocialPlatforms=new Set(['facebook','instagram','x','tiktok','vk']);
+const officialSocialPlatforms=new Set(['facebook','instagram','x','tiktok','vk','max','rutube']);
 export const isOfficialSocialPost=post=>post.origin==='dsns'&&officialSocialPlatforms.has(post.platform);
 
 export function officialSocialRows(...platformIndexes) {
@@ -121,7 +122,7 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
     const items=[];
     for(const {p} of dated.sort((a,b)=>b.date-a.date||a.p.id.localeCompare(b.p.id))){
       if(++counts[p.origin]<=100)items.push(p);
-      if(!STARTUP_FILTER_PLATFORMS.has(p.platform)||!SOURCE_TIME.test(p.published_at)||
+      if(!hasPlatformFeed(p.platform)||!SOURCE_TIME.test(p.published_at)||
          ![null,'source','exact'].includes(p.published_at_precision??null))continue;
       const key=p.origin+':'+p.platform, n=platformCounts.get(key)||0;
       if(n>=50)continue;
