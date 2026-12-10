@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from contextlib import closing
 from datetime import datetime, timezone
@@ -13,17 +14,19 @@ from live_policy import automatic_text
 from typesafe import VERSION, request_body
 from hashlib import sha256
 from live_consumer import SCHEMA, SessionFence, verify_scope
-from live_consumer import (PREFIX as CONSUMER_PREFIX, FLAG as CONSUMER_FLAG, EGRESS_FLAG, PERMIT_FLAG,
+from live_consumer import (PREFIX as CONSUMER_PREFIX, FLAG as CONSUMER_FLAG, EGRESS_FLAG, PERMIT_FLAG, RECURRING,
                            connect, connect_archives, sealed_configuration)
 from live_egress import checked_normalized
 from live_queue import (MAX_RECEIPT, MAX_RESULT, POST_ID, QUEUE_FORMAT, RECEIPT_FORMAT, canonical, checked_bytes,
-                        revision, seal, sha, ticket)
+                        integer, revision, seal, sha, ticket)
 
 PREFIX = 'typesafe-score-'
 NAME = re.compile(r'typesafe-score-([a-f0-9]{64})-([a-f0-9]{64})\.json\Z')
 MARKER_KEY = 'argus_typesafe_score'
 MARKER_FORMAT = 'archive-row-v1:'
 MARKER_FIELDS = 'id,name,parents,ownedByMe,trashed,sha256Checksum,appProperties,lastModifyingUser(me)'
+TRANSPORT = (CONSUMER_PREFIX+'PROVIDER_KEY', CONSUMER_FLAG, EGRESS_FLAG, PERMIT_FLAG)
+USAGE_BATCH = 8
 
 
 def mark_hydrated(files, file_id, name, checksum, root, guard):
@@ -44,7 +47,7 @@ def mark_hydrated(files, file_id, name, checksum, root, guard):
         raise ValueError('score_marker_unconfirmed')
 
 
-def score_and_usage(row, receipts, stored_at):
+def verified_result(row, receipts):
     key, binding, policy, model, fence, request, receipt, result = row
     if seal([QUEUE_FORMAT, revision(binding), policy, model]) != key or not POST_ID.fullmatch(binding['post_id']):
         raise ValueError('score_binding_changed')
@@ -56,15 +59,82 @@ def score_and_usage(row, receipts, stored_at):
     value = json.loads(raw)
     if canonical(value) != raw or not checked_normalized(value):
         raise ValueError('score_result_invalid')
+    return value
+
+
+def score_and_usage(row, receipts, stored_at, *, verified=None):
+    value = verified_result(row, receipts)
+    binding = row[1]
+    if verified is not None:
+        verified[row[0]] = value
     return {'post_id': binding['post_id'], 'content_sha256': sha(binding['content_sha256']),
             'updated_at': stored_at.astimezone(timezone.utc).isoformat(), 'version': value['version'],
             'needs_review': value['needs_review'], 'assessments': value['assessments']}, value['usage']
 
 
+def settle_pending_usage(db, review, model, input_bound, rows, receipts, hydrated, verified, guard, deadline):
+    """Only for the recurring exporter, after delivery. No transport, reserve or retry."""
+    stats = {'usage_settled': 0, 'usage_unconfirmed': 0}
+    if (review.get('format') != 'argus-typesafe-consumer-recurring-v1'
+            or os.getenv(RECURRING) != '1' or any(os.getenv(key) for key in TRANSPORT)
+            or db.autocommit is not True or time.monotonic() >= deadline):
+        return {}
+    # Older installations remain reservation-only. SQL restricts the list to
+    # unsettled, completed jobs from the active scope, never the whole history.
+    guard()
+    available = db.execute(
+        'SELECT pg_catalog.to_regprocedure(%s) IS NOT NULL AND pg_catalog.to_regprocedure(%s) IS NOT NULL',
+        (SCHEMA + '.typesafe_pending_usage_v1()', SCHEMA + '.typesafe_settle_usage_v1(text,text,text,text)')
+    ).fetchone()
+    if available != (True,):
+        return {}
+    pending = {sha(key) for key, in db.execute(
+        f'SELECT job_key FROM {SCHEMA}.typesafe_pending_usage_v1() LIMIT %s', (USAGE_BATCH,)).fetchall()}
+    if len(pending) > USAGE_BATCH or seal(model) != review['model_sha256'] or model['model'] != 'jev-1.14.0':
+        raise ValueError('usage_scope_invalid')
+    for row in rows:
+        if not pending or time.monotonic() >= deadline:
+            break
+        key, _, policy, model_sha, _, request, receipt, result = row
+        if key not in pending or receipt not in hydrated:
+            continue
+        pending.remove(key)
+        try:
+            if (policy, model_sha) != (review['policy_sha256'], review['model_sha256']):
+                raise ValueError('usage_binding_invalid')
+            # Fresh exports use the exact receipt-checked object. Backfill
+            # authenticates the ticket, receipt and result again before use.
+            value = verified.get(key) or verified_result(row, receipts)
+            raw = canonical(value)
+            if sha256(raw).hexdigest() != sha(result) or value['model'] != model['model']:
+                raise ValueError('usage_result_invalid')
+            integer(value['usage']['input_tokens'], 1, min(integer(input_bound), 65536))
+            integer(value['usage']['output_tokens'], 0, integer(review['output_bound'], 1, 1000000))
+        except Exception:
+            stats['usage_unconfirmed'] += 1
+            continue
+        if time.monotonic() >= deadline:
+            break
+        try:
+            guard()
+            answer = db.execute(f'SELECT {SCHEMA}.typesafe_settle_usage_v1(%s,%s,%s,%s)',
+                                (sha(key), sha(request), sha(receipt), raw.decode('utf-8'))).fetchone()
+            if not answer or type(answer[0]) is not bool:
+                raise ValueError('usage_ack_invalid')
+            stats['usage_settled'] += int(answer[0])
+        except Exception:
+            # Lost acknowledgement may mean committed. Only an independent
+            # future pending-list read may select this job again.
+            stats['usage_unconfirmed'] += 1
+            break
+    return stats
+
+
 def publish(db, review, archive, receipts, model, *, usage=None):
+    deadline = time.monotonic() + 90  # Leave headroom under the 110 s export child limit.
     guard = SessionFence(db)
     guard()
-    verify_scope(db, review)
+    input_bound = verify_scope(db, review)
     sql = f"""SELECT job_key,binding,policy_sha,model_sha,fence,request_sha,receipt_sha,result_sha
               FROM {SCHEMA}.argus_typesafe_queue WHERE state='completed' AND policy_sha=%s AND model_sha=%s
               ORDER BY published_at DESC,row_sequence DESC,job_key"""
@@ -99,6 +169,7 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         if not token:
             break
     count = processed = 0
+    verified = {}
     for row in rows:
         receipt = sha(row[6])
         if receipt in hydrated_receipts:
@@ -112,7 +183,7 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         stored_at = datetime.fromisoformat(file['createdTime'].replace('Z', '+00:00'))
         if stored_at.tzinfo is None:
             raise ValueError('score_receipt_time_invalid')
-        value, measured = score_and_usage(row, receipts, stored_at)
+        value, measured = score_and_usage(row, receipts, stored_at, verified=verified)
         # Only reproduce the exact automatic excerpt whose request was reserved.
         # Human-reviewed excerpts may carry a separately expiring approval.
         binding = row[1]
@@ -153,6 +224,14 @@ def publish(db, review, archive, receipts, model, *, usage=None):
         processed += 1
         if processed == 16:
             break
+    # A failed optional settlement must never block the existing score path.
+    if usage is not None:
+        try:
+            usage.update(settle_pending_usage(db, review, model, input_bound, rows, receipts,
+                                              hydrated_receipts, verified, guard,
+                                              min(deadline, time.monotonic() + 30)))
+        except Exception:
+            usage['usage_unconfirmed'] = 1
     return count
 
 
@@ -160,8 +239,7 @@ def main():
     """Bounded publication child for the recurring worker, with no provider key."""
     usage = dict(count=0,input_tokens=0,output_tokens=0)
     try:
-        if any(os.getenv(name) for name in
-               (CONSUMER_PREFIX+'PROVIDER_KEY',CONSUMER_FLAG,EGRESS_FLAG,PERMIT_FLAG)):
+        if any(os.getenv(name) for name in TRANSPORT):
             raise ValueError('publisher_transport_binding')
         review, model = sealed_configuration()
         if review['format'] != 'argus-typesafe-consumer-recurring-v1':
