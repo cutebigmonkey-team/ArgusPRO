@@ -81,12 +81,16 @@ test('cold catch-up resumes over verified pages without exposing a partial tail 
   assert.deepEqual(progress,[{verified:0,total:2,pages:0},{verified:1,total:2,pages:1}]);
   assert.deepEqual(reads,[2,1]);
   head=third.page;
+  progress.length=0;
   assert.equal((await read()).live_degraded,'page_read_http_503');
+  // A new head starts a fresh traversal, even with a verified page in cache.
+  assert.deepEqual(progress.map(p=>[p.verified,p.total]),[[0,3],[1,3],[2,3]]);
   assert.deepEqual(reads,[2,1,3,1]);
   status=200;
   progress.length=0;
   const completed=await read();
-  assert.deepEqual(progress.map(p=>[p.verified,p.total]),[[0,3],[1,3],[2,3],[3,3]]);
+  // Retrying this exact chain must not reset visible progress to zero.
+  assert.deepEqual(progress,[{verified:2,total:3,pages:2},{verified:3,total:3,pages:3}]);
   assert.deepEqual(reads,[2,1,3,1,1]);
   assert.equal(completed.liveSequence,3);
   assert.deepEqual(completed.items.map(x=>x.id),['compacted-post','live-post-1','live-post-2','live-post-3']);
