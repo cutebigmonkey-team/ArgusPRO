@@ -1,6 +1,6 @@
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost} from './workspace-data.mjs';
-import {archiveReport,readReportComments} from './archive-report.mjs';
+import {archiveReport,readReportComments,partnerDelivery,innovationQuote} from './archive-report.mjs';
 import {publicationTime} from './analytics-date.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
@@ -17,9 +17,16 @@ function reportFlag(stats,key,field=key) {
 const staticDaily = '.doc-title,.doc-org,.sec-title,.card-lbl,.top5-label,.post-num,thead th,.rank,.spk-row-lbl,.pn-head,.pn-head-icon,.inno-row-icon,.inno-row-lbl,.partner-row-lbl,.enemy-sec-title,.enemy-row-icon,.enemy-row-lbl,.prop-num,.sm-platform-head,.sm-stat-lbl';
 const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead th,.lbl,.ev-n,.risk-hd,.box-hd';
 
-// Only verified assessments of publications inside these two report windows
-// can change an already complete draft. Ignore catalog timestamps and unrelated
-// scores so routine workspace refreshes do not keep rebuilding the document.
+// Match the registry fields used for media attribution. Ignore health,
+// polling timestamps and other unrelated changes to a source.
+function reportSourceRevision(sources){
+  return JSON.stringify(sources.map(s=>[s?.id,s?.platform,s?.url,s?.category,
+    Array.isArray(s?.references)?s.references.filter(r=>r?.kind==='verified_public_profile')
+      .map(r=>r.owner_kind).sort():[]]).map(row=>JSON.stringify(row)).sort());
+}
+
+// Ignore catalog timestamps and unrelated scores so routine workspace
+// refreshes do not keep rebuilding the document.
 function reportScoreRevision({snapshot,analysis},cutoff) {
   const end=cutoff.getTime(),start=end-7*86400000,rows=new Map();
   for(const post of snapshot.items){
@@ -31,6 +38,20 @@ function reportScoreRevision({snapshot,analysis},cutoff) {
       ...['topic','sentiment','risk','relevance','critical','complaint','resonance'].map(key=>score.assessments[key]?.value)]);
   }
   return JSON.stringify([...rows].sort(([a],[b])=>a.localeCompare(b)));
+}
+
+// Keep the latest real revision before filtering by time. Both templates
+// can share this window instead of indexing the whole archive four times.
+function reportWindow(snapshot,cutoff){
+  const seen=new Set(),items=[],end=cutoff.getTime(),start=end-7*86400000;
+  for(let i=snapshot.items.length-1;i>=0;i--){
+    const post=snapshot.items[i];
+    if(post.sample || seen.has(post.id))continue;
+    seen.add(post.id);
+    const at=publicationTime(post.published_at || post.publishedAt);
+    if(Number.isFinite(at) && at>=start && at<=end)items.push(post);
+  }
+  return {...snapshot,items:items.reverse()};
 }
 
 // Shared Drive reads may continue serving the workspace after this report stops waiting.
@@ -45,6 +66,27 @@ function waitForReport(promise,ms,signal) {
     clearTimeout(timer);
     signal?.removeEventListener('abort',abort);
   });
+}
+
+// A failed refresh may have verified only a subset. Reuse ratings only
+// against the very same complete workspace snapshot, never across revisions.
+function recoverReportScores(snapshot,workspace,partial){
+  const cached=workspace?.analysis;
+  if(!cached || workspace.snapshot!==snapshot || snapshot.partial || snapshot.live_degraded ||
+    (cached.snapshot_sha256 && cached.snapshot_sha256!==snapshot.snapshot_sha256))return partial;
+  if(!partial || partial===cached)return cached;
+  const assessments=Object.assign(Object.create(null),partial.assessments);
+  for(const [id,row] of Object.entries(cached.assessments || {})){
+    if(!assessment(cached,id))continue;
+    const next=assessments[id];
+    if(!Object.hasOwn(assessments,id) || (assessment(partial,id) &&
+        row.content_sha256===next.content_sha256 && Date.parse(row.updated_at)>Date.parse(next.updated_at)))
+      assessments[id]=row;
+  }
+  const latest=Date.parse(cached.updated_at);
+  const updated_at=Number.isFinite(latest) && !(Date.parse(partial.updated_at)>=latest)
+    ? cached.updated_at : partial.updated_at;
+  return {...partial,assessments,updated_at,reports:[]};
 }
 
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
@@ -64,7 +106,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       if(inputs.snapshot.partial)inputs={...inputs,snapshot:{...inputs.snapshot,items:[...inputs.snapshot.items]}};
       const reads=new AbortController();
       const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
-      let verified=inputs.analysis;
+      let verified=null;
       try {
         const fresh=await waitForReport(drive.readAnalysis(inputs.snapshot,{
           signal:active,onVerified:value=>{verified=value;}
@@ -73,6 +115,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       } catch(error) {
         signal?.throwIfAborted();
         if ([401,403].includes(error.status))throw error;
+        verified=recoverReportScores(inputs.snapshot,fromWorkspace(),verified);
         return {...inputs,analysis:verified,warning:verified?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
       }finally{reads.abort();}
     };
@@ -362,29 +405,36 @@ export function fillReport(doc,template,report,snapshot,analysis) {
     });
     const columns=doc.querySelectorAll('.pn-col');
     for(const [i,key] of [[0,'positive'],[1,'negative']]) if(columns[i]) fillCards(columns[i],'.pn-card',report.evidence[key],items,{'.pn-card-title':'headline','.pn-card-text':'excerpt','.pn-date':'date'});
-    fillCards(doc,'.inno-card',report.evidence.innovation,items,{'.inno-title':'headline'});
+    const innovations=report.evidence.innovation.map(id=>{
+      const p=items.get(id),quote=p && innovationQuote(p);
+      return quote?{...p,reportExcerpt:quote}:p;
+    });
     for(const [i,card] of [...doc.querySelectorAll('.inno-card')].entries()){
-      const p=items.get(report.evidence.innovation[i]);if(!p)continue;
+      const p=innovations[i];if(!p)continue;
+      set(card,'.inno-title',headline(p));
       set(card,'.inno-row-content',excerpt(p),0);
       set(card,'.inno-row-content',detail(p,['проблема','завдання']),1);
       set(card,'.inno-dsns',detail(p,['потенціал для дснс','застосування для дснс']));
       set(card,'.inno-country',detail(p,['країна','розробник']));
       set(card,'.inno-card-footer span',[p.source_name,date(p.published_at || p.publishedAt)].filter(Boolean).join(' · '));
+      sourceLink(card,'a',p);
     }
-    const innovation=items.get(report.evidence.innovation[0]);
-    set(doc,'.inno-summary',innovation?excerpt(innovation):'—');
-    fillCards(doc,'.partner-sum-card',report.evidence.partners,items,{'.partner-sum-what':'excerpt'});
+    set(doc,'.inno-summary',innovations[0]?excerpt(innovations[0]):REVIEW);
     for(const [i,card] of [...doc.querySelectorAll('.partner-card')].entries()){
       const p=items.get(report.evidence.partners[i]);if(!p)continue;
-      const donor=detail(p,['донор','партнер','передав','передала']);
-      const delivered=detail(p,['що передано','передано','допомога']);
+      const delivery=partnerDelivery(p,assessment(analysis,p.id)?.topic?.value==='partners');
+      if(!delivery)continue;
+      const donor=delivery.donor || detail(p,['донор','партнер','передав','передала']);
+      const delivered=delivery.delivered || detail(p,['що передано','передано','допомога']);
+      const recipient=delivery.recipient || detail(p,['отримувач','одержувач']);
+      const quote=excerpt({reportExcerpt:delivery.quote});
       set(card,'.partner-donor-name',donor);
       set(card,'.partner-org',detail(p,['організація']));
       set(card,'.partner-row-val',delivered,0);
-      set(card,'.partner-row-val',detail(p,['отримувач','одержувач']),1);
-      set(card,'.partner-row-val',excerpt(p),2);
+      set(card,'.partner-row-val',recipient,1);
+      set(card,'.partner-row-val',quote,2);
       set(doc,'.partner-sum-donor',donor,i);
-      if(delivered!==REVIEW)set(doc,'.partner-sum-what',delivered,i);
+      set(doc,'.partner-sum-what',delivered!==REVIEW?delivered:quote,i);
       sourceLink(card,'.partner-sources a',p);
     }
     const notices=(report.evidence.civilEmergencies || []).map(id=>items.get(id)).filter(Boolean);
@@ -601,7 +651,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       snapshot=s;analysis=a;
       completeInput=Number.isFinite(completeAt) && completeAt>0 && s && !s.partial && !s.live_degraded
         ? {snapshot:s,analysis:a,completeAt} : null;
-      if(completeInput)resumeFromWorkspace?.();
+      if(completeInput || generated)resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
     clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;selectedPeriod='daily';drafts.clear();session++;},
@@ -710,15 +760,26 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         try {
           const templates=waitForReport(Promise.all([loadTemplate('daily'),loadTemplate('zvit')]),15000,controller.signal);
           const present=([dailyDoc,zvitDoc],inputs,interim,fromWorkspace=false)=>{
-            if(!valid() || (interim && finalized) || (completedFromWorkspace && !fromWorkspace))return;
-            const summary={}, sources=reportSources();
+            if(!valid() || (interim && finalized && !fromWorkspace))return;
+            if(completedFromWorkspace && !fromWorkspace){
+              // The workspace can finish replay before this read finishes
+              // checking scores and comments. Only enrich that exact archive.
+              if(interim || inputs.snapshot!==generated.inputs.snapshot || inputs.snapshot.partial || inputs.snapshot.live_degraded)return;
+              const previous=generated.inputs;
+              const newer=freshScores(inputs,now);
+              if(!newer && !inputs.commentEvidence?.size)return;
+              inputs={...previous,analysis:newer?inputs.analysis:previous.analysis,
+                commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
+            }
+            const summary={}, sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
             for(const [name,doc] of [['daily',dailyDoc],['zvit',zvitDoc]]){
               const selection={period:PERIODS[name],platform:'all',region:'all',dsns:false};
-              const r=archiveReport(inputs.snapshot,inputs.analysis,selection,now,sources,inputs.commentEvidence);
-              summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,inputs.snapshot,inputs.analysis)};
+              const r=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
+              summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,recent,inputs.analysis)};
             }
             const next=begin();drafts.clear();
-            generated={inputs,summary,interim,scoreRevision:reportScoreRevision(inputs,now)};
+            generated={inputs,summary,interim,scoreRevision:reportScoreRevision(inputs,now),
+              sourceRevision:reportSourceRevision(sources)};
             userDraft=false;showGenerated(period,next);
             if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded))resumeFromWorkspace?.();
           };
@@ -727,12 +788,21 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           // keeping its original period cutoff and the selected template.
           resumeFromWorkspace=()=>{
             const ready=completeInput;
-            if(!valid() || !ready || ready.completeAt<now.getTime() || !generated ||
-              (!generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded &&
-                (staleScores(ready) || !freshScores(ready,now) && !(completedFromWorkspace && ready.snapshot!==generated.inputs.snapshot))) ||
-              (ready.snapshot===generated.inputs.snapshot && ready.analysis===generated.inputs.analysis))return;
+            if(!valid() || !generated)return;
+            const prior=generated;
+            const upgrade=ready && ready.completeAt>=now.getTime() &&
+              (ready.snapshot!==prior.inputs.snapshot || ready.analysis!==prior.inputs.analysis) &&
+              (prior.inputs.snapshot.partial || prior.inputs.snapshot.live_degraded ||
+                (!staleScores(ready) && (freshScores(ready,now) || (completedFromWorkspace && ready.snapshot!==prior.inputs.snapshot))));
+            if(!upgrade && prior.sourceRevision===reportSourceRevision(reportSources()))return;
             void templates.then(docs=>{
-              if(!valid() || ready!==completeInput)return;
+              if(!valid() || ready!==completeInput || generated!==prior)return;
+              if(!upgrade){
+                // Registry-only refresh: keep even a partial draft's original
+                // cutoff, scores and comments, and let the full read finish.
+                present(docs,prior.inputs,prior.interim,true);
+                return;
+              }
               completedFromWorkspace=true;
               present(docs,{...ready,commentEvidence:generated.inputs.commentEvidence},false,true);
             }).catch(()=>{});
@@ -843,9 +913,10 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       if(generated){
         resumeFromWorkspace=()=>{
           const cutoff=new Date(generated.summary.daily.report.generated_at);
-          if(current!==session || !title.isConnected || drafts.size || generationRequest ||
-              !completeInput || !Number.isFinite(cutoff.getTime()) || completeInput.completeAt<cutoff.getTime() ||
-              (!generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded && !freshScores(completeInput,cutoff)))return;
+          if(current!==session || !title.isConnected || drafts.size || generationRequest || !Number.isFinite(cutoff.getTime()))return;
+          if(generated.sourceRevision===reportSourceRevision(reportSources()) &&
+              (!completeInput || completeInput.completeAt<cutoff.getTime() ||
+                (!generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded && !freshScores(completeInput,cutoff))))return;
           void generate(cutoff);
         };
         resumeFromWorkspace();

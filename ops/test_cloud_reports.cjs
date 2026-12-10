@@ -424,6 +424,36 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       await frame.locator('.card-val').nth(1).filter({hasText:'Без оцінки'}).waitFor();
     }
     await completedScoreDraft();
+    await page.evaluate(async post=>{
+      reports.clear();
+      const main=document.getElementById('main');main.replaceChildren();
+      const {createReportsController}=await import('/reports.mjs');
+      const now=Date.now(),item={...post,platform:'instagram',source_id:'outlet',origin:'general',text:'ДСНС повідомила про навчання.',published_at:new Date(now-60000).toISOString()};
+      window.sourceArchive={items:[item,{...item,sample:true,text:'Sample only'},
+        {...item,id:'excluded'},{...item,id:'excluded',published_at:new Date(now-8*86400000).toISOString()}]};
+      window.registered=[];window.registryReads=0;
+      window.reports=createReportsController(async()=>{
+        window.registryReads++;
+        return {snapshot:window.sourceArchive,analysis:window.arrivingAnalysis};
+      },()=>window.registered);
+      reports.update(window.sourceArchive,window.arrivingAnalysis,{completeAt:Date.now()});reports.mount(main);
+    },post);
+    await generate.click();
+    await frame.locator('.card-val').first().filter({hasText:/^0$/}).waitFor();
+    const sourcePeriod=await frame.locator('.doc-date').textContent();
+    await page.evaluate(()=>{
+      window.registered=[{platform:'instagram',id:'outlet',category:'ЗМІ'}];
+      reports.update(window.sourceArchive,null);
+    });
+    await frame.locator('.card-val').first().filter({hasText:/^1$/}).waitFor();
+    assert.equal(await frame.locator('.doc-date').textContent(),sourcePeriod);
+    await page.evaluate(()=>{
+      const main=document.getElementById('main');main.replaceChildren();
+      window.registered=[];reports.update(window.sourceArchive,null);reports.mount(main);
+    });
+    await frame.locator('.card-val').first().filter({hasText:/^0$/}).waitFor();
+    assert.equal(await page.evaluate(()=>window.registryReads),1);
+    await completedScoreDraft();
     const scorePeriod=await frame.locator('.doc-date').textContent();
     await page.evaluate(()=>reports.update(window.scoreArchive,window.outsideAnalysis,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.card-val').nth(1).textContent(),'Без оцінки');
