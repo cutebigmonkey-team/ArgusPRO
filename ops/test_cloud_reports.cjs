@@ -573,6 +573,56 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     }
     console.log('PASS: newly verified scores fill untouched complete reports at the original cutoff; outside-period scores, edits and approvals stay protected without extra archive reads');
 
+    // Late publications can fill completed reports without new model scores.
+    // The cutoff and selected period survive both background and route changes.
+    await completedScoreDraft();
+    const frozen=(await frame.locator('.doc-date').textContent()).split('\n')[0];
+    await page.evaluate(()=>{
+      const [first]=scoreArchive.items;
+      const late=(id,text,age=300000)=>({...first,id,text,origin:'general',
+        published_at:new Date(Date.parse(completeScoreCutoff)-age).toISOString()});
+      window.lateArchive={items:[...scoreArchive.items,
+        late('speaker','Про це розповіла Суспільному речниця ДСНС Анна Коваль.'),
+        late('app','ДСНС нагадала, що застосунок інформує про небезпечні погодні явища.'),
+        late('thanks','Огляд. Містяни подякували рятувальникам ДСНС за допомогу.'),
+        late('complaint','Жителі подали скаргу на дії працівників ДСНС.'),
+        late('request','Редакція надіслала запити до ДСНС та міської ради.',3*86400000),
+        late('future','Речник ДСНС Петро Коваль пояснив подію.',-60000)]};
+      reports.update(lateArchive,null,{completeAt:Date.now()});
+    });
+    await frame.locator('.spk-name').first().filter({hasText:'Анна Коваль'}).waitFor({timeout:5000});
+    assert.equal((await frame.locator('.doc-date').textContent()).split('\n')[0],frozen);
+    assert.match(await frame.locator('.doc-date').textContent(),/Тональність щодо ДСНС визначено для 0 із 5/);
+    assert.match(await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent(),/подякували рятувальникам ДСНС/);
+    assert.match(await frame.locator('.pn-col').last().locator('.pn-card-title').first().textContent(),/позиція автора/);
+    assert.match(await frame.locator('.crisis-quote').first().textContent(),/подали скаргу/);
+    assert.match(await frame.locator('.inno-row-content').nth(1).textContent(),/Попередження про небезпечні погодні явища/);
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(1).filter({hasText:/^7\s*$/}).waitFor({timeout:5000});
+    assert.match(await frame.locator('table.nt').first().textContent(),/Публічна подяка/);
+    assert.match(await frame.locator('table.nt').last().textContent(),/Публічна скарга/);
+    assert.match(await frame.locator('.ri').first().textContent(),/подали скаргу/);
+    assert.match(await frame.locator('.box-hd.yel').locator('..').textContent(),/надіслала запити/);
+    await page.evaluate(()=>{
+      const main=document.getElementById('main');main.replaceChildren();
+      const rows=Array.from({length:5},(_,i)=>({...lateArchive.items[0],id:'brief'+i,reach:100+i,
+        text:'Заступниця міністра внутрішніх справ Олена Коваль поінформувала про подію '+i+'.'}));
+      const snapshot={items:[...lateArchive.items,...rows]};
+      const scores={assessments:{brief0:{status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value:'positive'}}}}};
+      reports.update(snapshot,scores,{completeAt:Date.now()});reports.mount(main);
+    });
+    await frame.locator('.m-val').nth(1).filter({hasText:/^12\s*$/}).waitFor({timeout:5000});
+    const deputy=frame.locator('.person').filter({hasText:'Олена Коваль'}).first();
+    assert.equal(await deputy.locator('.bi:visible').count(),5);
+    assert.deepEqual((await deputy.locator('.val').allTextContents()).map(v=>v.trim()),['5','≥ 104']);
+    assert.match(await frame.locator('table.nt').first().textContent(),/Тему не визначено.*подію 0/);
+    assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
+    await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+    await frame.locator('.m-val').nth(1).locator('[data-report-field]').first().fill('Перевірено');
+    await page.evaluate(()=>reports.update(lateArchive,null,{completeAt:Date.now()}));
+    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'Перевірено');
+    console.log('PASS: both templates refresh late in-period evidence without model ratings, preserve reviewed edits and include untagged scores');
+
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();

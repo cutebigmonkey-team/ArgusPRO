@@ -95,7 +95,7 @@ const excludedSpeaker=new RegExp(String.raw`(?:^|[^\p{L}])(?:не (?:${attributi
 const statements=[
   new RegExp(String.raw`(?<![\p{L}-])${office} ${person} ?: ?(?<quote>«[^«»]+»|“[^“”]+”|"[^"]+")`,'giu'),
   new RegExp(String.raw`(?<![\p{L}-])${office} ${person} (?:${broadcast} )?${attribution}(?=[ ,:;.!?]|$)`,'giu'),
-  new RegExp(String.raw`(?<![\p{L}-])${attribution} (?:${broadcast} )?${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`(?<![\p{L}-])${attribution} (?:(?:${broadcast}|Суспільному(?: Чернігів| Тернопіль| Житомир)?|у коментарі (?:виданню|Суспільному)|журналістам|на брифінгу) )?${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
 ];
 function attributedSpeakers(post){
   const found=new Map();
@@ -167,7 +167,12 @@ const recipient=String.raw`(?<recipient>ДСНС(?: України)?|рятув�
 // extend the indirect object of a transfer, where it could be the item.
 const receiver=String.raw`(?<recipient>ДСНС(?: України)?|(?:рятувальники|вогнеборці|пожежники)(?:\s+(?<place>[а-яіїєґ][а-яіїєґ’ʼ'-]{1,39}(?:\s+області)?))?)`;
 const delivered=String.raw`(?<delivered>[^,;:.!?]{1,140})`;
+// In aid notices the dash can separate a named charity from the actual
+// item. Keep ordinal counts and place names verbatim, without inferring totals.
+const charity=String.raw`(?<donor>(?:[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)ої\s+)?благодійної\s+організації\s+(?:«[^»]{1,80}»|"[^"]{1,80}"|[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,5}))`;
 const deliveries=[
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+(?:чергову\s+|гуманітарну\s+)?допомогу\s+від\s+${charity}\s+[–—-]\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+${delivered}\s+від\s+${charity}$`,'iu'),
   new RegExp(String.raw`^${donor}\s+(?:переда|подарува)(?:в|ла|ли|ло)\s+${recipient}\s+${delivered}$`,'iu'),
   new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+від\s+${donor}\s+${delivered}$`,'iu'),
   new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+${delivered}\s+від\s+${donor}$`,'iu'),
@@ -229,8 +234,29 @@ function deployedRobot(line){
   const between=line.slice(device.index+device[0].length,action.index).trim();
   return !between || /^(?:[—–-]\s*такі сили|рятувальники|вогнеборці|ДСНС)$/iu.test(between);
 }
+// Quote the actual civil use, not a device mentioned in a separate
+// headline, purchase notice or plan. A public alert is a capability, not
+// evidence that any particular warning was delivered.
+const serviceDevice=/тепловіз|застосунок|додаток|(?<!\p{L})dron(?:a)?(?!\p{L})/iu;
+const searchInPolish=/(?<!\p{L})(?:dron pomógł odnaleźć zaginion(?:ego|ą) (?:\d{1,3}-latk[ęa]|osobę|turyst(?:ę|kę)|mężczyznę|kobietę|chłopca|dziewczynkę)|operatorzy strażackiego drona namierzyli [^.!?]{0,60}zaginiony)(?!\p{L})/iu;
+const thermalTool=String.raw`(?:за допомогою|з використанням) (?:дрона з тепловізором|тепловізора|тепловізійної камери)`;
+const thermalAction=String.raw`(?:обстежили|перевірили|знайшли|виявили|врятували) (?:(?:[а-яіїєґ’ʼ'-]+|\d+) ){0,3}(?:будинок|будівл|приміщення|осеред|люд|чоловіка|жінку|дитину|дітей|зникл)\p{L}*`;
+const thermalRescue=new RegExp(String.raw`(?<!\p{L})(?:${thermalTool} ${thermalAction}|${thermalAction} ${thermalTool})(?!\p{L})`,'iu');
+function serviceTechnology(line,origin){
+  if(!serviceDevice.test(line) || /(?:^|[^\p{L}])(?:nie|rzekomo|jakoby|може|могли|начебто|навчальн\p{L}*|макет)(?!\p{L})/iu.test(line))return false;
+  if(searchInPolish.test(line))return true;
+  const action=thermalRescue.exec(line);
+  if(action){
+    const before=line.slice(0,action.index);
+    return /(?<!\p{L})(?:у ДСНС|рятувальники|пожежники|вогнеборці)\s+$/iu.test(before)
+      || origin==='dsns' && !before.trim();
+  }
+  if(origin!=='dsns' && !/(?<!\p{L})ДСНС(?!\p{L})/iu.test(line))return false;
+  return /(?:застосунок|додаток) (?:[«“"][^»”"]{1,40}[»”"] )?(?:інформує|попереджає|сповіщає) про (?:небезпечні |стихійні |та |й )*(?:погодні|метеорологічні) явища/iu.test(line)
+    || /(?:застосунок|додаток) [«“"]?(?:112 Ukraine|цеПогода)[»”"]? (?:отримав (?:важливі )?оновлення|оновлено)(?!\p{L})/iu.test(line);
+}
 export function innovationQuote(post){
-  const single=passages(post).find(line=>(innovation.test(line) || deployedRobot(line)) && !unconfirmed.test(line));
+  const single=passages(post).find(line=>(innovation.test(line) || deployedRobot(line) || serviceTechnology(line,post.origin)) && !unconfirmed.test(line));
   if(single)return single;
   // Only pair a crew statement and an immediate equipment list within
   // one body paragraph. Never infer context from the title or another post.
@@ -257,6 +283,30 @@ function deploymentKey(p,body){
   return JSON.stringify([p.publicationDay,body.toLowerCase().replace(/\s+/g,' ').trim()]);
 }
 
+// Literal public feedback is separate from TypeSafe sentiment. Require the
+// action and its target in the same sentence; never infer it from casualties.
+const thanks=/(?<!\p{L})(?:дякую|дякуємо|подякува(?:в|ла|ли|ло)|вислови(?:в|ла|ли|ло) подяку) (?:працівникам |фахівцям |рятувальникам |співробітникам |бійцям )?(?:ГУ )?ДСНС(?!\p{L})/iu;
+const complaint=/(?<!\p{L})(?:поскаржи(?:вся|лася|лись|лися)|подали скаргу|подав скаргу|подала скаргу) на (?:бездіяльність|дії|роботу|реагування) (?:працівників |рятувальників |підрозділів )?(?:ГУ )?ДСНС(?!\p{L})/iu;
+export function publicFeedback(post){
+  if(post.source_match==='search_query_only' || post.capture_mode==='search_preview')return;
+  const body=[post.text || post.content,post.title].join(' ');
+  if(!/дяку|подяк|скар/iu.test(body))return;
+  let result;
+  for(const quote of passages(post)){
+    if(unconfirmed.test(quote) || /жарт|іроні|сарка|запереч|помилков|маніпуляц/iu.test(quote))continue;
+    const praise=thanks.test(quote), criticism=complaint.test(quote);
+    if(!praise && !criticism)continue;
+    const key=praise?'publicThanks':'publicComplaints';
+    if((praise && criticism) || (result && result.key!==key))return;
+    if(quote.length<=360)result??={key,quote};
+  }
+  return result;
+}
+const targetedRequest=/(?<!\p{L})(?:надісла(?:в|ли|ла|но)|направи(?:в|ла|ли)|скерува(?:в|ла|ли)|подали|подала|подав)\s+(?:(?:журналістськ|інформаційн)(?:ий|і)\s+)?запит(?:и)?\s+(?:до\s+)?(?:(?:ГУ|Головного управління|обласного управління)\s+)?ДСНС(?!\p{L})/iu;
+export function correspondenceQuote(post){
+  return passages(post).find(line=>targetedRequest.test(line) && !unconfirmed.test(line));
+}
+
 export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
@@ -276,6 +326,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const {positive,neutral,negative}=summary.sentiment, classified=summary.ai.sentimentClassified;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
   const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[],civilResponse:[]};
+  evidence.publicThanks=[];evidence.publicComplaints=[];
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[],reputationRisks=[];
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
@@ -291,7 +342,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const speakers=new Map();
   const videoSentiment={positive:0,neutral:0,negative:0};
   const videoChannels=new Map();
-  const correspondence=[],negativeVideos=[];
+  const correspondence=[],negativeVideos=[],primary=[],other=[];
   const deployments=new Set();
   let knownInteractions=0, measuredPosts=0, negativeMedia=0, mediaWithTone=0;
   let rebuttals=0, declarations=0;
@@ -339,6 +390,13 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const subject=a?.topic?.value;
     const relevant=a?.relevance?.value !== false &&
       (p.origin==='dsns' || mentions || a?.relevance?.value===true);
+    const raw=originalById.get(p.id);
+    // toPost() adds interface notices even when the publisher provided no
+    // content. Such records count as posts but cannot displace real examples.
+    const examples=relevant?primary:other;
+    if(examples.length<10 && a?.relevance?.value!==false &&
+        [raw.text,raw.content,raw.title].some(value=>typeof value==='string' && /\p{L}/u.test(value)))
+      examples.push(p.id);
     // Use attributed civil-protection notices and official corrections only.
     const emergencyService=/МЧС (?:России|РФ)|МЧС Москв/iu.test(p.sourceName);
     if(emergencyService && /павод|затоплен|подтоплен|наводнен|пожар|эвакуаци/iu.test(body)){
@@ -357,8 +415,15 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         if(/пропаганд|ворож.{1,12}медіа|російськ.{1,12}(?:медіа|канал)/iu.test(body) && evidence.officialCorrections.length<3)evidence.officialCorrections.push(p.id);
       }
       if(/(?:електронн.{1,4}|щорічн.{1,4}) деклараці|деклараці.{1,4} (?:про доходи|посадов)/iu.test(body))declarations++;
-      if(correspondence.length<3 && /(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body))
+      if(correspondence.length<3 && (/(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body) ||
+          (/запит/iu.test(body) && correspondenceQuote(raw))))
         correspondence.push(p.id);
+      if(a?.sentiment?.value==null && (evidence.publicThanks.length<8 || evidence.publicComplaints.length<8)){
+        const feedback=publicFeedback(raw);
+        if(feedback && evidence[feedback.key].length<8 &&
+            !(feedback.key==='publicComplaints' && a?.complaint?.value===false) &&
+            !(feedback.key==='publicThanks' && a?.complaint?.value===true))evidence[feedback.key].push(p.id);
+      }
     }
     // International coverage often names a local rescue service rather than DSNS.
     const civilProtection=relevant || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
@@ -374,14 +439,15 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
           && partnerDelivery(p,subject==='partners'))evidence.partners.push(p.id);
       if(evidence.innovation.length<5){
         const robot=rescueRobot.test(body);
-        if(civilProtection || robot || subject==='innovation'){
+        const search=searchInPolish.test(body);
+        if(civilProtection || robot || search || subject==='innovation'){
           const quote=innovationQuote(p);
           if(quote && robot && deployedRobot(quote)){
             const key=deploymentKey(p,body);
             if(!deployments.has(key))evidence.innovation.push(p.id);
             deployments.add(key);
-          }else if((civilProtection || subject==='innovation') &&
-              (quote || (subject==='innovation' && !innovation.test(body) && !robot)))
+          }else if((civilProtection || subject==='innovation' || searchInPolish.test(quote||'')) &&
+              (quote || (subject==='innovation' && !innovation.test(body) && !robot && !serviceDevice.test(body))))
             evidence.innovation.push(p.id);
         }
       }
@@ -400,9 +466,12 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       if(tone==='negative')negativeMedia++;
     }
     if(tone==='negative' && p.platform==='youtube' && negativeVideos.length<3)negativeVideos.push(p.id);
-    if(Object.hasOwn(topicLabels,topic) && Object.hasOwn(narratives,tone)){
-      const bucket=narratives[tone], item=bucket.get(topic) || {topic,count:0,post_id:p.id};
-      item.count++;bucket.set(topic,item);
+    if(Object.hasOwn(narratives,tone)){
+      // Do not lose assessed examples without a subject, even if they fall
+      // outside the five most recent individual items for this sentiment.
+      const key=Object.hasOwn(topicLabels,topic)?topic:'unclassified';
+      const bucket=narratives[tone], item=bucket.get(key) || {topic:key,count:0,post_id:p.id};
+      item.count++;bucket.set(key,item);
     }
     if(['high','medium'].includes(a.risk?.value) && informationRisks.length<5)informationRisks.push(p.id);
     // General information risks and urgent events do not establish a risk to
@@ -434,7 +503,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     evidence:{...evidence,informationRisks,reputationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
     daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
-    recent:posts.filter(p=>p.title || p.text).slice(0,10).map(p=>p.id),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
+    recent:[...primary,...other].slice(0,10),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
     observed_comments:observedComments, platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
 }
