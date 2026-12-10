@@ -1,6 +1,7 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
+import {summarizePostTone} from './post-tone.mjs';
 import {createDsnsUnitIndex} from './dsns-units.mjs';
 import {captureLabel} from './catalog.mjs';
 import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
@@ -237,6 +238,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
     if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
   }
+  let originals;
   const matchCache = new Map();
   const encoded = new Map();
   const cursorCache = new Map();
@@ -323,6 +325,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         break;
       }
       case '/api/analytics/summary': {
+        originals??=new Map(unique.map(p=>[p.id,p]));
+        const postTone=summarizePostTone(match,originals);
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
         const prepared=!generalFeed&&!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         // Recompute stale groupings after resolving aliases.
@@ -331,7 +335,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           prepared.postsByDay.reduce((n,d)=>n+d.posts,prepared.undatedPosts)===match.length &&
           prepared.platformBreakdown.reduce((n,d)=>n+d.count,0)===match.length) {
           body=structuredClone(prepared);
-          Object.assign(body,metricSummary(match),{totalPosts:match.length,
+          Object.assign(body,metricSummary(match),{postTone,totalPosts:match.length,
             uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
           body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
           enrichSummary(body,match,analysis);
@@ -345,7 +349,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
           if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
         }
-        body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
+        body = {postTone,totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
           ...metricSummary(match),
           sentiment:{positive:0,neutral:0,negative:0},
           undatedPosts:match.filter(p=>!p.publicationDay).length,

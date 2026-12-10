@@ -87,6 +87,7 @@ struct AnalyticsSummary
     std::vector<PlatformCount> platformBreakdown;
     std::vector<RegionCount> regionBreakdown;
     nlohmann::json ai = nlohmann::json::object();
+    nlohmann::json postTone = nlohmann::json::object();
     nlohmann::json topics = nlohmann::json::array();
     nlohmann::json topicSentiment = nlohmann::json::array();
 };
@@ -168,6 +169,7 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
 {
     AnalyticsSummary s;
     if (body.contains("ai")) s.ai = body["ai"];
+    if (body.contains("postTone") && body["postTone"].is_object()) s.postTone = body["postTone"];
     if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
     if (body.contains("topicSentiment") && body["topicSentiment"].is_array()) s.topicSentiment = body["topicSentiment"];
     else s.topicSentiment = s.topics;
@@ -331,11 +333,27 @@ std::string assessmentCoverage(const AnalyticsSummary &summary)
     const long unassessed = models::jsonLong(summary.ai, "unassessed");
     const long uncertain = models::jsonLong(summary.ai, "sentimentUncertain");
     const long notApplicable = models::jsonLong(summary.ai, "sentimentNotApplicable");
-    return "Оцінено дописів — " + fmtInt(models::jsonLong(summary.ai, "assessed")) +
+    return "Ставлення до ДСНС за TypeSafe. Оцінено дописів — " + fmtInt(models::jsonLong(summary.ai, "assessed")) +
         ". Тональність визначено для " + fmtInt(classified) + " із " + fmtInt(summary.totalPosts) +
         ". Без визначеної тональності — " + fmtInt(unassessed + uncertain + notApplicable) +
         " (не оцінено — " + fmtInt(unassessed) + ", невизначено — " + fmtInt(uncertain) +
         ", не застосовується до ДСНС — " + fmtInt(notApplicable) + ").";
+}
+
+// Report the local text estimate separately from the target-specific chart.
+void appendPostTone(val card, const AnalyticsSummary &summary)
+{
+    const auto &tone = summary.postTone;
+    if (tone.empty() || !summary.totalPosts) return;
+    const long without = models::jsonLong(tone, "unclassified");
+    val caption = dom::createEl("div", "analytics-legend");
+    dom::setText(caption, "Загальний тон текстів (оцінка моделі). Визначено для " +
+        fmtInt(summary.totalPosts - without) + " із " + fmtInt(summary.totalPosts) +
+        ". Позитивних — " + fmtInt(models::jsonLong(tone, "positive")) +
+        ", нейтральних — " + fmtInt(models::jsonLong(tone, "neutral")) +
+        ", негативних — " + fmtInt(models::jsonLong(tone, "negative")) +
+        ", без оцінки — " + fmtInt(without) + ".");
+    dom::appendChild(card, caption);
 }
 
 void appendAssessmentCoverage(val card, const AnalyticsSummary &summary)
@@ -350,8 +368,8 @@ void appendAssessmentCoverage(val card, const AnalyticsSummary &summary)
 val emptySentiment(const AnalyticsSummary &summary)
 {
     return components::emptyState(models::jsonLong(summary.ai,"assessed") > 0
-        ? "Немає позитивних, нейтральних або негативних оцінок"
-        : "Немає перевірених оцінок тональності", assessmentCoverage(summary));
+        ? "Немає позитивних, нейтральних або негативних оцінок щодо ДСНС"
+        : "Немає перевірених оцінок тональності щодо ДСНС", assessmentCoverage(summary));
 }
 
 std::string topicSentimentText(const nlohmann::json &topic)
@@ -544,6 +562,7 @@ void renderAllPostsTab(val container)
     dom::appendChild(sentRow, sentDynCard);
 
     val sentTotalCard = cardBegin("Тональність (загальна)");
+    appendPostTone(sentTotalCard, g_allSummary);
     const long sentTotal = g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative;
     if (sentTotal <= 0)
     {
@@ -867,6 +886,7 @@ void renderDsnsTab(val container)
         dom::appendChild(row, dynCard);
 
         val totalCard = cardBegin("Тональність (загальна)");
+        appendPostTone(totalCard, g_dsnsSummary);
         const long total = g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative;
         if (total <= 0)
         {

@@ -406,3 +406,37 @@ test('a partial score refresh keeps verified values only for the same snapshot',
   assert.equal(prior.analysis.assessments.one,a.assessments.one);
   assert.equal((await read(()=>({snapshot:{...snapshot},analysis:a}),true)).analysis.assessments.one,undefined);
 });
+
+test('local text tone and verified attitudes toward DSNS never substitute for each other',()=>{
+  const news={...p,id:'news',origin:'general',text:'Верховна Рада України ухвалила закон про внесення змін до бюджету.'};
+  const tragic={...p,id:'tragic',origin:'dsns',text:'Внаслідок пожежі загинули двоє людей. Рятувальники ліквідували пожежу.'};
+  const praise={...p,id:'praise',origin:'general',text:'Дуже дякую за чудову роботу! Ви найкращі!'};
+  const items=[news,tragic,praise,{...praise,id:'duplicate',identity_aliases:['praise']},
+    {...p,id:'empty',text:''},{...p,id:'short',text:'Коротко'},
+    {...p,id:'url',text:'https://example.org/дані'},{...p,id:'other',text:'No Cyrillic text here'},
+    {...p,id:'sample',text:praise.text,sample:true}];
+  const expected={positive:1,neutral:1,negative:1,unclassified:4};
+  const score={status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value:'neutral'}}};
+  for(const analysis of [null,{assessments:{tragic:score}}]){
+    const read=createWorkspaceData({items},analysis);
+    const all=JSON.parse(read('/api/analytics/summary')).body;
+    assert.deepEqual(all.postTone,expected);
+    assert.equal(all.totalPosts,7);
+    assert.deepEqual(all.sentiment,{positive:0,neutral:analysis?1:0,negative:0});
+    assert.deepEqual(JSON.parse(read('/api/analytics/summary?origin=dsns')).body.postTone,
+      {positive:0,neutral:0,negative:1,unclassified:0});
+    for(const period of ['24h','7d']){
+      const r=archiveReport({items},analysis,{period,platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+      assert.deepEqual(r.statistics.post_tone,expected);
+      assert.equal(r.statistics.criticism,analysis?0:null);
+      assert.equal(r.statistics.negative,0);
+      assert.equal(r.statistics.assessed,analysis?1:0);
+      assert.deepEqual(r.evidence.negative,[]);
+      assert.deepEqual(r.evidence.reputationRisks,[]);
+    }
+  }
+  news.text=praise.text;
+  const updated=JSON.parse(createWorkspaceData({items:[news]})('/api/analytics/summary')).body;
+  assert.equal(updated.postTone.positive,1);
+  assert.equal(updated.sentiment.positive,0);
+});
