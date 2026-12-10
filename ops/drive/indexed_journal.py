@@ -10,6 +10,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from drive_store import EncodedSizeLimit
 from archive_index import ArchiveIndex,Rows,configured_capacity,temporary_capacity,verify_scratch
 import warm_index
 import platform_feed
@@ -39,6 +40,7 @@ class IndexedFeedJournal(FeedJournal):
             self.directory=tempfile.TemporaryDirectory(prefix='argus-read-model-')
             observe('index_scratch_fallback')
         self.index=None
+        self._compact_retry_at=0
         self._analytics=None
         self._analytics_sources=None
         self._recent_verified=None
@@ -529,7 +531,18 @@ class IndexedFeedJournal(FeedJournal):
                 skipped.append('platform_feed_unavailable')
 
         for name,action in (('feed_compact',self.compact),('cursor_compact',self.cursor.compact)):
+            if name=='feed_compact' and time.monotonic()<self._compact_retry_at:
+                skipped.append('feed_compaction_size_limit')
+                continue
             try:action()
+            except EncodedSizeLimit:
+                if name!='feed_compact':raise
+                # Encoding stopped before any upload. Keep the verified base,
+                # journal and replay counters. Retry this optional snapshot at
+                # most hourly so cursor, monitor and source sync can proceed.
+                # Mandatory compaction in _deliver still enforces the page cap.
+                self._compact_retry_at=time.monotonic()+3600
+                skipped.append('feed_compaction_size_limit')
             except ValueError as error:
                 code=str(error) or type(error).__name__
                 if code in {'compaction_readback','feed_compaction_required','cursor_compaction_readback'}:
