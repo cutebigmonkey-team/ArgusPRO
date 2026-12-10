@@ -4,6 +4,8 @@ import {publicationIdentity,checkPublication} from './publication-check.mjs';
 test('canonical public URLs preserve identity and ignore known tracking',()=>{
   assert.equal(publicationIdentity('https://twitter.com/owner/status/123?utm_source=feed'),'x.com/owner/status/123');
   assert.equal(publicationIdentity('https://t.me/s/owner/42'),'t.me/owner/42');
+  assert.equal(publicationIdentity('https://www.max.ru/City_News/AbCD0123-xy?utm_source=feed'),'max.ru/city_news/AbCD0123-xy');
+  assert.notEqual(publicationIdentity('https://max.ru/city_news/abcd0123-xy'),'max.ru/city_news/AbCD0123-xy');
   assert.equal(publicationIdentity('https://www.instagram.com/reel/ABC/?igsh=tracking'),'instagram.com/p/ABC');
   assert.equal(publicationIdentity('https://youtu.be/abcdefghijk?si=tracker'),'youtube.com/watch?v=abcdefghijk');
   assert.equal(publicationIdentity('https://facebook.com/permalink.php?story_fbid=123&id=42'),'facebook.com/permalink.php?id=42&story_fbid=123');

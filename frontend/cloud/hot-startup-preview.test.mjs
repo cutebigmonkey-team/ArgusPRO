@@ -90,7 +90,7 @@ test('optional HOT request runs only after compact reveal and never touches a Re
 });
 
 test('All posts pages include official social lane entries exactly once with the original attribution',async()=>{
-  const targets=['facebook','instagram','x','tiktok','vk'];
+  const targets=['facebook','instagram','x','tiktok','vk','max','rutube'];
   const makeOfficial=(platform,i)=>post('official-'+platform,platform,2000+i,{origin:'dsns'});
   const rows=targets.map(makeOfficial);
   const other=makeOfficial('ok',9);

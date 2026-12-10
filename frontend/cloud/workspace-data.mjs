@@ -13,6 +13,7 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
+const platformLabels = new Map([['rss','RSS'],['max','MAX'],['rutube','RuTube']]);
 const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
 function publisherMetric(item,key) {
   for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
@@ -222,7 +223,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
   }
-  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort().map(id => ({id, label: id === 'rss' ? 'RSS' : id[0].toUpperCase() + id.slice(1)}));
+  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort()
+    .map(id => ({id,label:platformLabels.get(id) ?? id[0].toUpperCase() + id.slice(1)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
   for(const r of registered) {

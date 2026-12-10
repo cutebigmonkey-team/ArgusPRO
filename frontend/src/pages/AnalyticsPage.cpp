@@ -262,6 +262,7 @@ const std::unordered_map<std::string, std::string> kPlatformColors = {
     {"instagram", "#EC4899"}, {"x", "#0F172A"}, {"tiktok", "#0F172A"},
     {"threads", "#334155"}, {"rss", "#F59E0B"}, {"vk", "#0EA5E9"},
     {"ok", "#F97316"}, {"max", "#8B5CF6"}, {"reddit", "#FB7185"},
+    {"rutube", "#16385D"},
 };
 std::string platformColor(const std::string &p)
 {
@@ -274,6 +275,8 @@ std::string platformColor(const std::string &p)
 // DsnsResourcesPage.cpp's kPlatforms so the two stay consistent.
 std::string platformLabel(const std::string &p)
 {
+    if (p == "max") return "MAX";
+    if (p == "rutube") return "RuTube";
     return p == "rss" ? "Сайти ДСНС" : p;
 }
 
@@ -642,15 +645,13 @@ std::vector<const Post *> filteredDsnsPosts()
     return out;
 }
 
-// vk/ok/reddit/max posts tagged origin=="dsns" are OSINT monitoring of
-// non-official accounts, not official DSNS resource platforms — excluded
-// from the "official platforms" breakdown (same reasoning
-// DsnsResourcesPage.cpp's kPlatforms documents).
+// Keep the historical exclusions for non-official accounts. MAX and
+// RuTube follow the source's explicitly registered feed origin.
 std::vector<PlatformCount> excludeOsintPlatforms(const std::vector<PlatformCount> &in)
 {
     std::vector<PlatformCount> out;
     for (const auto &p : in)
-        if (p.platform != "vk" && p.platform != "ok" && p.platform != "reddit" && p.platform != "max") out.push_back(p);
+        if (p.platform != "vk" && p.platform != "ok" && p.platform != "reddit") out.push_back(p);
     return out;
 }
 

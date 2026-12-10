@@ -1,5 +1,5 @@
 import {parseJson} from './json-parse.mjs';
-import {createJournal,readRecentJournalPreview,readLiveFeedWindow} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,readLiveFeedWindow,hasPlatformFeed} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
 import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
 import {analysisForArchive,rowChecksum} from './analysis.mjs';
@@ -508,11 +508,11 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
   return includeFeedSupplements(envelope,{items:rows,...meta},now);
 }
 const MAX_HOT_FEED=4*1024*1024;
-const HOT_STARTUP_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru']);
+export {hasPlatformFeed};
 export async function verifyHotFeed(envelope,now=Date.now()) {
   const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_HOT_FEED);
   if(!payload?.byPlatform||Array.isArray(payload.byPlatform)||typeof payload.byPlatform!=='object' ||
-     Object.keys(payload.byPlatform).some(platform=>!HOT_STARTUP_PLATFORMS.has(platform)))
+     Object.keys(payload.byPlatform).some(platform=>!hasPlatformFeed(platform)))
     throw new Error('Невірні платформи покажчика.');
   const ids=new Set();
   function validSlice(list,origin,platform,maxRows) {
@@ -565,7 +565,6 @@ export async function readHotFeed() {
 }
 const MAX_PLATFORM_FEED=1024*1024;
 const platformFeedMemo=new Map();
-export function hasPlatformFeed(platform) {return HOT_STARTUP_PLATFORMS.has(platform);}
 export async function verifyPlatformFeed(platform,envelope,now=Date.now()) {
   if(!hasPlatformFeed(platform))throw new Error('Невідома платформа покажчика.');
   const {payload,...meta}=await verifyStartupEnvelope(envelope,now,MAX_PLATFORM_FEED);
@@ -760,6 +759,8 @@ export async function readCommentsPage(page) {
     throw new Error('Пошкоджена сторінка коментарів.');
   return value.items;
 }
+const MAX_RESERVED_HANDLES=new Set(['join','chat','share','login','auth','bot','download','profile','settings',
+  'help','account','channels','messages','search','invite','start','channel','web']);
 export function sourceAddress(value) {
   let u;
   try {u=new URL(value);} catch {throw new Error('Вкажіть повну публічну адресу джерела.');}
@@ -773,7 +774,14 @@ export function sourceAddress(value) {
     'youtu.be':'youtube','instagram.com':'instagram','x.com':'x','twitter.com':'x','threads.net':'threads',
     'threads.com':'threads','vk.com':'vk','vk.ru':'vk','ok.ru':'ok','tiktok.com':'tiktok','vm.tiktok.com':'tiktok',
     'vt.tiktok.com':'tiktok','reddit.com':'reddit','rutube.ru':'rutube'};
-  if(/(^|\.)(?:whatsapp\.(?:net|com)|max\.ru)$/.test(h)) throw new Error('Для цієї платформи збір через форму поки недоступний.');
+  if(/(^|\.)max\.ru$/.test(h)) {
+    const handle=p.match(/^\/([a-zA-Z0-9_][a-zA-Z0-9_-]{2,63})\/?$/)?.[1];
+    if(h!=='max.ru'||!handle||u.hash||MAX_RESERVED_HANDLES.has(handle.toLowerCase())||/_bot$/i.test(handle)||
+       [...u.searchParams.keys()].some(k=>!/^(utm_|fbclid$|gclid$|yclid$)/i.test(k)))
+      throw new Error('Вкажіть відкритий канал MAX у форматі https://max.ru/назва_каналу.');
+    return {platform:'max',url:'https://max.ru/'+handle,key:'max.ru/'+handle.toLowerCase()};
+  }
+  if(/(^|\.)whatsapp\.(?:net|com)$/.test(h)) throw new Error('Для цієї платформи збір через форму поки недоступний.');
   const platform=hosts[h] || (/(^|\.)mail\.ru$/.test(h)?'mailru':'rss');
   if(platform==='telegram') {
     const handle=h==='web.telegram.org'?u.hash.match(/^#@(\w{3,64})$/):p.match(/^\/(?:s\/)?(\w{3,64})\/?$/);

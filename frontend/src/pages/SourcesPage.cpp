@@ -74,6 +74,8 @@ const PlatformMeta &platformMeta(const std::string &id)
         {"facebook", {"at-sign", "var(--blue-50)", "var(--blue-600)"}},
         {"instagram", {"camera", "var(--pink-50)", "var(--pink-600)"}},
         {"youtube", {"video", "var(--rose-50)", "var(--rose-600)"}},
+        {"max", {"message-circle", "#F3E8FF", "#7C3AED"}},
+        {"rutube", {"video", "var(--blue-50)", "#16385D"}},
         {"rss", {"rss", "var(--orange-50)", "var(--orange-600)"}},
         {"x", {"at-sign", "var(--slate-100)", "var(--slate-700)"}},
     };

@@ -5,7 +5,7 @@ import {startupPlatformRows} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const lanes=['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru'];
+const lanes=['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube'];
 globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https://auth.fixture.invalid'}};
 globalThis.location={protocol:'https:',hostname:'fixture.invalid'};
 const drive=await import('./drive.mjs');
