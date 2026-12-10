@@ -4,6 +4,7 @@ import {fileId,validateSnapshot} from './catalog.mjs';
 // page down to the prior committed sequence has passed validation.
 export function createJournal() {
   let last=0, digest=null, overlay=new Map(), previousBase, result, latestUpdated;
+  let interrupted=null;
   // Reuse a verified LIVE overlay only for the exact verified base it belongs
   // to. Failed or incomplete loads never advance the local checkpoint.
   const verified = (base,reason) => {
@@ -11,6 +12,10 @@ export function createJournal() {
     return {...shown, live_degraded: reason};
   };
   async function read(base,head,load,onProgress) {
+    // Consume once. Invalid data, a changed chain or a different base must
+    // discard the staged suffix without ever committing it to the overlay.
+    const pending=interrupted;
+    interrupted=null;
     // A verified base contains every event through its compacted checkpoint.
     // Never fetch that history again on cold start; keep the immutable chain
     // for clients already reading the prior base during publication.
@@ -22,9 +27,11 @@ export function createJournal() {
     if(!head && last) return verified(base,'missing_head');
     if(head && (head.last<last || (head.last===last && head.sha!==digest))) return verified(base,'gap');
     if(head && head.last!==last) {
-      const latestById=new Map();
-      let pages=0,nextUpdated;
-      let cursor=head, expected=head.last;
+      const resume=pending && pending.base===base && pending.last===last && pending.digest===digest &&
+        ['id','sha','first','last'].every(key=>pending.head[key]===head[key]) ? pending : null;
+      const latestById=resume?.latestById ?? new Map();
+      let pages=resume?.pages ?? 0, nextUpdated=resume?.nextUpdated;
+      let cursor=resume?.cursor ?? head, expected=cursor.last;
       const total=head.last-last;
       const report=()=>onProgress?.({verified:head.last-expected,total,pages});
       if(Number.isSafeInteger(total)&&total>0)report();
@@ -32,7 +39,17 @@ export function createJournal() {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
            !Number.isSafeInteger(cursor.first) || !Number.isSafeInteger(cursor.last) ||
            cursor.last!==expected || cursor.first<=last || cursor.first>expected) return verified(base,'incomplete');
-        const page=await load(cursor);
+        let page;
+        try {page=await load(cursor);}
+        catch(error) {
+          const status=error?.status;
+          if(pages && (status===408 || status===429 || (status>=500 && status<600) || (!status && error?.network===true))){
+            // One session-only continuation, using the existing deduplicated
+            // rows. The failing page still needs its normal integrity checks.
+            interrupted={base,last,digest,head:{...head},cursor:{...cursor},latestById,pages,nextUpdated};
+          }
+          throw error;
+        }
         if(!pages)nextUpdated=page.updated_at;
         validateSnapshot({items:page.items,packages:[]},false);
         if(page.items.length!==cursor.last-cursor.first+1 || page.items.some(p=>typeof p.id!=='string'||!p.id)) return verified(base,'incomplete_page');

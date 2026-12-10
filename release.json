@@ -1,19 +1,20 @@
 {
-  "source_commit": "33158bf0d518ec835798c93e10f5b59907c0bc4c",
-  "bundle": "assets/094e28bc73d22510de723574/",
+  "source_commit": "4d8527c68d4d4e012db5eb5cc128f8b169723978",
+  "bundle": "assets/87e8f170b7d8328797a5dc19/",
   "files": {
     "account-form.mjs": "2e57a604681634a194075b35427ab30607bc7e5d02349ac67ca30a645b6532c7",
     "analysis.mjs": "fc3a9181ccb7b50f9e97f9aec6203452e4212797e43009b9acaf2440b389c893",
     "analytics-date.mjs": "4702216a91bc3fc35a1e2bfdc79e2275826d8e7211b45d0c760d974320dd7529",
+    "analytics-preview.mjs": "4caf3e6271afb928c87360a1fddd044b2edab9579fca7934bd827c56c8d558c2",
     "app.js": "dfda56c75b9ce3f5a4e5c9f36a4df92b91f2cb990367e3d5434610840bde4218",
-    "app.wasm": "01dae21019d5669a8073e15d8343691476fd65a7d8e9b293e091c2ba8aa3c8f0",
+    "app.wasm": "c6f9e0697a543851de47f9522666dd768ccec10db7102e90f654d0199bfc1857",
     "archive-cache.mjs": "efb353a1c17a9b143d6b07f4280e92b8b777ba7b9bfb2c6e5e6ce6d23f5c149c",
     "archive-report.mjs": "3c289f13f00d9ab1d1b5e2f1a5e4898ab1c5228b04b0d420230e83379e9b448a",
     "archive.css": "ea8a075775d84765a0aa7cff458ac70edec37c4d435fe71aac81797e02e29b21",
     "argus-ai.mjs": "f09eee1cff775e9b10b88aa4cb2d4a727cc8fc25c99604900ef24ecf163c6165",
     "catalog.mjs": "9f359f3048ab85c10a31d5f40134382b531987c55ee51abdc84f2b2221b80033",
     "comments.mjs": "2df452884283f993b144fe15e14a28d9a310325e048879853ae71df0d01fb0ef",
-    "config.js": "9775307580afd6e7c988e940aa46dd988527426b5217c26e778679fbd81b3f29",
+    "config.js": "d445fa8b12c3fabd9ae5b91d8b049e44026d8986e93e61b69ffb3fe68fa20ff2",
     "control-center.css": "e0d54484cd94a2858250540b60db2c65382936459d55f3f131e8193ab6e0277d",
     "control-center.mjs": "b300f39a6e30fd567438450f718d3f8770ea24fc4d46d8c903f5d4705cf2ceeb",
     "daily-content.mjs": "2eecb4360a9e159589db75ae9a2d17d0e35ad042c44c473975693cac568db449",
@@ -25,7 +26,7 @@
     "feed-cache.mjs": "26bc123f0716f0136afff4ee63fa5a17d983e1f953b445dafa4e9a0e7ab9d107",
     "help.mjs": "18a5d22785d4f9ab5222feb5a8a2f11eb245816b37a671f3c8be7089b9f126d3",
     "interface-language.mjs": "3d4b7489a1cf17b76fb2c982b371428338ead694f98a8c5358a9086bc1d2a208",
-    "journal.mjs": "814aafbfd99fd1ea6d5e2c80672ef61788d395e0df16fc6ed28cf5de64e285aa",
+    "journal.mjs": "be1b758e88f24ea284fcab6c571f6a57457e7d06cbdf09f733c700c16da658a9",
     "json-parse.mjs": "df09e6519a228815978bc121bba190c399a733de33f00cfd6ce800e72c450424",
     "keywords.mjs": "9a211e5e25dd249965a0f36f2dc72c69b346d95ecf0a5d67bd44217de27179b7",
     "login-globe.svg": "76d18605b4369ea17390060bef6bd531fef300d3e08c8e0f76a1fb40e3083cfe",
@@ -62,7 +63,7 @@
     "web-push.mjs": "01e3dd621244098a40e5e2fbc3074a5e24f3a9ff772440d028246169010e17e4",
     "workspace-data.mjs": "05ab7576aed3835a3558bf17f3a4c8486295187f4c351bd5745988efcb6a6690",
     "workspace.css": "06a7bfae180a417dbfa222c7c1667fe8218725dd8d55cba661f9734fe8b10a0c",
-    "workspace.mjs": "b4dd7d1ee7af04509a03d2ccb648a8c22ac91c1de834b672061247bd2f38d40c",
+    "workspace.mjs": "a6382c26b7646e5d0a85b92415ad3b2ca28f086663e5035c6ec2c8eb5bcfdaae",
     "report-templates/daily.html": "13ce7559de3a8935f7b055148f8bfe185c26e53a701d2a29bd446339cc45e052"
   }
 }
