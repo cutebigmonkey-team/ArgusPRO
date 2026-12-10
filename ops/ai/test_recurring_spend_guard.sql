@@ -1,4 +1,11 @@
 -- Disposable: 0041, 0042, then install_recurring_spend_guard.sql.
+-- Install the settlement path in this disposable database before running
+-- both the new rollback-only fixtures and all original reservation tests.
+CREATE ROLE argus_ts_consumer NOLOGIN NOINHERIT;
+GRANT USAGE ON SCHEMA argus_typesafe_private TO argus_ts_consumer;
+\ir install_verified_usage.sql
+\ir test_verified_usage.sql
+
 DO $test$
 DECLARE n timestamptz:=clock_timestamp(); day date; budget text; p jsonb; h jsonb; b jsonb; ta text; tb text;
  ah text:=repeat('a',64); bh text:=repeat('b',64); held text:=repeat('e',64); sa text; result record;
