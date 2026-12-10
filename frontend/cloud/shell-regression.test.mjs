@@ -331,38 +331,46 @@ test('home skeleton clears when the general feed-only preview is verified',async
   assert.equal(archiveSnapshot().phase,'error');
 });
 
-test('Analytics waits for LIVE, redraws an unchanged base, and recovers from a failed replay',async()=>{
+test('Sidebar Analytics starts one LIVE read, redraws an unchanged base, and recovers from a failed replay',async()=>{
   const {runInNewContext}=await import('node:vm');
   const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
   const base={items:[{id:'old'}],live_checkpoint:{last:1,sha:'a'.repeat(64)}};
   const overlay={...base,items:[...base.items,{id:'new'}],liveSequence:2,live_sha256:'b'.repeat(64)};
   const failed={...base,live_degraded:'page_read_http_503'};
   for(const result of [base,overlay,failed,{...overlay,live_degraded:'gap'},new Error('offline')]){
-    let release,applied;
+    let release,applied,replay,reads=0;
     const pending=new Promise(resolve=>{release=resolve;});
     const loaded=new Promise(resolve=>{applied=resolve;});
     const draws=[];
     const context={
-      location:{hash:'#/analytics'},generation:1,initialFeedPending:true,archiveDemanded:true,
+      location:{hash:'#/'},generation:1,initialFeedPending:true,archiveDemanded:false,
       activeSnapshot:{items:[]},archivePhase:'loading',archiveError:'',currentAnalysis:null,
       hydrating:false,busy:false,analysisPending:false,lastDetails:Date.now(),status:{},
       onFeedRoute:()=>false,onPostsRoute:()=>false,holdStartupPosts:()=>false,
-      drive:{readVerifiedBase:async()=>base,readArchive:async()=>{await pending;if(result instanceof Error)throw result;return result;}},
+      drive:{readVerifiedBase:async()=>base,readArchive:async()=>{reads++;await pending;if(result instanceof Error)throw result;return result;}},
       reports:{update(){}},feedUnread:{observe(){}},startFeedLoad:()=>({finish(){}}),
       refreshAnalysis:async()=>{},clearStartupFeed(){},scheduleChrome(){},update:()=>applied(),
       redraw:()=>draws.push(context.ArgusCloud.archiveSnapshot().phase),
       response:()=>JSON.stringify({status:200,body:{totalPosts:0}}),
     };
-    const {hydrate,refresh}=runInNewContext([
+    const {refresh,hydrate}=runInNewContext([
       'globalThis.ArgusCloud={authenticated:true,keywords:{refresh(){}},',
       section('  response(path) {','  logout('),'};',
+      section('function demandHistory()', 'const recentStartup='),
       section('function applyInitialArchive(','function clearStartupFeed('),
       section('async function hydrateWorkspace(','function update(snapshot'),
       section('async function refresh({scheduled','async function openAuthenticatedSession('),
-      '({hydrate:hydrateWorkspace,refresh})',
+      '({refresh,hydrate:hydrateWorkspace})',
     ].join('\n'),context);
     const summary=()=>JSON.parse(context.ArgusCloud.response('/api/analytics/summary?origin=general&from=2026-12-10'));
-    const replay=hydrate(1);
+    // Simulate Router.navigate's pushState, without an intervening hashchange.
+    context.hydrateWorkspace=current=>replay=hydrate(current);
+    context.location.hash='#/analytics';
+    assert.equal(summary().status,503);
+    assert.equal(context.archiveDemanded,true);
+    assert.equal(summary().status,503);
+    await refresh({scheduled:true});
+    assert.equal(reads,1);
     await loaded;
     assert.equal(context.activeSnapshot,base);
     assert.deepEqual(draws,['loading']);
@@ -373,6 +381,7 @@ test('Analytics waits for LIVE, redraws an unchanged base, and recovers from a f
     context.location.hash='#/analytics';
     release();
     await replay;
+    assert.equal(context.initialFeedPending,false);
     const error=result===failed || result instanceof Error;
     assert.deepEqual(draws,['loading',error?'error':'ready']);
     assert.equal(summary().status,error?503:200);
@@ -519,4 +528,39 @@ test('reports retry a transient degraded Drive read once, leaving integrity and 
     if(recover)assert.equal(result.snapshot,full);
     else assert.equal(result.snapshot.partial,true);
   }
+});
+
+test('Analytics previews deduplicate posts, respect origin and never present a missing slice as zero',async()=>{
+  const {previewSummary}=await import('./analytics-preview.mjs');
+  const {createWorkspaceData}=await import('./workspace-data.mjs');
+  const post={id:'sample:1',platform:'rss',origin:'general',source_id:'a',files:[],text:'text'};
+  const read=createWorkspaceData({items:[post,post,{...post,id:'sample:2',origin:'unknown',views:4},
+    {...post,id:'sample:3',origin:'dsns',views:12},{...post,id:'sample:4',sample:true}]});
+  assert.equal(previewSummary(null,'general'),null);
+  assert.equal(previewSummary(read,'general').totalPosts,2);
+  assert.equal(previewSummary(read,'general').totalViews,4);
+  assert.equal(previewSummary(read,'general').metricCoverage.views.knownPosts,1);
+  assert.equal(previewSummary(read,'dsns').totalPosts,1);
+  assert.equal(previewSummary(read,'dsns').totalViews,12);
+  assert.equal(previewSummary(read,'general').totalInteractions,null);
+  assert.equal(previewSummary(createWorkspaceData({items:[post]}),'dsns'),null);
+  assert.equal(previewSummary(read,'all'),null);
+});
+
+test('Analytics progress uses only newly verified changes for the retry estimate',async()=>{
+  const {syncArchiveProgress}=await import('./analytics-preview.mjs');
+  const details={},bar={setAttribute(){},removeAttribute(k){delete this[k];}};
+  const load={started:Date.now()-10000,offset:400,pages:20,verified:400,total:900};
+  syncArchiveProgress(details,bar,load,false,'progress');
+  assert.equal(bar.max,900);
+  assert.equal(bar.value,400);
+  assert.doesNotMatch(details.textContent,/приблизно/);
+  load.verified=500;
+  syncArchiveProgress(details,bar,load,false,'progress');
+  assert.match(details.textContent,/Перевірено змін: 500 \/ 900/);
+  assert.match(details.textContent,/Ще приблизно 4[05] с/);
+  load.verified=900;
+  syncArchiveProgress(details,bar,load,false,'progress');
+  assert.equal(bar.value,undefined);
+  assert.match(details.textContent,/Застосовую оновлення/);
 });

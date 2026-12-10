@@ -1072,12 +1072,16 @@ void render()
     }
     if (g_loading || archiveLoading)
     {
-        dom::appendChild(g_main, components::loadingState("Завантаження аналітики..."));
+        val state = components::loadingState("Завантаження аналітики...");
+        if (deployment::cloud) dom::setAttr(state, "data-analytics-origin", g_tab == "dsns" ? "dsns" : "general");
+        dom::appendChild(g_main, state);
         return;
     }
     if (g_error)
     {
-        dom::appendChild(g_main, components::errorState("Не вдалося завантажити аналітику", "Сталася помилка завантаження. Перевірте доступ до архіву й повторіть оновлення."));
+        val state = components::errorState("Не вдалося завантажити аналітику", "Сталася помилка завантаження. Перевірте доступ до архіву й повторіть оновлення.");
+        if (deployment::cloud) dom::setAttr(state, "data-analytics-origin", g_tab == "dsns" ? "dsns" : "general");
+        dom::appendChild(g_main, state);
         return;
     }
 

@@ -25,7 +25,12 @@ const root=path.resolve(__dirname,'..');
    window.testItems=[];window.testArchivePhase='loading';
    window.testAnalysis=null;
    window.rebuild=()=>{window.testResponse=createWorkspaceData({items:testItems},testAnalysis,[{id:'source',platform:'rss',category:'media',name:'Ізольоване джерело'}]);};
-   rebuild();window.ArgusCloud={authenticated:true,response:path=>testResponse(path),
+   const {syncAnalyticsLoad}=await import('/analytics-preview.mjs');
+   const preview=createWorkspaceData({items:readyTestItems});
+   window.testSync=()=>syncAnalyticsLoad(document.getElementById('app-root'),false,
+     {started:Date.now(),verified:43,total:120,pages:1},preview,()=>{});
+   rebuild();window.ArgusCloud={authenticated:true,response:path=>testArchivePhase==='loading'&&path.startsWith('/api/analytics/summary')
+     ? JSON.stringify({status:503,body:{error:'pending'}}) : testResponse(path),
     archiveSnapshot:()=>({phase:testArchivePhase,snapshot:{items:testItems},error:''}),
     control:{translate:text=>text,preferences:()=>({pageSize:50,language:'uk'}),
      formatDate:iso=>new Date(iso).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})},
@@ -34,11 +39,21 @@ const root=path.resolve(__dirname,'..');
   });
   assert((await page.locator('body').innerText()).includes('Завантаження аналітики...'));
   assert.equal(await page.locator('.kpi-card__value').count(),0);
+  for(const [name,views] of [['Всі пости','120'],['ДСНС','50'],['Всі пости','120']]){
+   await page.getByRole('main').getByRole('button',{name,exact:true}).click();
+   await page.evaluate(()=>{testSync();testSync();});
+   const preview=page.locator('.analytics-sync');
+   assert.equal(await preview.count(),1);
+   assert((await preview.innerText()).includes('Попередні показники'));
+   assert((await preview.innerText()).includes('Перевірено змін: 43 / 120'));
+   assert.deepEqual((await preview.locator('.kpi-card__value').allTextContents()).slice(0,3),['1','1',views]);
+  }
   await page.evaluate(()=>{
    testItems=readyTestItems;testArchivePhase='ready';rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert(!(await page.locator('body').innerText()).includes('Завантаження аналітики...'));
+  assert.equal(await page.locator('.analytics-sync').count(),0);
   assert((await page.locator('body').innerText()).includes('Всього постів'));
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'1');
   assert(!(await page.locator('body').innerText()).includes('Індекс оцінок тимчасово недоступний'));
@@ -127,6 +142,12 @@ const root=path.resolve(__dirname,'..');
   });
   assert((await page.locator('body').innerText()).includes('Не вдалося завантажити аналітику'));
   assert.equal(await page.locator('.kpi-card__value').count(),0);
+  await page.evaluate(async()=>{
+   const {syncAnalyticsLoad}=await import('/analytics-preview.mjs');
+   syncAnalyticsLoad(document.getElementById('app-root'),false,null,null,()=>{window.retried=true;});
+  });
+  await page.getByRole('button',{name:'Спробувати ще',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.retried),true);
   assert.deepEqual(errors,[]);assert.equal(external,0);
   console.log('PASS: built WASM, pending archive to ready Analytics, both-origin assessment coverage, not-applicable and uncertain topics, every analytics section, live insertion, unknown metrics; zero external requests');
  } finally {await browser.close();}
