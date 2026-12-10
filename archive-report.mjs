@@ -24,15 +24,59 @@ const literalTopics = [
 // explicit service context, require an operation or a person/animal being saved.
 const rescueOperation=/рятувальн.{0,8}робот|(?:врятува[а-яіїєґ]*|порятун[а-яіїєґ]*)\s+(?:(?:\d+|одну|одного|двох|трьох|кількох)\s+)?(?:людину|людей|дитину|дітей|осіб|постраждалих|потерпілих|чоловіка|жінку|хлопчика|дівчинку|туриста|туристів|тварину|тварин|кота|котів|кошеня|кошенят|собаку|собак|пса|псів)(?=$|[^\p{L}])/iu;
 
-// Attribute statements only where a publication explicitly names the office,
-// the person and a reporting verb together. Names in passing are not speakers.
-const office='(?<role>голова ДМС України|голова НПУ|командувач НГУ|т\\.в\\.о\\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?';
-const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’'-]+\s+[А-ЯІЇЄҐ][а-яіїєґ’'-]+)`;
-const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила)`;
+// Match a real registry identity only. Source names, article URLs and
+// lookalike accounts on other platforms cannot establish newsroom ownership.
+const newsroom = value => typeof value==='string' && /^(?:media|змі|медіа)$/iu.test(value.trim());
+function mediaLookup(sources){
+  const byId=new Map(), byUrl=new Map();
+  const add=(index,key,source)=>index.set(key,index.has(key)?null:source);
+  for(const source of sources){
+    if(!source?.platform)continue;
+    const prefix=source.platform+':';
+    if(source.id)add(byId,prefix+source.id,source);
+    if(typeof source.url==='string' && /^https?:\/\/\S+$/iu.test(source.url))add(byUrl,prefix+source.url,source);
+  }
+  return post=>{
+    if(['rss','website','web','news'].includes(post.platform))return true;
+    if(post.source_match==='search_query_only')return false;
+    const prefix=post.platform+':';
+    const source=post.source_id?byId.get(prefix+post.source_id):byUrl.get(prefix+post.source_url);
+    if(source===null)return false; // Ambiguous identity.
+    const owners=Array.isArray(source?.references)
+      ? source.references.filter(ref=>ref?.kind==='verified_public_profile' && ref.owner_kind) : [];
+    if(owners.length)return owners.every(ref=>ref.owner_kind==='media');
+    return newsroom(source?.category) || newsroom(post.category);
+  };
+}
+
+// Require an explicit role, full name and speech verb in the same field.
+// Keep regional offices distinct so they cannot fill national leadership slots.
+const regional=String.raw`(?:(?:начальник|начальниця|речник|речниця) (?:ГУ|Головного управління)|речник|речниця) ДСНС(?: України)? (?:у|в) (?:(?:м\. ?)?Києві|[а-яіїєґ-]{3,32} (?:області|обл\.))`;
+const office=String.raw`(?<role>${regional}|голова ДМС України|голова НПУ|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
+const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)`;
+const properName=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+$/u;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила)`;
 const statements=[
-  new RegExp(String.raw`${office}\s+${person}\s+${attribution}(?=[\s,:.!?]|$)`,'iu'),
-  new RegExp(String.raw`${attribution}\s+${office}\s+${person}(?=[\s,:.!?]|$)`,'iu'),
+  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} ${attribution}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`(?<![\p{L}-])${attribution} ${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
 ];
+function attributedSpeakers(post){
+  const found=new Map();
+  for(const part of [post.title,post.text]){
+    if(!/ДСНС|МВС|внутрішніх\s+справ|НПУ|НГУ|ДПСУ|ДМС/iu.test(part))continue;
+    const body=part.replace(/\s+/gu,' ');
+    for(const pattern of statements)for(const match of body.matchAll(pattern)){
+      const {role,name}=match.groups;
+      const before=body.slice(Math.max(0,match.index-16),match.index);
+      if(!properName.test(name) || name.startsWith('України ') ||
+        /(?:^|[^\p{L}])(?:не|колишній|колишня|екс) $/iu.test(before))continue;
+      const key=(role+' '+name).toLocaleLowerCase('uk')
+        .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ');
+      found.set(key,{role,name});
+    }
+  }
+  return found;
+}
 
 // Read comment pages only for parents in the two report periods. Keep timestamps
 // for distinct comments, never their text, author or other personal fields.
@@ -75,17 +119,72 @@ export async function readReportComments(drive, items, now, signal, evidence) {
   }
 }
 
+// Keep titles, sentences and source fields separate. A partner mentioned in
+// one paragraph cannot turn an unrelated receipt in another into a delivery.
+function passages(post){
+  return [post.text || post.content,post.title].filter(value=>typeof value==='string')
+    .flatMap(value=>value.split(/(?<=[.!?])\s+|[;\n]+/u)).map(line=>line.trim()).filter(Boolean);
+}
+const unconfirmed=/(?:^|[^\p{L}])(?:не|нібито|якби|якщо|щоб|аби|можливо|начебто|буцімто|би|б|буде|будуть|(?:плану|заплан|обіця|очіку)\p{L}*|спрост[\p{L}]*|фейк[\p{L}]*|not|never|would|will|may|might)(?!\p{L})|\?/iu;
+const completedTransfer=/(?<!\p{L})(?:переда(?:в|ла|ли|ло|но)|отрима(?:в|ла|ли|ло|но)|подарува(?:в|ла|ли|ло|но)|donated|handed over)(?!\p{L})/iu;
+const aidContext=/гуманітарн|благодійн|партнер|донор|волонтер|фонд(?:у)?\s+[«“„"]|humanitarian|donated/iu;
+const donor=String.raw`(?<donor>(?:(?:міжнародні|міжнародних)\s+)?(?:партнер(?:и|ів)|волонтер(?:и|ів)|донор(?:и|ів))(?:\s+(?:із|з|зі)\s+[\p{L}’'-]+)?|(?:благодійн(?:ий|ого)\s+)?фонд(?:у)?(?:\s+(?:«[^»]{1,80}»|“[^”]{1,80}”|„[^“]{1,80}“|"[^"]{1,80}"))?)`;
+const recipient=String.raw`(?<recipient>ДСНС(?: України)?|рятувальникам|вогнеборцям|пожежникам)`;
+const receiver=String.raw`(?<recipient>ДСНС(?: України)?|рятувальники|вогнеборці|пожежники)`;
+const delivered=String.raw`(?<delivered>[^,;:.!?]{1,140})`;
+const deliveries=[
+  new RegExp(String.raw`^${donor}\s+(?:переда|подарува)(?:в|ла|ли|ло)\s+${recipient}\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+від\s+${donor}\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+${delivered}\s+від\s+${donor}$`,'iu'),
+];
+export function partnerDelivery(post,classified=false){
+  const lines=passages(post);
+  const labelled=lines.some(line=>/^(?:донор|партнер)\s*:\s*\S/iu.test(line));
+  // A label alone must not override a denial or a promise in the prose.
+  const disputed=lines.some(line=>/(?:переда|отрима|отримув|подару|дарува|donat|handed over)/iu.test(line)
+    && (unconfirmed.test(line) || /передадуть|передасть|отрима[єю]|подару[єю]|передати|подарувати|отримати/iu.test(line)));
+  let fallback=null;
+  for(const quote of lines){
+    if(!completedTransfer.test(quote) || unconfirmed.test(quote)
+      || /(?:новин|повідомлення|запит|вітання|інформаці|слово|сигнал|пропозиці|обіцянк|запрошення)/iu.test(quote))continue;
+    if(/^(?:що\s+)?передано\s*:/iu.test(quote)){
+      if(disputed || !labelled)continue;
+    }else if(!classified && !aidContext.test(quote))continue;
+    const sentence=quote.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u,'')
+      .replace(/^(?:сьогодні|вчора|учора)\s+/iu,'').replace(/[.!]+$/u,'');
+    for(const pattern of deliveries){
+      const match=pattern.exec(sentence);
+      if(!match)continue;
+      // A region following "рятувальникам" can qualify the recipient.
+      // Keep the sentence, never mislabel that region as the donated item.
+      const {recipient,delivered}=match.groups;
+      if(/^[«“„"]/u.test(delivered) || (!/^ДСНС/iu.test(recipient) && /^\p{Lu}/u.test(delivered)))break;
+      return {quote,...match.groups};
+    }
+    if(!classified && /(?:школі|лікарні|дитсадку|університету|притулку)(?!\p{L})/iu.test(quote)
+        && !/(?:ДСНС|рятувальн|вогнебор|пожежник)/iu.test(quote))continue;
+    fallback ??= {quote};
+  }
+  return fallback;
+}
+
+const innovation=/інноваці|нов[а-яіїєґ]+ технологі|(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
+export function innovationQuote(post){
+  return passages(post).find(line=>innovation.test(line) && !unconfirmed.test(line));
+}
+
 export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
   // The same archive identity can be visible in both feed views. Count the
   // latest non-sample row once, without modifying the verified source record.
+  const isMedia=mediaLookup(sources);
   const posts=[...new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p])).values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at || p.publishedAt);
     return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
-  }).map(toPost);
+  }).map(item=>({...toPost(item),media:isMedia(item)}));
   const orderTime=p=>{const t=publicationTime(p.publishedAt);return Number.isFinite(t)?t:-Infinity;};
   posts.sort((a,b)=>orderTime(b)-orderTime(a)||a.id.localeCompare(b.id));
   const summary=enrichSummary({postsByDay:[]},posts,analysis);
@@ -104,10 +203,6 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     group.count++;
     reportTopics.set(topic,group);
   };
-  const mediaSources=new Set(sources.filter(source=>
-    source.references?.some(ref=>ref.kind==='verified_public_profile' && ref.owner_kind==='media')
-    || /^(?:media|змі|медіа)$/iu.test(source.category || '')
-  ).map(source=>source.platform+':'+source.id));
   const speakers=new Map();
   const videoSentiment={positive:0,neutral:0,negative:0};
   const videoChannels=new Map();
@@ -142,14 +237,12 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const a=assessment(analysis,p.id);
     const body=[p.title,p.text].filter(Boolean).join(' ');
     const mentions=dsnsMention.test(body);
-    const media=['rss','website','web','news'].includes(p.platform) || mediaSources.has(p.platform+':'+p.sourceId);
+    const media=p.media;
     if(media){
       mediaArticles++;
       if(mentions)mediaMentions++;
     }
-    const match=statements[0].exec(body) || statements[1].exec(body);
-    if(match && /^[А-ЯІЇЄҐ][а-яіїєґ’'-]+ [А-ЯІЇЄҐ][а-яіїєґ’'-]+$/u.test(match.groups.name) && (mentions || p.origin==='dsns' || /МВС|внутрішніх справ|НПУ|НГУ|ДПСУ|ДМС/iu.test(match.groups.role))){
-      const {role,name}=match.groups, key=(role+' '+name).toLocaleLowerCase('uk');
+    for(const [key,{role,name}] of attributedSpeakers(p)){
       const speaker=speakers.get(key) || {role,name,count:0,ids:[],reach_lower_bound:null};
       if(p.reachKnown)speaker.reach_lower_bound=Math.max(speaker.reach_lower_bound??0,p.reach);
       speaker.count++;
@@ -180,12 +273,13 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
       if(match)addTopic(match[0],p,false);
     }
-    if(civilProtection && a?.relevance?.value!==false){
-      const transfer=/(?:передали|передав|передала|передано|отримали|отримала|отримано|подарува|donated|handed over)/iu.test(body);
-      const aid=/(?:гуманітарн|допомог.{0,20}партнер|від партнерів|благодійн|міжнародн.{0,12}партнер|(?:донор|партнер)\s*:|humanitarian|donated)/iu.test(body);
-      if(evidence.partners.length<5 && subject!=='partners' && transfer && aid && !/не\s+(?:отрима|переда)/iu.test(body))evidence.partners.push(p.id);
-      const innovation=/інноваці|нов[а-яіїєґ]+ технологі|випробува.{0,70}(?:робот|датчик|сенсор)|tested.{0,65}(?:rescue robot|firefighting robot)/iu.test(body);
-      if(evidence.innovation.length<5 && subject!=='innovation' && innovation)evidence.innovation.push(p.id);
+    // A topic classification by itself does not establish completed delivery.
+    if(a?.relevance?.value!==false){
+      if(evidence.partners.length<5 && (civilProtection || subject==='partners')
+          && partnerDelivery(p,subject==='partners'))evidence.partners.push(p.id);
+      if(evidence.innovation.length<5 && (civilProtection || subject==='innovation')
+          && (innovationQuote(p) || (subject==='innovation' && !innovation.test(body))))
+        evidence.innovation.push(p.id);
     }
     if(!a) continue;
     for(const field of ['critical','complaint','resonance']){
@@ -214,7 +308,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       reputationRisks.length<5)reputationRisks.push(p.id);
     if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
     const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
-      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative',innovation:subject==='innovation',partners:subject==='partners'};
+      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative'};
     for(const [key,match] of Object.entries(matches)) if(match===true && evidence[key].length<5) evidence[key].push(p.id);
   }
   return {

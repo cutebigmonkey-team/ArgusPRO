@@ -1,4 +1,4 @@
-// Workspace bundle: assets/b410386083f14b849259eaf9/
+// Workspace bundle: assets/5034f89e678326f609244ffc/
 const SHELL = 'argus-shell-v2';
 
 self.addEventListener('install', () => {
