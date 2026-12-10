@@ -298,12 +298,13 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       const now=Date.now(),row=(id,age)=>({...post,id,published_at:new Date(now-age).toISOString()});
       const recent=row('recovered-recent',60000),older=row('recovered-older',3*86400000);
       window.recoveredArchive={items:[recent,older,row('after-cutoff',-60000)]};
-      window.recoveredAnalysis={assessments:{[recent.id]:{status:'completed',version:'argus-dsns-v1',
+      window.recoveredAnalysis={updated_at:new Date(now).toISOString(),assessments:{[recent.id]:{status:'completed',version:'argus-dsns-v1',
         assessments:{sentiment:{value:'positive'},topic:{value:'rescue'}}}}};
+      window.recoveredStaleAnalysis={...window.recoveredAnalysis,updated_at:new Date(now-3600000).toISOString()};
       window.recoveryReads=0;
       window.reports=createReportsController(async()=>{
         window.recoveryReads++;
-        return {snapshot:{items:[recent],partial:true},analysis:null,
+        return {snapshot:{items:[recent],partial:true},analysis:window.recoveredAnalysis,
           completeArchive:async()=>{throw new Error('Original replay timed out');}};
       });
       reports.update({items:[]},null);reports.mount(main);
@@ -319,7 +320,8 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
     await page.evaluate(()=>reports.update({...window.recoveredArchive,live_degraded:'page_read_http_408'},null,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.m-val').nth(1).textContent(),'≥ 1');
-    await page.evaluate(()=>reports.update(window.recoveredArchive,null,{completeAt:Date.now()}));
+    // An older cached analysis timestamp must not strand the larger verified archive.
+    await page.evaluate(()=>reports.update(window.recoveredArchive,window.recoveredStaleAnalysis,{completeAt:Date.now()}));
     await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await frame.locator('.ph-date').first().textContent(),originalPeriod.replace(' · За завантаженими публікаціями',''));
@@ -394,6 +396,73 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       assert.equal(await page.evaluate(()=>window.navigationReads),1);
       if(protectedState==='approved')assert(await page.getByRole('button',{name:'Завантажити затверджену довідку'}).isEnabled());
     }
+
+    // Scores published after a complete draft must fill its untouched fields at
+    // the original cutoff, without another archive/provider read. Old and future
+    // publications remain outside the window, and reviewed drafts are protected.
+    async function completedScoreDraft(){
+      await page.evaluate(async({post})=>{
+        reports.clear();const main=document.getElementById('main');main.replaceChildren();
+        const {createReportsController}=await import('/reports.mjs');
+        const now=Date.now(),row=(id,age)=>({...post,id,text:id,published_at:new Date(now-age).toISOString()});
+        window.scoreArchive={items:[row('score-today',60000),row('score-week',3*86400000),
+          row('score-old',8*86400000),row('score-future',-60000)]};
+        const score=tone=>({status:'completed',version:'argus-dsns-v1',
+          assessments:{sentiment:{value:tone},topic:{value:'rescue'}}});
+        window.outsideAnalysis={assessments:{'score-old':score('negative'),'score-future':score('negative')}};
+        window.arrivingAnalysis={updated_at:new Date(now).toISOString(),assessments:{...window.outsideAnalysis.assessments,
+          'score-today':score('positive'),'score-week':score('negative')}};
+        window.staleAnalysis={updated_at:new Date(now-3600000).toISOString(),assessments:{'score-today':score('negative')}};
+        window.completeScoreReads=0;
+        window.reports=createReportsController(async(_current,_refresh,_preview,_signal,cutoff)=>{
+          window.completeScoreReads++;window.completeScoreCutoff=cutoff.toISOString();
+          return {snapshot:window.scoreArchive,analysis:null};
+        });
+        reports.update(window.scoreArchive,null,{completeAt:Date.now()});reports.mount(main);
+      },{post});
+      await generate.click();
+      await frame.locator('.card-val').nth(1).filter({hasText:'Без оцінки'}).waitFor();
+    }
+    await completedScoreDraft();
+    const scorePeriod=await frame.locator('.doc-date').textContent();
+    await page.evaluate(()=>reports.update(window.scoreArchive,window.outsideAnalysis,{completeAt:Date.now()}));
+    assert.equal(await frame.locator('.card-val').nth(1).textContent(),'Без оцінки');
+    await page.evaluate(()=>reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()}));
+    await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
+    assert.equal(await frame.locator('.card-val').nth(2).textContent(),'0%');
+    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod);
+    assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('score-today'));
+    await page.evaluate(()=>reports.update({...window.scoreArchive},window.staleAnalysis,{completeAt:Date.now()}));
+    assert.equal(await frame.locator('.card-val').nth(1).textContent(),'100%');
+    await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+    await frame.locator('.m-val').nth(3).filter({hasText:'50%'}).waitFor();
+    assert.equal(await frame.locator('.m-val').nth(1).textContent(),'2');
+    assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
+
+    for(const protectedState of ['untouched','edited','approved']){
+      await completedScoreDraft();
+      await page.getByRole('button',{name:'Огляд за тиждень'}).click();
+      await frame.locator('.m-val').nth(1).filter({hasText:/^2\s*$/}).waitFor();
+      const beforePeriod=await frame.locator('.ph-date').first().textContent();
+      if(protectedState==='edited'){
+        await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+        await frame.locator('.m-val').nth(3).locator('[data-report-field]').first().fill('Ручна оцінка');
+      }else if(protectedState==='approved'){
+        const approval=page.waitForEvent('download');
+        await page.getByRole('button',{name:'Затвердити та завантажити'}).click();await approval;
+      }
+      await page.evaluate(()=>{
+        const main=document.getElementById('main');main.replaceChildren();
+        reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()});
+        reports.mount(main);
+      });
+      await frame.locator('.m-val').nth(3).filter({hasText:protectedState==='untouched'?'50%':protectedState==='edited'?'Ручна оцінка':'Немає даних'}).waitFor();
+      assert.equal(await frame.locator('.ph-date').first().textContent(),beforePeriod);
+      assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
+      assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
+      if(protectedState==='approved')assert(await page.getByRole('button',{name:'Завантажити затверджену довідку'}).isEnabled());
+    }
+    console.log('PASS: newly verified scores fill untouched complete reports at the original cutoff; outside-period scores, edits and approvals stay protected without extra archive reads');
 
     // A failed first click keeps the scrubbed form visible for a retry.
     await page.evaluate(async()=>{
