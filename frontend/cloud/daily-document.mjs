@@ -347,44 +347,113 @@ function platformTable(doc,report,items,manual,partial){
   reach.append('. Нижня межа відповідає найбільшому відомому охопленню одного допису.');
 }
 
-function tone(doc,s,manual){
-  const classified=s.sentiment_classified||0;
-  const missing=s.posts-classified;
-  let coverage='Тональність щодо ДСНС визначено для '+classified+' із '+s.posts+'.';
-  if(missing)coverage+=' Без визначеної тональності — '+missing+'.';
-  if(classified===1)coverage+=' Оцінка одного матеріалу не характеризує всю добірку.';
-  if(!s.posts)coverage='Немає публікацій для оцінки тональності.';
-  else if(!classified){
-    coverage='Ставлення до ДСНС потребує окремої оцінки. У вибірці — '+count(s.posts)+'.';
-    if(s.assessed&&Number.isInteger(s.sentiment_not_applicable)&&Number.isInteger(s.sentiment_unknown)){
-      coverage+=' Оцінка не застосовується до ДСНС — '+s.sentiment_not_applicable+
-        ', невизначено — '+s.sentiment_unknown+', не оцінено — '+(s.posts-s.assessed)+'.';
-    }
+const toneLabels=[
+  ['positive','Позитивні','позитивних','позитивне'],
+  ['neutral','Нейтральні','нейтральних','нейтральне'],
+  ['negative','Негативні','негативних','негативне'],
+];
+const share=(n,total)=>{
+  const pct=100*n/total;
+  if(n>0&&pct<0.05)return '<0,1 %';
+  if(n<total&&pct>=99.95)return '>99,9 %';
+  return pct.toLocaleString('uk-UA',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
+};
+function tonePlot(container,kind,title,caption,rows,total){
+  if(!total)return;
+  // Serialize bars with the approved document. They must not depend on a
+  // running script, canvas bitmap, external chart service or editable labels.
+  const fig=add(container,'figure','tone-plot tone-'+kind);
+  const heading=add(fig,'figcaption','');
+  add(heading,'strong','',title);
+  add(heading,'span','tone-caption',caption);
+  for(const [key,label,n] of rows){
+    const row=add(fig,'div','tone-row tone-'+key);
+    add(row,'span','tone-label',label);
+    const track=add(row,'span','tone-track');
+    track.setAttribute('aria-hidden','true');
+    add(track,'span','tone-bar').style.width=(100*n/total)+'%';
+    add(row,'span','tone-count',count(n));
+    add(row,'span','tone-share',share(n,total));
   }
-  field(doc.querySelector('.tone-coverage'),manual?null:coverage,!classified);
+}
+function describeTone(data,total){
+  const [first,second,third]=[...toneLabels].sort((a,b)=>data[b[0]]-data[a[0]]);
+  const a=data[first[0]],b=data[second[0]];
+  if(total===1)return 'Єдиний оцінений текст має '+first[3].slice(0,-1)+'ий тон.';
+  if(a===data[third[0]])return 'Позитивних, нейтральних і негативних текстів порівну.';
+  const pair=first[2][0].toLocaleUpperCase('uk')+first[2].slice(1)+' і '+second[2]+' текстів';
+  if(a===b)return pair+' порівну — по '+count(a)+'.';
+  if(b&&a-b<=total*0.02)return pair+' майже порівну ('+count(a)+' і '+count(b)+').';
+  if(a===total)return 'Усі оцінені тексти мають '+first[3].slice(0,-1)+'ий тон.';
+  return 'Серед оцінених текстів найбільше '+first[2]+' — '+count(a)+' ('+share(a,total)+').';
+}
+
+function tone(doc,s,manual){
+  const plots=doc.querySelector('.tone-plots');
+  const general=s.post_tone;
+  const known=general?general.positive+general.neutral+general.negative:0;
+  const classified=s.sentiment_classified||0;
+  const checked=s.assessed??classified;
+  const distribution=data=>toneLabels.map(([key,label])=>[key,label,data[key]]);
+  if(known){
+    tonePlot(plots,'general','Загальний тон текстів',
+      'Оцінено '+count(known)+' із '+count(s.posts)+' ('+share(known,s.posts)+')',distribution(general),known);
+    const rest=general.unclassified?' Без оцінки загального тону — '+count(general.unclassified)+'.':'';
+    field(doc.querySelector('.tone-note'),describeTone(general,known)+rest);
+  }else if(manual)field(doc.querySelector('.tone-note'),null);
+  else doc.querySelector('.tone-note').remove();
+
+  // A completed TypeSafe check may contain no applicable sentiment. In this
+  // case show verified coverage, never a fabricated neutral classification.
+  if(classified){
+    tonePlot(plots,'service','Ставлення до ДСНС',
+      'TypeSafe · оцінено '+count(classified)+' із '+count(checked)+' перевірених',distribution(s),classified);
+  }else if(checked&&s.posts){
+    tonePlot(plots,'checks','Перевірка щодо ДСНС','TypeSafe · у вибірці '+count(s.posts),
+      [['checked','Перевірено',checked],['remaining','Без перевірки',s.posts-checked]],s.posts);
+  }
+  if(!plots.children.length)plots.remove();
+  const service=[];
+  if(checked){
+    if(classified===1){
+      const entry=toneLabels.find(([key])=>s[key]===1);
+      service.push('В одному матеріалі ставлення до ДСНС '+entry[3]+'. Цієї оцінки недостатньо для висновку про всю вибірку.');
+    }else if(classified){
+      service.push('Кількість публікацій із визначеним ставленням до ДСНС — '+count(classified)+' із '+count(s.posts)+'.');
+    }
+    if(s.sentiment_not_applicable===checked){
+      service.push('За показником «Ставлення до ДСНС» усі перевірені матеріали отримали позначку «Не застосовується».');
+    }else if(s.sentiment_not_applicable){
+      service.push('Матеріали, до яких оцінка не застосовується, — '+count(s.sentiment_not_applicable)+'.');
+    }
+    if(s.sentiment_unknown)service.push('Невизначене ставлення — '+count(s.sentiment_unknown)+'.');
+    if(classified&&checked<s.posts)service.push('Без перевірки TypeSafe — '+count(s.posts-checked)+'.');
+    if(!classified&&general?.negative)service.push('Негативний тон публікації сам по собі не свідчить про критику служби.');
+  }else if(s.posts){
+    service.push('TypeSafe ще не надав результатів для цієї вибірки. Кількість публікацій — '+count(s.posts)+'.');
+  }else service.push('За звітний період немає публікацій для аналізу тональності.');
+  field(doc.querySelector('.tone-coverage'),manual?null:service.join(' '),!checked);
   const totals=doc.querySelector('.pn-empty');
-  if(!manual&&!classified)totals.classList.add('pending');
-  const breakdown=data=>'Позитивних — '+data.positive+', нейтральних — '+data.neutral+', негативних — '+data.negative+'.';
-  if(classified)totals.append(breakdown(s)+' ');
-  for(const [key,label] of [['positive_neutral_percent','Позитивні й нейтральні'],['negative_percent','Негативні']]){
+  if(!manual&&classified<2)totals.classList.add('pending');
+  for(const [key,label] of [['positive_neutral_percent','Позитивні й нейтральні оцінки разом'],['negative_percent','Негативні']]){
     const known=Number.isFinite(s[key]);
     totals.append(label+' — ');
-    field(add(totals,'span','card-val'),manual?null:known?s[key]+'%':'Без оцінки',!known);
+    field(add(totals,'span','card-val'),manual?null:known?s[key].toLocaleString('uk-UA')+'%':'Без оцінки',!known);
     totals.append('. ');
   }
-  const general=s.post_tone,known=general?general.positive+general.neutral+general.negative:0;
-  const model=known?'Модель визначила загальний тон '+known+' із '+s.posts+' текстів. '+breakdown(general)+
-    ' Без оцінки — '+general.unclassified+'. Загальний тон тексту й ставлення до ДСНС оцінюються окремо.':
-    'Загальний тон текстів за цей період не визначено.';
-  if(!manual&&!known)doc.querySelector('.tone-note').remove();
-  else field(doc.querySelector('.tone-note'),manual?null:model,!known);
   const flags=[];
-  for(const [key,metric,label] of [['critical','critical','Критичні повідомлення'],['complaint','complaints','Скарги'],['resonance','resonance','Резонансні дописи']]){
+  for(const [key,metric,label,none] of [
+    ['resonance','resonance','Резонансні дописи','Резонансних дописів'],
+    ['complaint','complaints','Скарги','Скарг'],
+    ['critical','critical','Критичні повідомлення','Критичних повідомлень']
+  ]){
     const n=s.flag_coverage?.[key]??s.assessed;
-    if(n&&Number.isFinite(s[metric]))flags.push(label+' — '+s[metric]+' із '+n+' перевірених');
+    if(!n||!Number.isFinite(s[metric]))continue;
+    flags.push(s[metric]?label+' — '+count(s[metric])+' із '+count(n)+' ('+share(s[metric],n)+').':
+      none+' не виявлено (перевірено '+count(n)+').');
   }
   if(!manual&&!flags.length)doc.querySelector('.pn-priority').remove();
-  else field(doc.querySelector('.pn-priority'),manual?null:flags.join('. ')+'.');
+  else field(doc.querySelector('.pn-priority'),manual?null:flags.join(' '));
 }
 
 function feedback(doc,report,items,analysis,manual){
