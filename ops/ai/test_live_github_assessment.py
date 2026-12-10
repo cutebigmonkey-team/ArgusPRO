@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import github_assessment as worker
+import live_score_export as exporter
 
 MODEL = worker.seal(worker.policy.MODEL)
 POLICY = {'publications': {}}
@@ -48,11 +49,20 @@ class GitHubAssessment(TestCase):
             consume.assert_not_called()
             receipts.assert_not_called()
             self.assertEqual(worker.run_worker('consumer', HASHES), 0)
+            self.assertTrue(worker.consumer.enabled())
             receipts.assert_called_once_with(reader._store, create=False)
             consume.assert_called_once_with(['--once'])
             review, model = worker.consumer.sealed_configuration()
             self.assertEqual(review['recurring_review_sha256'], HASHES[-1])
             self.assertEqual(model, worker.policy.MODEL)
+
+    def test_publish_rejects_inherited_transport_before_reading_archive(self):
+        for name in (*exporter.TRANSPORT, 'TYPESAFE_API_KEY'):
+            with self.subTest(name=name), patch.dict(worker.os.environ, {**FOLDER_ENV, name:'1'}, clear=True), \
+                 patch.object(worker.budget.commission, 'scoped_archive') as archive, \
+                 self.assertRaisesRegex(ValueError, 'publisher_transport_binding'):
+                worker.run_worker('publish', HASHES)
+            archive.assert_not_called()
 
     def test_periodic_archive_recheck_uses_existing_admission(self):
         for event, number, enabled in [('schedule', '23', False), ('schedule', '24', True),

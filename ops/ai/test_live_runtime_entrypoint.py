@@ -13,6 +13,15 @@ from runtime_entrypoint import plan
 
 
 class TestEntrypoint(unittest.TestCase):
+    def test_runtime_copy_sources_are_explicitly_included(self):
+        dockerfile = Path(__file__).with_name('Dockerfile.runtime')
+        lines = dockerfile.read_text().replace('\\\n', ' ').splitlines()
+        sources = {src for line in lines if line.startswith('COPY ') for src in line.split()[1:-1]}
+        included = {line[1:] for line in dockerfile.with_suffix('.runtime.dockerignore').read_text().splitlines()
+                    if line.startswith('!')}
+        self.assertIn('ops/drive/assessment_reobservation.py', sources)
+        self.assertEqual(sources - included, set())
+
     def test_admission_never_inherits_legacy_or_proxy(self):
         env = {'ARGUS_TYPESAFE_ADMISSION_DSN': 'own', 'ARGUS_TYPESAFE_ENABLED': '1',
                'TYPESAFE_API_KEY': 'legacy', 'HTTPS_PROXY': 'forbidden', 'PGOPTIONS': 'forbidden',

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import live_score_export as exporter
+import github_assessment as worker
 from live_queue import FORMAT, QUEUE_FORMAT, RECEIPT_FORMAT, canonical, revision, seal, ticket
 from test_live_egress import NOW, Store, fake_result, stamp_at
 from typesafe import validate
@@ -100,6 +101,33 @@ class VerifiedUsage(unittest.TestCase):
         self.assertEqual(self.publish(), 0)
         self.receipts.read_bytes.assert_not_called()
         self.assertEqual(self.usage['count'], 0)
+        self.assertEqual(self.archive.puts, [])
+
+    def test_github_publish_settles_existing_receipt_once_without_transport(self):
+        policy = {'publications': {}}
+        self.archive.objects['typesafe-policy.json'] = canonical(policy)
+        self.review['policy_sha256'] = seal(policy)
+        self.hydrate([self.complete(2)])
+        self.receipts.root = 'fixture_receipts'
+        reader = Mock(spec=['assert_private', '_store'], _store=self.archive)
+        hashes = ['a'*64]*4 + [seal(policy), seal(self.model), 'b'*64]
+        env = {'ARGUS_DRIVE_FOLDER_ID': self.archive.root,
+               'ARCHIVE_FOLDER_SHA256': worker.policy.digest(self.archive.root.encode())}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(worker.budget.commission, 'scoped_archive', return_value=reader), \
+             patch.object(worker.budget, 'receipt_store', return_value=self.receipts), \
+             patch.object(worker.consumer, 'connect', return_value=self.db), \
+             patch.object(exporter, 'SessionFence'), patch.object(exporter, 'verify_scope', return_value=65536), \
+             patch('builtins.print') as output:
+            for _ in range(2):
+                self.assertEqual(worker.run_worker('publish', hashes), 0)
+                self.assertFalse(any(os.getenv(key) for key in exporter.TRANSPORT))
+                self.assertEqual(worker.consumer.sealed_configuration()[1], self.model)
+        reports = [json.loads(call.args[0]) for call in output.call_args_list]
+        usage = [row for row in reports if row['status'] == 'newly_published_receipt_usage']
+        self.assertEqual([row['usage_settled'] for row in usage], [1, 0])
+        self.assertEqual([row['count'] for row in usage], [0, 0])
+        self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.archive.puts, [])
 
     def test_migration_and_transport_guards(self):

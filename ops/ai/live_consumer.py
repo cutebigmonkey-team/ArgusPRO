@@ -17,12 +17,15 @@ import urllib.request
 
 from live_admission_runner import ArchiveReader, HOST, HEAD
 from drive_store import DriveStore, service_from_info, valid_id
-from live_egress import FLAG as EGRESS_FLAG, CostPermit, process, reconcile
+from live_egress import FLAG as EGRESS_FLAG, MAX_REQUEST_BYTES, CostPermit, process, reconcile
 from live_permit import FLAG as PERMIT_FLAG, PostgreSQLPermit
-from live_policy import AUTO_FORMAT, AUTOMATIC_FORMATS
+from live_policy import (AUTO_FORMAT, AUTOMATIC_FORMATS, PUBLIC_FORMAT, automatic_text,
+                         content_hash, registered_source)
 from assessment_evidence import REPORT_WINDOW_SECONDS
-from live_queue import MAX_RECEIPT, SOURCE_ID, Queue, canonical, integer, seal, sha, ticket
-from typesafe import Client, NoRedirect
+from feed_journal import read_page
+from live_queue import MAX_RECEIPT, SOURCE_ID, Queue, canonical, checked_binding, integer, seal, sha, ticket
+from live_selector import MAX_ROWS, Meter
+from typesafe import Client, NoRedirect, request_body
 
 FLAG='ARGUS_TYPESAFE_QUEUE_CONSUMER'
 PREFIX='ARGUS_TYPESAFE_CONSUMER_'
@@ -32,7 +35,11 @@ NAMESPACE=1095911253
 LOCK_KEY=1415139397
 WORK_SECONDS=110
 MAX_REVIEW_CANDIDATES = 3
+HINT_CANDIDATES = 96
+HINT_PAGES = 2
+HINT_SECONDS = 6
 POLL_SECONDS=240
+ACTIVE_POLL_SECONDS=30
 RESULT_NAMES=re.compile(r'typesafe-(?:live-candidate|receipt|result|live-halt|manual-review)-[a-f0-9]{64}[.]json')
 PINNED_MODELS={'jev-1.14.0','jev-1.13.0'}
 ENV=(FLAG,EGRESS_FLAG,PERMIT_FLAG,RECURRING,PREFIX+'SEAL',PREFIX+'SEAL_SHA256',
@@ -190,15 +197,21 @@ def fixed_client():
     return client
 
 
-def dsns_sources(archive):
+def source_catalog(archive):
     """Scheduling hints only. Each claim still needs independent source checks."""
     try:
         catalog = archive.read_json('sources.json')
     except Exception:
         # A failed optional lookup must neither suppress individually reviewed
         # work nor stand in for the mandatory checks before automatic egress.
-        return ()
+        return None
     if not isinstance(catalog, dict) or not isinstance(catalog.get('sources'), list):
+        return None
+    return catalog
+
+
+def dsns_sources(catalog):
+    if catalog is None:
         return ()
     seen, unique = set(), {}
     for entry in catalog['sources']:
@@ -224,6 +237,7 @@ def dsns_sources(archive):
 FAIR_RANK = """
     SELECT job_key,
         sum(fence) OVER (PARTITION BY fresh) AS age_claims,
+        mod(sum(fence) OVER (PARTITION BY fresh,is_dsns), 3) AS feed_turn,
         sum(fence) OVER (PARTITION BY fresh,platform) AS platform_claims,
         sum(fence) OVER (PARTITION BY fresh,platform,source_id) AS source_claims,
         fresh, is_dsns
@@ -233,14 +247,28 @@ FAIR_RANK = """
 # without making one feed catch up on a large historic deficit. This only
 # orders eligible candidates, so either feed can use otherwise idle slots.
 FAIR_ORDER = """CASE WHEN fresh THEN age_claims ELSE age_claims * 2 END,
-                fresh DESC, CASE WHEN is_dsns = (mod(age_claims, 2) = 0) THEN 0 ELSE 1 END,
-                platform_claims, source_claims,
-                q.fence, q.published_at DESC, q.row_sequence DESC, q.job_key"""
+                fresh DESC, CASE WHEN is_dsns = (mod(age_claims, 2) = 0) THEN 0 ELSE 1 END"""
 
 
-def claim_fresh(db,review,dsns=()):
+def candidate_select(review, dsns, *, preview=False, mentions=None):
+    """Share all eligibility predicates between the unlocked preview and real lease."""
     recurring = review.get('format') == 'argus-typesafe-consumer-recurring-v1'
-    row=db.execute(f"""WITH candidate AS (
+    args = (json.dumps(dsns if recurring else ()), review['policy_sha256'],
+            review['model_sha256'], REPORT_WINDOW_SECONDS, recurring, REPORT_WINDOW_SECONDS)
+    fields = 'q.job_key, q.binding, q.fence, fresh, is_dsns, feed_turn' if preview else 'q.job_key'
+    order = 'q.published_at DESC, q.row_sequence DESC, q.job_key'
+    if recurring:
+        tie = 'platform_claims, source_claims, q.fence, '
+        if mentions is not None:
+            # Within each feed and age group, reserve every third turn for
+            # ordinary work, oldest first among equally served sources.
+            tie = """CASE WHEN feed_turn <> 2 AND q.fence = 0 AND q.job_key IN
+                        (SELECT jsonb_array_elements_text(%s::jsonb)) THEN 0 ELSE 1 END,
+                     platform_claims, source_claims, q.fence,
+                     CASE WHEN feed_turn = 2 THEN q.row_sequence END, """
+            args += (json.dumps(mentions),)
+        order = FAIR_ORDER + ', ' + tie + order
+    return f"""
         WITH scoped AS (
             SELECT job_key,fence,
                 published_at >= extract(epoch FROM statement_timestamp())::bigint-86400 AS fresh,
@@ -253,21 +281,80 @@ def claim_fresh(db,review,dsns=()):
               AND published_at BETWEEN extract(epoch FROM statement_timestamp())::bigint-%s
                                    AND extract(epoch FROM statement_timestamp())::bigint
         ), ranked AS ({FAIR_RANK})
-        SELECT q.job_key FROM {SCHEMA}.argus_typesafe_queue q JOIN ranked USING (job_key)
+        SELECT {fields} FROM {SCHEMA}.argus_typesafe_queue q JOIN ranked USING (job_key)
         WHERE q.request_sha IS NULL AND
               (q.state='ready' OR (q.state='leased' AND
                 (q.lease_until<=statement_timestamp() OR
                  (%s AND q.lease_until=to_timestamp(q.published_at+%s+1)
                      AND q.lease_until>statement_timestamp()+interval '90 seconds'))))
-        ORDER BY {FAIR_ORDER if recurring else 'q.published_at DESC,q.row_sequence DESC,q.job_key'}
+        ORDER BY {order}""", args
+
+
+# A source's origin does not imply that its publication names the service.
+# Use explicit names in the actual body only, never metadata or predicted tone.
+SERVICE = re.compile(
+    r'\b(?:(?:гу|у)?дснс(?:у|україни)?|гсчс(?:у|украины)?|dsns'
+    r'|державн(?:а|у|ої|ій|ою)\s+служб(?:[аиуі]|ою)\s+(?:україни\s+)?з\s+надзвичайних\s+ситуацій'
+    r'|государственн(?:ая|ой|ую)\s+служб[аыуе]\s+(?:украины\s+)?по\s+чрезвычайным\s+ситуациям'
+    r"|state emergency service of ukraine|ukraine[’']s state emergency service)\b", re.I)
+
+
+def mention_hints(db, review, dsns, archive, catalog, policy, model):
+    """Bounded, read-only lookahead. Return only keys already in the private queue."""
+    deadline = time.monotonic() + HINT_SECONDS
+    select, args = candidate_select(review, dsns, preview=True)
+    rows = db.execute(select + ' LIMIT %s', args + (HINT_CANDIDATES,)).fetchall()
+    if len(rows) < 2 or rows[0][-1] == 2 or rows[0][3:5] != rows[1][3:5]:
+        return ()
+    groups = {}
+    for key, binding, fence, fresh, origin, _ in rows:
+        if (fresh, origin) != rows[0][3:5]:
+            break
+        if fence or binding['post_id'] in policy.get('publications', {}):
+            continue
+        page = binding['page']
+        checked_binding(binding, {'last': page['first']-1}, binding['proof_head'], 1)
+        if page['last']-page['first'] < MAX_ROWS:
+            groups.setdefault(page['sha'], []).append((sha(key), binding))
+    # Inspect the densest eligible pages once per tick, before any lease.
+    # No text, extra fields or scheduling decisions are persisted. The winner
+    # must still independently pass the complete live proof and egress checks.
+    meter = Meter(archive)
+    limit = min(MAX_REQUEST_BYTES, model.get('max_request_bytes', MAX_REQUEST_BYTES))
+    for group in sorted(groups.values(), key=len, reverse=True)[:HINT_PAGES]:
+        if time.monotonic() >= deadline:
+            break
+        target = group[0][1]['page']
+        page = read_page(meter, target)
+        matches = []
+        for key, binding in group:
+            if time.monotonic() >= deadline:
+                break
+            row = page['items'][binding['row_sequence']-target['first']]
+            if (row['id'] != binding['post_id'] or row.get('source_id') != binding['source_id']
+                    or content_hash(row) != binding['content_sha256'] or not registered_source(row, catalog)):
+                continue
+            text = automatic_text(row, model)
+            if not text or not SERVICE.search(re.sub(r'(?:https?://|www\.)\S+', ' ', text, flags=re.I)):
+                continue
+            try:
+                request_body(text, model['model'], limit)
+            except ValueError:
+                continue
+            matches.append(key)
+        if matches:
+            return tuple(matches)
+    return ()
+
+
+def claim_fresh(db,review,dsns=(),mentions=None):
+    select, args = candidate_select(review, dsns, mentions=mentions)
+    row=db.execute(f"""WITH candidate AS ({select}
         LIMIT 1 FOR UPDATE OF q SKIP LOCKED
         ) UPDATE {SCHEMA}.argus_typesafe_queue q SET state='leased',fence=q.fence+1,
                 lease_until=clock_timestamp()+interval '90 seconds' FROM candidate
           WHERE q.job_key=candidate.job_key
-          RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""",
-        (json.dumps(dsns if recurring else ()),
-         review['policy_sha256'],review['model_sha256'],REPORT_WINDOW_SECONDS,
-         recurring,REPORT_WINDOW_SECONDS)).fetchone()
+          RETURNING q.job_key,q.binding,q.policy_sha,q.model_sha,q.fence""", args).fetchone()
     return ticket(*row) if row else None
 
 
@@ -331,10 +418,20 @@ def tick(db,review,model,*,archives=connect_archives,transport_factory=fixed_cli
     review_counts = {}
     status = 'no_eligible_job'
     deadline = time.monotonic() + WORK_SECONDS
-    dsns = dsns_sources(archive) if recurring and model.get('automatic_public_excerpts') in AUTOMATIC_FORMATS else ()
+    catalog = source_catalog(archive) if recurring and model.get('automatic_public_excerpts') in AUTOMATIC_FORMATS else None
+    dsns = dsns_sources(catalog)
+    mentions = None
+    if catalog and model.get('automatic_public_excerpts') == PUBLIC_FORMAT:
+        guard()
+        try:
+            mentions = mention_hints(db, review, dsns, archive, catalog, policy, model)
+        except Exception:
+            # An optional lookup grants no authority. Always run the normal
+            # guarded selection even when a page is missing or unreadable.
+            mentions = None
     for _ in range(MAX_REVIEW_CANDIDATES if recurring else 1):
         guard()
-        job = claim_fresh(db, review, dsns)
+        job = claim_fresh(db, review, dsns, mentions)
         if job is None:
             break
         status = assess_claim(db, review, model, job, archive, receipts, queue, policy,
@@ -437,6 +534,21 @@ def child():
         return 21
 
 
+def loop_result(process):
+    """Relay the worker's aggregate status and use it only to choose the next poll time."""
+    if not isinstance(process.stdout, bytes):
+        return {}
+    try:
+        value = json.loads(process.stdout)
+        if not isinstance(value, dict) or not isinstance(value.get('status'), str):
+            raise ValueError
+    except (ValueError, RecursionError):
+        report({'status':'worker_status_unconfirmed'})
+        return {}
+    report(value)
+    return value if process.returncode == 0 else {}
+
+
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
     if argv==['--internal-once'] and os.getenv(MARKER)=='1':return child()
@@ -448,23 +560,35 @@ def main(argv=None):
         env[MARKER]='1'
         start=time.monotonic()
         try:
-            code=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--internal-once'],env=env,
-                                timeout=WORK_SECONDS,check=False).returncode
+            worker=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--internal-once'],env=env,
+                                  stdout=subprocess.PIPE if argv==['--loop'] else None,
+                                  timeout=WORK_SECONDS,check=False)
         except (subprocess.TimeoutExpired,OSError):
             report({'status':'consumer_deadline_or_launcher_unconfirmed'})
             return 21
-        if code or argv!=['--loop']:return code
+        if argv!=['--loop']:return worker.returncode
+        outcome=loop_result(worker)
+        if worker.returncode:return worker.returncode
         # The long-running worker must deliver acknowledged scores too. Keep
         # publication in a separate bounded child without transport authority;
         # retrying an immutable export must never repeat the paid request.
         export_env={name:value for name,value in env.items()
                     if name not in (PREFIX+'PROVIDER_KEY',FLAG,EGRESS_FLAG,PERMIT_FLAG,MARKER)}
+        interval=POLL_SECONDS
         try:
-            subprocess.run([sys.executable,'-EB',str(Path(__file__).with_name('live_score_export.py'))],
-                           env=export_env,timeout=WORK_SECONDS,check=False)
+            publisher=subprocess.run([sys.executable,'-EB',str(Path(__file__).with_name('live_score_export.py'))],
+                                     env=export_env,stdout=subprocess.PIPE,timeout=WORK_SECONDS,check=False)
+            delivery=loop_result(publisher)
+            # One completed request and a verified new publication. Re-enter
+            # through all existing fences and rate checks on the next cycle.
+            if (env.get(RECURRING)=='1' and outcome.get('status')=='completed'
+                    and delivery.get('status')=='scores_published'
+                    and type(delivery.get('count')) is int and delivery['count']>0
+                    and not delivery.get('usage_unconfirmed')):
+                interval=ACTIVE_POLL_SECONDS
         except (subprocess.TimeoutExpired,OSError):
             report({'status':'score_export_deadline_or_launcher_unconfirmed'})
-        time.sleep(max(1,POLL_SECONDS-(time.monotonic()-start)))
+        time.sleep(max(1,interval-(time.monotonic()-start)))
     return 0
 
 

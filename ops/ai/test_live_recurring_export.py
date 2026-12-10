@@ -49,6 +49,34 @@ class RecurringExport(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         self.assertEqual(json.loads(result.stdout)['status'], 'score_export_blocked_or_unconfirmed')
 
+    def test_only_completed_and_published_recurring_work_accelerates(self):
+        normal,fast=consumer.POLL_SECONDS,consumer.ACTIVE_POLL_SECONDS
+        self.assertEqual((normal,fast),(240,30))
+        ok={'status':'scores_published','count':1,'usage_unconfirmed':0}
+        for outcome,delivery,returncode,expected in [
+                ('completed',ok,0,fast),
+                ('completed',{**ok,'count':0},0,normal),
+                ('completed',{**ok,'usage_unconfirmed':1},0,normal),
+                ('completed',{'status':'score_export_singleton_busy'},0,normal),
+                ('completed',ok,21,normal),
+                ('completed',None,0,normal),
+                *[(status,ok,0,normal) for status in ('no_valid_permit','consumer_singleton_busy',
+                    'recurring_budget_wait','no_eligible_job','awaiting_current_capture','excerpt_requires_review')]]:
+            with self.subTest(outcome=outcome,delivery=delivery,returncode=returncode):
+                def stop(delay):
+                    os.environ[consumer.FLAG]='0'
+                results=[Mock(returncode=0,stdout=json.dumps({'status':outcome}).encode()),
+                         Mock(returncode=returncode,stdout=json.dumps(delivery).encode())]
+                with patch.dict(os.environ,self.env,clear=True), \
+                     patch.object(consumer.subprocess,'run',side_effect=results) as run, \
+                     patch.object(consumer.time,'monotonic',side_effect=[10,15]), \
+                     patch.object(consumer.time,'sleep',side_effect=stop) as sleep,redirect_stdout(io.StringIO()) as log:
+                    self.assertEqual(consumer.main(['--loop']),0)
+                sleep.assert_called_once_with(expected-5)
+                self.assertEqual(run.call_count,2)
+                self.assertEqual(json.loads(log.getvalue().splitlines()[0])['status'],outcome)
+                self.assertNotIn('fixture-secret',log.getvalue())
+
     def test_one_shot_and_blocked_consumer_do_not_publish(self):
         for args,code in [(['--once'],0),(['--loop'],21)]:
             with self.subTest(args=args,code=code), patch.dict(os.environ,self.env,clear=True), \

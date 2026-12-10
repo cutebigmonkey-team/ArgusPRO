@@ -5,7 +5,7 @@ from hashlib import sha256
 import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from psycopg.pq import TransactionStatus
 
 import live_consumer as consumer
@@ -154,12 +154,108 @@ class Tests(unittest.TestCase):
                 patch.object(consumer, 'claim_fresh', return_value=None) as claim:
             self.review['model_sha256'] = seal(MODEL)
             self.assertEqual(self.tick()['status'], 'no_eligible_job')
-            claim.assert_called_once_with(self.db, self.review, ('telegram:a',))
+            claim.assert_called_once_with(self.db, self.review, ('telegram:a',), None)
         self.assertEqual((self.db.permits, self.sent), (0, []))
 
     def test_catalog_failure_does_not_grant_source_priority(self):
         with patch.object(self.a, 'read_json', side_effect=TimeoutError):
-            self.assertEqual(consumer.dsns_sources(self.a), ())
+            self.assertEqual(consumer.dsns_sources(consumer.source_catalog(self.a)), ())
+
+    def public_group(self, changes, first=100):
+        rows = [dict({'id':'telegram:fixture/'+str(index), 'source_id':'official-fixture',
+                      'published_at':fixtures.stamp_at(NOW-2), 'sample':False, 'platform':'telegram',
+                      'text':'ДСНС повідомила про результати роботи.',
+                      'source_url':'https://t.me/fixture', 'url':'https://t.me/fixture/'+str(index)},
+                     **change) for index, change in enumerate(changes, first)]
+        head = self.a.page(rows, True)
+        self.a.catalog = {'sources':[{'id':'official-fixture', 'platform':'telegram',
+                                      'url':'https://t.me/fixture', 'origin':'dsns'}]}
+        preview = []
+        for index, row in enumerate(rows, head['first']):
+            binding = dict(self.ticket['binding'], page=head, proof_head=head, row_sequence=index,
+                           content_sha256=seal(row), post_id=row['id'])
+            preview.append((seal(['fixture', index]), binding, 0, True, True, 0))
+        return preview
+
+    def test_public_preview_uses_only_verified_body_and_does_not_send_or_log_text(self):
+        changes = [{'text':'Звіт про подію https://dsns.gov.ua/news', 'title':'ДСНС'},
+                   {'text':'Новини про пожежу', 'origin':'dsns'},
+                   {'text':'ДСНС ' * 1500}, {'internal':True}, {'text_may_be_truncated':True},
+                   {'text':'ДСНС: password=secret'}, {}, {}, {},
+                   {'text':'За даними Державної служби України з надзвичайних ситуацій.'},
+                   {'text':'Рятувальники ГУ ДСНС завершили роботу.'}]
+        rows = self.public_group(changes)
+        rows[6][1]['content_sha256'] = 'e'*64
+        rows[7] = (*rows[7][:2], 1, *rows[7][3:])
+        policy = {'publications':{rows[8][1]['post_id']:{'approved':False}}}
+        db = Mock()
+        self.recurring()
+        db.execute.return_value.fetchall.return_value = rows
+        with patch.object(self.a, 'read_bytes', wraps=self.a.read_bytes) as read:
+            hints = consumer.mention_hints(db, self.review, (), self.a, self.a.catalog, policy,
+                       {**MODEL, 'automatic_public_excerpts':consumer.PUBLIC_FORMAT})
+        self.assertEqual(hints, (rows[9][0], rows[10][0]))
+        self.assertEqual((read.call_count, db.execute.call_count), (1, 1))
+        query, args = db.execute.call_args.args
+        self.assertNotIn('UPDATE', query)
+        self.assertEqual(args[-1], consumer.HINT_CANDIDATES)
+        self.assertNotIn('ДСНС', str(args))
+        self.assertEqual((self.db.permits, self.sent), (0, []))
+
+    def test_preview_bounded_across_pages_and_skipped_on_ordinary_turn(self):
+        rows = [self.public_group([{'text':'Інша тема.'}], first=100+i)[0]
+                for i in range(consumer.HINT_PAGES+2)]
+        self.recurring()
+        db = Mock()
+        def preview():
+            return consumer.mention_hints(db, self.review, (), self.a, self.a.catalog,
+                        {'publications':{}}, {**MODEL, 'automatic_public_excerpts':consumer.PUBLIC_FORMAT})
+        with patch.object(self.a, 'read_bytes', wraps=self.a.read_bytes) as read:
+            db.execute.return_value.fetchall.return_value = rows
+            self.assertEqual(preview(), ())
+            self.assertEqual(read.call_count, consumer.HINT_PAGES)
+            read.reset_mock()
+            db.execute.return_value.fetchall.return_value = [(*row[:-1], 2) for row in rows]
+            self.assertEqual(preview(), ())
+            db.execute.return_value.fetchall.return_value = rows
+            with patch.object(consumer.time, 'monotonic', side_effect=[0, consumer.HINT_SECONDS+1]):
+                self.assertEqual(preview(), ())
+            read.assert_not_called()
+
+    def test_public_hint_still_needs_live_registry_proof_and_uses_no_second_lease(self):
+        self.recurring()
+        rows = self.public_group([{'text':'Інша тема.'}, {}])
+        self.a.policy = {'publications':{}}
+        key, binding = rows[-1][:2]
+        original = self.db.execute
+        def execute(query, args=()):
+            if 'SELECT q.job_key, q.binding, q.fence, fresh' in query:
+                return Shim(rows)
+            if 'WITH candidate AS' in query:
+                self.assertEqual(args[-1], '["'+key+'"]')
+                self.a.catalog = {'sources':[]}  # removed after scheduling
+            return original(query, args)
+        self.db.execute = execute
+        with patch.dict(MODEL, {'automatic_public_excerpts':consumer.PUBLIC_FORMAT}):
+            self.review.update(model_sha256=seal(MODEL), policy_sha256=seal(self.a.policy))
+            self.claim = (key, binding, seal(self.a.policy), seal(MODEL), 1)
+            self.ticket = consumer.ticket(*self.claim)
+            with patch.object(consumer, 'mention_hints', wraps=consumer.mention_hints) as preview:
+                result = self.tick()
+                preview.assert_called_once()
+        self.assertEqual(result['review_counts'], {'source_registration':1})
+        self.assertEqual((self.db.permits, self.sent), (0, []))
+
+    def test_failed_optional_preview_preserves_original_guarded_selection(self):
+        self.recurring()
+        self.public_group([{}, {}])
+        with patch.dict(MODEL, {'automatic_public_excerpts':consumer.PUBLIC_FORMAT}), \
+                patch.object(consumer, 'mention_hints', side_effect=TimeoutError), \
+                patch.object(consumer, 'claim_fresh', return_value=None) as claim:
+            self.review['model_sha256'] = seal(MODEL)
+            self.assertEqual(self.tick()['status'], 'no_eligible_job')
+            claim.assert_called_once_with(self.db, self.review, ('telegram:official-fixture',), None)
+        self.assertEqual((self.db.permits, self.sent), (0, []))
 
     def test_recurring_defers_review_then_completes_one_approved_job(self):
         self.recurring()
