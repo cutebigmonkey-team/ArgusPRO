@@ -303,6 +303,7 @@ async function scoreFixture(t,name){
     const entry=entries.find(e=>path==='/api/drive/file/'+e.file.id+'/media');
     if(!entry)throw new Error('Unexpected fixture request');
     entry.reads++;
+    if(state.gate)await state.gate;
     return new Response(entry.override??entry.raw,{status:entry.status||200});
   });
   const drive=await import('./drive.mjs?'+name);
@@ -311,6 +312,25 @@ async function scoreFixture(t,name){
   state.read=options=>drive.readAnalysis(snapshot,options);
   return state;
 }
+
+test('a report and workspace share active receipt reads but independently cancel and verify',async t=>{
+  const state=await scoreFixture(t,'shared-score-files');
+  state.entries[4].file.createdTime='2026-12-09T17:05:00Z';
+  state.entries[0].file.createdTime='2026-12-08T12:30:00Z';
+  const abort=new AbortController(),seen=[];
+  let release;
+  state.gate=new Promise(resolve=>{release=resolve;});
+  const cancelled=state.read({signal:abort.signal,onVerified:()=>seen.push('cancelled')});
+  const complete=state.read({onVerified:v=>seen.push(Object.keys(v.assessments)[0])});
+  await new Promise(resolve=>setImmediate(resolve));
+  abort.abort();
+  release();
+  await assert.rejects(cancelled,{name:'AbortError'});
+  assert.equal(Object.keys((await complete).assessments).length,5);
+  assert.equal(seen[0],'test:5');
+  assert.ok(!seen.includes('cancelled'));
+  assert.deepEqual(state.entries.map(e=>e.reads),[1,1,1,1,1]);
+});
 
 test('a temporary receipt failure and a checksum mismatch do not hide later verified scores or cache an incomplete read',async t=>{
   const {read,entries}=await scoreFixture(t,'retry-score-files');

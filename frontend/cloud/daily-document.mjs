@@ -399,7 +399,10 @@ function tone(doc,s,manual){
     tonePlot(plots,'general','Загальний тон текстів',
       'Оцінено '+count(known)+' із '+count(s.posts)+' ('+share(known,s.posts)+')',distribution(general),known);
     const rest=general.unclassified?' Без оцінки загального тону — '+count(general.unclassified)+'.':'';
-    field(doc.querySelector('.tone-note'),describeTone(general,known)+rest);
+    const extra=general.supplemental;
+    const detail=Number.isInteger(extra)&&extra>0&&extra<=known
+      ?' За заголовком або фрагментами тексту оцінено '+count(extra)+' із '+count(known)+' матеріалів із визначеним тоном.':'';
+    field(doc.querySelector('.tone-note'),describeTone(general,known)+detail+rest);
   }else if(manual)field(doc.querySelector('.tone-note'),null);
   else doc.querySelector('.tone-note').remove();
 

@@ -4,6 +4,7 @@ import {params,packed} from './post-tone-weights.mjs';
 
 const labels=['negative','neutral','positive'];
 const cache=new WeakMap();
+const sampleSize=1024;
 let weights,offsets;
 
 function loadWeights(){
@@ -21,7 +22,7 @@ function key(token){
 
 export function estimatePostTone(text){
   if(typeof text!=='string' || !text)return null;
-  const sample=text.slice(0,1024).normalize('NFC').toLowerCase()
+  const sample=text.slice(0,sampleSize).normalize('NFC').toLowerCase()
     .replace(/https?:\/\/\S+|www\.\S+|@[\w]+/g,' ');
   const tokens=sample.match(/[а-яіїєґё]+|[!?]{1,3}/g);
   if(!tokens || tokens.length<3)return null;
@@ -50,23 +51,93 @@ export function estimatePostTone(text){
   return best/(prob[0]+prob[1]+prob[2])>=0.75?labels[prob.indexOf(best)]:null;
 }
 
+// Only retry rejected documents, on the publisher's own text. Don't let
+// channel prompts, links or a truncated copy of the body stand in for a post.
+const prompt=/^[^\p{L}]*?(?:детальніше|подробнее|читайте|підписуй(?:те)?с[ья]|підпишіться|подпишитесь|подписывайтесь|надіслати новину|дякуємо за увагу|спасибо за внимание)/iu;
+const clipped=/(?:…|\.{3})$/u;
+function excerpt(value){
+  return value.replace(/https?:\/\/\S+|www\.\S+/gi,' ')
+    .split(/\n+|(?<=[!?]|\p{L}{3}\.)\s+(?=[«“\p{Lu}\d])/u)
+    .map(s=>s.trim()).filter(s=>s&&!clipped.test(s)&&!prompt.test(s));
+}
+
+// Discard partial tokens at window starts, including URL fragments.
+function windowText(value,start){
+  const sample=value.slice(start-1,start+sampleSize).replace(/^\S*\s*/u,'');
+  return excerpt(sample).join(' ');
+}
+
+// At most five samples per field. Check both ends for conflicting signals.
+function* fragments(value){
+  const parts=excerpt(value.slice(0,sampleSize*2));
+  yield parts.join(' ');
+  if(parts.length>1)yield parts[0];
+  if(value.length>sampleSize){
+    if(parts.length>1)yield parts.slice(1).join(' ');
+    if(value.length>2*sampleSize)yield windowText(value,sampleSize);
+    yield windowText(value,value.length-sampleSize);
+  }else if(parts.length>1){
+    if(parts.length>2){
+      yield parts.slice(1,-1).join(' ');
+      yield parts.slice(0,-1).join(' ');
+    }
+    yield parts.at(-1);
+  }
+}
+
+function* candidates(title,text,content){
+  if(!text&&!content){
+    if(title)yield* fragments(title);
+    return;
+  }
+  if(title&&!clipped.test(title))yield excerpt(title.slice(0,sampleSize)).join(' ');
+  for(const value of new Set([text,content])){
+    if(!value)continue;
+    // Some feeds repeat the headline in the body without punctuation.
+    const repeated=title&&value!==title&&value.startsWith(title)&&/\s/u.test(value[title.length]);
+    yield* fragments(repeated?value.slice(title.length):value);
+  }
+}
+
+function supplementalTone(primary,title,text,content){
+  const seen=new Set([primary.slice(0,sampleSize).trim()]);
+  let tone=null;
+  for(const part of candidates(title,text,content)){
+    const sample=part.slice(0,sampleSize).trim();
+    if(!sample||seen.has(sample))continue;
+    seen.add(sample);
+    const next=estimatePostTone(sample);
+    if(next&&tone&&tone!==next)return null;
+    tone=next||tone;
+  }
+  return tone;
+}
+
 function toneForRow(row){
   const title=typeof row.title==='string'?row.title.trim():'';
-  const body=typeof row.text==='string' && row.text?row.text:typeof row.content==='string'?row.content:'';
+  const text=typeof row.text==='string'?row.text:'';
+  const content=typeof row.content==='string'?row.content:'';
   const prior=cache.get(row);
-  if(prior && prior.title===title && prior.body===body)return prior.tone;
-  const text=title && !body.startsWith(title)?title+' '+body:body;
-  const tone=estimatePostTone(text);
-  cache.set(row,{title,body,tone});
-  return tone;
+  if(prior && prior.title===title && prior.text===text && prior.content===content)return prior;
+  const body=text||content;
+  const primary=title&&!body.startsWith(title)?title+' '+body:body;
+  const direct=estimatePostTone(primary);
+  const tone=direct||supplementalTone(primary,title,text,content);
+  const result={title,text,content,tone,supplemental:!!tone&&!direct};
+  cache.set(row,result);
+  return result;
 }
 
 export function summarizePostTone(posts,originalById){
   const totals={positive:0,neutral:0,negative:0,unclassified:0};
+  let supplemental=0;
   for(const post of posts){
     const original=originalById.get(post.id);
-    const tone=original && toneForRow(original);
-    totals[tone||'unclassified']++;
+    const result=original && toneForRow(original);
+    totals[result?.tone||'unclassified']++;
+    if(result?.supplemental)supplemental++;
   }
+  // A subset of the three classified counts, never additional posts.
+  if(supplemental)totals.supplemental=supplemental;
   return totals;
 }

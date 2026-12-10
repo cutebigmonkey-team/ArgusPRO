@@ -27,7 +27,7 @@ const clearLiveReplay=()=>{liveReplay.clear();liveReplayBytes=0;};
 const MAX_LIVE_REPLAY_BYTES=64*1024*1024;
 const MAX_LIVE_REPLAY_PAGES=1024;
 let registryCache=null, writeToken='', writeExpires=0;
-let analysisCache=null, scoreCache=new Map(), combinedScores=null;
+let analysisCache=null, scoreCache=new Map(), scoreReads=new Map(), combinedScores=null;
 let descriptiveCache=null;
 let authMode='google', sessionToken='', mustChangePassword=false, passwordIdentity=null;
 const controllers=new Set(), urls=new Set();
@@ -118,7 +118,7 @@ export function clearSession({revoke=false}={}) {
   archiveFlight=null; baseFlight=null; baseParts.clear();
   hotFeedMemo=null;
   platformFeedMemo.clear();
-  analysisCache=null; scoreCache=new Map(); combinedScores=null;
+  analysisCache=null; scoreCache=new Map(); scoreReads=new Map(); combinedScores=null;
   descriptiveCache=null;
   const previous=sessionToken;
   token=''; expires=0; authMode='google'; sessionToken=''; mustChangePassword=false; passwordIdentity=null;
@@ -1100,7 +1100,7 @@ export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}
 }
 async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   if(current!==generation)throw new Error('Сеанс завершено.');
-  const files=[], seen=new Set(), cache=scoreCache;
+  const files=[], seen=new Set(), cache=scoreCache, pending=scoreReads;
   let token='';
   do {
     signal?.throwIfAborted();
@@ -1115,7 +1115,7 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
       })
       : await json('files?'+new URLSearchParams({
         q:`'${config.folderId}' in parents and trashed=false and name contains 'typesafe-score-'`,
-        fields:'nextPageToken,incompleteSearch,files(id,name,owners(permissionId),lastModifyingUser(permissionId),sha256Checksum)',
+        fields:'nextPageToken,incompleteSearch,files(id,name,createdTime,owners(permissionId),lastModifyingUser(permissionId),sha256Checksum)',
         pageSize:'200',...next}));
     if(!Array.isArray(page.files)||page.incompleteSearch)throw new Error('Неповний перелік оцінок TypeSafe.');
     files.push(...page.files);token=page.nextPageToken;
@@ -1128,7 +1128,10 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
     /^typesafe-score-[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(file.name) &&
     file.name.endsWith('-'+file.sha256Checksum+'.json') &&
     file.owners?.some(o=>owners.has(o.permissionId)) && owners.has(file.lastModifyingUser?.permissionId))
-    .sort((a,b)=>a.name.localeCompare(b.name));
+    // Start with recent receipts when Drive supplies a creation timestamp.
+    // This is a scheduling hint only. Each score still needs its own digest,
+    // exact post revision and authenticated score timestamp.
+    .sort((a,b)=>(Date.parse(b.createdTime)||0)-(Date.parse(a.createdTime)||0)||a.name.localeCompare(b.name));
   if(!trusted.length)return base;
   const key=trusted.map(f=>f.name).join('/');
   if(current===generation && combinedScores?.key===key && combinedScores.snapshot===snapshot && combinedScores.base===base)
@@ -1142,6 +1145,24 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
     signal?.throwIfAborted();
     if(current!==generation)throw new Error('Сеанс завершено.');
   };
+  // A workspace refresh and the report preview can request the same file at
+  // the same time. Share only its read within this session. Each caller owns
+  // its cancellation, archive checks, and publication of the result.
+  function fetchScore(f){
+    if(cache.has(f.name))return cache.get(f.name);
+    const id=f.id+'/'+f.name;
+    if(!pending.has(id)){
+      const reading=fetchBytes('files/'+f.id+'?alt=media',1024*1024).then(async bytes=>{
+        if(current!==generation)throw new Error('Сеанс завершено.');
+        if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
+        const score=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+        if(!score || typeof score!=='object' || Array.isArray(score))throw new Error('Невірний формат оцінки TypeSafe.');
+        return score;
+      }).finally(()=>pending.delete(id));
+      pending.set(id,reading);
+    }
+    return pending.get(id);
+  }
   // Overlap bounded Drive reads, never their effects on recovered posts.
   // A slow response must not decide the winner of a revision tie.
   async function* verifiedFiles(){
@@ -1149,15 +1170,7 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
     for(let i=0;i<trusted.length;i+=width){
       assertActive();
       const batch=trusted.slice(i,i+width);
-      const results=await Promise.allSettled(batch.map(async f=>{
-        if(cache.has(f.name))return cache.get(f.name);
-        const bytes=await fetchBytes('files/'+f.id+'?alt=media',1024*1024);
-        assertActive();
-        if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
-        const score=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-        if(!score || typeof score!=='object' || Array.isArray(score))throw new Error('Невірний формат оцінки TypeSafe.');
-        return score;
-      }));
+      const results=await Promise.allSettled(batch.map(fetchScore));
       const denied=results.find(r=>r.status==='rejected' && ([401,403].includes(r.reason?.status) || r.reason?.name==='AbortError'));
       if(denied)throw denied.reason;
       assertActive();
