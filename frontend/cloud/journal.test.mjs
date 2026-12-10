@@ -211,3 +211,40 @@ test('backward replay keeps the newest payload and original order for shared ali
   const result=await createJournal()({items:[],packages:[]},late,r=>pages.get(r));
   assert.deepEqual(result.items.map(p=>[p.id,p.text]),[['first','merged'],['other','v2']]);
 });
+
+test('an advancing head reuses only a cryptographically linked interrupted suffix',async()=>{
+  const ref=n=>n?{first:n,last:n,id:'testjournal'+n,sha:String(n).padStart(64,'0')}:null;
+  const base={items:[],packages:[]};
+  const page=n=>({previous:ref(n-1),updated_at:'time'+n,
+    items:[{id:[2,5,7].includes(n)?'duplicate':'row'+n,platform:'rss',text:String(n),files:[]}]});
+  for(const scenario of ['same','new-base','fork','changed-id','broken','another-outage']){
+    const read=createJournal();
+    const offline=()=>{throw Object.assign(Error('unavailable'),{status:503});};
+    await assert.rejects(read(base,ref(5),r=>r.last===2?offline():page(r.last)),/unavailable/);
+    if(scenario==='another-outage')await assert.rejects(read(base,ref(6),offline),/unavailable/);
+    const calls=[],progress=[];
+    const load=r=>{
+      calls.push(r.last);
+      const p=page(r.last);
+      if(r.last===6 && scenario==='fork')p.previous.sha='f'.repeat(64);
+      if(r.last===6 && scenario==='changed-id')p.previous.id='differentpage';
+      if(r.last===2 && scenario==='broken')p.previous=null;
+      return p;
+    };
+    const result=await read(scenario==='new-base'?{...base}:base,ref(7),load,p=>progress.push(p));
+    if(scenario==='broken'){
+      assert.equal(result.live_degraded,'incomplete');
+      assert.deepEqual(result.items,[]);
+      continue;
+    }
+    if(scenario==='same'||scenario==='another-outage'){
+      assert.deepEqual(calls,[7,6,2,1]);
+      assert.deepEqual(progress.map(p=>p.verified),[0,1,2,5,6,7]);
+      assert.equal(progress[3].skipped,3);
+    }else assert.deepEqual(calls,[7,6,5,4,3,2,1]);
+    const cold=await createJournal()(base,ref(7),r=>page(r.last));
+    assert.deepEqual(result,cold);
+    assert.equal(result.items[1].text,'7');
+    assert.equal(result.updated_at,'time7');
+  }
+});
