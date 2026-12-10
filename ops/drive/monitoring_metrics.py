@@ -14,7 +14,7 @@ def percentiles(values):
             'mean':round(sum(values)/len(values),3) if values else None}
 
 
-def summarize(catalog,state,items,now):
+def summarize(catalog,state,items,now,*,consume_items=None):
     total=len(catalog.get('sources',[]));active=eligible=checked5=checked15=attempted5=overdue=limited=0
     eligible_checked=0;failed5=0;platforms={};collection=[];delivery=[];sources={};http=Counter()
     for source in catalog.get('sources',[]):
@@ -77,19 +77,28 @@ def summarize(catalog,state,items,now):
             'latest_public_post_archived':None,
             'public_comparison_status':'not_measured'}
     new_minute=0;new_windows={'5m':0,'15m':0,'1h':0,'24h':0};last_publication=None
-    for item in items:
-        if item.get('sample') or not item.get('first_archived_at'):continue
-        age=(now-instant(item['first_archived_at'])).total_seconds()
-        for label,seconds in (('5m',300),('15m',900),('1h',3600),('24h',86400)):
-            new_windows[label]+=int(0<=age<seconds)
-        if item.get('published_at') and not item.get('published_at_is_estimated'):
-            if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
-        p=platforms.setdefault(item['platform'],Counter())
-        for label,seconds in (('5m',300),('15m',900),('1h',3600)):
-            p['new_posts_'+label]+=int(0<=age<seconds)
-        if age>=0 and (not p.get('last_archive_insert_at') or instant(item['first_archived_at'])>instant(p['last_archive_insert_at'])):
-            p['last_archive_insert_at']=item['first_archived_at']
-        if 0<=age<60:new_minute+=1
+    def observed():
+        nonlocal new_minute,last_publication
+        for item in items:
+            yield item
+            if item.get('sample') or not item.get('first_archived_at'):continue
+            age=(now-instant(item['first_archived_at'])).total_seconds()
+            for label,seconds in (('5m',300),('15m',900),('1h',3600),('24h',86400)):
+                new_windows[label]+=int(0<=age<seconds)
+            if item.get('published_at') and not item.get('published_at_is_estimated'):
+                if last_publication is None or instant(item['published_at'])>instant(last_publication):last_publication=item['published_at']
+            p=platforms.setdefault(item['platform'],Counter())
+            for label,seconds in (('5m',300),('15m',900),('1h',3600)):
+                p['new_posts_'+label]+=int(0<=age<seconds)
+            if age>=0 and (not p.get('last_archive_insert_at') or instant(item['first_archived_at'])>instant(p['last_archive_insert_at'])):
+                p['last_archive_insert_at']=item['first_archived_at']
+            if 0<=age<60:new_minute+=1
+    # Feed both summaries from the same streaming SQLite cursor. Readers
+    # consume each row immediately, without teeing or retaining post bodies.
+    if consume_items is None:
+        for _ in observed():pass
+    else:
+        consume_items(observed())
     for p in platforms.values():
         for field in ('active','registered','checked_sources_5m','failed_sources_5m',
                       'successful_checks_5m','failed_checks_5m','successful_sources_5m',

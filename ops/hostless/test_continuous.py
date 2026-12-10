@@ -321,6 +321,28 @@ class FairDriveExecutorTests(unittest.TestCase):
         self.assertEqual(self.pending.acknowledge.call_count,1)
         self.assertEqual(self.operations[-1][1],(self.item,))
 
+    def test_full_spool_gets_one_extra_verified_delivery_before_maintenance(self):
+        self.loop.schedule.spool_bytes=lambda:2*self.loop.limits.delivery_bytes
+        self.loop.tick()
+        self.now=80
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'delivery')
+        self.assertEqual(self.pending.acknowledge.call_count,1)
+        self.now=100
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'maintenance')
+        self.assertEqual(self.pending.acknowledge.call_count,2)
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertFalse(self.loop.extra_drain_used)
+        self.assertEqual(self.loop.kind,'delivery')
+        self.now=300
+        self.operations[-1][2].set_result(None)
+        self.loop.tick()
+        self.assertEqual(self.loop.kind,'maintenance')
+
     def test_due_maintenance_does_not_discard_pending_or_reset_post_retry(self):
         self.loop.tick()
         self.now=60

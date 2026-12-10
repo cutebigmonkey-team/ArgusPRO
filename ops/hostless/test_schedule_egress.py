@@ -73,6 +73,35 @@ class ScheduleEgressTests(unittest.TestCase):
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms=set()))
         self.assertFalse(self.schedule.claim(self.now,limit=1,platforms={'rss'},exclude_platforms={'rss'}))
 
+    def test_class_prefilter_returns_only_matching_sources_before_python_selection(self):
+        from schedule_store import scheduling_class
+        platforms=('telegram','youtube','rss','reddit','gdelt','mailru','rutube','facebook',
+                   'threads','vk','ok','whatsapp','instagram','x','tiktok','max','unknown')
+        rows=[]
+        for platform in platforms:
+            for override in (None,'invalid','fast','regular','browser'):
+                sid=f'{platform}-{override}'
+                source={'id':sid,'platform':platform,'url':f'https://example.test/{sid}'}
+                if override is not None:source['scheduling_class']=override
+                rows.append(source)
+        self.schedule.sync({'sources':rows},{},set(platforms))
+        seen=set()
+        def track(cursor,values):
+            row=sqlite3.Row(cursor,values)
+            if {'source','health','latency'}<=set(row.keys()):seen.add(row['id'])
+            return row
+        self.db.row_factory=track
+        for classes in ({'fast'},{'browser'},{'regular'},{'fast','regular'},set(),None):
+            with self.subTest(classes=classes):
+                self.schedule.release_abandoned()
+                seen.clear()
+                selected=self.schedule.claim(self.now,limit=1,classes=classes,exclude_platforms={'telegram'})
+                expected={s['id'] for s in rows if s['platform']!='telegram'
+                          and (classes is None or scheduling_class(s) in classes)}
+                self.assertEqual(seen,expected)
+                self.assertEqual(len(selected),int(bool(expected)))
+                self.assertTrue(all(s['id'] in expected for s in selected))
+
 
     def test_postgres_pending_uses_float_only_for_resume(self):
         from types import SimpleNamespace

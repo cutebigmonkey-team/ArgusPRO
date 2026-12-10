@@ -35,6 +35,68 @@ class InstagramPilot(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.access = self.enterContext(patch.object(pilot,'confirm_public',return_value='ok'))
 
+    async def test_stale_bridge_and_empty_or_old_embed_reach_reserve_once(self):
+        head = stamp(-120)
+        old = run.post(SOURCE, 'instagram:old', 'https://www.instagram.com/p/old/', 'old', stamp(-240))
+        fresh = run.post(SOURCE, 'instagram:new', 'https://www.instagram.com/p/new/', 'new', stamp(-60))
+        progress = {'social_archive_head':head, 'instagram_last_post_date':head}
+        for var, value in ((depth.bounded_poll, True), (depth.browser_progress, progress)):
+            self.addCleanup(var.reset, var.set(value))
+        for embedded in ([], [old]):
+            with self.subTest(embedded=bool(embedded)), patch.dict(os.environ, FLAGS, clear=True), \
+                    patch('rss_gateway.collect', return_value=[old]), patch('public_embeds.collect', return_value=embedded), \
+                    patch.object(chain, 'collect', return_value=([fresh], 'ok', [])) as reserve:
+                items, status, _ = await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
+                reserve.assert_awaited_once_with(SOURCE, 3, apify_token='paid', crawlee_token='free')
+                self.assertEqual((items, status), ([old, fresh], 'ok'))
+        for value, stop in ((head, 'no_public_posts'), (stamp(-240), 'robots_denied'), (stamp(-240), 'http_429')):
+            with self.subTest(stop=stop), patch.dict(os.environ, FLAGS, clear=True), \
+                    patch.object(run, 'collect_existing', return_value=(
+                        [{**old, 'published_at': value}], 'partial_results', [{'tool':'public_embed', 'status':stop}])), \
+                    patch.object(chain, 'collect') as reserve:
+                await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
+                reserve.assert_not_awaited()
+
+    async def test_stale_reserve_preserves_rows_and_honors_deadline_and_access(self):
+        old = run.post(SOURCE, 'instagram:old', 'https://www.instagram.com/p/old/', 'old', stamp(-240))
+        progress = depth.browser_progress.set({'social_archive_head':stamp(-120)})
+        self.addCleanup(depth.browser_progress.reset, progress)
+        with patch.dict(os.environ, FLAGS, clear=True), \
+                patch.object(run, 'collect_existing', return_value=([old], 'stale_feed_only', [])), \
+                patch.object(chain, 'collect', side_effect=[TimeoutError(), ([], 'private_account', [])]) as reserve:
+            deadline = depth.source_deadline.set(0)
+            try:
+                items, status, _ = await run.collect_source(None, SOURCE, 3)
+                self.assertEqual((items, status), ([old], 'partial_results'))
+                reserve.assert_not_awaited()
+            finally:
+                depth.source_deadline.reset(deadline)
+            for expected in ('partial_results', 'private_account'):
+                items, status, _ = await run.collect_source(None, SOURCE, 3)
+                self.assertEqual((items, status), ([old], expected))
+            self.assertEqual(reserve.await_count, 2)
+
+    async def test_posts_published_during_actor_run_are_valid_through_receipt_time(self):
+        class Clock(datetime):
+            current = datetime(2026, 12, 4, 14, tzinfo=timezone.utc)
+
+            @classmethod
+            def now(cls, tz):
+                return cls.current.astimezone(tz)
+
+        def reply(*args, **kwargs):
+            Clock.current += timedelta(seconds=20)
+            return [row(timestamp=Clock.current.isoformat(), latestComments=[]),
+                    row(shortCode='Dgh0bsLilgK', id=pilot._numeric('Dgh0bsLilgK'),
+                        url='https://www.instagram.com/p/Dgh0bsLilgK/',
+                        timestamp=(Clock.current+timedelta(seconds=1)).isoformat(), latestComments=[])]
+
+        with patch.dict(os.environ, FLAGS, clear=True), patch.object(pilot,'datetime',Clock), \
+                patch.object(chain,'_apify_reserve',return_value=(True,None,.05)), \
+                patch.object(chain,'_apify_release'), patch.object(chain,'run_actor',side_effect=reply):
+            result, _ = await chain.try_provider('apify',pilot.BASE,'fixture-token',[SOURCE],3)
+        self.assertEqual([r['canonical_key'] for r in result[SOURCE['id']]], ['instagram:Dgh0bsLilgJ'])
+
     def test_live_assessment_marker_binds_only_full_public_owner_caption(self):
         now=datetime.now(timezone.utc)
         token=depth.bounded_poll.set(True)

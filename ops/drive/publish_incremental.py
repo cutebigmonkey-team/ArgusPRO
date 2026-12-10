@@ -42,8 +42,9 @@ def write_monitor(store,report,snapshot,*,verified_state=None,catalog=None,items
     state=verified_state if verified_state is not None else store.read_json('collection-cursors.json') or {}
     when=datetime.now(timezone.utc)
     items=items_factory if items_factory is not None else lambda: snapshot['items']
-    monitor['source_health']=summarize(catalog,state,items(),when)
-    monitor['coverage']=monitoring_summary(catalog,state,items(),when)
+    def read_health(rows):
+        monitor['source_health']=summarize(catalog,state,rows,when)
+    monitor['coverage']=monitoring_summary(catalog,state,items(),when,consume_items=read_health)
     if extra is not None:
         monitor.pop('maintenance_skipped',None)
         monitor.update(extra)

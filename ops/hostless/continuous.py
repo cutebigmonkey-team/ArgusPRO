@@ -184,6 +184,7 @@ class Loop:
         self._last_browser_lane=None
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
+        self.extra_drain_used=False
         self.can_admit=can_admit
         self.on_cleanup=on_cleanup
 
@@ -195,6 +196,7 @@ class Loop:
 
     def _tick(self):
         self.guard();now=self.clock()
+        delivered=False
         for lane,job in list(self.jobs.items()):
             if self.stopping and now-self.stopped_at>=self.limits.shutdown_seconds:job.stop()
             if job.poll(self.schedule):
@@ -213,7 +215,6 @@ class Loop:
                 job.close();del self.jobs[lane]
                 if code:self.emit('collector_batch_interrupted',exit_code=code,lane=lane)
         if self.future is not None and self.future.done():
-            delivered=False
             kind=self.kind
             try:
                 self.future.result()
@@ -238,10 +239,19 @@ class Loop:
                 # Space runs from completion even when maintenance itself was
                 # slow. Do not clear the independent post delivery backoff.
                 self.next_maintenance=now+self.limits.maintenance_seconds
+                self.extra_drain_used=False
             self.future=None;self.item=None;self.kind=None
             if delivered:self.on_cleanup()
         if self.future is None:
-            if not self.stopping and now>=self.next_maintenance:
+            maintenance_due=not self.stopping and now>=self.next_maintenance
+            if (maintenance_due and delivered and not self.extra_drain_used
+                    and now-self.next_maintenance<120
+                    and self.schedule.spool_bytes()>=self.limits.delivery_bytes):
+                # At most one extra full batch before a due maintenance slot.
+                # Only a successful ACK admits it, never a retry or shutdown.
+                self.extra_drain_used=True
+                maintenance_due=False
+            if maintenance_due:
                 # Reserve one slot on the same fenced writer, even when posts
                 # are continuously ready or in their independent retry delay.
                 self.kind='maintenance';self.future=self.executor.submit(self.maintenance)

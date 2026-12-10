@@ -87,6 +87,55 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload['record']['status'],'ok')
             self.assertEqual([p['canonical_key'] for p in payload['posts']],['telegram:example/42'])
 
+    async def _social_detail(self,platform,timeout,read):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            url=f'https://www.{platform}.com/example'
+            source={'id':'page','url':url,'platform':platform,'_lease_token':'token'}
+            catalog=root/'sources.json';catalog.write_text(json.dumps({'sources':[source]}))
+            args=SimpleNamespace(sources=catalog,output=root/'result',registry=None,cursors=None,
+                adaptive=False,incremental=True,sources_per_platform=0,shard_count=1,shard_index=0,
+                posts=5,media_fallback=False,stream_results=True,concurrency=1,source_timeout=timeout)
+            permalink=url+'/posts/12345' if platform=='facebook' else url+'/p/12345/'
+            key=platform+':12345'
+            post=run.post(source,key,permalink,'Original text',run.now())
+            primary=([post],'ok',[{'tool':'fixture','status':'ok','posts':1}])
+            env={'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_FACEBOOK_X':'1','ARGUS_SOURCE_ADAPTERS':'1'}
+            with patch.dict(run.os.environ,env,clear=True),patch('runtime_policy.require_cloud'), \
+                    patch('run.collect_source',return_value=primary), \
+                    patch('facebook_x.read',read),patch('source_adapters.read',read):
+                await run.run(args)
+            [path]=(root/'result/spool').glob('*.json')
+            payload=json.loads(path.read_text())
+            self.assertEqual(payload['record']['status'],'ok')
+            self.assertEqual(payload['record']['canonical_keys'],[key])
+            self.assertEqual([p['canonical_key'] for p in payload['posts']],[key])
+            return payload
+
+    async def test_late_facebook_detail_keeps_collected_post(self):
+        async def slow(*args):await asyncio.sleep(5)
+        read=AsyncMock(side_effect=slow)
+        result=await self._social_detail('facebook',1.3,read)
+        read.assert_awaited_once()
+        self.assertEqual(result['posts'][0]['text'],'Original text')
+        self.assertEqual(result['record']['attempts'][-1],
+                         {'tool':'detail_enrichment','posts':0,'status':'timeout'})
+
+    async def test_low_budget_skips_instagram_detail_but_keeps_post(self):
+        read=AsyncMock()
+        result=await self._social_detail('instagram',.5,read)
+        read.assert_not_awaited()
+        self.assertEqual(result['record']['attempts'][-1],
+                         {'tool':'detail_enrichment','posts':0,'status':'deferred_budget'})
+
+    async def test_prompt_facebook_detail_still_enriches_post(self):
+        detail={'canonical_key':'facebook:12345','text':'Original text with details',
+                'text_may_be_truncated':False,'published_at':None,'media_urls':[]}
+        read=AsyncMock(return_value=([detail],{'tool':'facebook-cli','status':'ok','posts':1}))
+        result=await self._social_detail('facebook',3,read)
+        read.assert_awaited_once()
+        self.assertEqual(result['posts'][0]['text'],detail['text'])
+
     async def test_fast_result_is_exported_before_slow_collector_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
