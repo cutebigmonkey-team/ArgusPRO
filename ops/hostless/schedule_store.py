@@ -22,13 +22,15 @@ ASSEMBLY_PAGE = 16
 LIVE_SOCIAL_PLATFORMS = frozenset({'facebook','instagram','tiktok','vk','x'})
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
+_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube')
+_BROWSER_PLATFORMS = ('facebook','threads','vk','ok','whatsapp')
 
 
 def scheduling_class(source):
     value=source.get('scheduling_class')
     if value in {'fast','regular','browser'}:return value
-    if source['platform'] in {'telegram','youtube','rss','reddit','gdelt','mailru','rutube'}:return 'fast'
-    if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:return 'browser'
+    if source['platform'] in _FAST_PLATFORMS:return 'fast'
+    if source['platform'] in _BROWSER_PLATFORMS:return 'browser'
     return 'regular'
 
 
@@ -261,6 +263,20 @@ class ScheduleStore:
             if matches:
                 filters.append(f" AND {platform_sql} {operator} ("+','.join('?' for _ in matches)+')')
                 params.extend(sorted(matches))
+        if classes is not None:
+            # Match scheduling_class before transferring source and health JSON.
+            # A valid per-source override takes precedence over platform defaults.
+            selected=sorted({'fast','regular','browser'}.intersection(classes))
+            if not selected:return []
+            override=("json_extract(source,'$.scheduling_class')" if self.sqlite else
+                      "source::jsonb->>'scheduling_class'")
+            def marks(values):return ','.join('?' for _ in values)
+            filters.append(f""" AND (CASE
+                WHEN {override} IN ('fast','regular','browser') THEN {override}
+                WHEN {platform_sql} IN ({marks(_FAST_PLATFORMS)}) THEN 'fast'
+                WHEN {platform_sql} IN ({marks(_BROWSER_PLATFORMS)}) THEN 'browser'
+                ELSE 'regular' END) IN ({marks(selected)})""")
+            params.extend((*_FAST_PLATFORMS,*_BROWSER_PLATFORMS,*selected))
         # Exact source configuration integrity and all scheduling policy remain
         # with the original Python checks; SQL only pre-filters known lanes.
         rows = self.execute(f"""SELECT id,source,{self._claim_health_sql()} AS health,

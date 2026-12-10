@@ -43,6 +43,7 @@ class IndexedFeedJournal(FeedJournal):
         self._compact_retry_at=0
         self._analytics=None
         self._analytics_sources=None
+        self._analytics_dimensions=None
         self._recent_verified=None
         self._hot_verified=None
         self._hot_checked_bucket=None
@@ -227,12 +228,26 @@ class IndexedFeedJournal(FeedJournal):
         return warm_index.publish(cache,self.index.db,meta,binding,current,
                                   verified_catalog=self.base,base_checkpoint=checkpoint,enabled=True)
 
+    def _update_analytics(self,changed):
+        # A cold index is built from the verified rows during maintenance.
+        # A warm index already contains every earlier contribution. Rebuilding
+        # it on each write would scan all posts while the only writer is held.
+        if self._analytics is not None:
+            self._analytics.update(changed)
+
     @property
     def analytics(self):
-        if self._analytics is None:
-            from analytics_snapshot import AnalyticsIndex
-            sources=self.catalog.get('sources') if isinstance(self.catalog,dict) else None
-            self._analytics=AnalyticsIndex(self.index.rows(),sources or self._analytics_sources or [])
+        from analytics_snapshot import AnalyticsIndex
+        sources=self.catalog.get('sources') if isinstance(self.catalog,dict) else None
+        sources=sources or self._analytics_sources or []
+        # These are the only source defaults consumed by contribution().
+        # Ignore polling, control, and other unrelated registry changes.
+        dimensions={(s['platform'],s['id']):(s.get('category'),s.get('region'),s.get('name'))
+                    for s in sources}
+        if self._analytics is None or dimensions!=self._analytics_dimensions:
+            self._analytics=None
+            self._analytics=AnalyticsIndex(self.index.rows(),sources)
+            self._analytics_dimensions=dimensions
         return self._analytics
 
     @analytics.setter
@@ -254,7 +269,6 @@ class IndexedFeedJournal(FeedJournal):
         self.changed=snapshot['items']
         self.snapshot={**self.snapshot,'items':Rows(self.index)}
         self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
-        self._analytics=None
         self._platform_apply(snapshot['items'])
 
     def deliver(self,package,report):

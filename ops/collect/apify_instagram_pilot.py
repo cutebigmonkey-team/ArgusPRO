@@ -292,10 +292,11 @@ async def collect(base,token,sources,limit,attempt,*,cap,reserve,release,run,mak
     try:
         payload=await asyncio.to_thread(run,BASE,token,ACTOR,body,dataset_limit,
                                         platform='instagram',max_charge_usd=charge,sync_only=True)
+        observed_at=datetime.now(timezone.utc)
         for source in sources:
             sid = source['id']
             if sid in eligible:
-                result[sid] = rows_for(source,eligible[sid].owner,payload,now,floors[sid],per_profile,make_post)
+                result[sid] = rows_for(source,eligible[sid].owner,payload,observed_at,floors[sid],per_profile,make_post)
     except Exception as exc:
         # Only a definite pre-run rejection releases now. An ambiguous timeout,
         # invalid payload or connection loss after charging keeps today's reservation.

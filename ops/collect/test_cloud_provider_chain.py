@@ -626,6 +626,27 @@ class CloudProviderChainTests(unittest.TestCase):
         release.assert_not_called()
         run.assert_called_once()
 
+    def test_clockworks_checks_creation_time_at_receipt(self):
+        source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
+        class Clock(datetime):
+            current = datetime(2026, 12, 4, 14, tzinfo=timezone.utc)
+
+            @classmethod
+            def now(cls, tz):
+                return cls.current.astimezone(tz)
+
+        def reply(*args, **kwargs):
+            Clock.current = Clock.current.replace(second=20)
+            return [{'webVideoUrl':'https://www.tiktok.com/@alice/video/'+str(second),
+                     'text':'Caption','createTimeISO':Clock.current.replace(second=second).isoformat()}
+                    for second in (10, 21)]
+
+        with patch.dict(os.environ, {'ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS': '1'}, clear=True), \
+                patch.object(chain, 'datetime', Clock), patch.object(chain, '_apify_reserve', return_value=(True, '', .05)), \
+                patch.object(chain, '_apify_release'), patch.object(chain, 'run_actor', side_effect=reply):
+            posts, _ = asyncio.run(chain.try_provider('apify', chain.apify_base(), 'fixture', [source], 3))
+        self.assertEqual([r['canonical_key'] for r in posts['abc']], ['tiktok:10'])
+
     def test_clockworks_attaches_publisher_and_real_creation_date(self):
         source = {'platform': 'tiktok', 'id': 'abc', 'url': 'https://www.tiktok.com/@alice'}
         correct = {'webVideoUrl': 'https://www.tiktok.com/@alice/video/7291459844571036582',

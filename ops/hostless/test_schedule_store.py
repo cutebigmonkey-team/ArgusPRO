@@ -438,3 +438,24 @@ class DurableSchedule(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class ProviderDelayTests(unittest.TestCase):
+    def test_budget_does_not_park_free_readers_or_override_publisher_limits(self):
+        from source_health import update,PROVIDER_DEFERRED
+        for status in PROVIDER_DEFERRED:
+            with self.subTest(status=status):
+                h={}
+                for i in range(10):
+                    now=10000+300*i
+                    record=payload({**source(1,'instagram'),'_lease_token':'unused'},now,status)['record']
+                    record['attempts']=[{'tool':'apify','status':status,'posts':0}]
+                    h=update(h,record,target_seconds=300)
+                    self.assertEqual(h['next_check_at'],iso(now+300))
+                    self.assertIsNone(h['last_success_at'])
+                record['retry_after']=iso(now+7200)
+                self.assertEqual(update({},record,target_seconds=300)['next_check_at'],iso(now+7200))
+                del record['retry_after']
+                for wall in ('robots_denied','private_account','http_429','login_required'):
+                    record['attempts'][0]['status']=wall
+                    self.assertGreater(update({},record,target_seconds=300)['next_check_at'],iso(now+300))

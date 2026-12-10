@@ -10,6 +10,11 @@ LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
 EMPTY = {'no_public_posts', 'no_new_posts'}
 SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok'}
+# These are provider admission failures. A public reader retains its normal
+# poll interval. Paid requests still require a separate budget reservation.
+PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable',
+                     'budget_ledger_unavailable','source_interval','batch_not_returned',
+                     'provider_auth_rejected','public_access_unconfirmed'}
 TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',
                     'unverified_markup','parsing_error','network_error','timeout','dns_error',
                     'publisher_unverified','connection_reset','http_500','http_502','http_503','http_504','x_incomplete_response'}
@@ -145,6 +150,12 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     # provider/owner deadlines still gate the next request.
     if target_seconds is not None and (platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL:
         interval=min(interval,target_seconds/60)
+    if target_seconds is not None and platform in SOCIAL and status in PROVIDER_DEFERRED:
+        denied=LIMITED | BLOCKED | {'private_account','private_profile','auth_required','forbidden',
+                                    'unexpected_destination','deferred_rate_limit'}
+        if not any(a.get('status') in denied or str(a.get('status','')).startswith('robots_')
+                   for a in record['attempts']):
+            interval=min(interval,target_seconds/60)
     next_check=checked+timedelta(minutes=interval)
     host_until=None
     if record.get('retry_after'):

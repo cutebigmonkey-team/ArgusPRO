@@ -1401,7 +1401,6 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 return by_source, attempt
             sources = eligible
             attempt['batch_size'] = len(sources)
-            now = datetime.now(timezone.utc)
             body = _clockworks_tiktok_posts_input(sources, limit, charge)
         else:
             body=actor_input_many(platform,sources,limit)
@@ -1423,6 +1422,8 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
         data = await asyncio.to_thread(
             run_actor, base, token, actor, body, limit * max(1, len(sources)),
             platform=platform, max_charge_usd=charge, **options)
+        if pinned_tiktok:
+            now = datetime.now(timezone.utc)
         outcomes = {}
         if name == 'crawlee_cloud':
             data, outcomes = _oracle_source_outcomes(platform, sources, data)
@@ -1445,7 +1446,8 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 matched = _clockworks_tiktok_rows(source, data, now)
             elif strict_oracle_tiktok:
                 matched = _verified_oracle_tiktok_rows(source, data)
-            elif source['id'] in recovering_ids:
+            elif source['id'] in recovering_ids or (platform == 'vk' and len(sources) > 1):
+                # Keep signed VK owner IDs distinct across multi-publisher responses.
                 matched = [row for row in data if _owns_reserve_post(source, row)]
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
@@ -1629,7 +1631,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
         try:
             # Reserve time to stage the first result even when the free server stalls.
             seconds = None
-            if proof.get('recovering_ids') and deadline is not None:
+            if deadline is not None and (proof.get('recovering_ids')
+                    or (platform in {'facebook', 'vk'} and any(by_source.values()))):
                 seconds = deadline - time.monotonic() - 5
                 if seconds <= 0:
                     raise TimeoutError

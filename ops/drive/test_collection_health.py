@@ -47,3 +47,26 @@ class HealthTests(unittest.TestCase):
         report = summarize({'sources':sources},{'incremental_polling':{'b':row}},[],when)
         self.assertEqual(report['counts'],{'NEVER_CHECKED':1,'PARTIAL':1})
         self.assertEqual(report['sources']['b']['last_pipeline']['unique_keys'],4)
+
+
+class StreamedHealthTests(unittest.TestCase):
+    def test_single_pass_x_detection_survives_generator_and_ignores_estimates(self):
+        when=datetime(2026,12,10,12,tzinfo=timezone.utc)
+        post={'platform':'x','source_id':'x1','published_at':'2026-12-10T11:59:40Z',
+              'discovered_at':'2026-12-10T11:59:50Z','first_archived_at':'2026-12-10T11:59:55Z'}
+        rows=[post,{**post,'published_at_is_estimated':True},{**post,'sample':True}]
+        result=summarize({}, {}, iter(rows),when)
+        self.assertEqual(result['x']['detection_seconds_24h'],{'samples':1,'p50':10,'p90':10,'p99':10})
+
+    def test_combined_coverage_matches_independent_summaries(self):
+        from monitoring_metrics import summarize as coverage
+        when=datetime(2026,12,10,12,tzinfo=timezone.utc)
+        catalog={'sources':[{'id':'x1','platform':'x','url':'https://x.com/fixture'}]}
+        post={'platform':'x','source_id':'x1','published_at':'2026-12-10T11:59:40Z',
+              'discovered_at':'2026-12-10T11:59:50Z','first_archived_at':'2026-12-10T11:59:55Z'}
+        rows=[post,{**post,'sample':True},{**post,'first_archived_at':'2026-12-10T12:00:01Z'}]
+        health=[]
+        result=coverage(catalog,{},iter(rows),when,consume_items=lambda stream:health.append(
+            summarize(catalog,{},stream,when)))
+        self.assertEqual(health,[summarize(catalog,{},rows,when)])
+        self.assertEqual(result,coverage(catalog,{},rows,when))

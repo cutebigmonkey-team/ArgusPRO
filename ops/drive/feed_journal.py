@@ -202,8 +202,11 @@ class FeedJournal:
         # bytes. Reuse those equal values instead of decoding the entire archive.
         self.snapshot={**snapshot,CHECKPOINT:previous_head}
         self.head=previous_head;self.pages+=count;self.bytes+=written
-        self.analytics.update(changed)
+        self._update_analytics(changed)
         self.last_write_seconds=round(time.monotonic()-started,3)
+
+    def _update_analytics(self,changed):
+        self.analytics.update(changed)
 
     def publish_analytics(self):
         self.verify_head()

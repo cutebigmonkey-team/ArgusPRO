@@ -20,7 +20,16 @@ def summarize(catalog,state,items,when):
     cutoff=when-timedelta(hours=1)
     per_source=defaultdict(list)
     per_platform=defaultdict(list)
+    x_lags=[]
     for post in items:
+        # The indexed monitor streams rows once. Preserve the legacy X scope,
+        # including posts with no attributed source.
+        if (post.get('platform')=='x' and not post.get('sample') and not post.get('published_at_is_estimated')
+                and not post.get('discovery_is_upper_bound') and post.get('published_at') and post.get('discovered_at')):
+            detected=instant(post['discovered_at'])
+            lag=(detected-instant(post['published_at'])).total_seconds()
+            if when-timedelta(days=1)<=detected<=when and lag>=0:
+                x_lags.append(lag)
         sid=post.get('source_id')
         if not sid or post.get('sample'):continue
         if post.get('published_at') and not post.get('published_at_is_estimated'):
@@ -47,7 +56,7 @@ def summarize(catalog,state,items,when):
                         if cutoff<=published<=discovered<=when:
                             fresh_lags[platform].append((discovered-published).total_seconds())
     window=defaultdict(Counter)
-    rows={}; x_rows={}; x_lags=[]
+    rows={}; x_rows={}
     for source in catalog.get('sources',[]):
         sid=source['id']
         checks=[state.get(k,{}).get(sid,{}) for k in ('incremental_polling','history_polling','polling')]
@@ -95,14 +104,6 @@ def summarize(catalog,state,items,when):
             x_rows[sid]={**rows[sid], 'url':source['url'], 'enabled':source.get('enabled',True),
                          'last_poll':last.get('x_pipeline'), 'collectors':engines,
                          'remaining_ranges':last.get('remaining_ranges')}
-    for post in items:
-        if (post.get('platform')!='x' or post.get('sample') or post.get('published_at_is_estimated')
-                or post.get('discovery_is_upper_bound') or not post.get('published_at') or not post.get('discovered_at')):
-            continue
-        detected=instant(post['discovered_at'])
-        lag=(detected-instant(post['published_at'])).total_seconds()
-        if when-timedelta(days=1)<=detected<=when and lag>=0:
-            x_lags.append(lag)
     x_lags.sort()
     pipeline=[r['last_poll'] for r in x_rows.values() if r['last_poll']]
     skips=Counter()

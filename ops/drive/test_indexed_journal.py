@@ -462,3 +462,54 @@ class NativeAssessmentIdentityTests(unittest.TestCase):
                                  {'visibility':'private'},{'text_may_be_truncated':True},{'published_at_is_estimated':True}):
                     self.assertFalse(native_public_row({**row,**override}), override)
         self.assertFalse(native_public_row({**row,'platform':'whatsapp','url':'https://www.whatsapp.com/channel/example'}))
+
+
+class IncrementalProjectionTests(unittest.TestCase):
+    def setUp(self):
+        case=IndexedJournalTests()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.fixture=case
+
+    def test_verified_deltas_keep_analytics_and_monitor_stream_single_pass(self):
+        from analytics_snapshot import AnalyticsIndex
+        case=self.fixture
+        feed=case.feed
+        feed.catalog={'sources':[case.source]}
+        with patch.object(feed.index,'rows',wraps=feed.index.rows) as scans, \
+                patch.object(feed.index.source_index,'monitor_items',wraps=feed.index.source_index.monitor_items) as monitors:
+            for i in (1,2,3):
+                package=case.package(i)
+                report=case.report()
+                feed.deliver(package,report)
+                self.assertEqual(scans.call_count,int(i>1))
+                feed.maintenance(report)
+                self.assertEqual(scans.call_count,1)
+                self.assertEqual(monitors.call_count,i)
+                self.assertEqual(len(feed.analytics.rows),i+1)
+                feed.catalog={'sources':[{**case.source,'priority':i}]}
+            feed.catalog={'sources':[{**case.source,'category':'local','region':'Kyiv'}]}
+            feed.maintenance(report)
+            self.assertEqual(scans.call_count,2)
+        expected=AnalyticsIndex(feed.index.rows(),feed.catalog['sources'])
+        self.assertEqual(feed.analytics.summaries(),expected.summaries())
+
+    def test_rebuild_after_lost_ack_and_edit_matches_fresh_archive(self):
+        from analytics_snapshot import AnalyticsIndex
+        case=self.fixture
+        feed=case.feed
+        feed.catalog={'sources':[case.source]}
+        feed.deliver(case.package(1),case.report())
+        feed.maintenance(case.report() | {'new_to_archive':1})
+        package=case.package(2)
+        report=case.report()
+        with patch.object(feed.index,'put',side_effect=ValueError('lost_write')):
+            with self.assertRaisesRegex(ValueError,'lost_write'):
+                feed.deliver(package,report)
+        feed.deliver(package,report)
+        package=case.package(1,text='Expanded news item with updates.',published='2026-11-13T09:00:00Z')
+        feed.deliver(package,case.report())
+        feed.maintenance(case.report() | {'new_to_archive':0})
+        expected=AnalyticsIndex(load_snapshot(case.store)['items'],[case.source])
+        self.assertEqual(feed.analytics.summaries(),expected.summaries())
+        self.assertEqual(len(feed.analytics.rows),3)
