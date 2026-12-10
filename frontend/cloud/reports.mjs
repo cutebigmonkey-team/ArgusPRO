@@ -8,6 +8,18 @@ const text = value => typeof value === 'string' ? value : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
 const date = value => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'}) : REVIEW;
 const number = value => Number.isFinite(value) ? String(value) : REVIEW;
+// The general feed also shows legacy posts without an origin. Keep this
+// subset explicit and count each archive identity in just one feed.
+function coverageLine(s) {
+  const counts=s.origins;
+  const detail=[];
+  if(counts && counts.general+counts.unknown+counts.dsns===s.posts){
+    const unmarked=counts.unknown?' (без позначки джерела — '+counts.unknown+')':'';
+    detail.push('«Всі пости» — '+(counts.general+counts.unknown)+unmarked,'«ДСНС ресурси» — '+counts.dsns);
+  }
+  detail.push(s.posts?'Тональність щодо ДСНС визначено для '+(s.sentiment_classified||0)+' із '+s.posts:'Публікацій для оцінки немає');
+  return detail.join(' · ')+'.';
+}
 function reportFlag(stats,key,field=key) {
   const known=stats.flag_coverage?.[field];
   if(known===0)return REVIEW;
@@ -362,7 +374,8 @@ export function fillReport(doc,template,report,snapshot,analysis) {
   const coverage=partial?' · За завантаженими публікаціями':'';
   const period=(report.filters.start==null?'Увесь архів':date(new Date(report.filters.start*1000).toISOString()))+' — '+date(new Date(report.filters.end*1000).toISOString())+coverage;
   if(template==='daily') {
-    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at));
+    set(doc,'.doc-date','Період: '+period+' | Підготовлено: '+date(report.generated_at)+'\n'+coverageLine(s));
+    for(const field of doc.querySelectorAll('.doc-date'))field.style.whiteSpace='pre-line';
     if(Number.isFinite(s.media_mentions_lower_bound) && (!partial || s.media_articles>0)){
       const mentions=partial && !s.media_mentions_lower_bound?'0 у вибірці':(partial?'≥ ':'')+s.media_mentions_lower_bound;
       set(doc,'.card-val',mentions,0);
@@ -622,7 +635,7 @@ function completeDaily(doc,report,items,analysis){
     if(!ids.length){
       const first=examples[0];
       reason(first.querySelector('.pn-card-title'),classified?
-        (i?'Негативних':'Позитивних')+' згадувань серед '+classified+' класифікованих дописів не виявлено.':
+        (i?'Негативних':'Позитивних')+' згадок не виявлено. Кількість дописів із визначеною тональністю — '+classified+'.':
         'Тональність щодо ДСНС поки не визначено.');
       omit(first,'.pn-card-footer,.pn-card-text');
     }
@@ -764,8 +777,8 @@ function completeWeekly(doc,report,items,analysis){
   const reasons=[s.topic_count?'Тем у добірці — '+s.topic_count:'Тем не виділено','Кількість не передано','Без метрик','Без оцінки','Без оцінки',
     s.media_articles?'ЗМІ без оцінки':'ЗМІ не виявлено','Спростування не перевірено','Згадки не перевірено'];
   for(const [i,el] of [...values].entries())if(el.dataset.review==='true')unavailable(el,reasons[i]);
-  const notes=['ARGUS підраховує теми публікацій. Кількість окремих подій не встановлено.',
-    `Оцінено ${assessed} із ${count} публікацій ${scope}. Тональність щодо ДСНС визначено для ${classified}.`];
+  const notes=[coverageLine(s),`Оцінки TypeSafe ${scope} — ${assessed} із ${count}.`,
+    'ARGUS підраховує теми публікацій. Кількість окремих подій не встановлено.'];
   if(s.engagement==null)notes.push(s.known_interactions!=null?'Залучення враховує тільки доступні реакції та коментарі.':'Кількість реакцій і коментарів невідома.');
   if(Number.isFinite(s.media_articles) && Number.isFinite(s.media_mentions_lower_bound))notes.push(`Матеріалів ЗМІ в архіві — ${s.media_articles}. Зі згадками ДСНС — ${s.media_mentions_lower_bound}.`);
   set(doc,'.fn',notes.join(' '));
@@ -779,8 +792,8 @@ function completeWeekly(doc,report,items,analysis){
         if(j){hide(tr);continue;}
         const label=i?'негативною':'позитивною';
         unavailable(cells[0],classified
-          ?(s[tone]?`Для ${s[tone]} публікацій з ${label} тональністю теми не визначено.`
-            :`Серед ${classified} публікацій із визначеною тональністю немає матеріалів з ${label} оцінкою ДСНС.`)
+          ?(s[tone]?`Публікацій з ${label} оцінкою ДСНС — ${s[tone]}. Теми цих матеріалів не визначено.`
+            :`Матеріалів з ${label} оцінкою ДСНС не виявлено. Кількість публікацій із визначеною тональністю — ${classified}.`)
           :`Тональність щодо ДСНС не визначено для жодної публікації ${scope}.`);
         cells[0].colSpan=3;hide(cells[1]);hide(cells[2]);continue;
       }
@@ -847,8 +860,8 @@ function completeWeekly(doc,report,items,analysis){
     else hide(el);
   }
   rows(doc.querySelectorAll('.ri'),posts(evidence.reputationRisks),classified
-    ?`Серед ${classified} публікацій із визначеною тональністю щодо ДСНС ознак репутаційного ризику за критеріями звіту не виявлено.`
-    :`Для визначення репутаційного ризику бракує оцінок тональності щодо ДСНС. Оцінено ${assessed} із ${count} публікацій.`);
+    ?`Ознак репутаційного ризику за критеріями звіту не виявлено. Кількість публікацій із визначеною тональністю щодо ДСНС — ${classified}.`
+    :`Для визначення репутаційного ризику бракує оцінок тональності щодо ДСНС. Оцінено ${assessed} із ${count}.`);
 
   const [video,tone]=doc.querySelectorAll('.page:last-of-type .txt');
   const total=report.platforms?.find(p=>p.platform==='youtube')?.posts||0;

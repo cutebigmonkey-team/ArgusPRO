@@ -9,6 +9,19 @@ const post=(id,extra={})=>({id,platform:'telegram',origin:'general',published_at
 const report=(items,sources=[],period='24h')=>archiveReport({items},null,
   {period,platform:'all',region:'all',dsns:false},now,sources);
 
+test('count each identity in one feed at the selected cutoff and distinguish unmarked posts',()=>{
+  const rows=[post('general'),post('duplicate'),post('duplicate',{origin:'dsns'}),
+    post('legacy',{origin:null}),post('unrecognized',{origin:'test'}),
+    post('earlier',{published_at:'2026-12-07T12:00:00Z',origin:'dsns'}),
+    post('old',{published_at:'2026-12-01T12:00:00Z'}),post('future',{published_at:'2026-12-11T12:00:00Z'}),
+    post('sample',{sample:true})];
+  for(const [period,n] of [['24h',1],['7d',2]]){
+    const s=report(rows,[],period).statistics;
+    assert.deepEqual(s.origins,{general:1,dsns:n,unknown:2});
+    assert.equal(s.posts,n+3);
+  }
+});
+
 test('count newsroom mentions from explicit archive categories or exact same-platform registry identities',()=>{
   const source={platform:'telegram',id:'registered',url:'https://t.me/outlet',
     references:[{kind:'verified_public_profile',owner_kind:'media'}]};

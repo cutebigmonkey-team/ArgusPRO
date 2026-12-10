@@ -73,6 +73,8 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         const weekly=new DOMParser().parseFromString(templates.zvit,'text/html');
         fillReport(daily,'daily',report,snapshot,analysis);fillReport(weekly,'zvit',report,snapshot,analysis);
         return {criticism:weekly.querySelectorAll('.m-val')[4].textContent,
+          header:daily.querySelector('.doc-date').textContent,footnote:weekly.querySelector('.fn').textContent,
+          narratives:weekly.querySelector('table.nt tbody').textContent,
           tone:[...daily.querySelectorAll('.sent-lbl')].map(el=>el.textContent),
           coverage:daily.querySelector('.pn-priority').textContent,totals:daily.querySelector('.pn-empty').textContent,
           neutral:report.statistics.neutral,critical:report.statistics.critical};
@@ -89,6 +91,9 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(toneCases.none.criticism,'Без оцінки');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
     assert.match(toneCases.single.coverage,/Тональність визначено для 1 із 3 публікацій у вибірці/);
     assert.match(toneCases.single.totals,/нейтральних — 1, негативних — 0/);
+    for(const label of [toneCases.single.header,toneCases.single.footnote])
+      assert.match(label,/«Всі пости» — 0 · «ДСНС ресурси» — 3 · Тональність щодо ДСНС визначено для 1 із 3\./);
+    assert.doesNotMatch(toneCases.single.narratives,/Серед 1 публікацій/);
     const partnerFields=await page.evaluate(async({templates,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const daily=new DOMParser().parseFromString(templates.daily,'text/html');
@@ -501,7 +506,8 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.evaluate(()=>reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()}));
     await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
     assert.equal(await frame.locator('.card-val').nth(2).textContent(),'0%');
-    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod);
+    assert.match(scorePeriod,/Тональність щодо ДСНС визначено для 0 із 1\./);
+    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod.replace('для 0 із 1.','для 1 із 1.'));
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('score-today'));
     await page.evaluate(()=>reports.update({...window.scoreArchive},window.staleAnalysis,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.card-val').nth(1).textContent(),'100%');
