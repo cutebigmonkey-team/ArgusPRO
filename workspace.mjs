@@ -756,7 +756,7 @@ async function refresh({scheduled=false}={}) {
       const sha=activeSnapshot.live_sha256||activeSnapshot.live_checkpoint?.sha;
       if(index?.head&&index.head.last===last&&index.head.sha===sha)return;
     }
-    const snapshot=await drive.readArchive();
+    const snapshot=await drive.readArchive(undefined,startupFeedBlocked?load.progress:undefined);
     if (current !== generation) return;
     const retry=feedReadFailed || archivePhase==='error';
     feedReadFailed=false;

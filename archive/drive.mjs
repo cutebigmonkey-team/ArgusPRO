@@ -664,7 +664,10 @@ async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
       if(task && task.limit<limit){
         // A preview intentionally uses a lower budget than full replay.
         // Share it if possible; retry by full replay only when that cap fails.
-        try{bytes=await task.promise;}catch(error){if(error?.status===401)throw error;}
+        try{bytes=await task.promise;}catch(error){
+          assertSession();
+          if((error?.status && error.status!==413) || error?.code==='live_checksum')throw error;
+        }
         task=pendingPages.get(key);
       }
       if(!bytes){
@@ -703,7 +706,13 @@ async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
     step='sequence';
     const snapshot=await read(base,head,async cursor=>{
       step='page_read';
-      const value=await readPage(cursor);
+      // Keep the verified suffix in this journal traversal when a single
+      // immutable page times out. A second failure still yields a partial view.
+      const value=await readPage(cursor).catch(error=>{
+        if(error?.status!==408)throw error;
+        assertSession();
+        return readPage(cursor);
+      });
       step='page_invalid';
       return value;
     },progress=>{if(current===generation)onProgress?.(progress);});
