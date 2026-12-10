@@ -91,7 +91,7 @@ struct AnalyticsSummary
     nlohmann::json topicSentiment = nlohmann::json::array();
 };
 
-AnalyticsSummary g_allSummary;   // /api/analytics/summary (every origin)
+AnalyticsSummary g_allSummary;   // Cloud uses the general feed, including legacy posts without an origin.
 AnalyticsSummary g_dsnsSummary;  // /api/analytics/summary?origin=dsns
 std::vector<Post> g_dsnsPosts;   // /api/posts?limit=1000&origin=dsns — identity for "Топ джерел"/"Топ постів"
 std::vector<components::SelectOption> g_dsnsScopeOptions;
@@ -159,6 +159,7 @@ std::string summaryUrl(const std::string &origin, const std::string &scope, cons
     if (!to.empty()) url += "&to=" + urlEncode(to);
     if (deployment::cloud) {
         url += "&platform=" + urlEncode(g_platform) + "&category=" + urlEncode(g_category);
+        if (origin == "general") url += "&includeUnmarked=1";
     }
     return url;
 }
@@ -326,10 +327,15 @@ val legendDotsRow(const std::vector<std::pair<std::string, std::string>> &items)
 std::string assessmentCoverage(const AnalyticsSummary &summary)
 {
     if (!summary.ai.contains("assessed")) return "";
-    return "Оцінено дописів: " + fmtInt(models::jsonLong(summary.ai,"assessed")) + " із " + fmtInt(summary.totalPosts) +
-        "; не застосовується до ДСНС: " + fmtInt(models::jsonLong(summary.ai,"sentimentNotApplicable")) +
-        "; невизначено: " + fmtInt(models::jsonLong(summary.ai,"sentimentUncertain")) +
-        "; не оцінено: " + fmtInt(models::jsonLong(summary.ai,"unassessed"));
+    const long classified = summary.positive + summary.neutral + summary.negative;
+    const long unassessed = models::jsonLong(summary.ai, "unassessed");
+    const long uncertain = models::jsonLong(summary.ai, "sentimentUncertain");
+    const long notApplicable = models::jsonLong(summary.ai, "sentimentNotApplicable");
+    return "Оцінено дописів — " + fmtInt(models::jsonLong(summary.ai, "assessed")) +
+        ". Тональність визначено для " + fmtInt(classified) + " із " + fmtInt(summary.totalPosts) +
+        ". Без визначеної тональності — " + fmtInt(unassessed + uncertain + notApplicable) +
+        " (не оцінено — " + fmtInt(unassessed) + ", невизначено — " + fmtInt(uncertain) +
+        ", не застосовується до ДСНС — " + fmtInt(notApplicable) + ").";
 }
 
 void appendAssessmentCoverage(val card, const AnalyticsSummary &summary)

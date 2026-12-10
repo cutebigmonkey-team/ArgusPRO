@@ -1,5 +1,5 @@
-import {assessment,topicLabels} from './analysis.mjs';
-import {toPost} from './workspace-data.mjs';
+import {assessment,recoverArchiveScores,topicLabels} from './analysis.mjs';
+import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
 import {archiveReport,readReportComments,partnerDelivery,innovationQuote} from './archive-report.mjs';
 import {publicationTime} from './analytics-date.mjs';
 const REVIEW = '—';
@@ -12,13 +12,15 @@ const number = value => Number.isFinite(value) ? String(value) : REVIEW;
 // subset explicit and count each archive identity in just one feed.
 function coverageLine(s) {
   const counts=s.origins;
-  const detail=[];
+  const detail=['Усього публікацій — '+s.posts];
   if(counts && counts.general+counts.unknown+counts.dsns===s.posts){
     const unmarked=counts.unknown?' (без позначки джерела — '+counts.unknown+')':'';
     detail.push('«Всі пости» — '+(counts.general+counts.unknown)+unmarked,'«ДСНС ресурси» — '+counts.dsns);
   }
   detail.push(s.posts?'Тональність щодо ДСНС визначено для '+(s.sentiment_classified||0)+' із '+s.posts:'Публікацій для оцінки немає');
-  return detail.join(' · ')+'.';
+  const missing=s.posts-(s.sentiment_classified||0);
+  const remainder=missing?' Без визначеної тональності — '+missing+'.':'';
+  return detail.join(' · ')+'.'+remainder;
 }
 function reportFlag(stats,key,field=key) {
   const known=stats.flag_coverage?.[field];
@@ -41,7 +43,7 @@ function reportSourceRevision(sources){
 // refreshes do not keep rebuilding the document.
 function reportScoreRevision({snapshot,analysis},cutoff) {
   const end=cutoff.getTime(),start=end-7*86400000,rows=new Map();
-  for(const post of snapshot.items){
+  for(const post of uniqueArchivePosts(snapshot.items)){
     if(post.sample || !assessment(analysis,post.id))continue;
     const at=publicationTime(post.published_at || post.publishedAt);
     if(!Number.isFinite(at) || at<start || at>end){rows.delete(post.id);continue;}
@@ -55,15 +57,12 @@ function reportScoreRevision({snapshot,analysis},cutoff) {
 // Keep the latest real revision before filtering by time. Both templates
 // can share this window instead of indexing the whole archive four times.
 function reportWindow(snapshot,cutoff){
-  const seen=new Set(),items=[],end=cutoff.getTime(),start=end-7*86400000;
-  for(let i=snapshot.items.length-1;i>=0;i--){
-    const post=snapshot.items[i];
-    if(post.sample || seen.has(post.id))continue;
-    seen.add(post.id);
+  const end=cutoff.getTime(),start=end-7*86400000;
+  const items=uniqueArchivePosts(snapshot.items).filter(post=>{
     const at=publicationTime(post.published_at || post.publishedAt);
-    if(Number.isFinite(at) && at>=start && at<=end)items.push(post);
-  }
-  return {...snapshot,items:items.reverse()};
+    return Number.isFinite(at) && at>=start && at<=end;
+  });
+  return {...snapshot,items};
 }
 
 // Shared Drive reads may continue serving the workspace after this report stops waiting.
@@ -78,27 +77,6 @@ function waitForReport(promise,ms,signal) {
     clearTimeout(timer);
     signal?.removeEventListener('abort',abort);
   });
-}
-
-// A failed refresh may have verified only a subset. Reuse ratings only
-// against the very same complete workspace snapshot, never across revisions.
-function recoverReportScores(snapshot,workspace,partial){
-  const cached=workspace?.analysis;
-  if(!cached || workspace.snapshot!==snapshot || snapshot.partial || snapshot.live_degraded ||
-    (cached.snapshot_sha256 && cached.snapshot_sha256!==snapshot.snapshot_sha256))return partial;
-  if(!partial || partial===cached)return cached;
-  const assessments=Object.assign(Object.create(null),partial.assessments);
-  for(const [id,row] of Object.entries(cached.assessments || {})){
-    if(!assessment(cached,id))continue;
-    const next=assessments[id];
-    if(!Object.hasOwn(assessments,id) || (assessment(partial,id) &&
-        row.content_sha256===next.content_sha256 && Date.parse(row.updated_at)>Date.parse(next.updated_at)))
-      assessments[id]=row;
-  }
-  const latest=Date.parse(cached.updated_at);
-  const updated_at=Number.isFinite(latest) && !(Date.parse(partial.updated_at)>=latest)
-    ? cached.updated_at : partial.updated_at;
-  return {...partial,assessments,updated_at,reports:[]};
 }
 
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
@@ -123,11 +101,13 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
         const fresh=await waitForReport(drive.readAnalysis(inputs.snapshot,{
           signal:active,onVerified:value=>{verified=value;}
         }),30000,active);
+        if(fresh?.incomplete)return {...inputs,analysis:recoverArchiveScores(inputs.snapshot,fromWorkspace(),fresh),
+          warning:'Завантажено частину перевірених оцінок.'};
         return {...inputs,analysis:fresh};
       } catch(error) {
         signal?.throwIfAborted();
         if ([401,403].includes(error.status))throw error;
-        verified=recoverReportScores(inputs.snapshot,fromWorkspace(),verified);
+        verified=recoverArchiveScores(inputs.snapshot,fromWorkspace(),verified);
         return {...inputs,analysis:verified,warning:verified?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
       }finally{reads.abort();}
     };
@@ -150,28 +130,15 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
           const base=full || fromWorkspace()?.snapshot;
           // Preserve an entire source row for the checksum while counting its aliases only once.
-          const posts=new Map(),aliases=new Map();
-          const add=row=>{
-            const ids=[row.id,...(Array.isArray(row.identity_aliases)?row.identity_aliases:[])];
-            const matches=ids.map(id=>aliases.get(id)).filter(id=>id!==undefined);
-            const key=matches[0]??row.id;
-            for(const duplicate of matches)if(duplicate!==key){
-              for(const alias of posts.get(duplicate)?.aliases || []){aliases.set(alias,key);ids.push(alias);}
-              posts.delete(duplicate);
-            }
-            const group=posts.get(key) || {aliases:new Set()};
-            for(const id of ids){aliases.set(id,key);group.aliases.add(id);}
-            group.row=row;posts.set(key,group);
-          };
-          for(const row of compact?.items || [])add(row);
-          for(const row of base?.items || [])add(row);
+          const rows=[...(compact?.items || []),...(base?.items || [])];
           const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
-          if(accept(recent))for(const row of recent.items || [])add(row);
+          if(accept(recent))for(const row of recent.items || [])rows.push(row);
           if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
-            for(const row of group)add(row);
-          if(accept(tail))for(const {row} of tail.entries)add(row);
-          if(!posts.size)throw readError || new Error('Не вдалося завантажити архів для довідки.');
-          const partial=await withScores({snapshot:{items:[...posts.values()].map(group=>group.row),packages:[],partial:true,live_sha256:head?.sha},analysis:null});
+            for(const row of group)rows.push(row);
+          if(accept(tail))for(const {row} of tail.entries)rows.push(row);
+          const items=uniqueArchivePosts(rows);
+          if(!items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+          const partial=await withScores({snapshot:{items,packages:[],partial:true,live_sha256:head?.sha},analysis:null});
           return partial;
         };
         // Render an interim draft during a slow replay. Only the verified
@@ -364,7 +331,7 @@ function fillCards(doc,selector,ids,items,fields) {
 }
 export function fillReport(doc,template,report,snapshot,analysis) {
   cleanTemplate(doc,template);
-  const s=report.statistics, items=new Map(snapshot.items.map(post=>{
+  const s=report.statistics, items=new Map(uniqueArchivePosts(snapshot.items).map(post=>{
     const score=analysis?.assessments?.[post.id];
     return [post.id,assessment(analysis,post.id) && typeof score.excerpt==='string' && score.excerpt.trim()
       ? {...post,reportExcerpt:score.excerpt} : post];
@@ -779,6 +746,7 @@ function completeWeekly(doc,report,items,analysis){
   for(const [i,el] of [...values].entries())if(el.dataset.review==='true')unavailable(el,reasons[i]);
   const notes=[coverageLine(s),`Оцінки TypeSafe ${scope} — ${assessed} із ${count}.`,
     'ARGUS підраховує теми публікацій. Кількість окремих подій не встановлено.'];
+  if(classified)notes.push('Позитивних — '+s.positive+', нейтральних — '+s.neutral+', негативних — '+s.negative+'.');
   if(s.engagement==null)notes.push(s.known_interactions!=null?'Залучення враховує тільки доступні реакції та коментарі.':'Кількість реакцій і коментарів невідома.');
   if(Number.isFinite(s.media_articles) && Number.isFinite(s.media_mentions_lower_bound))notes.push(`Матеріалів ЗМІ в архіві — ${s.media_articles}. Зі згадками ДСНС — ${s.media_mentions_lower_bound}.`);
   set(doc,'.fn',notes.join(' '));
@@ -1118,7 +1086,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         activeKey=key;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
         markPeriod(name);
-        notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||'';
+        notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||(inputs.analysis?.incomplete?'Завантажено частину перевірених оцінок.':'');
         if(incomplete())notice.textContent+=(notice.textContent?' ':'')+'Друк і затвердження стануть доступні після завантаження повного архіву.';
       };
       const markPeriod=name=>{
@@ -1163,7 +1131,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const sourceIds=new Set([...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),...(active.report.recent||[])]);
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
-          sources:active.snapshot.items.filter(p=>sourceIds.has(p.id))
+          sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
             .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at,text:p.text})),
           unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].filter(e=>!e.closest('[hidden]') && e.getClientRects().length).map(e=>e.dataset.reportField||e.className)};
         const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));

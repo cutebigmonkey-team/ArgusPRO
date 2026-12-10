@@ -274,3 +274,116 @@ test('verified receipts are fetched four at a time and applied in source order, 
   await drive.readAnalysis({items});
   assert.equal(requests,13);
 });
+
+async function scoreFixture(t,name){
+  const folder='folder_ident_12345',owner='fixture-owner';
+  const items=Array.from({length:6},(_,i)=>({...row,id:'test:'+i}));
+  const score=post=>({post_id:post.id,version:'argus-dsns-v1',updated_at:'2026-12-09T17:00:00Z',
+    content_sha256:hash(JSON.stringify(sorted(post))),assessments:{sentiment:{value:'positive'}}});
+  const entries=items.slice(1).map((post,i)=>{
+    const raw=JSON.stringify(score(post)),sum=hash(raw);
+    return {raw,reads:0,file:{id:'fixture_score_file_'+i,name:'typesafe-score-'+String(i+1).repeat(64)+'-'+sum+'.json',
+      sha256Checksum:sum,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner}}};
+  });
+  const snapshot={items,snapshot_sha256:'b'.repeat(64)};
+  const bytes=JSON.stringify({format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,reports:[],
+    assessments:{[items[0].id]:{...score(items[0]),status:'completed'}}});
+  const pointer={format:'argus-typesafe-catalog-v1',id:'fixture_legacy_data',sha256:hash(bytes),snapshot_sha256:snapshot.snapshot_sha256};
+  const state={entries,snapshot,legacy:false};
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:state.legacy?{id:'fixture_legacy_pointer'}:null},{status:state.legacyStatus||200});
+    if(path==='/api/drive/file/fixture_legacy_pointer/media')return Response.json(pointer);
+    if(path==='/api/drive/file/fixture_legacy_data/media')return new Response(bytes);
+    if(path==='/api/drive/score-page')return Response.json({files:entries.map(e=>e.file)},{status:state.listStatus||200});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    const entry=entries.find(e=>path==='/api/drive/file/'+e.file.id+'/media');
+    if(!entry)throw new Error('Unexpected fixture request');
+    entry.reads++;
+    return new Response(entry.override??entry.raw,{status:entry.status||200});
+  });
+  const drive=await import('./drive.mjs?'+name);
+  await drive.passwordSignIn('tester','fixture');
+  t.after(()=>drive.clearSession());
+  state.read=options=>drive.readAnalysis(snapshot,options);
+  return state;
+}
+
+test('a temporary receipt failure and a checksum mismatch do not hide later verified scores or cache an incomplete read',async t=>{
+  const {read,entries}=await scoreFixture(t,'retry-score-files');
+  entries[0].status=503;
+  entries[2].override=entries[1].raw;
+  const partial=await read();
+  assert.equal(partial.incomplete,true);
+  assert.deepEqual(Object.keys(partial.assessments),['test:2','test:4','test:5']);
+  entries[0].status=200;
+  delete entries[2].override;
+  const complete=await read();
+  assert.ok(!complete.incomplete);
+  assert.deepEqual(Object.keys(complete.assessments),['test:1','test:2','test:3','test:4','test:5']);
+  assert.deepEqual(entries.map(e=>e.reads),[2,1,2,1,1]);
+  assert.equal(await read(),complete);
+});
+
+test('an unreadable JSON receipt is isolated even when the stored digest matches',async t=>{
+  const {read,entries}=await scoreFixture(t,'malformed-score-files');
+  for(const [i,raw] of ['null','{'].entries()){
+    const entry=entries[i],sum=hash(raw);
+    entry.raw=raw;
+    entry.file.name=entry.file.name.replace(entry.file.sha256Checksum,sum);
+    entry.file.sha256Checksum=sum;
+  }
+  const partial=await read();
+  assert.equal(partial.incomplete,true);
+  assert.deepEqual(Object.keys(partial.assessments),['test:3','test:4','test:5']);
+});
+
+test('either verified score source can survive the other being unavailable',async t=>{
+  const state=await scoreFixture(t,'independent-score-sources');
+  state.legacy=true;
+  state.listStatus=503;
+  const base=await state.read();
+  assert.equal(base.incomplete,true);
+  assert.deepEqual(Object.keys(base.assessments),['test:0']);
+  state.listStatus=200;
+  state.legacyStatus=502;
+  const live=await state.read();
+  assert.equal(live.incomplete,true);
+  assert.equal(Object.keys(live.assessments).length,5);
+  state.legacyStatus=200;
+  const restored=await state.read();
+  assert.ok(!restored.incomplete);
+  assert.equal(Object.keys(restored.assessments).length,6);
+});
+
+test('failed receipts without a single verified assessment reject instead of looking empty',async t=>{
+  const {read,entries}=await scoreFixture(t,'score-outage');
+  for(const entry of entries)entry.status=503;
+  await assert.rejects(read(),{status:503});
+});
+
+test('access denial from either source takes precedence over partial results',async t=>{
+  const state=await scoreFixture(t,'score-denied');
+  state.legacy=true;
+  state.entries[0].status=503;
+  state.entries[1].status=403;
+  await assert.rejects(state.read(),{status:403});
+  assert.equal(state.entries[4].reads,0);
+  state.entries[1].status=200;
+  state.legacyStatus=403;
+  let published=false;
+  await assert.rejects(state.read({onVerified:()=>{published=true;}}),{status:403});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(published,false);
+});
+
+test('a receipt 401 invalidates a session even with a usable legacy catalog',async t=>{
+  const state=await scoreFixture(t,'score-expired');
+  state.legacy=true;
+  state.entries[3].status=401;
+  await assert.rejects(state.read(),{status:401});
+  assert.equal(state.entries[4].reads,0);
+});
