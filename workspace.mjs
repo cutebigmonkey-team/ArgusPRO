@@ -406,8 +406,8 @@ function clearStartupFeed() {
   startupHot=null;startupHotAttempt=null;liveWindow=null;nextTailRead=0;startupTailFlight=null;
   startupSelectedPlatform='';platformPreview.reset();platformResponses.clear();
 }
-function startupResponse(items,head=startupFeedHead) {
-  items=mergeLiveFeedRows(items,head,liveWindow);
+function startupResponse(items,head=startupFeedHead,tail=liveWindow) {
+  items=mergeLiveFeedRows(items,head,tail);
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
 }
 const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
@@ -421,6 +421,14 @@ function requestSelectedPlatform(current,platform) {
     if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
   });
 }
+function currentPlatformIndex(platform) {
+  const key=hotHeadKey(startupFeedHead);
+  const journal=key&&hotHeadKey(startupJournalPlatforms?.head)===key
+    ?startupJournalPlatforms.rows.get(platform):null;
+  const hot=key&&startupHot?.key===key?startupHot.feed:null;
+  // Keep the compact writer's revision last, including moves to another platform.
+  return [...(journal||[]),...(hot?.byPlatform.get(platform)||[]),...(hot?.items||[]),...(startupFeedItems||[])];
+}
 function startupSelectedPlatformPosts(path) {
   const q=new URL(path,'https://argus.invalid').searchParams;
   const platform=q.get('platform'), origin=q.get('origin');
@@ -432,12 +440,20 @@ function startupSelectedPlatformPosts(path) {
   if(!lane)return null;
   const cached=platformResponses.get(platform);
   if(cached?.lane===lane&&cached?.base===startupFeedResponse)return cached.response(path);
-  let items=lane.items;
-  if(startupFeedHead&&hotHeadKey(startupFeedHead)===hotHeadKey(lane.head)){
-    const official=[...currentOfficialSocialRows(),...(startupFeedItems||[])].filter(isOfficialSocialPost);
-    items=startupPlatformRows(official,lane.items,platform);
+  let items=lane.items, head=lane.head, tail=liveWindow;
+  const ahead=(startupFeedHead?.last??0)>(head?.last??0);
+  if(ahead||hotHeadKey(startupFeedHead)===hotHeadKey(head)){
+    // A quiet lane can span several index updates. Apply edits to its older
+    // originals, overlay the verified index, then apply only newer events.
+    if(ahead&&tail){
+      const through=startupFeedHead.last;
+      items=mergeLiveFeedRows(items,head,{...tail,entries:tail.entries.filter(e=>e.sequence<=through)});
+      tail={...tail,entries:tail.entries.filter(e=>e.sequence>through)};
+    }
+    items=startupPlatformRows(currentPlatformIndex(platform),items,platform);
+    head=startupFeedHead;
   }
-  const scoped=startupResponse(items,lane.head);
+  const scoped=startupResponse(items,head,tail);
   platformResponses.set(platform,{lane,base:startupFeedResponse,response:scoped});
   return scoped(path);
 }
@@ -516,8 +532,8 @@ function startupHotPosts(path) {
   }
   if(!startupHot.responses.has(scopeKey)){
     if(origin==='all'){
-      const extra=scope==='all'?currentOfficialSocialRows():byPlatform.get(scope)||[];
-      const rows=[...extra,...items,...startupFeedItems];
+      const rows=scope==='all'?[...currentOfficialSocialRows(),...items,...startupFeedItems]
+        :startupPlatformRows(currentPlatformIndex(scope),[],scope);
       const scoped=startupResponse(rows);
       startupHot.responses.set(scopeKey,scoped);
       return scoped(path);
