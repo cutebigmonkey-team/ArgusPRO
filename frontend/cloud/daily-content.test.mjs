@@ -54,3 +54,25 @@ test('fresh general and service events and attributed speakers do not require a 
   assert.deepEqual(report.daily.events.map(r=>r.id).sort(),['named','official']);
   assert.deepEqual(report.daily.speakers.map(r=>r.name),['Петро Коваленко']);
 });
+
+test('dated first-party notices are distinct from named speakers and event evidence',()=>{
+  const unit={...wire,origin:'dsns',source_name:'ГУ ДСНС у Львівській області',url:'https://example.org/notice',
+    text:'ДСНС нагадує жителям громади про зміни у графіку прийому громадян.'};
+  const copy={...unit,id:'copy',source_name:'Інший підрозділ',url:'https://example.org/copy',
+    published_at:new Date(+time-60000).toISOString()};
+  assert.deepEqual(generate([copy,unit]).daily.statements,[unit.id]);
+  for(const variant of [{origin:'general'},{sample:true},{source_match:'search_query_only'},
+    {capture_mode:'search_preview'},{url:'javascript:alert(1)'},{source_name:''},
+    {published_at:new Date(+time+60000).toISOString()},{published_at:new Date(+time-86460000).toISOString()}]){
+    assert.deepEqual(generate([{...unit,...variant}]).daily.statements,[]);
+  }
+  assert.deepEqual(generate([unit],time,{}, {},rejected).daily.statements,[]);
+  const event={...unit,text:'У Львові рятувальники загасили пожежу на складі.'};
+  const result=generate([event]).daily;
+  assert.equal(result.events[0].id,unit.id);
+  assert.deepEqual(result.statements,[]);
+  const speaker={...copy,text:'Речниця ДСНС України Анна Коваль повідомила про роботу рятувальників.'};
+  const named=generate([speaker,unit]).daily;
+  assert.equal(named.speakers[0].name,'Анна Коваль');
+  assert.deepEqual(named.statements,[]);
+});
