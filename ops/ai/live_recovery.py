@@ -6,7 +6,7 @@ from assessment_evidence import REPORT_WINDOW_SECONDS, verified_page
 from assessment_reobservation import verified_page as verified_reobservations
 from feed_journal import HEAD, MAX_REPLAY_PAGES, read_page
 from live_queue import MAX_ROWS, REOBSERVED_FORMAT, descriptor
-from live_selector import MAX_BYTES, MAX_TARGET_PAGES, page_jobs
+from live_selector import FORMAT, MAX_BYTES, MAX_ROWS as LEGACY_MAX_ROWS, MAX_TARGET_PAGES, page_jobs
 
 
 @dataclass(frozen=True)
@@ -170,7 +170,9 @@ def reobserved_prefix(archive, meter, edges, expected, head, activated, now):
     Unlike a whole-tail selection, this prefix does not suppress candidates
     superseded in later pages. Only reobserved tickets may use it: the unchanged
     consumer requires a current matching capture before reserving any budget.
-    Legacy candidates retain the whole-tail selector and its suppression rule.
+    Reachable legacy candidates retain whole-tail supersession checks. A
+    first-insert proof beyond the consumer's row horizon cannot be used again
+    on this append-only chain. A later reobservation has its own proof.
     """
     if type(activated) is not int or type(now) is not int or not 0 < activated <= now:
         raise ValueError('invalid_activation')
@@ -192,10 +194,15 @@ def reobserved_prefix(archive, meter, edges, expected, head, activated, now):
 
     selected = []
     previous = expected
+    historical = head['last'] - expected['last'] > LEGACY_MAX_ROWS
     for edge in reversed(path):
         count = edge.page['last'] - edge.page['first'] + 1
         if count > MAX_ROWS:
             raise ValueError('tail_row_limit')
+        # Match live_egress.revalidate exactly: distance to the start of the
+        # original page, including its first row. Keep the boundary reachable.
+        if historical and head['last'] - edge.page['first'] + 1 <= LEGACY_MAX_ROWS:
+            break
         if len(selected) >= MAX_REPLAY_PAGES or edge.page['last']-expected['last'] > MAX_ROWS:
             break
         try:
@@ -215,6 +222,10 @@ def reobserved_prefix(archive, meter, edges, expected, head, activated, now):
         # its SHA/shape before deriving bindings with an explicit proof head.
         page = read_page(meter, target)
         jobs = page_jobs(page, target, seen, oldest, now)
+        if historical:
+            # Retain seen across pages, including edits and reverts. Only
+            # original-format proofs expire by distance. Never relabel a row.
+            jobs = [(key, binding) for key, binding in jobs if binding['format'] != FORMAT]
         for _, binding in jobs:
             binding['proof_head'] = target
         batches.append((target, list(reversed(jobs))))
