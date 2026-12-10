@@ -1,0 +1,524 @@
+import {cleanTemplate,fillReport,safeUrl} from './daily-document.mjs';
+export {cleanTemplate,fillReport};
+import {assessment,recoverArchiveScores} from './analysis.mjs';
+import {uniqueArchivePosts} from './workspace-data.mjs';
+import {archiveReport,readReportComments} from './archive-report.mjs';
+import {publicationTime} from './analytics-date.mjs';
+const REVIEW = '—';
+const PERIODS = Object.freeze({daily:'24h'});
+
+// Match the registry fields used for media attribution. Ignore health,
+// polling timestamps and other unrelated changes to a source.
+function reportSourceRevision(sources){
+  return JSON.stringify(sources.map(s=>[s?.id,s?.platform,s?.url,s?.category,
+    Array.isArray(s?.references)?s.references.filter(r=>r?.kind==='verified_public_profile')
+      .map(r=>r.owner_kind).sort():[]]).map(row=>JSON.stringify(row)).sort());
+}
+
+// Ignore catalog timestamps and unrelated scores so routine workspace
+// refreshes do not keep rebuilding the document.
+function reportScoreRevision({snapshot,analysis},cutoff) {
+  const end=cutoff.getTime(),start=end-86400000,rows=new Map();
+  for(const post of uniqueArchivePosts(snapshot.items)){
+    if(post.sample || !assessment(analysis,post.id))continue;
+    const at=publicationTime(post.published_at || post.publishedAt);
+    if(!Number.isFinite(at) || at<start || at>end){rows.delete(post.id);continue;}
+    const score=analysis.assessments[post.id];
+    rows.set(post.id,[score.content_sha256,score.updated_at,score.excerpt,
+      ...['topic','sentiment','risk','relevance','critical','complaint','resonance'].map(key=>score.assessments[key]?.value)]);
+  }
+  return JSON.stringify([...rows].sort(([a],[b])=>a.localeCompare(b)));
+}
+
+// Keep the latest real revision before filtering by time.
+function reportWindow(snapshot,cutoff){
+  const end=cutoff.getTime(),start=end-86400000;
+  const items=uniqueArchivePosts(snapshot.items).filter(post=>{
+    const at=publicationTime(post.published_at || post.publishedAt);
+    return Number.isFinite(at) && at>=start && at<=end;
+  });
+  return {...snapshot,items};
+}
+
+// A verified journal page can bring an earlier publication or a corrected
+// observation without any new TypeSafe score. Compare only the frozen window.
+function changedWindow(prior,next) {
+  if(prior.length!==next.length)return true;
+  const index=new Map(prior.map(row=>[row.id,row]));
+  return next.some(row=>{
+    const old=index.get(row.id);
+    return !old || (old!==row && JSON.stringify(old)!==JSON.stringify(row));
+  });
+}
+
+// Shared Drive reads may continue serving the workspace after this report stops waiting.
+function waitForReport(promise,ms,signal) {
+  let timer,abort;
+  const stop=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new DOMException('Час очікування даних вичерпано.','TimeoutError')),ms);
+    abort=()=>reject(signal.reason);
+    if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+  });
+  return Promise.race([promise,stop]).finally(()=>{
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',abort);
+  });
+}
+
+// Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
+export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
+  const readInputs=async (current = () => ({}), refreshScores = false, onPreview, signal) => {
+    const fromWorkspace = () => {
+      const {snapshot, analysis} = current() || {};
+      return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
+    };
+    const fromFeed = feed => feed?.items?.length ? {
+      snapshot:{items:feed.items, packages:[], live_sha256:feed.head?.sha || null, partial:true},
+      analysis:null,
+    } : null;
+    const withScores=async inputs=>{
+      // Score evidence may add exact verified rows to this report's partial
+      // preview. Keep shared workspace/feed arrays unchanged.
+      if(inputs.snapshot.partial)inputs={...inputs,snapshot:{...inputs.snapshot,items:[...inputs.snapshot.items]}};
+      const reads=new AbortController();
+      const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
+      let verified=null;
+      try {
+        const fresh=await waitForReport(drive.readAnalysis(inputs.snapshot,{
+          signal:active,onVerified:value=>{verified=value;}
+        }),30000,active);
+        if(fresh?.incomplete)return {...inputs,analysis:recoverArchiveScores(inputs.snapshot,fromWorkspace(),fresh),
+          warning:'Завантажено частину перевірених оцінок.'};
+        return {...inputs,analysis:fresh};
+      } catch(error) {
+        signal?.throwIfAborted();
+        if ([401,403].includes(error.status))throw error;
+        verified=recoverArchiveScores(inputs.snapshot,fromWorkspace(),verified);
+        return {...inputs,analysis:verified,warning:verified?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
+      }finally{reads.abort();}
+    };
+    try {
+      if(refreshScores){
+        const optional=async read=>{
+          try {return await waitForReport(read(),10000,signal);}
+          catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;return null;}
+        };
+        let feedPromise,finished=false;
+        const partialInputs=async(full,readError)=>{
+          feedPromise??=Promise.all([
+            optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
+            optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
+            optional(()=>drive.readVerifiedBase?.()),
+          ]);
+          const [recent,hot,tail,compact]=await feedPromise;
+          if(!current())throw new Error('Сеанс завершено.');
+          const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
+          const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
+          const base=full || fromWorkspace()?.snapshot;
+          // Preserve an entire source row for the checksum while counting its aliases only once.
+          const rows=[...(compact?.items || []),...(base?.items || [])];
+          const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
+          if(accept(recent))for(const row of recent.items || [])rows.push(row);
+          if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
+            for(const row of group)rows.push(row);
+          if(accept(tail))for(const {row} of tail.entries)rows.push(row);
+          const items=uniqueArchivePosts(rows);
+          if(!items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+          const partial=await withScores({snapshot:{items,packages:[],partial:true,live_sha256:head?.sha},analysis:null});
+          return partial;
+        };
+        // Render an interim draft during a slow replay. Only the verified
+        // archive can produce a complete draft. A fast read skips the preview.
+        const timer=onPreview && setTimeout(async()=>{
+          try{
+            const preview=await partialInputs();
+            if(!finished && current())await onPreview(preview);
+          }catch(error){
+            if(!finished && current() && [401,403].includes(error.status))onUnauthorized(error);
+          }
+        },1200);
+        try{
+          // A transient Drive failure can resolve to a verified but degraded snapshot.
+          // Retry that read once, reusing the Drive reader's checksum-verified page cache.
+          const replay=(async()=>{
+            let first;
+            try{first=await drive.readArchive();}
+            catch(error){
+              if(![408,429,500,502,503,504].includes(error.status))throw error;
+              if(!current() || signal?.aborted)throw error;
+              return drive.readArchive();
+            }
+            if(!/^(?:head_lookup|head_read|page_read)_http_(?:408|429|500|502|503|504)$/.test(first?.live_degraded))return first;
+            if(!current() || signal?.aborted)return first;
+            return drive.readArchive();
+          })();
+          const scoredFull=async snapshot=>{
+            const cached=fromWorkspace();
+            return withScores({snapshot,analysis:cached?.snapshot===snapshot?cached.analysis:null});
+          };
+          let full,readError;
+          try{full=await waitForReport(replay,45000,signal);}
+          catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;readError=error;}
+          if(!current())throw new Error('Сеанс завершено.');
+          if(full && !full.live_degraded && !full.partial)return await scoredFull(full);
+          if(readError?.name==='TimeoutError'){
+            // Keep the exact in-flight replay. A retry or an edit invalidates its recipient.
+            const completeArchive=async()=>{
+              const snapshot=await replay;
+              if(!current() || signal?.aborted)return null;
+              return snapshot && !snapshot.live_degraded && !snapshot.partial ? scoredFull(snapshot) : null;
+            };
+            let partial;
+            try{partial=await partialInputs(null,readError);}
+            catch(error){
+              if(error!==readError)throw error;
+              partial={snapshot:{items:[],partial:true},analysis:null};
+            }
+            return {...partial,completeArchive,warning:['Часткова довідка. Повний архів продовжує завантажуватися.',partial.warning].filter(Boolean).join(' ')};
+          }
+          const partial=await partialInputs(full,readError);
+          return {...partial,warning:['Повний архів недоступний. Довідку сформовано за частиною публікацій.',partial.warning].filter(Boolean).join(' ')};
+        }finally{finished=true;clearTimeout(timer);}
+
+      }
+      const loaded = fromWorkspace();
+      if (loaded) return loaded;
+      if (recentForSession) {
+        let feed = await recentForSession();
+        if (!feed?.items?.length && current()) {
+          try {feed = await drive.readRecentFeed();}
+          catch (error) {if ([401,403].includes(error.status)) throw error;}
+        }
+        const recent = fromWorkspace() || fromFeed(feed);
+        if (recent) return recent;
+      }
+      const snapshot = await drive.readArchive();
+      return await withScores({snapshot,analysis:null});
+    } catch (error) {
+      if ([401,403].includes(error.status)) {
+        if (current()) onUnauthorized(error);
+        throw error;
+      }
+      const loaded = fromWorkspace();
+      if (!refreshScores && loaded) return loaded;
+      throw error;
+    }
+  };
+  return async (current, refreshScores, onPreview, signal, now=new Date())=>{
+    const inputs=await readInputs(current,refreshScores,onPreview,signal);
+    if(!refreshScores || !drive.readCommentsCatalog || !drive.readCommentsPage)return inputs;
+    const withComments=async source=>{
+      const evidence=new Map(), reads=new AbortController();
+      const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
+      try {
+        await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence),8000,active);
+      }catch(error){
+        signal?.throwIfAborted();
+        if([401,403].includes(error.status)){
+          if(current?.())onUnauthorized(error);
+          throw error;
+        }
+      }finally{reads.abort();}
+      return {...source,commentEvidence:evidence};
+    };
+    const result=await withComments(inputs);
+    if(inputs.completeArchive)result.completeArchive=async()=>{
+      const full=await inputs.completeArchive();
+      return full ? withComments(full) : null;
+    };
+    return result;
+  };
+}
+
+export function createReportsController(loadInputs, reportSources = () => []) {
+  let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
+  let completeInput=null, resumeFromWorkspace=null, draft=null;
+  const staleScores=candidate=>{
+    const prior=Date.parse(generated.inputs.analysis?.updated_at),next=Date.parse(candidate.analysis?.updated_at);
+    return Number.isFinite(prior) && Number.isFinite(next) && next<prior;
+  };
+  const freshScores=(candidate,cutoff)=>{
+    if(!candidate.analysis || staleScores(candidate))return false;
+    return reportScoreRevision(candidate,cutoff)!==generated.scoreRevision;
+  };
+  const refreshInputs=(ready,cutoff)=>{
+    if(!ready || ready.completeAt<cutoff.getTime())return null;
+    const prior=generated.inputs, next=ready.snapshot, before=prior.snapshot;
+    if(next===before && ready.analysis===prior.analysis)return null;
+    if(before.partial || before.live_degraded)return ready;
+    const sequence=s=>s.liveSequence || s.live_checkpoint?.last || 0;
+    if(sequence(next)<sequence(before))return null;
+    if(next!==before){
+      if(!generated.changes.has(next))
+        generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff).items));
+      if(generated.changes.get(next))return ready; // Use ratings verified for this snapshot only.
+    }
+    return freshScores(ready,cutoff)?ready:null;
+  };
+  return {
+    update(s,a,{completeAt=0}={}) {
+      snapshot=s;analysis=a;
+      completeInput=Number.isFinite(completeAt) && completeAt>0 && s && !s.partial && !s.live_degraded
+        ? {snapshot:s,analysis:a,completeAt} : null;
+      if(completeInput || generated)resumeFromWorkspace?.();
+    },
+    isMounted() {return !!mountedTitle?.isConnected;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;session++;},
+    mount(main) {
+      resumeFromWorkspace=null;
+      const current=session;
+      const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
+      const title=el('h1','page-header__title','Аналітична довідка');main.append(title);mountedTitle=title;
+      if(!snapshot) {main.append(el('p','empty-state','Увійдіть, щоб відкрити архів.'));return;}
+      const grid=el('div','reports-one-click'), card=el('div','report-generation-actions');
+      const preview=el('div','section-card'), header=el('div','report-preview-header'), tools=el('div','report-preview-header__toolbar');
+      header.append(el('div','report-preview-header__title','Попередній перегляд довідки'),tools);preview.append(header);
+      const notice=el('p','report-summary-box');
+      notice.setAttribute('role','status');preview.append(notice);
+      const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;border:0';frame.hidden=true;
+      frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
+      grid.append(card,preview);main.append(grid);
+      const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
+      let active=null, editable=false, ready=false, request=0, previewSize;
+      let userDraft=false;
+      let editRevision=0, generationRequest=null, latestGeneration=null;
+      const capture=()=>{
+        if(userDraft && ready && active)
+          draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited};
+      };
+      const incomplete=()=>!!active && !active.manual && !!(active.interim || active.snapshot.partial ||
+        active.snapshot.live_degraded || active.report.coverage==='partial');
+      const updateActions=()=>{
+        const pending=!ready || !active || incomplete();
+        approve.disabled=pending || (active.manual && !active.edited);
+        print.disabled=pending;
+      };
+      const editState=()=>{
+        edit.disabled=!ready;
+        edit.textContent=editable?'Завершити редагування':'Редагувати';
+        edit.setAttribute('aria-pressed',String(editable));
+        for(const field of frame.contentDocument?.querySelectorAll('[data-report-field]')||[])field.contentEditable=editable?'plaintext-only':'false';
+      };
+      const begin=()=>{
+        capture();request++;active=null;ready=false;editable=false;
+        edit.disabled=approve.disabled=print.disabled=true;edit.textContent='Редагувати';edit.setAttribute('aria-pressed','false');
+        previewSize?.disconnect(); frame.style.removeProperty('height');
+        frame.hidden=true;return request;
+      };
+      const loadTemplate=async()=>{
+        const response=await fetch(new URL('./report-templates/daily.html',import.meta.url),{credentials:'omit'});
+        if(!response.ok)throw new Error('Шаблон недоступний. Оновіть сторінку та спробуйте ще раз.');
+        return new DOMParser().parseFromString(await response.text(),'text/html');
+      };
+      const show=(doc,seq)=>{
+        // Mark each field once. Reopening a draft keeps its saved DOM.
+        // Stable addresses let a heading, table cell or mixed-text row retain
+        // its edits without making the row's markup itself editable.
+        if(!doc.documentElement.hasAttribute('data-editor-fields')) {
+          [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
+            if(el.closest('script,style,svg,template'))return;
+            if(!el.children.length) {
+              if(el.textContent.trim() || el.matches('td,th,[data-report-field]'))
+                el.dataset.reportField='field-'+index;
+              return;
+            }
+            [...el.childNodes].forEach((node,i)=>{
+              if(node.nodeType!==3 || !node.textContent.trim())return;
+              const field=doc.createElement('span');field.dataset.reportField='text-'+index+'-'+i;
+              if(el.hasAttribute('data-review'))field.dataset.review=el.dataset.review;
+              node.replaceWith(field);field.append(node);
+            });
+            if(el.querySelector(':scope > [data-report-field]'))el.removeAttribute('data-review');
+          });
+          doc.documentElement.dataset.editorFields='true';
+        }
+        doc.documentElement.dataset.previewRequest=String(seq);
+        if(!doc.getElementById('report-edit-style')) {
+          const style=doc.createElement('style');style.id='report-edit-style';
+          style.textContent='[contenteditable="plaintext-only"]{outline:1px dashed #687e99;cursor:text;min-width:1ch}[contenteditable="plaintext-only"]:focus{outline:2px solid #175cd3;background:#fff;color:#172b4d}';
+          doc.head.append(style);
+        }
+        frame.srcdoc=doc.documentElement.outerHTML;frame.hidden=false;
+      };
+      frame.onload=()=>{
+        const doc=frame.contentDocument;
+        if(current!==session || !title.isConnected || doc?.documentElement?.dataset.previewRequest!==String(request))return;
+        previewSize?.disconnect();
+        const resize=()=>{
+          if(!frame.isConnected||doc!==frame.contentDocument){previewSize?.disconnect();return;}
+          const view=doc.defaultView;
+          if(!view?.matchMedia('(max-width: 800px)').matches){frame.style.removeProperty('height');return;}
+          const height=Math.ceil(doc.body.getBoundingClientRect().height)+12;
+          const value=Math.max(280,Math.min(100000,height))+'px';
+          if(frame.style.height!==value)frame.style.height=value;
+        };
+        if(typeof ResizeObserver==='function'){previewSize=new ResizeObserver(resize);previewSize.observe(doc.body);}
+        resize();
+        ready=!!active;editState();updateActions();approve.textContent=active?.status==='approved'?'Завантажити затверджену довідку':'Затвердити та завантажити';
+        doc.addEventListener('input',event=>{
+          const field=event.target;
+          if(!editable || !field.dataset.reportField)return;
+          field.dataset.review=String(!field.textContent.trim()||field.textContent.trim()===REVIEW);
+          if(active){editRevision++;active.edited=true;updateActions();capture();}
+        });
+      };
+      const generate=async(resumeCutoff=null)=>{
+        if(generationRequest){
+          generationRequest.abort(new Error('Генерацію скасовано.'));
+          return;
+        }
+        const controller=new AbortController();
+        latestGeneration?.abort();
+        latestGeneration=generationRequest=controller;
+        generateButton.textContent='Скасувати генерацію';
+        const revision=editRevision,now=resumeCutoff || new Date(),initialComplete=completeInput;
+        const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
+        const getCurrent=()=>valid()?{snapshot,analysis}:null;
+        notice.textContent='Завантаження…';
+        let finalized=false, completedFromWorkspace=false;
+        try {
+          const template=waitForReport(loadTemplate(),15000,controller.signal);
+          const present=(dailyDoc,inputs,interim,fromWorkspace=false)=>{
+            if(!valid() || (interim && finalized && !fromWorkspace))return;
+            if(completedFromWorkspace && !fromWorkspace){
+              // The workspace can finish replay before this read finishes
+              // checking scores and comments. Only enrich that exact archive.
+              if(interim || inputs.snapshot!==generated.inputs.snapshot || inputs.snapshot.partial || inputs.snapshot.live_degraded)return;
+              const previous=generated.inputs;
+              const newer=freshScores(inputs,now);
+              if(!newer && !inputs.commentEvidence?.size)return;
+              inputs={...previous,analysis:newer?inputs.analysis:previous.analysis,
+                commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
+            }
+            const sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
+            const selection={period:PERIODS.daily,platform:'all',region:'all',dsns:false};
+            const report=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
+            const doc=fillReport(dailyDoc.cloneNode(true),'daily',report,recent,inputs.analysis);
+            const next=begin();draft=null;
+            generated={inputs,recent,changes:new WeakMap(),report,doc,interim,scoreRevision:reportScoreRevision(inputs,now),
+              sourceRevision:reportSourceRevision(sources)};
+            userDraft=false;showGenerated(next);
+            if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded ||
+                (completeInput && completeInput!==initialComplete && completeInput.snapshot!==inputs.snapshot)))resumeFromWorkspace?.();
+          };
+          // A timed-out replay can fail before the workspace's next refresh
+          // succeeds. Upgrade this untouched draft from that verified result,
+          // keeping its original 24-hour window.
+          resumeFromWorkspace=()=>{
+            const ready=completeInput;
+            if(!valid() || !generated || generated.report.generated_at!==now.toISOString())return;
+            const prior=generated;
+            const upgrade=refreshInputs(ready,now);
+            if(!upgrade && prior.sourceRevision===reportSourceRevision(reportSources()))return;
+            void template.then(doc=>{
+              if(!valid() || ready!==completeInput || generated!==prior)return;
+              if(!upgrade){
+                // Registry-only refresh: keep even a partial draft's original
+                // cutoff, scores and comments, and let the full read finish.
+                present(doc,prior.inputs,prior.interim,true);
+                return;
+              }
+              completedFromWorkspace=true;
+              present(doc,{...upgrade,commentEvidence:generated.inputs.commentEvidence},false,true);
+            }).catch(()=>{});
+          };
+          const preview=async inputs=>present(await template,inputs,true);
+          const [doc,inputs]=await Promise.all([template,resumeCutoff?null:
+            loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
+          finalized=true;
+          if(valid()){
+            if(resumeCutoff)resumeFromWorkspace?.();
+            else present(doc,inputs,false);
+            if(inputs?.completeArchive){
+              const failed=error=>{
+                if(!valid() || completedFromWorkspace)return;
+                generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
+                notice.textContent=generated.inputs.warning;
+              };
+              inputs.completeArchive().then(full=>{
+                if(!valid())return;
+                if(full)present(doc,full,false);else failed();
+              }).catch(failed);
+            }
+          }
+          else if(current===session && title.isConnected && editRevision!==revision){
+            if(generated)generated.interim=false;
+            notice.textContent='Збережено відредаговану чернетку.';
+          }
+        }catch(e){if(current===session && title.isConnected && !completedFromWorkspace){
+          if(generated){generated.interim=false;generated.inputs={...generated.inputs,warning:e.message};}
+          notice.textContent=e.message;
+        }} finally {
+          finalized=true;
+          generationRequest=null;
+          generateButton.textContent='Згенерувати довідку';
+        }
+      };
+      const showGenerated=(seq=begin())=>{
+        approve.textContent='Затвердити та завантажити';
+        const {inputs,report,doc}=generated;
+        const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
+        const html=draft?.html||doc.documentElement.outerHTML;
+        active={report,snapshot:inputs.snapshot,interim:generated.interim,digest,status:draft?.status||'draft'};
+        userDraft=!!draft;
+        show(new DOMParser().parseFromString(html,'text/html'),seq);
+        notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||(inputs.analysis?.incomplete?'Завантажено частину перевірених оцінок.':'');
+        if(incomplete())notice.textContent+=(notice.textContent?' ':'')+'Друк і затвердження стануть доступні після завантаження повного архіву.';
+      };
+      const openDaily=()=>{
+        if(generated){showGenerated();return;}
+        const seq=begin();
+        const currentForm=()=>session===current && title.isConnected && seq===request && !generated;
+        loadTemplate().then(doc=>{
+          if(!currentForm())return;
+          active={manual:true,edited:!!draft?.edited,status:draft?.status||'draft',snapshot:{items:[]},digest:null,
+            report:{template:'daily',origin:'manual',evidence:{}}};
+          userDraft=!!draft;
+          show(draft?new DOMParser().parseFromString(draft.html,'text/html'):cleanTemplate(doc,'daily'),seq);
+        }).catch(error=>{
+          if(currentForm() && !notice.textContent)notice.textContent=error.message;
+        });
+      };
+      const generateButton=button(card,'Згенерувати довідку',()=>generate());
+      const edit=button(tools,'Редагувати',()=>{
+        if(!ready || !active)return;
+        if(active.status==='approved'){
+          active.status='draft';approve.textContent='Затвердити та завантажити';
+        }
+        editRevision++;userDraft=true;editable=!editable;editState();capture();
+      });
+      const print=button(tools,'Друк',()=>{if(ready && !incomplete())frame.contentWindow.print();});
+      const approve=button(tools,'Затвердити та завантажити',()=>{
+        if(!active||!ready||incomplete())return;
+        const doc=frame.contentDocument;
+        // Approval records review of the complete draft, including visibly
+        // unresolved fields; no AI inference is promoted to a verified fact.
+        editRevision++;userDraft=true;active.status='approved';editable=false;editState();capture();
+        const sourceIds=new Set([...(active.report.daily?.events||[]).map(e=>e.id),...(active.report.daily?.references||[]).map(r=>r.archiveId).filter(Boolean),...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),...(active.report.recent||[])]);
+        const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
+          snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
+          sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
+            .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at,text:p.text})),
+          unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].filter(e=>!e.closest('[hidden]') && e.getClientRects().length).map(e=>e.dataset.reportField||e.className)};
+        const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));
+        const a=el('a');a.href=url;a.download='argus-report-reviewed.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        notice.textContent='Довідку завантажено.';
+        approve.textContent='Завантажити затверджену довідку';
+      });
+      edit.disabled=approve.disabled=print.disabled=true;
+      openDaily();
+      // Navigation disconnects the original generation's view. Rebind an
+      // untouched draft for archive completion or newly verified scores, retaining
+      // its original period cutoff without rereading the archive or the provider.
+      if(generated){
+        resumeFromWorkspace=()=>{
+          const cutoff=new Date(generated.report.generated_at);
+          if(current!==session || !title.isConnected || draft || generationRequest || !Number.isFinite(cutoff.getTime()))return;
+          if(generated.sourceRevision===reportSourceRevision(reportSources()) && !refreshInputs(completeInput,cutoff))return;
+          void generate(cutoff);
+        };
+        resumeFromWorkspace();
+      }
+    }
+  };
+}
