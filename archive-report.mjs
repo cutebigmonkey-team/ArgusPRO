@@ -172,8 +172,35 @@ export function partnerDelivery(post,classified=false){
 }
 
 const innovation=/інноваці|нов[а-яіїєґ]+ технологі|(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
+// Keep the device, completed action and rescue context in the same sentence.
+// Ukrainian "робота" alone can mean work.
+const rescueRobot=/(?<!\p{L})(?:(?:пожежн|рятувальн)(?:ого робота|ий робот|их роботів)|(?:firefighting|fire-fighting|rescue) robots?)(?!\p{L})/iu;
+const operation=/(?:гасіння|гасінні|пожеж[іуе]|пожежею|порятунк|евакуаці|гасили|extinguish|fighting a fire|rescue operation)/iu;
+const completedUse=/(?<!\p{L})(?:(?:залучи|застосува|використа|задія)(?:в|ла|ли|ло|но)|залучено|deployed|used)(?!\p{L})/iu;
+function deployedRobot(line){
+  const device=rescueRobot.exec(line);
+  if(!device || !operation.test(line))return false;
+  const action=completedUse.exec(line);
+  if(!action || Math.abs(action.index-device.index)>90)return false;
+  // Avoid connecting an unrelated crew or a planned purchase to the verb.
+  if(action.index<device.index){
+    const modifiers=line.slice(action.index+action[0].length,device.index).trim();
+    return !modifiers || modifiers.split(/\s+/).every(word=>
+      /^(?:(?:модульн|наземн|нов|спеціальн|керован|дистанційн|українськ|перш)(?:ого|их|о)|двох|трьох|a|the|new|their|an|two|one|remote-controlled)$/iu.test(word));
+  }
+  const between=line.slice(device.index+device[0].length,action.index).trim();
+  return !between || /^(?:[—–-]\s*такі сили|рятувальники|вогнеборці|ДСНС)$/iu.test(between);
+}
 export function innovationQuote(post){
-  return passages(post).find(line=>innovation.test(line) && !unconfirmed.test(line));
+  return passages(post).find(line=>(innovation.test(line) || deployedRobot(line)) && !unconfirmed.test(line));
+}
+
+// Group only the examples. Keep every independent publication in the totals.
+function deploymentKey(p,body){
+  const city=body.match(/(?<!\p{L})[УуВв]\s+([А-ЯІЇЄҐ][а-яіїєґ’'-]{2,})/u)?.[1];
+  const times=[...new Set(body.match(/(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)/g))].sort();
+  if(city && times.length>=2)return JSON.stringify([p.publicationDay,city,times]);
+  return JSON.stringify([p.publicationDay,body.toLowerCase().replace(/\s+/g,' ').trim()]);
 }
 
 export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
@@ -210,6 +237,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const videoSentiment={positive:0,neutral:0,negative:0};
   const videoChannels=new Map();
   const correspondence=[],negativeVideos=[];
+  const deployments=new Set();
   let knownInteractions=0, measuredPosts=0, negativeMedia=0, mediaWithTone=0;
   let rebuttals=0, declarations=0;
   const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
@@ -280,9 +308,19 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     if(a?.relevance?.value!==false){
       if(evidence.partners.length<5 && (civilProtection || subject==='partners')
           && partnerDelivery(p,subject==='partners'))evidence.partners.push(p.id);
-      if(evidence.innovation.length<5 && (civilProtection || subject==='innovation')
-          && (innovationQuote(p) || (subject==='innovation' && !innovation.test(body))))
-        evidence.innovation.push(p.id);
+      if(evidence.innovation.length<5){
+        const robot=rescueRobot.test(body);
+        if(civilProtection || robot || subject==='innovation'){
+          const quote=innovationQuote(p);
+          if(quote && robot && deployedRobot(quote)){
+            const key=deploymentKey(p,body);
+            if(!deployments.has(key))evidence.innovation.push(p.id);
+            deployments.add(key);
+          }else if((civilProtection || subject==='innovation') &&
+              (quote || (subject==='innovation' && !innovation.test(body) && !robot)))
+            evidence.innovation.push(p.id);
+        }
+      }
     }
     if(!a) continue;
     for(const field of ['critical','complaint','resonance']){
