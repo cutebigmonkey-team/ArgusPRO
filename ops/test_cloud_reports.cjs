@@ -29,14 +29,16 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     const result=await page.evaluate(async({dailyTemplate,post,report})=>{
       const m=await import('/reports.mjs');
       const source=new DOMParser().parseFromString(dailyTemplate,'text/html');
-      const headings=()=>[...source.querySelectorAll('.doc-title,.sec-title,.card-lbl,.top5-label')].map(e=>e.textContent);
-      const structure=()=>[...source.body.querySelectorAll('*')].map(e=>e.tagName+':'+e.className);
-      const originalHeadings=headings(),originalStructure=structure(),styles=source.querySelector('style').textContent;
+      const masthead=()=>[...source.querySelectorAll('.doc-header .doc-title,.doc-header .doc-org')].map(e=>e.textContent.trim());
+      const styles=source.querySelector('style').textContent;
       m.fillReport(source,'daily',report,{items:[post]});
-      const result={headingsSame:JSON.stringify(originalHeadings)===JSON.stringify(headings()),
-        structureSame:JSON.stringify(originalStructure)===JSON.stringify(structure()),stylesSame:styles===source.querySelector('style').textContent,
+      const invalid=new DOMParser().parseFromString(dailyTemplate,'text/html');
+      m.fillReport(invalid,'daily',report,{items:[{...post,url:'javascript:alert(1)'}]});
+      const result={masthead:masthead(),stylesSame:styles===source.querySelector('style').textContent,
+        unsafeLinks:[...invalid.querySelectorAll('a[href]')].some(a=>!/^https?:$/.test(a.protocol)),
+        evidence:source.body.textContent.includes('SYNTHETIC <img src=x onerror=alert(1)>'),
         fakeNames:source.body.textContent.includes('Хорунжий Олександр'),fakeNumbers:source.body.textContent.includes('47 вибухонебезпечних'),
-        fakeSentiment:source.querySelector('.sent-pos')?.style.width,unknown:!!source.querySelector('[data-review="true"]'),
+        unknown:!!source.querySelector('[data-review="true"]'),
         injectedImages:source.querySelectorAll('img[src="x"]').length};
       const latest={items:[{...post,text:'У Луцьку рятувальники залучили пожежного робота до гасіння пожежі. '+post.text,
         published_at:new Date(Date.now()-60000).toISOString()}],snapshot_sha256:'b'.repeat(64)};
@@ -57,9 +59,10 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       reports.mount(document.getElementById('main'));
       return result;
     },{dailyTemplate,post,report});
-    assert(result.headingsSame,'daily headings');assert(result.structureSame,'daily structure');assert(result.stylesSame,'daily CSS');
+    assert.deepEqual(result.masthead,['Щоденна аналітична довідка','Державний центр управління в надзвичайних ситуаціях']);
+    assert(result.stylesSame,'daily CSS');
     assert(!result.fakeNames);assert(!result.fakeNumbers);assert(result.unknown);
-    assert.equal(result.injectedImages,0);assert.equal(result.fakeSentiment,'0%');
+    assert(result.evidence);assert.equal(result.injectedImages,0);assert.equal(result.unsafeLinks,false);
     const toneCases=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const render=values=>{
@@ -72,9 +75,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         const daily=new DOMParser().parseFromString(dailyTemplate,'text/html');
         fillReport(daily,'daily',report,snapshot,analysis);
         return {header:daily.querySelector('.doc-date').textContent,
-          negative:daily.querySelectorAll('.card-val')[2].textContent,
-          tone:[...daily.querySelectorAll('.sent-lbl')].map(el=>el.textContent),
-          coverage:daily.querySelector('.pn-priority').textContent,totals:daily.querySelector('.pn-empty').textContent,
+          negative:daily.querySelectorAll('.pn-empty .card-val')[1].textContent,
+          coverage:daily.querySelector('.tone-coverage').textContent,totals:daily.querySelector('.pn-empty')?.textContent,
           neutral:report.statistics.neutral,critical:report.statistics.critical};
       };
       return {single:render(['neutral','not_applicable']),notApplicable:render(['not_applicable','not_applicable','not_applicable']),
@@ -82,19 +84,46 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     },{dailyTemplate,post});
     assert.equal(toneCases.notApplicable.negative,'Без оцінки');
     assert.equal(toneCases.notApplicable.critical,1);assert.equal(toneCases.notApplicable.neutral,0);
-    assert(toneCases.notApplicable.tone.every(label=>label.includes('не застосовується до ДСНС: 3; невизначено: 0; не оцінено: 1')));
+    assert.match(toneCases.notApplicable.coverage,/не застосовується до ДСНС — 3, невизначено — 0, не оцінено — 1/iu);
     assert.equal(toneCases.uncertain.negative,'Без оцінки');
-    assert(toneCases.uncertain.tone.every(label=>label.includes('не застосовується до ДСНС: 1; невизначено: 1; не оцінено: 1')));
+    assert.match(toneCases.uncertain.coverage,/не застосовується до ДСНС — 1, невизначено — 1, не оцінено — 1/iu);
     assert.equal(toneCases.negative.negative,'100%');
-    assert.match(toneCases.negative.header,/Тональність щодо ДСНС визначено для 1 із 3/);
+    assert.match(toneCases.negative.coverage,/Тональність щодо ДСНС визначено для 1 із 3/);
     assert.equal(toneCases.none.negative,'Без оцінки');
-    assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
-    assert.match(toneCases.single.coverage,/Тональність визначено для 1 із 3 публікацій у вибірці/);
+    assert.match(toneCases.none.coverage,/без оцінок/iu);
+    assert.match(toneCases.single.coverage,/Тональність щодо ДСНС визначено для 1 із 3/);
     assert.match(toneCases.single.totals,/Позитивних — 0, нейтральних — 1, негативних — 0/);
-    assert.match(toneCases.single.header,/«Всі пости» — 0 · «ДСНС ресурси» — 3 · Тональність щодо ДСНС визначено для 1 із 3\./);
+    assert.match(toneCases.single.header,/«Всі пости» — 0 · «ДСНС ресурси» — 3/);
+    assert.match(toneCases.single.header,/За завантаженими публікаціями/);
     assert.match(toneCases.single.header,/Усього публікацій — 3/);
-    assert.match(toneCases.single.header,/Загальний тон текстів \(оцінка моделі\)/);
-    assert.match(toneCases.single.header,/Без визначеної тональності — 2/);
+    assert.doesNotMatch(toneCases.single.header,/Тональність щодо ДСНС/);
+    assert.match(toneCases.single.coverage,/Без визначеної тональності — 2/);
+    // Two sources can have identical feedback excerpts. Link metrics to
+    // the originating post even if the excerpt omits the first sentence.
+    const complaintRows=await page.evaluate(async({dailyTemplate,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const text='Жителі подали скаргу на дії працівників ДСНС.';
+      const snapshot={items:[
+        {...post,id:'a',url:'https://example.org/a',text:'Огляд міських новин. '+text,likes:13},
+        {...post,id:'b',url:'https://example.org/b',text,likes:24}
+      ]};
+      const at=Date.parse(post.published_at),comments=new Map([['a',new Map([['one',at],['two',at]])]]);
+      const score=value=>({status:'completed',version:'argus-dsns-v1',assessments:{risk:{value}}});
+      const analysis={assessments:{a:score('high'),b:score('low')}};
+      const report=archiveReport(snapshot,analysis,{period:'24h',platform:'all',region:'all'},
+        new Date('2026-10-30T12:00:00Z'),[],comments);
+      const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
+      fillReport(doc,'daily',report,snapshot,analysis);
+      return [...doc.querySelectorAll('.crisis-quote')].map(el=>({
+        source:el.closest('p').querySelector('a[href]').href,quote:el.textContent,
+        metrics:el.closest('p').querySelector('.note')?.textContent
+      })).sort((a,b)=>a.source.localeCompare(b.source));
+    },{dailyTemplate,post});
+    assert.deepEqual(complaintRows.map(row=>row.source),['https://example.org/a','https://example.org/b']);
+    assert.equal(complaintRows[0].quote,complaintRows[1].quote);
+    assert.match(complaintRows[0].metrics,/Рівень ризику — високий\. Реакції — 13\. Коментарі — ≥ 2/);
+    assert.match(complaintRows[1].metrics,/Рівень ризику — низький\. Реакції — 24/);
+    assert.doesNotMatch(complaintRows[1].metrics,/Коментарі — ≥ 2/);
     const rollingDaily=await page.evaluate(async({dailyTemplate,post})=>{
       const [{archiveReport},{fillReport},{publicSources}]=await Promise.all([
         import('/archive-report.mjs'),import('/reports.mjs'),import('/daily-sources.mjs')
@@ -110,14 +139,15 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         const report=archiveReport(snapshot,null,selection,new Date(now));
         const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
         const fields=selector=>[...doc.querySelectorAll(selector)].map(el=>el.textContent.trim()).join('\n');
-        const labels='.doc-title,.sec-title,.card-lbl,.top5-label';
+        const labels='.doc-title,.doc-org,h2:not(.top5-label),.sm-platforms th';
         const css=doc.querySelector('style').textContent,headings=fields(labels);
         fillReport(doc,'daily',report,snapshot,null);
         const links=[...doc.querySelectorAll('a[href]')].map(el=>el.href);
-        const eventLinks=[...doc.querySelectorAll('.post-card:not([hidden]) .post-footer a[href]')].map(el=>el.href);
-        const names=[...doc.querySelectorAll('.spk-card:not([hidden]) .spk-name')].map(el=>el.textContent.trim());
+        const eventLinks=[...doc.querySelectorAll('p.post-card .post-footer a[href]')].map(el=>el.href);
+        const names=[...doc.querySelectorAll('table.spk-rating tbody tr.spk-card td.spk-name')].map(el=>el.textContent.trim());
         return {count:report.statistics.posts,header:fields('.doc-date'),titles:fields('.post-title'),details:fields('.post-text'),
-          names,eventLinks,partners:fields('.partner-row-val'),technology:fields('.inno-title'),
+          names,eventLinks,heading:fields('h2.top5-label'),partners:fields('.partner-row-val'),technology:fields('.inno-title'),
+          sources:[...doc.querySelectorAll('.speaker-details p')].map(p=>p.querySelector('a[href]')?.href),
           feedback:fields('.pn-card-text'),body:doc.body.textContent,links,
           stylesSame:css===doc.querySelector('style').textContent,headingsSame:headings===fields(labels)};
       };
@@ -130,16 +160,20 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         assert(day.stylesSame && day.headingsSame,'Daily report must retain template styles and headings');
       }
       assert.equal(first.count,1);
+      assert.equal(first.heading,'П’ять подій у висвітленні ДСНС');
       assert.match(first.header,/Усього публікацій — 1\b/);
       assert.match(first.titles,/торговельному центрі/iu);
       assert.match(first.details,/\b32\b/);
       assert.deepEqual(first.names.sort(),['Іван Вигівський','Ігор Чайка','Ірина Романюк','Сергій Данілін'].sort());
+      assert.equal(first.sources.length,4);
+      assert(first.sources.every(url=>priorLinks.includes(url)),'Each speaker paragraph cites a source in the selected window');
       assert.deepEqual(first.eventLinks.sort(),expectedEvents.sort());
       assert.match(first.partners,/FIAT Ducato/iu);
       assert.match(first.technology,/робот/iu);
       assert.match(first.feedback,/подяку/iu);
       for(const url of expectedLinks)assert(first.links.includes(url),'Missing daily source '+url);
       assert.equal(next.count,2);
+      assert.equal(next.heading,'Події у висвітленні ДСНС');
       assert.match(next.header,/Усього публікацій — 2\b/);
       assert.match(next.header,/«Всі пости» — 1 · «ДСНС ресурси» — 1/);
       assert.match(next.titles,/Луцьку/);
@@ -155,10 +189,10 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const report=archiveReport(snapshot,null,{period:'24h',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
       fillReport(daily,'daily',report,snapshot,null);
       const field=selector=>daily.querySelector(selector).textContent.trim();
-      return [field('.partner-sum-donor'),field('.partner-sum-what'),field('.partner-donor-name'),
+      return [field('.partner-donor-name'),daily.querySelector('.partner-card a[href]').href,
         ...[...daily.querySelectorAll('.partner-card .partner-row-val')].slice(0,2).map(el=>el.textContent.trim())];
     },{dailyTemplate,post});
-    assert.deepEqual(partnerFields,['італійських партнерів','новий генератор','італійських партнерів','новий генератор','Рятувальники Кам’янця']);
+    assert.deepEqual(partnerFields,['італійських партнерів',post.url,'новий генератор','Рятувальники Кам’янця']);
     const speakersCheck=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const now=new Date('2026-10-30T12:00:00Z');
@@ -171,9 +205,10 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         const r=archiveReport(snapshot,null,{period:'24h',platform:'all',region:'all'},now);
         const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
         fillReport(doc,'daily',r,snapshot,null);
-        const cards=[...doc.querySelectorAll('.spk-card:not([hidden])')];
-        const speakers=Object.fromEntries(cards.map(card=>[card.querySelector('.spk-name').textContent.trim(),{
-          role:card.querySelector('.spk-pos').textContent.trim(),subject:card.querySelector('.spk-row-val').textContent.trim()}]));
+        const rows=[...doc.querySelectorAll('.spk-rating tbody tr.spk-card')];
+        const details=doc.querySelectorAll('.speaker-details p');
+        const speakers=Object.fromEntries(rows.map((row,i)=>[row.querySelector('.spk-name').textContent.trim(),{
+          role:row.querySelector('.spk-pos').textContent.trim(),subject:details[i].querySelector('.spk-row-val').textContent.trim()}]));
         return speakers;
       });
     },{dailyTemplate,post});
@@ -212,44 +247,67 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     const frame=page.frameLocator('iframe');
     const width=Number(process.env.REPORT_VIEWPORT||1440);
     async function verifyLayout() {
-      const child=frame.locator('.page').first();
-      const dimensions=await child.evaluate(el=>{
+      const child=frame.locator('main.page');
+      const dimensions=await child.evaluate(async el=>{
         const doc=el.ownerDocument, view=doc.defaultView;
+        const logo=el.querySelector('.doc-header .doc-logo');
+        await logo.decode();
+        const title=el.querySelector('.doc-header .doc-title'),subtitle=el.querySelector('.doc-header .doc-org');
+        const titleStyle=view.getComputedStyle(title),postStyle=view.getComputedStyle(el.querySelector('p.post-card .post-text'));
         const rect=el.getBoundingClientRect();
         return {width:rect.width,viewport:doc.documentElement.clientWidth,scroll:doc.documentElement.scrollWidth,
-          font:Number(getComputedStyle(el.querySelector('.post-text')).fontSize.replace('px','')),
+          font:parseFloat(postStyle.fontSize),face:postStyle.fontFamily,logo:new URL(logo.src).pathname,
+          titleColor:titleStyle.color,heading:title.innerText,logoWidth:logo.getBoundingClientRect().width,
+          logoLeft:logo.getBoundingClientRect().right<title.getBoundingClientRect().left,
+          subtitleBelow:subtitle.getBoundingClientRect().top>=title.getBoundingClientRect().bottom,
           body:doc.body.getBoundingClientRect().height, frame:view.innerHeight};
       });
+      assert.equal(dimensions.logo,'/report-templates/dsns-emblem.svg');
+      assert(dimensions.logoLeft && dimensions.subtitleBelow);
+      assert.equal(dimensions.heading,'ЩОДЕННА АНАЛІТИЧНА ДОВІДКА');
+      assert.equal(dimensions.titleColor,'rgb(30, 58, 110)');
+      assert.match(dimensions.face,/Times New Roman/i);
+      assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
+      assert(await child.locator('table').evaluateAll(tables=>tables.every(t=>
+        [...t.rows].every(row=>[...row.cells].reduce((sum,cell)=>sum+cell.colSpan,0)===3 &&
+          [...row.cells].every(cell=>cell.scrollWidth<=cell.clientWidth+1)))));
       if(width<=800){
         assert(dimensions.width<=dimensions.viewport,JSON.stringify(dimensions));
-        assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
         assert(dimensions.font>=13,JSON.stringify(dimensions));
         assert(dimensions.frame>=dimensions.body,JSON.stringify(dimensions));
         assert(await page.locator('body').evaluate(el=>el.scrollWidth<=document.documentElement.clientWidth+1));
         const targets=await page.getByRole('button').evaluateAll(controls=>controls.map(el=>el.getBoundingClientRect().height));
         assert(targets.every(value=>value>=44),JSON.stringify(targets));
       } else {
-        assert(dimensions.width>794 && dimensions.width<=1150,JSON.stringify(dimensions));
-        assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
-        assert(await child.evaluate(el=>{
-          const grid=el.querySelector('.cards').getBoundingClientRect();
-          return [...el.querySelectorAll('.card-val')].every(v=>v.getBoundingClientRect().right<=grid.right+1 && v.scrollWidth<=v.clientWidth+1);
-        }));
+        assert(dimensions.width>794 && dimensions.width<=890,JSON.stringify(dimensions));
+        assert.equal(dimensions.logoWidth,64);
       }
       await page.emulateMedia({media:'print'});
-      assert.equal(await child.evaluate(el=>el.getBoundingClientRect().width),794);
+      assert(await child.evaluate(el=>{
+        const doc=el.ownerDocument,view=doc.defaultView;
+        const sheets=[...el.querySelectorAll('section.sheet')];
+        return doc.documentElement.scrollWidth<=doc.documentElement.clientWidth+1 &&
+          sheets.length===3 && sheets.slice(1).every((sheet,i)=>
+            view.getComputedStyle(sheet).breakBefore==='page' || view.getComputedStyle(sheets[i]).breakAfter==='page');
+      }),'Print the three sections on separate sheets without horizontal overflow');
       await page.emulateMedia({media:'screen'});
     }
     const generate=page.getByRole('button',{name:'Згенерувати довідку'});
     assert.equal(await page.evaluate(()=>window.reportReads),0);
     await frame.locator('.doc-title').waitFor();
-    assert.equal(await frame.locator('.card-val').first().textContent(),'—');
+    assert.equal(await frame.locator('.media-mentions .card-val').textContent(),'—');
     assert.equal(await frame.locator('.post-text').first().textContent(),'—');
     const blankEdit=page.getByRole('button',{name:'Редагувати',exact:true});
     const approve=page.getByRole('button',{name:'Затвердити та завантажити',exact:true});
     assert(await blankEdit.isVisible());assert(await approve.isVisible());
     assert.equal(await page.locator('.report-generation-actions button[aria-pressed]').count(),0);
     assert.equal(await frame.locator('.spk-card').count(),4);
+    assert.deepEqual(await frame.locator('.sheet h2:not(.top5-label)').allTextContents(),
+      ['Речники та публічні відгуки','Рятувальні технології та допомога','Соціальні мережі та інформаційні ризики']);
+    assert.deepEqual(await frame.locator('.sheet h3').allTextContents(),
+      ['Приклади застосування у публікаціях за добу','Допомога рятувальникам','Що відомо про тональність','Російські медіа та окупаційні джерела']);
+    assert.deepEqual(await frame.locator('.spk-rating thead th').allTextContents(),['Спікер','Посада або роль','Публікації']);
+    assert.deepEqual(await frame.locator('.sm-platforms thead th').allTextContents(),['Платформа','Публікації','Зафіксовані дані']);
     await blankEdit.click();
     await frame.locator('.post-text').first().fill('Власний текст до генерації');
     const manualDownload=page.waitForEvent('download');
@@ -271,21 +329,24 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await page.evaluate(()=>window.finishReportRead());
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
-    assert.equal(await frame.locator('.card-val').nth(2).textContent(),'100%');
+    assert.equal(await frame.locator('.pn-empty .card-val').nth(1).textContent(),'100%');
     // The DSNS score is negative, but the only classifiable general text is neutral.
-    assert.equal(await frame.locator('.sent-neg').evaluate(el=>el.style.width),'0%');
-    assert.equal(await frame.locator('.sent-neu').evaluate(el=>el.style.width),'100%');
-    assert.match(await frame.locator('.tone-note').textContent(),/1 із 13/);
-    assert.equal(await frame.locator('.top5-label').first().textContent(),'П’ять подій дня у висвітленні ДСНС');
-    assert.match(await frame.locator('.inno-summary').textContent(),/пожежного робота/);
-    assert.equal(await frame.locator('.sm-platform-card').count(),13);
+    const generalTone=await frame.locator('.tone-note').textContent();
+    assert.match(generalTone,/1 із 13/);
+    assert.match(generalTone,/позитивних — 0, нейтральних — 1, негативних — 0/iu);
+    assert.match(await frame.locator('.pn-empty').textContent(),/Позитивних — 0, нейтральних — 0, негативних — 1/);
+    assert.equal(await frame.locator('.top5-label').first().textContent(),'Події у висвітленні ДСНС');
+    assert.match(await frame.locator('.inno-title').first().textContent(),/пожежного робота/);
+    assert.equal(await frame.locator('table.sm-platforms tbody tr.sm-platform-card').count(),13);
     for(const label of ['RSS','YouTube','VK','OK','TikTok','Mail.ru','MAX','Сайти']){
-      const platformCard=frame.getByText(label,{exact:true}).locator('..');
-      assert.match(await platformCard.locator('.sm-total').textContent(),/Публікацій: 1/);
+      const row=frame.locator('.sm-platforms').getByText(label,{exact:true}).locator('..');
+      assert.equal(await row.locator('td.sm-platform-head').textContent(),label);
+      assert.equal(await row.locator('td.sm-total').textContent(),'1');
+      if(label!=='RSS')assert.match(await row.locator('td.sm-metrics').textContent(),/\b24\b/);
     }
     assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
     assert.match(await frame.locator('.civil-list li').first().textContent(),/паводке/);
-    assert.doesNotMatch(await frame.locator('.enemy-card').first().textContent(),/паводке/);
+    assert.equal(await frame.locator('.enemy-card').filter({hasText:'паводке'}).count(),0);
     assert.match(await frame.locator('.prop-text').first().textContent(),/спростовуємо фейк/);
     await verifyLayout();
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
@@ -349,7 +410,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(await frame.locator('.partner-row-val').first().textContent(),'Генератор');
     assert((await frame.locator('.inno-row-content').nth(1).textContent()).includes('Перебої живлення'));
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('Очищений уривок'));
-    assert((await frame.locator('.sm-total').first().textContent()).includes('Публікацій: ≥ 1'));
+    assert.equal(await frame.locator('.sm-total').first().textContent(),'≥ 1');
     assert.equal(await page.evaluate(()=>window.reportScoreReads),1);
     assert(await approve.isDisabled());
     const periods=await frame.locator('.doc-date').allTextContents();
@@ -382,7 +443,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await page.evaluate(()=>window.completeArchive());
     await waitForComplete();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
-    await frame.locator('.sm-platform-card').filter({hasText:'VK'}).filter({hasText:'Публікацій: 1'}).waitFor();
+    await frame.locator('.sm-platform-card').filter({hasText:'VK'}).locator('.sm-total').filter({hasText:/^1$/}).waitFor();
     assert.equal(await page.evaluate(()=>window.archiveReads),1);
 
     // A later workspace refresh must rescue an untouched partial draft after
@@ -421,11 +482,11 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await periodLine(),originalPeriod.replace(partialLine,''));
     await page.evaluate(()=>reports.update(window.recoveredArchive,window.recoveredAnalysis,{completeAt:Date.now()}));
-    await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
+    await frame.locator('.pn-empty .card-val').first().filter({hasText:'100%'}).waitFor();
     assert.equal(await page.evaluate(()=>window.recoveryReads),1);
     await waitForComplete();
     await page.getByRole('button',{name:'Редагувати',exact:true}).click();
-    const editedMetric=frame.locator('.card-val').nth(1);
+    const editedMetric=frame.locator('.pn-empty .card-val').first();
     await editedMetric.fill('Ручне значення');
     await page.evaluate(()=>reports.update({...window.recoveredArchive,items:[]},null,{completeAt:Date.now()}));
     assert.equal(await editedMetric.textContent(),'Ручне значення');
@@ -480,10 +541,10 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert(await approve.isDisabled());
     assert(await printAction.isDisabled());
     await page.getByRole('button',{name:'Редагувати',exact:true}).click();
-    await frame.locator('.card-val').nth(1).fill('Збережене ручне значення');
+    await frame.locator('.pn-empty .card-val').first().fill('Збережене ручне значення');
     assert(await approve.isDisabled());
     await leaveCompleteReturn();
-    await frame.locator('.card-val').nth(1).filter({hasText:'Збережене ручне значення'}).waitFor();
+    await frame.locator('.pn-empty .card-val').first().filter({hasText:'Збережене ручне значення'}).waitFor();
     assert.equal(await page.evaluate(()=>window.navigationReads),1);
     assert(await approve.isDisabled());
     assert(await printAction.isDisabled());
@@ -512,7 +573,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         reports.update(window.scoreArchive,null,{completeAt:Date.now()});reports.mount(main);
       },{post});
       await generate.click();
-      await frame.locator('.card-val').nth(1).filter({hasText:'Без оцінки'}).waitFor();
+      await frame.locator('.pn-empty .card-val').first().filter({hasText:'Без оцінки'}).waitFor();
     }
     await completedScoreDraft();
     await page.evaluate(async post=>{
@@ -530,39 +591,42 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       reports.update(window.sourceArchive,window.arrivingAnalysis,{completeAt:Date.now()});reports.mount(main);
     },post);
     await generate.click();
-    await frame.locator('.card-val').first().filter({hasText:/^0$/}).waitFor();
+    await frame.locator('.media-mentions .card-val').filter({hasText:/^0$/}).waitFor();
     const sourcePeriod=await frame.locator('.doc-date').textContent();
     await page.evaluate(()=>{
       window.registered=[{platform:'instagram',id:'outlet',category:'ЗМІ'}];
       reports.update(window.sourceArchive,null);
     });
-    await frame.locator('.card-val').first().filter({hasText:/^1$/}).waitFor();
+    await frame.locator('.media-mentions .card-val').filter({hasText:/^1$/}).waitFor();
     assert.equal(await frame.locator('.doc-date').textContent(),sourcePeriod);
     await page.evaluate(()=>{
       const main=document.getElementById('main');main.replaceChildren();
       window.registered=[];reports.update(window.sourceArchive,null);reports.mount(main);
     });
-    await frame.locator('.card-val').first().filter({hasText:/^0$/}).waitFor();
+    await frame.locator('.media-mentions .card-val').filter({hasText:/^0$/}).waitFor();
     assert.equal(await page.evaluate(()=>window.registryReads),1);
     await completedScoreDraft();
     const scorePeriod=await frame.locator('.doc-date').textContent();
+    const toneCoverage=frame.locator('.tone-coverage');
+    assert.match(await toneCoverage.textContent(),/Тональність щодо ДСНС визначено для 0 із 1\. Без визначеної тональності — 1\./);
     await page.evaluate(()=>reports.update(window.scoreArchive,window.outsideAnalysis,{completeAt:Date.now()}));
-    assert.equal(await frame.locator('.card-val').nth(1).textContent(),'Без оцінки');
+    assert.equal(await frame.locator('.pn-empty .card-val').first().textContent(),'Без оцінки');
     await page.evaluate(()=>reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()}));
-    await frame.locator('.card-val').nth(1).filter({hasText:'100%'}).waitFor();
-    assert.equal(await frame.locator('.card-val').nth(2).textContent(),'0%');
-    assert.match(scorePeriod,/Тональність щодо ДСНС визначено для 0 із 1\./);
-    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod.replace('для 0 із 1. Без визначеної тональності — 1.','для 1 із 1.'));
+    await frame.locator('.pn-empty .card-val').first().filter({hasText:'100%'}).waitFor();
+    assert.equal(await frame.locator('.pn-empty .card-val').nth(1).textContent(),'0%');
+    assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod);
+    assert.match(await toneCoverage.textContent(),/Тональність щодо ДСНС визначено для 1 із 1\./);
+    assert.doesNotMatch(await toneCoverage.textContent(),/Без визначеної тональності — 1/);
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('score-today'));
     await page.evaluate(()=>reports.update({...window.scoreArchive},window.staleAnalysis,{completeAt:Date.now()}));
-    assert.equal(await frame.locator('.card-val').nth(1).textContent(),'100%');
+    assert.equal(await frame.locator('.pn-empty .card-val').first().textContent(),'100%');
     assert.match(await header.textContent(),/Усього публікацій — 1\b/);
     assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
 
     for(const protectedState of ['untouched','edited','approved']){
       await completedScoreDraft();
       const beforePeriod=await periodLine();
-      const scoreMetric=frame.locator('.card-val').nth(1);
+      const scoreMetric=frame.locator('.pn-empty .card-val').first();
       if(protectedState==='edited'){
         await page.getByRole('button',{name:'Редагувати',exact:true}).click();
         await scoreMetric.fill('Ручна оцінка');
@@ -601,7 +665,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     });
     await frame.locator('.spk-name').first().filter({hasText:'Анна Коваль'}).waitFor({timeout:5000});
     assert.equal(await periodLine(),frozen);
-    assert.match(await frame.locator('.doc-date').textContent(),/Тональність щодо ДСНС визначено для 0 із 5/);
+    assert.match(await toneCoverage.textContent(),/Тональність щодо ДСНС визначено для 0 із 5/);
     assert.match(await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent(),/подякували рятувальникам ДСНС/);
     assert.match(await frame.locator('.pn-col').last().locator('.pn-card-title').first().textContent(),/позиція автора/);
     assert.match(await frame.locator('.crisis-quote').first().textContent(),/подали скаргу/);
@@ -615,17 +679,17 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const scores={assessments:{brief0:{status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value:'positive'}}}}};
       reports.update(snapshot,scores,{completeAt:Date.now()});reports.mount(main);
     });
-    await header.filter({hasText:/Тональність щодо ДСНС визначено для 1 із 10\./}).waitFor({timeout:5000});
+    await toneCoverage.filter({hasText:/Тональність щодо ДСНС визначено для 1 із 10\./}).waitFor({timeout:5000});
     assert.equal(await periodLine(),frozen);
     const deputy=frame.locator('.spk-card').filter({hasText:'Олена Коваль'}).first();
     assert.match(await deputy.locator('.spk-count').textContent(),/\b5\b/);
-    assert.equal(await frame.locator('.card-val').nth(3).textContent(),'≥ 104');
+    assert.equal(await frame.locator('.reach .card-val').textContent(),'≥ 104');
     assert.match(await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent(),/місці події 0/);
     assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
     await page.getByRole('button',{name:'Редагувати',exact:true}).click();
-    await frame.locator('.card-val').nth(3).fill('Перевірено');
+    await frame.locator('.reach .card-val').fill('Перевірено');
     await page.evaluate(()=>reports.update(lateArchive,null,{completeAt:Date.now()}));
-    assert.equal(await frame.locator('.card-val').nth(3).textContent(),'Перевірено');
+    assert.equal(await frame.locator('.reach .card-val').textContent(),'Перевірено');
     console.log('PASS: daily report refreshes late in-period evidence, preserves reviewed edits and includes untagged scores');
 
     // A failed first click keeps the scrubbed form visible for a retry.
@@ -638,7 +702,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await generate.click();
     await page.getByRole('status').filter({hasText:'Drive timeout'}).waitFor();
     await frame.locator('.doc-title').waitFor();
-    assert.equal(await frame.locator('.card-val').first().textContent(),'—');
+    assert.equal(await frame.locator('.media-mentions .card-val').textContent(),'—');
     assert.equal(await frame.locator('.post-text').first().textContent(),'—');
     await page.evaluate(()=>{reports.clear();document.getElementById('main').replaceChildren();reports.mount(document.getElementById('main'));});
     assert(await page.getByText('Увійдіть, щоб відкрити архів.').isVisible());
