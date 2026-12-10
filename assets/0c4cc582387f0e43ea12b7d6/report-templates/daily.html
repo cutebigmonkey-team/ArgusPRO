@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Щоденна аналітична довідка ДСНС</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #e6e8eb; color: #101010; font: 12pt/1.32 "Times New Roman", "Liberation Serif", serif; }
+.page { width: min(890px, 100%); margin: 0 auto; overflow-wrap: anywhere; }
+.sheet { background: white; padding: 39px clamp(24px, 4.2vw, 56px) 44px; box-shadow: 0 1px 8px #202a3a20; }
+.sheet + .sheet { margin-top: 16px; }
+.doc-header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; font-family: Arial, sans-serif; }
+.doc-logo { width: 64px; height: 64px; flex-shrink: 0; object-fit: contain; }
+.doc-title { font-size: 30px; font-weight: 900; text-transform: uppercase; color: #1e3a6e;
+  letter-spacing: .5px; margin-bottom: 4px; line-height: 1.1; }
+.doc-org { line-height: normal; font-size: 13px; color: #4a5568; }
+.doc-date { white-space: pre-line; margin-bottom: 6px; }
+.doc-date::first-line, .note, a { font-size: 10.5pt; }
+h2, h3 { font-size: 15pt; margin: 14px 0 6px; line-height: 1.15; break-after: avoid; }
+.sheet > h2:first-child { font-size: 18pt; margin-top: 0; }
+p, li { margin-bottom: 7px; orphans: 2; widows: 2; }
+p:last-child { margin-bottom: 0; }
+ul { list-style: none; }
+.source { display: inline-block; max-width: 100%; vertical-align: bottom; }
+a { color: #164f7e; text-decoration: underline; }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 7px 0; font-size: 11pt; line-height: 1.2; }
+th, td { padding: 5px 8px; border: 1px solid #d9d9d9; text-align: left; vertical-align: top; }
+th { background: #ddeaf2; }
+tbody tr:nth-child(even) { background: #f3f6f8; }
+th:first-child { width: 23%; }
+.spk-rating th:last-child, .sm-platforms th:nth-child(2) { width: 16%; }
+.spk-rating :is(td,th):last-child, .sm-platforms :is(td,th):nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+.sm-platforms { font-size: 10.5pt; }
+.sm-platforms th:first-child { width: 18%; }
+[data-report-field][contenteditable="plaintext-only"]:empty { display: inline-block; min-width: 1em; }
+@media screen and (max-width: 800px) {
+  body { background: white; font-size: 15px; }
+  .sheet { padding: 18px 14px; box-shadow: none; }
+  .sheet + .sheet { border-top: 1px solid #d9d9d9; margin-top: 0; }
+  .doc-header { gap: 10px; margin-bottom: 12px; }
+  .doc-logo { width: 42px; height: 42px; }
+  .doc-title { font-size: clamp(18px, 5.5vw, 25px); line-height: 1.18; letter-spacing: 0; }
+  .doc-org { font-size: 12px; }
+  h2, h3 { font-size: 18px; }
+  .sheet > h2:first-child { font-size: 20px; }
+  table, .sm-platforms { font-size: 13px; }
+  th, td { padding: 5px 4px; }
+  th:first-child, .sm-platforms th:first-child { width: 29%; }
+  .spk-rating th:last-child, .sm-platforms th:nth-child(2) { width: 26%; }
+}
+@page { size: A4; margin: 16mm 18mm; }
+@media print {
+  body { background: white; color: black; line-height: 1.15; }
+  .page { width: 100%; }
+  .sheet { padding: 0; box-shadow: none; }
+  .sheet + .sheet { break-before: page; margin: 0; }
+  .doc-header { margin-bottom: 12px; }
+  .doc-title { font-size: 28px; }
+  table { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  tr, p, li, .doc-header { break-inside: avoid; }
+  th, td { padding: 3px 6px; }
+  [contenteditable] { outline: 0 !important; }
+}
+</style>
+</head>
+<body>
+<main class="page">
+  <section class="sheet">
+    <header class="doc-header">
+      <img class="doc-logo" src="dsns-emblem.svg" alt="ДСНС">
+      <div class="doc-header-text">
+        <h1 class="doc-title">Щоденна аналітична довідка</h1>
+        <div class="doc-org">Державний центр управління в надзвичайних ситуаціях</div>
+      </div>
+    </header>
+    <p class="doc-date"></p>
+    <p class="media-mentions">Згадки ДСНС у ЗМІ — <span class="card-val"></span>.</p>
+    <p class="daily-topics note"></p>
+    <h2 class="top5-label">П’ять подій у висвітленні ДСНС</h2>
+    <div class="events"></div>
+    <h2>Речники та публічні відгуки</h2>
+    <table class="spk-rating" aria-label="Речники та публікації">
+      <thead><tr><th scope="col">Спікер</th><th scope="col">Посада або роль</th><th scope="col">Публікації</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="speaker-details"></div>
+  </section>
+  <section class="sheet">
+    <h2>Рятувальні технології та допомога</h2>
+    <p class="inno-summary"></p>
+    <h3>Приклади застосування у публікаціях за добу</h3>
+    <div class="technologies"></div>
+    <h3>Допомога рятувальникам</h3>
+    <div class="deliveries"></div>
+  </section>
+  <section class="sheet">
+    <h2>Соціальні мережі та інформаційні ризики</h2>
+    <table class="sm-platforms" aria-label="Публікації за платформами">
+      <thead><tr><th scope="col">Платформа</th><th scope="col">Публікації</th><th scope="col">Зафіксовані дані</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="reach note"></p>
+    <h3>Що відомо про тональність</h3>
+    <p class="tone-coverage"></p>
+    <p class="pn-empty"></p>
+    <p class="tone-note"></p>
+    <p class="pn-priority"></p>
+    <div class="pn-col"></div>
+    <div class="pn-col"></div>
+    <div class="risks"></div>
+    <h3>Російські медіа та окупаційні джерела</h3>
+    <div class="foreign"></div>
+  </section>
+</main>
+</body>
+</html>
