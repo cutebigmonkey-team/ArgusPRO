@@ -45,7 +45,8 @@ function registeredNotices(sources){
 // the registered publisher's exact address on the corresponding platform.
 const outlets=new Map([
   ['telegram',new Set(['ukrinform_news','zhytomir_info','ivisti','suspilnenews','suspilnekherson',
-    'suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa','suspilnelviv','suspilnesumy'])],
+    'suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa','suspilnelviv','suspilnesumy',
+    'suspilnechernihiv','ternopoliany_te_ua'])],
   ['threads',new Set(['@ukranewscom','@lviv_media'])],
 ]);
 function knownOutlet(source){
@@ -204,11 +205,13 @@ export function partnerDelivery(post,classified=false){
 }
 
 const innovation=/інноваці|нов[а-яіїєґ]+ технологі|(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
-// Keep the device, completed action and rescue context in the same sentence.
+// A separate fire-service inventory can follow an explicit crew count below.
 // Ukrainian "робота" alone can mean work.
 const rescueRobot=/(?<!\p{L})(?:(?:пожежн|рятувальн)(?:ого робота|ий робот|их роботів)|(?:firefighting|fire-fighting|rescue) robots?)(?!\p{L})/iu;
 const operation=/(?:гасіння|гасінні|пожеж[іуе]|пожежею|порятунк|евакуаці|гасили|extinguish|fighting a fire|rescue operation)/iu;
 const completedUse=/(?<!\p{L})(?:(?:залучи|застосува|використа|задія)(?:в|ла|ли|ло|но)|залучено|deployed|used)(?!\p{L})/iu;
+const equipmentList=/^(?:[1-9]\d{0,2}|дві|три|чотири|п[’ʼ']ять|шість|сім|вісім|дев[’ʼ']ять|десять)\s+одиниц(?:і|ь)\s+техніки\s+(?:та|і)$/iu;
+const fireCrew=/^(?:за даними ДСНС(?: [а-яіїєґ’ʼ'-]+){0,3},[ \t]+)?вогонь[ \t]+гасили[ \t]+(?:понад[ \t]+)?[1-9]\d{0,2}[ \t]+(?:рятувальників|вогнеборців)\.$/iu;
 function deployedRobot(line){
   const device=rescueRobot.exec(line);
   if(!device || !operation.test(line))return false;
@@ -217,6 +220,9 @@ function deployedRobot(line){
   // Avoid connecting an unrelated crew or a planned purchase to the verb.
   if(action.index<device.index){
     const modifiers=line.slice(action.index+action[0].length,device.index).trim();
+    if(equipmentList.test(modifiers))return /^залучили$/iu.test(action[0]) &&
+      /^пожежного робота$/iu.test(device[0]) &&
+      /^(?:[.!»”" )]*|[»”"],\s*[–—-]\s*(?:зазначили|повідомили) (?:рятувальники|вогнеборці)\.?)$/iu.test(line.slice(device.index+device[0].length));
     return !modifiers || modifiers.split(/\s+/).every(word=>
       /^(?:(?:модульн|наземн|нов|спеціальн|керован|дистанційн|українськ|перш)(?:ого|их|о)|двох|трьох|a|the|new|their|an|two|one|remote-controlled)$/iu.test(word));
   }
@@ -224,7 +230,23 @@ function deployedRobot(line){
   return !between || /^(?:[—–-]\s*такі сили|рятувальники|вогнеборці|ДСНС)$/iu.test(between);
 }
 export function innovationQuote(post){
-  return passages(post).find(line=>(innovation.test(line) || deployedRobot(line)) && !unconfirmed.test(line));
+  const single=passages(post).find(line=>(innovation.test(line) || deployedRobot(line)) && !unconfirmed.test(line));
+  if(single)return single;
+  // Only pair a crew statement and an immediate equipment list within
+  // one body paragraph. Never infer context from the title or another post.
+  const body=post.text || post.content;
+  if(typeof body!=='string' || !rescueRobot.test(body))return;
+  for(const paragraph of body.split(/[\r\n;]/u)){
+    const sentences=paragraph.trim().split(/(?<=[.!?])[ \t]+/u);
+    for(let i=1;i<sentences.length;i++){
+      const line=sentences[i];
+      if(!/^Залучили[ \t]+/iu.test(line) || !fireCrew.test(sentences[i-1]))continue;
+      const device=rescueRobot.exec(line);
+      if(!device || !equipmentList.test(line.slice('Залучили'.length,device.index).trim()))continue;
+      const quote=sentences[i-1]+' '+line;
+      if(!unconfirmed.test(quote) && deployedRobot(quote))return quote;
+    }
+  }
 }
 
 // Group only the examples. Keep every independent publication in the totals.
@@ -328,7 +350,8 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     }
     if(relevant){
       const source=mentions?registered(originalById.get(p.id)):'';
-      const official=p.origin==='dsns' || source==='https://t.me/centercounteringdisinformation' || source==='https://t.me/mvs_ukraine';
+      const official=p.origin==='dsns' || source==='https://t.me/centercounteringdisinformation' ||
+        source==='https://t.me/mvs_ukraine' || source==='https://t.me/spravdi';
       if(official && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності|(?:це|інформація є) (?:— )?фейк(?!\p{L})/iu.test(body) &&
           !/не спростув|не спростов|це (?:— )?фейк\?/iu.test(body)){
         rebuttals++;
