@@ -56,3 +56,19 @@ test('MAX only accepts public channel addresses, never private invites, bots or 
     'https://user@max.ru/News','https://max.ru/'+('x'.repeat(65))])assert.throws(()=>sourceAddress(address),Error,address);
   assert.throws(()=>sourceAddress('https://whatsapp.com/channel/1234'));
 });
+
+test('MAX is selectable before source sync and receives real archive rows only once',()=>{
+  const get=(api,path)=>JSON.parse(api(path)).body;
+  const preview=createWorkspaceData({items:[]},null,[]);
+  const path='/api/posts?pagination=cursor&origin=general&platform=max&limit=50';
+  assert.deepEqual(get(preview,'/api/platforms').platforms.filter(p=>p.id==='max'),[{id:'max',label:'MAX'}]);
+  assert.deepEqual(get(preview,path).posts,[]);
+  assert.deepEqual(get(preview,'/api/sources').sources,[]);
+  const channel={id:'channel',name:'Desk',platform:'max',url:'https://max.ru/Desk',origin:'general'};
+  const row={id:'max:desk/AbCd_01-XyZ',platform:'max',source_id:channel.id,origin:'general',
+    text:'Verified public item',published_at:'2026-12-09T11:45:00Z',url:channel.url+'/AbCd_01-XyZ'};
+  const live=createWorkspaceData({items:[row,row]},null,[channel]);
+  assert.deepEqual(get(live,'/api/platforms').platforms.filter(p=>p.id==='max'),[{id:'max',label:'MAX'}]);
+  assert.deepEqual(get(live,path).posts.map(p=>p.id),[row.id]);
+  assert.deepEqual(get(live,path.replace('platform=max','platform=rutube')).posts,[]);
+});
