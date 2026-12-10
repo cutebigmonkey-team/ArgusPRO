@@ -3,6 +3,20 @@ on:
   push:
     paths:
       - 'ops/collect/cloud_provider_chain.py'
+      - 'ops/collect/apify_catalog.py'
+      - 'ops/collect/apify_facebook_posts.py'
+      - 'ops/collect/apify_vk_posts.py'
+      - 'ops/collect/apidojo_x_lite.py'
+      - 'ops/collect/apify_actor_slot.py'
+      - 'ops/collect/test_apify_catalog.py'
+      - 'ops/collect/test_apify_facebook_posts.py'
+      - 'ops/collect/test_apify_vk_posts.py'
+      - 'ops/collect/test_apidojo_x_lite.py'
+      - 'ops/collect/test_apify_actor_slot.py'
+      - 'ops/collect/test_cloud_checkpoint_batch.py'
+      - 'ops/collect/test_facebook_cloud_binding.py'
+      - 'ops/collect/browser_public.py'
+      - 'ops/collect/test_browser_live_selection.py'
       - 'ops/collect/cloud-provider-actors.json'
       - 'ops/collect/test_cloud_provider_chain.py'
       - 'ops/collect/validate_cloud_providers.py'
@@ -22,10 +36,25 @@ on:
       - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
+      - 'ops/hostless/test_social_budget_forwarding.py'
       - '.github/workflows/cloud-providers.yml'
   pull_request:
     paths:
       - 'ops/collect/cloud_provider_chain.py'
+      - 'ops/collect/apify_catalog.py'
+      - 'ops/collect/apify_facebook_posts.py'
+      - 'ops/collect/apify_vk_posts.py'
+      - 'ops/collect/apidojo_x_lite.py'
+      - 'ops/collect/apify_actor_slot.py'
+      - 'ops/collect/test_apify_catalog.py'
+      - 'ops/collect/test_apify_facebook_posts.py'
+      - 'ops/collect/test_apify_vk_posts.py'
+      - 'ops/collect/test_apidojo_x_lite.py'
+      - 'ops/collect/test_apify_actor_slot.py'
+      - 'ops/collect/test_cloud_checkpoint_batch.py'
+      - 'ops/collect/test_facebook_cloud_binding.py'
+      - 'ops/collect/browser_public.py'
+      - 'ops/collect/test_browser_live_selection.py'
       - 'ops/collect/cloud-provider-actors.json'
       - 'ops/collect/test_cloud_provider_chain.py'
       - 'ops/collect/validate_cloud_providers.py'
@@ -45,6 +74,7 @@ on:
       - 'ops/drive/test_publish.py'
       - 'ops/hostless/worker.py'
       - 'ops/hostless/test_worker.py'
+      - 'ops/hostless/test_social_budget_forwarding.py'
       - '.github/workflows/cloud-providers.yml'
   workflow_dispatch:
 permissions:
@@ -66,7 +96,7 @@ jobs:
         working-directory: ops/collect
         env:
           PYTHONPATH: .:../drive:../hostless:../local-storage
-        run: python -m unittest -v test_cloud_provider_chain test_apify_instagram_pilot test_apify_store_vk test_comment_cloud test_publish test_indexed_journal
+        run: python -m unittest -v test_apify_catalog test_apify_facebook_posts test_apify_vk_posts test_apidojo_x_lite test_apify_actor_slot test_cloud_checkpoint_batch test_facebook_cloud_binding test_browser_live_selection test_cloud_provider_chain test_apify_instagram_pilot test_apify_store_vk test_comment_cloud test_publish test_indexed_journal
       - name: Fixture validation matrix
         working-directory: ops/collect
         run: python validate_cloud_providers.py
@@ -74,7 +104,7 @@ jobs:
         working-directory: ops/hostless
         env:
           PYTHONPATH: .:../collect:../drive:../local-storage
-        run: python -m unittest test_worker -v
+        run: python -m unittest test_worker test_social_budget_forwarding -v
       - name: Actor package sanity
         run: |
           python - <<'PY'

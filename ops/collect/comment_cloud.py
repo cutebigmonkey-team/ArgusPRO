@@ -401,6 +401,13 @@ def _run_provider(label, base, token, tool, post):
     from apify_store_vk import known_actor
     if known_actor(actor):
         return result(status='partial',reason='store_comments_from_verified_posts_only'), {}
+    if tool == 'apify':
+        from apify_catalog import _adapter
+        from apidojo_x_latest import ACTORS as bulk_x_actors
+        if _adapter(platform, actor) is not None or (platform == 'x' and actor in bulk_x_actors):
+            # These contracts collect posts and verified attached comments.
+            # A post URL with guessed comment flags is not a comments adapter.
+            return result(status='partial',reason='comments_from_verified_posts_only'), {}
     if not base or not token:
         return result(status='failed', reason=f'{label}_not_configured'), {}
     if not actor:

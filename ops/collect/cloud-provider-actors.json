@@ -26,7 +26,7 @@
       "apify_secondary": "apify/facebook-posts-scraper",
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
-      "comments": true,
+      "comments": false,
       "free_tier_usd_per_result": 0.005,
       "max_usd_per_run": 0.05,
       "notes": "Official public posts Actor. Apify-first; Oracle/native reserve. Free plan ~$0.005/post."
@@ -54,16 +54,16 @@
       "notes": "Native TikTok collector stays primary. Apify/Oracle only escalate on native failure."
     },
     "x": {
-      "id": "apidojo~tweet-scraper",
-      "actor_id": "61RPP7dywgiy0JPD0",
+      "id": "apidojo~twitter-scraper-lite",
+      "actor_id": "nfp1fpt5gUlBwPcor",
       "crawlee_name": "argus-x-public",
-      "apify_secondary": "apidojo/tweet-scraper",
+      "apify_secondary": "apidojo/twitter-scraper-lite",
       "pricing": "PAY_PER_EVENT",
       "anonymous_public": true,
-      "comments": true,
-      "free_tier_usd_per_result": 0.0004,
+      "comments": false,
       "max_usd_per_run": 0.02,
-      "notes": "Anonymous startUrls/twitterHandles. Free plan may throttle; budget fail-closed to Oracle/native."
+      "notes": "Public monitoring-compatible profile search. Native/Oracle first; one query per run under the unchanged $0.02 ceiling and shared ledger. Direct tweet lookup exceeds this cap and stays on free readers.",
+      "mode": "fallback"
     },
     "vk": {
       "id": "piotrv1001~vk-posts-scraper",
@@ -112,7 +112,6 @@
     ],
     "apify_primary_platforms": [
       "facebook",
-      "x",
       "vk",
       "ok",
       "threads"
@@ -127,6 +126,6 @@
     ]
   },
   "coverage_math": {
-    "note": "Free Apify ~$5/mo. Cap monthly_usd at 4.50 and pace 48 daily runs shared by posts and comments. TikTok stays native-first. Instagram uses Native+Oracle only (no Apify). Exhausted credits fail closed to Oracle then native. Comments never get a separate Apify purse."
+    "note": "Shared posts/comments budget and configured prepaid ceiling remain unchanged. Native/Oracle sustain the five-minute source checks; paid Actors are selective fallbacks or explicitly configured primary readers. X Lite admits one profile query under $0.02; empty runs can charge. Budget exhaustion always retains free/native collection."
   }
 }

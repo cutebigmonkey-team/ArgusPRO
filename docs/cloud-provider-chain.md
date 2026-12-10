@@ -1,108 +1,115 @@
-# Crawlee Cloud → Apify → ARGUS (seven platforms)
+# Public social collection: native readers, Oracle and bounded Apify
 
-Strict scope: **Facebook, Instagram, Threads, TikTok, X, VK, Odnoklassniki** only.
-Telegram, YouTube, RSS, websites and every other collector stay on their existing
-ARGUS paths with no migration.
+This documents the collector changes prepared on 2026-12-09 for **Facebook,
+Instagram, TikTok, X and VK**. Production freshness and archive delivery still
+require validation on the deployed revision. Threads and OK retain their
+existing paths; Telegram, YouTube, RSS and website collectors are outside this change.
 
-## Provider priority
+The supplied [social-media-scraping-apis repository](https://github.com/cporter202/social-media-scraping-apis)
+is a catalog of hosted APIs/Actors. It informed provider selection and contract
+checks; ARGUS does not install it as a scraping engine. Actor-specific adapters
+use public content without social-platform accounts, cookies or login sessions.
+Existing Apify and Oracle service tokens authorize those services only.
 
-1. **Crawlee Cloud** (primary) — Apify-compatible HTTPS API on your infrastructure.
-2. **Apify Creator Plan** (secondary) — `api.apify.com`, subject to daily run **and**
-   monthly USD budgets.
-3. **Existing ARGUS collectors** — unchanged fallback (embed/remaining/browser/…).
+## Platform behavior
 
-No social-media accounts, cookies, login sessions or platform credentials are used.
-Only Actor-platform API tokens (Crawlee Cloud / Apify) are accepted.
-
-## Crawlee Cloud verification
-
-| Check | Result |
+| Platform | Implemented contract and operational behavior |
 | --- | --- |
-| Upstream repo | https://github.com/crawlee-cloud/crawlee-cloud |
-| License | MIT |
-| Preferred zero-cost host | Oracle Always Free Ampere A1 (2 OCPU / 12 GB ARM64) |
-| Hostless as runtime | **Incompatible** (needs Docker runner + PG/Redis/MinIO) |
-| Hostless as API client | Compatible via forwarded tokens when flag is on |
-| `run-sync-get-dataset-items` | Not implemented upstream; ARGUS uses run+dataset fallback |
-| ARM64 Actors | Cheerio-only packages (Playwright Chrome images are amd64-only) |
+| Facebook | `apify/facebook-posts-scraper` (`KoJrdxJCTtpon81KY`): `startUrls`, a **per-page** `resultsLimit`, and `captionText=false`. A shared UTC ISO cutoff uses the oldest confirmed source checkpoint with a five-minute overlap, only when every batched page has a valid checkpoint. Groups/events remain on Oracle/native readers. Returned post ownership must match the requested page; an unmatched single-source response is not accepted automatically. |
+| Instagram | The existing `apify_instagram_pilot.py` calls **`apify/instagram-post-scraper`**, ID `nH2AHrwxeTRJoN5hX`; the generic Instagram entry in the JSON catalog does not replace this live adapter. Native/Oracle collection precedes the pilot, which checks public accessibility before reserving credit. Per-source checkpoints now survive batching. Its existing limits remain: three sources, three posts total, at most $0.01/run, and verified recent comments already attached to returned posts. |
+| TikTok | The existing `clockworks/free-tiktok-scraper` (`OtzYfK1ndEGdwWFKQ`) and `ARGUS_APIFY_TIKTOK_CLOCKWORKS_POSTS` switch remain unchanged. Native collection stays first. The exact paid posts path uses latest profile videos, excludes pinned posts, and disables download/comment add-ons. Browser-result selection now considers confirmed publication dates before applying the output limit, so an old pinned card cannot displace an already-returned newer post. |
+| X | The default pin is now `apidojo/twitter-scraper-lite` (`nfp1fpt5gUlBwPcor`), with native/Oracle collection before this paid fallback. One public-profile query, `Latest` sorting, at most three tweets, checkpoint overlap of five minutes, and a 48-hour fallback window. The $0.02/run ceiling admits one documented $0.016 standard query. Direct tweet lookups cost $0.05 and stay with free readers; this path starts no separate paid comment requests. |
+| VK | The existing `piotrv1001/vk-posts-scraper` (`bUcMrU3xeDZXF3JfP`) now has its own adapter: `targets`, `maxPosts` per target, total `maxItems`, optional checkpoint-based `publishedAfter`, and `includeProfile=false`. Only verified `type=post` rows become posts; owner, wall/post IDs and publication time must agree. Live calls exclude pinned posts. `ARGUS_APIFY_VK_INCLUDE_COMMENTS=1` enables verified attached comment/reply rows, capped at five per post within the same budget. |
 
-Oracle deploy: `ops/crawlee-cloud/deploy/oracle/` (`CREATE_INSTANCE.txt`, `bootstrap.sh`).
-Actor sources: `ops/crawlee-cloud/actors/` and Apify Creator mirrors in `ops/apify-actors/`.
+Facebook and VK retain their configured Apify-first cloud paths, followed by
+Oracle/native fallback. Explicit environment settings can override provider
+priority; the X activation notes below address previously deployed overrides.
 
-## 988 sources × 5-minute target × 80 Apify runs
+For all five platforms, browser results are deduplicated and ordered by confirmed
+publication time before the live output limit. Undated observations keep their
+existing meaning; collection time is never promoted to publication time.
 
-Target catalog size is **988** (FB/IG/Threads/TikTok/X/VK/OK). Collection coalesces
-same-platform sources into Actor batches (`ARGUS_CLOUD_ACTOR_BATCH_SIZE`, default 12).
-Crawlee Cloud is primary. Apify is selective: daily run budget is paced across the UTC
-day so early cycles cannot burn all 80 runs; each Apify call also reserves
-`ARGUS_APIFY_RESERVE_USD_PER_RUN` against the $83 monthly cap before launch.
+## Per-source outcomes and recovery
 
-## Enable on Hostless (after live validation + release approval)
+Coalescing preserves a separate archive checkpoint and receipt for each source.
+A peer's successful response cannot mark another page as checked successfully.
+Only matched output contributes to that source's posts and comments. Sources
+deferred by a budget, interval, unsupported target type or occupied provider slot
+remain visible in their own outcomes and retain the appropriate free fallback.
 
-```bash
-ARGUS_CLOUD_PROVIDERS=1
-ARGUS_CRAWLEE_CLOUD_BASE_URL=https://<your-crawlee-cloud>/v2
-ARGUS_CRAWLEE_CLOUD_TOKEN=<crawlee-cloud-token>
-ARGUS_SOURCE_ACTOR_TOKEN=<apify-token>          # optional secondary
-ARGUS_APIFY_DAILY_RUN_BUDGET=80                 # run-count guardrail
-ARGUS_APIFY_MONTHLY_USD_BUDGET=83               # monetary guardrail (required)
-ARGUS_CLOUD_ACTOR_THREADS=<username>~argus-threads-public
-ARGUS_CLOUD_ACTOR_INSTAGRAM=...
-# facebook tiktok x vk ok likewise
-```
+An empty successful Actor run is **unconfirmed coverage**, not proof that a
+publisher has no new posts. Likewise, a batch containing only posts older than
+the confirmed archive head is marked stale and can continue to Oracle/native
+recovery. Publisher access restrictions and rate-limit responses remain distinct.
 
-Actor ids may also be set in `ops/collect/cloud-provider-actors.json`. Empty ids
-skip that provider for the platform and continue the chain.
+## Shared budget controls
 
-The Hostless worker forwards these values to collector children **only** when
-`ARGUS_CLOUD_PROVIDERS=1`. Drive OAuth, database URLs, X/VK bearers and other
-social secrets remain isolated.
+The checked-in fallback defaults in `ops/collect/cloud-provider-actors.json` are:
 
-## Exact secrets to configure
+| Setting | Pinned default |
+| --- | ---: |
+| `ARGUS_APIFY_MONTHLY_USD_BUDGET` | $4.50 |
+| `ARGUS_APIFY_DAILY_RUN_BUDGET` | 48 runs/day, shared by posts and comments |
+| `ARGUS_APIFY_MIN_INTERVAL_SECONDS` | 600 seconds per paid source |
+| `ARGUS_CLOUD_ACTOR_BATCH_SIZE` | 6 sources; exact adapters may admit fewer |
+| `ARGUS_CLOUD_ACTOR_BATCH_WAIT_SECONDS` | 1.5 seconds |
+| X exact-adapter run ceiling | $0.02 |
+| Instagram pilot run ceiling | $0.01 |
 
-### A. Cursor / this agent (for live probes)
+These are code defaults, **not the account balance or a replacement for the
+approved production budget**. Preserve the actual deployed allowance and any
+lower limits; do not increase budgets, enable top-ups or buy a plan for this change.
+Hostless forwards valid configured budget and platform settings to collector
+children. Explicit zero/invalid monetary limits fail closed rather than falling
+back to a larger default.
 
-Add as Cloud Agent secrets (never paste into chat):
+The persistent ledger at `ARGUS_APIFY_BUDGET_DSN` reserves spend before launch;
+`maxTotalChargeUsd` also bounds each paid run. Successful empty catalog runs are
+conservatively accounted at the reserved ceiling because query/start events can cost money. Ambiguous timeouts,
+lost responses and invalid output keep the reservation rather than trigger a
+second paid POST. Comments do not get a separate allowance.
 
-1. `ARGUS_CRAWLEE_CLOUD_BASE_URL` — `https://<host>/v2`
-2. `ARGUS_CRAWLEE_CLOUD_TOKEN` — Crawlee Cloud API token
-3. `ARGUS_SOURCE_ACTOR_TOKEN` — Apify Creator API token (secondary)
-4. `ARGUS_APIFY_MONTHLY_USD_BUDGET` — `83`
-5. `ARGUS_APIFY_DAILY_RUN_BUDGET` — `80` (optional; default 80)
-6. `ARGUS_CLOUD_ACTOR_{FACEBOOK,INSTAGRAM,THREADS,TIKTOK,X,VK,OK}` — Actor ids
+The 300-second source-check interval is a scheduling target. Finite paid budgets,
+provider limits and source accessibility prevent a five-minute freshness SLA from
+being inferred from that interval. Native/Oracle checks remain available when the
+paid allowance is exhausted; actual source coverage must be measured.
 
-### B. Hostless / Render production worker
+## X activation and concurrency
 
-Same names as environment variables on the existing Hostless service. Do **not**
-enable `ARGUS_CLOUD_PROVIDERS=1` until validation reports live posts and you approve
-release. Keep Drive/DB secrets unchanged.
-
-### C. Infrastructure you must provision (external)
-
-1. Approve and create persistent Crawlee Cloud host (existing VPS or paid DO).
-2. Confirm Apify Creator Plan is active and monthly spend cap ≤ $83.
-3. Push Actors with `ops/crawlee-cloud/deploy/push_actors.sh`.
-4. Redeploy Hostless image from the approved SHA with secrets above.
-
-## Validation before production
+Use the existing deployment and credentials. For a runtime that has old overrides:
 
 ```bash
-# Fixture / isolation check (no tokens required)
-python ops/collect/validate_cloud_providers.py
-
-# Optional live probe when tokens + Actor ids are configured
-ARGUS_CLOUD_PROVIDERS=1 \
-ARGUS_CRAWLEE_CLOUD_BASE_URL=... ARGUS_CRAWLEE_CLOUD_TOKEN=... \
-ARGUS_SOURCE_ACTOR_TOKEN=... ARGUS_APIFY_MONTHLY_USD_BUDGET=83 \
-python ops/collect/validate_cloud_providers.py
+ARGUS_APIFY_ACTOR_X=apidojo~twitter-scraper-lite
+ARGUS_CLOUD_MODE_X=fallback
 ```
 
-Do not deploy with the flag enabled until the report shows successful posts for
-the platforms you configured. Unconfigured Actors leave those platforms on the
-existing ARGUS collectors automatically.
+Alternatively, remove `ARGUS_APIFY_ACTOR_X` to use the new pin, after checking that
+`ARGUS_CLOUD_ACTOR_X` is not another legacy Store-Actor override. Setting an empty
+override disables the provider; it does not select the pin. The explicit fallback
+mode matters when an existing `ARGUS_CLOUD_APIFY_PRIMARY` still lists `x`.
+The old `apidojo/tweet-scraper` rejects this monitoring use case; an explicit legacy
+override now produces `actor_monitoring_unsupported` without spending.
 
-## Scheduling
+X Lite acquires a nonblocking PostgreSQL transaction advisory slot before checking
+for remote `READY,RUNNING,TIMING-OUT,ABORTING` runs and reserving credit. The slot is
+held by the actual request thread, so coroutine cancellation cannot release it
+while its HTTP work is still running. An occupied/unavailable slot, active remote
+run or unverified remote response defers the source without a paid launch. SQLite
+locking is for local tests; production uses the existing shared ledger database.
 
-The Hostless 300-second poll target (`ops/hostless/planning.py`) is unchanged.
-Cloud Actor calls are capped (`max_posts`, sync timeout) so a single source cannot
-exhaust the five-minute window alone.
+## Verification and references
+
+Contract and regression tests cover source attribution, per-page limits, budget
+boundaries, timestamp handling, batching, cancellation and provider-slot behavior.
+They do not establish that a deployed provider has delivered a fresh post. The
+remaining production check is a bounded live run tied to the deployed revision,
+source-specific receipts and the resulting archive/feed records.
+
+- [Facebook input contract](https://apify.com/apify/facebook-posts-scraper/input-schema)
+- [Instagram Post Scraper input](https://apify.com/apify/instagram-post-scraper/input-schema)
+- [Existing Clockworks TikTok input](https://apify.com/clockworks/free-tiktok-scraper/input-schema)
+- [X Lite pricing and restrictions](https://apify.com/apidojo/twitter-scraper-lite)
+- [Legacy X bulk-Actor restrictions](https://apify.com/apidojo/tweet-scraper)
+- [Existing VK input contract](https://apify.com/piotrv1001/vk-posts-scraper/input-schema)
+- [Apify run cost cap](https://docs.apify.com/api/v2/actors-runs-post)
+- [Apify active-run filtering](https://docs.apify.com/api/v2/actors-runs-get)

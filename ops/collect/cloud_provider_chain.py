@@ -1,8 +1,9 @@
 """Selective cloud Actors for public social sources.
 
-Facebook / X / VK / OK / Threads: Apify-first when configured, then Oracle
+Facebook / VK / OK / Threads: Apify-first when configured, then Oracle
 (Crawlee light-http), then native. TikTok keeps the native collector primary and
-only escalates to Oracle/Apify on failure.
+only escalates to Oracle/Apify on failure. X uses native/free readers first and
+a bounded monitoring-compatible Actor when those cannot return public posts.
 
 No social-media accounts, cookies, or platform logins. Actors are invoked through
 Apify-compatible HTTP APIs. Crawlee Cloud is mostly Apify v2 compatible, but it
@@ -258,18 +259,23 @@ def apify_min_interval_seconds():
 
 def max_usd_per_run(platform=None):
     """Hard ceiling forwarded to Apify as maxTotalChargeUsd for one Actor run."""
-    raw = os.getenv('ARGUS_APIFY_MAX_USD_PER_RUN')
-    if raw is not None:
-        if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', raw or ''):
-            return 0.0
-        return float(raw)
+    ceilings = []
+    keys = ['ARGUS_APIFY_MAX_USD_PER_RUN']
     if platform:
-        key = 'ARGUS_APIFY_MAX_USD_PER_RUN_' + platform.upper()
-        plat = os.getenv(key)
-        if plat is not None:
-            if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', plat or ''):
+        keys.append('ARGUS_APIFY_MAX_USD_PER_RUN_' + platform.upper())
+    for key in keys:
+        raw = os.getenv(key)
+        if raw is not None:
+            if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,4})?', raw or ''):
                 return 0.0
-            return float(plat)
+            value = float(raw)
+            if not math.isfinite(value):
+                return 0.0
+            ceilings.append(value)
+    if ceilings:
+        # A general cap must never override a tighter platform cap or its zero.
+        return min(ceilings)
+    if platform:
         pinned = (PINS.get('actors', {}).get(platform) or {}).get('max_usd_per_run')
         if isinstance(pinned, (int, float)):
             return float(pinned)
@@ -677,9 +683,12 @@ def _facebook_numeric_identity(url):
             return None
         if parts.path == '/profile.php':
             return (owner[0], '') if not post else None
-        if len(post) == 1 and re.fullmatch(r'[0-9]{1,30}', post[0]):
+        if len(post) == 1 and re.fullmatch(r'(?:[0-9]{1,30}|pfbid[A-Za-z0-9]{1,145})', post[0]):
             return (owner[0], post[0])
         return None
+    profile = re.fullmatch(r'/([0-9]{1,30})/?', parts.path)
+    if profile:
+        return profile[1], ''
     match = re.fullmatch(r'/([0-9]{1,30})/posts/([A-Za-z0-9_-]{3,150})/?', parts.path)
     return match.groups() if match else None
 
@@ -709,9 +718,129 @@ def _instagram_row_matches(source, raw):
     return len(names) <= 1
 
 
+def _facebook_numeric_author_matches(owner, url, raw):
+    """Bind a numeric Page source to a named post using returned author evidence."""
+    named = re.fullmatch(r'/([A-Za-z0-9_.-]+)/(?:posts|videos|permalink|reel|reels)/.+', urlsplit(url).path)
+    if not named or named[1].isdigit():
+        return False
+    publisher = named[1].lower()
+    named_proof = numeric_proof = False
+    for field in ('user', 'author'):
+        author = raw.get(field)
+        if not isinstance(author, dict):
+            continue
+        author_id = author.get('id')
+        if author_id is not None and (type(author_id) not in (str, int)
+                or str(author_id) != owner):
+            return False
+        profiles = [author[key] for key in ('profileUrl', 'url') if author.get(key)]
+        for profile in profiles:
+            try:
+                parsed = urlsplit(profile)
+                if (parsed.scheme != 'https' or _canonical_host(parsed.netloc) != 'facebook.com'
+                        or parsed.username or parsed.password or parsed.port is not None or parsed.fragment):
+                    return False
+            except (ValueError, TypeError):
+                return False
+            numeric = _facebook_numeric_identity(profile)
+            if numeric:
+                if numeric != (owner, ''):
+                    return False
+                numeric_proof |= author_id is not None
+            elif parsed.path.rstrip('/').lower() == '/' + publisher and not parsed.query:
+                named_proof |= author_id is not None
+            else:
+                return False
+    if raw.get('facebookId') is not None and str(raw['facebookId']) != owner:
+        return False
+    # The official Actor returns both a numeric user profile and a numeric
+    # topLevelUrl for its named pfbid URL. Require that second post binding.
+    top = None
+    if isinstance(raw.get('topLevelUrl'), str):
+        try:
+            parsed = urlsplit(raw['topLevelUrl'])
+            if parsed.scheme != 'https' or parsed.query or parsed.fragment:
+                return False
+            top = _facebook_numeric_identity(raw['topLevelUrl'])
+        except ValueError:
+            return False
+    post_id = raw.get('postId')
+    top_proof = bool(top and top[0] == owner and re.fullmatch(r'[0-9]{1,30}', top[1])
+                     and type(post_id) in (str, int) and top[1] == str(post_id))
+    if raw.get('topLevelUrl') is not None and not top_proof:
+        return False
+    return named_proof or numeric_proof and top_proof
+
+
+def _facebook_row_matches(source, raw):
+    """Bind posts to the exact publisher/group; request echoes are not authors."""
+    from social_links import identity
+    url = _raw_post_url(raw)
+    actual = identity(url)
+    if not actual or actual['platform'] != 'facebook':
+        return False
+    requested = identity(source['url'])
+    if requested and requested['canonical_key'] != actual['canonical_key']:
+        return False
+    target = _facebook_numeric_identity(source['url'])
+    if target:
+        numeric = _facebook_numeric_identity(url)
+        if numeric:
+            return bool(numeric[1] and numeric[0] == target[0]
+                        and (not target[1] or target == numeric))
+        return not target[1] and _facebook_numeric_author_matches(target[0], url, raw)
+    source_path = urlsplit(source['url']).path.rstrip('/').lower()
+    row_path = urlsplit(url).path.rstrip('/').lower()
+    if source_path in {'/profile.php', '/story.php', '/permalink.php'}:
+        return False
+    group = re.fullmatch(r'/groups/([a-z0-9_.-]+)(?:/(?:posts|permalink)/[a-z0-9_-]+)?', source_path)
+    if group:
+        return bool(re.fullmatch(r'/groups/' + re.escape(group[1])
+                                 + r'/(?:posts|permalink)/[a-z0-9_-]+', row_path))
+    seed = re.fullmatch(r'/([a-z0-9_.-]+)(?:/(?:posts|videos|permalink|reel|reels)/[a-z0-9_-]+)?', source_path)
+    if not seed or seed[1] in {'groups', 'posts', 'videos', 'reel', 'reels', 'watch', 'photo', 'photo.php'}:
+        return bool(requested and requested['canonical_key'] == actual['canonical_key'])
+    owner = seed[1]
+    if row_path.startswith('/groups/'):
+        return False
+    named = re.fullmatch(r'/([a-z0-9_.-]+)/(?:posts|videos|permalink|reel|reels|photos)/.+', row_path)
+    if named and not named[1].isdigit():
+        # An explicit foreign permalink wins over copied request/owner hints.
+        return named[1] == owner
+    names = set()
+    for field in ('ownerUsername', 'username', 'authorUsername', 'pageUsername', 'profileUsername'):
+        value = raw.get(field)
+        if isinstance(value, str) and re.fullmatch(r'@?[A-Za-z0-9_.-]+', value):
+            names.add(value.lstrip('@').lower())
+    authors = [raw.get(field) for field in ('author', 'user')]
+    if raw.get('ownerUrl'):
+        authors.append({'profileUrl': raw['ownerUrl']})
+    for author in authors:
+        if not isinstance(author, dict):
+            continue
+        for key in ('username', 'userName', 'screen_name'):
+            value = author.get(key)
+            if isinstance(value, str) and re.fullmatch(r'@?[A-Za-z0-9_.-]+', value):
+                names.add(value.lstrip('@').lower())
+        profile = author.get('profileUrl') or author.get('url')
+        if isinstance(profile, str):
+            try:
+                parsed = urlsplit(profile)
+            except ValueError:
+                continue
+            handle = parsed.path.strip('/').lower()
+            if (parsed.scheme in {'http', 'https'} and _canonical_host(parsed.netloc) == 'facebook.com'
+                    and re.fullmatch(r'[a-z0-9_.-]+', handle) and not handle.isdigit()
+                    and handle != 'profile.php'):
+                names.add(handle)
+    return names == {owner}
+
+
 def _row_matches_source(platform, source, raw):
     if platform == 'instagram':
         return _instagram_row_matches(source, raw)
+    if platform == 'facebook':
+        return _facebook_row_matches(source, raw)
     url = _raw_post_url(raw)
     if not url:
         # Some Actors return id-only rows; allow single-source ownership via author fields.
@@ -746,23 +875,6 @@ def _row_matches_source(platform, source, raw):
         if slug and (slug in row_path or slug in owners):
             return True
         return False
-    if platform == 'facebook':
-        target = _facebook_numeric_identity(source['url'])
-        if target:
-            actual = _facebook_numeric_identity(_raw_post_url(raw) or '')
-            return bool(actual and actual[1] and actual[0] == target[0] and (not target[1] or target == actual))
-        if source_path in {'/profile.php', '/story.php', '/permalink.php'}:
-            return False
-        slug = source_path.strip('/').split('/')[0].lower()
-        if slug and (slug in row_path or slug in owners):
-            return True
-        # story.php / permalink.php need owner binding for batch safety.
-        query = urlsplit(url).query.lower()
-        if slug and re.search(r'(story\.php|permalink\.php|/posts/|/reel/|/videos?/)', f'{row_path}?{query}'):
-            return slug in owners
-        if not source_path or source_path == '/':
-            return True
-        return source_path in row_path or row_path in source_path
     if platform == 'tiktok':
         handle = source_path.strip('/').lstrip('@').split('/')[0].lower()
         if handle and (
@@ -996,11 +1108,18 @@ def _generic_post(platform, source, raw):
     path = urlsplit(url).path
     query = urlsplit(url).query
     extracted = None
+    if platform == 'facebook':
+        from social_links import identity
+        found = identity(url)
+        if found:
+            extracted = found['canonical_key'].partition(':')[2]
     for pattern in (
         r'/posts/([A-Za-z0-9_-]+)', r'/reel/([A-Za-z0-9_-]+)', r'/p/([A-Za-z0-9_-]+)',
         r'/status/(\d+)', r'/video/(\d+)', r'/wall(-?\d+_\d+)', r'/topic/(\d+)',
         r'story_fbid=(\d+)', r'fbid=(\d+)', r'[?&]id=(\d+)',
     ):
+        if extracted:
+            break
         match = re.search(pattern, path + '?' + query)
         if match:
             extracted = match.group(1)
@@ -1212,7 +1331,7 @@ def _owns_reserve_post(source, raw):
         return False
 
 
-async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False, recovering_ids=(), instagram_heads=None):
+async def try_provider(name, base, token, sources, limit, *, strict_oracle_tiktok=False, recovering_ids=(), instagram_heads=None, profile_heads=None):
     if isinstance(sources, dict):
         sources = [sources]
     platform = sources[0]['platform']
@@ -1223,6 +1342,10 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
     }
     from apify_store_vk import maybe_collect as collect_named_store
     exact=await collect_named_store(name,base,token,actor,sources,limit,attempt)
+    if exact is not None:
+        return exact
+    from apify_catalog import maybe_collect as collect_catalog_actor
+    exact = await collect_catalog_actor(name, base, token, actor, sources, limit, attempt, heads=profile_heads)
     if exact is not None:
         return exact
     # Instagram uses the fixed posts actor and the shared budget ledger.
@@ -1243,6 +1366,11 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
         return {s['id']: [] for s in sources}, attempt
     import apidojo_x_latest
     pinned_x = name == 'apify' and platform == 'x' and actor in apidojo_x_latest.ACTORS
+    if pinned_x and depth.live_polling():
+        # This bulk Actor explicitly disallows repeated small monitoring jobs.
+        # Keep explicit overrides visible, but spend nothing on an invalid use.
+        attempt['status'] = 'actor_monitoring_unsupported'
+        return {s['id']: [] for s in sources}, attempt
     pinned_tiktok = (name == 'apify' and base == apify_base()
                      and _uses_clockworks_tiktok_posts(platform, actor))
     charge = max_usd_per_run(platform) if name == 'apify' else None
@@ -1250,7 +1378,6 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
     now, floor = None, None
     try:
         if pinned_x:
-            import depth
             now=datetime.now(timezone.utc)
             body,floor=apidojo_x_latest.prepare(sources,limit,now,backfill=depth.mode.get()=='backfill')
         elif pinned_tiktok:
@@ -1300,7 +1427,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
         if name == 'crawlee_cloud':
             data, outcomes = _oracle_source_outcomes(platform, sources, data)
         # Exact vendors must prove publisher identity from output, not the request.
-        if len(sources) == 1 and not (pinned_x or pinned_tiktok or strict_oracle_tiktok or recovering_ids):
+        if len(sources) == 1 and platform != 'facebook' and not (pinned_x or pinned_tiktok or strict_oracle_tiktok or recovering_ids):
             seed = sources[0]
             seed_path = urlsplit(seed['url']).path.strip('/')
             seed_owner = seed_path.lstrip('@').split('/')[0]
@@ -1322,10 +1449,7 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 matched = [row for row in data if _owns_reserve_post(source, row)]
             else:
                 matched = [row for row in data if isinstance(row, dict) and _row_matches_source(platform, source, row)]
-                if (not matched and len(sources) == 1 and platform != 'instagram' and not (
-                    platform == 'facebook' and urlsplit(source['url']).path.rstrip('/').lower()
-                    in {'/profile.php', '/story.php', '/permalink.php'}
-                ) and not (platform == 'facebook' and _facebook_numeric_identity(source['url']))):
+                if not matched and len(sources) == 1 and platform not in {'instagram', 'facebook'}:
                     matched = [row for row in data if isinstance(row, dict)]
             items = normalize_rows(platform, source, matched, limit, name, actor)
             if pinned_tiktok or pinned_x:
@@ -1494,6 +1618,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
         proof = {'strict_oracle_tiktok': True} if not allow_paid and platform == 'tiktok' else {}
         if platform == 'instagram' and name == 'apify' and live_heads:
             proof['instagram_heads'] = live_heads
+        elif platform in {'facebook', 'vk', 'x'} and name == 'apify' and live_heads:
+            proof['profile_heads'] = live_heads
         deadline = depth.source_deadline.get()
         recovering = {s['id'] for s in remaining if by_source[s['id']]}
         if not allow_paid and live_heads:
@@ -1607,6 +1733,11 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
                 size = min(size, capacity)
     if platform == 'x':
         import apidojo_x_latest
+        import apidojo_x_lite
+        if apidojo_x_lite.known_actor(actor_id(platform)):
+            # Each query has its own fixed charge. Keep source accounting exact;
+            # the durable Actor slot leaves concurrent peers on free fallback.
+            size = 1
         if actor_id(platform) in apidojo_x_latest.ACTORS:
             # The Latest actor rejects a payload mixing handles and direct posts.
             try:
@@ -1654,6 +1785,12 @@ async def collect(source, limit, *, crawlee_token=None, apify_token=None, allow_
             future = loop.create_future()
             gate['sources'].append(source)
             gate['futures'][source['id']] = future
+        if head:
+            previous = gate['live_heads'].get(source['id'])
+            # Each caller has its own ContextVar. Keep its acknowledged head
+            # before the leader dispatches; a duplicate must not rewind it.
+            if not previous or datetime.fromisoformat(head) > datetime.fromisoformat(previous):
+                gate['live_heads'][source['id']] = head
         ready = len(gate['sources']) >= size
         if ready:
             # Seal before another waiter can overfill this batch.
