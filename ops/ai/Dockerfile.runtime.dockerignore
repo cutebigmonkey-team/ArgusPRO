@@ -17,6 +17,7 @@
 !ops/ai/typesafe.py
 !ops/ai/supabase-prod-ca-2021.pem
 !ops/drive/assessment_evidence.py
+!ops/drive/assessment_reobservation.py
 !ops/drive/drive_store.py
 !ops/drive/feed_journal.py
 !ops/drive/push_provenance.py

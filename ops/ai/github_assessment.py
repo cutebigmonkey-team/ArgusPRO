@@ -11,6 +11,7 @@ import budget_supervisor as budget
 import continuous_budget as policy
 import live_admission_runner as admission
 import live_consumer as consumer
+import live_score_export as exporter
 from live_no_spend_preflight import read_only
 from live_queue import canonical, seal, sha
 from drive_store import valid_id
@@ -94,6 +95,9 @@ def validate_hashes(values):
 
 
 def run_worker(mode, hashes):
+    # The publisher settles verified receipts only in a keyless, non-sending job.
+    if mode == 'publish' and any(os.getenv(name) for name in (*exporter.TRANSPORT, 'TYPESAFE_API_KEY')):
+        raise ValueError('publisher_transport_binding')
     model = policy.model_for_hash(hashes[5])
     folder = valid_id(os.environ['ARGUS_DRIVE_FOLDER_ID'])
     if policy.digest(folder.encode()) != sha(os.environ['ARCHIVE_FOLDER_SHA256']):
@@ -118,17 +122,16 @@ def run_worker(mode, hashes):
     receipts = budget.receipt_store(store, create=False)
     review = budget.consumer_review(hashes, store.root, receipts.root)
     os.environ.update({
-        consumer.FLAG: '1', consumer.EGRESS_FLAG: '1', consumer.PERMIT_FLAG: '1', consumer.RECURRING: '1',
+        consumer.RECURRING: '1',
         consumer.PREFIX+'SEAL': canonical(review).decode(), consumer.PREFIX+'SEAL_SHA256': seal(review),
         consumer.PREFIX+'MODEL_CONFIG': canonical(model).decode(),
         consumer.PREFIX+'ARCHIVE_FOLDER_ID': store.root, consumer.PREFIX+'RECEIPTS_FOLDER_ID': receipts.root,
     })
     if mode == 'publish':
-        from live_score_export import publish
         usage = dict(count=0, input_tokens=0, output_tokens=0)
         try:
             with closing(consumer.connect(review)) as db:
-                count = publish(db,review,store,receipts,model,usage=usage)
+                count = exporter.publish(db,review,store,receipts,model,usage=usage)
         finally:
             # A later export failure can follow a successful immutable readback.
             # One microdollar per thousand tokens equals one nanodollar per token.
@@ -136,6 +139,7 @@ def run_worker(mode, hashes):
                               'tariff_cost_nano_usd': usage['input_tokens'] * policy.PRICE}))
         print(json.dumps({'status':'scores_published','count':count}))
         return 0
+    os.environ.update({consumer.FLAG: '1', consumer.EGRESS_FLAG: '1', consumer.PERMIT_FLAG: '1'})
     if mode == 'consumer-batch':
         return consumer_batch()
     return consumer.main(['--once'])

@@ -24,18 +24,18 @@ class QueueSelection(unittest.TestCase):
         self.db.create_function('mod', 2, lambda n, d: n % d)
 
     def add(self, ident, platform='telegram', source='a', age=1, state='ready',
-            fence=0, lease=None, request=None):
+            fence=0, lease=None, request=None, sequence=1):
         binding = json.dumps({'post_id': platform+':fixture', 'source_id': source})
         self.db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)',
-                        (ident, fence, binding, NOW-age, 1, 'p', 'm', state, request, lease))
+                        (ident, fence, binding, NOW-age, sequence, 'p', 'm', state, request, lease))
 
-    def pick(self, recurring=True, dsns=()):
+    def pick(self, recurring=True, dsns=(), mentions=None):
         adapter = Mock()
         adapter.execute.return_value.fetchone.return_value = None
         review = {'policy_sha256':'p', 'model_sha256':'m'}
         if recurring:
             review['format'] = 'argus-typesafe-consumer-recurring-v1'
-        claim_fresh(adapter, review, dsns)
+        claim_fresh(adapter, review, dsns, mentions)
         query, args = adapter.execute.call_args.args
         # Run the actual candidate SELECT. SQLite supplies equivalent clock and
         # JSON functions. Locking and the lease UPDATE require PostgreSQL.
@@ -46,6 +46,32 @@ class QueueSelection(unittest.TestCase):
         query = query.replace("interval '90 seconds'", '90').replace('%s', '?')
         row = self.db.execute(query, args).fetchone()
         return row[0] if row else None
+
+    def test_direct_mentions_share_turns_in_both_feeds_without_starving_ordinary_rows(self):
+        mentions = []
+        for source in ('dsns', 'general'):
+            self.add(source+'-ordinary', source=source, age=10, sequence=1)
+            self.add(source+'-new', source=source, age=1, sequence=9)
+            for i in range(3):
+                mentions.append(source+'-'+str(i))
+                self.add(mentions[-1], source=source, age=2+i, sequence=7-i)
+        dsns = ('telegram:dsns',)
+        for suffix in ('0', '1', 'ordinary', '2', 'new'):
+            for source in ('dsns', 'general'):
+                key = self.pick(dsns=dsns, mentions=mentions)
+                self.assertEqual(key, source+'-'+suffix)
+                self.db.execute("UPDATE jobs SET state='completed', fence=fence+1 WHERE job_key=?", (key,))
+
+    def test_hint_cannot_cross_age_turn_or_promote_unavailable_or_latched_jobs(self):
+        self.add('completed', state='completed', fence=1)
+        self.add('fresh-mention')
+        self.add('older', age=DAY+3)
+        self.add('already-paid', age=DAY+1, state='leased', request='latched', lease=NOW-1)
+        self.add('unavailable', age=DAY+1, state='leased', lease=NOW+1)
+        self.add('held', age=DAY+1, state='leased', lease=NOW-DAY-1+REPORT_WINDOW_SECONDS+2)
+        hints = ('completed','fresh-mention','already-paid','unavailable','held')
+        self.assertEqual(self.pick(mentions=hints), 'older')
+        self.assertEqual(self.pick(recurring=False, mentions=('older',)), 'fresh-mention')
 
     def test_uneven_feeds_take_turns_without_repaying_historical_skew(self):
         for i in range(38):
