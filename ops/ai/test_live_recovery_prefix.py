@@ -120,6 +120,74 @@ class PrefixRecovery(unittest.TestCase):
         self.assertEqual((len(self.db.records),self.db.insert_attempts), (1203,1203))
         self.assertTrue(all(self.db.records[key] == value for key,value in retained.items()))
 
+    def test_second_slice_mixed_historical_page_keeps_observations_and_exact_boundary(self):
+        # Scale the shared row horizon to two pages. The first slice commits
+        # normally. The second previously fell back to an oversized whole tail.
+        pages = [self.add(i, count=4, legacy=i in (3, 5)) for i in range(1, 7)]
+        self.prime_edges()
+        limit = self.budget(pages=2)
+        with patch.object(recovery, 'MAX_BYTES', limit), patch.object(recovery, 'MAX_ROWS', 8), \
+             patch.object(recovery, 'LEGACY_MAX_ROWS', 8), patch.object(egress, 'MAX_ROWS', 8), \
+             patch.object(egress, 'process', side_effect=AssertionError('provider path')):
+            for index, queued in ((1, 8), (3, 7), (5, 8)):
+                before = self.store.fetched
+                result = self.poll()
+                self.assertLessEqual(self.store.fetched - before, limit)
+                self.assertEqual((result['status'], result['queued']), ('committed', queued))
+                self.assertEqual(self.db.head, pages[index][0])
+                self.assertEqual(result.get('remaining_rows', 0), self.store.head['last'] - self.db.head['last'])
+                if index == 1:
+                    saved = next(iter(self.db.records))
+                    self.db.records[saved].update(state='uncertain', fence=7, latch='prior-unknown-request')
+                    retained = copy.deepcopy(self.db.records[saved])
+            self.assertEqual(self.poll()['status'], 'up_to_date')
+            self.assertEqual(self.db.records[saved], retained)
+            by_id = {r['ticket'][0]['post_id']: r['ticket'][0] for r in self.db.records.values()}
+            unreachable = pages[2][1][-1]['id']
+            self.assertEqual(set(by_id), {r['id'] for _, items in pages for r in items} - {unreachable})
+            self.assertEqual(self.db.insert_attempts, 23)
+            boundary = by_id[pages[4][1][-1]['id']]
+            self.assertEqual(self.store.head['last'] - boundary['page']['first'] + 1, 8)
+            self.assertEqual(boundary['format'], 'argus-typesafe-live-input-v1')
+            self.assertEqual(egress.revalidate(self.store, boundary, NOW)[0], pages[4][1][-1])
+
+    def test_crossing_slice_commits_only_distant_page_then_allows_real_recapture(self):
+        distant, old = self.add(1, count=4, legacy=True)
+        nearby, recent = self.add(2, count=4, legacy=True)
+        append(self.store, [dict(old[-1], views=17)])
+        self.prime_edges()
+        # Distant page starts nine rows back, although its legacy row is only
+        # six rows back. Egress checks the start of the page, not the row.
+        self.assertEqual(self.store.head['last'] - distant['first'] + 1, 9)
+        with patch.object(recovery, 'MAX_BYTES', self.budget(pages=2)), \
+             patch.object(recovery, 'MAX_ROWS', 8), patch.object(recovery, 'LEGACY_MAX_ROWS', 8), \
+             patch.object(egress, 'MAX_ROWS', 8):
+            result = self.poll()
+            self.assertEqual((self.db.head, result['queued'], result['remaining_rows']), (distant, 3, 5))
+            self.assertEqual({r['ticket'][0]['post_id'] for r in self.db.records.values()},
+                             {r['id'] for r in old[:-1]})
+            self.assertEqual(self.poll()['queued'], 5)
+            self.assertEqual(self.db.head, self.store.head)
+            by_id = {r['ticket'][0]['post_id']: r['ticket'][0] for r in self.db.records.values()}
+            self.assertEqual(by_id[recent[-1]['id']]['page'], nearby)
+            self.assertEqual(by_id[recent[-1]['id']]['format'], 'argus-typesafe-live-input-v1')
+            fresh = by_id[old[-1]['id']]
+            self.assertEqual((fresh['page'], fresh['format']), (self.store.head, recovery.REOBSERVED_FORMAT))
+            self.assertEqual(egress.revalidate(self.store, fresh, NOW)[0]['views'], 17)
+            self.assertEqual(self.db.insert_attempts, 8)
+
+    def test_smaller_recovery_slice_cannot_expire_reachable_legacy_proofs(self):
+        first, items = self.add(1, count=4, legacy=True)
+        self.add(2, count=4)
+        self.prime_edges()
+        self.assertEqual(recovery.LEGACY_MAX_ROWS, egress.MAX_ROWS)
+        with patch.object(recovery, 'MAX_ROWS', 4):
+            self.assertEqual(self.poll()['queued'], 8)
+        self.assertEqual(self.db.head, self.store.head)
+        tickets = {r['ticket'][0]['post_id']: r['ticket'][0] for r in self.db.records.values()}
+        self.assertEqual(tickets[items[-1]['id']]['page'], first)
+        self.assertEqual(egress.revalidate(self.store, tickets[items[-1]['id']], NOW)[0], items[-1])
+
     def test_legacy_in_last_dense_part_keeps_whole_tail_failure_and_zero_prefix_writes(self):
         self.add(1, legacy=True)
         for index in range(2,5):
