@@ -1031,7 +1031,24 @@ async function readLegacyAnalysis(snapshot) {
 export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}) {
   if (!snapshot) return null;
   const current=generation;
-  let base=null, live=null, legacyError;
+  // An access denial must stop the other reader before it publishes scores
+  // or adds evidence to a partial snapshot.
+  const stop=new AbortController();
+  signal=signal?AbortSignal.any([signal,stop.signal]):stop.signal;
+  signal.throwIfAborted();
+  let base=null, live=null, readError;
+  const failed=error=>{
+    signal.throwIfAborted();
+    // A 401 clears the session synchronously. Its sibling may observe the
+    // generation change before the original request finishes reading its error.
+    if(current!==generation && !token && !sessionToken && ![401,403].includes(error?.status))
+      error=Object.assign(new Error('Сеанс завершено.'),{status:401});
+    if(current!==generation || [401,403].includes(error?.status) || error?.name==='AbortError'){
+      stop.abort(error);
+      throw error;
+    }
+    readError??=error;
+  };
   const combined=()=>{
     if(!base)return live;
     if(!live)return base;
@@ -1042,21 +1059,24 @@ export async function readAnalysis(snapshot=cached?.value,{signal,onVerified}={}
       Date.parse(base.updated_at)>Date.parse(live.updated_at)?base.updated_at:live.updated_at};
   };
   const publish=()=>{
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if(current!==generation)throw new Error('Сеанс завершено.');
-    const value=combined();if(value)onVerified?.(value);
+    if(!onVerified)return;
+    const value=combined();if(value)onVerified(readError?{...value,incomplete:true}:value);
   };
   // Small receipt-verified scores must not wait for a large historical catalog.
   await Promise.all([
-    readLegacyAnalysis(snapshot).then(value=>{base=value;publish();}).catch(error=>{
-      if(current!==generation || [401,403].includes(error.status))throw error;
-      legacyError=error;
-    }),
+    readLegacyAnalysis(snapshot).then(value=>{base=value;publish();},failed),
     readVerifiedScores(snapshot,null,current,signal,value=>{live=value;publish();})
-      .then(value=>{live=value;publish();}),
+      .then(value=>{live=value;publish();},failed),
   ]);
+  signal.throwIfAborted();
+  if(current!==generation)throw new Error('Сеанс завершено.');
   const value=combined();
-  if(!value && legacyError)throw legacyError;
+  if(readError){
+    if(!value)throw readError;
+    return {...value,incomplete:true};
+  }
   return value;
 }
 async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
@@ -1097,7 +1117,7 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   const byId=new Map(snapshot.items.map(p=>[p.id,p]));
   const recovered=new Map();
   const assessments=Object.assign(Object.create(null),base?.assessments);
-  let updated=base?.updated_at||'', applied=false;
+  let updated=base?.updated_at||'', applied=false, fileError;
   const partial={...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,assessments,reports:[],updated_at:updated};
   const assertActive=()=>{
     signal?.throwIfAborted();
@@ -1115,14 +1135,22 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
         const bytes=await fetchBytes('files/'+f.id+'?alt=media',1024*1024);
         assertActive();
         if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
-        return JSON.parse(new TextDecoder().decode(bytes));
+        const score=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+        if(!score || typeof score!=='object' || Array.isArray(score))throw new Error('Невірний формат оцінки TypeSafe.');
+        return score;
       }));
-      assertActive();
-      const denied=results.find(r=>r.status==='rejected' && [401,403].includes(r.reason?.status));
+      const denied=results.find(r=>r.status==='rejected' && ([401,403].includes(r.reason?.status) || r.reason?.name==='AbortError'));
       if(denied)throw denied.reason;
+      assertActive();
       for(const [j,result] of results.entries()){
         assertActive();
-        if(result.status==='rejected')throw result.reason;
+        if(result.status==='rejected'){
+          // Receipts are independently authenticated. Retry this file on the
+          // next read without suppressing valid scores later in the list.
+          fileError??=result.reason;
+          partial.incomplete=true;
+          continue;
+        }
         cache.set(batch[j].name,result.value);
         yield result.value;
       }
@@ -1157,8 +1185,9 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
       // published row; only a newer receipt may replace a row recovered here.
       // Rows present before this read remain authoritative and unchanged.
       if((!post || (prior && scoreTime>prior.time)) && snapshot.partial===true){
-        const identities=new Set([row.id,...(row.identity_aliases||[])]);
-        if(snapshot.items.some(item=>item!==prior?.row && [item.id,...(item.identity_aliases||[])].some(id=>identities.has(id))))continue;
+        const ids=p=>[p.id,...(Array.isArray(p.identity_aliases)?p.identity_aliases:[])].filter(id=>typeof id==='string' && id.trim());
+        const identities=new Set(ids(row));
+        if(snapshot.items.some(item=>item!==prior?.row && item.platform===row.platform && ids(item).some(id=>identities.has(id))))continue;
         signal?.throwIfAborted();
         if(current!==generation)throw new Error('Сеанс завершено.');
         const at=prior?snapshot.items.indexOf(prior.row):-1;
@@ -1183,6 +1212,10 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   assertActive();
   const value=applied?{...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,
     assessments,reports:[],updated_at:updated}:base;
+  if(fileError){
+    if(!value)throw fileError;
+    return {...value,incomplete:true};
+  }
   combinedScores={key,base,snapshot,value};
   return value;
 }

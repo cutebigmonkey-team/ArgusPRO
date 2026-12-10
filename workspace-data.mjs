@@ -161,6 +161,46 @@ function cursorPage(rows,q,filterKey,saved,cache,estimated){
   return {posts:page.map(row=>row.p),totalMatched:ordered.length,
     nextCursor:lo+page.length<ordered.length?packCursor([2,scope,...page.at(-1).key]):null};
 }
+// The same publication can be observed in both feeds. Explicit aliases
+// may arrive on a later page and join two earlier groups. Resolve links
+// before dates or origins. Keep an original row for TypeSafe verification.
+export function uniqueArchivePosts(items,onIdentity) {
+  const links=new Map(), selected=new Map();
+  const valid=id=>typeof id==='string' && id.trim().length>0;
+  const key=(row,id)=>row.platform+':'+id;
+  const root=id=>{
+    let parent=id;
+    while(links.has(parent))parent=links.get(parent);
+    while(id!==parent){
+      const next=links.get(id);
+      links.set(id,parent);
+      id=next;
+    }
+    return parent;
+  };
+  for(const row of items){
+    if(row.sample || !valid(row.id) || !Array.isArray(row.identity_aliases))continue;
+    const group=root(key(row,row.id));
+    for(const alias of row.identity_aliases){
+      if(!valid(alias))continue;
+      const other=root(key(row,alias));
+      if(other!==group)links.set(other,group);
+    }
+  }
+  for(const row of items){
+    if(row.sample || !valid(row.id))continue;
+    const id=root(key(row,row.id)), prior=selected.get(id);
+    // Prefer newer observations. Break ties in archive order.
+    if(prior && Date.parse(prior.observed_at)>Date.parse(row.observed_at))continue;
+    selected.set(id,row);
+  }
+  if(onIdentity){
+    for(const [id,row] of selected)onIdentity(id,row);
+    for(const id of links.keys())onIdentity(id,selected.get(root(id)));
+  }
+  return [...selected.values()];
+}
+
 export function createWorkspaceData(snapshot, analysis = null, registered = [], published = null, preferences = {}) {
   const orderTime = value => {
     const time = Date.parse(value);
@@ -169,7 +209,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   const newest = field => (a,b) => orderTime(b[field]) - orderTime(a[field]);
   const unitIndex=createDsnsUnitIndex(registered);
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
-  const unique = [...new Map(snapshot.items.filter(p => !p.sample).map(p=>[p.id,p])).values()];
+  const unique = uniqueArchivePosts(snapshot.items);
   const posts = unique.map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
     const post=toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
@@ -214,7 +254,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     if(u.pathname==='/api/dsns/units')return JSON.stringify({status:200,body:{dsnsUnits:unitIndex.options}});
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
-    const generalFeed=u.pathname==='/api/posts'&&q.get('origin')==='general';
+    const generalFeed=q.get('origin')==='general' && (u.pathname==='/api/posts' ||
+      (u.pathname==='/api/analytics/summary' && q.get('includeUnmarked')==='1'));
     const unit=q.get('origin')==='dsns'?(q.get('unit')||''):'';
     const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].concat(unit?[unit]:[]).join('\0');
     let match=matchCache.get(filterKey);
@@ -283,8 +324,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       }
       case '/api/analytics/summary': {
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
-        const prepared=!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
-        if(prepared) {
+        const prepared=!generalFeed&&!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
+        // Recompute stale groupings after resolving aliases.
+        if(prepared && prepared.totalPosts===match.length &&
+          Array.isArray(prepared.postsByDay) && Array.isArray(prepared.platformBreakdown) &&
+          prepared.postsByDay.reduce((n,d)=>n+d.posts,prepared.undatedPosts)===match.length &&
+          prepared.platformBreakdown.reduce((n,d)=>n+d.count,0)===match.length) {
           body=structuredClone(prepared);
           Object.assign(body,metricSummary(match),{totalPosts:match.length,
             uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
@@ -295,7 +340,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         }
         const days = new Map(), byPlatform = new Map(), byRegion = new Map();
         for (const p of match) {
-          const date = publicationDay(p.publicationAt);
+          const date = p.publicationDay;
           if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.set(date, (days.get(date) || 0) + 1);
           byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
           if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
@@ -303,7 +348,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         body = {totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
           ...metricSummary(match),
           sentiment:{positive:0,neutral:0,negative:0},
-          undatedPosts:match.filter(p=>!publicationDay(p.publicationAt)).length,
+          undatedPosts:match.filter(p=>!p.publicationDay).length,
           postsByDay:continuousDays(days,q.get('from'),q.get('to')),
           platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
           regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};

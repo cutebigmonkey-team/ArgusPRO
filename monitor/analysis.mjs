@@ -8,7 +8,13 @@ export function validateAnalysis(value) {
 }
 export function assessment(analysis,id) {
   const row = analysis?.assessments?.[id];
-  return row?.status === 'completed' && row.version === 'argus-dsns-v1' ? row.assessments : null;
+  if(row?.status!=='completed' || row.version!=='argus-dsns-v1' ||
+    !row.assessments || typeof row.assessments!=='object' || Array.isArray(row.assessments))return null;
+  const values=row.assessments, tone=values.sentiment?.value;
+  // Reject malformed labels throughout the feed, topics and report evidence.
+  if(tone!=null && !['positive','neutral','negative','not_applicable'].includes(tone))
+    return {...values,sentiment:{value:null}};
+  return values;
 }
 export function rowChecksum(item,checksum) {
   const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?
@@ -53,7 +59,7 @@ export function enrichSummary(body, posts, analysis) {
     const sentiment = a.sentiment?.value;
     if (Object.hasOwn(body.sentiment,sentiment)) {
       body.sentiment[sentiment]++;
-      const day = days.get(publicationDay(post.publicationAt));
+      const day = days.get(post.publicationDay??publicationDay(post.publicationAt));
       if (day) day[sentiment]++;else body.undatedSentiment[sentiment]++;
     } else if (sentiment === 'not_applicable') counters.sentimentNotApplicable++;
     else counters.sentimentUncertain++;
@@ -70,9 +76,33 @@ export function enrichSummary(body, posts, analysis) {
       if (a[field]?.value === true) counters[key]++;
     if (a.risk?.value === 'high') counters.highRisk++;
   }
-  body.ai = {...counters,updatedAt:analysis?.updated_at || '',available:!!analysis};
+  const {positive,neutral,negative}=body.sentiment;
+  const sentimentClassified=positive+neutral+negative;
+  body.ai = {...counters,sentimentClassified,sentimentUnclassified:posts.length-sentimentClassified,
+    updatedAt:analysis?.updated_at || '',available:!!analysis};
   body.topics = [...topics.values()].sort((a,b) => b.count-a.count || a.topic.localeCompare(b.topic));
   body.topicSentiment=body.topics.map(t=>({...t,unknown:t.count-t.positive-t.neutral-t.negative-t.notApplicable}));
   if(unclassified.count)body.topicSentiment.push({...unclassified,unknown:0});
   return body;
+}
+
+// A failed refresh may have verified only a subset. Reuse ratings only
+// against the very same complete workspace snapshot, never across revisions.
+export function recoverArchiveScores(snapshot,workspace,partial){
+  const cached=workspace?.analysis;
+  if(!cached || workspace.snapshot!==snapshot || snapshot.partial || snapshot.live_degraded ||
+    (cached.snapshot_sha256 && cached.snapshot_sha256!==snapshot.snapshot_sha256))return partial;
+  if(!partial || partial===cached)return cached;
+  const assessments=Object.assign(Object.create(null),partial.assessments);
+  for(const [id,row] of Object.entries(cached.assessments || {})){
+    if(!assessment(cached,id))continue;
+    const next=assessments[id];
+    if(!Object.hasOwn(assessments,id) || (assessment(partial,id) &&
+        row.content_sha256===next.content_sha256 && Date.parse(row.updated_at)>Date.parse(next.updated_at)))
+      assessments[id]=row;
+  }
+  const latest=Date.parse(cached.updated_at);
+  const updated_at=Number.isFinite(latest) && !(Date.parse(partial.updated_at)>=latest)
+    ? cached.updated_at : partial.updated_at;
+  return {...partial,assessments,updated_at,reports:[]};
 }
