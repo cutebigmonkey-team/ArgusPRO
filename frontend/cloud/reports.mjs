@@ -1,6 +1,7 @@
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost} from './workspace-data.mjs';
 import {archiveReport,readReportComments} from './archive-report.mjs';
+import {publicationTime} from './analytics-date.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h',zvit:'7d'});
 const text = value => typeof value === 'string' ? value : '';
@@ -15,6 +16,22 @@ function reportFlag(stats,key,field=key) {
 }
 const staticDaily = '.doc-title,.doc-org,.sec-title,.card-lbl,.top5-label,.post-num,thead th,.rank,.spk-row-lbl,.pn-head,.pn-head-icon,.inno-row-icon,.inno-row-lbl,.partner-row-lbl,.enemy-sec-title,.enemy-row-icon,.enemy-row-lbl,.prop-num,.sm-platform-head,.sm-stat-lbl';
 const staticZvit = '.ph-dept,.ph-sub,.ph-title,.ph-num,.sec,.m-lbl,.nt-hd,thead th,.lbl,.ev-n,.risk-hd,.box-hd';
+
+// Only verified assessments of publications inside these two report windows
+// can change an already complete draft. Ignore catalog timestamps and unrelated
+// scores so routine workspace refreshes do not keep rebuilding the document.
+function reportScoreRevision({snapshot,analysis},cutoff) {
+  const end=cutoff.getTime(),start=end-7*86400000,rows=new Map();
+  for(const post of snapshot.items){
+    if(post.sample || !assessment(analysis,post.id))continue;
+    const at=publicationTime(post.published_at || post.publishedAt);
+    if(!Number.isFinite(at) || at<start || at>end){rows.delete(post.id);continue;}
+    const score=analysis.assessments[post.id];
+    rows.set(post.id,[score.content_sha256,score.updated_at,score.excerpt,
+      ...['topic','sentiment','risk','relevance','critical','complaint','resonance'].map(key=>score.assessments[key]?.value)]);
+  }
+  return JSON.stringify([...rows].sort(([a],[b])=>a.localeCompare(b)));
+}
 
 // Shared Drive reads may continue serving the workspace after this report stops waiting.
 function waitForReport(promise,ms,signal) {
@@ -571,6 +588,14 @@ export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
   let completeInput=null, resumeFromWorkspace=null, selectedPeriod='daily';
   const drafts=new Map();
+  const staleScores=candidate=>{
+    const prior=Date.parse(generated.inputs.analysis?.updated_at),next=Date.parse(candidate.analysis?.updated_at);
+    return Number.isFinite(prior) && Number.isFinite(next) && next<prior;
+  };
+  const freshScores=(candidate,cutoff)=>{
+    if(!candidate.analysis || staleScores(candidate))return false;
+    return reportScoreRevision(candidate,cutoff)!==generated.scoreRevision;
+  };
   return {
     update(s,a,{completeAt=0}={}) {
       snapshot=s;analysis=a;
@@ -693,7 +718,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               summary[name]={report:r,doc:fillReport(doc.cloneNode(true),name,r,inputs.snapshot,inputs.analysis)};
             }
             const next=begin();drafts.clear();
-            generated={inputs,summary,interim};
+            generated={inputs,summary,interim,scoreRevision:reportScoreRevision(inputs,now)};
             userDraft=false;showGenerated(period,next);
             if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded))resumeFromWorkspace?.();
           };
@@ -703,7 +728,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           resumeFromWorkspace=()=>{
             const ready=completeInput;
             if(!valid() || !ready || ready.completeAt<now.getTime() || !generated ||
-              (!completedFromWorkspace && !generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded) ||
+              (!generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded &&
+                (staleScores(ready) || !freshScores(ready,now) && !(completedFromWorkspace && ready.snapshot!==generated.inputs.snapshot))) ||
               (ready.snapshot===generated.inputs.snapshot && ready.analysis===generated.inputs.analysis))return;
             void templates.then(docs=>{
               if(!valid() || ready!==completeInput)return;
@@ -812,13 +838,14 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       edit.disabled=approve.disabled=print.disabled=true;
       openPeriod(selectedPeriod);
       // Navigation disconnects the original generation's view. Rebind an
-      // untouched partial draft to this mount and the same verified-completion
-      // path, retaining its original period cutoff without rereading the archive.
-      if(generated && (generated.inputs.snapshot.partial || generated.inputs.snapshot.live_degraded)){
+      // untouched draft for archive completion or newly verified scores, retaining
+      // its original period cutoff without rereading the archive or the provider.
+      if(generated){
         resumeFromWorkspace=()=>{
           const cutoff=new Date(generated.summary.daily.report.generated_at);
           if(current!==session || !title.isConnected || drafts.size || generationRequest ||
-              !completeInput || !Number.isFinite(cutoff.getTime()) || completeInput.completeAt<cutoff.getTime())return;
+              !completeInput || !Number.isFinite(cutoff.getTime()) || completeInput.completeAt<cutoff.getTime() ||
+              (!generated.inputs.snapshot.partial && !generated.inputs.snapshot.live_degraded && !freshScores(completeInput,cutoff)))return;
           void generate(cutoff);
         };
         resumeFromWorkspace();
