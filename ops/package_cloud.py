@@ -55,7 +55,7 @@ for path in sorted((web/'icons').glob('*.svg')): copy(path,'icons/'+path.name)
 copy(source/'workspace.html','index.html')
 for name in ('product-skin.css','login-globe.svg'): copy(source/name,name)
 copy(source/'argus-ai.mjs','argus-ai.mjs')
-for name in ('post-tone.mjs','post-tone-weights.mjs','workspace.mjs','account-form.mjs','workspace-data.mjs','dsns-units.mjs','workspace.css','mobile.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','typesafe-artifact.mjs','reports.mjs','daily-events.mjs','daily-content.mjs','daily-sources.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css','shell-load.mjs','runtime-perf.mjs','json-parse.mjs','archive-cache.mjs','feed-cache.mjs'): copy(source/name,name)
+for name in ('post-tone.mjs','post-tone-weights.mjs','workspace.mjs','account-form.mjs','workspace-data.mjs','dsns-units.mjs','workspace.css','mobile.css','drive.mjs','journal.mjs','catalog.mjs','analysis.mjs','typesafe-artifact.mjs','reports.mjs','daily-document.mjs','daily-events.mjs','daily-content.mjs','daily-sources.mjs','archive-report.mjs','analytics-date.mjs','keywords.mjs','comments.mjs','rag-chat.mjs','rag-chat.css','shell-load.mjs','runtime-perf.mjs','json-parse.mjs','archive-cache.mjs','feed-cache.mjs'): copy(source/name,name)
 for name in ('television.mjs','television.css','tv-core.mjs','tv-player.mjs','tv-catalog.json','tv-hls.js','tv-shaka.js'): copy(source/name,name)
 for name in ('tv-hls.js.LICENSE.txt','tv-shaka.js.LICENSE.txt'): copy(source/name,name)
 for name in ('maps.mjs','maps.css','maps-catalog.mjs','maps-core.mjs','maps-geo.mjs','media-map.mjs','maplibre-gl.js','maplibre-gl.css'): copy(source/name,name)
@@ -67,6 +67,8 @@ for name in ('daily.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'
 # A browser can keep yesterday's loader while Pages serves today's WASM.
 # Give the loader, its relative app.wasm and the ES module graph one release URL.
 assets=sorted(name for name in expected if '/' not in name and name not in {'sw.js'} and name.endswith(('.js','.wasm','.mjs','.css','.json','.svg')))
+# Keep the document layout and its renderer on the same release.
+assets.append('report-templates/daily.html')
 digest=hashlib.sha256()
 for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())

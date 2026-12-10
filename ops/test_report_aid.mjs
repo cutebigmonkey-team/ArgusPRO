@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {archiveReport,partnerDelivery,innovationQuote} from '../frontend/cloud/archive-report.mjs';
-import {fillReport} from '../frontend/cloud/reports.mjs';
+import {deliveryDetails,technologyDetails,safeUrl} from '../frontend/cloud/daily-document.mjs';
 
 const post=(text,fields={})=>({id:'rss:1',platform:'rss',origin:'general',text,
   url:'https://example.org/1',published_at:'2026-12-10T09:00:00Z',...fields});
@@ -100,32 +100,25 @@ test('collapse matching accounts of a deployment only in the innovation cards',(
   assert.deepEqual(result.evidence.innovation.sort(),[first.id,other.id,later.id]);
 });
 
-test('daily cards and donor summary retain labels and cite the source',()=>{
-  const field=()=>({childNodes:[{nodeType:3,textContent:''}],children:[],dataset:{}});
-  const group=selectors=>({querySelectorAll:key=>selectors[key]||[],querySelector:key=>selectors[key]?.[0]});
+test('daily paragraphs use verbatim delivery fields and preserve the origin of the evidence',()=>{
   for(const [text,donor,delivered,recipient] of [
     ['Рятувальники Кам’янця отримали генератор від італійських партнерів','італійських партнерів','генератор','Рятувальники Кам’янця'],
     [received,'благодійного фонду «Світло»','п’ять генераторів','ДСНС'],
-    ['ДСНС отримала гуманітарну допомогу.\nДонор: Фонд\nПередано: Генератор','Фонд','Генератор','—']]){
+    ['ДСНС отримала гуманітарну допомогу.\nДонор: Фонд\nПередано: Генератор','Фонд','Генератор',undefined]]){
     const items=[post(text),post(robot,{id:'rss:2'})],data=report(items);
-    const aid=group({'.partner-row-val':[field(),field(),field()],'.partner-donor-name':[field()],'.partner-sources a':[field()]});
-    const innovation=group({'.inno-row-content':[field(),field()],'.inno-dsns':[field()],'.inno-title':[field()]});
-    const doc={...group({'.partner-card':[aid],'.partner-sum-what':[field()],'.partner-sum-donor':[field()],
-      '.inno-card':[innovation],'.inno-summary':[field()],'.sm-platforms':[group({'.sm-platform-card':[{cloneNode:()=>({})}]})]}),
-      createTreeWalker:()=>({nextNode:()=>false})};
-    fillReport(doc,'daily',{...data,platform_metrics:{}},{items},null);
-    const value=(root,key,i=0)=>root.querySelectorAll(key)[i].childNodes[0].textContent;
-    assert.equal(value(aid,'.partner-donor-name'),donor);
-    assert.equal(value(doc,'.partner-sum-donor'),donor);
-    assert.equal(value(doc,'.partner-sum-what'),delivered);
-    assert.equal(value(aid,'.partner-row-val'),delivered);
-    assert.equal(value(aid,'.partner-row-val',1),recipient);
-    assert.equal(aid.querySelector('.partner-sources a').href,items[0].url);
-    assert.equal(value(innovation,'.inno-title'),robot);
-    assert.ok(value(doc,'.inno-summary').includes(robot));
-    assert.equal(value(innovation,'.inno-row-content',1),'—');
-    assert.equal(value(innovation,'.inno-dsns'),'—');
+    const aid=items.find(p=>p.id===data.evidence.partners[0]);
+    const delivery=deliveryDetails(aid,false);
+    assert.equal(delivery.donor,donor);
+    assert.equal(delivery.delivered,delivered);
+    assert.equal(delivery.recipient,recipient);
+    assert.equal(safeUrl(aid.url),items[0].url);
+    const technology=technologyDetails(items.find(p=>p.id===data.evidence.innovation[0]));
+    assert.equal(technology.title,robot);
+    assert.equal(technology.task,'Гасіння пожежі.');
+    assert.match(technology.use,/на навчаннях/);
   }
+  assert.equal(safeUrl('javascript:alert(1)'),'');
+  assert.equal(deliveryDetails(post('Партнери не подарували ДСНС генератор.'),false),null);
 });
 
 test('donor punctuation and social prefixes leave quoted evidence intact',()=>{
