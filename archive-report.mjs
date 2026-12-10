@@ -26,7 +26,37 @@ const rescueOperation=/рятувальн.{0,8}робот|(?:врятува[а-�
 
 // Match a real registry identity only. Source names, article URLs and
 // lookalike accounts on other platforms cannot establish newsroom ownership.
-const newsroom = value => typeof value==='string' && /^(?:media|змі|медіа)$/iu.test(value.trim());
+const newsroom = value => typeof value==='string' && /^(?:(?:(?:national|regional|local)_)?media|змі|медіа)$/iu.test(value.trim());
+function registeredNotices(sources){
+  const ids=new Map();
+  for(const source of sources){
+    if(source?.platform!=='telegram' || !source.id)continue;
+    if(ids.has(source.id)){ids.set(source.id,null);continue;}
+    ids.set(source.id,String(source.url||'').toLowerCase().replace(/\/$/,''));
+  }
+  return p=>{
+    if(p.platform!=='telegram' || p.source_match==='search_query_only' || p.capture_mode==='search_preview')return '';
+    const address=ids.get(p.source_id);
+    if(!address || (p.source_url && p.source_url.toLowerCase().replace(/\/$/,'')!==address))return '';
+    return address;
+  };
+}
+// Public newsroom profiles can arrive without category metadata. Match only
+// the registered publisher's exact address on the corresponding platform.
+const outlets=new Map([
+  ['telegram',new Set(['ukrinform_news','zhytomir_info','ivisti','suspilnenews','suspilnekherson',
+    'suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa','suspilnelviv','suspilnesumy'])],
+  ['threads',new Set(['@ukranewscom','@lviv_media'])],
+]);
+function knownOutlet(source){
+  if(!outlets.has(source?.platform) || source.origin==='dsns')return false;
+  try{
+    const url=new URL(source.url);
+    const origin=source.platform==='telegram'?/^https:\/\/t\.me$/u:/^https:\/\/(?:www\.)?threads\.(?:net|com)$/u;
+    return !url.username && !url.password && !url.search && !url.hash && origin.test(url.origin)
+      && outlets.get(source.platform).has(url.pathname.slice(1).replace(/\/$/,'').toLowerCase());
+  }catch{return false;}
+}
 function mediaLookup(sources){
   const byId=new Map(), byUrl=new Map();
   const add=(index,key,source)=>index.set(key,index.has(key)?null:source);
@@ -45,7 +75,8 @@ function mediaLookup(sources){
     const owners=Array.isArray(source?.references)
       ? source.references.filter(ref=>ref?.kind==='verified_public_profile' && ref.owner_kind) : [];
     if(owners.length)return owners.every(ref=>ref.owner_kind==='media');
-    return newsroom(source?.category) || newsroom(post.category);
+    return newsroom(source?.category) || newsroom(post.category) ||
+      (!source?.category && (!post.source_url || post.source_url===source?.url) && knownOutlet(source));
   };
 }
 
@@ -55,10 +86,11 @@ const regional=String.raw`(?:(?:начальник|начальниця|речн
 const office=String.raw`(?<role>${regional}|голова ДМС України|голова НПУ|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
 const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)`;
 const properName=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+$/u;
-const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила)`;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала)`;
+const broadcast=String.raw`(?:в|у) (?:прямому )?ефірі (?:телемарафону|[«“][^»”]{1,55}[»”])`;
 const statements=[
-  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} ${attribution}(?=[ ,:;.!?]|$)`,'giu'),
-  new RegExp(String.raw`(?<![\p{L}-])${attribution} ${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} (?:${broadcast} )?${attribution}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`(?<![\p{L}-])${attribution} (?:${broadcast} )?${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
 ];
 function attributedSpeakers(post){
   const found=new Map();
@@ -209,8 +241,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
   // The same archive identity can be visible in both feed views. Count the
   // latest non-sample row once, without modifying the verified source record.
-  const isMedia=mediaLookup(sources);
-  const posts=[...new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p])).values()].filter(p=>{
+  const isMedia=mediaLookup(sources), registered=registeredNotices(sources);
+  const originalById=new Map(snapshot.items.filter(p=>!p.sample).map(p=>[p.id,p]));
+  const posts=[...originalById.values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at || p.publishedAt);
     return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
@@ -220,7 +253,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const summary=enrichSummary({postsByDay:[]},posts,analysis);
   const {positive,neutral,negative}=summary.sentiment, classified=positive+neutral+negative;
   const percent=n=>classified?Math.round(1000*n/classified)/10:null;
-  const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[]};
+  const evidence={top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[],civilResponse:[]};
   const narratives={positive:new Map(),negative:new Map()};
   const informationRisks=[],reputationRisks=[];
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
@@ -285,10 +318,17 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       (p.origin==='dsns' || mentions || a?.relevance?.value===true);
     // Use attributed civil-protection notices and official corrections only.
     const emergencyService=/МЧС (?:России|РФ)|МЧС Москв/iu.test(p.sourceName);
-    if(emergencyService && /павод|затоплен|подтоплен|наводнен|пожар|эвакуаци/iu.test(body)
-      && evidence.civilEmergencies.length<5)evidence.civilEmergencies.push(p.id);
+    if(emergencyService && /павод|затоплен|подтоплен|наводнен|пожар|эвакуаци/iu.test(body)){
+      const response=passages(p).some(line=>/в результате обстрела|после обстрела|после атаки/iu.test(line) &&
+        /эвакуировали|оказали помощь|спасли людей|потушили пожар/iu.test(line) && !/не |якобы|[?]/iu.test(line));
+      const group=response?evidence.civilResponse:evidence.civilEmergencies;
+      if(group.length<(response?2:5))group.push(p.id);
+    }
     if(relevant){
-      if(p.origin==='dsns' && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності/iu.test(body)){
+      const source=mentions?registered(originalById.get(p.id)):'';
+      const official=p.origin==='dsns' || source==='https://t.me/centercounteringdisinformation' || source==='https://t.me/mvs_ukraine';
+      if(official && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності|(?:це|інформація є) (?:— )?фейк(?!\p{L})/iu.test(body) &&
+          !/не спростув|не спростов|це (?:— )?фейк\?/iu.test(body)){
         rebuttals++;
         if(/пропаганд|ворож.{1,12}медіа|російськ.{1,12}(?:медіа|канал)/iu.test(body) && evidence.officialCorrections.length<3)evidence.officialCorrections.push(p.id);
       }
@@ -355,7 +395,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   return {
     ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
-    statistics:{posts:posts.length,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+    statistics:{posts:posts.length,topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
       official_rebuttals:rebuttals,declaration_mentions:declarations,
       negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
