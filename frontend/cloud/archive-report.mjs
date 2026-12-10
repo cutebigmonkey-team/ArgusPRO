@@ -259,6 +259,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
   let sentimentNotApplicable=0;
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
+  const origins={general:0,dsns:0,unknown:0};
   const reportTopics=new Map();
   const addTopic=(topic,p,verified)=>{
     const group=reportTopics.get(topic) || {topic,count:0,post_id:p.id,verified:false};
@@ -276,6 +277,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
   const observedComments=Object.create(null);
   for(const p of posts) {
+    origins[p.origin]++;
     const archived=commentEvidence?.get(p.id);
     let observed=0;
     if(archived)for(const at of archived.values())if(at<=end && (start===null || at>=start))observed++;
@@ -395,7 +397,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   return {
     ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
-    statistics:{posts:posts.length,topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+    statistics:{posts:posts.length,origins,topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
       official_rebuttals:rebuttals,declaration_mentions:declarations,
       negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
