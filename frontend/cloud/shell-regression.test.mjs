@@ -317,7 +317,7 @@ test('home skeleton clears when the general feed-only preview is verified',async
   const {runInNewContext}=await import('node:vm');
   const start=workspace.indexOf('  archiveSnapshot() {');
   const end=workspace.indexOf('\n  logout(',start);
-  const context={initialFeedPending:true,onPostsRoute:()=>true,startupFeedCounts:null,activeSnapshot:{items:[]},archivePhase:'loading',archiveError:''};
+  const context={location:{hash:'#/'},initialFeedPending:true,onPostsRoute:()=>true,startupFeedCounts:null,activeSnapshot:{items:[]},archivePhase:'loading',archiveError:''};
   const archiveSnapshot=runInNewContext('({'+workspace.slice(start,end)+'}).archiveSnapshot',context);
   assert.equal(archiveSnapshot().phase,'loading');
   context.startupFeedCounts={general:0,dsns:4};
@@ -329,6 +329,64 @@ test('home skeleton clears when the general feed-only preview is verified',async
   context.initialFeedPending=false;
   context.archivePhase='error';
   assert.equal(archiveSnapshot().phase,'error');
+});
+
+test('Analytics waits for LIVE, redraws an unchanged base, and recovers from a failed replay',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
+  const base={items:[{id:'old'}],live_checkpoint:{last:1,sha:'a'.repeat(64)}};
+  const overlay={...base,items:[...base.items,{id:'new'}],liveSequence:2,live_sha256:'b'.repeat(64)};
+  const failed={...base,live_degraded:'page_read_http_503'};
+  for(const result of [base,overlay,failed,{...overlay,live_degraded:'gap'},new Error('offline')]){
+    let release,applied;
+    const pending=new Promise(resolve=>{release=resolve;});
+    const loaded=new Promise(resolve=>{applied=resolve;});
+    const draws=[];
+    const context={
+      location:{hash:'#/analytics'},generation:1,initialFeedPending:true,archiveDemanded:true,
+      activeSnapshot:{items:[]},archivePhase:'loading',archiveError:'',currentAnalysis:null,
+      hydrating:false,busy:false,analysisPending:false,lastDetails:Date.now(),status:{},
+      onFeedRoute:()=>false,onPostsRoute:()=>false,holdStartupPosts:()=>false,
+      drive:{readVerifiedBase:async()=>base,readArchive:async()=>{await pending;if(result instanceof Error)throw result;return result;}},
+      reports:{update(){}},feedUnread:{observe(){}},startFeedLoad:()=>({finish(){}}),
+      refreshAnalysis:async()=>{},clearStartupFeed(){},scheduleChrome(){},update:()=>applied(),
+      redraw:()=>draws.push(context.ArgusCloud.archiveSnapshot().phase),
+      response:()=>JSON.stringify({status:200,body:{totalPosts:0}}),
+    };
+    const {hydrate,refresh}=runInNewContext([
+      'globalThis.ArgusCloud={authenticated:true,keywords:{refresh(){}},',
+      section('  response(path) {','  logout('),'};',
+      section('function applyInitialArchive(','function clearStartupFeed('),
+      section('async function hydrateWorkspace(','function update(snapshot'),
+      section('async function refresh({scheduled','async function openAuthenticatedSession('),
+      '({hydrate:hydrateWorkspace,refresh})',
+    ].join('\n'),context);
+    const summary=()=>JSON.parse(context.ArgusCloud.response('/api/analytics/summary?origin=general&from=2026-12-10'));
+    const replay=hydrate(1);
+    await loaded;
+    assert.equal(context.activeSnapshot,base);
+    assert.deepEqual(draws,['loading']);
+    assert.equal(summary().status,503);
+    context.location.hash='#/reports';
+    assert.equal(context.ArgusCloud.archiveSnapshot().phase,'ready');
+    assert.equal(summary().status,200);
+    context.location.hash='#/analytics';
+    release();
+    await replay;
+    const error=result===failed || result instanceof Error;
+    assert.deepEqual(draws,['loading',error?'error':'ready']);
+    assert.equal(summary().status,error?503:200);
+    if(result instanceof Error || result===base){
+      context.drive.readArchive=async()=>{throw new Error('read failed');};
+      await refresh();
+      assert.equal(draws.at(-1),'error');
+      assert.equal(summary().status,503);
+      context.drive.readArchive=async()=>base;
+      await refresh();
+      assert.equal(draws.at(-1),'ready');
+      assert.equal(summary().status,200);
+    }
+  }
 });
 
 test('global feed notice removal cannot remove the loader owned by Comments',async()=>{

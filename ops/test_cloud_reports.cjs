@@ -95,6 +95,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
       assert.match(label,/«Всі пости» — 0 · «ДСНС ресурси» — 3 · Тональність щодо ДСНС визначено для 1 із 3\./);
     for(const label of [toneCases.single.header,toneCases.single.footnote]){
       assert.match(label,/Усього публікацій — 3/);
+      assert.match(label,/Загальний тон текстів \(оцінка моделі\)/);
       assert.match(label,/Без визначеної тональності — 2/);
     }
     assert.match(toneCases.single.footnote,/Позитивних — 0, нейтральних — 1, негативних — 0/);
