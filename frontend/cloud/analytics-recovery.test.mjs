@@ -236,3 +236,41 @@ test('live scores become usable while the legacy TypeSafe catalog is stalled',as
     assert.equal(value.assessments[row.id].status,'completed');assert.equal(finished,false);
   }finally{clearTimeout(timer);release();await reading;drive.clearSession();}
 });
+
+test('verified receipts are fetched four at a time and applied in source order, with no writes after cancellation',async t=>{
+  const folder='folder_ident_12345',owner='fixture-owner';
+  const items=Array.from({length:9},(_,i)=>({...row,id:'test:'+i}));
+  const files=items.map((post,i)=>{
+    const raw=JSON.stringify({post_id:post.id,version:'argus-dsns-v1',updated_at:'2026-12-09T17:00:00Z',
+      content_sha256:hash(JSON.stringify(sorted(post))),assessments:{sentiment:{value:'positive'}}});
+    const sum=hash(raw);
+    return {raw,file:{id:'verified_file_1234'+i,name:'typesafe-score-'+String(i+1).repeat(64)+'-'+sum+'.json',
+      sha256Checksum:sum,owners:[{permissionId:owner}],lastModifyingUser:{permissionId:owner}}};
+  });
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://argus.example.org');
+  let requests=0,active=0,peak=0,published=false;
+  const cancellation=new AbortController();
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'tester',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/typesafe-catalog.json')return Response.json({file:null});
+    if(path==='/api/drive/score-page')return Response.json({files:files.map(f=>f.file).reverse()});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    const i=files.findIndex(x=>path==='/api/drive/file/'+x.file.id+'/media');
+    if(i<0)throw new Error('Unexpected fixture request');
+    requests++;peak=Math.max(peak,++active);
+    await new Promise(resolve=>setTimeout(resolve,i%4===0?15:1));
+    if(!cancellation.signal.aborted)cancellation.abort();
+    active--;return new Response(files[i].raw);
+  });
+  const drive=await import('./drive.mjs?bounded-score-reads');await drive.passwordSignIn('tester','fixture');
+  t.after(()=>drive.clearSession());
+  await assert.rejects(drive.readAnalysis({items},{signal:cancellation.signal,onVerified:()=>{published=true;}}),{name:'AbortError'});
+  assert.equal(published,false);assert.equal(requests,4);
+  const result=await drive.readAnalysis({items});
+  assert.equal(peak,4);assert.equal(requests,13);
+  assert.deepEqual(Object.keys(result.assessments),items.map(p=>p.id));
+  await drive.readAnalysis({items});
+  assert.equal(requests,13);
+});

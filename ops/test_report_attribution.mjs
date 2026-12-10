@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {archiveReport} from '../frontend/cloud/archive-report.mjs';
+import {workspaceReportInputs} from '../frontend/cloud/reports.mjs';
+
+const now=new Date('2026-12-10T12:00:00Z');
+const post=(id,extra={})=>({id,platform:'telegram',origin:'general',published_at:'2026-12-10T09:00:00Z',
+  text:'ДСНС повідомила про навчання.',files:[],...extra});
+const report=(items,sources=[],period='24h')=>archiveReport({items},null,
+  {period,platform:'all',region:'all',dsns:false},now,sources);
+
+test('count newsroom mentions from explicit archive categories or exact same-platform registry identities',()=>{
+  const source={platform:'telegram',id:'registered',url:'https://t.me/outlet',
+    references:[{kind:'verified_public_profile',owner_kind:'media'}]};
+  const rows=[
+    post('byId',{source_id:source.id}), post('byURL',{source_url:source.url}),
+    post('archived',{category:' ЗМІ '}),post('known',{source_id:'known'}),
+    post('different',{platform:'facebook',source_url:source.url}),
+    post('differentId',{source_id:'other',source_url:source.url}),
+    post('lookalike',{source_name:source.id,url:source.url}),
+    post('query',{source_id:source.id,source_match:'search_query_only'}),
+    post('noMention',{category:'медіа',text:'Новини економіки.'}),
+    post('sample',{category:'media',sample:true}),
+  ];
+  const sources=[source,{platform:'telegram',id:'known',category:' Медіа '}];
+  const before=JSON.stringify({rows,sources});
+  for(const period of ['24h','7d']){
+    const r=report(rows,sources,period);
+    assert.equal(r.statistics.media_mentions_lower_bound,4);
+    assert.equal(r.statistics.media_articles,5);
+    assert.equal(r.statistics.sentiment_classified,0);
+    assert.ok(!JSON.stringify(r).includes(source.url));
+  }
+  assert.equal(JSON.stringify({rows,sources}),before);
+});
+
+test('ambiguous addresses and verified non-media profiles cannot become outlets',()=>{
+  const url='https://t.me/news';
+  const sources=[{id:'a',platform:'telegram',url,category:'media'},
+    {id:'b',platform:'telegram',url,references:[{kind:'verified_public_profile',owner_kind:'agency'}]}];
+  const r=report([post('ambiguous',{source_url:url}),post('agency',{source_id:'b',category:'ЗМІ'}),
+    post('other',{source_url:url+'/extra'}),post('unknown')],sources);
+  assert.equal(r.statistics.media_articles,0);
+  assert.equal(r.statistics.media_mentions_lower_bound,0);
+});
+
+test('extract all explicitly attributed speakers, at most once per role per post',()=>{
+  const title='Міністр внутрішніх справ Іван Коваль повідомив про подію.';
+  const quote='Про це заявила речниця ДСНС України Олена Кравчук.';
+  const rows=[post('both',{title,text:title+' '+quote+' '+quote,reach:120}),
+    post('other',{origin:'dsns',text:'Речниця ДСНС Олена Кравчук підкреслила важливість навчань.',reach:90}),
+    post('archive',{text:quote,published_at:'2026-12-06T12:00:00Z'})];
+  const daily=report(rows).speakers;
+  assert.equal(daily.length,2);
+  assert.deepEqual(daily[0],{role:'речниця ДСНС',name:'Олена Кравчук',count:2,
+    ids:['both','other'],reach_lower_bound:120});
+  assert.equal(daily[1].count,1);
+  assert.equal(report(rows,[],'7d').speakers[0].count,3);
+});
+
+test('regional speakers stay separate from central leadership and repeated mentions',()=>{
+  const rows=[
+    post('one',{text:'Начальник ГУ ДСНС у Харківській області Іван Коваль повідомив про навчання.'}),
+    post('two',{text:'Зазначив начальник Головного управління ДСНС України в Харківській області Іван Коваль.'}),
+    post('three',{text:'Речниця ГУ ДСНС України в м. Києві Олена Кравчук пояснила зміни.'}),
+    post('four',{text:'Речниця ГУ ДСНС у Львівській обл. Анна Рибак зазначила це.'}),
+    post('five',{text:'Речниця ДСНС у Черкаській області Анна Рибак зазначила це.'}),
+  ];
+  const speakers=report(rows).speakers;
+  assert.equal(speakers.length,4);
+  assert.equal(speakers[0].count,2);
+  assert.ok(speakers.every(s=>/ДСНС(?: України)? [ув] /u.test(s.role)));
+});
+
+test('reject unconnected names, negation, former officials and split-field attribution',()=>{
+  const rows=['Речниця ДСНС Олена Кравчук взяла участь у зустрічі.',
+    'Колишня речниця ДСНС Олена Кравчук зазначила це.',
+    'Не повідомив голова ДСНС Іван Коваль.',
+    'Речниця ДСНС Олена Кравчук не заявляла про це.',
+    'Про це заявила речниця ДСНС у коментарі.',
+    'Про це повідомила речниця ДСНС України Олена.',
+    'Про це повідомив екс-голова ДСНС Іван Коваль.',
+    'Лише речник пожежної команди Іван Коваль пояснив умови.'].map((text,i)=>post(String(i),{text}));
+  rows.push(post('separate',{title:'Голова ДСНС Іван Коваль',text:'Повідомив про навчання.'}));
+  assert.deepEqual(report(rows).speakers,[]);
+});
+
+const score=(value,updated_at)=>({status:'completed',version:'argus-dsns-v1',updated_at,
+  content_sha256:'b'.repeat(64),assessments:{sentiment:{value},topic:{value:'fire'}}});
+const previous='2026-12-10T09:01:00Z', latest='2026-12-10T09:02:00Z';
+const full={items:[post('a'),post('b'),post('c')],snapshot_sha256:'a'.repeat(64)};
+const cached={snapshot_sha256:full.snapshot_sha256,updated_at:latest,assessments:{
+  a:score('positive',latest),b:score('neutral',latest),c:score('negative',previous)}};
+const progress={snapshot_sha256:full.snapshot_sha256,updated_at:previous,assessments:{
+  b:score('negative',previous),c:score('positive',latest)}};
+const failed=async(_snapshot,{onVerified})=>{onVerified(progress);throw new Error('partial read');};
+function load(readAnalysis,snapshot=full,analysis=cached){
+  const reader=workspaceReportInputs({readArchive:async()=>snapshot,readAnalysis},()=>{});
+  return reader(()=>({snapshot:full,analysis}),true,null,new AbortController().signal,now);
+}
+
+test('failed score refresh preserves verified same-snapshot evidence and newest per-row revisions',async()=>{
+  const before=JSON.stringify({cached,progress});
+  const inputs=await load(failed);
+  assert.match(inputs.warning,/частину/);
+  assert.equal(inputs.analysis.updated_at,latest);
+  for(const period of ['24h','7d']){
+    const r=archiveReport(full,inputs.analysis,{period,platform:'all',region:'all'},now);
+    assert.deepEqual([r.statistics.assessed,r.statistics.positive,r.statistics.neutral,r.statistics.negative],[3,2,1,0]);
+    assert.equal(r.topics[0].count,3);
+  }
+  assert.equal(JSON.stringify({cached,progress}),before);
+});
+
+test('successful replacement, failed changed snapshot and authentication errors never resurrect ratings',async()=>{
+  assert.equal((await load(async()=>null)).analysis,null);
+  assert.equal((await load(async()=>progress)).analysis,progress);
+  for(const snapshot of [{...full},{...full,partial:true},{...full,live_degraded:'failure'}]){
+    const inputs=await load(failed,snapshot);
+    assert.ok(!inputs.analysis.assessments.a);
+  }
+  assert.equal((await load(failed,full,{...cached,snapshot_sha256:'d'.repeat(64)})).analysis,progress);
+  for(const status of [401,403]){
+    await assert.rejects(load(async()=>{throw Object.assign(new Error('unauthorized'),{status});}),{status});
+  }
+});

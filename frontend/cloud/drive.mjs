@@ -1099,15 +1099,37 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   const assessments=Object.assign(Object.create(null),base?.assessments);
   let updated=base?.updated_at||'', applied=false;
   const partial={...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,assessments,reports:[],updated_at:updated};
-  for(const f of trusted){
+  const assertActive=()=>{
     signal?.throwIfAborted();
     if(current!==generation)throw new Error('Сеанс завершено.');
-    let score=cache.get(f.name);
-    if(!score){
-      const bytes=await fetchBytes('files/'+f.id+'?alt=media',1024*1024);
-      if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
-      score=JSON.parse(new TextDecoder().decode(bytes));cache.set(f.name,score);
+  };
+  // Overlap bounded Drive reads, never their effects on recovered posts.
+  // A slow response must not decide the winner of a revision tie.
+  async function* verifiedFiles(){
+    const width=4;
+    for(let i=0;i<trusted.length;i+=width){
+      assertActive();
+      const batch=trusted.slice(i,i+width);
+      const results=await Promise.allSettled(batch.map(async f=>{
+        if(cache.has(f.name))return cache.get(f.name);
+        const bytes=await fetchBytes('files/'+f.id+'?alt=media',1024*1024);
+        assertActive();
+        if(await checksum(bytes)!==f.sha256Checksum)throw new Error('Змінилися дані оцінки TypeSafe.');
+        return JSON.parse(new TextDecoder().decode(bytes));
+      }));
+      assertActive();
+      const denied=results.find(r=>r.status==='rejected' && [401,403].includes(r.reason?.status));
+      if(denied)throw denied.reason;
+      for(const [j,result] of results.entries()){
+        assertActive();
+        if(result.status==='rejected')throw result.reason;
+        cache.set(batch[j].name,result.value);
+        yield result.value;
+      }
     }
+  }
+  for await(const score of verifiedFiles()){
+    assertActive();
     const scoreTime=Date.parse(score.updated_at);
     if(score.version!=='argus-dsns-v1' || !score.assessments || !Number.isFinite(scoreTime))continue;
     let post=byId.get(score.post_id), original=null;
@@ -1158,7 +1180,7 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
     onVerified?.(partial);
     applied=true;
   }
-  if(current!==generation)throw new Error('Сеанс завершено.');
+  assertActive();
   const value=applied?{...base,format:'argus-typesafe-v1',snapshot_sha256:snapshot.snapshot_sha256,
     assessments,reports:[],updated_at:updated}:base;
   combinedScores={key,base,snapshot,value};
