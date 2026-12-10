@@ -223,7 +223,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
   }
-  const platforms = [...new Set([...posts,...registered].map(p => p.platform))].sort()
+  // The initial snapshot may predate the first channel registration.
+  // Keep the selector available so selecting MAX can fetch its verified
+  // platform feed before the complete archive and registry have loaded.
+  const availablePlatforms = new Set(['max','rutube']);
+  for (const list of [posts,registered]) for (const row of list) availablePlatforms.add(row.platform);
+  const platforms = [...availablePlatforms].sort()
     .map(id => ({id,label:platformLabels.get(id) ?? id[0].toUpperCase() + id.slice(1)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
