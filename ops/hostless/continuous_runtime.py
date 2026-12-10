@@ -169,7 +169,7 @@ def run(w):
                            rows=boot['rows'],pages=int(fields.get('pages') or 0),
                            **{key:value for key,value in fields.items() if key not in ('rows','pages') and type(value) is int})
                     return
-                if phase in ('index_storage_configuration','index_storage_last_progress'):
+                if phase in ('index_storage_configuration','index_storage_last_progress','index_bootstrap_replay'):
                     w.emit(phase,elapsed_ms=elapsed,**{key:value for key,value in fields.items() if type(value) is int})
                     return
                 w.emit('memory_phase',phase=phase,elapsed_ms=elapsed,

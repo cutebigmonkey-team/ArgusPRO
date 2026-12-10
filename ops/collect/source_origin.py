@@ -20,6 +20,23 @@ def catalog_url(url):
         return None
 
 
+def channel_key(source):
+    # Preserve operator settings even for aliases of a shipped channel.
+    platform=source.get('platform')
+    if platform not in ('max','rutube'):
+        return None
+    identity=catalog_url(source.get('url'))
+    if not identity or identity[0]!=platform:
+        return None
+    path=urlsplit(identity[1]).path
+    if platform=='max':
+        from max_address import channel
+        handle=channel(source)
+        if handle:return (platform,handle.lower())
+    elif match:=re.fullmatch(r'/(?:channel|video/person)/([1-9][0-9]{0,17})',path):
+        return (platform,match[1])
+
+
 class SourceOrigins:
     def __init__(self, sources):
         self.by_id = {}
@@ -52,15 +69,21 @@ class SourceOrigins:
         return candidates.pop() if len(candidates) == 1 else 'unknown'
 
 
-def catalog_origins(store, *, register=False):
+def catalog_origins(store, *, register=False, site_sources=()):
     catalog = store.read_json('sources.json')
     shipped = json.loads(Path(__file__).with_name('sources.json').read_bytes())
+    # A newly submitted channel may already be leased before it is in
+    # sources.json. Only trust site rows from the supervisor, never the post.
+    submitted=[s for s in site_sources if s.get('platform') in ('max','rutube')
+               and s.get('id','').startswith('web-') and s.get('references')==[{'kind':'site_submission'}]]
     if catalog is None:
-        return SourceOrigins(shipped['sources'])
+        return SourceOrigins(shipped['sources']+submitted)
     # The normal writer commits the first package before refreshing sources.json in Drive.
     # Existing Drive decisions still take precedence for previously registered IDs.
     registered = {s['id'] for s in catalog['sources']}
-    additions = [s for s in shipped['sources'] if s['id'] not in registered and is_catalog_addition(s)]
+    channels={key for row in catalog['sources'] if (key:=channel_key(row))}
+    additions = [s for s in shipped['sources'] if s['id'] not in registered and is_catalog_addition(s)
+                 and channel_key(s) not in channels]
     if register and additions:
         registered_urls={catalog_url(s.get('url')) for s in catalog['sources']}
         if any(catalog_url(s['url']) in registered_urls for s in additions):
@@ -69,4 +92,4 @@ def catalog_origins(store, *, register=False):
         store.json('sources.json',updated,mutable=True)
         if store.read_json('sources.json')!=updated:
             raise ValueError('Source catalog registration readback failed')
-    return SourceOrigins(catalog['sources'] + additions)
+    return SourceOrigins(catalog['sources'] + additions + [s for s in submitted if s['id'] not in registered])

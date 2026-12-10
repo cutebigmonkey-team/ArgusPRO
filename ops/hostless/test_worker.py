@@ -14,6 +14,17 @@ from runtime_policy import require_cloud
 
 
 class WorkerSafety(unittest.TestCase):
+    def test_public_channel_aliases_respect_operator_disables(self):
+        shipped=worker.shipped_catalog()
+        for platform, alias, target in [
+                ('max','https://www.max.ru/MaSh/','https://max.ru/mash'),
+                ('rutube','https://rutube.ru/video/person/24141691/','https://rutube.ru/channel/24141691')]:
+            self.assertIn(target,{s['url'] for s in shipped['sources']})
+            operator={'id':'private','platform':platform,'url':alias,'enabled':False}
+            merged=worker.merge_catalog(shipped,{'sources':[operator]})
+            self.assertIn(operator,merged['sources'])
+            self.assertNotIn(target,{s['url'] for s in merged['sources']})
+
     def test_comments_progress_while_news_child_is_running(self):
         proc=Mock(returncode=0)
         proc.poll.side_effect=[None,None,0]

@@ -34,6 +34,40 @@ class IndexedJournalTests(unittest.TestCase):
             'checked_at':'2026-11-13T10:00:02Z','seconds':1,'attempts':[]}
         return package
 
+    def test_channel_posts_and_live_max_receipt_survive_readback_and_restart(self):
+        sources=[
+            {'id':'web-abcdefghij','platform':'max','url':'https://max.ru/Desk',
+             'origin':'dsns','references':[{'kind':'site_submission'}]},
+            {'id':'public-rutube-24141691','platform':'rutube',
+             'url':'https://rutube.ru/channel/24141691','origin':'general'}]
+        self.feed.catalog={'sources':sources}
+        checked='2026-11-13T10:00:02Z'
+        key='max:desk/AbCd_01-XyZ'
+        for i,(src,identity,url) in enumerate(zip(sources,(key,'rutube:example'),
+                ('https://max.ru/Desk/AbCd_01-XyZ','https://rutube.ru/video/'+'1'*32+'/'))):
+            path=self.root/'post.jsonl'
+            post={'canonical_key':identity,'platform':src['platform'],'post_url':url,
+                  'text':'Public article','published_at':'2026-11-13T10:00:00Z','media':[],
+                  'observed_at':checked,'source_id':src['id'],'source_url':src['url']}
+            path.write_text(json.dumps(post)+'\n')
+            package=self.root/('platform'+str(i)+'.zip')
+            pack(path,self.root/'media',package)
+            report=self.report()
+            report['sources']=[dict(self.record,source_id=src['id'],platform=src['platform'],
+                                    url=src['url'],canonical_keys=[identity])]
+            if i==0:
+                report['state_updates']={src['id']:{'date_probes':{key:checked},
+                                          'updated_at':checked,'url':src['url'],'based_on':None}}
+            self.feed.deliver(package,report)
+            self.assertEqual(report['new_to_archive'],1)
+            self.assertEqual(self.feed.index.get(identity)['origin'],src['origin'])
+        restored=IndexedFeedJournal(self.store)
+        self.addCleanup(restored.close)
+        self.assertEqual(restored.index.count(),3)
+        cursor=restored.verified_state['incremental_sources'][sources[0]['id']]
+        self.assertEqual(cursor['date_probes'],{key:checked})
+        self.assertEqual(restored.index.get(key)['origin'],'dsns')
+
     def test_dedicated_index_scratch_and_unavailable_directory_fallback(self):
         for folder in (self.root,self.root/'missing'):
             phases=[]
@@ -245,6 +279,21 @@ class IndexedJournalTests(unittest.TestCase):
         self.assertIsNone(self.store.read_json(HEAD))
         self.assertIsNone(self.store.read_json('collection-cursors.json'))
 
+    def test_compressed_wire_stays_bounded_and_detects_scratch_corruption(self):
+        from verified_replay import VerifiedReplay
+        from drive_store import encoded
+        raw=encoded({'items':[{'text':'тест' * 1000}]})
+        with VerifiedReplay(3,512) as pages:
+            pages.append_wire(raw)
+            self.assertLess(pages.size,512)
+            self.assertEqual(next(iter(pages)),json.loads(raw))
+            pages.file.seek(0)
+            pages.file.write(b'xxxx')
+            with self.assertRaisesRegex(ValueError,'scratch_corruption'):list(pages)
+        with VerifiedReplay(2,1) as pages:
+            with self.assertRaisesRegex(ValueError,'capacity_exceeded'):pages.append_wire(raw)
+            self.assertEqual(len(pages),0)
+
     def test_startup_can_verify_more_than_512_immutable_pages(self):
         import hashlib
         from drive_store import encoded
@@ -259,7 +308,10 @@ class IndexedJournalTests(unittest.TestCase):
             digest=hashlib.sha256(raw).hexdigest()
             previous={'id':self.store.put('live-'+digest+'.json',raw),'sha':digest,'first':n,'last':n}
         self.store.json(HEAD,previous,mutable=True)
-        self.feed=IndexedFeedJournal(self.store,restore_cursors=False)
+        with patch.object(self.store,'read_bytes',wraps=self.store.read_bytes) as reads:
+            self.feed=IndexedFeedJournal(self.store,restore_cursors=False)
+        downloads=[c.args[0] for c in reads.call_args_list if c.args[0].startswith('live-') and c.args[0]!=HEAD]
+        self.assertEqual(len(downloads),MAX_REPLAY_PAGES+4)
         self.assertEqual(self.feed.index.get(row['id'])['text'],row['text'])
         self.assertEqual(self.feed.snapshot['updated_at'],f'page-{MAX_REPLAY_PAGES+4}')
         self.assertEqual(self.store.read_json('catalog.json'),base)

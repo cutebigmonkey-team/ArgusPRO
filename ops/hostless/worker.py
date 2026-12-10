@@ -223,7 +223,10 @@ def merge_catalog(shipped, remote):
               and r.get('url') in ('https://mail.ru','https://mail.ru/') else r
               for r in rows]
     ids={r['id'] for r in rows}; urls={r['url'] for r in rows}
+    from source_origin import channel_key
+    channels={key for row in rows if (key:=channel_key(row))}
     rows.extend(r for r in shipped['sources'] if r['id'] not in ids and r['url'] not in urls
+                and channel_key(r) not in channels
                 and not any(ref.get('profile_url') in urls for ref in r.get('references', [])
                             if r['platform'] == 'vk' and ref.get('kind') == 'verified_public_profile'))
     return {**shipped,**remote,'sources':rows}

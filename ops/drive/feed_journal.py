@@ -28,7 +28,7 @@ def sequence(head):
     return head['last']
 
 
-def read_page(store,head):
+def read_page(store,head,*,include_wire=False):
     sequence(head)
     raw=store.read_bytes('live-'+head['sha']+'.json',MAX_JSON)
     if raw is None or hashlib.sha256(raw).hexdigest()!=head['sha']:
@@ -40,7 +40,7 @@ def read_page(store,head):
             any(not isinstance(r,dict) or not isinstance(r.get('id'),str) or not r['id'] for r in items)):
         raise ValueError('feed_page_count')
     if sequence(page.get('previous'))!=head['first']-1:raise ValueError('feed_page_gap')
-    return page
+    return (page,raw) if include_wire else page
 
 
 def replay(store,base,head=None):

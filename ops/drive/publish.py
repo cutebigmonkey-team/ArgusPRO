@@ -124,7 +124,7 @@ def oracle_comment_excerpt(post):
 
 
 def publish(store, archive, allow_sample=False, *, measure=False, changes_only=False,
-            previous_snapshot=None,commit_callback=None,import_time=None,force_observations=()):
+            previous_snapshot=None,commit_callback=None,import_time=None,force_observations=(),site_sources=()):
     imported=timestamp(import_time) if import_time is not None else now()
     store.assert_private()
     base = store.read_json('catalog.json')
@@ -133,7 +133,7 @@ def publish(store, archive, allow_sample=False, *, measure=False, changes_only=F
         with validate_package(archive,temp) as (manifest, posts, extracted):
             if manifest['sample'] and not allow_sample:
                 raise ValueError('Sample package requires explicit opt-in')
-            origins = catalog_origins(store,register=not manifest['sample'])
+            origins = catalog_origins(store,register=not manifest['sample'],site_sources=site_sources)
             package_id = manifest['package_id']
             if package_id in previous['packages']:
                 # Retried packages must still expose a concrete delta list. Missing

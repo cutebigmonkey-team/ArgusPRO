@@ -543,9 +543,21 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if trace is not None:trace['attempts']=attempts
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if platform=='max':
+        from max_public import channel, collect as collect_max
+        if channel(source):
+            return await collect_max(source,limit)
     if platform in {'max','whatsapp'} and os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
         return [],'unsupported',[{'tool':'anonymous_policy','status':'unsupported','posts':0,
                                  'reason':'no_verified_permitted_anonymous_message_reader'}]
+    if platform=='rutube':
+        from rutube_public import TOOL, channel, collect as collect_rutube
+        if channel(source):
+            try:
+                return await asyncio.to_thread(collect_rutube,source,limit)
+            except Exception as error:
+                status=error_code(error)
+                return [],status,[{'tool':TOOL,'status':status,'posts':0}]
     if platform=='gdelt':
         from gdelt_public import collect as collect_gdelt
         try:
@@ -831,7 +843,8 @@ async def run(args):
         registry_hash=hashlib.sha256(registry_bytes).hexdigest()
         args.posts=100 if getattr(args,'public_page',False) else min(args.posts,registry['execution']['max_posts'])
         args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
-        disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
+        disabled={c['platform'] for c in registry['collectors'] if not c['enabled']
+                  or (c['platform']=='max' and c['engine']=='unsupported')}
     cursors={}; state_updates={}; polling={}
     adaptive=getattr(args,'adaptive',False)
     incremental=getattr(args,'incremental',False)
@@ -866,7 +879,7 @@ async def run(args):
     browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
     # Sensitive platforms stay serial; bounded Telegram/YouTube polling admits
     # two readers with paced starts, within the shared global limit.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0}
     if incremental:paced['youtube']=1.0
     def request_group(source):
         if source['platform'] in ('rss','mailru'):
@@ -947,6 +960,8 @@ async def run(args):
             if incremental and source['platform']=='instagram':
                 progress['instagram_last_post_id']=health(source).get('last_post_id')
                 progress['instagram_last_post_date']=health(source).get('last_post_published_at')
+            if incremental and source['platform']=='max':
+                progress['max_last_post_id']=health(source).get('last_post_id')
             depth.browser_progress.set(progress if incremental or backfill else None)
             normalization=candidate_audit.start()
             rejected=[]
@@ -1126,7 +1141,8 @@ async def run(args):
                 state_updates[source['id']]={**({'x_api':cursor['x_api']} if cursor.get('url')==source['url'] and cursor.get('x_api') else {}),
                                              'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
                                              'based_on':cursor.get('updated_at')}
-            if source['platform'] in ('vk','ok') and progress['date_probes'] and items:
+            if progress['date_probes'] and items and (source['platform'] in ('vk','ok') or
+                    (source['platform']=='max' and progress['date_probes']!=cursor.get('date_probes'))):
                 update = state_updates.setdefault(source['id'],{**cursor,'url':source['url'],'updated_at':checked_at,
                                                                   'based_on':cursor.get('updated_at')})
                 update['date_probes']=progress['date_probes']

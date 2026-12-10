@@ -114,25 +114,28 @@ class IndexedFeedJournal(FeedJournal):
                         if package and package not in meta['packages']:meta['packages'].append(package)
                         if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
                         meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
-                    with VerifiedReplay(MAX_REPLAY_PAGES) as pages:
+                    with VerifiedReplay(MAX_BOOTSTRAP_PAGES) as pages:
                         while sequence(cursor)>floor:
                             if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
-                            page=read_page(store,cursor)
+                            page,wire=read_page(store,cursor,include_wire=True)
                             if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
                             if not older:
                                 try:
-                                    pages.append(page)
+                                    pages.append_wire(wire)
                                 except ValueError as error:
                                     if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
                                         raise
                                     older.append({key:cursor[key] for key in ('id','sha','first','last')})
                             else:
                                 older.append({key:cursor[key] for key in ('id','sha','first','last')})
+                            del wire
                             cursor=page.get('previous')
                             boot_pages+=1
                             observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
                             del page
                         if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                        observe('index_bootstrap_replay',pages=boot_pages,cached_pages=len(pages),
+                                refetch_pages=len(older),scratch_bytes=pages.size)
                         for reference in reversed(older):
                             apply_page(read_page(store,reference))
                         for page in pages:
@@ -357,6 +360,7 @@ class IndexedFeedJournal(FeedJournal):
                         selected[key]=observation
                 reobservation=authored,selected
         result=publish(self.store,package,measure=True,changes_only=True,
+                       site_sources=(self.catalog or {}).get('sources',()),
                        previous_snapshot=previous,
                        commit_callback=lambda snapshot,previous,base:self.commit(snapshot,previous,base,push_receipt=push_receipt,assessment=assessment,reobservation=reobservation),
                        import_time=report['archive_attempt_at'],

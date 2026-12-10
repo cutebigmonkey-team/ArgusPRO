@@ -11,7 +11,7 @@ HOT_PREFIX = {'general': 630, 'dsns': 100}
 HOT_SCAN = {'general': 1500, 'dsns': 350}
 HOT_EXTRA = 15
 HOT_PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube',
-                 'x', 'vk', 'ok', 'mailru')
+                 'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
 MAX_BYTES = 2 * 1024**2
 ITEMS_PER_ORIGIN = 150
 ORIGINS = ('general', 'dsns')
@@ -136,6 +136,17 @@ def hot_candidate(index, head, now):
                 extra[platform][origin].append(_card(row))
             if all(len(extra[platform][origin]) >= HOT_EXTRA for platform in HOT_PLATFORMS):
                 break
+
+    # Preserve both exact chronological prefixes and the 1,000-card ceiling.
+    # Reserve at most one additional row per platform and origin in each pass.
+    remaining = 1000 - sum(map(len,prefixes.values()))
+    groups = [rows for by_origin in extra.values() for rows in by_origin.values()]
+    if sum(map(len,groups)) > remaining:
+        for level in range(HOT_EXTRA):
+            for rows in groups:
+                if len(rows) <= level:continue
+                if not remaining:del rows[level:]
+                else:remaining-=1
 
     # Large legitimate cards shrink the compact projection, not its coverage.
     # First layers preserve all normal prefixes; the final cap on secondary

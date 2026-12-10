@@ -27,7 +27,7 @@ def commit(store,report,*,snapshot=None,return_state=False,identities=None,news_
     history=report.get('backfill') is True
     cursors = state.setdefault('history_sources',{}) if history else state.setdefault('incremental_sources', {}) if incremental else state['sources']
     valid={r['source_id']:r for r in report['sources'] if r['platform']=='telegram' or
-           ((incremental or history) and r['platform'] in ('rss','mailru','youtube','facebook','instagram','tiktok','threads','vk','ok','x'))}
+           ((incremental or history) and r['platform'] in ('rss','mailru','youtube','facebook','instagram','tiktok','threads','vk','ok','x','max','rutube'))}
     for key,value in report.get('state_updates',{}).items():
         if key not in valid or value['url']!=valid[key]['url']: raise ValueError('cursor_source_mismatch')
         if valid[key]['platform']=='facebook':

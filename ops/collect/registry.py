@@ -11,7 +11,7 @@ import urllib.request
 ENGINES={'telegram':'telegram_public_html','youtube':'youtube_rss','rutube':'rutube_jsonld',
          'rss':'feedparser_jsonld','mailru':'feedparser_jsonld','facebook':'playwright',
          'instagram':'playwright','x':'playwright','tiktok':'playwright','threads':'playwright',
-         'vk':'playwright','ok':'playwright','max':'unsupported','reddit':'reddit_rss','whatsapp':'unsupported'}
+         'vk':'playwright','ok':'playwright','max':'max_public_html','reddit':'reddit_rss','whatsapp':'unsupported'}
 EXTENSIONS={'gdelt':'gdelt_public_json'}
 OPTIONAL={'x':'twscrape','instagram':'instagrapi'}
 MAX_BYTES=60000
@@ -35,7 +35,9 @@ def validate(value):
         if not isinstance(item,dict):raise ValueError('Invalid collector')
         p=item.get('platform')
         expected={'platform','engine','enabled'}|({'optional_adapter'} if p in OPTIONAL else set())
-        if set(item)!=expected or p not in ENGINES|EXTENSIONS or p in seen or item['engine']!=(ENGINES|EXTENSIONS)[p] or type(item['enabled']) is not bool:
+        # Preserve older private registry files without enabling their placeholder.
+        legacy_max=p=='max' and item.get('engine')=='unsupported'
+        if set(item)!=expected or p not in ENGINES|EXTENSIONS or p in seen or (not legacy_max and item['engine']!=(ENGINES|EXTENSIONS)[p]) or type(item['enabled']) is not bool:
             raise ValueError('Unsupported collector configuration')
         if p in OPTIONAL and item['optional_adapter']!={'name':OPTIONAL[p],'enabled':False,'state':'not_installed_requires_account_session'}:
             raise ValueError('Authenticated adapter is not installed; configuration cannot grant authorization')

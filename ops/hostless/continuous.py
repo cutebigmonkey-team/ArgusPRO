@@ -326,7 +326,10 @@ class Loop:
             # process. A surviving dedicated Telegram job retains its turn.
             fast_excluded={'telegram'} if telegram_n or any(
                 lane.startswith('telegram-') for lane in self.jobs) else ()
-            lanes.extend(('fast-'+str(i),{'fast'},1,None,fast_excluded) for i in range(fast_n))
+            # Reuse a light interpreter for two paced checks with separate
+            # result files. Avoid enlarging batches when memory or spool is hot.
+            fast_claim=2 if mem_level=='ok' and not spool_hot else 1
+            lanes.extend(('fast-'+str(i),{'fast'},fast_claim,None,fast_excluded) for i in range(fast_n))
             cloud=(os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and bool(allow)
                    and mem_level in {'ok','warn'} and remote_ready and not spool_critical)
             browser_cloud=cloud and bool(allow & {'facebook','threads','vk','ok','whatsapp'})
