@@ -20,6 +20,23 @@ globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https:/
 globalThis.location={protocol:'https:',hostname:'fixture.invalid'};
 const drive=await import('./drive.mjs');
 
+test('MAX and RuTube platform feeds keep ownership, origin and analytics counts separate',async()=>{
+  for(const platform of ['max','rutube']){
+    const other=platform==='max'?'rutube':'max';
+    const general=row(platform+'-general',platform,1000);
+    const unit=row(platform+'-unit',platform,2000,{origin:'dsns'});
+    const wire=create({general:[general],dsns:[unit]});
+    const feed=await drive.verifyPlatformFeed(platform,wire,now);
+    await assert.rejects(drive.verifyPlatformFeed(other,wire,now));
+    const api=createWorkspaceData({items:[...feed.items,general,row(other,other)]});
+    const get=path=>JSON.parse(api(path+'&platform='+platform)).body;
+    assert.deepEqual(get('/api/posts?pagination=cursor&origin=all').posts.map(p=>p.id),[general.id,unit.id]);
+    assert.deepEqual(get('/api/posts?pagination=cursor&origin=dsns').posts.map(p=>p.id),[unit.id]);
+    assert.equal(get('/api/analytics/summary?origin=general').totalPosts,1);
+    assert.equal(get('/api/analytics/summary?origin=dsns').totalPosts,1);
+  }
+});
+
 test('only selected public platform preview is fetched through authenticated Drive; real cursor returns 50/50/28',async t=>{
   const wire=create({general:rows,dsns});
   const calls=[];let auth=0;

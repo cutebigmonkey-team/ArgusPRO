@@ -5,6 +5,8 @@ export function publicationIdentity(value) {
     if(host==='twitter.com')host='x.com';if(host==='threads.net')host='threads.com';
     let path=u.pathname.replace(/\/+$/,'');
     if(host==='t.me')path=path.replace(/^\/s\//,'/');
+    // MAX channel names compare without case. Post tokens remain case-sensitive.
+    if(host==='max.ru')path=path.replace(/^\/[\w-]+/,handle=>handle.toLowerCase());
     if(host==='instagram.com')path=path.replace(/^\/reel\//,'/p/');
     if(host==='youtu.be')return 'youtube.com/watch?v='+path.slice(1);
     if(host==='youtube.com'&&/^\/shorts\//.test(path))return 'youtube.com/watch?v='+path.split('/')[2];

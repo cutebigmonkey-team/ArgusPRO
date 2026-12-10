@@ -56,6 +56,8 @@ const std::vector<std::pair<std::string, PlatformMeta>> kPlatforms = {
     {"threads", {"Threads", "at-sign", "#1E293B"}},
     {"tiktok", {"TikTok", "video", "#0F172A"}},
     {"youtube", {"YouTube", "video", "#DC2626"}},
+    {"max", {"MAX", "message-circle", "#7C3AED"}},
+    {"rutube", {"RuTube", "video", "#16385D"}},
 };
 
 const PlatformMeta &platformMeta(const std::string &platform)

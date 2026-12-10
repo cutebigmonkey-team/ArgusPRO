@@ -14,7 +14,7 @@ test('confirmed submission survives a new session and appears before the first p
     const u=new URL(url);
     if(u.pathname.endsWith('/about')) return Response.json({user:{permissionId:'same-person'}});
     if(options.method==='POST') {
-      const file={...JSON.parse(options.body),id:'file_ident_12345',createdTime:'2026-01-01'};
+      const file={...JSON.parse(options.body),id:'file_ident_12345'+files.length,createdTime:'2026-01-01'};
       files.push(file); return Response.json(file);
     }
     return Response.json({files:u.searchParams.get('q').includes('argus-site-source')?files:[]});
@@ -29,4 +29,30 @@ test('confirmed submission survives a new session and appears before the first p
   assert.equal(reply.body.sources[0].name,'Канал');
   await assert.rejects(submitSource('Дубль','https://t.me/MY_CHANNEL','','general',rows),/вже є/);
   assert.equal(files.length,1);
+  const max=await submitSource('Канал MAX','https://www.max.ru/City_News-1/?utm_source=ref','','general',rows);
+  assert.equal(max.platform,'max');
+  assert.equal(max.url,'https://max.ru/City_News-1');
+  const rutube=await submitSource('Канал RuTube','https://rutube.ru/channel/12345/','','general',[...rows,max]);
+  assert.equal(rutube.platform,'rutube');
+  clearSession();await signIn();
+  const persisted=await readSources();
+  assert.deepEqual(persisted.map(s=>s.platform),['telegram','max','rutube']);
+  const api=createWorkspaceData({items:[]},null,persisted);
+  for(const path of ['/api/platforms','/fixtures/platforms.json','/fixtures/regions.json']){
+    const labels=JSON.parse(api(path)).body.platforms.filter(p=>p.id==='max'||p.id==='rutube');
+    assert.deepEqual(labels,[{id:'max',label:'MAX'},{id:'rutube',label:'RuTube'}]);
+  }
+  await assert.rejects(submitSource('Дубль','https://max.ru/city_news-1','','general',persisted),/вже є/);
+  assert.equal(files.length,3);
+  clearSession();
+});
+
+test('MAX only accepts public channel addresses, never private invites, bots or a post as a channel',async()=>{
+  globalThis.window??={};
+  const {sourceAddress}=await import('./drive.mjs');
+  for(const address of ['https://max.ru/','https://max.ru/share','https://max.ru/JOIN','https://max.ru/owner_bot',
+    'https://max.ru/join/private','https://max.ru/channelName/AbCD0123-xy','https://max.ru/News?ref=invite',
+    'https://max.ru/News#login','https://max.ru/News?token=private','https://web.max.ru/News',
+    'https://user@max.ru/News','https://max.ru/'+('x'.repeat(65))])assert.throws(()=>sourceAddress(address),Error,address);
+  assert.throws(()=>sourceAddress('https://whatsapp.com/channel/1234'));
 });

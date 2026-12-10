@@ -354,7 +354,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
           el('p',t('Цей розділ лише показує стан архіву й не видаляє дані.','This page only shows archive status; it does not delete data.')),
           standaloneLink(t('Відкрити архів','Open archive'),'./archive/'));
       } else if(section==='collectors') {
-        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','reddit','gdelt'];
+        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','rutube','reddit','gdelt'];
         const rows=state?.sources||monitor?.sources||Object.values(monitor?.live?.sources||{});
         const table=el('table'),head=el('tr');for(const label of [t('Платформа','Platform'),t('Джерел у звіті','Sources in report'),t('Останній стан','Latest status')])head.append(el('th',label));table.append(head);
         for(const platform of [...new Set([...platforms,...rows.map(r=>r.platform).filter(Boolean)])]) {

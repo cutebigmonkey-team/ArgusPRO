@@ -32,6 +32,7 @@ const PlatformMeta &platformMeta(const std::string &id)
         {"vk", {"VK", "#4C75A3"}},
         {"ok", {"OK", "#EE8208"}},
         {"max", {"MAX", "#7C3AED"}},
+        {"rutube", {"RuTube", "#16385D"}},
         {"reddit", {"Reddit", "#FF4500"}},
     };
     static const PlatformMeta kFallback{"Джерело", "#64748B"};
