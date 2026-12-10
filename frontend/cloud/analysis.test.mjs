@@ -154,6 +154,32 @@ test('report blocks use period evidence, explicit quotations and publisher reach
   assert.equal(report.statistics.negative_percent,null);
 });
 
+test('raw rescue topics require actual rescue context while other subjects and verified topics remain unchanged',()=>{
+  const cases=[
+    ['recipe','Салат стає справжнім порятунком перед святковою вечерею.',null],
+    ['metaphor','Цей рецепт врятував святковий вечір.',null],
+    ['food','Ця порада допомогла врятувати котлету.',null],
+    ['civilian','Перехожі врятували людину з річки.','rescue'],
+    ['animal','Перехожі врятували кошеня з води.','rescue'],
+    ['people','Порятунок трьох людей із крижаної води.','rescue'],
+    ['operation','Рятувальні роботи біля річки завершено.','rescue'],
+    ['official','ДСНС завершила операцію з порятунку.','rescue'],
+    ['fire','У житловому будинку сталася пожежа.','fire'],
+    ['weather','Паводок загрожує кільком селам.','weather'],
+    ['prevention','Нагадаємо правила безпеки вдома.','prevention'],
+  ];
+  const selection={period:'24h',platform:'all',region:'all'},now=new Date('2026-10-30T12:00:00Z');
+  for(const [id,text,topic] of cases){
+    const row={...p,id,text,source_name:'Синтетичне медіа',origin:'general'};
+    const report=archiveReport({items:[row]},null,selection,now);
+    assert.deepEqual(report.daily_topics.map(t=>t.topic),topic?[topic]:[],id);
+    assert.deepEqual(report.recent,[id]);assert.equal(report.statistics.posts,1);
+  }
+  const row={...p,text:'Перевірене повідомлення про проведену операцію.',origin:'general'};
+  const analysis=structuredClone(a);analysis.assessments.one.assessments.topic.value='rescue';
+  assert.equal(archiveReport({items:[row]},analysis,selection,now).daily_topics[0].topic,'rescue');
+});
+
 test('weekly fields distinguish explicit public correspondence, rebuttals, media tone and missing interaction counts',()=>{
   const items=[
     {...p,origin:'dsns',text:'ДСНС: отримано письмове звернення. Спростовуємо фейк.',likes:3},
