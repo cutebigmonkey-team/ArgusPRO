@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {archiveReport} from './archive-report.mjs';
+
+const at=new Date('2031-06-17T12:00:00Z');
+const row=(text,id='one',extra={})=>({id,platform:'rss',origin:'general',url:'https://example.org/'+id,
+  published_at:'2031-06-17T10:00:00Z',text,...extra});
+const make=(items,analysis=null)=>archiveReport({items},analysis,{period:'24h',region:'all',platform:'all'},at);
+const speakers=text=>make([row(text)]).daily.speakers;
+
+test('identify regional DSNS statements with local office wording and explicit media attribution',()=>{
+  const variants=[
+    ['Речник обласного управління ДСНС Тернопільщини','розповів Суспільному про роботу рятувальників.'],
+    ['Речник пресслужби ГУ ДСНС України у Житомирській області','у коментарі редакції Житомир.info уточнив місце події.'],
+    ['Речник ДСНС Львівщини','на брифінгу повідомив про пошуки.'],
+    ['Речник обласного управління Державної служби з надзвичайних ситуацій','зазначив, що пожежу загасили.'],
+    ['Речник ДСНС України в місті Києві','в ефірі телемарафону пояснив причини пожежі.']
+  ];
+  for(const [role,end] of variants){
+    const text=role+' Іван Коваль '+end;
+    assert.deepEqual(speakers(text),[{name:'Іван Коваль',role,count:1,ids:['one']}],text);
+  }
+  for(const text of [
+    'Про це Суспільному повідомила речниця ГУ ДСНС України у Рівненській області Олена Коваль.',
+    'Про це розповіла Суспільному Луцьк речниця обласного управління ДСНС Олена Коваль.',
+    'Дані озвучила в телеефірі речниця ДСНС Волині Олена Коваль.',
+    'Речниця ДСНС області Олена Коваль каже, що пошуки завершилися.',
+    'Про це повідомила Олена Коваль, речниця ГУ ДСНС у Хмельницькій області.',
+    'Олена Коваль, речниця ДСНС України, повідомила про перебіг робіт.',
+    'Міська голова Луцька Олена Коваль подякувала рятувальникам.',
+    'Про це повідомила міська голова Олена Коваль під час зустрічі з рятувальниками.'
+  ])assert.deepEqual(speakers(text).map(p=>p.name),['Олена Коваль'],text);
+});
+
+test('reject unsupported or detached personal attributions in the daily speaker table',()=>{
+  for(const text of [
+    'Речник обласного управління ДСНС Тернопільщини Іван Коваль був присутній на брифінгу.',
+    'Речниця ДСНС області Олена Коваль не повідомила про подію.',
+    'За інформацією пресслужби ГУ ДСНС подію ліквідовано. Олена Коваль, журналістка.',
+    'Про це повідомила Суспільному Луцьк колишня речниця ДСНС Олена Коваль.',
+    'Про це не повідомила Суспільному Луцьк речниця ДСНС Олена Коваль.',
+    'Олена Коваль, колишня речниця ДСНС, повідомила про подію.',
+    'Речниця ГУ ДСНС України у Львівській області Олена Коваль. Інша людина повідомила про подію.',
+    'Речник ГУ ДСНС Тернопільщини Іван Коваль у коментарі спростував, що дав інтерв’ю.',
+    'Про це розповіла Суспільному Кропивницький речниця ДСНС Олена.',
+    'Речниця ДСНС Олена Коваль у коментарі Житомир.info не уточнила причини події.',
+    'Міська голова Луцька Олена Коваль повідомила про новий маршрут.',
+    'Про роботу ДСНС повідомив міський голова Ромнів Іван Коваль.',
+    'Речниця ДСНС області Олена Коваль, яку цитувала редакція, не надала коментаря.'
+  ])assert.deepEqual(speakers(text),[],text);
+});
+
+test('filter daily evidence before limiting source links and count every eligible post once',()=>{
+  const text='Речник ДСНС Іван Коваль повідомив про завершення пошуків.';
+  const items=Array.from({length:5},(_,i)=>row(text,'blocked'+i,{capture_mode:'search_preview'}));
+  items.push(row(text,'blocked5',{source_match:'search_query_only'}),row(text,'rejected'),row(text,'source',{origin:'dsns',title:text}));
+  const analysis={assessments:{rejected:{status:'completed',version:'argus-dsns-v1',assessments:{relevance:{value:false}}}}};
+  const report=make(items,analysis);
+  assert.deepEqual(report.daily.speakers,[{name:'Іван Коваль',role:'Речник ДСНС',count:1,ids:['source']}]);
+  assert.equal(report.statistics.posts,8);
+  const more=make([...items,...Array.from({length:8},(_,i)=>row(text,'other'+i))],analysis);
+  assert.equal(more.daily.speakers[0].count,9);
+  assert.equal(more.daily.speakers[0].ids.length,5);
+  assert.equal(more.speakers[0].ids.length,5);
+  assert.ok(more.daily.speakers[0].ids.every(id=>id.startsWith('other')));
+});
+
+test('different regional offices must not be joined just because speaker names match',()=>{
+  const a=row('Речниця ГУ ДСНС у Харківській області Олена Коваль повідомила про навчання.','a');
+  const b=row('Речниця ГУ ДСНС у Донецькій області Олена Коваль повідомила про навчання.','b');
+  const c=row('Речниця Головного управління ДСНС України в Донецькій області Олена Коваль пояснила зміни.','c');
+  assert.deepEqual(make([a,b,c]).daily.speakers.map(x=>[x.count,x.ids]),[[2,['b','c']],[1,['a']]]);
+});
+
+test('platform links use the newest confirmed publisher in-window across feeds',()=>{
+  const post=(id,stamp,extra={})=>row('Матеріал',id,{published_at:stamp,...extra});
+  const report=make([
+    post('yesterday','2031-06-16T08:32:00Z'),
+    post('older','2031-06-17T09:00:00Z'),
+    post('future','2031-06-17T12:01:00Z'),
+    post('preview','2031-06-17T11:59:00Z',{capture_mode:'search_preview'}),
+    post('query','2031-06-17T11:55:00Z',{source_match:'search_query_only'}),
+    post('new','2031-06-17T11:00:00Z',{origin:'dsns'}),
+    post('sample','2031-06-17T11:40:00Z',{sample:true}),
+    post('tg',null,{platform:'telegram',publishedAt:'2031-06-17T10:00:00Z'}),
+    post('unconfirmed','2031-06-17T10:15:00Z',{platform:'x',source_match:'search_query_only'}),
+  ]);
+  assert.equal(report.platform_metrics.rss.last_post_id,'new');
+  assert.equal(report.platform_metrics.rss.posts,4);
+  assert.equal(report.platform_metrics.telegram.last_post_id,'tg');
+  assert.equal(report.platform_metrics.x.last_post_id,undefined);
+});

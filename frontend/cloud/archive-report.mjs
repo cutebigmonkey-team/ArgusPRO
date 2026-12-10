@@ -85,30 +85,48 @@ function mediaLookup(sources){
 
 // Require an explicit role, full name and speech verb or direct quotation in one field.
 // Keep regional offices distinct so they cannot fill national leadership slots.
-const regional=String.raw`(?:(?:начальник|начальниця|речник|речниця) (?:ГУ|Головного управління|обласного управління)|речник|речниця) ДСНС(?: України)? (?:у|в) (?:(?:м\. ?)?Києві|[а-яіїєґ-]{3,32} (?:області|обл\.))`;
+const service=String.raw`(?:ДСНС|Державної служби(?: України)? з надзвичайних ситуацій)`;
+const division=String.raw`(?:ГУ|Головного управління|обласного управління)`;
+const region=String.raw`(?:[ув] (?:(?:м\. ?|місті )?Києві|[а-яіїєґ-]{3,32} (?:області|обл\.))|[а-яіїєґ-]{3,32}(?:щини|ччини)|Волині|Закарпаття|Буковини|Києва|області)`;
+const regional=String.raw`(?:(?:начальник|начальниця) ${division}|(?:речник|речниця)(?: пресслужби)?(?: ${division})?) ${service}(?: України)? ${region}`;
+const pressOffice=String.raw`(?:речник|речниця)(?: пресслужби)?(?: ${division})? ${service}`;
 const police=String.raw`(?:голова|(?:т\. ?)?в\. ?о\. голови) (?:НПУ|Нацполіції|Національної поліції)`;
-const mayor=String.raw`(?:(?:[а-яіїєґ-]+ський )?міський голова|міська голова|мер [а-яіїєґ-]{3,32})`;
-const office=String.raw`(?<role>${regional}|${mayor}|голова ДМС України|${police}|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
-const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)`;
+// A free-form city here would consume the first name in “міський голова Іван Коваль”.
+const city=String.raw`(?:Вінниці|Дніпра|Донецька|Житомира|Запоріжжя|Івано-Франківська|Києва|Ковеля|Кропивницького|Луганська|Луцька|Львова|Миколаєва|Одеси|Полтави|Рівного|Сум|Тернополя|Ужгорода|Харкова|Херсона|Хмельницького|Черкас|Чернівців|Чернігова|Чорткова)`;
+const mayor=String.raw`(?:(?:[а-яіїєґ-]{1,36}ський )?міськ(?:ий|а) голова(?: ${city})?|мер [а-яіїєґ'’ʼ-]{3,32})`;
+const office=String.raw`(?<role>${regional}|${pressOffice}|${mayor}|голова ДМС України|${police}|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
+const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]{1,40} [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]{1,40})`;
 const properName=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+$/u;
-const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала|поінформував|поінформувала|подякував|подякувала|відзначив|відзначила|закликав|закликала)`;
-const broadcast=String.raw`(?:в|у) (?:прямому )?ефірі (?:телемарафону|[«“][^»”]{1,55}[»”])`;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала|поінформував|поінформувала|подякував|подякувала|відзначив|відзначила|закликав|закликала|сказав|сказала|озвучив|озвучила|доповів|доповіла|каже|зазначає|пояснює|повідомляє|розповідає)`;
+// The only intervening words may identify the interview or its outlet.
+// Never search forward to a later, possibly unrelated, verb or name.
+const outlet=String.raw`(?:Суспільному(?: (?:Вінниця|Дніпро|Донбас|Житомир|Запоріжжя|Івано-Франківськ|Київ|Кропивницький|Луцьк|Львів|Миколаїв|Одеса|Полтава|Рівне|Суми|Тернопіль|Ужгород|Харків|Херсон|Хмельницький|Черкаси|Чернівці|Чернігів))?|Житомир\.info|Укрінформу|РБК-Україна|[«“][^»”!?]{1,55}[»”])`;
+const interview=String.raw`(?:[ву] (?:прямому )?(?:теле)?ефірі(?: (?:телемарафону|${outlet}))?|[ув] коментарі(?: (?:виданню|редакції))?(?: ${outlet})?|на брифінгу|журналістам|${outlet})`;
 const excludedSpeaker=new RegExp(String.raw`(?:^|[^\p{L}])(?:не (?:${attribution} )?|колишній |колишня |екс(?: |\p{Pd} ?)|в\. ?о\. )$`,'iu');
+const boundary=String.raw`(?<![\p{L}\p{Pd}])`;
+const spoken=String.raw`(?:${interview} )?${attribution}(?=[ ,:;.!?]|$)`;
+const statedBy=String.raw`${attribution} (?:${interview} )?`;
 const statements=[
-  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} ?: ?(?<quote>«[^«»]+»|“[^“”]+”|"[^"]+")`,'giu'),
-  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} (?:${broadcast} )?${attribution}(?=[ ,:;.!?]|$)`,'giu'),
-  new RegExp(String.raw`(?<![\p{L}-])${attribution} (?:(?:${broadcast}|Суспільному(?: Чернігів| Тернопіль| Житомир)?|у коментарі (?:виданню|Суспільному)|журналістам|на брифінгу) )?${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`${boundary}${office} ${person} ?: ?(?<quote>«[^«»]{1,1200}»|“[^“”]{1,1200}”|"[^"]{1,1200}")`,'giu'),
+  new RegExp(String.raw`${boundary}${office} ${person} ${spoken}`,'giu'),
+  new RegExp(String.raw`${boundary}${statedBy}${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`${boundary}${person}, ${office}, ${spoken}`,'giu'),
+  new RegExp(String.raw`${boundary}${statedBy}${person}, ${office}(?=[,;.!?]|$)`,'giu'),
 ];
 function attributedSpeakers(post){
   const found=new Map();
   for(const part of [post.title,post.text]){
-    if(!/ДСНС|рятувальник|вогнебор|МВС|внутрішніх\s+справ|НПУ|Нацполіції|Національної\s+поліції|НГУ|ДПСУ|ДМС/iu.test(part))continue;
+    if(!/ДСНС|надзвичайних\s+ситуацій|рятувальник|вогнебор|МВС|внутрішніх\s+справ|НПУ|Нацполіції|Національної\s+поліції|НГУ|ДПСУ|ДМС/iu.test(part))continue;
     const body=part.replace(/\s+/gu,' ');
     for(const pattern of statements)for(const match of body.matchAll(pattern)){
       const {name,quote}=match.groups;
       if(quote && !/\p{L}/u.test(quote))continue;
       if(/міськ[аи]й? голова|мер /iu.test(match.groups.role) && !/ДСНС|рятувальник|вогнебор/iu.test(body))continue;
       const role=match.groups.role.replace(/(?:Нацполіції|Національної поліції)$/iu,'НПУ').replace(/\. (?=[во]\.)/giu,'.');
+      // A third name-like word may mean an unrecognized locality before
+      // the full name. Do not report the locality and first name as a person.
+      const end=match.index+match[0].length;
+      if(match[0].endsWith(name) && /^ [А-ЯІЇЄҐ][а-яіїєґ]/u.test(body.slice(end,end+3)))continue;
       const before=body.slice(Math.max(0,match.index-32),match.index);
       if(!properName.test(name) || name.startsWith('України ') || excludedSpeaker.test(before))continue;
       const key=(role+' '+name).toLocaleLowerCase('uk')
@@ -382,6 +400,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
       shares:{known:0,total:0},views:{known:0,total:0}};
     row.posts++;
+    // Sorted newest first. An uncertain publisher can contribute to the
+    // volume but cannot serve as the source of the latest publication.
+    const raw=originalById.get(p.id);
+    if(!row.last_post_id && raw.source_match!=='search_query_only' && raw.capture_mode!=='search_preview'
+        && Number.isFinite(publicationTime(p.publishedAt)))row.last_post_id=p.id;
     if(p.likesKnown || p.commentsKnown || commentFloor){
       knownInteractions+=p.likes+comments;
       measuredPosts++;
@@ -406,13 +429,14 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       const speaker=speakers.get(key) || {role,name,count:0,ids:[],reach_lower_bound:null};
       if(p.reachKnown)speaker.reach_lower_bound=Math.max(speaker.reach_lower_bound??0,p.reach);
       speaker.count++;
-      if(speaker.ids.length<5)speaker.ids.push(p.id);
+      // Daily selection still has to reject previews, unrelated speeches
+      // and explicitly excluded posts before picking five source links.
+      if(period==='24h' || speaker.ids.length<5)speaker.ids.push(p.id);
       speakers.set(key,speaker);
     }
     const subject=a?.topic?.value;
     const relevant=a?.relevance?.value !== false &&
       (p.origin==='dsns' || mentions || a?.relevance?.value===true);
-    const raw=originalById.get(p.id);
     // toPost() adds interface notices even when the publisher provided no
     // content. Such records count as posts but cannot displace real examples.
     const examples=relevant?primary:other;
@@ -525,7 +549,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
       [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
     evidence:{...evidence,informationRisks,reputationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
-    speakers:[...speakers.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
+    speakers:[...speakers.values()].map(s=>({...s,ids:s.ids.slice(0,5)})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
     daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
     recent:[...primary,...other].slice(0,10),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
     observed_comments:observedComments, platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'

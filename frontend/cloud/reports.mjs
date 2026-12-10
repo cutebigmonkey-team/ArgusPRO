@@ -65,6 +65,36 @@ function waitForReport(promise,ms,signal) {
   });
 }
 
+// Sequence and digest are attached by the authenticated journal reader.
+// A bounded feed is never a substitute for a complete, verified archive.
+function position(snapshot){
+  return snapshot?.liveSequence||snapshot?.live_checkpoint?.last||0;
+}
+function digest(snapshot){
+  return snapshot?.live_sha256||snapshot?.live_checkpoint?.sha;
+}
+function previewRows(full,workspace,compact,recent,session,hot,tail){
+  // Pick one base. A failed replay may have returned the compact archive,
+  // while the workspace still holds a newer verified journal overlay.
+  const base=[full,workspace,compact].filter(Boolean).reduce((prior,row)=>
+    !prior||position(row)>position(prior)?row:prior,null);
+  const projections=session?.projections||[];
+  const candidates=[recent,session,hot,tail,...projections].filter(feed=>feed?.head?.sha);
+  const checkpoint=digest(base)?{last:position(base),sha:digest(base)}:null;
+  const head=candidates.reduce((prior,feed)=>!prior||feed.head.last>prior.last?feed.head:prior,checkpoint);
+  const matches=feed=>feed&&(head?feed.head?.sha===head.sha&&feed.head.last===head.last:!feed.head);
+  const rows=[...(base?.items||[])];
+  // Keep the original records intact for TypeSafe verification. Compare
+  // whole rows and aliases, never add counts from overlapping indexes.
+  for(const feed of [...projections,session,hot,recent]){
+    if(!matches(feed))continue;
+    for(const row of feed.items||[])rows.push(row);
+    for(const group of feed.byPlatform?.values()||[])for(const row of group)rows.push(row);
+  }
+  if(matches(tail))for(const {row} of tail.entries)rows.push(row);
+  return {items:uniqueArchivePosts(rows),packages:[],partial:true,live_sha256:head?.sha,liveSequence:head?.last};
+}
+
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
 export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
   const readInputs=async (current = () => ({}), refreshScores = false, onPreview, signal) => {
@@ -106,26 +136,15 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
         let feedPromise,finished=false;
         const partialInputs=async(full,readError)=>{
           feedPromise??=Promise.all([
-            optional(async()=>await recentForSession?.() || await drive.readRecentFeed?.()),
+            optional(()=>drive.readRecentFeed?.()),optional(()=>recentForSession?.()),
             optional(()=>drive.readHotFeed?.()),optional(()=>drive.readRecentTail?.()),
             optional(()=>drive.readVerifiedBase?.()),
           ]);
-          const [recent,hot,tail,compact]=await feedPromise;
+          const [recent,session,hot,tail,compact]=await feedPromise;
           if(!current())throw new Error('Сеанс завершено.');
-          const feeds=[recent,hot,tail].filter(feed=>feed?.head?.sha);
-          const head=feeds.reduce((newest,feed)=>!newest || feed.head.last>newest.last?feed.head:newest,null);
-          const base=full || fromWorkspace()?.snapshot;
-          // Preserve an entire source row for the checksum while counting its aliases only once.
-          const rows=[...(compact?.items || []),...(base?.items || [])];
-          const accept=feed=>feed && (head?feed.head?.sha===head.sha:!feed.head);
-          if(accept(recent))for(const row of recent.items || [])rows.push(row);
-          if(accept(hot))for(const group of [hot.items,...hot.byPlatform.values()])
-            for(const row of group)rows.push(row);
-          if(accept(tail))for(const {row} of tail.entries)rows.push(row);
-          const items=uniqueArchivePosts(rows);
-          if(!items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
-          const partial=await withScores({snapshot:{items,packages:[],partial:true,live_sha256:head?.sha},analysis:null});
-          return partial;
+          const snapshot=previewRows(full,fromWorkspace()?.snapshot,compact,recent,session,hot,tail);
+          if(!snapshot.items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+          return withScores({snapshot,analysis:null});
         };
         // Render an interim draft during a slow replay. Only the verified
         // archive can produce a complete draft. A fast read skips the preview.
@@ -153,8 +172,13 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
             return drive.readArchive();
           })();
           const scoredFull=async snapshot=>{
-            const cached=fromWorkspace();
-            return withScores({snapshot,analysis:cached?.snapshot===snapshot?cached.analysis:null});
+            const cached=fromWorkspace(),active=cached?.snapshot;
+            // An in-flight read may have started before a workspace refresh.
+            // Never transfer assessments between revisions or compact bases.
+            if(active?.liveSequence&&active.live_sha256&&!active.partial&&!active.live_degraded&&
+               active.snapshot_sha256&&active.snapshot_sha256===snapshot.snapshot_sha256&&position(active)>position(snapshot))
+              snapshot=active;
+            return withScores({snapshot,analysis:active===snapshot?cached.analysis:null});
           };
           let full,readError;
           try{full=await waitForReport(replay,45000,signal);}
@@ -245,9 +269,9 @@ export function createReportsController(loadInputs, reportSources = () => []) {
     if(!ready || ready.completeAt<cutoff.getTime())return null;
     const prior=generated.inputs, next=ready.snapshot, before=prior.snapshot;
     if(next===before && ready.analysis===prior.analysis)return null;
+    if(position(next)<position(before))return null;
+    if(position(before)&&position(next)===position(before)&&digest(before)&&digest(next)!==digest(before))return null;
     if(before.partial || before.live_degraded)return ready;
-    const sequence=s=>s.liveSequence || s.live_checkpoint?.last || 0;
-    if(sequence(next)<sequence(before))return null;
     if(next!==before){
       if(!generated.changes.has(next))
         generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff).items));
@@ -494,7 +518,17 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         // Approval records review of the complete draft, including visibly
         // unresolved fields; no AI inference is promoted to a verified fact.
         editRevision++;userDraft=true;active.status='approved';editable=false;editState();capture();
-        const sourceIds=new Set([...(active.report.daily?.events||[]).map(e=>e.id),...(active.report.daily?.references||[]).map(r=>r.archiveId).filter(Boolean),...Object.values(active.report.evidence).flat(),...(active.report.topics||[]).map(t=>t.post_id),...(active.report.daily_topics||[]).map(t=>t.post_id),...(active.report.speakers||[]).flatMap(s=>s.ids),...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),...(active.report.recent||[])]);
+        const sourceIds=new Set([...(active.report.daily?.statements||[]),
+          ...Object.values(active.report.platform_metrics||{}).map(row=>row.last_post_id).filter(Boolean),
+          ...(active.report.daily?.speakers||[]).flatMap(s=>s.ids).filter(id=>!String(id).startsWith('citation:')),
+          ...(active.report.daily?.events||[]).map(e=>e.id),
+          ...(active.report.daily?.references||[]).map(r=>r.archiveId).filter(Boolean),
+          ...Object.values(active.report.evidence).flat(),
+          ...(active.report.topics||[]).map(t=>t.post_id),
+          ...(active.report.daily_topics||[]).map(t=>t.post_id),
+          ...(active.report.speakers||[]).flatMap(s=>s.ids),
+          ...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),
+          ...(active.report.recent||[])]);
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
           sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
