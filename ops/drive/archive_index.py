@@ -6,12 +6,111 @@ Lossless row compression applies only to scratch storage; Drive bytes are unchan
 """
 import json
 import os
+from pathlib import Path
+import re
 import sqlite3
+import tempfile
 import zlib
 from datetime import datetime, timedelta, timezone
 from drive_store import encoded
 from recent_feed import precise_publication
 from url_identity import identity_keys
+
+DEFAULT_MAX_BYTES = 384 * 1024**2
+CAPACITY_ENV = 'ARGUS_ARCHIVE_INDEX_MAX_MIB'
+PROFILE_ENV = 'ARGUS_ARCHIVE_SCRATCH_PROFILE'
+PROFILE_MAIN_BYTES = 512 * 1024**2
+PROFILE_TEMP_BYTES = 192 * 1024**2
+PROFILE_PACKAGE_BYTES = 128 * 1024**2
+PROFILE_QUOTA_BYTES = 2 * 1024**3
+PROFILE_SCRATCH_PATH = '/app/.cache'
+# Existing-index rollback + bounded TEMP rollback can coexist with replay.
+# The platform rollback runs only after the main transaction commits. Base
+# and compaction spools (128 MiB) close before replay/readback respectively.
+# Remaining allowance: sidecar 96, replay 256, pending ZIP 32, source results
+# 48, and 128 MiB for journals' headers, packaging and other small scratch.
+PROFILE_OTHER_BYTES = (96 + 256 + 32 + 48 + 128) * 1024**2
+# Main and TEMP databases, their rollback journals, and bounded replay/base
+# spools must fit on the existing filesystem before a larger index is allowed.
+SCRATCH_RESERVE_BYTES = 768 * 1024**2
+DISK_FILESYSTEMS = frozenset(('overlay', 'ext4', 'xfs', 'btrfs', 'zfs'))
+
+
+def bounded_hostless_profile():
+    value = os.getenv(PROFILE_ENV)
+    if value is None:
+        return False
+    if value != 'hostless-2g':
+        raise ValueError('archive_index_capacity_configuration')
+    return True
+
+
+def configured_capacity():
+    raw = os.getenv(CAPACITY_ENV)
+    profile = bounded_hostless_profile()
+    if profile and raw != '512':
+        raise ValueError('archive_index_capacity_configuration')
+    if raw is None:
+        return DEFAULT_MAX_BYTES, False
+    if not re.fullmatch(r'[0-9]{3,4}', raw) or not 384 <= int(raw) <= 1024:
+        raise ValueError('archive_index_capacity_configuration')
+    return int(raw) * 1024**2, True
+
+
+def temporary_capacity(max_bytes):
+    return PROFILE_TEMP_BYTES if bounded_hostless_profile() else max_bytes
+
+
+def disk_backed(path):
+    """Check the visible Linux mount; unknown or memory filesystems fail closed."""
+    target = str(Path(path).resolve())
+    device = os.stat(target).st_dev
+    visible_device = f'{os.major(device)}:{os.minor(device)}'
+    matches = []
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        before, separator, after = line.partition(' - ')
+        fields = before.split()
+        if not separator or len(fields) < 5 or fields[2] != visible_device:
+            continue
+        mount = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
+        if target == mount or target.startswith(mount.rstrip('/') + '/'):
+            matches.append((len(mount), after.split()[0]))
+    return bool(matches and max(matches, key=lambda item:item[0])[1] in DISK_FILESYSTEMS)
+
+
+def verify_scratch(directory, max_bytes, observe):
+    """Opt-in capacity never falls back to an unverified temporary filesystem."""
+    profile = bounded_hostless_profile()
+    if profile and max_bytes != PROFILE_MAIN_BYTES:
+        raise ValueError('archive_index_capacity_configuration')
+    temp_bytes = temporary_capacity(max_bytes)
+    required = (2*(max_bytes+temp_bytes)+PROFILE_OTHER_BYTES if profile
+                else 4*max_bytes+SCRATCH_RESERVE_BYTES)
+    if profile and required>PROFILE_QUOTA_BYTES:
+        raise ValueError('archive_index_capacity_configuration')
+    info = {'index_limit_bytes': max_bytes, 'index_temp_limit_bytes': temp_bytes,
+            'scratch_profile': 2 if profile else 0, 'scratch_required_bytes': required,
+            'scratch_quota_bytes': PROFILE_QUOTA_BYTES if profile else 0,
+            'scratch_available_bytes': -1, 'scratch_disk_backed': 0, 'scratch_paths_match': 0}
+    try:
+        configured = os.getenv('SQLITE_TMPDIR')
+        if not configured or not Path(configured).is_absolute():
+            raise ValueError('archive_index_scratch_unverified')
+        root = Path(configured).resolve(strict=True)
+        info['scratch_paths_match'] = int(Path(directory).resolve().parent == root
+                                          and Path(tempfile.gettempdir()).resolve() == root
+                                          and (not profile or root == Path(PROFILE_SCRATCH_PATH)))
+        info['scratch_disk_backed'] = int(disk_backed(root))
+        stats = os.statvfs(root)
+        info['scratch_available_bytes'] = stats.f_bavail * stats.f_frsize
+        if not info['scratch_paths_match'] or not info['scratch_disk_backed']:
+            raise ValueError('archive_index_scratch_unverified')
+        if info['scratch_available_bytes'] < info['scratch_required_bytes']:
+            raise ValueError('archive_index_storage_reserve')
+    except (OSError, IndexError):
+        raise ValueError('archive_index_scratch_unverified') from None
+    finally:
+        observe('index_storage_configuration', **info)
 
 
 def decode_payload(payload):
@@ -27,7 +126,7 @@ class Rows(list):
 
 
 class ArchiveIndex:
-    def __init__(self,path,*,max_bytes=384*1024**2,restored=False,track_sources=False):
+    def __init__(self,path,*,max_bytes=DEFAULT_MAX_BYTES,max_temp_bytes=None,restored=False,track_sources=False):
         self._path=path
         self._cache_reader=None
         self.db=sqlite3.connect(path,check_same_thread=False)
@@ -35,11 +134,21 @@ class ArchiveIndex:
         self.db.execute('PRAGMA temp_store=FILE')
         self.db.execute('PRAGMA mmap_size=0')
         self.db.execute('PRAGMA journal_mode=DELETE')
-        self.db.execute('PRAGMA max_page_count='+str(max_bytes//4096))
+        page_size = self.db.execute('PRAGMA main.page_size').fetchone()[0]
+        limit = max_bytes // page_size
+        if self.db.execute('PRAGMA main.max_page_count='+str(limit)).fetchone()[0] != limit:
+            self.db.close()
+            raise ValueError('archive_index_capacity_configuration')
         self.source_index=None
         if track_sources:
             from archive_source_roster import ArchiveSourceIndex
             self.source_index=ArchiveSourceIndex(self.db)
+            if max_temp_bytes is not None:
+                temp_page_size = self.db.execute('PRAGMA temp.page_size').fetchone()[0]
+                temp_limit = max_temp_bytes // temp_page_size
+                if self.db.execute('PRAGMA temp.max_page_count='+str(temp_limit)).fetchone()[0] != temp_limit:
+                    self.db.close()
+                    raise ValueError('archive_index_capacity_configuration')
         if restored:
             # The cache contains only the existing durable archive schema. Its
             # temporary publisher projection can be rebuilt from verified rows.
@@ -115,6 +224,18 @@ class ArchiveIndex:
             return True
         except OSError:
             return False
+
+    def storage_stats(self):
+        """Only numeric allocation metadata; no row or identity is read."""
+        result = {}
+        for schema in ('main', 'temp'):
+            page_size = self.db.execute('PRAGMA '+schema+'.page_size').fetchone()[0]
+            for field, pragma in (('bytes', 'page_count'), ('limit_bytes', 'max_page_count'),
+                                  ('free_bytes', 'freelist_count')):
+                result[schema+'_'+field] = self.db.execute('PRAGMA '+schema+'.'+pragma).fetchone()[0]*page_size
+        stats = os.statvfs(Path(self._path).parent)
+        result['scratch_available_bytes'] = stats.f_bavail*stats.f_frsize
+        return result
 
     def close(self):
         self.db.close()

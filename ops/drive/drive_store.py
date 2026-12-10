@@ -101,12 +101,22 @@ def read_parts(store, parts, expected_sha, *, item_consumer=None):
             return load(text,item_consumer=item_consumer)
 
 
-def encoded_file(value,stream):
+class EncodedSizeLimit(ValueError):
+    def __init__(self, written, minimum_size):
+        super().__init__('Partitioned archive exceeds the supported size')
+        self.written = written
+        self.minimum_size = minimum_size
+
+
+def encoded_file(value,stream,*,max_bytes=None):
     """Canonical existing wire format, bounded by an individual JSON token."""
     encoder=json.JSONEncoder(ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
     digest=hashlib.sha256();size=0
     for token in encoder.iterencode(value):
-        block=token.encode('utf-8');stream.write(block);digest.update(block);size+=len(block)
+        block=token.encode('utf-8')
+        if max_bytes is not None and size+len(block)>max_bytes:
+            raise EncodedSizeLimit(size,size+len(block))
+        stream.write(block);digest.update(block);size+=len(block)
     return digest.hexdigest(),size
 
 

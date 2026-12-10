@@ -39,6 +39,26 @@ STARTED_AT=datetime.now(timezone.utc).isoformat()
 STOP_REQUESTED=threading.Event()
 
 
+def check_scratch_package(blob):
+    """The optional 2 GiB profile refuses before materializing recovery bytes."""
+    from archive_index import bounded_hostless_profile,PROFILE_PACKAGE_BYTES
+    if not bounded_hostless_profile():
+        return
+    import io
+    import zipfile
+    from continuous import DeferredPackage
+    try:
+        if not 0<len(blob)<=MAX_BATCH_BYTES:
+            raise ValueError('pending_scratch_limit')
+        with zipfile.ZipFile(io.BytesIO(blob)) as bundle:
+            if sum(entry.file_size for entry in bundle.infolist())>PROFILE_PACKAGE_BYTES:
+                raise ValueError('pending_scratch_limit')
+    except (ValueError,zipfile.BadZipFile):
+        # The normal validator still checks every path, digest and record.
+        # This capacity check grants no publication or acknowledgement authority.
+        raise DeferredPackage('pending_scratch_limit') from None
+
+
 def release_sha():
     path=OPS.parent/'release-sha'
     value=os.getenv('ARGUS_DEPLOYMENT_SHA') or (path.read_text().strip() if path.exists() else '')
@@ -234,6 +254,7 @@ class Pending:
         self.journal.check_session()
         blob=package.read_bytes()
         if not 0<len(blob)<=MAX_BATCH_BYTES: raise ValueError('batch_size_exceeded')
+        check_scratch_package(blob)
         report.setdefault('pending_staged_at',datetime.now(timezone.utc).isoformat())
         self.db.execute('INSERT INTO runtime_pending VALUES (1,%s,%s,%s)',
                         (hashlib.sha256(blob).hexdigest(),blob,encoded(report).decode()))
@@ -264,6 +285,7 @@ class Pending:
         blob=bytes(row['package'])
         from continuous import DeferredPackage
         if hashlib.sha256(blob).hexdigest()!=row['digest']:raise DeferredPackage('pending_checksum')
+        check_scratch_package(blob)
         try:report=json.loads(row['report'])
         except ValueError:raise DeferredPackage('pending_report_invalid') from None
         if not isinstance(report,dict):raise DeferredPackage('pending_report_invalid')
@@ -279,6 +301,7 @@ class Pending:
         # Delivery lane: no SQL access, no cursor/queue deletion. The supervisor
         # alone owns the PostgreSQL session and acknowledges on Future completion.
         blob=item['blob'];report=item['report']
+        check_scratch_package(blob)
         emit('archive_write_started',run_id=report['run_id'],selected=len(report['sources']))
         with tempfile.TemporaryDirectory(prefix='argus-recovery-') as temporary:
             package=Path(temporary)/'package.zip';package.write_bytes(blob)
@@ -330,6 +353,7 @@ def recover_drive(store,journal,feed=None):
     if staged.get('state')!='pending':return
     blob=base64.b64decode(staged['package'],validate=True)
     if hashlib.sha256(blob).hexdigest()!=staged['sha256']:raise ValueError('drive_pending_checksum')
+    check_scratch_package(blob)
     with tempfile.TemporaryDirectory(prefix='argus-drive-recovery-') as temporary:
         path=Path(temporary)/'package.zip';path.write_bytes(blob)
         journal.check_session()
