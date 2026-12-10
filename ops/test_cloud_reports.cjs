@@ -86,7 +86,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(toneCases.uncertain.criticism,'0 (оцінено 1 із 3)');
     assert(toneCases.uncertain.tone.every(label=>label.includes('не застосовується до ДСНС: 1; невизначено: 1; не оцінено: 1')));
     assert.equal(toneCases.negative.criticism,'1 (оцінено 2 із 3)');
-    assert.equal(toneCases.none.criticism,'Немає даних');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
+    assert.equal(toneCases.none.criticism,'Без оцінки');assert(toneCases.none.tone.every(label=>label.includes('без оцінок')));
     assert.match(toneCases.single.coverage,/Тональність визначено для 1 із 3 публікацій у вибірці/);
     assert.match(toneCases.single.totals,/нейтральних — 1, негативних — 0/);
     const partnerFields=await page.evaluate(async({templates,post})=>{
@@ -100,6 +100,32 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         ...[...daily.querySelectorAll('.partner-card .partner-row-val')].slice(0,2).map(el=>el.textContent.trim())];
     },{templates,post});
     assert.deepEqual(partnerFields,['італійських партнерів','новий генератор','італійських партнерів','новий генератор','Рятувальники Кам’янця']);
+    const coverageCheck=await page.evaluate(async({templates,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs');
+      const {fillReport}=await import('/reports.mjs');
+      const now=new Date('2026-10-30T12:00:00Z'), cases=[];
+      const verified={...post,text:'У Львові рятувальники загасили пожежу. До гасіння залучили пожежного робота. Про це заявила речниця ДСНС України Анна Коваль.'};
+      const supplies={...post,id:'delivery',origin:'general',platform:'facebook',text:'Партнери з Німеччини передали ДСНС два пожежні автомобілі.'};
+      const film={...post,id:'video',origin:'general',platform:'youtube',text:'Державний секретар МВС Іван Петренко розповів про роботу ДСНС.',views:234};
+      const analysis={assessments:{[post.id]:{status:'completed',version:'argus-dsns-v1',
+        assessments:{relevance:{value:true},topic:{value:'innovation'},sentiment:{value:'negative'},critical:{value:true},risk:{value:'high'}}}}};
+      for(const items of [[],[post],[verified,supplies,film]])for(const template of ['daily','zvit']){
+        const snapshot={items}, scores=items.length===3?analysis:null;
+        const r=archiveReport(snapshot,scores,{period:template==='daily'?'24h':'7d',platform:'all',region:'all'},now);
+        const doc=new DOMParser().parseFromString(templates[template],'text/html');
+        fillReport(doc,template,r,snapshot,scores);
+        const walker=doc.createTreeWalker(doc.body,4),blank=[];
+        while(walker.nextNode()){
+          const value=walker.currentNode.textContent.trim(),parent=walker.currentNode.parentElement;
+          if(!/^(?:—|Немає даних(?: за період)?|Не вказано)$/.test(value))continue;
+          if(!parent.closest('[hidden], [style*="display: none"]'))blank.push([parent.tagName,parent.className,parent.parentElement.className,value]);
+        }
+        cases.push({template,posts:r.statistics.posts,blank});
+      }
+      return cases;
+    },{templates,post});
+    assert.equal(coverageCheck.length,6);
+    for(const item of coverageCheck)assert.deepEqual(item.blank,[],item.template+' '+item.posts+' posts');
     const reputationCases=await page.evaluate(async({templates,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const unrelated=Array.from({length:6},(_,i)=>({id:'general:'+i,text:'GENERAL_RISK: пожежа на іноземному нафтоскладі.',
@@ -111,7 +137,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         const report=archiveReport(snapshot,analysis,{period:'7d',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
         const doc=new DOMParser().parseFromString(templates.zvit,'text/html');
         fillReport(doc,'zvit',report,snapshot,analysis);
-        return [...doc.querySelectorAll('.ri')].map(el=>el.textContent);
+        return [...doc.querySelectorAll('.ri')].filter(el=>el.style.display!=='none').map(el=>el.textContent);
       };
       return {unrelated:render(unrelated),mixed:render([...unrelated,
         {id:'criticism',text:'DSNS_CRITICISM: критика дій ДСНС.',tone:'negative',risk:'medium',complaint:false,at:'2026-10-30T10:00:00Z'},
@@ -120,10 +146,11 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         {id:'uncertain',text:'UNCERTAIN_COMPLAINT: непевна оцінка скарги.',tone:null,risk:'high',complaint:true,at:'2026-10-30T07:00:00Z'},
       ])};
     },{templates,post});
-    assert(reputationCases.unrelated.every(text=>text==='Немає даних за період'));
+    assert.equal(reputationCases.unrelated.length,1);
+    assert.match(reputationCases.unrelated[0],/репутаційного ризику/);
     assert(reputationCases.mixed[0].includes('DSNS_CRITICISM'));
     assert(reputationCases.mixed[1].includes('DSNS_COMPLAINT'));
-    assert(reputationCases.mixed.slice(2).every(text=>text==='Немає даних за період'));
+    assert.equal(reputationCases.mixed.length,2);
     assert(reputationCases.mixed.every(text=>!text.includes('GENERAL_RISK')&&!text.includes('URGENT_EVENT')&&!text.includes('UNCERTAIN_COMPLAINT')));
     console.log('PASS: weekly reputation blocks exclude unrelated and uncertain risks before the evidence cap; applicable DSNS criticism and complaints retain source excerpts');
     const frame=page.frameLocator('iframe');
@@ -202,7 +229,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     }
     assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
     assert.match(await frame.locator('.civil-list li').first().textContent(),/паводке/);
-    assert.match(await frame.locator('.enemy-card').first().textContent(),/паводке/);
+    assert.doesNotMatch(await frame.locator('.enemy-card').first().textContent(),/паводке/);
     assert.match(await frame.locator('.prop-text').first().textContent(),/спростовуємо фейк/);
     await verifyLayout('daily');
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
@@ -273,6 +300,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     await page.getByRole('button',{name:'Огляд за тиждень'}).click();
     await frame.locator('table.nt').first().locator('tbody tr').first().filter({hasText:'Очищений уривок'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportScoreReads),1);
+    assert(await approve.isDisabled());
     const periods=await frame.locator('.ph-date').allTextContents();
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
@@ -394,22 +422,21 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
     assert.equal(completedArtifact.report.generated_at,await page.evaluate(()=>window.navigationCutoff));
     assert.equal(completedArtifact.report.statistics.posts,2);
 
-    for(const protectedState of ['edited','approved']){
-      await navigationDraft();
-      if(protectedState==='edited'){
-        await page.getByRole('button',{name:'Редагувати',exact:true}).click();
-        await frame.locator('.m-val').nth(1).locator('[data-report-field]').first().fill('Збережене ручне значення');
-      }else{
-        const approval=page.waitForEvent('download');
-        await page.getByRole('button',{name:'Затвердити та завантажити'}).click();
-        await approval;
-      }
-      await leaveCompleteReturn();
-      await frame.locator('.m-val').nth(1).filter({hasText:protectedState==='edited'?'Збережене ручне значення':'≥ 1'}).waitFor();
-      assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
-      assert.equal(await page.evaluate(()=>window.navigationReads),1);
-      if(protectedState==='approved')assert(await page.getByRole('button',{name:'Завантажити затверджену довідку'}).isEnabled());
-    }
+    // Partial archive data stays editable, but it cannot become a final document.
+    // Full approvals are checked separately with the complete score fixture below.
+    await navigationDraft();
+    const printAction=page.getByRole('button',{name:'Друк',exact:true});
+    assert(await approve.isDisabled());
+    assert(await printAction.isDisabled());
+    await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+    await frame.locator('.m-val').nth(1).locator('[data-report-field]').first().fill('Збережене ручне значення');
+    assert(await approve.isDisabled());
+    await leaveCompleteReturn();
+    await frame.locator('.m-val').nth(1).filter({hasText:'Збережене ручне значення'}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.evaluate(()=>window.navigationReads),1);
+    assert(await approve.isDisabled());
+    assert(await printAction.isDisabled());
 
     // Scores published after a complete draft must fill its untouched fields at
     // the original cutoff, without another archive/provider read. Old and future
@@ -500,7 +527,7 @@ const report={filters:{period:'7d',platform:'all',region:'all',dsns:false,start:
         reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()});
         reports.mount(main);
       });
-      await frame.locator('.m-val').nth(3).filter({hasText:protectedState==='untouched'?'50%':protectedState==='edited'?'Ручна оцінка':'Немає даних'}).waitFor();
+      await frame.locator('.m-val').nth(3).filter({hasText:protectedState==='untouched'?'50%':protectedState==='edited'?'Ручна оцінка':'Без оцінки'}).waitFor();
       assert.equal(await frame.locator('.ph-date').first().textContent(),beforePeriod);
       assert.equal(await page.getByRole('button',{name:'Огляд за тиждень'}).getAttribute('aria-pressed'),'true');
       assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
