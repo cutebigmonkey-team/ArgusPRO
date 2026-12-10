@@ -340,8 +340,15 @@ function excerpt(post) {
   return value ? 'У джерелі: «'+value.slice(0,360)+(value.length>360?'…':'')+'»' : REVIEW;
 }
 function headline(post) {
-  const title=(text(post?.reportExcerpt)||text(post?.title)||text(post?.text)||text(post?.content)).trim().split(/[\n]|(?<=[.!?])\s/u)[0];
-  return title.length>100 ? title.slice(0,99).trimEnd()+'…' : title||REVIEW;
+  // A standalone alert symbol or an emoji-only title is not a subject.
+  for(const value of [post?.reportExcerpt,post?.title,post?.text,post?.content]){
+    for(const part of text(value).split(/[\n]|(?<=[.!?])\s/u)){
+      const title=part.trim().replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}!\s]+/u,'');
+      if(!/\p{L}/u.test(title))continue;
+      return title.length>100 ? title.slice(0,99).trimEnd()+'…' : title;
+    }
+  }
+  return REVIEW;
 }
 // Use a named detail only when the source explicitly supplies it.
 function detail(post, labels) {
@@ -817,11 +824,16 @@ function completeWeekly(doc,report,items,analysis){
   for(const person of doc.querySelectorAll('.person')){
     const field=person.querySelector('.p-name'), office=field.dataset.office;
     const name=office.toLocaleLowerCase('uk'), role=roles[name]||name;
-    const index=available.findIndex(a=>a.role.toLocaleLowerCase('uk').replace(/^заступниця /u,'заступник ')===role);
+    const index=available.findIndex(a=>{
+      const reported=a.role.toLocaleLowerCase('uk').replace(/^заступниця /u,'заступник ');
+      return reported===role || (role==='голова нпу' && /^(?:т\.)?в\.о\. голови нпу$/u.test(reported));
+    });
     if(index<0 && shown.has(role)){hide(person);continue;}
     shown.add(role);
     const speaker=index<0?null:available.splice(index,1)[0], examples=posts(speaker?.ids);
-    const title=speaker?.role.toLocaleLowerCase('uk').startsWith('заступниця ')?'Заступниця міністра':office;
+    const reported=speaker?.role.toLocaleLowerCase('uk');
+    const title=reported==='т.в.о. голови нпу'?'Т.в.о. голови НПУ':reported==='в.о. голови нпу'?'В.о. голови НПУ':
+      reported?.startsWith('заступниця ')?'Заступниця міністра':office;
     direct(field,speaker?title+' · '+speaker.name:office);
     const stats=person.querySelectorAll('.val');
     if(!speaker){

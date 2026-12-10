@@ -81,28 +81,32 @@ function mediaLookup(sources){
   };
 }
 
-// Require an explicit role, full name and speech verb in the same field.
+// Require an explicit role, full name and speech verb or direct quotation in one field.
 // Keep regional offices distinct so they cannot fill national leadership slots.
 const regional=String.raw`(?:(?:начальник|начальниця|речник|речниця) (?:ГУ|Головного управління)|речник|речниця) ДСНС(?: України)? (?:у|в) (?:(?:м\. ?)?Києві|[а-яіїєґ-]{3,32} (?:області|обл\.))`;
-const office=String.raw`(?<role>${regional}|голова ДМС України|голова НПУ|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
+const police=String.raw`(?:голова|(?:т\. ?)?в\. ?о\. голови) (?:НПУ|Нацполіції|Національної поліції)`;
+const office=String.raw`(?<role>${regional}|голова ДМС України|${police}|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|речник ДСНС|речниця ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
 const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)`;
 const properName=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+$/u;
-const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала)`;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала|поінформував|поінформувала|відзначив|відзначила|закликав|закликала)`;
 const broadcast=String.raw`(?:в|у) (?:прямому )?ефірі (?:телемарафону|[«“][^»”]{1,55}[»”])`;
+const excludedSpeaker=new RegExp(String.raw`(?:^|[^\p{L}])(?:не (?:${attribution} )?|колишній |колишня |екс(?: |\p{Pd} ?)|в\. ?о\. )$`,'iu');
 const statements=[
+  new RegExp(String.raw`(?<![\p{L}-])${office} ${person} ?: ?(?<quote>«[^«»]+»|“[^“”]+”|"[^"]+")`,'giu'),
   new RegExp(String.raw`(?<![\p{L}-])${office} ${person} (?:${broadcast} )?${attribution}(?=[ ,:;.!?]|$)`,'giu'),
   new RegExp(String.raw`(?<![\p{L}-])${attribution} (?:${broadcast} )?${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
 ];
 function attributedSpeakers(post){
   const found=new Map();
   for(const part of [post.title,post.text]){
-    if(!/ДСНС|МВС|внутрішніх\s+справ|НПУ|НГУ|ДПСУ|ДМС/iu.test(part))continue;
+    if(!/ДСНС|МВС|внутрішніх\s+справ|НПУ|Нацполіції|Національної\s+поліції|НГУ|ДПСУ|ДМС/iu.test(part))continue;
     const body=part.replace(/\s+/gu,' ');
     for(const pattern of statements)for(const match of body.matchAll(pattern)){
-      const {role,name}=match.groups;
-      const before=body.slice(Math.max(0,match.index-16),match.index);
-      if(!properName.test(name) || name.startsWith('України ') ||
-        /(?:^|[^\p{L}])(?:не|колишній|колишня|екс) $/iu.test(before))continue;
+      const {name,quote}=match.groups;
+      if(quote && !/\p{L}/u.test(quote))continue;
+      const role=match.groups.role.replace(/(?:Нацполіції|Національної поліції)$/iu,'НПУ').replace(/\. (?=[во]\.)/giu,'.');
+      const before=body.slice(Math.max(0,match.index-32),match.index);
+      if(!properName.test(name) || name.startsWith('України ') || excludedSpeaker.test(before))continue;
       const key=(role+' '+name).toLocaleLowerCase('uk')
         .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ');
       found.set(key,{role,name});
