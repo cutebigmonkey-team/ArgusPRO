@@ -1,4 +1,5 @@
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
+import {summarizePostTone} from './post-tone.mjs';
 import {publicationDay, publicationTime} from './analytics-date.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
 
@@ -417,7 +418,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   return {
     ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
-    statistics:{posts:posts.length,origins,topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+    statistics:{posts:posts.length,origins,post_tone:summarizePostTone(posts,originalById),topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
       official_rebuttals:rebuttals,declaration_mentions:declarations,
       negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,

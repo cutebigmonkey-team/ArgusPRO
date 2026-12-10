@@ -252,6 +252,10 @@ window.ArgusCloud = {
   unmountMaps() {maps?.clear();},
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
+    if(location.hash==='#/analytics' && path.split('?')[0]==='/api/analytics/summary'){
+      const {phase,error}=this.archiveSnapshot();
+      if(phase!=='ready')return JSON.stringify({status:503,body:{error:error||'Завантаження аналітики…'}});
+    }
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
     if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked)) {
       const result=startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
@@ -266,6 +270,13 @@ window.ArgusCloud = {
     return response(path);
   },
   archiveSnapshot() {
+    // The compact base may predate the entire selected period. Only the
+    // completed journal read (or a previously verified overlay) can show zero.
+    if(location.hash==='#/analytics' && !(activeSnapshot?.liveSequence>0 && activeSnapshot.live_sha256)){
+      if(initialFeedPending)return {snapshot:activeSnapshot,phase:'loading',error:''};
+      if(feedReadFailed || activeSnapshot?.live_degraded)
+        return {snapshot:activeSnapshot,phase:'error',error:archiveError||'Не вдалося завантажити останні зміни архіву.'};
+    }
     // HomePage renders a skeleton for 'loading'. The verified feed-only
     // preview can render without unlocking the compact archive or other tabs.
     const phase=initialFeedPending&&onPostsRoute()?(startupFeedCounts?.general?'ready':'loading'):archivePhase;
@@ -627,7 +638,7 @@ async function hydrateWorkspace(current) {
     applyInitialArchive(snapshot);
     if(same)reports.update(snapshot,currentAnalysis,{completeAt:!snapshot.live_degraded?lastCompletePostRead:0});
     archivePhase='ready'; archiveError='';
-    if(same){feedUnread.observe(snapshot.items);if(onFeedRoute())redraw();}
+    if(same){feedUnread.observe(snapshot.items);if(onFeedRoute()||location.hash==='#/analytics')redraw();}
     scheduleChrome();
     ArgusCloud.syncAiArchive?.(activeSnapshot);
     analysisPending=true;
@@ -642,7 +653,7 @@ async function hydrateWorkspace(current) {
     else if(activeSnapshot?.items?.length) {
       feedReadFailed=true;status.textContent=e.message;
       feedUnread.observe(activeSnapshot.items);
-      if(onFeedRoute())redraw();
+      if(onFeedRoute()||location.hash==='#/analytics')redraw();
       scheduleChrome();
     }
     else {
@@ -650,7 +661,7 @@ async function hydrateWorkspace(current) {
       archiveError=e.message || 'Не вдалося завантажити архів. Спробуйте «Оновити».';
       status.textContent=archiveError;
       ArgusCloud.syncAiArchive?.(activeSnapshot);
-      if(onFeedRoute())redraw();
+      if(onFeedRoute()||location.hash==='#/analytics')redraw();
     }
   } finally {
     load.finish();
@@ -747,6 +758,7 @@ async function refresh({scheduled=false}={}) {
     }
     const snapshot=await drive.readArchive();
     if (current !== generation) return;
+    const retry=feedReadFailed || archivePhase==='error';
     feedReadFailed=false;
     const unblock=!!startupFeedBlocked&&!snapshot.live_degraded;
     if(!snapshot.live_degraded)lastCompletePostRead=Date.now();
@@ -754,6 +766,10 @@ async function refresh({scheduled=false}={}) {
     if(unblock){startupFeedBlocked=false;clearStartupFeed();}
     scheduleChrome();
     if(unblock&&snapshot===activeSnapshot&&onFeedRoute())redraw();
+    if(retry&&snapshot===activeSnapshot){
+      archivePhase='ready'; archiveError='';
+      if(location.hash==='#/analytics')redraw();
+    }
     if(snapshot!==activeSnapshot && (snapshot.items.length || !activeSnapshot?.items?.length)) {
       archivePhase='ready'; archiveError='';
       const ids=new Set((activeSnapshot?.items||[]).map(p=>p.id));
@@ -797,6 +813,7 @@ async function refresh({scheduled=false}={}) {
           ArgusCloud.syncAiArchive?.(activeSnapshot);
           if(location.hash==='#/' || location.hash==='#/feed') redraw();
         }
+        if(location.hash==='#/analytics')redraw();
       }
     }
   } finally {load.finish();busy = false;}

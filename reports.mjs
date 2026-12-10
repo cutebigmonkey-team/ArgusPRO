@@ -20,7 +20,10 @@ function coverageLine(s) {
   detail.push(s.posts?'Тональність щодо ДСНС визначено для '+(s.sentiment_classified||0)+' із '+s.posts:'Публікацій для оцінки немає');
   const missing=s.posts-(s.sentiment_classified||0);
   const remainder=missing?' Без визначеної тональності — '+missing+'.':'';
-  return detail.join(' · ')+'.'+remainder;
+  const tone=s.post_tone;
+  const general=tone && s.posts?' Загальний тон текстів (оцінка моделі) — позитивних '+tone.positive+
+    ', нейтральних '+tone.neutral+', негативних '+tone.negative+', без оцінки '+tone.unclassified+'.':'';
+  return detail.join(' · ')+'.'+remainder+general;
 }
 function reportFlag(stats,key,field=key) {
   const known=stats.flag_coverage?.[field];

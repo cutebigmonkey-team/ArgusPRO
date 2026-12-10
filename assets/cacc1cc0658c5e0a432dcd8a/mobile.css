@@ -1,0 +1,266 @@
+:root { --argus-keyboard: 0px; --argus-tab: calc(64px + env(safe-area-inset-bottom)); }
+.post-card, .comment-post-card, .cloud-comments .comment-post-card, .comment-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+html { overflow-x: clip; }
+body { overflow-x: clip; max-width: 100%; }
+.post-card img, .cloud-comments img, .login-screen img, .argus-lightbox img { max-width: 100%; }
+button, a, input, select, textarea, summary { touch-action: manipulation; }
+/* Keep feed-only controls in the document flow so neither the live status
+ * nor the mobile date panel can overlap the keyword selector. */
+body.cloud-authenticated #app-root .page-header:has(> label.keyword-tools) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+body.cloud-authenticated #app-root .page-header > label.keyword-tools {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  width: min(100%, 30rem);
+  min-width: 0;
+}
+body.cloud-authenticated #app-root .page-header > label.keyword-tools > select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 480px) {
+  body.cloud-authenticated #app-root .page-header > label.keyword-tools { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 800px) {
+  input, select, textarea { font-size: 16px; }
+  .login-submit, .login-toggle, .login-form input, #cloud-toolbar button, .sidebar__item, .topbar__search-input, .topbar__date-btn, .topbar__refresh-btn, .comments-load-more, .maps-tools button, .maps-item {
+    min-height: 44px;
+  }
+  .login-screen { min-height: 100dvh; min-height: 100svh; }
+  .login-panel, .login-story { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .login-intro h1 { font-size: clamp(28px, 9vw, 40px); }
+  #cloud-toolbar {
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  body.cloud-authenticated #app-root .dashboard-shell__main {
+    padding: 12px 12px calc(var(--argus-tab) + var(--argus-keyboard) + 12px);
+  }
+  body.cloud-authenticated #app-root .dashboard-shell__wrapper { padding-bottom: var(--argus-keyboard); }
+  .post-card, .comment-post-card, .cloud-comments .comment-post-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 168px;
+  }
+  .post-card { flex-direction: column; gap: 10px; }
+  .post-card__thumb, .post-skeleton__thumb { width: 100%; height: 180px; }
+  .post-card__text { -webkit-line-clamp: 4; }
+  .post-card__external-link, .sidebar__item, .argus-tabbar a, .argus-tabbar button { min-width: 44px; min-height: 44px; }
+  .data-table-scroll, .area-chart { max-width: 100%; overflow-x: auto; }
+  .area-chart svg { width: 100%; height: auto; }
+  .topbar { position: sticky; top: 0; z-index: 6; background: var(--bg-surface, #fff); }
+  html.dark .topbar { background: var(--bg-surface, #0f172a); }
+  body.argus-has-filters #feed-period { display: none; }
+  body:not(.argus-filters-open) .topbar__date-btn,
+  body:not(.argus-filters-open) .cloud-comments .filter-row > :not([type="search"]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  body.argus-filters-open .topbar__date-btn {
+    position: fixed;
+    z-index: 96;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 12px;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    background: var(--bg-surface, #fff);
+    color: var(--text-primary, #0f172a);
+    border: 1px solid var(--border-default, #dce2e9);
+    border-radius: 14px;
+    box-shadow: var(--shadow-lg, 0 12px 40px rgb(15 23 42 / .18));
+  }
+  body.argus-filters-open .topbar__date-btn { bottom: calc(var(--argus-tab) + var(--argus-keyboard) + 76px); }
+  html.dark body.argus-filters-open .topbar__date-btn { background: var(--bg-surface, #0f172a); }
+  body.argus-filters-open .cloud-comments .filter-row {
+    position: fixed;
+    z-index: 96;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--argus-tab) + var(--argus-keyboard));
+    display: flex;
+    max-height: min(70dvh, 520px);
+    overflow: auto;
+    margin: 0;
+    padding: 16px max(16px, env(safe-area-inset-right)) 16px max(16px, env(safe-area-inset-left));
+    background: var(--bg-surface, #fff);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -12px 40px rgb(15 23 42 / .2);
+  }
+  body.argus-filters-open .cloud-comments .filter-row > * {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+  }
+  .cloud-comments { padding: 12px; }
+  .cloud-comments .comment-row { margin-left: 0 !important; padding-left: calc(var(--depth, 0) * 8px); }
+}
+.argus-tabbar {
+  display: none;
+  position: fixed;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 4px max(4px, env(safe-area-inset-left)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-right));
+  background: color-mix(in srgb, var(--bg-surface, #fff) 92%, transparent);
+  border-top: 1px solid var(--border-default, #dce2e9);
+  backdrop-filter: blur(10px);
+}
+html.dark .argus-tabbar { background: color-mix(in srgb, var(--bg-surface, #0f172a) 92%, transparent); }
+@media (max-width: 800px) {
+  body.cloud-authenticated .argus-tabbar { display: flex; }
+}
+.argus-tabbar a, .argus-tabbar button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  font: 600 10px/1.15 Inter, system-ui, sans-serif;
+  text-decoration: none;
+  text-align: center;
+}
+.argus-tabbar a.is-active, .argus-tabbar a[aria-current="page"] { color: var(--blue-700, #1d4ed8); }
+html.dark .argus-tabbar a.is-active { color: #93c5fd; }
+.argus-filter-fab {
+  display: none;
+  position: fixed;
+  z-index: 41;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(var(--argus-tab) + var(--argus-keyboard) + 10px);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--blue-600, #2563eb);
+  color: #fff;
+  font: 650 13px/1 Inter, system-ui, sans-serif;
+  box-shadow: 0 8px 24px rgb(37 99 235 / .35);
+}
+@media (max-width: 800px) {
+  body.cloud-authenticated.argus-has-filters .argus-filter-fab { display: inline-flex; align-items: center; justify-content: center; }
+}
+.argus-scrim { display: none; position: fixed; inset: 0; z-index: 90; border: 0; background: rgb(15 23 42 / .45); }
+.cloud-menu-open .argus-scrim, body.argus-filters-open .argus-scrim { display: block; }
+.argus-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: rgb(2 6 23 / .92);
+}
+.argus-lightbox img { max-width: min(100%, 1200px); max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.argus-lightbox__close {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #0f172a;
+  font: 650 13px/1 Inter, system-ui, sans-serif;
+}
+.argus-net, .argus-update {
+  position: fixed;
+  z-index: 120;
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(var(--argus-tab) + 8px);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 13px;
+}
+.argus-update button, .argus-net { min-height: 44px; }
+.argus-update button { border: 0; border-radius: 8px; background: #2563eb; color: #fff; padding: 8px 12px; }
+.post-card__thumb-img.argus-media-missing { object-fit: none; }
+@media (max-width: 1024px) {
+  .analytics-grid, .analytics-grid--2, .analytics-grid--main-2, .reports-new-grid, .settings-layout, .keywords-body, .ai-layout, .tv-body { grid-template-columns: 1fr; }
+}
+@media (max-width: 430px) {
+  .login-form h2 { font-size: 26px; }
+  .page-header__title { font-size: 22px; }
+  #cloud-status { display: none; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .login-story { display: none; }
+  .post-card__thumb, .post-skeleton__thumb { height: 96px; }
+  .argus-tabbar a, .argus-tabbar button { min-height: 44px; font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The feed date picker opens above the scrolled list and the bottom navigation. */
+.feed-period-dialog {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  box-sizing: border-box;
+  width: min(100%, 28rem);
+  max-width: 100%;
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 0 env(safe-area-inset-bottom);
+  border: 1px solid var(--border-default);
+  border-radius: 18px 18px 0 0;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+}
+.feed-period-dialog::backdrop { background: rgb(8 15 24 / 58%); }
+.feed-period-dialog > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--border-default); }
+.feed-period-dialog h2 { margin: 0; font-size: 18px; }
+.feed-period-dialog .popover--calendar { position: static; box-sizing: border-box; width: 100%; padding: 12px 16px 16px; box-shadow: none; border: 0; animation: none; }
+.feed-period-dialog button { min-height: 44px; }
+.feed-period-dialog .calendar__day { font-size: 16px; }
+.argus-filter-fab.has-period::before { content: '✓'; margin-inline-end: 6px; }
