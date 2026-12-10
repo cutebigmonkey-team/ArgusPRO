@@ -143,6 +143,24 @@ class Tests(unittest.TestCase):
             self.db.current=None
             self.assertEqual(self.tick()['status'],'excerpt_requires_review')
             self.assertEqual(self.r.puts.count(names[0]),1)
+    def test_recurring_reads_only_unambiguous_active_feed_hints(self):
+        from live_policy import AUTO_FORMAT
+        self.recurring()
+        source = {'id': 'a', 'platform': 'telegram', 'origin': 'dsns'}
+        self.a.catalog = {'sources': [source, dict(source, id='b', enabled=False),
+            dict(source, id='c'), dict(source, id='c', platform='x'),
+            dict(source, id='d', origin='general'), dict(source, id=[]), None]}
+        with patch.dict(MODEL, {'automatic_public_excerpts': AUTO_FORMAT}), \
+                patch.object(consumer, 'claim_fresh', return_value=None) as claim:
+            self.review['model_sha256'] = seal(MODEL)
+            self.assertEqual(self.tick()['status'], 'no_eligible_job')
+            claim.assert_called_once_with(self.db, self.review, ('telegram:a',))
+        self.assertEqual((self.db.permits, self.sent), (0, []))
+
+    def test_catalog_failure_does_not_grant_source_priority(self):
+        with patch.object(self.a, 'read_json', side_effect=TimeoutError):
+            self.assertEqual(consumer.dsns_sources(self.a), ())
+
     def test_recurring_defers_review_then_completes_one_approved_job(self):
         self.recurring()
         first = {**self.ticket, 'job_key':'e'*64}
