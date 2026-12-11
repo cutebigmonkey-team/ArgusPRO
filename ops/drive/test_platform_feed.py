@@ -23,11 +23,26 @@ class ExactPlatformTests(TestCase):
         self.addCleanup(self.order.close)
         self.now=datetime(2026,2,1,tzinfo=timezone.utc)
 
+    def test_max_readable_immediately_without_expanding_cards_or_incomplete_posts(self):
+        full = 'Повний текст\n' * 250 + 'Далі буде.'
+        with self.index.db:
+            for identity, partial in [('long', False), ('excerpt', True)]:
+                self.index.put({**row(identity), 'platform':'max', 'text':full,
+                                'text_may_be_truncated':partial}, initial=True)
+        self.assertTrue(self.order.advance(self.index))
+        envelope, raw = platform_feed.candidate(self.order, self.index, 'max', None, self.now)
+        self.assertLessEqual(len(raw), platform_feed.MAX_BYTES)
+        saved, excerpt = json.loads(envelope['payload'])['general']
+        self.assertEqual(saved['text'], full[:1000])
+        self.assertEqual(saved['full_text'], full)
+        self.assertNotIn('full_text', excerpt)
+
     def test_undated_original_is_visible_at_discovery_and_moves_once_when_dated(self):
         from recent_feed import candidate, hot_candidate
         archive=ArchiveIndex(str(self.root/'with-sources.sqlite'),track_sources=True)
         self.addCleanup(archive.close)
-        unknown={**row('tiktok:fixture',published=None),'platform':'tiktok','discovered_at':'2026-01-20T16:00:00Z'}
+        unknown={**row('tiktok:fixture',published=None),'platform':'tiktok','discovered_at':'2026-01-20T16:00:00Z',
+                 'text':'я'*500}
         bad={**unknown,'id':'future','discovered_at':'2027-01-01T00:00:00Z'}
         with archive.db:
             for item in (unknown,bad,{**unknown,'id':'sample','sample':True},
@@ -44,8 +59,13 @@ class ExactPlatformTests(TestCase):
             self.assertEqual(hashlib.sha256(extra['payload'].encode()).hexdigest(),extra['sha256'])
             payload=json.loads(extra['payload'])
             self.assertEqual(payload['base'],envelope['sha256'])
+            self.assertEqual(payload['items'][0]['text'],unknown['text'][:240])
+            self.assertEqual(payload['items'][0]['full_text'],unknown['text'])
             self.assertEqual([(v['id'],v['published_at'],v['discovered_at']) for v in payload['items']],
                              [(unknown['id'],None,unknown['discovered_at'])])
+        with patch('recent_feed.SUPPLEMENT_MAX_BYTES', 1100):
+            for envelope in documents():
+                self.assertNotIn('full_text', json.loads(envelope['undated']['payload'])['items'][0])
         dated={**unknown,'published_at':'2026-01-20T12:06:00Z'}
         with archive.db:archive.put(dated)
         self.order.apply([dated])

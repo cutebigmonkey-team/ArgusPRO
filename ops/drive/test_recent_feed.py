@@ -108,6 +108,69 @@ class RecentWriterTests(unittest.TestCase):
 
 
 class HotFeedTests(RecentIndexTests):
+    def test_reader_gets_only_complete_bodies_while_cards_keep_their_prefix(self):
+        from recent_feed import hot_candidate
+        full = 'Київ 🔥\n"тест"\\' * 200 + 'кінець.'
+        with self.index.db:
+            for identity, fields in [
+                ('max', {'platform':'max', 'text_may_be_truncated':False, 'visibility':'public'}),
+                ('telegram', {'platform':'telegram', 'text_may_be_truncated':None}),
+                ('partial', {'text_may_be_truncated':True}),
+                ('metadata', {'processing_status':'metadata_only'}),
+                ('excerpt', {'capture_mode':'public_article_excerpt'}),
+                ('search', {'capture_mode':'search_preview'}),
+                ('query', {'source_match':'search_query_only'}),
+                ('internal', {'internal':True}),
+                ('confidential', {'confidential':True}),
+                ('private', {'visibility':'private'}),
+            ]:
+                self.index.put({**row(identity), 'text':full, **fields}, initial=True)
+            self.index.put({**row('exact'), 'text':full[:1000]}, initial=True)
+        for build in (candidate, hot_candidate):
+            value, raw = build(self.index, None, self.now)
+            self.assertEqual(json.loads(raw), value)
+            self.assertEqual(hashlib.sha256(value['payload'].encode()).hexdigest(), value['sha256'])
+            items = json.loads(value['payload'])['general']
+            self.assertEqual(len(items), 11)
+            for item in items:
+                self.assertEqual(item['text'], full[:1000])
+                if item['id'] in ('max', 'telegram'):
+                    self.assertTrue(item['text_may_be_truncated'])
+                    self.assertEqual(item['full_text'], full)
+                else:
+                    self.assertNotIn('full_text', item)
+
+    def test_budget_counts_outer_escaping_and_skips_oversize_before_next_complete_body(self):
+        from drive_store import encoded
+        body = '🔥' * 1000 + '\n"\\' * 100
+        with self.index.db:
+            for identity, day, origin in [('big', 3, 'general'), ('next', 2, 'dsns'), ('old', 1, 'general')]:
+                self.index.put({**row(identity, origin, f'2026-01-0{day}T00:00:00Z'),
+                                'text':body * (5 if identity == 'big' else 1)}, initial=True)
+        all_rows, _ = candidate(self.index, None, self.now)
+        expected = json.loads(all_rows['payload'])
+        for card in expected['general']:
+            del card['full_text']
+        all_rows['payload'] = encoded(expected).decode()
+        exact = len(encoded(all_rows))
+        with patch('recent_feed.MAX_BYTES', exact):
+            value, raw = candidate(self.index, None, self.now)
+        self.assertEqual(len(raw), exact)
+        self.assertEqual(json.loads(value['payload']), expected)
+        with patch('recent_feed.MAX_BYTES', exact-1):
+            value, raw = candidate(self.index, None, self.now)
+        self.assertLess(len(raw), exact)
+        del expected['dsns'][0]['full_text']
+        self.assertEqual(json.loads(value['payload']), expected)
+
+    def test_mismatched_archive_row_never_supplies_a_body(self):
+        post = {**row('a'), 'text':'x'*1100}
+        self.index.put(post)
+        for change in [{'id':'b'}, {'platform':'x'}, {'text':'y'*1100}, {'sample':True}]:
+            with patch.object(self.index, 'get', return_value={**post, **change}):
+                value, _ = candidate(self.index, None, self.now)
+            self.assertNotIn('full_text', json.loads(value['payload'])['general'][0])
+
     def test_sparse_filters_do_not_displace_any_newer_rows(self):
         from recent_feed import hot_candidate, HOT_MAX_BYTES
         with self.index.db:
@@ -115,7 +178,7 @@ class HotFeedTests(RecentIndexTests):
                 item = {**row(f'fast:{i:04}'), 'platform':'telegram', 'text':'новини'}
                 self.index.put(item, initial=True)
             self.index.put({**row('slow', published='2026-01-01T00:00:00Z'),
-                            'platform':'ok', 'comments':[{'text':'off-feed'}],
+                            'platform':'ok', 'text':'ж'*2000, 'comments':[{'text':'off-feed'}],
                             'files':['off-feed']}, initial=True)
             self.index.put({**row('official','dsns'), 'platform':'youtube'}, initial=True)
             self.index.put({**row('synthetic'), 'platform':'x', 'sample':True}, initial=True)
@@ -130,6 +193,7 @@ class HotFeedTests(RecentIndexTests):
         self.assertEqual([p['id'] for p in data['dsns']],['official'])
         selected=data['byPlatform']['ok']['general']
         self.assertEqual([p['id'] for p in selected], ['slow'])
+        self.assertEqual(selected[0]['full_text'], 'ж'*2000)
         self.assertFalse(selected[0]['files'])
         self.assertNotIn('comments',selected[0])
         self.assertNotIn('x',data['byPlatform'])

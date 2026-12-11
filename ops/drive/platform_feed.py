@@ -4,13 +4,11 @@ The canonical SQLite schema and checkpoint do not include this read model.
 A verified warm restore or cold replay can be used unchanged; the optional
 sidecar catches up in bounded maintenance slices, never in archive startup.
 """
-import hashlib
 import sqlite3
 import time
 from datetime import timedelta
 
-from drive_store import encoded
-from recent_feed import ORIGINS, _card, epoch_us, precise_publication, supplemental_cards, include_supplements
+from recent_feed import ORIGINS, _card, bounded_feed, epoch_us, precise_publication, supplemental_cards
 
 PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
 MAX_BYTES = 1024**2
@@ -127,11 +125,8 @@ def candidate(order, archive, platform, head, now):
                         card[key] = item[key]
                 result.append(card)
             return result
-        payload = encoded({origin:cards(items) for origin,items in rows.items()})
-        envelope = {'schema':1,'head':head,'generated_at':now.isoformat(),
-                    'payload':payload.decode('utf-8'),'sha256':hashlib.sha256(payload).hexdigest()}
-        include_supplements(envelope,supplements)
-        raw = encoded(envelope)
-        if len(raw) <= MAX_BYTES:
-            return envelope, raw
+        selected = {origin:cards(items) for origin,items in rows.items()}
+        result = bounded_feed(archive, selected, supplements, head, now, MAX_BYTES)
+        if result:
+            return result
     raise ValueError('platform_feed_too_large')

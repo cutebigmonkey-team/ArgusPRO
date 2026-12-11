@@ -13,6 +13,7 @@ HOT_EXTRA = 15
 HOT_PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube',
                  'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
 MAX_BYTES = 2 * 1024**2
+SUPPLEMENT_MAX_BYTES = 1024**2  # Reader verifies each optional payload independently.
 ITEMS_PER_ORIGIN = 150
 ORIGINS = ('general', 'dsns')
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -90,6 +91,77 @@ def feed_digest(envelope):
             (envelope.get('unclassified') or {}).get('sha256'))
 
 
+def bounded_feed(index, rows, supplements, head, now, limit):
+    """Choose coverage first, then spend spare bytes on whole, authenticated bodies."""
+    def pack():
+        payload = encoded(rows)
+        envelope = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
+                    'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
+        include_supplements(envelope, supplements)
+        return envelope, encoded(envelope)
+
+    envelope, raw = pack()
+    remaining = limit - len(raw)
+    if remaining < 0:
+        return None
+    extras = {key:SUPPLEMENT_MAX_BYTES - len(envelope[key]['payload'].encode('utf-8'))
+              for key, cards in supplements.items() if cards}
+    pending = []
+    def collect(cards, group=None):
+        for card in cards:
+            if not card.get('text_may_be_truncated') or not card['text']:
+                continue
+            stamp = card.get('published_at') or card.get('discovered_at')
+            _, instant = precise_publication({'origin':'general', 'published_at':stamp})
+            pending.append((instant or 0, card, group))
+
+    for origin in ORIGINS:
+        collect(rows[origin])
+    for lane in rows.get('byPlatform', {}).values():
+        for cards in lane.values():
+            collect(cards)
+    for key, cards in supplements.items():
+        collect(cards, key)
+
+    # Read only shortlisted IDs from the local index, never retain a second
+    # copy of the archive or let an oversized article displace smaller ones.
+    changed = False
+    for _, card, group in sorted(pending, key=lambda row:row[0], reverse=True):
+        if remaining <= len(card['text']):
+            continue
+        item = index.get(card['id'])
+        if (not item or item.get('id') != card['id'] or item.get('platform') != card['platform']
+                or item.get('internal') or item.get('confidential') or item.get('visibility','public') != 'public'
+                or item.get('sample') or item.get('text_may_be_truncated')
+                or item.get('processing_status') == 'metadata_only'
+                or item.get('capture_mode') in ('search_preview', 'public_article_excerpt')
+                or item.get('source_match') == 'search_query_only'):
+            continue
+        text = item.get('text')
+        if (not isinstance(text, str) or not len(card['text']) < len(text) <= remaining
+                or not text.startswith(card['text']) or not text.strip()):
+            continue
+        # The inner JSON adds a comma and a field. Its enclosing JSON string
+        # also escapes each quote and backslash. All digest lengths are fixed.
+        field = encoded({'full_text':text})[1:-1]
+        inner = 1 + len(field)
+        cost = inner + field.count(b'"') + field.count(b'\\')
+        if cost > remaining or (group and inner > extras[group]):
+            continue
+        card['full_text'] = text
+        remaining -= cost
+        if group:
+            extras[group] -= inner
+        changed = True
+    if not changed:
+        return envelope, raw
+    del envelope, raw
+    envelope, raw = pack()
+    if len(raw) > limit:
+        raise ValueError('feed_body_budget_exceeded')
+    return envelope, raw
+
+
 def candidate(index, head, now):
     supplements=supplemental_cards(index,now)
     rows = {origin:[_card(row) for row in index.latest(origin, epoch_us(now), ITEMS_PER_ORIGIN)]
@@ -97,22 +169,11 @@ def candidate(index, head, now):
     # Under the size ceiling keep complete 50-item prefixes (or all available
     # if fewer). Never silently drop a top-ranked item from the first page.
     for cap in (ITEMS_PER_ORIGIN, 100, 50):
-        payload = encoded({origin:items[:cap] for origin,items in rows.items()})
-        value = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
-                 'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
-        include_supplements(value,supplements)
-        try:
-            return value, wire(value)
-        except ValueError as error:
-            if str(error)!='recent_feed_too_large' or cap==50:
-                raise
-
-
-def wire(value):
-    raw = encoded(value)
-    if len(raw)>MAX_BYTES:
-        raise ValueError('recent_feed_too_large')
-    return raw
+        selected = {origin:items[:cap] for origin,items in rows.items()}
+        result = bounded_feed(index, selected, supplements, head, now, MAX_BYTES)
+        if result:
+            return result
+    raise ValueError('recent_feed_too_large')
 
 
 def hot_candidate(index, head, now):
@@ -170,16 +231,13 @@ def hot_candidate(index, head, now):
                 result.append(row)
             return result
 
-        payload = encoded({
+        selected = {
             **{origin:bounded(rows if large else rows[:500 if origin == 'general' else 50])
                for origin, rows in prefixes.items()},
             'byPlatform':{platform:{origin:bounded(rows) for origin, rows in groups.items()}
                           for platform, groups in extra.items() if any(groups.values())},
-        })
-        value = {'schema':1, 'head':head, 'generated_at':now.isoformat(),
-                 'payload':payload.decode('utf-8'), 'sha256':hashlib.sha256(payload).hexdigest()}
-        include_supplements(value,supplements)
-        raw = encoded(value)
-        if len(raw) <= HOT_MAX_BYTES:
-            return value, raw
+        }
+        result = bounded_feed(index, selected, supplements, head, now, HOT_MAX_BYTES)
+        if result:
+            return result
     raise ValueError('hot_feed_too_large')
