@@ -50,6 +50,34 @@ class CommentTests(unittest.TestCase):
         self.post=dict(id='p1',platform='facebook',url='https://www.facebook.com/test/posts/1',source_id='s',text='Post',published_at='2026-10-01T00:00:00Z')
         self.c.sync([self.post]);self.job=self.c.due()[0]
     def answer(self,rows,**kw):return dict(rows=rows,status='success',**kw)
+    def test_telegram_count_survives_drive_readback_without_republishing_history(self):
+        post={**self.post,'platform':'telegram','url':'https://t.me/example/11','id':'telegram:example/11'}
+        self.c.sync([post])
+        first=dict(id='71',text='First',post_comments_count=23)
+        self.assertEqual(self.c.upsert(post,[first],self.now),1)
+        self.db.commit()
+        store=MemoryStore()
+        self.assertTrue(self.c.publish(store))
+        def read_page():
+            page=store.read_json('comments-catalog.json')['pages'][-1]
+            payload=store.read_json('comments-'+page['sha256']+'.json')
+            self.assertEqual(payload['format'],'argus-comments-page-v1')
+            row,=payload['items']
+            self.assertEqual(row['post_id'],post['id'])
+            self.assertEqual(row['post_comments_checked_at'],row['collected_at'])
+            return row
+        original=read_page()
+        self.assertEqual(original['post_comments_count'],23)
+        self.now+=91
+        self.assertEqual(self.c.upsert(post,[{**first,'post_comments_count':80}],self.now),0)
+        self.assertEqual(self.c.upsert(post,[dict(id='72',text='New',post_comments_count=80)],self.now),1)
+        self.db.commit()
+        self.assertTrue(self.c.publish(store))
+        latest=read_page()
+        self.assertEqual(latest['post_comments_count'],80)
+        self.assertGreater(latest['post_comments_checked_at'],original['post_comments_checked_at'])
+        self.assertEqual(sum(p['count'] for p in store.read_json('comments-catalog.json')['version_pages']),2)
+
     def test_edit_dedup_history_and_parent(self):
         rows=[dict(id='a',text='First'),dict(id='b',text='Reply',parent_id='a')]
         self.c.acknowledge(self.job,self.answer(rows));self.c.acknowledge(self.job,self.answer(rows))

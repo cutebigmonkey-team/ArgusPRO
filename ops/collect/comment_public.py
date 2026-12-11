@@ -70,6 +70,24 @@ def init_json(body,name):
     except ValueError:return {}
 
 
+def telegram_discussion_count(soup, target):
+    """Bind the widget initialization to the exact public discussion, never user text."""
+    headers = soup.select('.tgme_post_discussion_header a[href]', limit=2)
+    if len(headers) != 1 or telegram_target(headers[0]['href']) != target:
+        return None
+    counts = set()
+    for script in soup.select('script:not([src])', limit=24):
+        value = script.string
+        if not value or len(value) > 120000 or 'TWidgetDiscussion.init' not in value:
+            continue
+        if script.find_parent(class_='tgme_widget_message'):
+            continue
+        count = init_json(value, 'TWidgetDiscussion').get('comments_cnt')
+        if type(count) is int and 0 <= count <= 9007199254740991:
+            counts.add(count)
+    return counts.pop() if len(counts) == 1 else None
+
+
 def telegram_html(body,target,*,fragment=False):
     soup=BeautifulSoup(body,'html.parser')
     if not fragment:
@@ -99,7 +117,12 @@ def telegram_html(body,target,*,fragment=False):
     more=soup.select_one('.js-messages_more[data-before]')
     before=more.get('data-before') if more else None
     if before and not re.fullmatch(r'\d+',before):before=None
-    if rows:return answer(rows.values(),reason='telegram_public_discussion',cursor={'before':before} if before else None)
+    if rows:
+        count = None if fragment else telegram_discussion_count(soup, target)
+        if count is not None and count >= len(rows):
+            for row in rows.values():
+                row['post_comments_count'] = count
+        return answer(rows.values(),reason='telegram_public_discussion',cursor={'before':before} if before else None)
     empty=soup.select_one('.tme_no_messages_found,.tgme_widget_message_error')
     message=empty.get_text(' ',strip=True).lower() if empty else ''
     if any(v in message for v in ('open telegram','not available','violated','not found')):

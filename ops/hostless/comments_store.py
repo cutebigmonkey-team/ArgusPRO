@@ -166,6 +166,9 @@ class Comments:
         stub=dict(id=value['id'],post_id=value['post_id'],platform=value['platform'],source_id=value.get('source_id',''),
             published_at=value.get('published_at'),collected_at=value.get('collected_at'),archived=True,
             content_sha=digest,drive_page_sha=page_sha)
+        # Keep enough metadata to reproduce the original page hash on retries.
+        for field in ('post_comments_count','post_comments_checked_at'):
+            if field in value:stub[field]=value[field]
         return encoded(stub).decode()
 
     def upsert(self,post,rows,now,status='partial',*,with_deferral=False):
@@ -178,6 +181,10 @@ class Comments:
             old=self.sql('SELECT payload FROM collected_comments WHERE id=?',(value['id'],)).fetchone()
             if old:
                 previous=json.loads(old['payload'])
+                # A count belongs to the original observation. Rechecking a
+                # discussion alone must never publish every comment again.
+                for field in ('post_comments_count','post_comments_checked_at'):
+                    if field in previous:value[field]=previous[field]
                 if previous.get('archived'):
                     value['collected_at']=previous.get('collected_at') or value['collected_at']
                     payload=encoded(value).decode()
@@ -194,6 +201,9 @@ class Comments:
                     if value==previous:continue
                     payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
             else:
+                total=raw.get('post_comments_count')
+                if value['platform']=='telegram' and type(total) is int and 0 < total <= 9007199254740991:
+                    value.update(post_comments_count=total,post_comments_checked_at=iso(now))
                 payload=encoded(value).decode();digest=hashlib.sha256(payload.encode()).hexdigest()
             previous_bytes=len(old['payload'].encode('utf-8')) if old and not self._archived_payload(old['payload']) else 0
             growth=len(payload.encode('utf-8'))-previous_bytes

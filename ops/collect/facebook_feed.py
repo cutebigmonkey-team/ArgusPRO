@@ -179,6 +179,9 @@ def combine(items, incoming):
         if row.get('platform_post_id'):
             old['platform_post_id'] = row['platform_post_id']
         old['media_urls'] = list(dict.fromkeys(old['media_urls'] + row['media_urls']))[:12]
+        if row.get('engagement'):
+            from engagement_metrics import retain_counters
+            retain_counters(old,row)
         if row.get('public_comments'):
             old['public_comments'] = list({c['id']:c for c in old.get('public_comments',[])+row['public_comments']}.values())[:20]
 

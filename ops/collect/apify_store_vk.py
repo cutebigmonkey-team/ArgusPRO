@@ -193,7 +193,9 @@ def normalize(requests, rows, body):
         stamp=publication(row.get('publishedAt'),row.get('timestamp'))
         if not text or not stamp or key in posts:
             continue
+        from engagement_metrics import retain_counters
         item=post(source,'vk:'+key,wall[0],text,stamp)
+        retain_counters(item,row)
         item.update(provider='apify',tool='apify',capture_mode='apify',actor_id=ACTOR,
                     apify_store_contract=CONTRACT,public_comments=[])
         if not row.get('isTruncated') and isinstance(row.get('text'),str):

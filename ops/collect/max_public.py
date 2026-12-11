@@ -1,5 +1,6 @@
 """Anonymous MAX channel previews and their public, same-channel permalinks."""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 import re
 import time
@@ -32,7 +33,7 @@ def _matches(url, target):
             and len(path) >= 2 and path[1].lower() == want[1].lower() and path[2:] == want[2:])
 
 
-def _document(body, final, target):
+def _document(body, final, target, *, counters=None):
     if not _matches(final, target):
         raise ValueError('unexpected_destination')
     if isinstance(body, bytes):
@@ -41,6 +42,26 @@ def _document(body, final, target):
     canonical = soup.select_one('link[rel~=canonical][href]')
     if canonical and not _matches(urljoin(final, canonical['href']), target):
         raise ValueError('unexpected_destination')
+    if counters is not None:
+        from engagement_metrics import article_counters, unique_counts
+        metrics = []
+        for script in soup.select('script[type="application/ld+json"]', limit=12):
+            if not script.string or len(script.string) > 240000:
+                continue
+            try:
+                data = json.loads(script.string)
+            except (ValueError, RecursionError):
+                continue
+            for root in (data[:32] if isinstance(data, list) else [data]):
+                if not isinstance(root, dict):
+                    continue
+                graph = root.get('@graph')
+                for item in [root] + (graph[:64] if isinstance(graph, list) else []):
+                    if (isinstance(item, dict) and item.get('@type') in ('Article', 'NewsArticle', 'SocialMediaPosting',
+                            'BlogPosting', 'DiscussionForumPosting') and isinstance(item.get('url'), str)
+                            and _matches(item['url'], target)):
+                        metrics.extend(article_counters(item).items())
+        counters.update(unique_counts(metrics))
     for tag in soup.select('head, script, style, noscript, template, [hidden]'):
         tag.decompose()
     return soup
@@ -104,7 +125,8 @@ def previews(source, body, final, limit):
 
 def enrich(row, body, final):
     """Upgrade only a matching excerpt, never a recommendation or a channel profile."""
-    soup = _document(body, final, row['post_url'])
+    metrics = {}
+    soup = _document(body, final, row['post_url'], counters=metrics)
     text = ' '.join(soup.get_text(' ', strip=True).split())
     date = DATE.search(text)
     if not date or _stamp(date) != datetime.fromisoformat(row['published_at']):
@@ -127,6 +149,8 @@ def enrich(row, body, final):
         if (caption and caption in content and not image.find_previous('h2')
                 and parsed.scheme == 'https' and parsed.netloc == 'i.oneme.ru'):
             images.append(image['src'])
+    if metrics:
+        row['engagement'] = metrics
     row.update(text=content, text_may_be_truncated=content.endswith(('…', '...')),
                media_urls=list(dict.fromkeys(images))[:12])
     return True

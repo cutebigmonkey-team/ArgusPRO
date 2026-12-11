@@ -666,6 +666,19 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(row['canonical_key'], 'tiktok:7291459844571036582')
         self.assertEqual(row['published_at'], '2026-11-26T16:06:05+00:00')
         self.assertEqual(row['public_comments'], [])
+        self.assertEqual(row['engagement'], {'comments': 42})
+
+    def test_exact_clockworks_target_keeps_only_its_post_counters(self):
+        for kind in ('video', 'photo'):
+            url = f'https://www.tiktok.com/@alice/{kind}/7291459844571036582'
+            source = {'platform': 'tiktok', 'id': 'abc', 'url': url + '/?tracking=ignored'}
+            correct = {'webVideoUrl': url, 'createTimeISO': '2026-11-26T16:06:05Z',
+                       'text': 'Caption', 'commentCount': 42}
+            rows = [correct, {**correct, 'webVideoUrl': url[:-1] + '3', 'commentCount': 99}]
+            row, = chain._clockworks_tiktok_rows(source, rows, datetime(2026, 12, 1, tzinfo=timezone.utc))
+            self.assertEqual(chain._generic_post('tiktok', source, row)['engagement'], {'comments': 42})
+            for other in (url[:-1] + '3', url.replace('alice', 'alice2'), url.replace('tiktok.com', 'example.com')):
+                self.assertFalse(chain._counter_owner_matches('tiktok', source, {**row, 'url': other}, other))
 
     def test_actor_input_is_anonymous_and_url_bound(self):
         for platform, url in (

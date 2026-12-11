@@ -151,15 +151,31 @@ def refresh(source,items,previous,reader=None,clock=time.time):
     attempt={'tool':'public_post_metrics','posts':0,'status':'not_exposed'}
     try:
         url=item['post_url']
-        target=url+'?embed=1&mode=tme' if platform=='telegram' else url
+        target=url
+        if platform=='telegram':
+            # Use the existing rotating request, never add another request.
+            # If the channel supplied both counters, check only the missing
+            # discussion total instead of downloading the same card again.
+            known=counters(item)
+            discussion=known['views'] is not None and known['likes'] is not None and known['comments'] is None
+            target=url+('?embed=1&discussion=1&comments_limit=1' if discussion else '?embed=1&mode=tme')
         body,final=reader(target,timeout=8)
         if urlsplit(final).hostname!=urlsplit(target).hostname:raise ValueError('unexpected_destination')
         if error:=page_error(final,body.decode('utf-8','replace')):raise ValueError(error)
         values={}
         if platform=='telegram':
             identity=item['canonical_key'].removeprefix('telegram:')
-            for node in BeautifulSoup(body,'html.parser').select('.tgme_widget_message[data-post]'):
+            from comment_public import telegram_discussion_count, telegram_target
+            requested=telegram_target(url)
+            if (not requested or requested!=telegram_target(final)
+                    or requested.removeprefix('https://t.me/').lower()!=identity):
+                raise ValueError('unexpected_destination')
+            soup=BeautifulSoup(body,'html.parser')
+            for node in soup.select('.tgme_widget_message[data-post]'):
                 if node['data-post'].lower()==identity:values=telegram_counters(node);break
+            count=telegram_discussion_count(soup,requested)
+            if count is not None and not soup.select_one('.tgme_widget_message_error, .tme_no_messages_found'):
+                values['comments']=count
         elif platform == 'tiktok':
             from candidate_feeds import tiktok_target
             requested, landed = tiktok_target(url), tiktok_target(final)
