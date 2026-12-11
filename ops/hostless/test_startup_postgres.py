@@ -54,10 +54,25 @@ class StartupPostgresTests(unittest.TestCase):
 
     def test_competing_startup_keeps_existing_session_and_pending(self):
         events=[]
-        with self.assertRaises(StartupFailure) as caught:
+        # Keep every connection and advisory lock check real. The owner is
+        # held until cleanup, so waiting over five minutes cannot change it.
+        # Record and validate the actual backoff supplied to the stop hook.
+        waits=[]
+        stop=SimpleNamespace(wait=waits.append)
+        with patch.dict(os.environ,{'ARGUS_DB_WRITER_LOCK_ATTEMPTS':''}), self.assertRaises(StartupFailure) as caught:
             with Startup(lambda e,**k:events.append((e,k))).phase('database_session'):
-                runtime.open_journal(self.dsn,self.schema)
+                runtime.open_journal(self.dsn,self.schema,stop=stop,
+                                     emit=lambda e,**k:events.append((e,k)))
         self.assertEqual(caught.exception.code,'database_writer_lock_occupied')
+        attempts=[data['attempt'] for event,data in events
+                  if event=='database_session_retry' and data['error_code']=='database_writer_lock_occupied'
+                  and data['retry_seconds']==0]
+        self.assertEqual(attempts,list(range(1,17)))
+        self.assertEqual(len(waits),15)
+        for index,delay in enumerate(waits):
+            base=min(30,2**index)
+            self.assertLessEqual(base,delay)
+            self.assertLessEqual(delay,base+1)
         self.owner.check_session();self.assertEqual(self.snapshot(),self.before)
         self.assertEqual(self.store.files,self.before_drive)
 
