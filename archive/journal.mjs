@@ -67,7 +67,15 @@ export function createJournal() {
       // One lookup per in-flight read, including when a linked suffix replaces
       // the map. The reader can consult validated pages without a second replay.
       const lookup=id=>latestById.get(id)?.row;
-      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup);
+      // Lazy view of rows that passed both page digest and shape checks. This
+      // is not a checkpoint. Only the completed read commits the overlay.
+      // The newest page is read first. Restore publication order before
+      // resolving aliases with identical observation times in either view.
+      const ordered=()=>[...latestById.values()].sort((a,b)=>a.first-b.first);
+      const preview={last:head.last,sha:head.sha,*rows(){
+        for(const {row} of ordered())yield row;
+      }};
+      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup,preview);
       if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
@@ -129,7 +137,7 @@ export function createJournal() {
         report();
       }
       if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
-      for(const {row} of [...latestById.values()].sort((a,b)=>a.first-b.first))
+      for(const {row} of ordered())
         overlay.set(row.id,row.text_may_be_truncated===true?retainText(row,overlay.get(row.id)):row);
       last=head.last; digest=head.sha; result=null;latestUpdated=nextUpdated||base.updated_at;
     }

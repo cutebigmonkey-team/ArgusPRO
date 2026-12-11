@@ -75,6 +75,31 @@ function changedWindow(prior,next) {
   });
 }
 
+// A short feed can be much smaller than the publications already read for
+// the same journal head. Never combine forks or declare this window complete.
+export function growingWindow(prior,preview,cutoff){
+  const before=prior.snapshot;
+  if(!before.partial || !preview?.sha || !Number.isSafeInteger(preview.last) || preview.last<=0 ||
+     preview.sha!==before.live_sha256 || preview.last!==before.liveSequence)return null;
+  const merged=[...before.items];
+  for(const row of preview.rows())merged.push(row);
+  // Resolve revisions and alias links BEFORE filtering by publication time.
+  const {items}=reportWindow({items:merged},cutoff);
+  const snapshot={items,packages:[],partial:true,live_sha256:preview.sha,liveSequence:preview.last};
+  let analysis=prior.analysis;
+  if(analysis){
+    const originals=new Map(before.items.map(p=>[p.id,p]));
+    const assessments=Object.create(null);
+    for(const p of items){
+      if(!assessment(analysis,p.id))continue;
+      const old=originals.get(p.id);
+      if(old===p || (old && JSON.stringify(old)===JSON.stringify(p)))assessments[p.id]=analysis.assessments[p.id];
+    }
+    analysis={...analysis,assessments,reports:[],incomplete:true};
+  }
+  return {...prior,snapshot,analysis};
+}
+
 // Shared Drive reads may continue serving the workspace after this report stops waiting.
 function waitForReport(promise,ms,signal) {
   let timer,abort;
@@ -327,7 +352,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession, a
 
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
-  let completeInput=null, resumeFromWorkspace=null, draft=null, cutoffValue='';
+  let completeInput=null, resumeFromWorkspace=null, growPreview=null, draft=null, cutoffValue='';
   // A Drive replay belongs to the signed-in session, not to the route that
   // started it. Only the currently mounted view may display its result.
   let view=null, editRevision=0, generationRequest=null, latestGeneration=null;
@@ -369,10 +394,13 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       if(mountedTitle?.isConnected && (completeInput || generated))resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    progress(load){view?.progress(load);},
+    progress(load){
+      view?.progress(load);
+      if(load?.preview && mountedTitle?.isConnected)growPreview?.(load);
+    },
     clear() {
       session++;latestGeneration?.abort();latestGeneration=generationRequest=view=null;editRevision=0;
-      snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;cutoffValue='';
+      snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;growPreview=null;draft=null;cutoffValue='';
     },
     mount(main) {
       const current=session;
@@ -507,6 +535,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         }catch(error){notice.textContent=error.message;return;}
         const controller=new AbortController();
         latestGeneration?.abort();
+        growPreview=null;
         latestGeneration=generationRequest=controller;
         view.busy(true);
         const revision=editRevision,initialComplete=completeInput;
@@ -583,6 +612,23 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           if(valid()){
             present(doc,inputs,false);
             if(inputs?.completeArchive){
+              // A complete, edited or approved version always wins. Expand
+              // an untouched draft at geometric intervals, not on every tick.
+              let next=1;
+              growPreview=load=>{
+                if(!valid() || completedFromWorkspace || draft || !generated?.inputs.snapshot.partial ||
+                   generated.report.generated_at!==generatedAt || load.verified<next || load.verified>=load.total ||
+                   inputs.snapshot.live_sha256!==load.preview.sha || inputs.snapshot.liveSequence!==load.preview.last)return;
+                next=Math.max(2000,load.verified*2);
+                try{
+                  const expanded=growingWindow(inputs,load.preview,now);
+                  if(!expanded || !changedWindow(generated.recent.items,expanded.snapshot.items))return;
+                  present(doc,expanded,false,true);
+                }catch{
+                  // A preview must never interrupt the shared archive read.
+                  growPreview=null;
+                }
+              };
               const failed=error=>{
                 if(!valid() || completedFromWorkspace)return;
                 generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
@@ -590,6 +636,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               };
               inputs.completeArchive().then(full=>{
                 if(!valid())return;
+                growPreview=null;
                 if(full)present(doc,full,false);else failed();
               }).catch(failed);
             }
