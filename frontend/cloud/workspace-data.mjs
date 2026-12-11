@@ -1,6 +1,7 @@
 // Translate the verified private snapshot into the existing Argus UI contract.
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
+import {projectedRow} from './analytics-view.mjs';
 import {summarizePostTone} from './post-tone.mjs';
 import {createDsnsUnitIndex} from './dsns-units.mjs';
 import {captureLabel,platformLabel} from './catalog.mjs';
@@ -13,7 +14,7 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions','favorite_count'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
 function publisherMetric(item,key) {
   for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
   return null;
@@ -30,6 +31,26 @@ function metricSummary(posts) {
   }
   return result;
 }
+// Rank all matching rows before returning only the visible entries to WASM.
+function dsnsRankings(posts){
+  const groups=new Map(),topPosts=[];
+  const engagement=p=>p.likes+p.commentsCount;
+  for(const p of posts){
+    const {sourceId,sourceName,platform}=p;
+    const key=platform+':'+(sourceId||sourceName);
+    let source=groups.get(key);
+    if(!source){source={sourceId,sourceName,platform,count:0};groups.set(key,source);}
+    source.count++;
+    if(!p.engagementKnown)continue;
+    let rank=0;
+    while(rank<topPosts.length&&engagement(topPosts[rank])>=engagement(p))rank++;
+    if(rank<5){topPosts.splice(rank,0,p);if(topPosts.length>5)topPosts.pop();}
+  }
+  const topSources=[...groups.values()].sort((a,b)=>b.count-a.count||
+    a.platform.localeCompare(b.platform)||a.sourceId.localeCompare(b.sourceId)).slice(0,8);
+  return {topSources,topPosts};
+}
+
 function sourceIdentity(item,url,sourceUrl,name) {
   if(item.source_id||sourceUrl||name)return string(item.source_id)||sourceUrl||name;
   if(!url)return '';
@@ -63,6 +84,16 @@ function postImage(item) {
     } catch { /* ignore */ }
   }
   return safeUrl(item.image_url || item.thumbnail_url || '');
+}
+function projectedPost(item,source){
+  const {id,platform,origin,published_at,views,likes,comments}=item;
+  const name=item.source_name||source.name||'';
+  const sourceId=item.source_id||sourceIdentity(item,safeUrl(item.url),safeUrl(item.source_url),name);
+  return {id,platform,origin:['dsns','general'].includes(origin)?origin:'unknown',
+    sourceId,sourceName:name||platform,region:item.region||source.region||'',category:item.category||source.category||'',
+    publicationAt:published_at,publishedAt:published_at,publicationDay:publicationDay(published_at),
+    text:item.text,title:'',imageUrl:'',keywords:[],views:views??0,likes:likes??0,commentsCount:comments??0,
+    viewsKnown:views!==null,likesKnown:likes!==null,commentsKnown:comments!==null,engagementKnown:likes!==null&&comments!==null};
 }
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
@@ -212,13 +243,17 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   const unitIndex=createDsnsUnitIndex(registered);
   const registry=new Map(registered.map(r=>[r.platform+':'+r.id,r]));
   const unique = uniqueArchivePosts(snapshot.items);
+  const compact=snapshot.projection===true && snapshot.items.every(row=>projectedRow(row));
   const posts = unique.map(item=>{
     const source=registry.get(item.platform+':'+item.source_id)||{};
-    const post=toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
+    // Compact rows already have normalized counters. Avoid materializing
+    // media metadata or sorting the whole archive just to aggregate it.
+    const post=compact?projectedPost(item,source):toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
       region:item.region||source.region});
     if(post.origin==='dsns')post.dsnsUnit=unitIndex.forPost(item);
     return post;
-  }).sort(newest('publishedAt'));
+  });
+  if(!compact)posts.sort(newest('publishedAt'));
   for (const p of posts) {
     const a = assessment(analysis,p.id);
     p.mentionTone = {positive:'praise',negative:'criticism',neutral:'other'}[a?.sentiment?.value] || '';
@@ -231,12 +266,12 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     .map(id => ({id,label:platformLabel(id)}));
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
-  for(const r of registered) {
+  if(!compact)for(const r of registered) {
     const id=r.platform+':'+r.id;
     sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
       status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});
   }
-  for (const p of posts) {
+  if(!compact)for (const p of posts) {
     const key = p.platform + ':' + p.sourceId;
     const freshness = p.publishedAt || p.discoveredAt;
     if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:freshness, url:''});
@@ -249,16 +284,22 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   const encoded = new Map();
   const cursorCache = new Map();
   const estimated=new Set(unique.filter(p=>p.published_at_is_estimated||['estimated','approximate'].includes(p.published_at_precision)).map(p=>p.id));
-  return function response(path) {
+  // Updating scores must not parse, normalize and sort every post again.
+  // Used by the isolated Analytics adapter only.
+  if(compact)response.replaceAnalyticsScores=value=>{analysis=value;encoded.clear();};
+  return response;
+  function response(path) {
     const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
     if (encoded.has(cacheKey)) return encoded.get(cacheKey);
     const payload = respond(path);
     if (encoded.size >= 32) encoded.delete(encoded.keys().next().value);
     encoded.set(cacheKey, payload);
     return payload;
-  };
+  }
   function respond(path) {
     const u = new URL(path, 'https://argus.invalid'), q = u.searchParams;
+    if(compact&&!['/api/analytics/summary','/fixtures/regions.json'].includes(u.pathname))
+      return JSON.stringify({status:503,body:{error:'Доступно лише в аналітиці.'}});
     if(u.pathname==='/api/dsns/units')return JSON.stringify({status:200,body:{dsnsUnits:unitIndex.options}});
     const now=Date.now();
     const keyword=(q.get('keyword')||'').normalize('NFC').toLowerCase();
@@ -266,6 +307,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       (u.pathname==='/api/analytics/summary' && q.get('includeUnmarked')==='1'));
     const unit=q.get('origin')==='dsns'?(q.get('unit')||''):'';
     const filterKey=[generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].concat(unit?[unit]:[]).join('\0');
+    if(u.pathname==='/fixtures/regions.json')return JSON.stringify({status:200,body:{regions,dsnsUnits:unitIndex.options,
+      platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}});
     let match=matchCache.get(filterKey);
     if(!match){
       match = posts.filter(p =>
@@ -275,7 +318,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         (!q.get('region') || p.region === q.get('region')) &&
         (!q.get('category') || q.get('category')==='all' || p.category===q.get('category')) &&
         (!keyword || [p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLowerCase().includes(keyword))) &&
-        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now));
+        withinPublicationRange(p.publicationAt,q.get('from'),q.get('to'),now,p.publicationDay));
+      if(matchCache.size>=24)matchCache.delete(matchCache.keys().next().value);
       matchCache.set(filterKey, match);
     }
     let body;
@@ -290,7 +334,6 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         body = {posts: ordered}; break;
       }
       case '/api/platforms': case '/fixtures/platforms.json': body = {platforms:[{id:'all',label:'Усі'},...platforms]}; break;
-      case '/fixtures/regions.json': body = {regions,dsnsUnits:unitIndex.options,platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}; break;
       case '/api/sources': body = {sources:[...sourceMap.values()]}; break;
       case '/api/maps/geo': {
         const cacheKey='geo\0'+filterKey+'\0'+(q.get('limit')||'');
@@ -367,6 +410,10 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
+    }
+    if(u.pathname==='/api/analytics/summary'){
+      if(snapshot.partial)body.partial=true;
+      if(q.get('origin')==='dsns')Object.assign(body,dsnsRankings(match));
     }
     return JSON.stringify({status:200,body});
   }

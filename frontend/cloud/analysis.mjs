@@ -1,3 +1,4 @@
+import {projectedRow} from './analytics-view.mjs';
 export const topicLabels = {fire:'Пожежі',rescue:'Рятувальні роботи',mines:'Мінна безпека',weather:'Погодні загрози',prevention:'Профілактика',partners:'Допомога партнерів',innovation:'Інновації',other:'Інше'};
 import {publicationDay} from './analytics-date.mjs';
 export function validateAnalysis(value) {
@@ -22,7 +23,7 @@ export function rowChecksum(item,checksum) {
   return checksum(new TextEncoder().encode(JSON.stringify(canonical(item))));
 }
 export async function analysisForArchive(result,snapshot,checksum) {
-  if(!snapshot.liveSequence && result.snapshot_sha256===snapshot.snapshot_sha256) return result;
+  if(!snapshot.projection && !snapshot.liveSequence && result.snapshot_sha256===snapshot.snapshot_sha256) return result;
   // The worker hashes each complete item as compact, sorted UTF-8 JSON.
   // The verified archive arrives in that key order. An edited item or a
   // representation that cannot reproduce the digest gets no assessment.
@@ -30,7 +31,7 @@ export async function analysisForArchive(result,snapshot,checksum) {
   let pending=[];
   const flush=async()=>{
     const checked=await Promise.all(pending.map(async([item,row])=>
-      await rowChecksum(item,checksum)===row.content_sha256?[item.id,row]:null));
+      (projectedRow(item)?.full??await rowChecksum(item,checksum))===row.content_sha256?[item.id,row]:null));
     for(const match of checked) if(match)assessments[match[0]]=match[1];
     pending=[];
   };
@@ -105,4 +106,26 @@ export function recoverArchiveScores(snapshot,workspace,partial){
   const updated_at=Number.isFinite(latest) && !(Date.parse(partial.updated_at)>=latest)
     ? cached.updated_at : partial.updated_at;
   return {...partial,assessments,updated_at,reports:[]};
+}
+
+// Journal refreshes can arrive while receipts are in flight. Carry a verified
+// assessment forward only when the complete original row remains identical.
+export function unchangedScores(before,after,analysis){
+  if(!before||!after||!analysis||before.partial||after.partial)return null;
+  if(before===after)return analysis;
+  const old=new Map();
+  for(const row of before.items)if(Object.hasOwn(analysis.assessments,row.id))old.set(row.id,row);
+  const assessments=Object.create(null);
+  let updated_at=null;
+  for(const row of after.items){
+    const prior=old.get(row.id);
+    if(!prior||row.sample||!assessment(analysis,row.id))continue;
+    if(prior!==row&&JSON.stringify(prior)!==JSON.stringify(row))continue;
+    const score=analysis.assessments[row.id];
+    assessments[row.id]=score;
+    if(!updated_at||Date.parse(score.updated_at)>Date.parse(updated_at))updated_at=score.updated_at;
+  }
+  if(!Object.keys(assessments).length)return null;
+  return {format:'argus-typesafe-v1',snapshot_sha256:after.snapshot_sha256,
+    assessments,reports:[],updated_at,incomplete:true};
 }

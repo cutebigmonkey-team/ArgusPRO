@@ -1,3 +1,4 @@
+import {projectedRow,validateViewPointer,decodeAnalyticsView} from './analytics-view.mjs';
 import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview,readLiveFeedWindow,hasPlatformFeed} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
@@ -1244,8 +1245,9 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
       }
     }
     if(!post)continue;
-    if(await rowChecksum(post,checksum)!==score.content_sha256 &&
-      (!original || await rowChecksum(assessmentContent(post),checksum)!==await rowChecksum(assessmentContent(original),checksum)))continue;
+    const projected=projectedRow(post);
+    if((projected?.full??await rowChecksum(post,checksum))!==score.content_sha256 &&
+      (!original || (projected?.stable??await rowChecksum(assessmentContent(post),checksum))!==await rowChecksum(assessmentContent(original),checksum)))continue;
     if(!Number.isFinite(scoreTime) || Date.parse(assessments[post.id]?.updated_at)>scoreTime)continue;
     if(Date.parse(assessments[post.id]?.updated_at)===scoreTime && assessments[post.id].archive_row && !score.archive_row)continue;
     signal?.throwIfAborted();
@@ -1266,6 +1268,39 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
   combinedScores={key,base,snapshot,value};
   return value;
 }
+// A compact view supplies revision digests for TypeSafe. Require the
+// folder owner's publication and SHA, in addition to the usual session check.
+export async function readAnalyticsView(previous=null){
+  const current=generation;
+  const active=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
+  const file=await named('analytics-view.json');
+  active();
+  if(!file)return null;
+  if(!fileId(file.id))throw new Error('Некоректний індекс аналітики.');
+  const [folder,metadata,bytes]=await Promise.all([
+    json('files/'+config.folderId+'?fields=owners(permissionId)'),
+    json('files/'+file.id+'?fields=owners(permissionId),lastModifyingUser(permissionId),sha256Checksum'),
+    fetchBytes('files/'+file.id+'?alt=media',16384),
+  ]);
+  active();
+  const owners=new Set(folder.owners?.map(v=>v.permissionId).filter(Boolean));
+  if(!owners.has(metadata.lastModifyingUser?.permissionId)||!metadata.owners?.some(v=>owners.has(v.permissionId))||
+    await checksum(bytes)!==metadata.sha256Checksum)throw new Error('Не підтверджено публікацію аналітики.');
+  const p=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  validateViewPointer(p);
+  active();
+  if(previous){
+    if(p.live_sequence<previous.liveSequence || (p.live_sequence===previous.liveSequence&&p.live_sha256!==previous.live_sha256) ||
+       Date.parse(p.generated_at)<Date.parse(previous.updated_at))throw new Error('Застаріла версія аналітики.');
+    if(previous.viewDigest===p.sha256)return previous;
+  }
+  const payload=await fetchBytes('files/'+p.id+'?alt=media',MAX_INDEX);
+  active();
+  const snapshot=await decodeAnalyticsView(p,payload,checksum);
+  active();
+  return {...snapshot,viewDigest:p.sha256};
+}
+
 export async function readPublishedAnalytics(snapshot) {
   const current=generation;
   const file=await named('analytics-catalog.json');

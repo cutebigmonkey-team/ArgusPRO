@@ -407,3 +407,7 @@ test('a receipt 401 invalidates a session even with a usable legacy catalog',asy
   await assert.rejects(state.read(),{status:401});
   assert.equal(state.entries[4].reads,0);
 });
+
+// Include the view protocol and idle model checks in the Pages gate.
+import './analytics-view.test.mjs';
+import './post-tone-warm.test.mjs';

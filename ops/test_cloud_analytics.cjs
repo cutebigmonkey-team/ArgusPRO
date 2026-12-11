@@ -29,9 +29,10 @@ const root=path.resolve(__dirname,'..');
    const preview=createWorkspaceData({items:readyTestItems});
    window.testSync=()=>syncAnalyticsLoad(document.getElementById('app-root'),false,
      {started:Date.now(),verified:43,total:120,pages:1},preview,()=>{});
-   rebuild();window.ArgusCloud={authenticated:true,response:path=>testArchivePhase==='loading'&&path.startsWith('/api/analytics/summary')
+   window.testViewReady=false;
+   rebuild();window.ArgusCloud={authenticated:true,response:path=>testArchivePhase==='loading'&&!testViewReady&&path.startsWith('/api/analytics/summary')
      ? JSON.stringify({status:503,body:{error:'pending'}}) : testResponse(path),
-    archiveSnapshot:()=>({phase:testArchivePhase,snapshot:{items:testItems},error:''}),
+    archiveSnapshot:()=>({phase:testArchivePhase,...(testViewReady?{analyticsReady:true}:{}),snapshot:{items:testItems},error:''}),
     control:{translate:text=>text,preferences:()=>({pageSize:50,language:'uk'}),
      formatDate:iso=>new Date(iso).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})},
     keywords:{selectedWord:()=>'',list:()=>[],mountSelect:()=>{}}};
@@ -48,8 +49,19 @@ const root=path.resolve(__dirname,'..');
    assert((await preview.innerText()).includes('Перевірено змін: 43 / 120'));
    assert.deepEqual((await preview.locator('.kpi-card__value').allTextContents()).slice(0,3),['1','1',views]);
   }
+  // The analytics projection can be ready while other tabs still need the archive.
   await page.evaluate(()=>{
-   testItems=readyTestItems;testArchivePhase='ready';rebuild();
+   testItems=readyTestItems;testViewReady=true;rebuild();
+   document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  for(const [name,index,views] of [['Всі пости',2,'120'],['ДСНС',1,'50'],['Всі пости',2,'120']]){
+   await page.getByRole('main').getByRole('button',{name,exact:true}).click();
+   assert(!(await page.locator('body').innerText()).includes('Завантаження аналітики...'));
+   assert.equal(await page.locator('.kpi-card__value').nth(index).innerText(),views);
+   assert.equal(await page.evaluate(()=>ArgusCloud.archiveSnapshot().phase),'loading');
+  }
+  await page.evaluate(()=>{
+   testViewReady=false;testItems=readyTestItems;testArchivePhase='ready';rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert(!(await page.locator('body').innerText()).includes('Завантаження аналітики...'));
@@ -125,6 +137,35 @@ const root=path.resolve(__dirname,'..');
   assert(uncertainText.includes('Оцінено дописів — 1. Тональність визначено для 0 із 1. Без визначеної тональності — 1 (не оцінено — 0, невизначено — 1, не застосовується до ДСНС — 0).'));
   assert(uncertainText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / невизначено 1'));
   await page.screenshot({path:path.join(root,'../ARGUS-analytics-isolated.png'),fullPage:true});
+  // The late revision introduces a category, two official platforms and
+  // a high-engagement post beyond the former row cap. No list fetch needed.
+  await page.evaluate(()=>{
+   const original=ArgusCloud.response;
+   window.rankingReads=[];
+   ArgusCloud.response=path=>{
+    if(path.startsWith('/api/posts?'))rankingReads.push(path);
+    return original(path);
+   };
+   testItems=readyTestItems.concat(Array.from({length:1001},(_,i)=>({
+    ...readyTestItems[1],id:'rank:'+i,category:'regional',source_id:'unit',source_name:'Підрозділ VK',
+    platform:'vk',text:'Публікація '+i,engagement:{views:3000000,likes:i,comments:1}
+   })),{...readyTestItems[1],id:'ok:1',platform:'ok',source_id:'ok-unit',source_name:'Підрозділ ОК',
+     engagement:{views:1,likes:8000}});
+   rebuild();
+   document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  assert.equal(await page.locator('.kpi-card__value').nth(1).innerText(),'3 003 000 051');
+  await page.getByRole('main').getByRole('button',{name:'Джерела',exact:true}).click();
+  assert.equal(await page.locator('.analytics-source-row__count').first().innerText(),'1001');
+  assert((await page.locator('.analytics-source-row__name').allTextContents()).includes('Підрозділ ОК'));
+  await page.getByRole('main').getByRole('button',{name:'Пости',exact:true}).click();
+  assert.equal(await page.locator('.analytics-top-post').count(),5);
+  assert.equal(await page.locator('.analytics-top-post__title').first().innerText(),'Публікація 1000');
+  await page.getByRole('button',{name:'Усі категорії джерел',exact:true}).click();
+  await page.getByText('regional',{exact:true}).click();
+  assert.equal(await page.locator('.kpi-card__value').first().innerText(),'1 001');
+  assert.deepEqual(await page.evaluate(()=>rankingReads),[]);
+  await page.evaluate(()=>{testItems=readyTestItems;rebuild();});
   await page.getByRole('link',{name:'Всі пости',exact:true}).click();
   await page.locator('.post-card__stat').first().waitFor();
   assert.equal(await page.locator('.post-card__stat[title="Реакції: 0"]').count(),2);
