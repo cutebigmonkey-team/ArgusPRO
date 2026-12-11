@@ -1,3 +1,5 @@
+import {directMentionDetector,hasUnitMention} from './dsns-mentions.mjs';
+import {publicationTopics} from './daily-topics.mjs';
 import {dailyContent,leadershipOffice,compareSpeakers,speakerKey} from './daily-content.mjs';
 import {articleFields,credible} from './daily-events.mjs';
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
@@ -11,21 +13,6 @@ function startOfKyivDay(now) {
   const offset=zone.formatToParts(new Date(midnight+'Z')).find(p=>p.type==='timeZoneName').value.slice(3);
   return Date.parse(midnight+offset);
 }
-
-const dsnsMention = /(?<!\p{L})(?:ДСНС|Державн[а-яіїєґ]* служб[а-яіїєґ]* України з надзвичайних ситуацій)(?!\p{L})/iu;
-
-// Count posts once per topic. Literal subjects are a fallback for reporting,
-// never a substitute for a model sentiment, risk or relevance assessment.
-const literalTopics = [
-  ['fire', /пожеж(?:[аіуе]|огасін)|загорянн|гасінн[яі] (?:вогню|пожеж)|загасили (?:вогонь|полум[’ʼ']я)/iu],
-  ['rescue', /[ву]рятува|порятун|рятувальн.{0,8}робот|пошуково-рятувальн|деблокува|евакуюва|евакуаці[яїю] (?:людей|населення|мешканців|дітей|цивільних)/iu],
-  ['mines', /розмінуван|мінн.{0,6}безпек/iu],
-  ['weather', /повін|павод|підтоплен|негод|штормов\p{L}* попереджен|небезпечн\p{L}* (?:погодн|метеорологічн)|ожеледиц/iu],
-  ['prevention', /профілакти|запобіган|правил.{0,8}безпек|клас\p{L}* безпеки|пожежн\p{L}* безпек/iu],
-];
-// Rescue words also occur in recipes and other figurative uses. Without an
-// explicit service context, require an operation or a person/animal being saved.
-const rescueOperation=/рятувальн.{0,8}робот|пошуково-рятувальн|(?:[ву]рятува[а-яіїєґ]*|порятун[а-яіїєґ]*)\s+(?:(?:\d+|одну|одного|двох|трьох|кількох)\s+)?(?:людину|людей|дитину|дітей|осіб|постраждалих|потерпілих|чоловіка|жінку|хлопчика|дівчинку|туриста|туристів|тварину|тварин|кота|котів|кошеня|кошенят|собаку|собак|пса|псів)(?=$|[^\p{L}])/iu;
 
 // Match a real registry identity only. Source names, article URLs and
 // lookalike accounts on other platforms cannot establish newsroom ownership.
@@ -44,43 +31,98 @@ function registeredNotices(sources){
     return address;
   };
 }
-// Public newsroom profiles can arrive without category metadata. Match only
-// the registered publisher's exact address on the corresponding platform.
+// Legacy registry entries and reciprocal publisher links can be labeled
+// public_information if the publisher has no structured newsroom metadata.
+// Compare exact registered addresses, never display names or article links.
 const outlets=new Map([
-  ['telegram',new Set(['ukrinform_news','zhytomir_info','ivisti','suspilnenews','suspilnekherson',
-    'suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa','suspilnelviv','suspilnesumy',
-    'suspilnechernihiv','ternopoliany_te_ua'])],
-  ['threads',new Set(['@ukranewscom','@lviv_media'])],
+  ['telegram',new Set(['ukrinform_news','zhytomir_info','ivisti','glavcomua','rbc_ua_news','ternopoliany_te_ua',
+    'suspilnenews','suspilnekherson','suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa',
+    'suspilnelviv','suspilnesumy','suspilnechernihiv','astrapress','mash','shot_shot'].map(key=>'https://t.me/'+key))],
+  ['threads',new Set(['https://threads.com/@ukranewscom','https://threads.com/@lviv_media'])],
+  ['max',new Set(['https://max.ru/mash','https://max.ru/shot'])],
+  ['ok',new Set(['https://ok.ru/group/51773151707254'])],
+  ['vk',new Set(['https://vk.com/club26284064','https://vk.com/tassagency','https://vk.com/rt_russian','https://vk.com/novostinamaile'])],
+  ['rutube',new Set(['24141691','23460655','24309939','23484660'].map(id=>'https://rutube.ru/channel/'+id))],
+  ['mailru',new Set(['https://news.mail.ru','https://news.mail.ru/rss','https://finance.mail.ru'])],
 ]);
-function knownOutlet(source){
-  if(!outlets.has(source?.platform) || source.origin==='dsns')return false;
+const publisherDomains=new Set(['suspilne.media','ukrinform.ua','ukrinform.net','rbc.ua','glavcom.ua','zhitomir.info',
+  'ternopoliany.te.ua','24tv.ua','babel.ua','detector.media','espreso.tv','hromadske.radio','hromadske.ua',
+  'interfax.com.ua','kyivindependent.com','lb.ua','tsn.ua','tyzhden.ua','liga.net','pravda.com.ua','radiosvoboda.org',
+  'slidstvo.info','unian.ua','zaxid.net','zn.ua','volynonline.com','gromada.group','bukvy.org',
+  'aif.ru','banki.ru','gorod24.online','gtrkpskov.ru','interaffairs.ru','kommersant.ru','lenta.ru','meduza.io',
+  'rambler.ru','rbc.ru','rg.ru','ria.ru','ru.themoscowtimes.com','tass.ru','currenttime.tv','dw.com']);
+function publisherAddress(platform,value){
+  if(typeof value!=='string' || !/^https?:\/\/\S+$/iu.test(value))return '';
   try{
-    const url=new URL(source.url);
-    const origin=source.platform==='telegram'?/^https:\/\/t\.me$/u:/^https:\/\/(?:www\.)?threads\.(?:net|com)$/u;
-    return !url.username && !url.password && !url.search && !url.hash && origin.test(url.origin)
-      && outlets.get(source.platform).has(url.pathname.slice(1).replace(/\/$/,'').toLowerCase());
-  }catch{return false;}
+    const url=new URL(value);
+    if(url.username || url.password)return '';
+    if(platform==='telegram'){
+      const match=/^https:\/\/t\.me\/(?:s\/)?([a-z0-9_]{3,64})\/?$/iu.exec(value);
+      return match?'https://t.me/'+match[1].toLowerCase():'';
+    }
+    if(platform==='threads'){
+      const match=/^https:\/\/(?:www\.)?threads\.(?:net|com)\/(@[\w.]+)\/?$/iu.exec(value);
+      return match?'https://threads.com/'+match[1].toLowerCase():'';
+    }
+    return url.href.replace(/\/$/,'');
+  }catch{return '';}
+}
+function verifiedChannel(source,refs){
+  // The collector checks that the channel links back to the same publisher
+  // before recording discovered_public_channel. A plain link is insufficient.
+  if(source?.platform!=='telegram' || !String(source.id).startsWith('discovery-'))return false;
+  return refs.some(ref=>{
+    if(ref?.kind!=='discovered_public_channel' || !Number.isFinite(Date.parse(ref.verified_at)))return false;
+    try{
+      const url=new URL(ref.url);
+      return url.protocol==='https:' && !url.username && !url.password && !url.port &&
+        publisherDomains.has(url.hostname.replace(/^www\./,''));
+    }catch{return false;}
+  });
 }
 function mediaLookup(sources){
   const byId=new Map(), byUrl=new Map();
   const add=(index,key,source)=>index.set(key,index.has(key)?null:source);
   for(const source of sources){
     if(!source?.platform)continue;
-    const prefix=source.platform+':';
-    if(source.id)add(byId,prefix+source.id,source);
-    if(typeof source.url==='string' && /^https?:\/\/\S+$/iu.test(source.url))add(byUrl,prefix+source.url,source);
+    // Hostless migrates just this original portal entry to the publisher's
+    // RSS endpoint, leaving the previous URL in the operator's Drive catalog.
+    const migrated=source.platform==='mailru' && source.id==='sheet-2ee07aff1d7a6cb7fecbde0e' &&
+      ['https://mail.ru','https://mail.ru/'].includes(source.url);
+    const prefix=source.platform+':',address=migrated?'https://news.mail.ru/rss':publisherAddress(source.platform,source.url);
+    const entry={source,address};
+    if(source.id)add(byId,prefix+source.id,entry);
+    if(address)add(byUrl,prefix+address,entry);
   }
   return post=>{
-    if(!credible(post))return false;
-    if(['rss','website','web','news'].includes(post.platform))return true;
-    const prefix=post.platform+':';
-    const source=post.source_id?byId.get(prefix+post.source_id):byUrl.get(prefix+post.source_url);
-    if(source===null)return false; // Ambiguous identity.
-    const owners=Array.isArray(source?.references)
-      ? source.references.filter(ref=>ref?.kind==='verified_public_profile' && ref.owner_kind) : [];
-    if(owners.length)return owners.every(ref=>ref.owner_kind==='media');
-    return newsroom(source?.category) || newsroom(post.category) ||
-      (!source?.category && (!post.source_url || post.source_url===source?.url) && knownOutlet(source));
+    if(!credible(post) || post.origin==='dsns')return false;
+    const prefix=post.platform+':',address=publisherAddress(post.platform,post.source_url);
+    const linked=address?byUrl.get(prefix+address):undefined;
+    const entry=post.source_id?byId.get(prefix+post.source_id):linked;
+    if(entry===null || linked===null || (linked && entry!==linked) ||
+        (entry?.address && byUrl.get(prefix+entry.address)===null))return false;
+    const source=entry?.source;
+    if(source?.origin==='dsns' || (source?.url && !entry.address) || (post.source_url && !address) ||
+       (source?.url && address && entry.address!==address))return false;
+    const refs=Array.isArray(source?.references)?source.references:[];
+    const owners=refs.filter(ref=>ref?.kind==='verified_public_profile' && ref.owner_kind);
+    if(owners.some(ref=>ref.owner_kind!=='media'))return false;
+    const category=String(source?.category||post.category||'').trim().toLowerCase();
+    if(/^(?:government|dsns|agency|public_official|politician|law_enforcement|civil_society|blogger|commentary|war_correspondent|military_blog)$/u.test(category))return false;
+    const identified=owners.length>0 || newsroom(category) || (category==='public_information' && newsroom(post.category));
+    if(['rss','website','web','news'].includes(post.platform)){
+      // Preserve the legacy feed contract for rows without a registry field.
+      // A modern RSS endpoint may equally belong to an agency or a private blog.
+      const site=entry?.address||address;
+      if(!site)return identified || (!post.source_id && !category && post.platform==='rss');
+      const url=new URL(site);
+      if(/(?:^|\.)(?:gov(?:\.ua|\.ru)?|fsb\.ru|mil\.ru|mid\.ru|kprf\.ru|ldpr\.ru|aviales\.ru)$/iu.test(url.hostname))return false;
+      return identified || (!url.port && publisherDomains.has(url.hostname.replace(/^www\./,'')));
+    }
+    if(post.platform==='mailru')return outlets.get('mailru').has(entry?.address);
+    if(identified)return true;
+    if(category && category!=='public_information')return false;
+    return Boolean(entry?.address && (outlets.get(post.platform)?.has(entry.address) || verifiedChannel(source,refs)));
   };
 }
 
@@ -603,6 +645,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
   let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
   const origins={general:0,dsns:0,unknown:0};
+  const directMention=directMentionDetector(sources);
+  const mentionCoverage={unit_only:0,media_unit_only:0,media_texts:0,media_examples:[]};
+  const topicCoverage={readable:0,classified:0,overlap:0,verified:0};
   const reportTopics=new Map();
   const addTopic=(topic,p,verified)=>{
     const group=reportTopics.get(topic) || {topic,count:0,post_id:p.id,verified:false};
@@ -662,10 +707,12 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const a=assessment(analysis,p.id);
     // Assess only the original publication. Interface labels and search
     // previews cannot stand in for a publisher's own wording.
-    const body=articleFields(raw).join('\n');
+    const fields=articleFields(raw),body=fields.join('\n');
     const usable=credible(raw) && /\p{L}/u.test(body);
-    const mentions=dsnsMention.test(body);
-    if(usable && mentions && p.origin!=='dsns' && a?.relevance?.value!==false){
+    const mentions=usable && fields.some(directMention);
+    const unitOnly=usable && !mentions && p.origin!=='dsns' && fields.some(hasUnitMention);
+    if(unitOnly)mentionCoverage.unit_only++;
+    if(mentions && p.origin!=='dsns'){
       discussion.mentions++;
       if(p.commentsKnown || commentFloor){
         discussion.comment_posts++;
@@ -675,7 +722,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         discussion.reaction_posts++;
         discussion.reactions+=p.likes;
       }
-      if(comments+p.likes>leadingDiscussion && p.url){
+      if(comments+p.likes>leadingDiscussion && p.url && a?.relevance?.value!==false){
         leadingDiscussion=comments+p.likes;
         evidence.discussion=p.id;
       }
@@ -683,7 +730,14 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const media=p.media;
     if(media){
       mediaArticles++;
-      if(mentions)mediaMentions++;
+      if(usable)mentionCoverage.media_texts++;
+      if(unitOnly)mentionCoverage.media_unit_only++;
+      if(mentions){
+        mediaMentions++;
+        if(mentionCoverage.media_examples.length<3 && p.url &&
+            !mentionCoverage.media_examples.some(ref=>ref.name===p.sourceName))
+          mentionCoverage.media_examples.push({id:p.id,name:p.sourceName});
+      }
     }
     for(const [key,{role,name}] of (usable?attributedSpeakers(raw):[])){
       const speaker=speakers.get(key) || {role,name,count:0,ids:[],reach_lower_bound:null};
@@ -739,6 +793,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       evidence.informationNotices.push(p.id);
     // International coverage often names a local rescue service rather than DSNS.
     const civilProtection=relevant || germanInspection.test(body) || /рятувальник|надзвичайник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    // Service relevance limits editorial examples, not the observable
+    // subjects of the publication. Keep only one vote per topic and post.
+    const subjects=usable?publicationTopics(fields,civilProtection||unitOnly):new Set();
+    const assessedTopic=usable && Object.hasOwn(topicLabels,subject);
+    if(assessedTopic && subject!=='other')subjects.add(subject);
     if(usable && a?.relevance?.value!==false){
       // Topic totals include every matching publication. The card limits
       // below and grouping of duplicate stories only affect the examples.
@@ -752,12 +811,8 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       const deployment=quote && robot && deployedRobot(quote);
       // A topic can count in the overview without proving a particular use.
       const technology=quote && (deployment || civilProtection || subject==='innovation' || searchInPolish.test(quote) || weather && weatherAlert.test(quote));
-      const match=literalTopics.find(([topic,pattern])=>pattern.test(body) &&
-        (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
-      if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
-      else if(match)addTopic(match[0],p,false);
-      else if(delivery)addTopic('partners',p,false);
-      else if(technology)addTopic('innovation',p,false);
+      if(delivery)subjects.add('partners');
+      if(technology)subjects.add('innovation');
 
       if(delivery && evidence.partners.length<5){
         // Unstructured receipts can carry donor and item on separate lines.
@@ -771,6 +826,14 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         if(!technologies.has(key))evidence.innovation.push(p.id);
         technologies.add(key);
       }
+    }
+    if(usable){
+      topicCoverage.readable++;
+      if(assessedTopic && !subjects.size)subjects.add(subject);
+      if(subjects.has(subject))topicCoverage.verified++;
+      if(subjects.size)topicCoverage.classified++;
+      if(subjects.size>1)topicCoverage.overlap++;
+      for(const topic of subjects)addTopic(topic,p,topic===subject);
     }
     if(!a) continue;
     for(const field of ['critical','complaint','resonance']){
@@ -811,7 +874,9 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       snapshot.partial || snapshot.live_degraded,speakers.values(),id=>assessment(analysis,id))}:{}),
     ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
-    statistics:{posts:posts.length,origins,discussion,post_tone:summarizePostTone(posts,originalById),topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+    statistics:{posts:posts.length,origins,discussion,
+      mention_coverage:{...mentionCoverage,media_examples:mentionCoverage.media_examples.map(ref=>ref.id)},
+      topic_coverage:topicCoverage,post_tone:summarizePostTone(posts,originalById),topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
       official_rebuttals:rebuttals,declaration_mentions:declarations,
       negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
@@ -827,7 +892,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     evidence:{...evidence,informationRisks,reputationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
     speakers:[...speakers.values()].map(s=>({...s,ids:s.ids.slice(0,5)}))
       .sort((a,b)=>(period==='24h'?compareSpeakers(a,b):b.count-a.count)||a.name.localeCompare(b.name,'uk')),
-    daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
+    daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)),
     recent:[...primary,...other].slice(0,10),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
     observed_comments:observedComments, platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
   };
