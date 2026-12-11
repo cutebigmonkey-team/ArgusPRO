@@ -121,6 +121,26 @@ class LivePrimaryBatchTests(unittest.IsolatedAsyncioTestCase):
         self.reserve.assert_not_called()
         self.native.assert_not_awaited()
 
+    async def test_dzen_rate_limit_pauses_other_aliases_but_not_newsroom(self):
+        import source_admission
+        sources=[dict(id=key,platform='yandex',url=url,_lease_token=key) for key,url in (
+            ('a','https://zen.yandex.ru/desk'), ('b','https://dzen.ru/other'),
+            ('z','https://yandex.ru/company/news'))]
+        self.native.side_effect=[([],status,[{'tool':'yandex_public','status':status,'posts':0}])
+                                 for status in ('http_429','no_new_posts')]
+        rows=await self.poll(sources)
+        pacing=source_admission.Admission.call_args.args[0]
+        self.assertEqual((pacing['yandex.ru'],pacing['dzen.ru']),(1,1))
+        self.assertEqual([call.args[1]['id'] for call in self.native.await_args_list],['a','z'])
+        self.assertEqual(rows['b']['record']['status'],'deferred_rate_limit')
+        self.assertEqual(rows['z']['record']['status'],'no_new_posts')
+
+    async def test_legacy_yandex_pause_preserves_both_hosts(self):
+        rows=await self.poll([dict(id=k,platform='yandex',url=url,_lease_token=k) for k,url in (
+            ('a','https://dzen.ru/desk'),('b','https://yandex.ru/company/news'))],paused=['yandex'])
+        self.assertEqual({r['record']['status'] for r in rows.values()},{'deferred_rate_limit'})
+        self.native.assert_not_awaited()
+
     async def test_partial_response_survives_exhausted_reserve_window(self):
         self.actor.return_value = [{'url':self.fb[1]['url']+'/posts/222','text':'example','timestamp':run.now()}]
         with patch.dict(os.environ,{'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://example.org',

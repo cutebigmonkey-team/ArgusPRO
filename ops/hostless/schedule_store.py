@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from source_health import update, SKIPPED
+from source_health import update, SKIPPED, request_group
 
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
@@ -24,6 +24,7 @@ _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
 _FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max','yandex')
 _BROWSER_PLATFORMS = ('facebook','threads','vk','ok','whatsapp')
+_YANDEX_SPACING = 1
 
 
 def scheduling_class(source):
@@ -60,10 +61,6 @@ def collection_requested(row, now):
     except (TypeError, ValueError, OverflowError):
         return False
     return row['last_completed_at'] < requested <= now
-
-
-def request_group(source):
-    return urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
 
 
 def _primary_batch_size(source):
@@ -337,6 +334,21 @@ class ScheduleStore:
         # Prefer an overdue, recently successful publisher for that single turn;
         # the rest of the batch still rotates oldest-first through ALL sources.
         # Eligibility/cooldowns above and circuits below remain authoritative.
+        circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
+        reader_pacing={}
+        if any(sources[r['id']]['platform']=='yandex' for r in rows):
+            # A held origin cannot take the platform's only place ahead of
+            # other fast readers. Pre-upgrade holds still cover both hosts.
+            reader_pacing.update(dict.fromkeys(('yandex','yandex.ru','dzen.ru')))
+            for entry in self.execute("""SELECT group_key,reserved_at,finished_at FROM runtime_reader_pacing
+                    WHERE group_key IN ('yandex','yandex.ru','dzen.ru')""").fetchall():
+                reader_pacing[entry['group_key']]=entry
+            held={host for host,last in reader_pacing.items()
+                  if (host in circuits and circuits[host]['until_at']>now)
+                  or (pace and last and now<last['reserved_at']+_YANDEX_SPACING)}
+            if held:
+                rows=[r for r in rows if sources[r['id']]['platform']!='yandex'
+                      or ('yandex' not in held and request_group(sources[r['id']]) not in held)]
         groups = {}
         for row in rows:
             platform=sources[row['id']]['platform']
@@ -377,6 +389,13 @@ class ScheduleStore:
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or focus or live or candidates)[0]
+            if platform=='yandex' and not requested:
+                # Start with the newsroom. When both hosts are due, alternate
+                # their first slot using persisted reservations across restarts.
+                news=reader_pacing['yandex.ru']
+                zen=reader_pacing['dzen.ru']
+                host='dzen.ru' if news and (not zen or news['reserved_at']>zen['reserved_at']) else 'yandex.ru'
+                picked=next((r for r in candidates if request_group(sources[r['id']])==host),picked)
             if public_profile and not requested:
                 # Prefer established public newsrooms for a scarce provider slot.
                 # Native rotation and all eligibility and circuit gates are unchanged.
@@ -423,9 +442,7 @@ class ScheduleStore:
                             and not (json.loads(row['health']).get('free_probe_until') or 0)>now
                             and applies(sources[row['id']]) and pending(sources[row['id']],key)}
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
-        circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
-        reader_pacing={}
         free_counts={}
         free_batch_size=None
         primary_batches={}
@@ -437,14 +454,14 @@ class ScheduleStore:
             source=sources[row['id']]
             if row['id'] in resume and chosen:continue
             platform=source['platform']
-            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1,'yandex':1}.get(platform,0)
-            if spacing and platform not in reader_pacing:
-                reader_pacing[platform]=self.execute(
-                    'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
-            last=reader_pacing.get(platform)
+            group_key=request_group(source)
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1,'yandex':_YANDEX_SPACING}.get(platform,0)
+            if spacing and group_key not in reader_pacing:
+                reader_pacing[group_key]=self.execute(
+                    'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(group_key,)).fetchone()
+            last=reader_pacing.get(group_key) if spacing else None
             # Instagram finished spacing kept short so 628 due sources rotate.
             if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
-            group_key=request_group(source)
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}
@@ -462,7 +479,7 @@ class ScheduleStore:
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
-                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1,'yandex':1}.get(platform,0)
+                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1,'yandex':_YANDEX_SPACING}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
             primary=None
@@ -484,7 +501,7 @@ class ScheduleStore:
                 if count:
                     cost=1+max(0,cost-peak)
                     pacing=0
-            group=platform if pacing or free_batch or primary is not None else urlsplit(source['url']).hostname
+            group=group_key if pacing or free_batch or primary is not None else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
             if len(chosen)>=8 and estimated+cost>500: continue
@@ -508,8 +525,8 @@ class ScheduleStore:
                 chosen.append(leased)
                 if spacing:
                     self.execute('''INSERT INTO runtime_reader_pacing(group_key,finished_at,reserved_at) VALUES(?,0,?)
-                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(platform,now))
-                    reader_pacing[platform]={'finished_at':last['finished_at'] if last else 0,'reserved_at':now}
+                        ON CONFLICT(group_key) DO UPDATE SET reserved_at=excluded.reserved_at''',(group_key,now))
+                    reader_pacing[group_key]={'finished_at':last['finished_at'] if last else 0,'reserved_at':now}
                 estimated+=cost;browser_count+=int(browser)
                 platform_seconds[group]=platform_seconds.get(group,0)+cost+pacing
                 probed.add(group_key)

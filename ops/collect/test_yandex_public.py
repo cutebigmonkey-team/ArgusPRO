@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,22 @@ def fixture(url, *args):
 
 
 class PublicNewsTests(unittest.TestCase):
+    def test_live_and_history_pause_only_the_actual_publisher_host(self):
+        from catalog_scope import due_batch, history_batch
+        from source_health import request_group
+        legacy=dict(SOURCE,id='zen',url='https://zen.yandex.ru/desk')
+        other=dict(SOURCE,id='other',url='https://www.dzen.ru/other')
+        self.assertEqual(request_group(legacy),request_group(other))
+        now=datetime(2026,12,11,8,tzinfo=timezone.utc)
+        catalog={'sources':[legacy,other,SOURCE]}
+        for blocked,host,expected in ((legacy,'dzen.ru',{'desk'}),(SOURCE,'yandex.ru',{'zen','other'})):
+            state={'incremental_polling':{blocked['id']:{'url':blocked['url'],'collector_status':'http_429',
+                    'host_cooldown_until':(now+timedelta(minutes=2)).isoformat()}}}
+            for planner in (due_batch,history_batch):
+                plan=planner(catalog,state,{'yandex'},now)
+                self.assertEqual(plan['cooling_platforms'],[host])
+                self.assertEqual({r['id'] for r in plan['sources']},expected)
+
     def test_newsroom_content_identity_and_policy(self):
         with patch('run.safe_url'), patch('time.sleep'),patch('http_pool.request',side_effect=fixture) as get:
             items,status,_=asyncio.run(run.collect_source(None,SOURCE,5))

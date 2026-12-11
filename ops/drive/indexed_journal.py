@@ -8,6 +8,7 @@ import json
 import os
 import tempfile
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from drive_store import EncodedSizeLimit
@@ -17,14 +18,14 @@ import platform_feed
 from feed_journal import FeedJournal,HEAD,CHECKPOINT,MAX_REPLAY_PAGES,read_page,sequence
 from publish import load_base_snapshot,publish,confirm_collection,now
 from storage import validate_package
-from verified_replay import VerifiedReplay
+from verified_replay import VerifiedReplay, RevisionWindow
 from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate, feed_digest
 from recent_feed import HOT_NAME as HOT_FEED, HOT_MAX_BYTES, hot_candidate
 
 # The online write/compaction budget is not a startup limit. Previous
 # runtimes did not count inherited pages toward their write budget. Keep a
 # separate bound for cold recovery while preserving the same scratch cap.
-MAX_BOOTSTRAP_PAGES=2048
+MAX_BOOTSTRAP_PAGES=4096
 
 
 class IndexedFeedJournal(FeedJournal):
@@ -71,10 +72,16 @@ class IndexedFeedJournal(FeedJournal):
                     except Exception:self._platform_reset()
                 platform_bootstrap.clear()
             last_beat=time.monotonic()
-            def consume(row,*,initial=False):
+            def consume(row,*,initial=False,overwritten=False):
                 nonlocal rows_put,last_beat,last_storage
-                self.index.put(row,initial=initial)
-                if self._platform_order is not None:
+                if overwritten:
+                    # The newer row has already passed the independent page
+                    # hash, chain and ID checks. Reapply all old identities in
+                    # chronological order, without recompressing a stale body.
+                    self.index.put_aliases(self.index.db,row)
+                else:
+                    self.index.put(row,initial=initial)
+                if not overwritten and self._platform_order is not None:
                     try:
                         platform_bootstrap.append(self._platform_order.rank(row))
                         if len(platform_bootstrap)>=1024:flush_platform_bootstrap()
@@ -109,17 +116,21 @@ class IndexedFeedJournal(FeedJournal):
                     # those on readback. Small archives still fetch each page once.
                     boot_pages=0
                     older=[]
+                    revisions=RevisionWindow()
                     def apply_page(page):
-                        for row in page['items']:consume(row)
+                        for row,stale in revisions.next_page(page['items']):
+                            consume(row,overwritten=stale)
                         package=page.get('package_id')
                         if package and package not in meta['packages']:meta['packages'].append(package)
                         if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
                         meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
-                    with VerifiedReplay(MAX_BOOTSTRAP_PAGES) as pages:
+                    directory=getattr(store,'prefetch_live_pages',nullcontext) if sequence(cursor)-floor>256 else nullcontext
+                    with directory() as prefetched, VerifiedReplay(MAX_BOOTSTRAP_PAGES) as pages:
                         while sequence(cursor)>floor:
                             if boot_pages>=MAX_BOOTSTRAP_PAGES:raise ValueError('feed_compaction_required')
                             page,wire=read_page(store,cursor,include_wire=True)
                             if cursor['first']<=floor:raise ValueError('feed_checkpoint_inside_page')
+                            revisions.record(page['items'])
                             if not older:
                                 try:
                                     pages.append_wire(wire)
@@ -135,8 +146,10 @@ class IndexedFeedJournal(FeedJournal):
                             observe('index_bootstrap_progress',rows=rows_put,pages=boot_pages)
                             del page
                         if cursor!=meta.get(CHECKPOINT):raise ValueError('feed_checkpoint_mismatch')
+                        revisions.seen.clear()
                         observe('index_bootstrap_replay',pages=boot_pages,cached_pages=len(pages),
-                                refetch_pages=len(older),scratch_bytes=pages.size)
+                                refetch_pages=len(older),scratch_bytes=pages.size,
+                                overwritten_rows=revisions.overwritten,prefetched_pages=prefetched or 0)
                         for reference in reversed(older):
                             apply_page(read_page(store,reference))
                         for page in pages:

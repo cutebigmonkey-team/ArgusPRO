@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 
 SCOPES = ['https://www.googleapis.com/auth/drive.file']
 ID = re.compile(r'[A-Za-z0-9_-]{10,200}\Z')
@@ -12,6 +13,9 @@ MAX_JSON = 20 * 1024**2
 PART_BYTES = 8 * 1024**2
 MAX_PARTS = 16
 PARTS_FORMAT = 'argus-drive-parts-v1'
+_LIVE_PAGE = re.compile(r'live-([0-9a-f]{64})\.json')
+_LIVE_LIST_LIMIT = 8192
+_LIVE_LIST_REQUESTS = 32
 
 def can_partition(name):
     return name in ('posts.json','incremental-pending.json') or bool(re.fullmatch(r'package-[0-9a-f]{64}\.json',name))
@@ -143,6 +147,7 @@ def service_from_info(info):
 class DriveStore:
     def __init__(self, service, root):
         self.service, self.root = service, valid_id(root)
+        self._live_pages = None
         self.telemetry={'downloads':0,'download_bytes':0,'download_seconds':0.0,
                         'uploads':0,'upload_bytes':0,'upload_seconds':0.0}
 
@@ -172,13 +177,90 @@ class DriveStore:
             raise ValueError('Duplicate archive objects require owner review')
         return files[0] if files else None
 
+    def _list_live_pages(self):
+        # With Drive's name field, contains matches a prefix. Only the exact
+        # content-addressed names below can ever be used for a download.
+        query = (f"'{self.root}' in parents and trashed=false and "
+                 "name contains 'live-' and name != 'live-feed.json'")
+        entries = {}
+        tokens = set()
+        token = None
+        remaining = _LIVE_LIST_LIMIT
+        for _ in range(_LIVE_LIST_REQUESTS):
+            batch = min(remaining, 1000)
+            result = self.service.files().list(
+                q=query, pageSize=batch, pageToken=token,
+                fields='files(id,name,size,parents,trashed,sha256Checksum),nextPageToken,incompleteSearch'
+            ).execute(num_retries=1)
+            files = result.get('files', [])
+            if (result.get('incompleteSearch', False) is not False
+                    or not isinstance(files, list) or len(files) > batch):
+                return {}
+            remaining -= len(files)
+            for entry in files:
+                name = entry.get('name')
+                match = _LIVE_PAGE.fullmatch(name) if isinstance(name, str) else None
+                if not match:
+                    continue
+                # Partial listings, ambiguous names and unverifiable metadata
+                # must never suppress the ordinary exact-name lookup.
+                if (name in entries or entry.get('parents') != [self.root]
+                        or entry.get('trashed') is not False
+                        or entry.get('sha256Checksum', match[1]) != match[1]
+                        or not re.fullmatch(r'[1-9][0-9]{0,7}', str(entry.get('size')))):
+                    return {}
+                entries[name] = (valid_id(entry.get('id')), int(entry['size']))
+            token = result.get('nextPageToken')
+            if token is None:
+                return entries
+            if (not remaining or not isinstance(token, str) or not 0 < len(token) <= 4096
+                    or token in tokens):
+                return {}
+            tokens.add(token)
+        return {}
+
+    @contextmanager
+    def prefetch_live_pages(self):
+        """Keep only a bounded metadata map during the single cold restore."""
+        if self._live_pages is not None:
+            yield len(self._live_pages)
+            return
+        try:
+            self._live_pages = self._list_live_pages()
+        except MemoryError:
+            raise
+        except Exception:
+            # Listing is optional. Exact reads still enforce all Drive errors.
+            self._live_pages = {}
+        try:
+            yield len(self._live_pages)
+        finally:
+            self._live_pages = None
+
     def read_bytes(self, name, limit):
         started=time.monotonic()
-        entry = self.find(name)
-        if not entry: return None
-        if int(entry.get('size', limit + 1)) > limit:
-            raise ValueError('Archive JSON is too large')
-        data = self.service.files().get_media(fileId=entry['id']).execute(num_retries=3)
+        cached = self._live_pages.get(name) if self._live_pages else None
+        if cached:
+            file_id, size = cached
+            if size > min(limit, MAX_JSON):
+                raise ValueError('Archive JSON is too large')
+            try:
+                data = self.service.files().get_media(fileId=file_id).execute(num_retries=3)
+            except Exception as error:
+                # A removed file may have been restored under a different ID.
+                # Permission, quota and other errors are never treated as misses.
+                if getattr(getattr(error, 'resp', None), 'status', None) != 404:
+                    raise
+                del self._live_pages[name]
+                return self.read_bytes(name, limit)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != _LIVE_PAGE.fullmatch(name)[1]:
+                raise ValueError('feed_page_checksum')
+        else:
+            entry = self.find(name)
+            if not entry: return None
+            if int(entry.get('size', limit + 1)) > limit:
+                raise ValueError('Archive JSON is too large')
+            data = self.service.files().get_media(fileId=entry['id']).execute(num_retries=3)
         if len(data) > limit: raise ValueError('Archive JSON is too large')
         self.telemetry['downloads']+=1;self.telemetry['download_bytes']+=len(data)
         self.telemetry['download_seconds']+=time.monotonic()-started

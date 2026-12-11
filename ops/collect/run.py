@@ -26,7 +26,7 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
-from source_health import instant, reader_history, platform_status, effective_status
+from source_health import instant, reader_history, platform_status, effective_status, request_group
 import candidate_audit
 from url_identity import url_ok
 
@@ -958,18 +958,17 @@ async def run(args):
     browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
     # Sensitive platforms stay serial; bounded Telegram/YouTube polling admits
     # two readers with paced starts, within the shared global limit.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0,'yandex':1.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0}
     if incremental:paced['youtube']=1.0
-    def request_group(source):
-        if source['platform'] in ('rss','mailru'):
-            return urllib.parse.urlsplit(source['url']).hostname
-        return source['platform']
     for source in sources:
-        if source['platform'] in ('rss','mailru') and request_group(source):
-            paced[request_group(source)]=1.0
+        if source['platform'] in ('rss','mailru','yandex') and (group:=request_group(source)):
+            paced[group]=1.0
     from source_admission import Admission
     admission=Admission(paced,{'telegram':2,'youtube':2} if depth.bounded_poll.get() else {})
     paused_platforms=set(catalog.get('cooling_platforms',[]))
+    if 'yandex' in paused_platforms:
+        # Older prepared plans did not identify which origin set this hold.
+        paused_platforms.update(('yandex.ru','dzen.ru'))
     x_reads = {}
     head_cache={}
     head_errors={}
