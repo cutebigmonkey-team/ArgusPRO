@@ -346,7 +346,24 @@ function platformTable(doc,report,items,manual,partial){
   const info=doc.querySelector('.sm-info');
   const intro=doc.querySelector('.platform-intro');
   const most=byPlatform.get(platforms[0])?.posts;
-  let total=0,hasFloor=partial,comments=0,commentFloor=partial,commentPlatforms=0;
+  let total=0,hasFloor=partial;
+  const columns=[['Взаємодії','sm-interactions'],['Коментарі','sm-comments'],['Перегляди','sm-views']];
+  const totals=columns.map(()=>({total:0,known:0,lower_bound:partial}));
+  function metricCell(tr,i,stat,floor){
+    const [label,cls]=columns[i];
+    const td=add(tr,'td','sm-metrics '+cls);
+    td.dataset.label=label;
+    if(manual)field(td,null);
+    else if(!stat?.known || (floor&&!stat.total)){
+      td.classList.add('sm-missing');
+      field(td,'н/д');
+      td.title='Недостатньо підтверджених даних';
+    }else{
+      if(floor)hasFloor=true;
+      field(td,(floor?'≥ ':'')+count(stat.total));
+    }
+    return td;
+  }
 
   for(const key of platforms){
     const row=byPlatform.get(key)||{};
@@ -373,27 +390,16 @@ function platformTable(doc,report,items,manual,partial){
       total:(likes?.total||0)+(replies?.total||0),known:row.posts,
       lower_bound:!likes?.known||!replies?.known||lower(likes)||lower(replies)
     }:null;
-    if(replies?.known){
-      comments+=replies.total;commentPlatforms++;
-      if(lower(replies))commentFloor=true;
-    }else commentFloor=true;
-    const cell=(stat,label,cls)=>{
-      const td=add(tr,'td','sm-metrics '+cls);
-      td.dataset.label=label;
-      if(manual){field(td,null);return td;}
-      if(!stat?.known || (lower(stat)&&!stat.total)){
-        td.classList.add('sm-missing');
-        field(td,'н/д');
-        td.title='Платформа не надала достатньо даних';
-      }else{
-        if(lower(stat))hasFloor=true;
-        field(td,(lower(stat)?'≥ ':'')+count(stat.total));
+    const [interactions]=[engagement,replies,views].map((stat,i)=>{
+      const floor=!stat?.known || lower(stat);
+      const aggregate=totals[i];
+      if(stat?.known){
+        aggregate.known+=stat.known;
+        aggregate.total+=stat.total;
       }
-      return td;
-    };
-    const interactions=cell(engagement,'Взаємодії','sm-interactions');
-    cell(replies,'Коментарі','sm-comments');
-    cell(views,'Перегляди','sm-views');
+      if(floor)aggregate.lower_bound=true;
+      return metricCell(tr,i,stat,floor);
+    });
     const detail=[[likes,'Реакції'],[shares,'Поширення']].filter(([stat])=>stat?.known&&(!lower(stat)||stat.total))
       .map(([stat,label])=>label+' — '+(lower(stat)?'≥ ':'')+count(stat.total));
     if(detail.length)interactions.title=detail.join('. ');
@@ -403,18 +409,21 @@ function platformTable(doc,report,items,manual,partial){
     const leaders=platforms.filter(k=>byPlatform.get(k).posts===most);
     const lead=leaders.length===1?platformLabel(leaders[0])+' — '+share(most,total)+' публікацій.':
       'Платформ із публікаціями — '+count(platforms.length)+'.';
-    field(intro,lead+(commentPlatforms&&(comments||!commentFloor)?
-      ' Коментарі за доступними даними — '+(commentFloor?'щонайменше ':'')+count(comments)+'.':''));
+    const replies=totals[1];
+    field(intro,lead+(replies.known&&(replies.total||!replies.lower_bound)?
+      ' Коментарі за доступними даними — '+(replies.lower_bound?'щонайменше ':'')+count(replies.total)+'.':''));
   }else intro.remove();
   if(manual)field(info,null);
   else if(platforms.length){
     const tr=add(table.createTFoot(),'tr');
     add(tr,'th','','Разом').scope='row';
     add(tr,'td','sm-grand-total',(partial?'≥ ':'')+count(total));
-    const note=add(tr,'td','sm-scope',partial?'За завантаженими матеріалами':'За звітний період');
-    note.colSpan=4;
+    add(tr,'td','sm-period',partial?'Часткова вибірка':'За період');
+    totals.forEach((stat,i)=>metricCell(tr,i,stat,stat.lower_bound));
     const legend=hasFloor?' Знак ≥ позначає мінімальне підтверджене значення.':'';
-    field(info,'Показано платформи з дописами за період. Час за Києвом. Взаємодії включають реакції та коментарі. Позначка «н/д» означає, що даних недостатньо.'+legend);
+    const known=totals[1].known||totals[2].known
+      ?' Дані про коментарі є для '+count(totals[1].known)+' із '+count(total)+' дописів, про перегляди — для '+count(totals[2].known)+'.':'';
+    field(info,'Час за Києвом. Взаємодії включають реакції та коментарі. «н/д» означає, що даних недостатньо.'+legend+known);
   }else{
     table.remove();
     field(info,partial?'Триває завантаження публікацій за звітний період.':'У межах звітного періоду архів не містить публікацій.',true);
@@ -523,7 +532,7 @@ function tone(doc,s,manual){
     if(classified&&checked<s.posts)service.push('Без перевірки TypeSafe — '+count(s.posts-checked)+'.');
     if(!classified&&general?.negative)service.push('Негативний тон публікації сам по собі не свідчить про критику служби.');
   }else if(s.posts){
-    service.push('TypeSafe ще не надав результатів для цієї вибірки. Кількість публікацій — '+count(s.posts)+'.');
+    service.push('За цей період немає підтверджених оцінок TypeSafe щодо ДСНС. Кількість публікацій — '+count(s.posts)+'.');
   }else service.push('За звітний період немає публікацій для аналізу тональності.');
   field(doc.querySelector('.tone-coverage'),manual?null:service.join(' '),!checked);
   const totals=doc.querySelector('.pn-empty');
@@ -545,8 +554,16 @@ function tone(doc,s,manual){
     flags.push(s[metric]?label+' — '+count(s[metric])+' із '+count(n)+' ('+share(s[metric],n)+').':
       none+' не виявлено (перевірено '+count(n)+').');
   }
-  if(!manual&&!flags.length)field(doc.querySelector('.pn-priority'),'Для оцінки скарг і резонансу потрібні окремі результати перевірки.');
-  else field(doc.querySelector('.pn-priority'),manual?null:flags.join(' '));
+  const d=s.discussion;
+  if(d?.mentions){
+    const activity=[];
+    if(d.reactions)activity.push('реакцій — щонайменше '+count(d.reactions));
+    if(d.comments)activity.push('коментарів — щонайменше '+count(d.comments));
+    flags.push('Кількість дописів із прямою згадкою ДСНС у розділі «Всі пости» — '+count(d.mentions)+'.'+
+      (activity.length?' За доступними лічильниками '+activity.join(', ')+'.':''));
+  }
+  if(!flags.length)flags.push(s.posts?'Підтверджених оцінок скарг і резонансу за період немає.':'За цей період немає публікацій.');
+  field(doc.querySelector('.pn-priority'),manual?null:flags.join(' '));
 }
 
 function feedback(doc,report,items,analysis,manual){
@@ -574,6 +591,24 @@ function feedback(doc,report,items,analysis,manual){
     }
   }
   const group=doc.querySelector('.risks');
+  // Cite a measured discussion when no direct feedback or risk has
+  // been established. It is not itself a finding of criticism or praise.
+  const example=items.get(e.discussion);
+  if(!manual && !seen.size && !crises.size && example && safeUrl(example.url)){
+    const entry=toPost(example),activity=[];
+    const observed=report.observed_comments?.[example.id];
+    if(entry.likesKnown)activity.push('реакцій — '+count(entry.likes));
+    if(observed)activity.push('коментарів — щонайменше '+count(observed));
+    else if(entry.commentsKnown)activity.push('коментарів — '+count(entry.commentsCount));
+    if(activity.length){
+      const p=add(group,'p','discussion-card');
+      add(p,'strong','','Приклад згадки з відгуком аудиторії. ');
+      const title=headline(example);
+      if(title)add(p,'span','',endSentence(title)+' ');
+      add(p,'span','note',activity.join(', ').replace(/^./u,ch=>ch.toLocaleUpperCase('uk'))+'.');
+      cite(p,example,true);
+    }
+  }
   for(const id of [...crises].slice(0,3)){
     const post=items.get(id);
     if(!post)continue;

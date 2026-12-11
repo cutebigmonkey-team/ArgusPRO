@@ -106,3 +106,29 @@ test('a daily reader skips older pages and aliases but still merges distinct pre
   assert.equal(r.platform_metrics.rss.comments.total,1);
   assert.equal(r.platform_metrics.rss.comments.lower_bound,true);
 });
+
+test('discussion counts direct mentions and observed engagement without inferring complaints',()=>{
+  const title='ДСНС нагадує про правила безпеки.';
+  const at=Date.parse(stamp);
+  const items=[
+    post('a',title,{public_metrics:{like_count:4,reply_count:1,impression_count:52}}),
+    post('b',title,{platform:'tiktok',statsV2:{digg_count:'6',playCount:'100',commentCount:'3'}}),
+    post('c',title,{origin:'dsns',likes:120}),
+    post('d',title,{capture_mode:'search_preview',likes:240}),
+    post('e','Публікація без згадки.',{likes:60}),
+    post('f',title,{likes:110,source_match:'search_query_only'}),
+    post('g',title,{likes:100,published_at:'2031-06-15T00:00:00Z'}),
+    post('h',title,{stats:{like_count:5},engagement:{likes:0},statsV2:{commentCount:'9K',playCount:'9876543210123456'}}),
+  ];
+  const comments=new Map([['a',new Map([['one',at],['two',at],['three',at]])]]);
+  const r=archiveReport({items},null,selection,now,[],comments);
+  assert.deepEqual(r.statistics.discussion,{mentions:3,comments:6,comment_posts:2,reactions:10,reaction_posts:3});
+  assert.equal(r.evidence.discussion,'b');
+  assert.equal(r.statistics.assessed,0);
+  assert.equal(r.statistics.complaints,null);
+  assert.equal(r.statistics.resonance,null);
+  assert.deepEqual(r.evidence.reputationRisks,[]);
+  assert.deepEqual(r.platform_metrics.tiktok.views,{known:1,total:100});
+  assert.deepEqual(r.platform_metrics.rss.views,{known:1,total:52});
+  assert.deepEqual(r.platform_metrics.rss.comments,{known:1,total:3,lower_bound:true});
+});

@@ -65,9 +65,10 @@ test('extract all explicitly attributed speakers, at most once per role per post
     post('archive',{text:quote,published_at:'2026-12-06T12:00:00Z'})];
   const daily=report(rows).speakers;
   assert.equal(daily.length,2);
-  assert.deepEqual(daily[0],{role:'речниця ДСНС',name:'Олена Кравчук',count:2,
+  assert.deepEqual(daily[0],{role:'Міністр внутрішніх справ',name:'Іван Коваль',count:1,
+    ids:['both'],reach_lower_bound:120});
+  assert.deepEqual(daily[1],{role:'речниця ДСНС',name:'Олена Кравчук',count:2,
     ids:['both','other'],reach_lower_bound:120});
-  assert.equal(daily[1].count,1);
   assert.equal(report(rows,[],'7d').speakers[0].count,3);
 });
 

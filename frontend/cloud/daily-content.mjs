@@ -27,12 +27,33 @@ function references(posts,selection,start,end,partial,rejected){
   });
 }
 
+// Use the attributed office, never a name or an agency mentioned in the
+// surrounding story. Sort before selecting the four visible speaker cards.
+const deputy=String.raw`(?:(?:перший|перша) )?заступни(?:к|ця)`;
+const acting=String.raw`(?:(?:т\. ?)?в\. ?о\.|(?:тимчасово )?виконувач(?:ка)? обов[’ʼ']язків)`;
+const head=String.raw`(?:голова|очільник|очільниця|керівник|керівниця)`;
+const dsns=String.raw`(?:${head}|(?:${deputy}|${acting}) голови) (?:ДСНС|Державної служби(?: України)? з надзвичайних ситуацій)`;
+const mvs=String.raw`(?:(?:міністр|міністерка|(?:${deputy}|${acting}) міністра) (?:внутрішніх справ|МВС)|(?:${head}|глава|державний секретар|держсекретар|${deputy} голови) (?:МВС|Міністерства внутрішніх справ))`;
+export const leadershipOffice='(?:'+dsns+'|'+mvs+')';
+const leadership=[dsns,mvs].map(role=>new RegExp('^'+role+'(?: України)?$','iu'));
+function speakerPriority(role){
+  const rank=leadership.findIndex(pattern=>pattern.test(role));
+  return rank<0?leadership.length:rank;
+}
+export const compareSpeakers=(a,b)=>speakerPriority(a.role)-speakerPriority(b.role)||b.count-a.count;
+
 function dailySpeakers(people,byId,refs){
   // Preserve distinct regional offices, even when two speakers share a
   // name. A matching editorial citation and its archive row count once.
   const result=new Map(),cited=new Map();
-  const key=(name,role)=>name+'|'+role.toLocaleLowerCase('uk')
-    .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ').replace(/ україни$/u,'');
+  const key=(name,role)=>{
+    const canonical=role.toLocaleLowerCase('uk').replace(/ україни$/u,'')
+      .replace(/державної служби(?: україни)? з надзвичайних ситуацій$/u,'дснс')
+      .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ')
+      .replace(/(?:міністерства )?внутрішніх справ$/u,'мвс').replace(/^держсекретар мвс$/u,'державний секретар мвс')
+      .replace(/^(?:глава|очільник|очільниця|керівник|керівниця|голова|міністр|міністерка) (мвс|дснс)$/u,'керівник $1');
+    return name+'|'+canonical;
+  };
   for(const source of refs){
     if(!source.speaker)continue;
     const [name,role]=source.speaker,identity=key(name,role);
@@ -44,7 +65,7 @@ function dailySpeakers(people,byId,refs){
   for(const {name,role,ids} of people){
     // The archive reader requires an explicit evacuation statement from
     // the ombudsman, even when it does not mention a specific rescue unit.
-    const service=/ДСНС|Державної служби(?: України)? з надзвичайних ситуацій|омбудсмен|уповноважен(?:ий|а) .* з прав людини/iu.test(role);
+    const service=speakerPriority(role)<leadership.length || /ДСНС|Державної служби(?: України)? з надзвичайних ситуацій|омбудсмен|уповноважен(?:ий|а) .* з прав людини/iu.test(role);
     const eligible=ids.filter(id=>{
       const p=byId.get(id);
       return p && (service || rescue.test([p.title,p.text,p.content].join(' ')));
@@ -57,7 +78,7 @@ function dailySpeakers(people,byId,refs){
     result.set(identity,person);
   }
   return [...result.values()].map(({name,role,ids})=>({name,role,count:ids.size,ids:[...ids].slice(0,5)}))
-    .sort((a,b)=>b.count-a.count);
+    .sort(compareSpeakers);
 }
 
 // Only first-party service notices qualify here. Keep them separate from
