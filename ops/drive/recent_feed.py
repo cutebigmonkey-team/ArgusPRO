@@ -11,7 +11,7 @@ HOT_PREFIX = {'general': 630, 'dsns': 100}
 HOT_SCAN = {'general': 1500, 'dsns': 350}
 HOT_EXTRA = 15
 HOT_PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube',
-                 'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
+                 'x', 'vk', 'ok', 'mailru', 'max', 'rutube', 'yandex')
 MAX_BYTES = 2 * 1024**2
 SUPPLEMENT_MAX_BYTES = 1024**2  # Reader verifies each optional payload independently.
 ITEMS_PER_ORIGIN = 150

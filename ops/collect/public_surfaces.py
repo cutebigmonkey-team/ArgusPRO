@@ -5,6 +5,24 @@ from urllib.parse import urlsplit
 # Public group aliases verified against each page's canonical numeric group.
 OK_ALIASES = {'51773151707254': 'tassagency', '53584201908342': 'mchsrussia'}
 
+# Signed VK wall IDs verified 2026-12-11 against two distinct Original
+# permalinks at https://www.tmaks.ru/c/vk/<handle>. Never infer the sign.
+# These aliases identify existing catalog sources and do not add new targets.
+VK_WALL_IDS = {
+    'mchs__russia': '-32123991',    # wall-32123991_174013, wall-32123991_174012
+    'rt_russian': '-40316705',      # wall-40316705_55773876, wall-40316705_55773851
+    'solovievlive': '-52620949',    # wall-52620949_9400258, wall-52620949_9400120
+    'gov': '-112292509',            # wall-112292509_68015, wall-112292509_68014
+    'sobchak_public': '-223127324', # wall-223127324_158400, wall-223127324_157848
+    'novostinamaile': '-106879986', # wall-106879986_5253051, wall-106879986_5253049
+}
+
+
+def vk_wall_id(seed):
+    if not seed:
+        return None
+    return VK_WALL_IDS.get(seed[2]) if seed[1]=='handle' else seed[2]
+
 
 def wall_surface(source):
     platform=source.get('platform'); p=urlsplit(source.get('url',''))

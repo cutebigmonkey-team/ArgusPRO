@@ -51,6 +51,11 @@ def normalize(url):
     p=U.urlsplit(url.strip());host=(p.hostname or '').encode('idna').decode().lower().removeprefix('www.')
     if p.scheme not in ('http','https') or not host or p.username or p.password or p.port not in (None,80,443):raise ValueError('invalid_url')
     path=U.unquote(p.path).rstrip('/') or '/';q=U.parse_qsl(p.query,keep_blank_values=True)
+    if host in ('yandex.ru','zen.yandex.ru','dzen.ru'):
+        from yandex_address import address
+        target=address(url)
+        if not target:raise ValueError('invalid_yandex_source')
+        return 'yandex',target
     if host=='web.telegram.org':
         if re.fullmatch(r'@[A-Za-z0-9_]{3,64}',p.fragment):host='t.me';path='/'+p.fragment[1:]
         else:raise ValueError('telegram_public_username_required')

@@ -30,7 +30,7 @@ from source_health import instant, reader_history, platform_status, effective_st
 import candidate_audit
 from url_identity import url_ok
 
-PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp','gdelt')
+PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp','gdelt','yandex')
 MAX_STREAM_RESULT_BYTES = 8*1024**2
 HOSTS = {
     'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
@@ -291,6 +291,9 @@ def source_valid(source):
         'token','access_token','api_key','apikey','session','sessionid','auth','cookie','csrf','password','oauth_token'}
         for key,_ in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)):return False
     host=urllib.parse.urlsplit(url).hostname
+    if platform=='yandex':
+        from yandex_address import address
+        return address(url) is not None
     if platform=='instagram' and urllib.parse.urlsplit(url).path.strip('/').split('/')[0] in ('accounts','explore','direct'):return False
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 
@@ -427,11 +430,14 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
         browser = None
     if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
         from cloud_provider_chain import (
-            applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate,
+            applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate, live_x_search,
             PROVIDER_AUTH_REJECTED, INSTAGRAM_RESTRICTED, actor_id, _uses_clockworks_tiktok_posts, _clockworks_tiktok_address,
         )
         if applies(source):
             mode = platform_mode(source.get('platform'))
+            if primary_result is None and cloud_response is None and live_x_search(source,actor_token):
+                mode = 'primary'
+                browser = None
             cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
             pinned_tiktok = source['platform'] == 'tiktok' and _uses_clockworks_tiktok_posts('tiktok', actor_id('tiktok'))
             if cloud[2] == 'primary':
@@ -469,7 +475,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             if outcome in INSTAGRAM_RESTRICTED:
                 return items, outcome, attempts
     if cloud and cloud[2] == 'fallback' and (
-        platform in ('x','instagram') or pinned_tiktok
+        platform in ('x','instagram') or (platform in ('facebook','vk') and not items) or pinned_tiktok
     ) and (
         status in cloud[1] or status.startswith('robots_')
         or any(a.get('status','') in cloud[1] or a.get('status','').startswith('robots_') for a in attempts)
@@ -599,6 +605,13 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             except Exception as error:
                 status=error_code(error)
                 return [],status,[{'tool':TOOL,'status':status,'posts':0}]
+    if platform=='yandex':
+        from yandex_public import collect as read_news
+        try:
+            return await asyncio.to_thread(read_news,source,limit)
+        except Exception as error:
+            reason=error_code(error)
+            return [],reason,[{'tool':'yandex_public','status':reason,'posts':0}]
     if platform=='gdelt':
         from gdelt_public import collect as collect_gdelt
         try:
@@ -813,6 +826,19 @@ async def collect_existing(browser,source,limit,media_fallback=False):
         elif platform=='facebook' and browser:
             # The public browser has already run before the HTTP adapters.
             return items,attempts[-1]['status'],attempts
+        elif browser is None and depth.live_polling() and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless' and platform in ('facebook','vk'):
+            # A cloud job deliberately has no Chromium process. Its last native
+            # reader must work with the public HTML alone.
+            from public_social_http import collect as read_public
+            try:
+                items=await asyncio.to_thread(read_public,source,limit)
+                status='ok' if items else 'no_public_posts'
+            except Exception as error:
+                items,status=[],error_code(error)
+            attempts.append({'tool':platform+'_public_http','status':status,'posts':len(items)})
+            return items,status,attempts
+        elif browser is None and depth.live_polling() and platform in ('x','instagram') and attempts:
+            return items,attempts[-1]['status'],attempts
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=depth.policy('browser')[2]+22)
         if not enhanced_web:status='ok' if items else 'no_public_posts'
     except Exception as error:status=error_code(error)
@@ -927,7 +953,7 @@ async def run(args):
     browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
     # Sensitive platforms stay serial; bounded Telegram/YouTube polling admits
     # two readers with paced starts, within the shared global limit.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0,'yandex':1.0}
     if incremental:paced['youtube']=1.0
     def request_group(source):
         if source['platform'] in ('rss','mailru'):
@@ -942,6 +968,7 @@ async def run(args):
     x_reads = {}
     head_cache={}
     head_errors={}
+    from syndication_feed import belongs as syndication_source
     from browser_pool import LazyRuntime
     async with LazyRuntime(async_playwright) as playwright:
         import shutil
@@ -1040,8 +1067,10 @@ async def run(args):
                         progress.get('social_archive_head'))
                     profile_attempt = {'tool':'brightdata','status':profile_status,
                                        'batch_size':1,'posts':len(profile_rows)}
-            if profile_rows:
-                items,status,attempts=profile_rows,'ok',[]
+            if profile_rows or (profile_attempt and profile_attempt['status']=='provider_pending') or source.get('_snapshot_only'):
+                # An in-flight profile is neither a successful empty check nor
+                # a reason to launch a second provider after its deadline.
+                items,status,attempts=profile_rows,'ok' if profile_rows else 'partial_results',[]
                 can_request=False
             elif prepared and not can_request:
                 items,status,attempts=response
@@ -1110,6 +1139,13 @@ async def run(args):
                 except Exception as error:
                     status=error_code(error)
                     items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
+            elif syndication_source(source):
+                from syndication_feed import collect as collect_embeds
+                items,status,attempts,update=await asyncio.to_thread(collect_embeds,source,cursor,seconds)
+                if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
+                # These are observations on a separate publisher. Never contact
+                # a social platform for detail, counters or follow-up on this path.
+                can_request=False
             elif (incremental or backfill) and source['platform'] in ('rss','mailru'):
                 from feed_history import collect as collect_feed
                 cursor=cursors.get(source['id'],{})
@@ -1229,7 +1265,7 @@ async def run(args):
                     state_updates.pop(source['id'],None)
                 if not items and status in ('ok','no_public_posts','no_new_posts') and any(
                         normalization.get(k) for k in ('before_publication_window','future_publication')):
-                    status='no_new_posts' if source['platform'] in ('telegram','rss','youtube','mailru','reddit') else 'stale_feed_only'
+                    status='no_new_posts' if source['platform'] in ('telegram','rss','youtube','mailru','reddit','yandex') else 'stale_feed_only'
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
             for item in items:
                 engine=item.get('capture_mode') or (producing[0]['tool'] if producing else 'unknown')
@@ -1503,6 +1539,10 @@ async def run(args):
                 else:normal.append(s)
             else:normal.append(s)
         batch_x = not (x_bearer and (incremental or backfill)) and 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
+        if batch_x and actor_token:
+            from cloud_provider_chain import live_x_search
+            if any(live_x_search(s,actor_token) for s in normal):
+                batch_x=False
         if profile_key and depth.live_polling() and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
             # Preserve the individual X reader on non-reserved ticks.
             batch_x=False

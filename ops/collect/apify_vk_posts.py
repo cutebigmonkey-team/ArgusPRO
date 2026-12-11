@@ -49,6 +49,9 @@ def _owns(seed, wall, owner):
         return seed == wall
     if seed[1] == 'wall':
         return seed[2] == wall[2]
+    from public_surfaces import vk_wall_id
+    if verified := vk_wall_id(seed):
+        return wall[2] == verified and (owner is None or owner == seed or owner[1]=='wall' and owner[2]==verified)
     return owner and owner[1] == 'handle' and owner[2] == seed[2]
 
 

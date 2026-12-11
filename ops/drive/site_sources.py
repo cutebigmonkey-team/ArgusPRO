@@ -49,6 +49,10 @@ def site_address_key(url):
     except (ValueError,TypeError):
         return url
     host=(parts.hostname or '').lower().removeprefix('www.')
+    if host in ('yandex.ru','dzen.ru','zen.yandex.ru'):
+        from yandex_address import address
+        target=address(url)
+        if target:return target.removeprefix('https://')
     if host=='max.ru':
         from max_address import channel
         handle=channel({'platform':'max','url':url})

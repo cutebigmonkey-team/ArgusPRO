@@ -4,8 +4,13 @@ https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_c
 The upstream account is shared. Check its free allowance before every POST.
 """
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import hmac
 import json
+import os
+from pathlib import Path
 import re
+import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -17,6 +22,54 @@ API = 'https://api.brightdata.com/datasets/v3/'
 SNAPSHOT = r'sd?_[A-Za-z0-9_-]{8,80}'
 INTERVALS = {'instagram': 1800, 'x': 3600}
 MAX_BYTES = 3 * 1024 * 1024
+# Private Hostless scratch, shared by this worker's short-lived children.
+# A missing cache cannot change the durable provider allowance.
+PENDING = Path('/app/.cache/argus-public-profile')
+
+
+def _ticket_path(source, key):
+    scope = json.dumps([source['platform'],source['id'],source['url']]).encode()
+    return PENDING / hmac.new(key.encode(),scope,sha256).hexdigest()
+
+
+def pending(source, key):
+    if not key or os.getenv('ARGUS_COLLECTOR_RUNTIME') != 'hostless':
+        return None
+    try:
+        if not PENDING.is_dir() or PENDING.is_symlink() or PENDING.stat().st_mode & 0o077:
+            return None
+        path = _ticket_path(source, key)
+        info = path.lstat()
+        if (not path.is_symlink() and path.is_file() and info.st_size <= 96
+                and 0 <= time.time()-info.st_mtime <= 3*3600):
+            sid = path.read_text(encoding='ascii')
+            if re.fullmatch(SNAPSHOT,sid):
+                return sid
+        path.unlink(missing_ok=True)
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
+def _save_ticket(source, key, sid):
+    if os.getenv('ARGUS_COLLECTOR_RUNTIME') != 'hostless':
+        return
+    try:
+        path = _ticket_path(source, key)
+        if sid and (not isinstance(sid,str) or not re.fullmatch(SNAPSHOT,sid)):
+            return
+        if sid:
+            PENDING.mkdir(mode=0o700, exist_ok=True)
+        if PENDING.is_symlink() or PENDING.stat().st_mode & 0o077:
+            return
+        if not sid:
+            path.unlink(missing_ok=True)
+            return
+        with tempfile.NamedTemporaryFile(dir=PENDING,delete=False) as f:
+            f.write(sid.encode('ascii'))
+        os.replace(f.name,path)
+    except OSError:
+        pass
 
 
 def free_quota(data):
@@ -77,14 +130,14 @@ def fetch(key, url, body, timeout):
         return [json.loads(line) for line in data.splitlines() if line.strip()]
 
 
-def results(key, ticket, deadline):
+def results(key, ticket, deadline, *, resume=False):
     """Poll one job. No second submission on timeout, no external delivery links."""
     if not isinstance(ticket,dict) or 'snapshot_id' not in ticket:
         return ticket
     sid=ticket['snapshot_id']
     if not isinstance(sid,str) or not re.fullmatch(SNAPSHOT,sid):
         raise ValueError('invalid_output')
-    for delay in (5,8,10,10,12,12,12,12,12,12,12):
+    for delay in ((0,8,12) if resume else (5,8,10,10,12,12,12,12,12,12,12)):
         if deadline-time.monotonic() < delay+10:
             break
         time.sleep(delay)
@@ -115,16 +168,34 @@ def read(source, key, deadline, head=None):
             if checkpoint.utcoffset() is None or checkpoint > datetime.now(timezone.utc):
                 return [], 'invalid_time'
             floor = max(floor, checkpoint)
-        if not reserve(source['platform'], time.time()):
-            return [], 'source_interval'
-        allowance = fetch(key, CREDITS_URL, None, 5)
-        if not free_quota(allowance):
-            return [], 'budget_exhausted'
-        seconds = min(12, deadline - time.monotonic() - 3)
-        if seconds < 9:
-            return [], 'deferred_budget'
-        ticket = fetch(key, url, body, seconds)
-        data = results(key, ticket, deadline)
+        saved = pending(source, key)
+        if not saved and source.get('_snapshot_only'):
+            return [], 'snapshot_unavailable'
+        if saved:
+            ticket = {'snapshot_id': saved}
+        else:
+            if not reserve(source['platform'], time.time()):
+                return [], 'source_interval'
+            allowance = fetch(key, CREDITS_URL, None, 5)
+            if not free_quota(allowance):
+                return [], 'budget_exhausted'
+            seconds = min(12, deadline - time.monotonic() - 3)
+            if seconds < 9:
+                return [], 'deferred_budget'
+            ticket = fetch(key, url, body, seconds)
+            if isinstance(ticket,dict) and 'snapshot_id' in ticket:
+                _save_ticket(source,key,ticket['snapshot_id'])
+        try:
+            data = results(key, ticket, deadline, resume=bool(saved))
+        except ValueError as error:
+            if str(error)!='provider_pending':
+                _save_ticket(source,key,None)
+            raise
+        except HTTPError as error:
+            if error.code in (400,401,403,404,410):
+                _save_ticket(source,key,None)
+            raise
+        _save_ticket(source,key,None)
         rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3)
         return rows, 'ok' if rows else 'partial_results'
     except HTTPError as error:

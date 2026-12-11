@@ -152,6 +152,25 @@ def applies(source):
     )
 
 
+def live_x_search(source, token):
+    """Choose one configured public search before any publisher reads.
+
+    The syndication endpoint is an embed, not an X profile search. Its
+    availability must not be a prerequisite for the independent search.
+    Explicit provider choices, backfill and direct URLs keep their old path.
+    """
+    if (source.get('platform') != 'x' or not isinstance(token,str) or not token.strip()
+            or not depth.live_polling() or os.getenv('ARGUS_COLLECTOR_RUNTIME') != 'hostless'
+            or not applies(source) or not apify_budget_store.backend_kind()
+            or not apify_budget() or not apify_monthly_usd_budget() or not apify_reserve_usd()
+            or 'ARGUS_CLOUD_APIFY_PRIMARY' in os.environ
+            or any(os.getenv(name,'').strip() for name in ('ARGUS_CLOUD_MODE','ARGUS_CLOUD_MODE_X'))):
+        return False
+    import apidojo_x_lite as lite
+    return (lite.known_actor(actor_id('x')) and
+            bool(lite.select_sources([source],max_usd_per_run('x'))[0]))
+
+
 def should_escalate(status, items=None):
     """Whether native failure warrants a selective Apify/Crawlee attempt."""
     if items:
@@ -719,11 +738,14 @@ def _instagram_row_matches(source, raw):
 
 
 def _facebook_numeric_author_matches(owner, url, raw):
-    """Bind a numeric Page source to a named post using returned author evidence."""
+    """Bind a numeric Page source to named posts and authorless Reel URLs."""
     named = re.fullmatch(r'/([A-Za-z0-9_.-]+)/(?:posts|videos|permalink|reel|reels)/.+', urlsplit(url).path)
-    if not named or named[1].isdigit():
+    # The official posts Actor reports two *different* identifiers for a
+    # Reel: the video permalink and the numeric top-level feed story.
+    reel = re.fullmatch(r'/reels?/[1-9][0-9]{0,29}/?', urlsplit(url).path)
+    if not reel and (not named or named[1].isdigit()):
         return False
-    publisher = named[1].lower()
+    publisher = named[1].lower() if named else None
     named_proof = numeric_proof = False
     for field in ('user', 'author'):
         author = raw.get(field)
@@ -747,7 +769,7 @@ def _facebook_numeric_author_matches(owner, url, raw):
                 if numeric != (owner, ''):
                     return False
                 numeric_proof |= author_id is not None
-            elif parsed.path.rstrip('/').lower() == '/' + publisher and not parsed.query:
+            elif publisher and parsed.path.rstrip('/').lower() == '/' + publisher and not parsed.query:
                 named_proof |= author_id is not None
             else:
                 return False
@@ -769,6 +791,10 @@ def _facebook_numeric_author_matches(owner, url, raw):
                      and type(post_id) in (str, int) and top[1] == str(post_id))
     if raw.get('topLevelUrl') is not None and not top_proof:
         return False
+    if reel:
+        return (numeric_proof and top_proof and str(raw.get('facebookId')) == owner
+                and str(raw.get('id',post_id)) == str(post_id) and urlsplit(url).scheme == 'https'
+                and not urlsplit(url).fragment and not urlsplit(url).query)
     return named_proof or numeric_proof and top_proof
 
 
@@ -1302,6 +1328,12 @@ def _verified_oracle_tiktok_rows(source, rows):
     return verified
 
 
+def _verified_vk_target(source):
+    from apify_store_vk import target
+    from public_surfaces import vk_wall_id
+    return vk_wall_id(target(source['url']))
+
+
 def _owns_reserve_post(source, raw):
     """A retry narrowed to one source still needs independent publisher evidence."""
     if not isinstance(raw, dict):
@@ -1317,8 +1349,18 @@ def _owns_reserve_post(source, raw):
         return bool(identity(url) and facebook_owned(source, {}, url))
     if source['platform'] == 'vk':
         from apify_store_vk import matches, target
+        from public_surfaces import vk_wall_id
         seed, wall = target(source['url']), target(url)
-        return bool(seed and wall and wall[1] == 'post' and matches(seed, wall, raw))
+        if (not seed or not wall or wall[1]!='post' or raw.get('public') is False or
+                any(raw.get(flag) for flag in ('blocked','isPrivate','isClosed','requiresLogin'))):
+            return False
+        if seed[1]=='handle' and (verified:=vk_wall_id(seed)):
+            owner = target(raw['ownerUrl']) if 'ownerUrl' in raw else seed
+            return (wall[2]==verified and str(raw.get('ownerId',verified))==verified
+                    and str(raw.get('ownerScreenName',seed[2])).lower()==seed[2]
+                    and owner is not None and owner[1]!='post'
+                    and (owner==seed or owner[1]=='wall' and owner[2]==verified))
+        return matches(seed, wall, raw)
     if source['platform'] == 'x':
         from apidojo_x_latest import rows_for
         return bool(rows_for(source, [raw], datetime.now(timezone.utc), None))
@@ -1446,7 +1488,8 @@ async def try_provider(name, base, token, sources, limit, *, strict_oracle_tikto
                 matched = _clockworks_tiktok_rows(source, data, now)
             elif strict_oracle_tiktok:
                 matched = _verified_oracle_tiktok_rows(source, data)
-            elif source['id'] in recovering_ids or (platform == 'vk' and len(sources) > 1):
+            elif source['id'] in recovering_ids or (platform == 'vk' and
+                    (len(sources) > 1 or _verified_vk_target(source))):
                 # Keep signed VK owner IDs distinct across multi-publisher responses.
                 matched = [row for row in data if _owns_reserve_post(source, row)]
             else:
@@ -1596,6 +1639,8 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
         apify_token = apify_token or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
         providers = []
         order = provider_order(platform)
+        if len(sources)==1 and live_x_search(sources[0],apify_token):
+            order=sorted(order,key=lambda provider: provider[0]!='apify')
         if platform=='instagram':
             from apify_instagram_pilot import target as ig_pilot_target
             if any(ig_pilot_target(source) for source in sources):

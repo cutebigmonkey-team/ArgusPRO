@@ -8,7 +8,7 @@ import re
 import urllib.error
 import urllib.request
 
-ENGINES={'telegram':'telegram_public_html','youtube':'youtube_rss','rutube':'rutube_jsonld',
+ENGINES={'telegram':'telegram_public_html','youtube':'youtube_rss','rutube':'rutube_jsonld','yandex':'yandex_public',
          'rss':'feedparser_jsonld','mailru':'feedparser_jsonld','facebook':'playwright',
          'instagram':'playwright','x':'playwright','tiktok':'playwright','threads':'playwright',
          'vk':'playwright','ok':'playwright','max':'max_public_html','reddit':'reddit_rss','whatsapp':'unsupported'}
@@ -42,7 +42,7 @@ def validate(value):
         if p in OPTIONAL and item['optional_adapter']!={'name':OPTIONAL[p],'enabled':False,'state':'not_installed_requires_account_session'}:
             raise ValueError('Authenticated adapter is not installed; configuration cannot grant authorization')
         seen.add(p)
-    if not set(ENGINES)<=seen:raise ValueError('Missing collector configuration')
+    if not (set(ENGINES)-{'yandex'})<=seen:raise ValueError('Missing collector configuration')
     return value
 
 def encode(value):return json.dumps(validate(value),ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()

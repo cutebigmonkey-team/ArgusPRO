@@ -257,6 +257,9 @@ def run(w):
                     'site_roster':initial_roster,'roster_history':[(time.time(),initial_roster)]}
 
             def start(sources, catchup=False, concurrency=1, lane='collector'):
+                from syndication_feed import attach
+                enabled_now={r['platform'] for r in shared['registry']['collectors'] if r['enabled']}
+                sources=attach(sources,shared['catalog'],enabled_now)
                 return Child(sources, shared['state'], shared['registry'], w.collector_environment, w.OPS,
                              emit=w.emit, catchup=catchup, concurrency=concurrency, lane=lane)
 

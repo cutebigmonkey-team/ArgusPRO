@@ -22,7 +22,7 @@ ASSEMBLY_PAGE = 16
 LIVE_SOCIAL_PLATFORMS = frozenset({'facebook','instagram','tiktok','vk','x'})
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
-_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max')
+_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max','yandex')
 _BROWSER_PLATFORMS = ('facebook','threads','vk','ok','whatsapp')
 
 
@@ -156,6 +156,7 @@ class ScheduleStore:
         return value if self.sqlite else struct.unpack('!d',bytes.fromhex(value))[0]
 
     def sync(self, catalog, state, enabled):
+        from source_origin import profile_rank
         health = state.get('incremental_polling', {})
         with self.transaction():
             self.execute('UPDATE runtime_schedule SET enabled=0')
@@ -171,7 +172,10 @@ class ScheduleStore:
                     old=existing.get(source['id']);current=health.get(source['id'],{})
                     if current.get('url')!=source['url']:current={}
                     active=int(source.get('enabled',True) and source['platform'] in enabled)
-                    priority=max(-10,min(10,int(source.get('priority',0))))
+                    # Keep explicit operator choices (including zero) and the
+                    # exact source JSON used by the integrity check in claim.
+                    configured=source['priority'] if 'priority' in source else profile_rank(source)
+                    priority=max(-10,min(10,int(configured)))
                     if old is None:
                         inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
                         continue
@@ -345,6 +349,8 @@ class ScheduleStore:
                 live=[row for row in candidates
                       if recently_productive(json.loads(row['health']),now,dated_only=scarce_social)]
             requested=[row for row in candidates if collection_requested(row, now)]
+            focus=[row for row in candidates if row['priority']>=8] if platform in {
+                'facebook','instagram','x','vk'} else []
             overdue=[row for row in candidates
                      if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
             # When a platform can afford only one reader, alternate an aged
@@ -354,18 +360,23 @@ class ScheduleStore:
             last_turn=max(row['last_reserved_at'] for row in candidates)
             last_live=max((row['last_reserved_at'] for row in live),default=-1)
             aged=overdue if live and last_live>=last_turn else []
-            if scarce_social and live and overdue and not requested:
+            if (focus or (scarce_social and live)) and overdue and not requested:
                 # The last reader can still be leased or waiting for its next check.
                 # Its durable reservation decides the next turn even after a restart.
-                previous=self.execute(f"""SELECT {self._claim_health_sql()} AS health FROM runtime_schedule
+                previous=self.execute(f"""SELECT priority,{self._claim_health_sql()} AS health FROM runtime_schedule
                     WHERE enabled=1 AND last_reserved_at=(SELECT reserved_at FROM runtime_reader_pacing
                         WHERE group_key=?) AND {self._platform_sql()}=? ORDER BY id LIMIT 1""",
                     (platform,platform)).fetchone()
                 aged=[]
-                if previous is None or recently_productive(json.loads(previous['health']),now,dated_only=True):
+                if focus:
+                    # An overdue ordinary source gets the turn following a
+                    # priority reservation, even while that lease is active.
+                    if previous and previous['priority']>=8:
+                        aged=[row for row in overdue if row['priority']<8]
+                elif previous is None or recently_productive(json.loads(previous['health']),now,dated_only=True):
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
-            picked=(requested or aged or live or candidates)[0]
+            picked=(requested or aged or focus or live or candidates)[0]
             if public_profile and not requested:
                 # Prefer established public newsrooms for a scarce provider slot.
                 # Native rotation and all eligibility and circuit gates are unchanged.
@@ -373,8 +384,13 @@ class ScheduleStore:
                           'suspilne.news','suspilne_news','ukrinform','ukrpravda_news','tsn.ua','tsnua'}
                 preferred=[r for r in candidates if
                     urlsplit(sources[r['id']]['url']).path.strip('/').lower() in newsroom]
-                if preferred and (int(now//1800)%7!=0 or not live):
+                if preferred and not (focus or aged) and (int(now//1800)%7!=0 or not live):
                     picked=preferred[0]
+                # An existing asynchronous public snapshot needs only a GET.
+                # Keep all due-time, source and lease checks above in force.
+                from brightdata_live import pending
+                key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+                picked=next((r for r in candidates if pending(sources[r['id']],key)),picked)
             first.append(picked)
             if live and picked['id']!=live[0]['id']:
                 live_remainder.append(live[0])
@@ -391,6 +407,21 @@ class ScheduleStore:
         reserved={row['id'] for row in first}
         live_ids={row['id'] for row in live_remainder}
         rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
+        # A normal live slot can finish a pending snapshot without waiting
+        # for the much slower allowance for new submissions. Isolate that
+        # profile in its own child. All normal due/lease/circuit gates apply.
+        resume=set()
+        if classes=={'regular'} and not public_profile and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+            key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+            if key:
+                from brightdata_live import PENDING,pending
+                from cloud_provider_chain import applies
+                if PENDING.is_dir():
+                    resume={row['id'] for row in rows
+                            if sources[row['id']]['platform'] in ('instagram','x')
+                            and not sources[row['id']].get('resolve_archived_publisher')
+                            and not (json.loads(row['health']).get('free_probe_until') or 0)>now
+                            and applies(sources[row['id']]) and pending(sources[row['id']],key)}
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
@@ -398,11 +429,15 @@ class ScheduleStore:
         free_counts={}
         free_batch_size=None
         primary_batches={}
-        for row in first+rest:
+        order=first+rest
+        if resume:
+            order.sort(key=lambda row:(not collection_requested(row,now),row['id'] not in resume))
+        for row in order:
             if len(chosen)>=limit:break
             source=sources[row['id']]
+            if row['id'] in resume and chosen:continue
             platform=source['platform']
-            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1}.get(platform,0)
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1,'yandex':1}.get(platform,0)
             if spacing and platform not in reader_pacing:
                 reader_pacing[platform]=self.execute(
                     'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
@@ -427,7 +462,7 @@ class ScheduleStore:
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
-                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1}.get(platform,0)
+                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1,'yandex':1}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
             primary=None
@@ -466,6 +501,9 @@ class ScheduleStore:
                 leased={**source,'_lease_token':token}
                 if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
                 if primary is not None:primary_batches[platform]=primary
+                if row['id'] in resume:
+                    leased['_snapshot_only']=True
+                    limit=1
                 if hold>now:leased['_free_probe_until']=hold
                 chosen.append(leased)
                 if spacing:

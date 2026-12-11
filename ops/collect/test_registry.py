@@ -8,7 +8,7 @@ from registry import (
 
 class RegistryTests(unittest.TestCase):
     def test_remote_registry_cannot_add_commands_secrets_or_activate_accounts(self):
-        base=default_registry();self.assertEqual(len(validate(base)['collectors']),15)
+        base=default_registry();self.assertEqual(len(validate(base)['collectors']),16)
         for mutate in (lambda r:r.update(command='curl attacker'),lambda r:r.update(cookies='secret'),
                        lambda r:r['execution'].update(max_posts=500),
                        lambda r:next(c for c in r['collectors'] if c['platform']=='x')['optional_adapter'].update(enabled=True)):
@@ -35,7 +35,7 @@ class RegistryTests(unittest.TestCase):
         with patch.dict(os.environ,{'ARGUS_REGISTRY_SOURCE':'builtin'},clear=False):
             value=load_registry()
         self.assertEqual(value['schema'],'argus-collector-registry-v1')
-        self.assertEqual(len(value['collectors']),15)
+        self.assertEqual(len(value['collectors']),16)
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/'registry.json'
             path.write_bytes(encode(default_registry()))

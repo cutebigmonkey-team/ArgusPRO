@@ -27,6 +27,43 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_reviewed_profiles_rotate_with_waiting_sources_on_all_four_networks(self):
+        from source_origin import reviewed_profiles
+        profiles=list(reviewed_profiles())
+        for platform in ('instagram','x','vk','facebook'):
+            with self.subTest(platform=platform):
+                self.queue.release_abandoned()
+                people=[r for r in profiles if r['platform']==platform][:2]
+                regular=source(platform+'-ordinary',platform)
+                self.queue.sync({'sources':[regular,*people]}, {}, {platform})
+                for offset,expected in enumerate((people, [regular], people)):
+                    queue=ScheduleStore(self.db,sqlite=True)
+                    picked=queue.claim(1000+offset*3,limit=1,platforms={platform},
+                        allowed_sources={r['id']:r for r in [regular,*people]})
+                    self.assertEqual(len(picked),1)
+                    self.assertIn(picked[0]['id'],{r['id'] for r in expected})
+
+    def test_profile_rank_respects_operator_controls_requests_and_retry_time(self):
+        from source_origin import reviewed_profiles
+        pages=[r for r in reviewed_profiles() if r['platform']=='facebook'][:4]
+        pages[0]['priority']=0
+        pages[1]['enabled']=False
+        request={**source('manual','facebook'),'collection_requested_at':iso(990)}
+        health={'url':pages[2]['url'],'next_check_at':iso(4000)}
+        self.queue.sync({'sources':[*pages,request]}, {'incremental_polling':{pages[2]['id']:health}}, {'facebook'})
+        self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'manual')
+        self.assertEqual(self.queue.claim(1003,limit=1)[0]['id'],pages[3]['id'])
+        self.assertEqual(self.queue.claim(1006,limit=1)[0]['id'],pages[0]['id'])
+        self.assertFalse(self.queue.claim(1010,limit=1))
+
+    def test_public_snapshot_does_not_always_pick_the_same_newsroom(self):
+        from source_origin import reviewed_profiles
+        people=[r for r in reviewed_profiles() if r['platform']=='instagram'][:2]
+        regular={**source('room','instagram'),'url':'https://www.instagram.com/24tvua'}
+        self.queue.sync({'sources':[regular,*people]}, {}, {'instagram'})
+        self.assertNotEqual(self.queue.claim(2000,limit=1,public_profile=True)[0]['id'],'room')
+        self.assertEqual(self.queue.claim(2003,limit=1,public_profile=True)[0]['id'],'room')
+
     def test_free_profile_leases_respect_pacing_and_use_registered_public_feeds_only(self):
         sources=[{**source(i,'instagram'),'url':'https://www.instagram.com/'+handle}
                  for i,handle in enumerate(('p/ABC','other','24tvua','private.news'))]
@@ -38,6 +75,28 @@ class DurableSchedule(unittest.TestCase):
         self.assertFalse(claim(1001))
         self.assertEqual([s['id'] for s in claim(1003)],['1'])
         self.assertFalse(claim(1006))
+
+    def test_durable_profile_budget_does_not_block_a_due_snapshot_read(self):
+        from unittest.mock import patch
+        import brightdata_live
+        sources=[{**source(i,'instagram'),'url':'https://www.instagram.com/news'+str(i)} for i in range(4)]
+        self.queue.sync({'sources':sources},{},{'instagram'})
+        key='independent-example-key'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(brightdata_live,'PENDING',Path(tmp)/'jobs'),patch.dict(
+                'os.environ',{'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_CLOUD_PROVIDERS':'1',
+                              'ARGUS_BRIGHTDATA_KEY':key},clear=True):
+            brightdata_live._save_ticket(sources[-1],key,'sd_fixture1234')
+            self.queue.execute("UPDATE runtime_schedule SET next_check_at=1001 WHERE id='3'")
+            self.assertFalse(self.queue.claim(1000,limit=4,classes={'regular'},allowed_sources={'3':sources[-1]}))
+            leases=self.queue.claim(1001,limit=4,classes={'regular'})
+            self.assertEqual([r['id'] for r in leases],['3'])
+            self.assertTrue(leases[0]['_snapshot_only'])
+            brightdata_live._save_ticket(sources[-1],key,None)
+            with patch.object(brightdata_live,'fetch') as fetch,patch.object(brightdata_live,'reserve') as reserve:
+                rows,status=brightdata_live.read(leases[0],key,brightdata_live.time.monotonic()+45)
+                self.assertEqual((rows,status),([],'snapshot_unavailable'))
+                fetch.assert_not_called()
+                reserve.assert_not_called()
 
     def test_primary_actor_latency_charged_once_per_eligible_live_batch(self):
         from unittest.mock import patch

@@ -433,7 +433,9 @@ class Loop:
                 # No additional child, no API key in native or mixed batches.
                 profile=('instagram' if lane=='instagram' else 'x' if lane=='priority-social' else None)
                 sources=[]
-                if (profile and profile in allow and cloud and profile in (claim_platforms or ())
+                if (profile and profile in allow and profile in (claim_platforms or ())
+                        and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and mem_level in {'ok','warn'}
+                        and not spool_critical
                         and os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
                         and now>=self._profile_next.get(profile,0)):
                     from brightdata_live import INTERVALS
@@ -446,6 +448,8 @@ class Loop:
                                                 platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
                 if sources:
                     from catchup import catchup_for_lane
+                    if len(sources)==1 and sources[0].get('_snapshot_only') and sources[0]['platform'] in allow:
+                        profile_job=True
                     catchup=not profile_job and catchup_for_lane(classes,memory_level=mem_level)
                     concurrency=2 if platforms=={'telegram'} and len(sources)>1 and mem_level=='ok' else 1
                     try:

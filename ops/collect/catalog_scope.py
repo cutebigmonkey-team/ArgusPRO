@@ -147,7 +147,7 @@ def due_batch(catalog, state, enabled, now, budget=36):
             'publisher_alternatives':alternatives, 'news_signals':{s['id']:signals[s['id']] for _,_,s in sorted(published) if s['id'] in selected}}
 
 
-FEED_PLATFORMS = {'telegram', 'rss', 'mailru'}
+FEED_PLATFORMS = {'telegram', 'rss', 'mailru', 'yandex'}
 
 
 def live_platforms(enabled, lane):

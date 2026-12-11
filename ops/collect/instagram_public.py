@@ -53,6 +53,40 @@ def detail(source, url, code, owner, body, thumbnail):
     return item
 
 
+def _caption(media, owner):
+    # Newer timeline cards carry caption.text. Graph sidecars expose the
+    # author's caption under edge_media_to_caption instead (never comments).
+    caption = media.get('caption') or {}
+    if not isinstance(caption,dict):
+        return None
+    byline = caption.get('user') or {}
+    if not isinstance(byline,dict) or str(byline.get('username',owner)).lower()!=owner:
+        return None
+    text = caption.get('text')
+    if isinstance(text,str):
+        return text
+    graph = media.get('edge_media_to_caption')
+    edges = graph.get('edges') if isinstance(graph,dict) else None
+    if isinstance(edges,list) and len(edges)==1 and isinstance(edges[0],dict):
+        node = edges[0].get('node')
+        if isinstance(node,dict) and isinstance(node.get('text'),str):
+            return node['text']
+    return ''
+
+
+def _assets(media):
+    carousel = media.get('carousel_media')
+    for card in [media, *(carousel[:10] if isinstance(carousel,list) else [])]:
+        if not isinstance(card,dict) or card.get('is_private'):
+            continue
+        yield card.get('display_url')
+        yield card.get('video_url')
+        images = card.get('image_versions2')
+        for variants in (images.get('candidates') if isinstance(images,dict) else None,card.get('video_versions')):
+            if isinstance(variants,list) and variants and isinstance(variants[0],dict):
+                yield variants[0].get('url')
+
+
 def timeline_posts(soup, source, owner):
     """Use only media edges from the public profile timeline embedded in HTML."""
     from comment_public import walk
@@ -68,7 +102,7 @@ def timeline_posts(soup, source, owner):
         except (ValueError, RecursionError):
             continue
         for node in walk(payload):
-            if node.get('is_private'):
+            if node.get('is_private') or node.get('isPrivate'):
                 continue
             connection = next((node[field] for field in fields if isinstance(node.get(field), dict)), {})
             edges = connection.get('edges')
@@ -76,25 +110,30 @@ def timeline_posts(soup, source, owner):
                 continue
             for edge in edges:
                 media = edge.get('node') if isinstance(edge, dict) else None
-                if not isinstance(media, dict):
+                if not isinstance(media, dict) or media.get('is_private') or media.get('is_ad'):
                     continue
                 author = media.get('user') or media.get('owner')
-                if not isinstance(author, dict) or author.get('is_private') or str(author.get('username', '')).lower() != owner:
+                if not isinstance(author, dict) or author.get('is_private') or author.get('isPrivate'):
+                    continue
+                # A public timeline may give only an owner ID on each card.
+                # Bind it against the public named parent, never the input URL.
+                if 'username' in author:
+                    if str(author['username']).lower()!=owner:
+                        continue
+                elif (node.get('is_private') is not False or str(node.get('username','')).lower()!=owner
+                      or not re.fullmatch(r'[1-9][0-9]{0,29}',str(node.get('id')))
+                      or str(author.get('id'))!=str(node['id'])):
                     continue
                 code = media.get('code') or media.get('shortcode')
                 stamp = media.get('taken_at') or media.get('taken_at_timestamp')
                 if not isinstance(code, str) or not re.fullmatch('[A-Za-z0-9_-]{5,40}', code) or type(stamp) is not int or stamp > time.time():
                     continue
-                caption = media.get('caption') or {}
-                if not isinstance(caption, dict):
+                text = _caption(media, owner)
+                if text is None:
                     continue
-                text = caption.get('text')
-                caption_owner = caption.get('user') or {}
-                if not isinstance(caption_owner, dict) or str(caption_owner.get('username', owner)).lower() != owner:
-                    continue
-                url = 'https://www.instagram.com/' + owner + '/p/' + code + '/'
-                item = post(source, 'instagram:' + code, url, text if isinstance(text, str) else '',
-                            stamp, [media.get('display_url'), media.get('video_url')])
+                kind = 'reel' if media.get('product_type')=='clips' else 'p'
+                url = 'https://www.instagram.com/' + owner + '/' + kind + '/' + code + '/'
+                item = post(source, 'instagram:' + code, url, text, stamp, _assets(media))
                 if item['published_at'] and (item['text'] or item['media_urls']):
                     item.update(capture_mode='public_instagram_timeline', text_may_be_truncated=True)
                     items[code] = item
@@ -119,6 +158,8 @@ def collect(source, limit):
     if landed.scheme != 'https' or landed.netloc.lower() not in _HOSTS or landed.path.strip('/').lower() != owner:
         raise ValueError('unexpected_destination')
     soup = BeautifulSoup(body, 'html.parser')
+    if soup.select_one('input[type=password], form[action*="/accounts/login"]'):
+        raise ValueError('login_required')
     timeline = timeline_posts(soup, source, owner)
     candidates = {}
     for a in soup.select('a[href]'):

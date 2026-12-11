@@ -136,18 +136,49 @@ def parse_tiktok(body,source,limit):
     return list(items.values())
 
 
+def _timeline_tweet(content):
+    # Restrict extraction to the primary item. Following arbitrary nested
+    # tweet_results would also import quoted tweets or recommendations.
+    def mapping(value):
+        return value if isinstance(value,dict) else {}
+    if 'tweet' in content:
+        return mapping(content['tweet'])
+    item = mapping(content.get('itemContent'))
+    result = mapping(mapping(item.get('tweet_results')).get('result'))
+    if result.get('__typename') != 'Tweet':
+        return {}
+    row = mapping(result.get('legacy'))
+    author = mapping(mapping(mapping(result.get('core')).get('user_results')).get('result'))
+    user = mapping(author.get('legacy'))
+    name = mapping(author.get('core')).get('screen_name') or user.get('screen_name')
+    if (not row or not name or author.get('__typename') != 'User' or user.get('protected')
+            or mapping(author.get('privacy')).get('protected')
+            or str(row.get('id_str',result.get('rest_id'))) != str(result.get('rest_id'))
+            or str(row.get('user_id_str','')) != str(author.get('rest_id'))
+            or not re.fullmatch(r'[1-9][0-9]{0,21}',str(author.get('rest_id')))
+            or str(user.get('screen_name',name)).lower() != str(name).lower()):
+        return {}
+    note = mapping(mapping(mapping(result.get('note_tweet')).get('note_tweet_results')).get('result'))
+    return {**row, 'id_str':result.get('rest_id'),'user':{**user,'screen_name':name},
+            'full_text':note.get('text') or row.get('full_text')}
+
+
 def parse_x(body,source,limit):
     from run import post
     name=handle(source);soup=BeautifulSoup(body,'html.parser');script=soup.find('script',id='__NEXT_DATA__')
     if not script:return []
     try:data=json.loads(script.string or script.get_text())
     except ValueError:return []
-    entries=data.get('props',{}).get('pageProps',{}).get('timeline',{}).get('entries',[]);items={}
+    for field in ('props','pageProps','timeline'):
+        data=data.get(field) if isinstance(data,dict) else None
+    entries=data.get('entries') if isinstance(data,dict) else None
+    if not isinstance(entries,list):return []
+    items={}
     count('raw_input',len(entries))
     for entry in entries:
         if not isinstance(entry,dict) or not isinstance(entry.get('content'),dict):continue
-        row=entry['content'].get('tweet')
-        if not isinstance(row,dict):continue
+        row=_timeline_tweet(entry['content'])
+        if not row:continue
         user=row.get('user') or {};identity=str(row.get('id_str') or '')
         if not isinstance(user,dict) or user.get('protected') or str(user.get('screen_name','')).lower()!=name.lower():
             count('source_owner_mismatch')

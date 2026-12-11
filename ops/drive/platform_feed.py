@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from recent_feed import ORIGINS, _card, bounded_feed, epoch_us, precise_publication, supplemental_cards
 
-PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru', 'max', 'rutube')
+PLATFORMS = ('facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'x', 'vk', 'ok', 'mailru', 'max', 'rutube', 'yandex')
 MAX_BYTES = 1024**2
 BACKFILL_ROWS = 16_384
 BACKFILL_SECONDS = 0.20
