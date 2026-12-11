@@ -5,6 +5,7 @@ import {parseJson} from './json-parse.mjs';
 const format='argus-analytics-view-v1', multi='argus-analytics-view-v2';
 const MiB=1024*1024, partLimit=10*MiB;
 const known=new WeakMap(), verifiedParts=new WeakMap(), empty=Object.freeze([]);
+const estimates=Object.freeze({p:'positive',n:'negative',z:'neutral'});
 export const projectedRow=row=>known.get(row);
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const stamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
@@ -12,6 +13,7 @@ const valid=ok=>{if(!ok)throw new Error('Не вдалося перевірит�
 const reference=ref=>fileId(ref?.id)&&sha(ref.sha256);
 
 export function validateViewPointer(p){
+  valid(p?.tone_revision===undefined || (p?.format===multi&&p.tone_revision===2));
   valid([format,multi].includes(p?.format) && [0,1].includes(p.slot) &&
     Number.isSafeInteger(p.rows)&&p.rows>0&&p.rows<=500000 && sha(p.base_sha256) &&
     Number.isSafeInteger(p.live_sequence)&&p.live_sequence>=0 &&
@@ -49,7 +51,7 @@ async function inflate(bytes,limit,reserve=()=>{}){
   return {data:await parseJson(text),plain:total};
 }
 
-function readRow(r,partitioned){
+function readRow(r,partitioned,estimate='-'){
   valid(Array.isArray(r)&&r.length===(partitioned?21:20));
   const [id,platform,origin,source_id,source_name,source_url,region,category,published_at,observed_at,
     identity_aliases,views,likes,comments,url,text,full,stable,tone,supplemental,discovered_at='']=r;
@@ -60,7 +62,9 @@ function readRow(r,partitioned){
     [null,'neutral','negative','positive'].includes(tone)&&typeof supplemental==='boolean'&&(!supplemental||tone));
   const row=Object.freeze({id,platform,origin,source_id,source_name,source_url,region,category,published_at,observed_at,
     discovered_at,identity_aliases:identity_aliases.length?Object.freeze(identity_aliases):empty,views,likes,comments,url,text,files:empty});
-  known.set(row,Object.freeze({full,stable,tone,supplemental}));
+  const estimated=estimate!=='-';
+  valid(!estimated || (tone===null && Object.hasOwn(estimates,estimate)));
+  known.set(row,Object.freeze({full,stable,tone:estimated?estimates[estimate]:tone,supplemental,estimated}));
   return row;
 }
 
@@ -70,7 +74,7 @@ function snapshot(p,items){
     valid(!ids.has(row.id));
     ids.add(row.id);
   }
-  return {items,packages:[],projection:true,snapshot_sha256:p.base_sha256,liveSequence:p.live_sequence,
+  return {items,packages:[],projection:true,toneRevision:p.tone_revision,snapshot_sha256:p.base_sha256,liveSequence:p.live_sequence,
     live_sha256:p.live_sha256,updated_at:p.generated_at};
 }
 
@@ -106,7 +110,7 @@ export async function decodeAnalyticsParts(p,readPart,checksum,previous=null,act
   // Cached parts consume the same aggregate budget as freshly decoded parts.
   for(const ref of p.parts){
     const prior=cache?.get(ref.id);
-    if(prior?.sha256===ref.sha256){
+    if(prior?.sha256===ref.sha256&&previous.toneRevision===p.tone_revision){
       valid(prior.items.length===ref.rows);
       reserveWire(prior.wire);
       reservePlain(prior.plain);
@@ -124,7 +128,12 @@ export async function decodeAnalyticsParts(p,readPart,checksum,previous=null,act
     const {data,plain}=await inflate(bytes,32*MiB,reservePlain);
     active();
     valid(data?.format==='argus-analytics-part-v2'&&Array.isArray(data.rows)&&data.rows.length===ref.rows);
-    const items=data.rows.map(row=>readRow(row,true));
+    // One optional label per checked wire row. Interpret before sorting.
+    const codes=data.estimates;
+    valid(p.tone_revision===2
+      ? typeof codes==='string' && codes.length===ref.rows && !/[^pzn-]/.test(codes)
+      : codes===undefined);
+    const items=data.rows.map((row,i)=>readRow(row,true,codes?.[i]));
     parts.set(ref.id,{sha256:ref.sha256,items,plain,wire:bytes.byteLength});
   }
   for(let i=0;i<pending.length;i+=3){

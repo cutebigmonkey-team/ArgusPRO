@@ -16,6 +16,7 @@ export function overviewReader(pointer,doc){
   const valid=ok=>{if(!ok)throw new Error('Некоректне зведення аналітики.');};
   const natural=n=>Number.isSafeInteger(n)&&n>=0;
   valid(doc?.format==='argus-analytics-overview-v1' &&
+    pointer.tone_revision===doc.tone_revision &&
     ['base_sha256','live_sequence','live_sha256','generated_at'].every(key=>pointer[key]===doc[key]));
   const responses=new Map();
   let total=0;
@@ -29,8 +30,22 @@ export function overviewReader(pointer,doc){
       valid(c?.totalPosts===count&&natural(c.knownPosts)&&c.knownPosts<=count&&
         natural(c.completePosts)&&c.completePosts<=c.knownPosts&&(c.knownPosts?natural(b[key]):b[key]===null));
     }
-    const tone=['positive','neutral','negative','unclassified'].map(k=>b.postTone?.[k]);
-    valid(tone.every(natural)&&tone.reduce((a,n)=>a+n,0)===count);
+    const classes=['positive','neutral','negative','unclassified'];
+    const counts=t=>classes.map(k=>t?.[k]);
+    const validateTone=t=>{
+      const tone=counts(t);
+      valid(tone.every(natural)&&tone.reduce((a,n)=>a+n,0)===count);
+      const {estimated=0,supplemental=0}=t;
+      valid(natural(estimated)&&natural(supplemental)&&estimated+supplemental<=count-t.unclassified);
+    };
+    validateTone(b.postTone);
+    const postTone=pointer.tone_revision===2?b.postToneV2:b.postTone;
+    if(pointer.tone_revision===2){
+      validateTone(postTone);
+      valid(classes.slice(0,3).every(key=>postTone[key]>=b.postTone[key]) &&
+        postTone.unclassified+(postTone.estimated??0)===b.postTone.unclassified &&
+        postTone.supplemental===b.postTone.supplemental);
+    }
     valid(Array.isArray(b.platformBreakdown)&&b.platformBreakdown.every(p=>typeof p.platform==='string'&&natural(p.count))
       &&b.platformBreakdown.reduce((a,p)=>a+p.count,0)===count);
     valid(Array.isArray(b.regionBreakdown)&&b.regionBreakdown.every(r=>typeof r.region==='string'&&natural(r.count)));
@@ -42,9 +57,21 @@ export function overviewReader(pointer,doc){
     const span=Date.parse(dates.at(-1))-Date.parse(dates[0]);
     const postsByDay=span>3660*86400000?b.postsByDay:continuousDays(days);
     const {totalPosts,undatedPosts,uniqueSources,totalViews,totalComments,totalInteractions,metricCoverage,
-           postTone,platformBreakdown,regionBreakdown}=b;
+           platformBreakdown,regionBreakdown}=b;
     const body={overview:true,totalPosts,undatedPosts,uniqueSources,totalViews,totalComments,totalInteractions,
                 metricCoverage,postTone,platformBreakdown,regionBreakdown,postsByDay};
+    if(pointer.tone_revision===2 && b.postToneByDay!==undefined){
+      valid(Array.isArray(b.postToneByDay)&&b.postToneByDay.length===days.size);
+      const byDay=new Map(),remaining=counts(postTone);
+      for(const entry of b.postToneByDay){
+        const totals=counts(entry);
+        valid(totals.every(natural)&&!byDay.has(entry.date)&&totals.reduce((a,n)=>a+n,0)===days.get(entry.date));
+        totals.forEach((n,i)=>{remaining[i]-=n;});
+        byDay.set(entry.date,entry);
+      }
+      valid(remaining.every(natural));
+      body.postToneByDay=postsByDay.map(({date})=>byDay.get(date)??{date,positive:0,neutral:0,negative:0,unclassified:0});
+    }
     if(origin==='dsns'){
       valid(Array.isArray(b.topPosts)&&b.topPosts.length<=5&&Array.isArray(b.topSources)&&b.topSources.length<=8);
       body.topPosts=b.topPosts.map(({text,sourceName,likes,commentsCount})=>{
@@ -144,10 +171,17 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
     // never append these to a feed, a report, or the published projection.
     make({partial:true,items:items.slice(),packages:[],updated_at:null});
   }
+  // Retry the small pointer after a transient error. A verified recent
+  // projection can still serve both tabs and all filters in the meantime.
+  function needsArchive(){
+    const snapshot=view?.snapshot;
+    return visible()&&((missing&&!(snapshot?.projection&&snapshot.toneRevision===2))||
+      now()-Date.parse(snapshot?.updated_at)>900000);
+  }
   function refresh(force=false){
     if(flight)return flight;
     if(!force&&now()<next){
-      if(visible()&&(missing||now()-Date.parse(view?.snapshot.updated_at)>900000))fallback();
+      if(needsArchive())fallback();
       return;
     }
     const session=epoch;
@@ -194,7 +228,7 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
         if(session===epoch){
           flight=null;
           next=deferred?0:now()+(missing?30000:60000);
-          if(visible()&&(missing||now()-Date.parse(view?.snapshot.updated_at)>900000))fallback();
+          if(needsArchive())fallback();
           notify();
         }
       }

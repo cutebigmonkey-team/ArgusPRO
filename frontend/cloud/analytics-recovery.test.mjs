@@ -507,3 +507,27 @@ test('feed prefetch stops at the small overview and opens the full filter datase
   visible=true;await api.refresh();assert.equal(reads,1);assert.equal(api.current().snapshot.projection,true);
   api.reset();
 });
+
+test('the first overview exposes preliminary tone and daily trends only with a matching revision',()=>{
+  const {pointer,doc}=quickFixture();
+  pointer.tone_revision=2;
+  assert.throws(()=>overviewReader(pointer,doc));
+  doc.tone_revision=2;
+  for(const entry of Object.values(doc.summaries)){
+    entry.postTone={positive:0,negative:0,neutral:0,unclassified:1};
+    entry.postToneV2={positive:0,negative:1,neutral:0,unclassified:0,estimated:1};
+    entry.postToneByDay=[{date:entry.postsByDay[0].date,positive:0,negative:1,neutral:0,unclassified:0}];
+  }
+  const read=overviewReader(pointer,doc);
+  for(const origin of ['general&includeUnmarked=1','dsns']){
+    const body=JSON.parse(read('/api/analytics/summary?origin='+origin)).body;
+    assert.equal(body.postTone.estimated,1);assert.equal(body.postToneByDay[0].negative,1);
+    assert.equal(body.ai,undefined);
+  }
+  const {general}=doc.summaries;
+  general.postToneV2.estimated=2;
+  assert.throws(()=>overviewReader(pointer,doc));
+  general.postToneV2.estimated=1;
+  Object.assign(general.postToneByDay[0],{negative:0,positive:1});
+  assert.throws(()=>overviewReader(pointer,doc));
+});
