@@ -8,11 +8,12 @@ export function publicationDay(value) {
   const parts=Object.fromEntries(formatter.formatToParts(time).map(p=>[p.type,p.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
-export function withinPublicationRange(value,from,to,now) {
+export function withinPublicationRange(value,from,to,now,cachedDay) {
   const time=publicationTime(value);
   if(!Number.isFinite(time))return !from&&!to;
   if(time>now)return false;
-  const day=publicationDay(value), dateOnly=v=>/^\d{4}-\d{2}-\d{2}$/.test(v);
+  if(!from&&!to)return true;
+  const day=cachedDay??publicationDay(value), dateOnly=v=>/^\d{4}-\d{2}-\d{2}$/.test(v);
   return (!from||(dateOnly(from)?day>=from:time>=Date.parse(from))) &&
          (!to||(dateOnly(to)?day<=to:time<=Date.parse(to)));
 }

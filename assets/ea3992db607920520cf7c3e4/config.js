@@ -1,0 +1,1 @@
+window.ARGUS_CLOUD_CONFIG = {"clientId": "754676339794-6d16n6bvtk9k9je13tsspk4mu6rtq5aj.apps.googleusercontent.com", "folderId": "1t2FpQpu7BmHGmVy5XF6DGmQAyhFZElFn", "aiBaseUrl": "", "authBaseUrl": "https://argus-password-auth.argus-dashboard.workers.dev", "buildSha": "7a62c9358393ca91b703ef9f0ced849468f3a12c"};
