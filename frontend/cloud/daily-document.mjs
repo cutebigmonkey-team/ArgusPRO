@@ -2,6 +2,7 @@ import {articleFields} from './daily-events.mjs';
 import {platformLabel} from './catalog.mjs';
 import {dailyView,speakerKey} from './daily-content.mjs';
 import {assessment,topicLabels} from './analysis.mjs';
+import {extraTopicLabels} from './daily-topics.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
 import {partnerDelivery,innovationQuote,publicFeedback,noticeQuote,correspondenceQuote,speakerStatement} from './archive-report.mjs';
 
@@ -70,7 +71,7 @@ function context(group,report,label){
     label+' за цей період у вибірці немає.';
   add(group,'p','limit',message);
 }
-function overview(doc,report,partial,manual){
+function overview(doc,report,partial,manual,items){
   const s=report.statistics,counts=s.origins;
   const start=report.filters?.start,end=report.filters?.end;
   const fmt=(time,options)=>new Date(time*1000).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv',...options});
@@ -100,12 +101,26 @@ function overview(doc,report,partial,manual){
     partial?'Уточнюється':'ЗМІ не визначено',!known);
   if(!manual&&/\p{L}/u.test(mentions.textContent))mentions.classList.add('word');
   const note=[];
+  const coverage=s.mention_coverage;
+  if(coverage && s.posts){
+    if(s.discussion.mentions || known)
+      note.push('Прямі згадки ДСНС та посилання на її ресурси у «Всіх постах» — '+count(s.discussion.mentions)+
+        (known?', з них у ЗМІ — '+count(s.media_mentions_lower_bound)+'. Перевірено текстів ЗМІ — '+count(coverage.media_texts)+' із '+count(s.media_articles)+'.':'.'));
+    if(coverage.unit_only)note.push('Публікацій лише про підрозділи й установи без прямої згадки ДСНС — '+count(coverage.unit_only)+
+      ', з них у ЗМІ — '+count(coverage.media_unit_only)+'.');
+  }
   if(counts?.unknown)note.push('У стрічці «Всі пости» без позначки походження — '+count(counts.unknown)+'.');
   if(report.daily?.references?.length)note.push('Додаткові відкриті джерела не змінюють показників архіву.');
-  field(doc.querySelector('.origin-note'),note.join(' '));
-  const topics=(report.daily_topics||report.topics||[]).filter(t=>Number.isFinite(t.count)&&t.count>0).slice(0,5);
+  const originNote=field(doc.querySelector('.origin-note'),note.join(' '));
+  const examples=(coverage?.media_examples||[]).map(id=>items.get(id)).filter(p=>safeUrl(p?.url));
+  if(examples.length){
+    originNote.append(' Згадки у виданнях ');
+    for(const post of examples)cite(originNote,post);
+  }
+  const ranked=(report.daily_topics||report.topics||[]).filter(t=>Number.isFinite(t.count)&&t.count>0);
+  const topics=ranked.slice(0,5);
   const list=doc.querySelector('.topic-list'),summary=doc.querySelector('.daily-topics');
-  const topic=t=>topicLabels[t.topic]||'Інше';
+  const topic=t=>topicLabels[t.topic]||extraTopicLabels[t.topic]||'Інше';
   if(manual)field(summary,null);
   else if(topics.length){
     const first=topics[0],second=topics[1];
@@ -113,10 +128,12 @@ function overview(doc,report,partial,manual){
     const title=leading.length===1?'Провідна тема доби — '+topic(first).toLocaleLowerCase('uk'):
       'Теми з найбільшою кількістю публікацій';
     field(doc.querySelector('.lead h2'),title);
-    const excerpt=report.daily?.events?.[0];
     const comparison=leading.length>1?leading.map(t=>topic(t)).join(', ')+' — по '+count(first.count)+'.':
       '«'+topic(first)+'» — '+count(first.count)+(second?', «'+topic(second)+'» — '+count(second.count):'')+'.';
-    field(summary,comparison+(excerpt?.title?' '+(excerpt.location?excerpt.location+'. ':'')+endSentence(excerpt.title):''));
+    const tc=s.topic_coverage;
+    const detail=tc?' За текстами й доступними оцінками визначено теми для '+count(tc.classified)+' із '+count(s.posts)+
+      ' публікацій. Публікацій із кількома темами — '+count(tc.overlap)+'.':'';
+    field(summary,comparison+detail);
     for(const item of topics){
       const row=add(list,'li'),name=add(row,'div','topic-name');
       add(name,'span','',topic(item));
@@ -125,7 +142,9 @@ function overview(doc,report,partial,manual){
       bar.setAttribute('aria-hidden','true');
       add(bar,'i','').style.width=(100*item.count/first.count)+'%';
     }
-    field(doc.querySelector('.topic-note'),'Кількість дописів за темою. Кілька дописів можуть стосуватися однієї події.');
+    const more=ranked.slice(5).map(t=>topic(t)+' — '+count(t.count));
+    field(doc.querySelector('.topic-note'),(more.length?more.join('. ')+'. ':'')+
+      'У кожній темі допис враховано один раз. Теми можуть перетинатися.');
   }else{
     field(summary,s.posts?'За період опрацьовано публікацій — '+count(s.posts)+'. Для виділення провідної теми бракує даних.':
       partial?'Завантажуємо публікації за вибрану добу.':'За вибрану добу в архіві немає публікацій.');
@@ -722,7 +741,7 @@ function render(doc,template,report,snapshot,analysis){
   report=manual?{statistics:{},evidence:{}}:dailyView(report,items);
   const partial=!!(snapshot.partial||snapshot.live_degraded||report.coverage==='partial');
 
-  overview(doc,report,partial,manual);
+  overview(doc,report,partial,manual,items);
   eventsAndSpeakers(doc,report,items,manual);
   rescue(doc,report,items,analysis,manual);
   platformTable(doc,report,items,manual,partial);

@@ -47,6 +47,9 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         latest.items.push({...post,id:'mixed:'+platform,platform,origin:'general',text:platform==='tiktok'?'ДСНС отримала гуманітарну допомогу.\nДонор: Фонд з TikTok':'Огляд дня',
           views:24,published_at:latest.items[0].published_at});
         const entry=latest.items.at(-1);
+        // The official RSS account is not a news outlet. Give the independent
+        // publisher an explicit newsroom identity in the complete fixture.
+        if(platform==='website')Object.assign(entry,{category:'media'});
         if(platform==='vk')Object.assign(entry,{source_name:'МЧС России',text:'Опубликована сводка о паводке в России.'});
         if(platform==='facebook')Object.assign(entry,{origin:'dsns',text:'ДСНС: спростовуємо фейк. Його поширили російські медіа.'});
       }
@@ -192,6 +195,27 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(measured[0].risks,0);
     assert.deepEqual(measured[1].totals,['14','2','100']);
     assert.deepEqual(measured[2].totals,['н/д','н/д','н/д']);
+    const topical=await page.evaluate(async({dailyTemplate,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const items=[
+        {...post,id:'article',origin:'general',text:'ГУДСНС повідомило про пожежу. Врятовано двох людей.'},
+        {...post,id:'unit',origin:'general',text:'Рятувальники ДПРЧ нагадали про правила безпеки.'},
+        {...post,id:'social',origin:'general',platform:'telegram',text:'ГСЧС Украины. В здании произошел пожар.'},
+        {...post,id:'self',text:'ДСНС опублікувала звіт.'}
+      ];
+      const r=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+      const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
+      fillReport(doc,'daily',r,{items},null);
+      const value=q=>doc.querySelector(q)?.textContent;
+      return {media:value('.media-mentions .card-val'),origin:value('.origin-note'),link:doc.querySelector('.origin-note a')?.href,
+        counts:[...doc.querySelectorAll('.topic-list strong')].map(el=>el.textContent),summary:value('.daily-topics'),note:value('.topic-note')};
+    },{dailyTemplate,post});
+    assert.equal(topical.media,'1');
+    assert.match(topical.origin,/«Всіх постах» — 2, з них у ЗМІ — 1.*без прямої згадки ДСНС — 1/);
+    assert.equal(topical.link,post.url);
+    assert.deepEqual(topical.counts,['2','1','1']);
+    assert.match(topical.summary,/для 3 із 4 публікацій.*Публікацій із кількома темами — 1/);
+    assert.match(topical.note,/Теми можуть перетинатися/);
     const support=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const items=['Рятувальники ДСНС залучили 6 одиниць техніки.',
@@ -543,6 +567,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(artifact.coverage,undefined);
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
     assert.equal(artifact.report.statistics.negative_percent,100);assert.equal(artifact.report.statistics.posts,13);
+    assert.equal(artifact.report.statistics.media_articles,1);
+    assert.equal(artifact.report.statistics.media_mentions_lower_bound,0);
     const textTone=artifact.report.statistics.post_tone;
     assert.equal(textTone.estimated,12);assert.equal(textTone.unclassified,0);
     assert.deepEqual(generalCounts,[textTone.positive,textTone.neutral,textTone.negative]);
