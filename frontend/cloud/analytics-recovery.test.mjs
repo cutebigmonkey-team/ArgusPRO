@@ -21,7 +21,7 @@ test('publisher metrics sum available observations with honest coverage, includi
 
 test('daily text tone follows the matched Kyiv dates even when all DSNS scores are inapplicable',()=>{
   const items=[
-    {...row,text:'Дякую вам за допомогу!'},{...row,id:'unknown'},
+    {...row,text:'Дякую вам за допомогу!'},{...row,id:'unknown',text:''},
     {...row,id:'later',published_at:'2026-10-28T09:00:00Z',text:'Відомо про загибель двох людей.'},
     {...row,id:'undated',published_at:'',observed_at:row.published_at,
       text:'Верховна Рада України ухвалила закон про внесення змін до бюджету.'},

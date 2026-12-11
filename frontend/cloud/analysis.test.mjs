@@ -415,7 +415,7 @@ test('local text tone and verified attitudes toward DSNS never substitute for ea
     {...p,id:'empty',text:''},{...p,id:'short',text:'Коротко'},
     {...p,id:'url',text:'https://example.org/дані'},{...p,id:'other',text:'No Cyrillic text here'},
     {...p,id:'sample',text:praise.text,sample:true}];
-  const expected={positive:1,neutral:1,negative:1,unclassified:4};
+  const expected={positive:1,neutral:3,negative:1,unclassified:2,estimated:2};
   const score={status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value:'neutral'}}};
   for(const analysis of [null,{assessments:{tragic:score}}]){
     const read=createWorkspaceData({items},analysis);

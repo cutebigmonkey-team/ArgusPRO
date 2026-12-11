@@ -65,8 +65,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert(result.evidence);assert.equal(result.injectedImages,0);assert.equal(result.unsafeLinks,false);
     const toneCases=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
-      const render=values=>{
-        const items=[...values.map((value,i)=>({...post,id:'tone:'+i})),{...post,id:'unassessed'}];
+      const render=(values,text=post.text)=>{
+        const items=[...values.map((value,i)=>({...post,id:'tone:'+i})),{...post,id:'unassessed',text}];
         const analysis={assessments:Object.fromEntries(values.map((value,i)=>['tone:'+i,{
           status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value},critical:{value:i===0},
             complaint:{value:false},resonance:{value:false}}}]))};
@@ -78,13 +78,15 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
           negative:daily.querySelectorAll('.pn-empty .card-val')[1].textContent,
           coverage:daily.querySelector('.tone-coverage').textContent,totals:daily.querySelector('.pn-empty')?.textContent,
           plots:[...daily.querySelectorAll('.tone-plot')].map(fig=>fig.className),
+          general:report.statistics.post_tone,note:daily.querySelector('.tone-note')?.textContent,
           service:[...daily.querySelectorAll('.tone-service .tone-count')].map(el=>el.textContent),
           checks:[...daily.querySelectorAll('.tone-checks .tone-count')].map(el=>el.textContent),
           serviceCaption:daily.querySelector('.tone-service .tone-caption')?.textContent,
           neutral:report.statistics.neutral,critical:report.statistics.critical};
       };
       return {single:render(['neutral','not_applicable']),notApplicable:render(['not_applicable','not_applicable','not_applicable']),
-        uncertain:render(['not_applicable',null]),negative:render(['negative','not_applicable']),none:render([])};
+        uncertain:render(['not_applicable',null]),negative:render(['negative','not_applicable']),none:render([]),
+        blank:render([],'https://example.org/item')};
     },{dailyTemplate,post});
     assert.equal(toneCases.notApplicable.negative,'Без оцінки');
     assert.equal(toneCases.notApplicable.critical,1);assert.equal(toneCases.notApplicable.neutral,0);
@@ -98,7 +100,13 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.match(toneCases.negative.coverage,/ставлення до ДСНС негативне/);
     assert.equal(toneCases.none.negative,'Без оцінки');
     assert.match(toneCases.none.coverage,/немає підтверджених оцінок TypeSafe/iu);
-    assert.deepEqual(toneCases.none.plots,[]);
+    assert.deepEqual(toneCases.none.plots,['tone-plot tone-general']);
+    assert.equal(toneCases.none.general.estimated,1);
+    assert.equal(toneCases.none.general.unclassified,0);
+    assert.match(toneCases.none.note,/Попередніх оцінок — 1/);
+    assert.deepEqual(toneCases.blank.plots,[]);
+    assert.equal(toneCases.blank.general.unclassified,1);
+    assert.match(toneCases.blank.note,/Без тексту — 1/);
     assert.equal(toneCases.single.serviceCaption,'TypeSafe · оцінено 1 із 2 перевірених');
     assert.deepEqual(toneCases.single.service,['0','1','0']);
     assert.match(toneCases.single.header,/«Всі пости»Уточнюється«ДСНС ресурси»3/);
@@ -112,7 +120,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const example=(positives,neutral,negative,extra,labels,additional={})=>{
         const texts=['Дякую вам за допомогу!','Сьогодні на засіданні обговорили питання роботи комісії.',
-          'Страшна трагедія. Загинули люди у жахливій пожежі.','Огляд.'];
+          'Страшна трагедія. Загинули люди у жахливій пожежі.',''];
         const items=[positives,neutral,negative,extra].flatMap((n,index)=>Array.from({length:n},(_,i)=>
           ({...post,id:'test-'+index+'-'+i,text:texts[index],...(index===3?additional:{})})));
         const assessments=Object.fromEntries(labels.map((value,i)=>[items[i].id,{
@@ -131,7 +139,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         scored:example(2,6,6,6,['negative','neutral','neutral','not_applicable']),
         recovered:example(0,1,0,1,['not_applicable'],{
           text:'У місті відбулися заходи з нагоди дня міста.',content:'Дякую вам за допомогу!'}),
-        near:example(1,27,26,6,[]),noResults:example(0,0,0,0,[])};
+        near:example(1,27,26,6,[]),single:example(0,1,0,0,[]),noResults:example(0,0,0,0,[])};
     },{dailyTemplate,post});
     assert.deepEqual(plotChecks.checked.general,['10,0 %','50,0 %','40,0 %']);
     assert.deepEqual(plotChecks.checked.checks,['15,0 %','85,0 %']);
@@ -139,6 +147,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.match(plotChecks.checked.title[0],/10 із 20 \(50,0 %\)/);
     assert.match(plotChecks.checked.flags,/1 із 3 \(33,3 %\).*Скарг.*перевірено 3.*Критичних.*перевірено 2/);
     assert.match(plotChecks.checked.note,/найбільше нейтральних/);
+    assert.match(plotChecks.checked.note,/Без тексту — 10/);
+    assert.doesNotMatch(plotChecks.checked.note,/Попередніх оцінок/);
     assert.deepEqual(plotChecks.scored.checks,[]);
     assert.deepEqual(plotChecks.scored.scores,['0,0 %','66,7 %','33,3 %']);
     assert.match(plotChecks.scored.title[1],/3 із 4 перевірених/);
@@ -149,6 +159,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.deepEqual(plotChecks.recovered.scores,[]);
     assert.deepEqual(plotChecks.recovered.checks,['50,0 %','50,0 %']);
     assert.match(plotChecks.near.note,/майже порівну \(27 і 26\)/);
+    assert.match(plotChecks.single.note,/Єдиний оцінений текст має нейтральний тон/);
+    assert.doesNotMatch(plotChecks.single.note,/Попередніх оцінок|Без тексту/);
     assert.deepEqual(plotChecks.noResults.bars,[]);
     for(const check of Object.values(plotChecks))assert.doesNotMatch(check.text,/NaN|Infinity|undefined/);
     const measured=await page.evaluate(async({dailyTemplate,post})=>{
@@ -466,11 +478,14 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await frame.locator('.post-text').first().filter({hasText:'SYNTHETIC'}).waitFor();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
     assert.equal(await frame.locator('.pn-empty .card-val').nth(1).textContent(),'100%');
-    // The DSNS score is negative, but the only classifiable general text is neutral.
+    // Every platform supplied text. The twelve preliminary ratings are a
+    // subset of those thirteen texts, independent of the one TypeSafe score.
     const generalTone=await frame.locator('.tone-note').textContent();
-    assert.match(generalTone,/Єдиний оцінений текст має нейтральний тон/);
-    assert.match(await frame.locator('.tone-general .tone-caption').textContent(),/1 із 13/);
-    assert.deepEqual(await frame.locator('.tone-general .tone-count').allTextContents(),['0','1','0']);
+    assert.match(generalTone,/Попередніх оцінок — 12/);
+    assert.doesNotMatch(generalTone,/Без тексту/);
+    assert.match(await frame.locator('.tone-general .tone-caption').textContent(),/13 із 13/);
+    const generalCounts=(await frame.locator('.tone-general .tone-count').allTextContents()).map(Number);
+    assert.deepEqual(generalCounts,[0,11,2]);
     assert.deepEqual(await frame.locator('.tone-service .tone-count').allTextContents(),['0','0','1']);
     assert.equal(await frame.locator('.tone-service .tone-negative .tone-bar').evaluate(e=>e.style.width),'100%');
     assert.equal(await frame.locator('.top5-label').first().textContent(),'Події у висвітленні ДСНС');
@@ -486,7 +501,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.match(await frame.locator('.civil-list li').first().textContent(),/паводке/);
     assert.equal(await frame.locator('.enemy-card').filter({hasText:'паводке'}).count(),0);
     assert.match(await frame.locator('.prop-text').first().textContent(),/спростовуємо фейк/);
-    assert.equal(await frame.locator('.tone-ring').innerText(),'1');
+    assert.equal(await frame.locator('.tone-ring').innerText(),'13');
     assert.equal(await frame.locator('.cover .stat').count(),4);
     assert.equal(await frame.locator('.sm-platform-card .sm-comments').first().textContent(),'н/д');
     assert.equal(await frame.locator('.topic-list li').count()>0,true);
@@ -506,6 +521,9 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(artifact.coverage,undefined);
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
     assert.equal(artifact.report.statistics.negative_percent,100);assert.equal(artifact.report.statistics.posts,13);
+    const textTone=artifact.report.statistics.post_tone;
+    assert.equal(textTone.estimated,12);assert.equal(textTone.unclassified,0);
+    assert.deepEqual(generalCounts,[textTone.positive,textTone.neutral,textTone.negative]);
     assert.equal(artifact.status,'approved');assert(artifact.html.includes('Перевірений текст редактора'));assert.deepEqual(artifact.unresolved_fields,[]);
     assert.equal(artifact.sources.length,13);
     assert(artifact.html.includes('Відредагований висновок щодо тону'));

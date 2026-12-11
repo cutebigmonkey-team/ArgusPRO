@@ -39,12 +39,14 @@ bool g_error = false;
 struct ToneCounts
 {
     long positive = 0, neutral = 0, negative = 0;
+    long estimated = 0, unclassified = 0;  // Estimates are a subset of the three labels.
     long classified() const { return positive + neutral + negative; }
 };
 
 ToneCounts readTone(const nlohmann::json &data)
 {
-    return {models::jsonLong(data, "positive"), models::jsonLong(data, "neutral"), models::jsonLong(data, "negative")};
+    return {models::jsonLong(data, "positive"), models::jsonLong(data, "neutral"), models::jsonLong(data, "negative"),
+            models::jsonLong(data, "estimated"), models::jsonLong(data, "unclassified")};
 }
 
 struct DayBucket
@@ -76,7 +78,7 @@ struct TopPost
 
 struct AnalyticsSummary
 {
-    bool partial = false, overview = false;
+    bool partial = false, overview = false, projection = false;
     long totalPosts = 0, uniqueSources = 0;
     long long totalViews = 0, totalInteractions = 0, totalComments = 0;
     ToneCounts postTone, sentiment;
@@ -178,6 +180,7 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
     AnalyticsSummary s;
     s.partial = body.value("partial", false);
     s.overview = body.value("overview", false);
+    s.projection = body.value("projection", false);
     if (body.contains("ai")) s.ai = body["ai"];
     if (body.contains("postTone")) s.postTone = readTone(body["postTone"]);
     if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
@@ -350,10 +353,16 @@ void appendPostTone(val card, const AnalyticsSummary &summary)
     if (!summary.totalPosts) return;
     const auto &tone = summary.postTone;
     val caption = dom::createEl("div", "analytics-legend");
-    dom::setText(caption, "Загальний тон текстів (оцінка моделі). Визначено для " +
+    std::string text = "Загальний тон текстів (оцінка моделі). Визначено для " +
         fmtInt(tone.classified()) + " із " + fmtInt(summary.totalPosts) +
         ". Позитивних — " + fmtInt(tone.positive) + ", нейтральних — " + fmtInt(tone.neutral) +
-        ", негативних — " + fmtInt(tone.negative) + ", без оцінки — " + fmtInt(summary.totalPosts - tone.classified()) + ".");
+        ", негативних — " + fmtInt(tone.negative) + ".";
+    if (tone.estimated > 0 && tone.estimated <= tone.classified())
+        text += " Попередніх оцінок — " + fmtInt(tone.estimated) +
+            ". Вони мають нижчий рівень упевненості й входять до підсумку.";
+    if (tone.unclassified > 0)
+        text += (summary.overview || summary.projection) ? " Опрацьовуємо решту дописів…" : " Без тексту — " + fmtInt(tone.unclassified) + ".";
+    dom::setText(caption, text);
     dom::appendChild(card, caption);
 }
 
@@ -424,7 +433,8 @@ void appendToneCharts(val container, const AnalyticsSummary &summary, bool targe
 
     long dated = 0;
     for (const auto &day : days) dated += day.tone.classified();
-    const std::string empty = summary.totalPosts ? "Немає оцінок загального тону" : "Даних за вибраний період немає";
+    const std::string empty = !summary.totalPosts ? "Даних за вибраний період немає" :
+        (summary.overview || summary.projection) ? "Опрацьовуємо решту дописів…" : "Немає оцінок загального тону";
     if (dated > 0)
     {
         dom::appendChild(trend, legendDotsRow({{"#22C55E", "Позитивні"}, {"#94A3B8", "Нейтральні"}, {"#EF4444", "Негативні"}}));

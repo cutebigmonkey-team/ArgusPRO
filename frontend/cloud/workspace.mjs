@@ -121,7 +121,7 @@ const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
 const onAnalytics=()=>location.hash==='#/analytics';
 const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments' || onAnalytics();
-let analyticsDraw=0,warmedSnapshot=null;
+let analyticsDraw=0,warmedSnapshot=null,tonePending=null,usingArchiveTone=false;
 const analyticsReader=createAnalyticsReader({
   drive,registry:()=>sources,visible:onAnalytics,denied:error=>ArgusCloud.logout(error.message),
   fallback:()=>{if(initialFeedPending)demandHistory();},
@@ -142,8 +142,12 @@ function analyticsView(){
   if(!view)return null;
   if(!initialFeedPending&&!startupFeedBlocked&&archivePhase==='ready'){
     const sequence=activeSnapshot?.liveSequence??activeSnapshot?.live_checkpoint?.last??0;
-    if(view.snapshot.partial||sequence>=view.snapshot.liveSequence&&
-       (currentAnalysis||!view.scores||!analysisPending&&lastDetails))return null;
+    if(view.snapshot.partial || usingArchiveTone)return null;
+    if(sequence>=view.snapshot.liveSequence && tonePending!==activeSnapshot &&
+       (currentAnalysis||!view.scores||!analysisPending&&!hydrating)){
+      usingArchiveTone=true;
+      return null;
+    }
   }
   return view;
 }
@@ -151,6 +155,14 @@ function primeAnalytics(force=false){
   if(!ArgusCloud.authenticated)return;
   if(!initialFeedPending&&!startupFeedBlocked&&archivePhase==='ready')return;
   void analyticsReader.refresh(force);
+  // Only on Analytics, follow the compact view with the complete archive.
+  // Let the initial charts render before starting the existing shared read.
+  if(onAnalytics() && initialFeedPending && !archiveDemanded && analyticsReader.current()?.snapshot.projection){
+    const session=generation;
+    setTimeout(()=>{
+      if(session===generation && onAnalytics() && initialFeedPending && !archiveDemanded)demandHistory();
+    },0);
+  }
   if(onAnalytics()&&startupFeedItems)analyticsReader.useRecent(startupFeedItems);
 }
 
@@ -365,7 +377,7 @@ window.ArgusCloud = {
     feedUnread.reset();
     feedAutoMore.clear();
     comments.clear();
-    analyticsReader.reset();warmedSnapshot=null;
+    analyticsReader.reset();warmedSnapshot=null;tonePending=null;usingArchiveTone=false;
     if(analyticsDraw)cancelAnimationFrame(analyticsDraw);
     analyticsDraw=0;
     generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession({revoke:options.revoke===true}); reports.clear(); response = null;
@@ -759,7 +771,11 @@ async function hydrateWorkspace(current) {
     analysisPending=true;
     void refreshAnalysis(activeSnapshot,current)
       .catch(e=>optionalReadError(e,current,'Аналітика'))
-      .finally(()=>{if(current===generation)analysisPending=false;});
+      .finally(()=>{
+        if(current!==generation)return;
+        analysisPending=false;
+        if(location.hash==='#/analytics' && ArgusCloud.analyticsView && !currentAnalysis && analyticsReader.current())redraw();
+      });
     void ArgusCloud.keywords.refresh();
   } catch(e) {
     if(current!==generation) return;
@@ -789,7 +805,13 @@ function update(snapshot,analysis,warning='') {
   if(snapshot.items.length&&snapshot!==warmedSnapshot){
     warmedSnapshot=snapshot;
     const current=generation;
-    void warmPostTone(snapshot.items,{active:()=>generation===current&&snapshot===activeSnapshot});
+    tonePending=snapshot;
+    const done=()=>{
+      if(current!==generation || snapshot!==tonePending)return;
+      tonePending=null;
+      if(booted && onAnalytics() && !initialFeedPending && !usingArchiveTone && analyticsReader.current())redraw();
+    };
+    void warmPostTone(snapshot.items,{active:()=>generation===current&&snapshot===activeSnapshot}).then(done,done);
   }
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis,{completeAt:!initialFeedPending && !feedCatchingUp?lastCompletePostRead:0});
