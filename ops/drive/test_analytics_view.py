@@ -241,6 +241,142 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(pointer['live_sequence'], 0)
         self.assertIsNone(pointer['live_sha256'])
 
+    def multipart(self, items=12):
+        self.enterContext(patch.multiple(view, MULTIPART_AT=1, BLOCK_ROWS=2,
+                                         PART_ROWS=4, INTERVAL=0))
+        self.preview = SimpleNamespace(publish_overview=lambda *args: None)
+        self.enterContext(patch.dict('sys.modules', analytics_preview=self.preview))
+        self.index = Index(*(fixture(f'row{i:03}') for i in range(items)))
+
+    def read_parts(self):
+        pointer = self.store.read_json(view.POINTER)
+        self.assertEqual(pointer['format'], 'argus-analytics-view-v2')
+        result = []
+        for number, descriptor in enumerate(pointer['parts']):
+            name = view._part_name(number, descriptor['slot'])
+            raw = self.store.objects[name]
+            self.assertEqual(descriptor['id'], 'file_' + hashlib.sha256(name.encode()).hexdigest())
+            self.assertEqual(descriptor['sha256'], hashlib.sha256(raw).hexdigest())
+            document = json.loads(gzip.decompress(raw))
+            self.assertEqual(document['format'], 'argus-analytics-part-v2')
+            self.assertTrue(document['rows'])
+            self.assertEqual(len(document['rows']), descriptor['rows'])
+            self.assertTrue(all(len(row) == 21 for row in document['rows']))
+            result.extend(document['rows'])
+        self.assertEqual(len(result), pointer['rows'])
+        return pointer, result
+
+    def test_multipart_stable_slots_dirty_blocks_and_repeated_preview_passes(self):
+        self.multipart(22)
+        self.change(fixture('row003', sample=True), fixture('row008', discovered_at='2026-11-04T00:00:00Z'))
+        passes = []
+        def build(store, rows, slot, metadata):
+            passes.extend([[json.loads(row) for row in rows()] for _ in range(2)])
+            return {'slot': slot, 'generated_at': metadata['generated_at']}
+        self.preview.publish_overview = build
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        old, rows = self.read_parts()
+        self.assertEqual(old['overview'], {'slot': 0, 'generated_at': old['generated_at']})
+        self.assertEqual(len(old['parts']), 6)
+        self.assertEqual(passes, [rows, rows])
+        self.assertEqual(len(rows), 21)
+        self.assertEqual(rows[7][-1], '2026-11-04T00:00:00Z')
+        self.assertEqual(rows[0][-1], self.index.rows['row000']['observed_at'])
+        self.change(fixture('row003'), fixture('row018', views=5), fixture('row022'))
+        self.advance(2)
+        with patch.object(self.store, 'put', wraps=self.store.put) as put:
+            self.assertEqual(self.publish(), 'analytics_view_published')
+        latest, rows = self.read_parts()
+        self.assertEqual(len(rows), 23)
+        self.assertEqual(rows[18][11], 5)
+        self.assertEqual([p['slot'] for p in latest['parts']], [1, 0, 0, 0, 1, 1])
+        self.assertEqual(latest['parts'][1:4], old['parts'][1:4])
+        self.assertEqual(latest['overview']['slot'], 1)
+        self.assertEqual(put.call_count, 4)
+        self.assertEqual(self.subject._packed.buffered, 0)
+        self.assertCountEqual(self.index.lookups, ['row003', 'row018', 'row022'])
+
+    def test_multipart_staged_failure_restarts_and_reuses_verified_data(self):
+        self.multipart()
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        old, rows = self.read_parts()
+        self.change(fixture('row001', views=25), fixture('row009', views=60))
+        self.advance(2)
+        read = self.store.read_bytes
+        def damaged(name, limit):
+            return b'damaged' if name == view._part_name(2, 1) else read(name, limit)
+        with patch.object(self.store, 'read_bytes', side_effect=damaged):
+            self.assertEqual(self.publish(), 'analytics_view_unavailable')
+        self.assertEqual(self.read_parts(), (old, rows))
+        self.subject = view.AnalyticsView()
+        with patch.object(self.store, 'put', wraps=self.store.put) as put:
+            self.assertEqual(self.publish(), 'analytics_view_published')
+        self.assertEqual(put.call_count, 3)
+        latest, rows = self.read_parts()
+        self.assertEqual([p['slot'] for p in latest['parts']], [1, 0, 1])
+        self.assertEqual(rows[1][11], 25)
+        self.subject = view.AnalyticsView()
+        self.assertEqual(self.publish(), 'analytics_view_unchanged')
+        self.store.objects[view._part_name(1, 0)] = b'damaged'
+        self.subject = view.AnalyticsView()
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        restored, recovered = self.read_parts()
+        self.assertEqual([p['slot'] for p in restored['parts']], [1, 1, 1])
+        self.assertEqual(recovered, rows)
+
+    def test_multipart_bounds_splits_empty_groups_and_concurrent_writer(self):
+        self.multipart()
+        self.change(*(fixture(f'row{i:03}', sample=True) for i in range(4)))
+        self.preview.publish_overview = lambda *args: 1 / 0
+        with patch.object(view, 'PART_PLAIN', 950):
+            self.assertEqual(self.publish(), 'analytics_view_published')
+        prior, rows = self.read_parts()
+        self.assertNotIn('overview', prior)
+        self.assertEqual([p['rows'] for p in prior['parts']], [2, 2, 2, 2])
+        self.assertEqual(len(rows), 8)
+        self.advance(3)
+        with patch.object(view, 'MAX_PARTS', 1):
+            self.assertEqual(self.publish(), 'analytics_view_conflict')
+        for limit in ('TOTAL_WIRE', 'TOTAL_PLAIN', 'PART_WIRE', 'PART_PLAIN'):
+            self.subject = view.AnalyticsView()
+            with self.subTest(limit=limit), patch.object(view, limit, 1):
+                self.assertEqual(self.publish(), 'analytics_view_size_limit')
+                self.assertEqual(self.read_parts(), (prior, rows))
+        self.subject = view.AnalyticsView()
+        def race(*args):
+            self.store.json('live-feed.json', {'last': 4}, True)
+        self.preview.publish_overview = race
+        self.assertEqual(self.publish(), 'analytics_view_conflict')
+        self.assertEqual(self.read_parts(), (prior, rows))
+
+    def test_multipart_sqlite_discovery_order_moves_and_inserts_across_cursor(self):
+        import sqlite3
+        import zlib
+        self.multipart()
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE posts(discovered TEXT,id TEXT PRIMARY KEY,payload BLOB)')
+        self.index.db = db
+        def insert(row):
+            db.execute('INSERT OR REPLACE INTO posts VALUES(?,?,?)',
+                       (row['discovered_at'], row['id'], zlib.compress(encoded(row))))
+            self.change(row)
+        for i, key in enumerate(list(self.index.rows)):
+            insert(fixture(key, discovered_at=f'2026-11-{12-i:02}T00:00:00Z'))
+        with patch.object(view, 'BUILD_SECONDS', 0):
+            self.assertEqual(self.publish(), 'analytics_view_building')
+        self.assertEqual(self.scored, ['row011'])
+        insert(fixture('row011', discovered_at='2026-11-15T00:00:00Z', views=75))
+        insert(fixture('row002', discovered_at='2026-10-27T00:00:00Z', views=39))
+        insert(fixture('early', discovered_at='2026-10-30T00:00:00Z', views=5))
+        self.advance(2)
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        pointer, rows = self.read_parts()
+        self.assertEqual(pointer['rows'], 13)
+        self.assertEqual({row[0]: row[11] for row in rows if row[11] is not None},
+                         {'row011': 75, 'row002': 39, 'early': 5})
+        self.assertEqual(len({row[0] for row in rows}), 13)
+
 
 if __name__ == '__main__':
     unittest.main()
