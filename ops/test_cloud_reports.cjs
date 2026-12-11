@@ -743,6 +743,19 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     },patch);
     const reads=()=>page.evaluate(()=>[replayTest.reads,replayTest.previews,replayTest.scores]);
+    const showPages=()=>page.evaluate(()=>{
+      const {live_sha256:sha,liveSequence:last,items}=replayTest.full;
+      reports.progress({started:Date.now(),initial:true,verified:20,total:41,
+        preview:{sha,last,*rows(){yield* items;}}});
+    });
+    const growingPeriod=await pendingReplay(true);
+    await showPages();
+    await frame.locator('.cover').filter({hasText:partialLine.trim()}).filter({hasText:/Усього публікацій2\b/}).waitFor();
+    assert.equal(await periodLine(),growingPeriod);
+    assert.deepEqual(await reads(),[1,1,1]);
+    await finishReplay();
+    await waitForComplete();
+    assert.equal(await periodLine(),growingPeriod.replace(partialLine,''));
     // No workspace update. Complete either while a different route is open
     // or after remounting, both mid-read and after the preview deadline.
     for(const [timeout,detached] of [[false,false],[true,false],[true,true]]){
@@ -761,6 +774,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await edit.click();
     const manualTitle=frame.locator('.doc-title');
     await manualTitle.fill('Ручна правка після повернення');
+    await showPages();
+    await waitForPartial();
     await finishReplay();
     await waitForPartial();
     assert.equal(await manualTitle.textContent(),'Ручна правка після повернення');

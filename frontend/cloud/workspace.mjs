@@ -839,14 +839,15 @@ function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
   return {
-    progress(value,lookup){
+    progress(value,lookup,preview){
       if(current!==generation || feedLoad!==load)return;
       load.lookup=lookup;
+      load.preview=preview;
       load.offset??=value.verified;
       load.offset+=value.skipped||0;
       Object.assign(load,value);scheduleChrome();
     },
-    finish(){delete load.lookup;if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
+    finish(){delete load.lookup;delete load.preview;if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
   };
 }
 // A verified projection can finish reading TypeSafe before or after the
