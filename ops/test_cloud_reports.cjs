@@ -383,7 +383,28 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(await frame.locator('.post-text').first().textContent(),'—');
     const blankEdit=page.getByRole('button',{name:'Редагувати',exact:true});
     const approve=page.getByRole('button',{name:'Затвердити та завантажити',exact:true});
+    const printAction=page.getByRole('button',{name:'Друк',exact:true});
+    async function checkPrint(isPartial){
+      const preview=page.locator('iframe');
+      await preview.evaluate(el=>{
+        delete el.dataset.printRequested;
+        el.contentWindow.print=()=>{el.dataset.printRequested='yes';};
+      });
+      await printAction.click();
+      assert.equal(await preview.getAttribute('data-print-requested'),'yes');
+      assert.equal((await frame.locator('#report-edit-style').textContent()).includes('Часткова довідка'),isPartial);
+    }
+    async function reviewPartial(accept){
+      const response=page.waitForEvent('dialog',{timeout:5000}).then(async dialog=>{
+        const message=dialog.message();
+        if(accept)await dialog.accept();else await dialog.dismiss();
+        return message;
+      });
+      const [message]=await Promise.all([response,approve.click()]);
+      assert.match(message,/Часткова довідка.*лише завантажені публікації/);
+    }
     assert(await blankEdit.isVisible());assert(await approve.isVisible());
+    assert(await approve.isDisabled());
     assert.equal(await page.locator('.report-generation-actions button[aria-pressed]').count(),0);
     assert.equal(await frame.locator('.spk-card').count(),4);
     assert.deepEqual(await frame.locator('.sheet h2.section-title').allTextContents(),
@@ -442,6 +463,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(await frame.locator('.sm-platform-card .sm-comments').first().textContent(),'н/д');
     assert.equal(await frame.locator('.topic-list li').count()>0,true);
     await verifyLayout();
+    await checkPrint(false);
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
     await edit.click();
     assert.equal(await frame.locator('.tone-plot [contenteditable]').count(),0);
@@ -451,7 +473,9 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     const downloadPromise=page.waitForEvent('download');
     await page.getByRole('button',{name:'Затвердити та завантажити'}).click();
     const download=await downloadPromise;
+    assert.equal(download.suggestedFilename(),'argus-report-reviewed.json');
     const artifact=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+    assert.equal(artifact.coverage,undefined);
     assert.equal(artifact.snapshot_sha256,'b'.repeat(64));assert.equal(artifact.sources[0].id,post.id);
     assert.equal(artifact.report.statistics.negative_percent,100);assert.equal(artifact.report.statistics.posts,13);
     assert.equal(artifact.status,'approved');assert(artifact.html.includes('Перевірений текст редактора'));assert.deepEqual(artifact.unresolved_fields,[]);
@@ -511,7 +535,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('Очищений уривок'));
     assert.equal(await frame.locator('.sm-total').first().textContent(),'≥ 1');
     assert.equal(await page.evaluate(()=>window.reportScoreReads),1);
-    assert(await approve.isDisabled());
+    assert(await approve.isEnabled());
     const periods=await frame.locator('.doc-date').allTextContents();
     assert(periods.length>0 && periods.every(label=>label.includes('За завантаженими')));
     assert(await page.getByRole('button',{name:'Редагувати',exact:true}).isEnabled());
@@ -539,11 +563,28 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await generate.click();
     await page.getByRole('status').filter({hasText:'Часткова довідка'}).waitFor();
     await waitForPartial();
+    await checkPrint(true);
+    await reviewPartial(false);
+    assert(await approve.isEnabled());
     await page.evaluate(()=>window.completeArchive());
     await waitForComplete();
     assert.equal(await page.locator('.report-summary-box').textContent(),'');
     await frame.locator('.sm-platform-card').filter({hasText:'VK'}).locator('.sm-total').filter({hasText:/^1$/}).waitFor();
     assert.equal(await page.evaluate(()=>window.archiveReads),1);
+
+    // Approving an interim preview keeps exactly that version, even when
+    // the in-flight read resolves after approval.
+    await generate.click();
+    await waitForPartial();
+    const interimDownload=page.waitForEvent('download');
+    await reviewPartial(true);
+    const interimArtifact=JSON.parse(fs.readFileSync(await (await interimDownload).path(),'utf8'));
+    assert.equal(interimArtifact.report.statistics.posts,1);
+    assert.equal(interimArtifact.report.coverage,'partial');
+    await page.evaluate(()=>window.completeArchive());
+    await generate.waitFor();
+    await waitForPartial();
+    assert.match(await page.getByRole('status').textContent(),/Часткову довідку затверджено/);
 
     // A later workspace refresh must rescue an untouched partial draft after
     // its original replay failed, without mistaking a compact base for full data.
@@ -633,18 +674,53 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(completedArtifact.report.filters.period,'24h');
     assert.equal(completedArtifact.report.filters.end-completedArtifact.report.filters.start,86400);
 
-    // Partial archive data stays editable, but it cannot become a final document.
-    // Full approvals are checked separately with the complete score fixture below.
+    // Cancellation keeps edits. Approval keeps coverage on screen, on paper
+    // and in the downloaded file, even after leaving the reports view.
     await navigationDraft();
-    const printAction=page.getByRole('button',{name:'Друк',exact:true});
-    assert(await approve.isDisabled());
-    assert(await printAction.isDisabled());
+    assert(await approve.isEnabled());
+    await checkPrint(true);
     await page.getByRole('button',{name:'Редагувати',exact:true}).click();
+    assert.equal(await frame.locator('.period[contenteditable],.edition[contenteditable]').count(),0);
     await frame.locator('.pn-empty .card-val').first().fill('Збережене ручне значення');
-    assert(await approve.isDisabled());
+    await reviewPartial(false);
+    assert(await page.getByRole('button',{name:'Завершити редагування'}).isEnabled());
+    assert(await approve.isEnabled());
     await leaveCompleteReturn();
     await frame.locator('.pn-empty .card-val').first().filter({hasText:'Збережене ручне значення'}).waitFor();
     assert.equal(await page.evaluate(()=>window.navigationReads),1);
+    assert(await approve.isEnabled());
+    await checkPrint(true);
+    const savePartial=page.waitForEvent('download');
+    await reviewPartial(true);
+    const partialFile=await savePartial;
+    assert.equal(partialFile.suggestedFilename(),'argus-report-reviewed-partial.json');
+    const part=JSON.parse(fs.readFileSync(await partialFile.path(),'utf8'));
+    assert.equal(part.status,'approved');
+    assert.equal(part.coverage,'partial');
+    assert.equal(part.report.coverage,'partial');
+    assert.match(part.coverage_note,/Часткова довідка/);
+    assert.match(part.html,/За завантаженими публікаціями/);
+    assert.match(part.html,/Збережене ручне значення/);
+    await leaveCompleteReturn();
+    await waitForPartial();
+    const secondSave=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Завантажити затверджену довідку'}).click();
+    const copy=JSON.parse(fs.readFileSync(await (await secondSave).path(),'utf8'));
+    assert.equal(copy.approved_at,part.approved_at);
+    assert.equal(copy.report.coverage,'partial');
+    await edit.click();
+    await reviewPartial(false);
+    assert(await approve.isEnabled());
+
+    // No publications in the selected window means there is no document to export.
+    await page.evaluate(async()=>{
+      reports.clear();const main=document.getElementById('main');main.replaceChildren();
+      const {createReportsController}=await import('/reports.mjs');
+      window.reports=createReportsController(async()=>({snapshot:{items:[]},analysis:null}));
+      reports.update({items:[]},null);reports.mount(main);
+    });
+    await generate.click();
+    await page.getByRole('status').filter({hasText:'немає публікацій'}).waitFor();
     assert(await approve.isDisabled());
     assert(await printAction.isDisabled());
 
