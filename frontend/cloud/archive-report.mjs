@@ -3,7 +3,7 @@ import {articleFields,credible} from './daily-events.mjs';
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
 import {summarizePostTone} from './post-tone.mjs';
 import {publicationDay, publicationTime} from './analytics-date.mjs';
-import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
+import {toPost,uniqueArchivePosts,observedReplies} from './workspace-data.mjs';
 
 function startOfKyivDay(now) {
   const midnight=publicationDay(now.toISOString())+'T00:00:00';
@@ -176,40 +176,74 @@ export function speakerStatement(post,person){
   return selected;
 }
 
-// Read comment pages only for parents in the two report periods. Keep timestamps
-// for distinct comments, never their text, author or other personal fields.
+// The optional discussion counter describes a post, not an individual
+// comment. Keep only the latest in-window reading beside its reply IDs.
+const discussionCounts=new WeakMap();
 export async function readReportComments(drive, items, now, signal, evidence, period='7d') {
   const end=now.getTime(), start=end-(period==='24h'?1:7)*86400000;
   const parents=new Map();
   uniqueArchivePosts(items,(key,post)=>{
     const at=publicationTime(post.published_at || post.publishedAt);
-    if(Number.isFinite(at) && at>=start && at<=end)parents.set(key,post.id);
+    if(Number.isFinite(at) && at>=start && at<=end)parents.set(key,post);
   });
-  if(!parents.size)return;
+  if(!parents.size)return true;
+  signal.throwIfAborted();
   const catalog=await drive.readCommentsCatalog();
+  signal.throwIfAborted();
+  if(!catalog)return false;
   const seenPages=new Set();
-  const pages=[...(catalog?.pages || [])].sort((a,b)=>publicationTime(b.last)-publicationTime(a.last));
-  for(const page of pages){
-    signal.throwIfAborted();
-    if(seenPages.has(page.sha256) || publicationTime(page.last)<start || publicationTime(page.first)>end)continue;
-    if(!page.platforms.some(platform=>page.posts.some(id=>parents.has(platform+':'+id))))continue;
-    let rows;
-    try { rows=await drive.readCommentsPage(page); }
-    catch(error){if([401,403].includes(error.status))throw error;continue;}
-    signal.throwIfAborted();
+  const pages=catalog.pages.filter(page=>{
+    if(seenPages.has(page.sha256) || publicationTime(page.last)<start || publicationTime(page.first)>end)return false;
+    if(!page.platforms.some(platform=>page.posts.some(id=>parents.has(platform+':'+id))))return false;
     seenPages.add(page.sha256);
+    return true;
+  }).sort((a,b)=>publicationTime(b.last)-publicationTime(a.last));
+  function keep(rows){
     for(const row of rows){
-      if(!row || row.sample)continue;
-      const id=parents.get(row.platform+':'+row.post_id);
+      if(!row || row.sample || typeof row.id!=='string' || !row.id.trim())continue;
+      const post=parents.get(row.platform+':'+row.post_id);
+      if(!post || row.platform!==post.platform)continue;
+      const parentAt=publicationTime(post.published_at || post.publishedAt);
       const published=publicationTime(row.published_at);
       // An undated comment observed in this window on an in-window parent
       // already existed by the cutoff; retain that observation as a floor.
       const at=Number.isFinite(published)?published:publicationTime(row.collected_at);
-      if(!id || typeof row.id!=='string' || !row.id || !Number.isFinite(at) || at<start || at>end)continue;
-      if(!evidence.has(id))evidence.set(id,new Map());
-      evidence.get(id).set(row.id,at);
+      if(!Number.isFinite(at) || at<parentAt || at>end)continue;
+      if(!evidence.has(post.id))evidence.set(post.id,new Map());
+      const entries=evidence.get(post.id);
+      // Hostless hashes the old post ID into row.id. After a parent alias
+      // changes, use the stable platform reply ID within this one parent.
+      const id=(typeof row.external_id==='string' && row.external_id.trim()) || row.id;
+      entries.set(id,Math.min(at,entries.get(id)??Infinity));
+      const count=row.post_comments_count;
+      if(row.platform!=='telegram' || !Number.isSafeInteger(count) || count<0)continue;
+      const checked=publicationTime(row.post_comments_checked_at??row.collected_at);
+      const prior=discussionCounts.get(entries);
+      if(checked>=at && checked<=end && (!prior || checked>prior.checked ||
+          (checked===prior.checked && count>prior.count)))discussionCounts.set(entries,{checked,count});
     }
   }
+  // Independent immutable pages need not queue behind the slowest read.
+  // Keep completed counts on timeout without launching the full catalog.
+  let cursor=0,complete=true,denied=false;
+  async function worker(){
+    while(!denied && cursor<pages.length){
+      signal.throwIfAborted();
+      const page=pages[cursor++];
+      let rows;
+      try{rows=await drive.readCommentsPage(page);}
+      catch(error){
+        if([401,403].includes(error.status)){denied=true;throw error;}
+        signal.throwIfAborted();
+        complete=false;
+        continue;
+      }
+      signal.throwIfAborted();
+      if(!denied)keep(rows);
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(4,pages.length)},worker));
+  return complete;
 }
 
 // Keep titles, sentences and source fields separate. A partner mentioned in
@@ -232,7 +266,7 @@ export function noticeQuote(post,key){
   });
 }
 const unconfirmed=/(?:^|[^\p{L}])(?:не|нібито|якби|якщо|щоб|аби|можливо|начебто|буцімто|би|б|буде|будуть|(?:плану|заплан|обіця|очіку)\p{L}*|спрост[\p{L}]*|фейк[\p{L}]*|not|never|would|will|may|might)(?!\p{L})|\?/iu;
-const completedTransfer=/(?<!\p{L})(?:переда(?:в|ла|ли|ло|но)|отрима(?:в|ла|ли|ло|но)|подарува(?:в|ла|ли|ло|но)|donated|handed over)(?!\p{L})/iu;
+const completedTransfer=/(?<!\p{L})(?:(?:переда|отрима|одержа|подарува)(?:в|ла|ли|ло|но)|вручи(?:в|ла|ли|ло)|вручено|надійш(?:ов|ла|ли|ло)|donated|handed over)(?!\p{L})/iu;
 const aidContext=/гуманітарн|благодійн|партнер|донор|волонтер|фонд(?:у)?\s+[«“„"]|humanitarian|donated/iu;
 const donor=String.raw`(?<donor>(?:(?:міжнародні|міжнародних|[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)(?:і|их))\s+)?(?:партнер(?:и|ів)|волонтер(?:и|ів)|донор(?:и|ів))(?:\s+(?:із|з|зі)\s+[\p{L}’'-]+)?|(?:благодійн(?:ий|ого)\s+)?фонд(?:у)?(?:\s+(?:«[^»]{1,80}»|“[^”]{1,80}”|„[^“]{1,80}“|"[^"]{1,80}"))?)`;
 const recipient=String.raw`(?<recipient>ДСНС(?: України)?|рятувальникам|вогнеборцям|пожежникам)`;
@@ -264,24 +298,34 @@ const brigade=/пожежн(?:а|ій|ої|о-рятувальн(?:а|ій|ої)
 const localPrefix=String.raw`(?:(?:[а-яіїєґ’ʼ'-]{2,32}(?:ськ|цьк|зьк)|місцев|добровільн)(?:і|им|их|а|ій|ої)\s+)?`;
 const localSuffix=String.raw`(?:\s+(?:[увз]|із|зі|на)\s+|\s+)(?<place>[а-яіїєґ’ʼ'-]{2,45}(?:\s+(?:області|району|районі|громади|громаді))?)`;
 const aidRecipient=role=>String.raw`(?<recipient>${localPrefix}(?:${role}|(?:ГУ\s+)?ДСНС(?: України)?)(?:${localSuffix})??)`;
-const receiving=aidRecipient(String.raw`рятувальники|вогнеборці|пожежники|підрозділ(?:и)? ДСНС|пожежн(?:а|о-рятувальна) (?:команда|частина)`);
-const receivingTo=aidRecipient(String.raw`рятувальникам|вогнеборцям|пожежникам|підрозділ(?:ам|у) ДСНС|пожежн(?:ій|о-рятувальній) (?:команді|частині)`);
-const receivingFor=aidRecipient(String.raw`рятувальників|вогнеборців|пожежників|підрозділів ДСНС|пожежн(?:ої|о-рятувальної) (?:команди|частини)`);
-const handoff=String.raw`(?:було\s+)?(?:переда|подарува)(?:ли|но)`;
-const itemQualifier=/(?:[1-9]\d{0,4}|один|одну|дв[аі]|три|чотири|п[’ʼ']ять|шість|сім|вісім|дев[’ʼ']ять|десять|партію|комплект(?:и|ів)?|(?:нов|сучасн|спеціалізован|спеціальн|захисн|пожежн|(?:пожежно-|аварійно-)?рятувальн|дихальн|гідравлічн|евакуаційн)(?:ий|ого|у|е|і|их))/u;
-const itemName=/(?:автомобіл(?:ь|і|ів)|авто|автоцистерн(?:у|и)?|машин(?:у|и)?|пікап(?:и|ів)?|генератор(?:и|ів)?|мотопомп(?:у|и)?|вогнегасник(?:и|ів)?|рукав(?:и|ів)|тепловізор(?:и|ів)?|каск(?:и|у)?|шолом(?:и|ів)?|костюм(?:и|ів)?|апарат(?:и|ів)?|(?:спец)?одяг(?:у)?|спорядження|обладнання|(?:спец)?техніку|засоб(?:и|ів) (?:індивідуального )?захисту)/u;
+const receiving=aidRecipient(String.raw`рятувальники|надзвичайники|вогнеборці|пожежники|(?:підрозділ(?:и)?|головне управління|фахівці|бійці) ДСНС(?: України)?|(?:державна )?пожежн(?:а|о-рятувальна) (?:команда|частина)`);
+const receivingTo=aidRecipient(String.raw`рятувальникам|надзвичайникам|вогнеборцям|пожежникам|(?:підрозділ(?:ам|у)|головному управлінню|фахівцям|бійцям) ДСНС(?: України)?|(?:державній )?пожежн(?:ій|о-рятувальній) (?:команді|частині)`);
+const receivingFor=aidRecipient(String.raw`рятувальників|надзвичайників|вогнеборців|пожежників|(?:підрозділ(?:ів|у)|головного управління|фахівців|бійців) ДСНС(?: України)?|(?:державної )?пожежн(?:ої|о-рятувальної) (?:команди|частини)`);
+const handoff=String.raw`(?:було\s+)?(?:(?:переда|подарува)(?:ли|но)|вручили|вручено)`;
+const itemQualifier=/(?:[1-9]\d{0,4}|один|одну|одна|дв[аі]|три|чотири|п[’ʼ']ять|шість|сім|вісім|дев[’ʼ']ять|десять|партію|комплект(?:и|ів)?|(?:нов|сучасн|спеціалізован|спеціальн|захисн|пожежн|(?:пожежно-|аварійно-)?рятувальн|дихальн|гідравлічн|евакуаційн|дизельн|потужн|надувн|моторн|тепловізійн)(?:ий|ого|у|е|і|их|а|ої))/u;
+const itemName=/(?:автомобіл(?:ь|і|ів|я)|авто|автоцистерн[ауи]?|автодрабин[ауи]?|машин[ауи]?|пікап(?:и|ів)?|(?:електро)?генератор(?:и|ів)?|мотопомп[ауи]?|вогнегасник(?:и|ів)?|рукав(?:и|ів)|тепловізор(?:и|ів)?|каск[аиу]?|шолом(?:и|ів)?|костюм(?:и|ів)?|апарат(?:и|ів)?|(?:спец)?одяг(?:у)?|спорядження|обладнання|(?:спец)?технік[ау]|(?:спец)?інструмент(?:и|ів|у)?|чов(?:ен|ни|нів)|засоб(?:и|ів) (?:індивідуального )?захисту)/u;
 const supplies=String.raw`(?<delivered>(?:${itemQualifier.source}\s+){0,5}${itemName.source}(?!\p{L})[^,;:.!?]{0,95})`;
-const council=String.raw`(?<donor>${localPrefix}(?:громада|(?:міська|селищна|обласна|сільська) рада|благодійники))`;
+const council=String.raw`(?<donor>${localPrefix}(?:громада|(?:міська|селищна|обласна|сільська) рада|благодійники|уряд \p{L}{3,32}|посольство \p{L}{3,32}|обласна адміністрація|волонтери|партнери))`;
+const activeTransfer=String.raw`(?:переда|подарува|вручи)(?:в|ла|ли|ло)`;
+const arrival='надійш(?:ов|ла|ли|ло)';
+const vehicleKeys=String.raw`(?<delivered>ключі від (?:(?:[1-9]\d{0,2}|двох|трьох|чотирьох|п[’ʼ']яти|нових|нового|нової|пожежних|пожежно-рятувальних|спеціалізованих|спеціалізованого)\s+){0,4}(?:автомобіл(?:я|ів)|авто|пікапів|автоцистерн(?:и)?))`;
 const localTransfers=[
-  new RegExp(String.raw`^${receiving}\s+отрима(?:ли|ла|в|ло)\s+${supplies}$`,'iu'),
+  new RegExp(String.raw`^${receivingTo}\s+${handoff}\s+${vehicleKeys}$`,'iu'),
+  new RegExp(String.raw`^${receiving}\s+(?:отрима|одержа)(?:ли|ла|в|ло)\s+${vehicleKeys}$`,'iu'),
+  new RegExp(String.raw`^${receiving}\s+(?:отрима|одержа)(?:ли|ла|в|ло)\s+${supplies}$`,'iu'),
   new RegExp(String.raw`^${receivingTo}\s+${handoff}\s+${supplies}$`,'iu'),
   new RegExp(String.raw`^для\s+${receivingFor}\s+${handoff}\s+${supplies}$`,'iu'),
   new RegExp(String.raw`^${supplies}\s+${handoff}\s+${receivingTo}$`,'iu'),
   new RegExp(String.raw`^${handoff}\s+${supplies}\s+для\s+${receivingFor}$`,'iu'),
   new RegExp(String.raw`^${handoff}\s+${receivingTo}\s+${supplies}$`,'iu'),
-  new RegExp(String.raw`^${council}\s+(?:переда|подарува)(?:ла|ли)\s+${receivingTo}\s+${supplies}$`,'iu'),
+  new RegExp(String.raw`^${council}\s+${activeTransfer}\s+${receivingTo}\s+${supplies}$`,'iu'),
+  new RegExp(String.raw`^${council}\s+${activeTransfer}\s+${supplies}\s+${receivingTo}$`,'iu'),
+  new RegExp(String.raw`^${council}\s+${activeTransfer}\s+${supplies}\s+для\s+(?:потреб\s+)?${receivingFor}$`,'iu'),
+  new RegExp(String.raw`^${receivingTo}\s+${council}\s+${activeTransfer}\s+${supplies}$`,'iu'),
+  new RegExp(String.raw`^до\s+${receivingFor}\s+${arrival}\s+${supplies}$`,'iu'),
+  new RegExp(String.raw`^${supplies}\s+${arrival}\s+до\s+${receivingFor}$`,'iu'),
 ];
-const namedProvider=new RegExp(String.raw`^(.+?)\s+від\s+${donor}$`,'iu');
+const namedProvider=new RegExp(String.raw`^(.+?)\s+від\s+(?:${donor}|(?<institution>(?:уряду|посольства) \p{L}{3,32}|(?:міської|селищної|обласної|сільської) ради))$`,'iu');
 const locality=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+(?:-[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)*(?:\s+(?:області|району|районі|громади|громаді))?$/u;
 function localTransfer(sentence,quote){
   const line=sentence.replace(/^(?:[УуВв]|[Нн]а)\s+[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+(?:\s+області)?,?\s+/u,'');
@@ -289,33 +333,39 @@ function localTransfer(sentence,quote){
     const match=pattern.exec(line);
     if(!match)continue;
     const {recipient,place,delivered}=match.groups;
-    if(place && !locality.test(place))continue;
+    if(place && !locality.test(place) && !/^(?:області|району|громади)$/iu.test(place))continue;
     const provider=namedProvider.exec(delivered);
-    if(provider && !match.groups.donor)return {quote,recipient,delivered:provider[1],donor:provider.groups.donor};
-    if(/\sвід\s/iu.test(delivered))continue;
+    if(provider && !match.groups.donor)return {quote,recipient,delivered:provider[1],donor:provider.groups.donor||provider.groups.institution};
+    if(/\sвід\s/iu.test(delivered)&&!/^ключі від /iu.test(delivered))continue;
     return match.groups.donor?{quote,recipient,delivered,donor:match.groups.donor}:{quote,recipient,delivered};
   }
 }
 // A relief shipment distributed by rescuers is not aid to those rescuers.
-const otherDestination=/(?<!\p{L})(?:школі|лікарні|дитсадку|університету|притулку|мешканцям|жителям|цивільним|постраждалим|людям|переселенцям|дітям|населенню|для\s+(?:потреб\s+)?(?:мешканців|жителів|цивільних|постраждалих|переселенців|населення|лікарні|школи|дітей))(?!\p{L})/iu;
+const otherDestination=/(?<!\p{L})(?:школі|лікарні|дитсадку|університету|притулку|мешканцям|жителям|цивільним|постраждалим|людям|переселенцям|дітям|населенню|(?:для|на потреби)\s+(?:(?:забезпечення|потреб|місцевих|місцевого|постраждалих|цивільного|мирних)\s+){0,2}(?:мешканців|жителів|цивільних|постраждалих|переселенців|населення|лікарні|школи|дітей|родин|людей))(?!\p{L})/iu;
 const rescueReceipt=/(?:рятувальники|вогнеборці|пожежники|ДСНС)(?:\s+[\p{L}’ʼ'-]+){0,3}\s+отрима(?:ли|ла|в|ло)(?!\p{L})|(?:переда|подарува)(?:ли|ла|в|ло|но)\s+(?:ДСНС|рятувальникам|вогнеборцям|пожежникам)(?!\p{L})|(?:рятувальникам|вогнеборцям|пожежникам)(?:\s+[\p{L}’ʼ'-]+){0,3}\s+(?:переда|подарува)(?:ли|ла|в|ло|но)(?!\p{L})|(?:donated|handed over).{1,100} to (?:the )?firefighters/iu;
 const procurement=/закуп|придба|тендер|за власні кошти|збір (?:коштів|на )|збирають кошти/iu;
+const promotion=/(?<!\p{L})(?:реклама|рекламн(?:ий матеріал|а публікація|их правах)|на правах реклами|купуйте|замовляйте|промокод|знижка|акційна ціна)(?!\p{L})/iu;
+const disputedRescue=/спростувал|спростовує|фейк|неправд|це не так(?!\p{L})|не відповідає дійсності|не підтверд|непідтверджен|підтвердження немає|передач[ауі] (?:скасова|відклада|відклали|не відбул)|лише у планах/iu;
 export function partnerDelivery(post,classified=false){
   if(!credible(post) || post.sample)return null;
   const lines=passages(post);
-  if(lines.some(line=>/спростувал|спростовує|фейк|неправдива інформація|не відповідає дійсності|не підтверд|непідтверджен|підтвердження немає/iu.test(line)))return null;
+  if(lines.some(line=>disputedRescue.test(line)||promotion.test(line)))return null;
   const labelled=lines.some(line=>/^(?:донор|партнер)\s*:\s*\S/iu.test(line));
   // A label alone must not override a denial or a promise in the prose.
-  const disputed=lines.some(line=>procurement.test(line) || /(?:переда|отрима|отримув|подару|дарува|donat|handed over)/iu.test(line)
-    && (unconfirmed.test(line) || /передадуть|передасть|отрима[єю]|подару[єю]|передати|подарувати|отримати/iu.test(line)));
+  const disputed=lines.some(line=>otherDestination.test(line)||procurement.test(line) || /(?:переда|отрима|одерж|вруч|надій|отримув|подару|дарува|donat|handed over)/iu.test(line)
+    && (unconfirmed.test(line) || /передадуть|передасть|отрима[єю]|подару[єю]|передати|подарувати|отримати|вручити|одержати|надійде/iu.test(line)));
   const disputedHeadlines=disputed?new Set(passages({title:post.title})):null;
   let fallback=null;
-  for(const quote of lines){
+  for(const [i,quote] of lines.entries()){
+    const next=lines[i+1]||'';
+    if(/^(?:його|її|їх|це обладнання|цю допомогу|отриман\p{L}* (?:обладнання|допомогу|техніку))\s+/iu.test(next) &&
+      /переда|відда|розда|достав|призначен/iu.test(next) && otherDestination.test(next))continue;
     if(!completedTransfer.test(quote) || unconfirmed.test(quote) || disputedHeadlines?.has(quote)
       || otherDestination.test(quote) || procurement.test(quote) || /…|\.{3}/iu.test(quote)
       || /(?:новин|повідомлення|запит|вітання|інформаці|слово|сигнал|пропозиці|обіцянк|запрошення|лист(?:а|и)?(?:\s|[.!]|$)|штраф|нагород|відзнак|подяк)/iu.test(quote))continue;
-    const sentence=quote.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u,'')
-      .replace(/^(?:сьогодні|вчора|учора)\s+/iu,'').replace(/[.!]+$/u,'');
+    const sentence=quote.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s•▪#]+/u,'')
+      .replace(/^(?:сьогодні|вчора|учора)[, ]+/iu,'')
+      .replace(/^\d{1,2} (?:січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня)[, ]+/iu,'').replace(/[.!]+$/u,'');
     const programme=communityVehicle.exec(sentence);
     if(programme && !disputed)return {quote,...programme.groups};
     const local=localTransfer(sentence,quote);
@@ -349,6 +399,44 @@ function usedRescueTool(line){
   if(!action)return false;
   const tool=rescueTool.exec(line.slice(action.index+action[0].length));
   return tool?.index===0 && /деблокув|визвол|пошук|рятуван|гасіння|евакуаці|оповіщення|сповіщувач|попередження про пожеж/iu.test(line);
+}
+// Match the device and the completed civil action in a single clause.
+// A phrase such as "за допомогою ... деблокували" is evidence even
+// when there is no separate verb meaning "used". Do not infer the actor
+// from an unrelated sentence, a photo credit, or a list of equipment.
+const crew=String.raw`(?:рятувальники|надзвичайники|вогнеборці|пожежники|(?:фахівці|бійці|працівники|співробітники) (?:ГУ )?ДСНС)(?: (?:ДСНС|[а-яіїєґ’-]+(?:щини|ччини)|Волині|Закарпаття|Буковини))?`;
+const accessSite=String.raw`(?:з (?:понівеченого |пошкодженого |деформованого )?(?:авто|автомобіля|автівки|машини|салону|підвалу|будинку|балкона) )?`;
+const equipmentUse=String.raw`(?:за допомогою|з допомогою|з використанням|використовуючи|застосувавши|скориставшись)`;
+const extractionTools=String.raw`(?:(?:спеціальн|гідравлічн|аварійно-рятувальн|рятувальн|акумуляторн)(?:ого|ий|их|і|им|ими) ){1,3}(?:інструмент(?:у|а|ів|ом|ами)?|ножиц(?:ь|і|ями)|обладнанням?|розтискач(?:а|ем|ів)?)`;
+const heightTools=String.raw`(?:автодрабин[уи]|автопідіймача?|автопідйомника?|(?:пожежн|висувн|триколінн|автомобільн)(?:ої|у) (?:авто)?драбин[уи]|колінчастого підіймача)`;
+const pumping=String.raw`(?:моторн(?:ої|их) помп(?:и)?|(?:пожежн(?:ої|их) )?мотопомп[иу]?|насосної станції)`;
+const rescueSearch=String.raw`(?:тепловізора?|тепловізійн(?:ої камери|у камеру)|дрон(?:а|у)? з тепловізором|пошукової камери|акустичного приладу|ехолота?)`;
+const fieldCases=[
+  [extractionTools,String.raw`(?:деблокували|вивільнили|визволили|дістали|звільнили|вирізали|вилучили)`],
+  [heightTools,String.raw`(?:врятували|евакуювали|зняли|спустили|вивели|дістали)`],
+  [pumping,String.raw`(?:відкачали|відкачано|відкачували)`],
+  [rescueSearch,String.raw`(?:знайшли|розшукали|виявили|відшукали|врятували)`],
+].map(([tool,action])=>{
+  const device=String.raw`${equipmentUse} ${tool}`;
+  const verb=String.raw`${accessSite}${action}(?!\p{L})`;
+  return {
+    // The final alternative starts with the action and ends at the device.
+    pattern:new RegExp(String.raw`(?<!\p{L})(?:(?:${crew},? ${accessSite}${device},?|${device},? ${crew}) ${verb}|${crew} ${action} [^,.;!?]{1,100} ${device}(?!\p{L}))`,'iu'),
+    official:new RegExp(String.raw`^${device},? ${verb}`,'iu'),
+    target:tool===pumping?/вод[иуа]|підтоплен/iu:/(?:воді[яї]|кермувальни|пасажир|постраждал|потерпіл|травмован|загибл|зникл|тіло|тіла|люд(?:ей|ин)|осіб|особу|чоловік|жін|дівчин|хлоп|дит|дітей|мешкан|турист|пенсіон|кота|собак)/iu,
+  };
+});
+const fieldDevice=/драбин|підіймач|підйомник|мотопомп|моторн.{0,8}помп|насосн.{0,8}станці|інструмент|ножиць|ножиці|розтискач|обладнання|тепловіз|пошукової камери|акустичного приладу|ехолот/iu;
+function equipmentInUse(line,origin){
+  if(!fieldDevice.test(line)||!/(?:допомогою|з використанням|використовуючи|застосувавши|скориставшись)/iu.test(line))return false;
+  if(/макет|навча|умовн|відпрацюва|демонстраці|показов|імітува|манекен|тренува|могли|можуть|тестов|ймовірно|начебто|…|\.{3}/iu.test(line))return false;
+  const clause=line.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s•▪#]+/u,'').replace(/\s+/gu,' ');
+  return fieldCases.some(({pattern,official,target})=>{
+    const match=pattern.exec(clause)||(origin==='dsns' && official.exec(clause));
+    if(!match)return false;
+    const tail=clause.slice(match.index+match[0].length).split(/[,;.!?]/u,1)[0];
+    return target.test(match[0]+' '+tail);
+  });
 }
 // A separate fire-service inventory can follow an explicit crew count below.
 // Ukrainian "робота" alone can mean work.
@@ -402,11 +490,42 @@ function serviceTechnology(line,origin){
   return /(?:застосунок|додаток) (?:[«“"][^»”"]{1,40}[»”"] )?(?:інформує|попереджає|сповіщає) про (?:небезпечні |стихійні |та |й )*(?:погодні|метеорологічні) явища/iu.test(line)
     || /(?:застосунок|додаток) [«“"]?(?:112 Ukraine|цеПогода)[»”"]? (?:отримав (?:важливі )?оновлення|оновлено)(?!\p{L})/iu.test(line);
 }
+// A weather alert capability is often listed several bullet points
+// after the product name. Match the official app, the list introduction
+// and the feature in order within one source field, retaining the literal.
+const weatherApp=/(?<!\p{L})(?:офіційний\s+)?(?:мобільний\s+)?(?:застосун(?:ок|ку|ка)|додат(?:ок|ку|ка))\s+(?:(?:від\s+)?(?:УкрГМЦ|Укргідрометцентру|Українського гідрометеорологічного центру)\s+)?[«“"„]?цеПогода(?!\p{L})[»”"]?/iu;
+const weatherList=/(?:[ув]\s+(?:цьому\s+)?(?:застосунку|додатку)|з\s+його\s+допомогою)\s+(?:ви\s+)?(?:можна|можете|зможете)(?:\s*[:–—-]|[ \t]*\n)/iu;
+const weatherAlert=/(?<!\p{L})отримувати\s+(?:офіційні\s+)?попередження\s+про\s+небезпечні\s+(?:(?:та|й|і)\s+стихійні\s+)?(?:погодні|метеорологічні)\s+явища(?!\p{L})/iu;
+function weatherFeature(post){
+  for(const value of articleFields(post)){
+    const product=weatherApp.exec(value);
+    if(!product)continue;
+    const start=product.index+product[0].length;
+    const intro=weatherList.exec(value.slice(start,start+350));
+    if(!intro)continue;
+    const list=start+intro.index+intro[0].length;
+    const alert=weatherAlert.exec(value.slice(list,list+1100));
+    if(!alert)continue;
+    const end=list+alert.index+alert[0].length;
+    const context=value.slice(Math.max(0,product.index-160),start+intro.index);
+    if(post.origin!=='dsns' && !/УкрГМЦ|Укргідрометцентр|Українськ\p{L}+\s+гідрометеорологічн\p{L}+\s+центр/iu.test(context))continue;
+    const between=value.slice(start,list+alert.index);
+    if(unconfirmed.test(value.slice(product.index,end+1)) || /неофіційн/iu.test(context) ||
+      /інш(?:ий|ому)|недоступн|застаріл|неофіційн|підпи(?:с|ш)|https?:\/\/|[«“"]/iu.test(between) ||
+      /(?:застосун|додат)[а-яіїєґ]+/iu.test(value.slice(list,list+alert.index)))continue;
+    // Long lists must not clip the actual alert text out of the excerpt.
+    return end-product.index<=350?value.slice(product.index,end):alert[0];
+  }
+}
 export function innovationQuote(post){
+  if(!credible(post)||post.sample)return;
   const lines=passages(post);
-  if(lines.some(line=>/спростувал|спростовує|фейк|неправдива інформація/iu.test(line)))return;
-  const single=lines.find(line=>(innovation.test(line) || usedRescueTool(line) || deployedRobot(line) || serviceTechnology(line,post.origin)) && !unconfirmed.test(line));
+  if(lines.some(line=>disputedRescue.test(line)||promotion.test(line)))return;
+  const single=lines.find(line=>!unconfirmed.test(line) &&
+    (innovation.test(line) || usedRescueTool(line) || deployedRobot(line) || serviceTechnology(line,post.origin) || equipmentInUse(line,post.origin)));
   if(single)return single;
+  const feature=weatherFeature(post);
+  if(feature)return feature;
   // Only pair a crew statement and an immediate equipment list within
   // one body paragraph. Never infer context from the title or another post.
   const body=articleFields(post,false).join('\n');
@@ -510,9 +629,13 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const observedComments=Object.create(null);
   for(const p of posts) {
     origins[p.origin]++;
+    const raw=originalById.get(p.id);
     const archived=commentEvidence?.get(p.id);
-    let observed=0;
-    if(archived)for(const at of archived.values())if(at<=end && (start===null || at>=start))observed++;
+    const counter=discussionCounts.get(archived);
+    const checked=publicationTime(raw.observed_at || raw.collected_at);
+    const applicable=counter && counter.checked<=end && (start===null || counter.checked>=start)
+      && (!p.commentsKnown || !Number.isFinite(checked) || counter.checked>=checked);
+    const observed=Math.max(observedReplies(raw,archived,start,end),applicable?counter.count:0);
     const commentFloor=observed>p.commentsCount;
     const comments=Math.max(p.commentsCount,observed);
     if(commentFloor)observedComments[p.id]=observed;
@@ -522,7 +645,6 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     row.posts++;
     // Sorted newest first. An uncertain publisher can contribute to the
     // volume but cannot serve as the source of the latest publication.
-    const raw=originalById.get(p.id);
     if(!row.last_post_id && raw.source_match!=='search_query_only' && raw.capture_mode!=='search_preview'
         && Number.isFinite(publicationTime(p.publishedAt)))row.last_post_id=p.id;
     if(p.likesKnown || p.commentsKnown || commentFloor){
@@ -616,7 +738,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         !evidence.officialCorrections.includes(p.id) && noticeQuote(raw,'informationNotices'))
       evidence.informationNotices.push(p.id);
     // International coverage often names a local rescue service rather than DSNS.
-    const civilProtection=relevant || germanInspection.test(body) || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    const civilProtection=relevant || germanInspection.test(body) || /рятувальник|надзвичайник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
     if(usable && a?.relevance?.value!==false){
       // Topic totals include every matching publication. The card limits
       // below and grouping of duplicate stories only affect the examples.
@@ -624,11 +746,12 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
         && partnerDelivery(raw,subject==='partners');
       const robot=rescueRobot.test(body);
       const search=searchInPolish.test(body);
-      const techCandidate=civilProtection || robot || search || subject==='innovation';
-      const quote=techCandidate && (robot || innovation.test(body) || serviceDevice.test(body) || rescueTool.test(body)) && innovationQuote(raw);
+      const weather=weatherApp.test(body);
+      const techCandidate=civilProtection || robot || search || weather || subject==='innovation';
+      const quote=techCandidate && (robot || weather || innovation.test(body) || serviceDevice.test(body) || rescueTool.test(body) || fieldDevice.test(body)) && innovationQuote(raw);
       const deployment=quote && robot && deployedRobot(quote);
       // A topic can count in the overview without proving a particular use.
-      const technology=quote && (deployment || civilProtection || subject==='innovation' || searchInPolish.test(quote));
+      const technology=quote && (deployment || civilProtection || subject==='innovation' || searchInPolish.test(quote) || weather && weatherAlert.test(quote));
       const match=literalTopics.find(([topic,pattern])=>pattern.test(body) &&
         (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
       if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);

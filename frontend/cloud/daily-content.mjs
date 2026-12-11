@@ -102,6 +102,61 @@ function serviceStatements(posts,events){
   return ids;
 }
 
+// Separate a documented project from a transfer of goods, and a crew
+// inventory from a novel technology. Only cite in-window original texts.
+const rejectedUse=/фейк|спростув|спростов|неправдив|не підтвер|не відповідає дійсності|нібито|начебто|рекламн|збір коштів|номер картки/iu;
+const unsupported=/(?<!\p{L})(?:не|якщо|можливо|нібито|начебто|плану\p{L}*|буде|будуть|могли|мають намір|просять|обіця\p{L}*)(?!\p{L})|\?/iu;
+const equipmentCount=/(?<![\d.,])([1-9]\d{0,3})\s+одиниц(?:я|ю|і|ь)\s+(?:спеціальної |пожежної |пожежно-рятувальної )?техніки(?!\p{L})/iu;
+const equipmentUse=/(?<!\p{L})(?:працювал[оиа]|залуч(?:или|ено|алось|илися|алися|али|алося)|задія(?:ли|но)|використа(?:ли|но)|гасили|ліквідовували)(?!\p{L})/iu;
+const campaign=/(?<!\p{L})(?:спец)?(?:про[єе]кт|кампані|програм|ініціатив|тренінг|кейс(?= [«“"]))\p{L}*/iu;
+const partnership=/(?<!\p{L})за (?:фінансової |технічної |організаційної )?підтримки\s+([^\s,.;:!?()]+)/iu;
+const completedProject=/(?<!\p{L})(?:створен\p{L}*|створили|створила|провели|відбувся|відбулася|розробили|реалізува(?:ли|ла|в)|реалізовано|впровадили|запустили|запустила|презентува(?:ли|ла|в)|здобу(?:в|ла|ли))(?!\p{L})/iu;
+function documentedSupport(posts){
+  const teams=[],projects=[],cases=new Set();
+  for(const post of posts){
+    if(!address(post.url))continue;
+    const fields=articleFields(post);
+    if(fields.some(v=>rejectedUse.test(v)))continue;
+    for(const raw of fields){
+      if(!/техніки|підтримки/iu.test(raw))continue;
+      const body=raw.replace(/\s+/gu,' ').trim();
+      if(post.origin!=='dsns' && !/ДСНС/iu.test(body))continue;
+      if(!teams.length && equipmentCount.test(body)){
+        for(const line of body.split(/(?<=[.!?])\s+|;\s*/u)){
+          const match=equipmentCount.exec(line);
+          if(!match || line.length>295 || !equipmentUse.test(line) || !/ДСНС|рятувальник|вогнебор/iu.test(line) ||
+             unsupported.test(line)||/навчан|відпрац|тренув|умовн|підготували|придбали|закупил|передал|подарув|отримал|…|\.\.\./iu.test(line))continue;
+          teams.push({id:post.id,quote:line});
+          break;
+        }
+      }
+      if(projects.length>=2 || !campaign.test(body))continue;
+      const support=partnership.exec(body);
+      if(!support || !/[А-ЯІЇЄҐA-Z]/u.test(support[1][0]))continue;
+      // Internal periods in an organization's name are common. Stay
+      // within one short, self-contained passage and require the office,
+      // project, named partner and action together.
+      const before=body.slice(Math.max(0,support.index-320),support.index);
+      const local=before.split(/(?<=[.!?])\s+(?=[А-ЯІЇЄҐа-яіїєґ0-9«“"])/u).at(-1);
+      if(!campaign.test(local))continue;
+      const start=support.index-local.length;
+      const rest=body.slice(support.index+support[0].length);
+      const stop=rest.search(/[.!?](?=\s|$)|\s[—–]\s/u);
+      const end=support.index+support[0].length+(stop<0?rest.length:stop+(rest[stop]===' '?0:1));
+      const passage=body.slice(start,end).trim().replace(/,$/u,'');
+      if(!passage || passage.length>420 || !/ДСНС/iu.test(passage) ||
+         unsupported.test(passage)||!completedProject.test(passage)||/…|\.\.\.|https?:|підтримки населення/iu.test(passage))continue;
+      const name=passage.match(/[«“"]([^»”"]{4,80})[»”"]/u)?.[1];
+      const key=(support[1]+' '+(name||passage)).toLowerCase().replace(/[^\p{L}\d]+/gu,' ');
+      if(cases.has(key))continue;
+      cases.add(key);
+      projects.push({id:post.id,quote:passage});
+    }
+    if(teams.length&&projects.length===2)break;
+  }
+  return {teams,projects};
+}
+
 // The caller has already de-duplicated archive revisions and applied the
 // exact rolling cutoff. The same archive remains the sole basis for totals.
 export function dailyContent(rows,selection,start,end,partial,people,score){
@@ -128,7 +183,7 @@ export function dailyContent(rows,selection,start,end,partial,people,score){
   }
   const speakers=dailySpeakers(people,byId,refs);
   const statements=speakers.length?[]:serviceStatements(posts,events);
-  return {events,references:refs,speakers,statements};
+  return {events,references:refs,speakers,statements,...documentedSupport(posts)};
 }
 
 // Project the selected examples into the existing slots. The original
