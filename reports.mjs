@@ -354,14 +354,17 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       let editRevision=0, generationRequest=null, latestGeneration=null;
       const capture=()=>{
         if(userDraft && ready && active)
-          draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited};
+          draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited,approvedAt:active.approvedAt};
       };
-      const incomplete=()=>!!active && !active.manual && !!(!active.report.statistics.posts || active.interim || active.snapshot.partial ||
-        active.snapshot.live_degraded || active.report.coverage==='partial');
+      const hasPreview=()=>ready && !!active && (active.manual || active.report.statistics.posts>0);
+      const canExport=()=>hasPreview() && (!active.manual || active.edited);
+      const partial=()=>active?.report.coverage==='partial';
+      const partialLabel='Часткова довідка. Враховано лише завантажені публікації.';
+      const exportNotice=()=>partial()?'Часткову довідку затверджено. Розпочато завантаження JSON.':
+        'Довідку затверджено. Розпочато завантаження JSON.';
       const updateActions=()=>{
-        const pending=!ready || !active || incomplete();
-        approve.disabled=pending || (active.manual && !active.edited);
-        print.disabled=pending;
+        print.disabled=!hasPreview();
+        approve.disabled=!canExport();
       };
       const editState=()=>{
         edit.disabled=!ready;
@@ -387,6 +390,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         if(!doc.documentElement.hasAttribute('data-editor-fields')) {
           [...doc.body.querySelectorAll('*')].forEach((el,index)=>{
             if(el.closest('script,style,svg,template,.tone-plots'))return;
+            if(partial() && el.matches('.period,.edition'))return;
             if(!el.children.length) {
               if(el.textContent.trim() || el.matches('td,th,[data-report-field]'))
                 el.dataset.reportField='field-'+index;
@@ -406,6 +410,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         if(!doc.getElementById('report-edit-style')) {
           const style=doc.createElement('style');style.id='report-edit-style';
           style.textContent='[contenteditable="plaintext-only"]{outline:1px dashed #687e99;cursor:text;min-width:1ch}[contenteditable="plaintext-only"]:focus{outline:2px solid #175cd3;background:#fff;color:#172b4d}';
+          // The screen footer is hidden on paper. Keep coverage on every printed page.
+          if(partial())style.textContent+='@page { @bottom-left { content:"ARGUS   /   Часткова довідка" } }';
           doc.head.append(style);
         }
         frame.srcdoc=doc.documentElement.outerHTML;frame.hidden=false;
@@ -469,6 +475,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
                 commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
             }
             const sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
+            if(interim)recent.partial=true;
             const selection={period:PERIODS.daily,platform:'all',region:'all',dsns:false};
             const report=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
             // The generation timestamp is independent of a historical cutoff.
@@ -521,11 +528,11 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               }).catch(failed);
             }
           }
-          else if(current===session && title.isConnected && editRevision!==revision){
+          else if(current===session && title.isConnected && editRevision!==revision && active?.status!=='approved'){
             if(generated)generated.interim=false;
             notice.textContent='Збережено відредаговану чернетку.';
           }
-        }catch(e){if(current===session && title.isConnected && !completedFromWorkspace){
+        }catch(e){if(current===session && title.isConnected && !completedFromWorkspace && editRevision===revision){
           if(generated){generated.interim=false;generated.inputs={...generated.inputs,warning:e.message};}
           notice.textContent=e.message;
         }} finally {
@@ -539,7 +546,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Затвердити та завантажити';
         const {inputs,report,doc}=generated;
         const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
-        active={report,snapshot:inputs.snapshot,interim:generated.interim,digest,status:draft?.status||'draft'};
+        active={report,snapshot:inputs.snapshot,digest,status:draft?.status||'draft',approvedAt:draft?.approvedAt};
         userDraft=!!draft;
         if(!report.statistics.posts){
           notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':
@@ -551,7 +558,12 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const html=draft?.html||doc.documentElement.outerHTML;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
         notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||(inputs.analysis?.incomplete?'Завантажено частину перевірених оцінок.':'');
-        if(incomplete())notice.textContent+=(notice.textContent?' ':'')+'Друк і затвердження стануть доступні після завантаження повного архіву.';
+        if(partial()){
+          if(draft)notice.textContent=partialLabel;
+          notice.textContent+=(notice.textContent?' ':'')+(active.status==='approved'?
+            'Цю версію затверджено. Щоб оновити дані, згенеруйте довідку знову.':
+            'Друк доступний. Затвердження часткової довідки потребує підтвердження.');
+        }
       };
       const openDaily=()=>{
         if(generated){showGenerated();return;}
@@ -559,7 +571,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const currentForm=()=>session===current && title.isConnected && seq===request && !generated;
         loadTemplate().then(doc=>{
           if(!currentForm())return;
-          active={manual:true,edited:!!draft?.edited,status:draft?.status||'draft',snapshot:{items:[]},digest:null,
+          active={manual:true,edited:!!draft?.edited,status:draft?.status||'draft',approvedAt:draft?.approvedAt,snapshot:{items:[]},digest:null,
             report:{template:'daily',origin:'manual',evidence:{}}};
           userDraft=!!draft;
           show(draft?new DOMParser().parseFromString(draft.html,'text/html'):cleanTemplate(doc,'daily'),seq);
@@ -571,17 +583,18 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       const edit=button(tools,'Редагувати',()=>{
         if(!ready || !active)return;
         if(active.status==='approved'){
-          active.status='draft';approve.textContent='Затвердити та завантажити';
+          active.status='draft';active.approvedAt=null;approve.textContent='Затвердити та завантажити';
+          notice.textContent=partial()?partialLabel:'';
         }
         editRevision++;userDraft=true;editable=!editable;editState();capture();
       });
-      const print=button(tools,'Друк',()=>{if(ready && !incomplete())frame.contentWindow.print();});
-      const approve=button(tools,'Затвердити та завантажити',()=>{
-        if(!active||!ready||incomplete())return;
+      const print=button(tools,'Друк',()=>{
+        if(!hasPreview())return;
+        try{frame.contentWindow.print();}
+        catch{notice.textContent='Не вдалося відкрити вікно друку. Спробуйте ще раз.';}
+      });
+      const download=approvedAt=>{
         const doc=frame.contentDocument;
-        // Approval records review of the complete draft, including visibly
-        // unresolved fields; no AI inference is promoted to a verified fact.
-        editRevision++;userDraft=true;active.status='approved';editable=false;editState();capture();
         const sourceIds=new Set([...(active.report.daily?.statements||[]),
           ...Object.values(active.report.platform_metrics||{}).map(row=>row.last_post_id).filter(Boolean),
           ...(active.report.daily?.speakers||[]).flatMap(s=>s.ids).filter(id=>!String(id).startsWith('citation:')),
@@ -593,15 +606,37 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           ...(active.report.speakers||[]).flatMap(s=>s.ids),
           ...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),
           ...(active.report.recent||[])]);
-        const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
+        const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:approvedAt,
+          ...(partial()?{coverage:'partial',coverage_note:partialLabel}:{}),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
           sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
             .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at || p.publishedAt,
               text:[p.text,p.content,p.title].find(value=>typeof value==='string'&&value.trim())})),
           unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].filter(e=>!e.closest('[hidden]') && e.getClientRects().length).map(e=>e.dataset.reportField||e.className)};
         const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));
-        const a=el('a');a.href=url;a.download='argus-report-reviewed.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-        notice.textContent='Довідку завантажено.';
+        const a=el('a');a.href=url;
+        a.download=partial()?'argus-report-reviewed-partial.json':'argus-report-reviewed.json';
+        a.hidden=true;document.body.append(a);
+        try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+      };
+      const approve=button(tools,'Затвердити та завантажити',()=>{
+        if(!canExport())return;
+        if(partial() && active.status!=='approved' && !window.confirm(
+          partialLabel+' Після завантаження повного архіву показники можуть змінитися.\n\n'+
+          'Затвердити поточну версію та завантажити JSON з позначкою «Часткова довідка»?'))return;
+        const wasEditing=editable, approvedAt=active.approvedAt || new Date().toISOString();
+        editable=false;editState();
+        try{download(approvedAt);}
+        catch{
+          editable=wasEditing;editState();
+          notice.textContent='Не вдалося завантажити файл. Спробуйте ще раз.';
+          return;
+        }
+        // Freeze the displayed version only after dispatching the download.
+        // Shared archive reads may continue, but cannot replace a reviewed copy.
+        editRevision++;userDraft=true;active.status='approved';active.approvedAt=approvedAt;capture();
+        generationRequest?.abort();
+        notice.textContent=exportNotice();
         approve.textContent='Завантажити затверджену довідку';
       });
       edit.disabled=approve.disabled=print.disabled=true;
