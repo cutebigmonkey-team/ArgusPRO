@@ -19,6 +19,40 @@ test('publisher metrics sum available observations with honest coverage, includi
   }
 });
 
+test('daily text tone follows the matched Kyiv dates even when all DSNS scores are inapplicable',()=>{
+  const items=[
+    {...row,text:'Дякую вам за допомогу!'},{...row,id:'unknown'},
+    {...row,id:'later',published_at:'2026-10-28T09:00:00Z',text:'Відомо про загибель двох людей.'},
+    {...row,id:'undated',published_at:'',observed_at:row.published_at,
+      text:'Верховна Рада України ухвалила закон про внесення змін до бюджету.'},
+    {...row,id:'excluded',origin:'dsns'}
+  ];
+  const analysis={assessments:{[row.id]:{status:'completed',version:'argus-dsns-v1',
+    assessments:{sentiment:{value:'not_applicable'}}}}};
+  const prepared={totalPosts:4,undatedPosts:1,postsByDay:[{date:'2026-10-25',posts:3}],
+    platformBreakdown:[{platform:'rss',count:4}],postToneByDay:[{date:'2026-10-25',positive:3}]};
+  const expected=[
+    {date:'2026-10-26',positive:1,neutral:0,negative:0,unclassified:1},
+    {date:'2026-10-27',positive:0,neutral:0,negative:0,unclassified:0},
+    {date:'2026-10-28',positive:0,neutral:0,negative:1,unclassified:0},
+  ];
+  for(const published of [null,{summaries:{'["general","","",""]':prepared}}]){
+    const read=createWorkspaceData({items},analysis,[],published);
+    const summary=JSON.parse(read('/api/analytics/summary?origin=general')).body;
+    assert.equal(summary.aggregation.mode,published?'cloud':'verified_archive');
+    assert.deepEqual(summary.postTone,{positive:1,neutral:1,negative:1,unclassified:1});
+    assert.deepEqual(summary.postToneByDay,expected);
+    assert.equal(summary.undatedPosts,1);
+    assert.equal(summary.ai.sentimentNotApplicable,1);
+    assert.deepEqual(summary.sentiment,{positive:0,neutral:0,negative:0});
+    assert.deepEqual(summary.postsByDay.map(d=>[d.date,d.posts,d.positive+d.neutral+d.negative]),
+      [['2026-10-26',2,0],['2026-10-27',0,0],['2026-10-28',1,0]]);
+    const filtered=JSON.parse(read('/api/analytics/summary?origin=general&from=2026-10-27&to=2026-10-28')).body;
+    assert.deepEqual(filtered.postToneByDay,expected.slice(1));
+    assert.equal(filtered.totalPosts,1);
+  }
+});
+
 test('LIVE overlay preserves unchanged assessments, rejects edited content even with the same base digest',async()=>{
   const original={...row,engagement:{views:4,likes:2}};
   const a={snapshot_sha256:'a'.repeat(64),assessments:{[row.id]:{status:'completed',content_sha256:hash(JSON.stringify(sorted(original)))}},reports:[{}]};
@@ -45,6 +79,7 @@ test('a new isolated publication increments totals exactly once and empty period
   assert.equal(summary([row,{...row,id:'test:2'},row]).totalPosts,2);
   const empty=JSON.parse(createWorkspaceData({items:[row]})('/api/analytics/summary?from=2027-01-01')).body;
   assert.equal(empty.totalPosts,0);assert.equal(empty.totalViews,null);assert.deepEqual(empty.postsByDay,[]);
+  assert.deepEqual(empty.postToneByDay,[]);
 });
 
 test('Drive reads TypeSafe for a live snapshot and retries a temporary archive outage',async()=>{
@@ -425,10 +460,13 @@ function quickFixture(){
 }
 test('the initial overview only serves whole feeds for the checked revision, without inferred AI scores',()=>{
   const {pointer,doc}=quickFixture();
+  delete doc.summaries.general.postToneByDay;
   const read=overviewReader(pointer,doc);
   const summary=q=>JSON.parse(read('/api/analytics/summary?'+q));
   const body=summary('origin=general&includeUnmarked=1&platform=all&category=all').body;
   assert.equal(body.totalViews,100);assert.equal(body.overview,true);assert.equal(body.ai,undefined);
+  assert.deepEqual(body.postTone,doc.summaries.general.postTone);
+  assert.equal(body.postToneByDay,undefined);
   assert.equal(summary('origin=dsns').body.totalInteractions,4);
   for(const q of ['origin=general','origin=dsns&unit=unknown','origin=dsns&from=2026-11-01','origin=dsns&platform=rss'])
     assert.equal(summary(q).status,503);

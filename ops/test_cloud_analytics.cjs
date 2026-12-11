@@ -60,20 +60,53 @@ const root=path.resolve(__dirname,'..');
    assert.equal(await page.locator('.kpi-card__value').nth(index).innerText(),views);
    assert.equal(await page.evaluate(()=>ArgusCloud.archiveSnapshot().phase),'loading');
   }
+  const card=title=>page.locator('.analytics-card').filter({has:page.getByText(title,{exact:true})});
+  const toneTrend=card('Тональність постів у динаміці'),toneTotal=card('Тональність (загальна)');
+  const dsnsTrend=card('Ставлення до ДСНС у динаміці'),dsnsTotal=card('Ставлення до ДСНС (TypeSafe)');
   await page.evaluate(()=>{
+   window.toneSamples=['Дуже дякую за чудову роботу! Ви найкращі!',
+    'Верховна Рада України ухвалила закон про внесення змін до бюджету.',
+    'Це ганьба і повний жах! Огидно!','Тест'];
+   testItems=[{...readyTestItems[0],text:toneSamples[0]},readyTestItems[1]];
+   rebuild();
    const prior=testResponse;
    testResponse=path=>{
     const data=JSON.parse(prior(path));
-    if(path.startsWith('/api/analytics/summary'))data.body.overview=true;
+    if(path.startsWith('/api/analytics/summary')){
+     data.body.overview=true;
+     delete data.body.postToneByDay;
+    }
     return JSON.stringify(data);
    };
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert.equal(await page.locator('.kpi-card__value').nth(2).innerText(),'120');
   assert.equal(await page.getByRole('button',{name:'Весь час',exact:true}).count(),0);
-  assert((await page.locator('body').innerText()).includes('Завантажуємо оцінки TypeSafe'));
+  assert((await toneTrend.innerText()).includes('Завантажуємо тональність за днями'));
+  assert.equal(await toneTrend.locator('.area-chart__svg').count(),0);
+  assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(1)','(0)','(0)']);
+  // A single publication day, 103 model ratings and no applicable TypeSafe ratings.
   await page.evaluate(()=>{
-   testViewReady=false;testItems=readyTestItems;testArchivePhase='ready';rebuild();
+   testItems=Array.from({length:272},(_,i)=>({...readyTestItems[0],id:'tone:'+i,
+    text:toneSamples[i<6?0:i<69?1:i<103?2:3]}));
+   testAnalysis={assessments:Object.fromEntries(testItems.slice(0,22).map(({id})=>[id,{
+    status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value:'not_applicable'}}
+   }]))};
+   rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  assert((await toneTotal.innerText()).includes('Визначено для 103 із 272'));
+  assert((await toneTotal.innerText()).includes('без оцінки — 169'));
+  assert((await page.locator('body').innerText()).includes('не застосовується до ДСНС — 22'));
+  assert.equal(await dsnsTotal.count(),0);
+  assert.equal(await dsnsTrend.count(),0);
+  assert(await toneTotal.locator('.donut-chart__svg svg').isVisible());
+  assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(6)','(63)','(34)']);
+  assert.deepEqual(await toneTotal.locator('.analytics-donut-row__pct').allTextContents(),['5.8%','61.2%','33.0%']);
+  assert.equal(await toneTrend.locator('.area-chart__svg circle:not(.area-chart__dot)').count(),3);
+  await toneTrend.locator('.area-chart__capture').hover();
+  assert.deepEqual(await toneTrend.locator('.area-chart__tooltip-value').allTextContents(),['6','63','34']);
+  await page.evaluate(()=>{
+   testViewReady=false;testItems=readyTestItems;testAnalysis=null;testArchivePhase='ready';rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert(!(await page.locator('body').innerText()).includes('Завантаження аналітики...'));
@@ -99,32 +132,31 @@ const root=path.resolve(__dirname,'..');
   });
   const allAssessedText=await page.locator('body').innerText();
   assert(allAssessedText.includes('Оцінено дописів — 1. Тональність визначено для 0 із 2. Без визначеної тональності — 2 (не оцінено — 1, невизначено — 0, не застосовується до ДСНС — 1).'));
-  assert(allAssessedText.includes('Немає позитивних, нейтральних або негативних оцінок'));
+  assert((await toneTotal.innerText()).includes('Немає оцінок загального тону'));
   assert(!allAssessedText.includes('Немає перевірених оцінок тональності'));
   assert(allAssessedText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
   assert(allAssessedText.includes('Загальний тон текстів (оцінка моделі)'));
   assert(allAssessedText.includes('Ставлення до ДСНС за TypeSafe'));
-  assert.equal(await page.locator('.analytics-card').filter({hasText:'Тональність (загальна)'}).locator('.analytics-donut-row').count(),0);
+  assert.equal(await toneTotal.locator('.analytics-donut-row').count(),0);
   await page.evaluate(()=>{
-   const extra=['positive','neutral','negative',null].map((value,i)=>{
+   const extra=['negative','neutral','negative',null].map((value,i)=>{
     const id='isolated:mixed-'+i;
     testAnalysis.assessments[id]={status:'completed',version:'argus-dsns-v1',assessments:{sentiment:{value}}};
-    const row={...testItems[0],id,text:['Дуже дякую за чудову роботу! Ви найкращі!',
-      'Верховна Рада України ухвалила закон про внесення змін до бюджету.',
-      'Це ганьба і повний жах! Огидно!','Тест'][i]};
+    const row={...testItems[0],id,text:toneSamples[i]};
     if(i===2)delete row.origin;
     return row;
    });
    testItems=readyTestItems.concat(extra);
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
-  const mixed=page.locator('.analytics-card').filter({hasText:'Тональність (загальна)'});
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'6');
-  assert((await mixed.innerText()).includes('Оцінено дописів — 5. Тональність визначено для 3 із 6. Без визначеної тональності — 3 (не оцінено — 1, невизначено — 1, не застосовується до ДСНС — 1).'));
-  assert((await mixed.innerText()).includes('Позитивних — 1, нейтральних — 1, негативних — 1, без оцінки — 3.'));
-  assert.deepEqual(await mixed.locator('.analytics-donut-row__value').allTextContents(),['(1)','(1)','(1)']);
+  assert((await page.locator('body').innerText()).includes('Оцінено дописів — 5. Тональність визначено для 3 із 6. Без визначеної тональності — 3 (не оцінено — 1, невизначено — 1, не застосовується до ДСНС — 1).'));
+  assert((await toneTotal.innerText()).includes('Позитивних — 1, нейтральних — 1, негативних — 1, без оцінки — 3.'));
+  assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(1)','(1)','(1)']);
+  assert.deepEqual(await dsnsTotal.locator('.analytics-donut-row__value').allTextContents(),['(0)','(1)','(2)']);
+  assert.equal(await dsnsTrend.locator('.area-chart__svg path').count(),2);
   await page.evaluate(()=>{
-   testItems=readyTestItems;
+   testItems=readyTestItems.map(row=>row.origin==='dsns'?{...row,text:toneSamples[2]}:row);
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   await page.getByRole('button',{name:'ДСНС',exact:true}).click();
@@ -135,6 +167,11 @@ const root=path.resolve(__dirname,'..');
    if(['Тональність','Тематики'].includes(name)){
     assert(body.includes('Оцінено дописів — 1. Тональність визначено для 0 із 1. Без визначеної тональності — 1 (не оцінено — 0, невизначено — 0, не застосовується до ДСНС — 1).'));
     assert(!body.includes('Немає перевірених оцінок тональності'));
+   }
+   if(name==='Тональність'){
+    assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(0)','(0)','(1)']);
+    assert.equal(await toneTrend.locator('.area-chart__svg path').count(),1);
+    assert.equal(await dsnsTotal.count(),0);
    }
    if(name==='Тематики')assert(body.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
    if(name==='Пости')assert(body.includes('Немає даних про взаємодії'));

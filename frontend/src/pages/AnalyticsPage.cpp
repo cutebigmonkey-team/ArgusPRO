@@ -36,10 +36,22 @@ val g_main = val::undefined();
 bool g_loading = true;
 bool g_error = false;
 
+struct ToneCounts
+{
+    long positive = 0, neutral = 0, negative = 0;
+    long classified() const { return positive + neutral + negative; }
+};
+
+ToneCounts readTone(const nlohmann::json &data)
+{
+    return {models::jsonLong(data, "positive"), models::jsonLong(data, "neutral"), models::jsonLong(data, "negative")};
+}
+
 struct DayBucket
 {
     std::string date;
-    long posts = 0, positive = 0, neutral = 0, negative = 0;
+    long posts = 0;
+    ToneCounts tone;
 };
 struct PlatformCount
 {
@@ -67,16 +79,15 @@ struct AnalyticsSummary
     bool partial = false, overview = false;
     long totalPosts = 0, uniqueSources = 0;
     long long totalViews = 0, totalInteractions = 0, totalComments = 0;
-    long positive = 0, neutral = 0, negative = 0;
+    ToneCounts postTone, sentiment;
     long undatedPosts = 0;
     nlohmann::json metricCoverage = nlohmann::json::object();
-    std::vector<DayBucket> postsByDay;
+    std::vector<DayBucket> postsByDay, postToneByDay;
     std::vector<PlatformCount> platformBreakdown;
     std::vector<RegionCount> regionBreakdown;
     std::vector<SourceCount> topSources;
     std::vector<TopPost> topPosts;
     nlohmann::json ai = nlohmann::json::object();
-    nlohmann::json postTone = nlohmann::json::object();
     nlohmann::json topics = nlohmann::json::array();
     nlohmann::json topicSentiment = nlohmann::json::array();
 };
@@ -168,7 +179,7 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
     s.partial = body.value("partial", false);
     s.overview = body.value("overview", false);
     if (body.contains("ai")) s.ai = body["ai"];
-    if (body.contains("postTone") && body["postTone"].is_object()) s.postTone = body["postTone"];
+    if (body.contains("postTone")) s.postTone = readTone(body["postTone"]);
     if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
     if (body.contains("topicSentiment") && body["topicSentiment"].is_array()) s.topicSentiment = body["topicSentiment"];
     else s.topicSentiment = s.topics;
@@ -179,18 +190,13 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
     s.totalViews = metricValue(body, "totalViews");
     s.totalInteractions = metricValue(body, "totalInteractions");
     s.totalComments = metricValue(body, "totalComments");
-    if (body.contains("sentiment"))
-    {
-        const auto &sent = body["sentiment"];
-        s.positive = models::jsonLong(sent, "positive");
-        s.neutral = models::jsonLong(sent, "neutral");
-        s.negative = models::jsonLong(sent, "negative");
-    }
+    if (body.contains("sentiment")) s.sentiment = readTone(body["sentiment"]);
     if (body.contains("postsByDay"))
         for (const auto &d : body["postsByDay"])
-            s.postsByDay.push_back({models::jsonStr(d, "date"), models::jsonLong(d, "posts"),
-                                     models::jsonLong(d, "positive"), models::jsonLong(d, "neutral"),
-                                     models::jsonLong(d, "negative")});
+            s.postsByDay.push_back({models::jsonStr(d, "date"), models::jsonLong(d, "posts"), readTone(d)});
+    if (body.contains("postToneByDay") && body["postToneByDay"].is_array())
+        for (const auto &d : body["postToneByDay"])
+            s.postToneByDay.push_back({models::jsonStr(d, "date"), 0, readTone(d)});
     if (body.contains("platformBreakdown"))
         for (const auto &p : body["platformBreakdown"])
             s.platformBreakdown.push_back({models::jsonStr(p, "platform"), models::jsonLong(p, "count")});
@@ -328,7 +334,7 @@ val legendDotsRow(const std::vector<std::pair<std::string, std::string>> &items)
 std::string assessmentCoverage(const AnalyticsSummary &summary)
 {
     if (!summary.ai.contains("assessed")) return "";
-    const long classified = summary.positive + summary.neutral + summary.negative;
+    const long classified = summary.sentiment.classified();
     const long unassessed = models::jsonLong(summary.ai, "unassessed");
     const long uncertain = models::jsonLong(summary.ai, "sentimentUncertain");
     const long notApplicable = models::jsonLong(summary.ai, "sentimentNotApplicable");
@@ -339,19 +345,15 @@ std::string assessmentCoverage(const AnalyticsSummary &summary)
         ", не застосовується до ДСНС — " + fmtInt(notApplicable) + ").";
 }
 
-// Report the local text estimate separately from the target-specific chart.
 void appendPostTone(val card, const AnalyticsSummary &summary)
 {
+    if (!summary.totalPosts) return;
     const auto &tone = summary.postTone;
-    if (tone.empty() || !summary.totalPosts) return;
-    const long without = models::jsonLong(tone, "unclassified");
     val caption = dom::createEl("div", "analytics-legend");
     dom::setText(caption, "Загальний тон текстів (оцінка моделі). Визначено для " +
-        fmtInt(summary.totalPosts - without) + " із " + fmtInt(summary.totalPosts) +
-        ". Позитивних — " + fmtInt(models::jsonLong(tone, "positive")) +
-        ", нейтральних — " + fmtInt(models::jsonLong(tone, "neutral")) +
-        ", негативних — " + fmtInt(models::jsonLong(tone, "negative")) +
-        ", без оцінки — " + fmtInt(without) + ".");
+        fmtInt(tone.classified()) + " із " + fmtInt(summary.totalPosts) +
+        ". Позитивних — " + fmtInt(tone.positive) + ", нейтральних — " + fmtInt(tone.neutral) +
+        ", негативних — " + fmtInt(tone.negative) + ", без оцінки — " + fmtInt(summary.totalPosts - tone.classified()) + ".");
     dom::appendChild(card, caption);
 }
 
@@ -362,14 +364,6 @@ void appendAssessmentCoverage(val card, const AnalyticsSummary &summary)
     val caption = dom::createEl("div", "analytics-legend");
     dom::setText(caption, text);
     dom::appendChild(card, caption);
-}
-
-val emptySentiment(const AnalyticsSummary &summary)
-{
-    if (summary.overview) return components::emptyState("Завантажуємо оцінки TypeSafe…", "");
-    return components::emptyState(models::jsonLong(summary.ai,"assessed") > 0
-        ? "Немає позитивних, нейтральних або негативних оцінок щодо ДСНС"
-        : "Немає перевірених оцінок тональності щодо ДСНС", assessmentCoverage(summary));
 }
 
 std::string topicSentimentText(const nlohmann::json &topic)
@@ -412,6 +406,73 @@ val donutWithCustomLegend(const std::vector<components::ChartSlice> &slices, dou
     dom::appendChild(wrap, svgOnly);
     dom::appendChild(wrap, legend);
     return wrap;
+}
+
+// General tone and attitude towards DSNS have different denominators.
+// Keep each chart pair on a single metric, including during the overview.
+void appendToneCharts(val container, const AnalyticsSummary &summary, bool targetSpecific)
+{
+    const bool model = deployment::cloud && !targetSpecific;
+    const auto &counts = model ? summary.postTone : summary.sentiment;
+    const auto &days = model ? summary.postToneByDay : summary.postsByDay;
+    const long total = counts.classified();
+    val row = dom::createEl("div", "analytics-grid analytics-grid--main-2 analytics-tone");
+    val trend = cardBegin(targetSpecific ? "Ставлення до ДСНС у динаміці" : "Тональність постів у динаміці");
+    val overall = cardBegin(targetSpecific ? "Ставлення до ДСНС (TypeSafe)" : "Тональність (загальна)");
+    if (model) appendPostTone(overall, summary);
+    if (targetSpecific) appendAssessmentCoverage(overall, summary);
+
+    long dated = 0;
+    for (const auto &day : days) dated += day.tone.classified();
+    const std::string empty = summary.totalPosts ? "Немає оцінок загального тону" : "Даних за вибраний період немає";
+    if (dated > 0)
+    {
+        dom::appendChild(trend, legendDotsRow({{"#22C55E", "Позитивні"}, {"#94A3B8", "Нейтральні"}, {"#EF4444", "Негативні"}}));
+        std::vector<std::string> labels;
+        std::vector<double> pos, neu, neg;
+        for (const auto &day : days)
+        {
+            labels.push_back(dmy(day.date));
+            pos.push_back(day.tone.positive);
+            neu.push_back(day.tone.neutral);
+            neg.push_back(day.tone.negative);
+        }
+        dom::appendChild(trend, components::areaChart(labels, {{"Позитивні", "#22C55E", pos, false},
+                                                               {"Нейтральні", "#94A3B8", neu, false},
+                                                               {"Негативні", "#EF4444", neg, false}}, false, 260));
+        if (dated < total)
+        {
+            val note = dom::createEl("div", "analytics-legend");
+            dom::setText(note, "Оцінені дописи без дати публікації враховано лише в підсумку — " + fmtInt(total - dated) + ".");
+            dom::appendChild(trend, note);
+        }
+    }
+    else
+    {
+        const std::string message = summary.overview ? "Завантажуємо тональність за днями…" :
+            total ? "Немає оцінених дописів із датою публікації" : empty;
+        dom::appendChild(trend, components::emptyState(message, ""));
+    }
+
+    if (total > 0)
+    {
+        dom::appendChild(overall, donutWithCustomLegend({{"Позитивні", static_cast<double>(counts.positive), "#22C55E"},
+                                                        {"Нейтральні", static_cast<double>(counts.neutral), "#CBD5E1"},
+                                                        {"Негативні", static_cast<double>(counts.negative), "#EF4444"}}, total));
+    }
+    else dom::appendChild(overall, components::emptyState(empty, ""));
+    dom::appendChild(row, trend);
+    dom::appendChild(row, overall);
+    dom::appendChild(container, row);
+}
+
+void renderTone(val container, const AnalyticsSummary &summary)
+{
+    appendToneCharts(container, summary, false);
+    if (deployment::cloud && summary.sentiment.classified() > 0)
+        appendToneCharts(container, summary, true);
+    else if (g_tab == "dsns")
+        appendAssessmentCoverage(container, summary);
 }
 
 // ---------------------------------------------------------------- "Всі пости"
@@ -534,50 +595,7 @@ void renderAllPostsTab(val container)
     dom::appendChild(chartsRow, platCard);
     dom::appendChild(container, chartsRow);
 
-    val sentRow = dom::createEl("div", "analytics-grid analytics-grid--main-2");
-    val sentDynCard = cardBegin("Тональність постів у динаміці");
-    dom::appendChild(sentDynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-    if (g_allSummary.postsByDay.empty() || g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative == 0)
-    {
-        dom::appendChild(sentDynCard, emptySentiment(g_allSummary));
-    }
-    else
-    {
-        appendAssessmentCoverage(sentDynCard, g_allSummary);
-        std::vector<std::string> labels;
-        std::vector<double> pos, neu, neg;
-        for (const auto &d : g_allSummary.postsByDay)
-        {
-            labels.push_back(dmy(d.date));
-            pos.push_back(static_cast<double>(d.positive));
-            neu.push_back(static_cast<double>(d.neutral));
-            neg.push_back(static_cast<double>(d.negative));
-        }
-        dom::appendChild(sentDynCard, components::areaChart(labels,
-                                                              {{"Позитивні", "#22C55E", pos, false},
-                                                               {"Нейтральні", "#94A3B8", neu, false},
-                                                               {"Негативні", "#EF4444", neg, false}},
-                                                              false, 260));
-    }
-    dom::appendChild(sentRow, sentDynCard);
-
-    val sentTotalCard = cardBegin("Тональність (загальна)");
-    appendPostTone(sentTotalCard, g_allSummary);
-    const long sentTotal = g_allSummary.positive + g_allSummary.neutral + g_allSummary.negative;
-    if (sentTotal <= 0)
-    {
-        dom::appendChild(sentTotalCard, emptySentiment(g_allSummary));
-    }
-    else
-    {
-        appendAssessmentCoverage(sentTotalCard, g_allSummary);
-        std::vector<components::ChartSlice> slices = {{"Позитивні", static_cast<double>(g_allSummary.positive), "#22C55E"},
-                                                        {"Нейтральні", static_cast<double>(g_allSummary.neutral), "#CBD5E1"},
-                                                        {"Негативні", static_cast<double>(g_allSummary.negative), "#EF4444"}};
-        dom::appendChild(sentTotalCard, donutWithCustomLegend(slices, static_cast<double>(sentTotal)));
-    }
-    dom::appendChild(sentRow, sentTotalCard);
-    dom::appendChild(container, sentRow);
+    renderTone(container, g_allSummary);
 
     val topicsRow = dom::createEl("div", "analytics-grid analytics-grid--3");
     val topicsCard = cardBegin("Топ тем");
@@ -851,50 +869,7 @@ void renderDsnsTab(val container)
     }
     else if (g_dsnsSection == "Тональність")
     {
-        val row = dom::createEl("div", "analytics-grid analytics-grid--main-2");
-        val dynCard = cardBegin("Тональність постів у динаміці");
-        dom::appendChild(dynCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
-        if (g_dsnsSummary.postsByDay.empty() || g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative == 0)
-        {
-            dom::appendChild(dynCard, emptySentiment(g_dsnsSummary));
-        }
-        else
-        {
-            appendAssessmentCoverage(dynCard, g_dsnsSummary);
-            std::vector<std::string> labels;
-            std::vector<double> pos, neu, neg;
-            for (const auto &d : g_dsnsSummary.postsByDay)
-            {
-                labels.push_back(dmy(d.date));
-                pos.push_back(static_cast<double>(d.positive));
-                neu.push_back(static_cast<double>(d.neutral));
-                neg.push_back(static_cast<double>(d.negative));
-            }
-            dom::appendChild(dynCard, components::areaChart(labels,
-                                                              {{"Позитивні", "#22C55E", pos, false},
-                                                               {"Нейтральні", "#94A3B8", neu, false},
-                                                               {"Негативні", "#EF4444", neg, false}},
-                                                              false, 260));
-        }
-        dom::appendChild(row, dynCard);
-
-        val totalCard = cardBegin("Тональність (загальна)");
-        appendPostTone(totalCard, g_dsnsSummary);
-        const long total = g_dsnsSummary.positive + g_dsnsSummary.neutral + g_dsnsSummary.negative;
-        if (total <= 0)
-        {
-            dom::appendChild(totalCard, emptySentiment(g_dsnsSummary));
-        }
-        else
-        {
-            appendAssessmentCoverage(totalCard, g_dsnsSummary);
-            std::vector<components::ChartSlice> slices = {{"Позитивні", static_cast<double>(g_dsnsSummary.positive), "#22C55E"},
-                                                            {"Нейтральні", static_cast<double>(g_dsnsSummary.neutral), "#CBD5E1"},
-                                                            {"Негативні", static_cast<double>(g_dsnsSummary.negative), "#EF4444"}};
-            dom::appendChild(totalCard, donutWithCustomLegend(slices, static_cast<double>(total)));
-        }
-        dom::appendChild(row, totalCard);
-        dom::appendChild(container, row);
+        renderTone(container, g_dsnsSummary);
     }
     else if (g_dsnsSection == "Тематики")
     {

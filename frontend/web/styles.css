@@ -617,6 +617,13 @@ html.dark .analytics-donut-row__legend-row--clickable:hover { background: var(--
 .analytics-donut-row__label { flex: 1; color: var(--text-secondary); }
 .analytics-donut-row__pct { font-weight: 600; color: var(--text-primary); }
 .analytics-donut-row__value { color: var(--text-muted); }
+.analytics-tone .analytics-donut-row { flex-wrap: wrap; justify-content: center; }
+.analytics-tone .analytics-donut-row__legend { flex-basis: 185px; }
+.analytics-tone .analytics-donut-row__value { white-space: nowrap; }
+@media (max-width: 520px) {
+  .analytics-tone .analytics-legend { gap: 6px; font-size: 11px; }
+  .analytics-tone .analytics-legend__dot { width: 8px; height: 8px; margin-right: 0; }
+}
 .analytics-emblem { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: var(--radius-2xl); background: var(--orange-50); flex-shrink: 0; }
 .analytics-emblem img { width: 28px; height: 28px; object-fit: contain; }
 .analytics-header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
