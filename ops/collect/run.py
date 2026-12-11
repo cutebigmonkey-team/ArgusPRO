@@ -214,6 +214,11 @@ def feed_entries(source, entries, limit, *, base_url=None):
         from social_links import outbound
         item.update(outbound(content,url))
         if platform in ('rss', 'mailru'):
+            from engagement_metrics import explicit_count, unique_counts
+            # In RSS, <comments> is a URL. Only Slash and Atom thread
+            # extensions publish an explicit number of responses.
+            metrics=unique_counts(('comments',explicit_count(entry.get(name))) for name in ('slash_comments','thr_total'))
+            if metrics:item['engagement']=metrics
             from record_quality import attest_social_observation
             attest_social_observation(item, text)
         items.append(item)

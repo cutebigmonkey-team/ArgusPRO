@@ -48,6 +48,9 @@ def row_post(source,row):
     item=post(source,source['platform']+':'+hashlib.sha256(url.encode()).hexdigest(),
               url,text,row['published_at'],row.get('media',[]))
     item['capture_mode']=row['capture_mode']
+    if row.get('engagement'):
+        from engagement_metrics import retain_counters
+        retain_counters(item, row)
     if row.get('published_at') and not item['published_at']:
         try:
             stamp=dt.datetime.fromisoformat(str(row['published_at']))

@@ -666,6 +666,7 @@ class CloudProviderChainTests(unittest.TestCase):
         self.assertEqual(row['canonical_key'], 'tiktok:7291459844571036582')
         self.assertEqual(row['published_at'], '2026-11-26T16:06:05+00:00')
         self.assertEqual(row['public_comments'], [])
+        self.assertEqual(row['engagement'], {'comments': 42})
 
     def test_actor_input_is_anonymous_and_url_bound(self):
         for platform, url in (

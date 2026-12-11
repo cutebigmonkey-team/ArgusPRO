@@ -90,6 +90,25 @@ def _vk(source, soup):
                 continue
             row = post(source, 'vk:' + key, wall[0], text, dates.pop())
             row.update(capture_mode='public_vk_wall_http', text_may_be_truncated=True)
+            # Nested quotes and comments were removed above. Only read the
+            # verified post's own controls, never numbers from its caption.
+            from engagement_metrics import displayed_count, explicit_count, unique_counts
+            values = []
+            for name, selectors in (
+                ('likes', '.like_btn.like, .PostButtonReactions, .wi_buttons .like_btn_like'),
+                ('comments', '.like_btn.comment, .PostButtonComment, .wi_buttons .like_btn_comment'),
+                ('shares', '.like_btn.share, .PostButtonShare, .wi_buttons .like_btn_share'),
+                ('views', '.like_views, .post_views, .PostViews, .wi_views'),
+            ):
+                for control in card.select(selectors, limit=6):
+                    if control is body or any(parent is body for parent in control.parents):
+                        continue
+                    count = explicit_count(control.get('data-count'))
+                    if count is None:
+                        count = displayed_count(control.get_text(' ', strip=True))
+                    values.append((name, count))
+            if metrics := unique_counts(values):
+                row['engagement'] = metrics
             yield row
             break
 

@@ -495,7 +495,9 @@ def _clockworks_tiktok_rows(source, rows, now):
         caption = row.get('text')
         if not isinstance(caption, str) or not caption.strip():
             continue
+        from engagement_metrics import counters
         out.setdefault(post_id, {'id': post_id, 'text': caption, 'timestamp': stamp,
+                                 'engagement': counters(row),
                                  'url': f'https://www.tiktok.com/@{owner}/{kind}/{post_id}',
                                  **({'truncated': True} if row.get('truncated') or row.get('isTruncated') else {})})
     return sorted(out.values(), key=lambda r: (r['timestamp'], r['id']), reverse=True)
@@ -1024,6 +1026,8 @@ def normalize_rows(platform, source, data, limit, tool, actor):
             if not accepted:
                 continue
             item = accepted[0]
+            from engagement_metrics import retain_counters
+            retain_counters(item,raw)
             item['capture_mode'] = tool
             item['actor_id'] = actor
             item['provider'] = _provider_label(tool)
@@ -1075,6 +1079,21 @@ def _provider_label(tool):
     return 'native'
 
 
+def _counter_owner_matches(platform, source, raw, url):
+    # Check the publisher's original permalink before any handle was rewritten.
+    try:
+        if platform == 'vk':
+            return _owns_reserve_post(source, raw)
+        if platform in ('x', 'tiktok', 'ok'):
+            owner = urlsplit(source['url']).path.strip('/').lower().lstrip('@')
+            prefix = urlsplit(url).path.strip('/').lower().lstrip('@')
+            if not owner or not prefix.startswith(owner + '/'):
+                return False
+        return _row_matches_source(platform, source, raw)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
 def _generic_post(platform, source, raw):
     url = _raw_post_url(raw)
     text = raw.get('text') or raw.get('caption') or raw.get('message') or raw.get('description') or ''
@@ -1100,7 +1119,8 @@ def _generic_post(platform, source, raw):
         elif isinstance(value, str):
             media.append(value)
     media = [m for m in media if isinstance(m, str) and url_ok(m)]
-    if not url or not source_valid({'platform': platform, 'url': url}):
+    supplied_url = url if url and source_valid({'platform': platform, 'url': url}) else ''
+    if not supplied_url:
         # Keep owner binding: only accept rows that still resolve to the catalog URL family.
         if not (text.strip() or media):
             return None
@@ -1171,6 +1191,14 @@ def _generic_post(platform, source, raw):
     item = post(source, canonical, url, text, stamp, media)
     if not item['text'].strip() and not item['media_urls']:
         return None
+    # Do not promote account totals or counters from id-only fallbacks,
+    # inferred URLs, other publishers, or separate actor comment rows.
+    if (extracted and key == extracted and supplied_url and raw.get('type') != 'comment'
+            and raw.get('public') is not False and not any(raw.get(k) for k in ('isPrivate','requiresLogin','blocked'))):
+        from engagement_metrics import retain_counters
+        observed = retain_counters({}, raw)
+        if observed and _counter_owner_matches(platform, source, raw, supplied_url):
+            item.update(observed)
     return item
 
 

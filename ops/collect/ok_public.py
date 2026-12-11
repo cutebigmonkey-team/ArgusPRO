@@ -123,12 +123,14 @@ def cards(group, html):
     return sorted(rows.items(), key=lambda pair: pair[1][2])
 
 
-def article(group, topic, html):
+def article(group, topic, html, *, counters=None):
     from run import date
     path = f'/group/{group}/topic/{topic}'
     soup = BeautifulSoup(html, 'html.parser')
     page_guard(html, soup, path)
+    from engagement_metrics import article_counters, unique_counts
     candidates = {}
+    metrics = []
     for node in soup.select('script[type="application/ld+json"]', limit=12):
         script = node.string or node.get_text()
         if len(script) > 240000:
@@ -153,12 +155,15 @@ def article(group, topic, html):
                 value = date(stamp)
                 if not value:
                     continue
+                metrics.extend(article_counters(item).items())
                 content = item.get('articleBody')
                 content = BeautifulSoup(content[:100000], 'html.parser').get_text(' ', strip=True) if isinstance(content, str) else ''
                 previous = candidates.get(value, '')
                 candidates[value] = max((previous, content), key=len)
     if len(candidates) != 1:
         return None
+    if counters is not None:
+        counters.update(unique_counts(metrics))
     return next(iter(candidates.items()))
 
 
@@ -193,7 +198,8 @@ def collect(source, limit, *, fetcher=public_html, clock=time.monotonic, sleep=t
             attempted += 1
             try:
                 detail = fetcher(permalink, min(6, max(.1, end - clock())))
-                value = article(group, topic, detail)
+                metrics = {}
+                value = article(group, topic, detail, counters=metrics)
             except Exception as error:
                 stopped = error_code(error)
                 if stopped in STOPS:
@@ -205,6 +211,8 @@ def collect(source, limit, *, fetcher=public_html, clock=time.monotonic, sleep=t
             record = post(source, 'ok:'+topic, permalink, body or fallback, published, media)
             if not record['text'] and not record['media_urls']:
                 continue
+            if metrics:
+                record['engagement'] = metrics
             record.update(capture_mode='native_public_topics', date_source='public_permalink_metadata',
                           text_may_be_truncated=not bool(body))
             from record_quality import attest_social_observation
