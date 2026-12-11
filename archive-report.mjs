@@ -1,4 +1,4 @@
-import {dailyContent,leadershipOffice,compareSpeakers} from './daily-content.mjs';
+import {dailyContent,leadershipOffice,compareSpeakers,speakerKey} from './daily-content.mjs';
 import {articleFields,credible} from './daily-events.mjs';
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
 import {summarizePostTone} from './post-tone.mjs';
@@ -120,7 +120,7 @@ const statements=[
 // translate negotiations or an announcement into a completed evacuation.
 const evacuation=/(?:евакуаці\p{L}*|евакуюва\p{L}*) (?:\p{L}+ ){0,3}(?:цивільн|людей|дітей|населення|мешканців|жителів|родин|сімей|громадян)/iu;
 const ombudsmanText=/омбудсмен|уповноважен(?:ий|а) (?:Верховної Ради України|ВРУ?) з прав людини/iu;
-function attributedSpeakers(post){
+function attributedSpeakers(post,onStatement){
   const found=new Map();
   for(const part of articleFields(post)){
     if(!/ДСНС|надзвичайних\s+ситуацій|рятувальник|вогнебор|МВС|внутрішніх\s+справ|НПУ|Нацполіції|Національної\s+поліції|НГУ|ДПСУ|ДМС/iu.test(part) && !ombudsmanText.test(part))continue;
@@ -141,9 +141,39 @@ function attributedSpeakers(post){
       const key=(role+' '+name).toLocaleLowerCase('uk')
         .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ');
       found.set(key,{role,name});
+      onStatement?.(role,name,match,part);
     }
   }
   return found;
+}
+
+const otherStatement=new RegExp('(?<!\\p{L})'+attribution+'(?!\\p{L})|: ?[«“"]','iu');
+const speechBoundary=/(?<=[.!?…][»”"]?)\s+|[;\n]+/u;
+// Revisit only the selected source links. The matching field and the
+// validated role/name span matter even when a teaser lists all speakers.
+export function speakerStatement(post,person){
+  if(!credible(post) || !person?.name || !person.role)return;
+  const wanted=speakerKey(person.name,person.role);
+  let selected;
+  const people=attributedSpeakers(post,(role,name,match,part)=>{
+    if(selected || speakerKey(name,role)!==wanted)return;
+    // Keep the same offsets as the single-space matcher, while retaining
+    // paragraph boundaries outside the match (including abbreviations).
+    const source=part.replace(/\s+/gu,s=>/[\r\n]/u.test(s)?'\n':' ');
+    const lead=source.slice(0,match.index),tail=source.slice(match.index+match[0].length);
+    const direct=match.groups.quote || tail.match(/^: ?(«[^«»]+»|“[^“”]+”|"[^"]+")/u)?.[1];
+    const before=lead.split(speechBoundary).at(-1),after=tail.split(speechBoundary,1)[0];
+    // An indirect statement is a report by the publisher, not a direct
+    // quotation. Reject a shared clause instead of guessing who said what.
+    if(!direct && (otherStatement.test(before) || otherStatement.test(after)))return;
+    const comment=direct || (before+match[0]+after).trim();
+    if(comment.length>340 || !/\p{L}/u.test(comment))return;
+    selected={comment};
+    if(direct && lead.trim() && !lead.includes(name) && !otherStatement.test(lead))
+      selected.context=lead;
+  });
+  if(selected && people.size>1)delete selected.context;
+  return selected;
 }
 
 // Read comment pages only for parents in the two report periods. Keep timestamps
@@ -309,7 +339,17 @@ export function partnerDelivery(post,classified=false){
   return fallback;
 }
 
-const innovation=/інноваці|нов[а-яіїєґ]+ технологі|(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
+// Broad words about innovation or communication are not a rescue case.
+// Require equipment trials, a specific system in use, or a civil operation.
+const innovation=/(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
+const rescueTool=/(?:гідравлічн\p{L}* (?:інструмент|ножиц)|пневматичн\p{L}* подуш|акустичн\p{L}* (?:прилад|систем)|пошуков\p{L}* (?:прилад|камер)|тепловізор|датчик\p{L}* диму|систем\p{L}* оповіщення|димов\p{L}* сповіщувач)/iu;
+function usedRescueTool(line){
+  if(!rescueTool.test(line) || /чутк|начебто|нібито|демонстраційн|навчальн|макет/iu.test(line))return false;
+  const action=/(?<!\p{L})(?:рятувальники|пожежники|вогнеборці|фахівці ДСНС|ДСНС) (?:застосува|використа|встанови|випробува|протестува)(?:ли|ла) (?:нов\p{L}* |спеціальн\p{L}* )?/iu.exec(line);
+  if(!action)return false;
+  const tool=rescueTool.exec(line.slice(action.index+action[0].length));
+  return tool?.index===0 && /деблокув|визвол|пошук|рятуван|гасіння|евакуаці|оповіщення|сповіщувач|попередження про пожеж/iu.test(line);
+}
 // A separate fire-service inventory can follow an explicit crew count below.
 // Ukrainian "робота" alone can mean work.
 const rescueRobot=/(?<!\p{L})(?:(?:пожежн|рятувальн|наземн)(?:ого робота|ий робот|их роботів)|(?:firefighting|fire-fighting|rescue) robots?)(?!\p{L})/iu;
@@ -365,7 +405,7 @@ function serviceTechnology(line,origin){
 export function innovationQuote(post){
   const lines=passages(post);
   if(lines.some(line=>/спростувал|спростовує|фейк|неправдива інформація/iu.test(line)))return;
-  const single=lines.find(line=>(innovation.test(line) || deployedRobot(line) || serviceTechnology(line,post.origin)) && !unconfirmed.test(line));
+  const single=lines.find(line=>(innovation.test(line) || usedRescueTool(line) || deployedRobot(line) || serviceTechnology(line,post.origin)) && !unconfirmed.test(line));
   if(single)return single;
   // Only pair a crew statement and an immediate equipment list within
   // one body paragraph. Never infer context from the title or another post.
@@ -389,7 +429,7 @@ function deploymentKey(p,body){
   const city=body.match(/(?<!\p{L})[УуВв]\s+([А-ЯІЇЄҐ][а-яіїєґ’'-]{2,})/u)?.[1];
   const times=[...new Set(body.match(/(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)/g))].sort();
   if(city && times.length>=2)return JSON.stringify([p.publicationDay,city,times]);
-  return JSON.stringify([p.publicationDay,body.toLowerCase().replace(/\s+/g,' ').trim()]);
+  return null;
 }
 
 // Literal public feedback is separate from TypeSafe sentiment. Require the
@@ -400,12 +440,15 @@ export function publicFeedback(post){
   if(!credible(post))return;
   const body=articleFields(post).join('\n');
   if(!/дяку|подяк|скар/iu.test(body))return;
+  // Corrections often follow the quoted claim in a different sentence.
+  if(/спростува|спростов|неправд|фейк|не відповідає дійсності|не підтверди|непідтверджен|вигадк|маніпуляц|сарказм|іроні/iu.test(body))return;
   let result;
   for(const quote of passages(post)){
     if(unconfirmed.test(quote) || /жарт|іроні|сарка|запереч|помилков|маніпуляц/iu.test(quote))continue;
     const praise=thanks.test(quote), criticism=complaint.test(quote);
     if(!praise && !criticism)continue;
     const key=praise?'publicThanks':'publicComplaints';
+    if(praise && /бездіяльн|недбал|байдуж|безвідповідальн|запізнен|ганьб|халатн|ігноруван|[🙄🤡]/iu.test(quote))return;
     if((praise && criticism) || (result && result.key!==key))return;
     if(quote.length<=360)result??={key,quote};
   }
@@ -452,7 +495,11 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   const videoSentiment={positive:0,neutral:0,negative:0};
   const videoChannels=new Map();
   const correspondence=[],negativeVideos=[],primary=[],other=[];
-  const deployments=new Set();
+  const technologies=new Set(),deliveriesSeen=new Set();
+  // Deduplicate the excerpt actually shown, across outlets and both feeds.
+  // Preserve place and time when explicitly supplied for a deployment.
+  const excerptKey=value=>value.normalize('NFC').toLocaleLowerCase('uk')
+    .replace(/https?:\/\/\S+/gu,' ').replace(/[^\p{L}\d]+/gu,' ').trim();
   // Count attention to explicit DSNS mentions without inferring an opinion
   // from views, reactions or the language of an incident report.
   const discussion={mentions:0,comments:0,comment_posts:0,reactions:0,reaction_posts:0};
@@ -578,10 +625,10 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       const robot=rescueRobot.test(body);
       const search=searchInPolish.test(body);
       const techCandidate=civilProtection || robot || search || subject==='innovation';
-      const quote=techCandidate && (robot || innovation.test(body) || serviceDevice.test(body)) && innovationQuote(raw);
+      const quote=techCandidate && (robot || innovation.test(body) || serviceDevice.test(body) || rescueTool.test(body)) && innovationQuote(raw);
       const deployment=quote && robot && deployedRobot(quote);
-      const technology=deployment || (civilProtection || subject==='innovation' || searchInPolish.test(quote||'')) &&
-        (quote || (subject==='innovation' && !innovation.test(body) && !robot && !serviceDevice.test(body)));
+      // A topic can count in the overview without proving a particular use.
+      const technology=quote && (deployment || civilProtection || subject==='innovation' || searchInPolish.test(quote));
       const match=literalTopics.find(([topic,pattern])=>pattern.test(body) &&
         (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
       if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
@@ -589,11 +636,17 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
       else if(delivery)addTopic('partners',p,false);
       else if(technology)addTopic('innovation',p,false);
 
-      if(delivery && evidence.partners.length<5)evidence.partners.push(p.id);
+      if(delivery && evidence.partners.length<5){
+        // Unstructured receipts can carry donor and item on separate lines.
+        const key=excerptKey(delivery.delivered?delivery.quote:body);
+        if(!deliveriesSeen.has(key))evidence.partners.push(p.id);
+        deliveriesSeen.add(key);
+      }
       if(technology && evidence.innovation.length<5){
-        const key=deployment?deploymentKey(p,body):null;
-        if(!key || !deployments.has(key))evidence.innovation.push(p.id);
-        if(key)deployments.add(key);
+        const event=deployment?deploymentKey(p,body):null;
+        const key=event||excerptKey(quote);
+        if(!technologies.has(key))evidence.innovation.push(p.id);
+        technologies.add(key);
       }
     }
     if(!a) continue;

@@ -293,9 +293,13 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   const encoded = new Map();
   const cursorCache = new Map();
   const estimated=new Set(unique.filter(p=>p.published_at_is_estimated||['estimated','approximate'].includes(p.published_at_precision)).map(p=>p.id));
-  // Updating scores must not parse, normalize and sort every post again.
-  // Used by the isolated Analytics adapter only.
-  if(compact)response.replaceAnalyticsScores=value=>{analysis=value;encoded.clear();};
+  // Analytics can reuse the normalized full archive without changing the
+  // feed's mentionTone, the workspace scores or another tab's cached data.
+  let analyticsScores=analysis;
+  response.replaceAnalyticsScores=value=>{
+    analyticsScores=value;
+    for(const key of encoded.keys())if(key.includes('\n/api/analytics/summary'))encoded.delete(key);
+  };
   return response;
   function response(path) {
     const cacheKey = new Date().toISOString().slice(0, 10) + '\n' + path;
@@ -416,7 +420,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
         Object.assign(body,metricSummary(match),analyticsPostTone(match,originals,postsByDay),{
           postsByDay,undatedPosts,totalPosts:match.length,
           uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
-        enrichSummary(body,match,analysis);
+        enrichSummary(body,match,analyticsScores);
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
