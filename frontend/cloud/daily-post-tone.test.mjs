@@ -125,3 +125,13 @@ test('media-only rows and links cannot acquire a tone from metadata or unrelated
   raw.full_text=positive;
   assert.equal(summarize(raw).estimated,1);
 });
+
+test('short incident updates respect negation and containment without reversing a death into praise',()=>{
+  for(const text of ['Загиблих немає.', 'Ніхто не постраждав!', 'Пожежу ліквідовано.',
+    'Постраждалих немає, пожежу ліквідовано.', 'Пожежу локалізовано. Без жертв.',
+    'Постраждалих не виявлено','Загиблих і травмованих немає','Не загинув','Без поранених',
+    'Нет погибших','Пострадавших нет. Пожар ликвидирован.'])
+    assert.deepEqual(summarize({text}),estimate('neutral'),text);
+  assert.deepEqual(summarize({text:'Є постраждалі'}),estimate('negative'));
+  assert.equal(summarize({text:'Пожежу ліквідовано. Відомо про загибель двох людей.'}).negative,1);
+});

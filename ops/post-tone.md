@@ -37,6 +37,10 @@ Equal positive and negative cue counts, including no matches in readable text,
 yield a preliminary neutral label. Short headlines, sarcasm, mixed sentiment,
 other languages and long posts with a change of tone can be misclassified.
 
+A narrow set of short factual incident updates reporting containment or
+the absence of casualties gets a preliminary neutral estimate. The rule
+requires every clause to qualify, including when a post has a title.
+
 Both daily reports and Analytics include preliminary estimates in their three
 class counts and disclose the subset separately. The fast projection does not
 have full text, so its pending entries wait for archive processing. Without

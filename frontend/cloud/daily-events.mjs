@@ -4,7 +4,13 @@
 // Some publishers provide a teaser in text and a full article in content.
 // Keep both, without duplicating identical syndication fields or using UI labels.
 export function articleFields(post,includeTitle=true){
-  const fields=[post.text,post.content];
+  const preview=typeof post.text==='string'?post.text:'';
+  const full=post.full_text;
+  const original=typeof full==='string' && full.length>preview.length && full.startsWith(preview)
+    && post.capture_mode!=='public_article_excerpt'?full:preview;
+  // Preserve each source field separately. Never concatenate a headline
+  // with a caption to invent a speaker, a handover or an attribution.
+  const fields=[original,post.content,post.caption,post.description,post.transcript];
   if(includeTitle)fields.push(post.title);
   return [...new Set(fields.filter(v=>typeof v==='string' && v.trim()))];
 }

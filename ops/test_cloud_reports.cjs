@@ -82,6 +82,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
           service:[...daily.querySelectorAll('.tone-service .tone-count')].map(el=>el.textContent),
           checks:[...daily.querySelectorAll('.tone-checks .tone-count')].map(el=>el.textContent),
           serviceCaption:daily.querySelector('.tone-service .tone-caption')?.textContent,
+          urgent:daily.querySelectorAll('.foreign .urgent-notice').length,
+          reputation:daily.querySelectorAll('.risks .crisis-card,.responses .crisis-quote').length,
           neutral:report.statistics.neutral,critical:report.statistics.critical};
       };
       return {single:render(['neutral','not_applicable']),notApplicable:render(['not_applicable','not_applicable','not_applicable']),
@@ -89,6 +91,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         blank:render([],'https://example.org/item')};
     },{dailyTemplate,post});
     assert.equal(toneCases.notApplicable.negative,'Без оцінки');
+    assert.equal(toneCases.notApplicable.urgent,1);
+    assert.equal(toneCases.notApplicable.reputation,0);
     assert.equal(toneCases.notApplicable.critical,1);assert.equal(toneCases.notApplicable.neutral,0);
     assert.match(toneCases.notApplicable.coverage,/отримали позначку «Не застосовується»/iu);
     assert.equal(toneCases.uncertain.negative,'Без оцінки');
@@ -556,7 +560,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const timeout=()=>Promise.reject(new Error('Drive timeout'));
       window.reportScoreReads=0;
       const time=new Date(Date.now()-60000).toISOString();
-      const original={...post,platform:'telegram',published_at:time,text:'ДСНС отримала гуманітарну допомогу. Про це повідомила речниця ДСНС Анна Коваль. Інноваційні технології для рятувальників.\nДонор: Благодійний фонд\nПередано: Генератор\nПроблема: Перебої живлення'};
+      const original={...post,platform:'telegram',published_at:time,text:'ДСНС отримала гуманітарну допомогу. Про це повідомила речниця ДСНС Анна Коваль. Рятувальники випробували датчики диму.\nДонор: Благодійний фонд\nПередано: Генератор\nПроблема: Перебої живлення'};
       const head={sha:'a'.repeat(64)};
       window.reports=m.createReportsController(m.workspaceReportInputs({
         readArchive:timeout,readRecentFeed:async()=>({items:[{...original,text:'Скорочена стрічка ДСНС'}],head}),

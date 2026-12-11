@@ -219,7 +219,7 @@ test('weekly reputation evidence excludes unrelated risks before applying its di
 });
 
 test('one primary score can support several separate report sections',()=>{
-  const record={...p,text:'Про це повідомила речниця ДСНС Анна Коваль. ДСНС отримала гуманітарну допомогу для впровадження інновацій.'};
+  const record={...p,text:'Про це повідомила речниця ДСНС Анна Коваль. ДСНС отримала гуманітарну допомогу для впровадження інновацій. Рятувальники випробували датчики диму.'};
   const when=new Date('2026-11-03T12:00:00Z');
   const selection={period:'all',platform:'all',region:'all'};
   const r=archiveReport({items:[record]},a,selection,when);

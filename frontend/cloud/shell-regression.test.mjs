@@ -573,7 +573,7 @@ test('Analytics shows the fast view first and requests originals once for full t
   const state={ArgusCloud:{authenticated:true},activeSnapshot:snapshot,analyticsReader:{current:()=>view,refresh(){}},
     onAnalytics:()=>state.visible,initialFeedPending:true,startupFeedBlocked:false,archiveDemanded:false,generation:1,
     visible:false,archivePhase:'loading',startupFeedItems:null,setTimeout:f=>queue.push(f),tonePending:null,
-    analysisPending:false,hydrating:false,currentAnalysis:null,usingArchiveTone:false,
+    analysisPending:false,hydrating:false,currentAnalysis:null,usingArchiveTone:false,analyticsRecovery:null,
     demandHistory(){state.archiveDemanded=true;reads++;}};
   const {primeAnalytics,analyticsView}=runInNewContext(
     workspace.slice(workspace.indexOf('function analyticsView()'),workspace.indexOf('function holdStartupPosts('))+
@@ -593,4 +593,74 @@ test('Analytics shows the fast view first and requests originals once for full t
   assert.equal(analyticsView(),null);
   state.tonePending=state.activeSnapshot={liveSequence:43};
   assert.equal(analyticsView(),null);
+});
+
+test('archive handoff rechecks only missing TypeSafe rows and keeps recovered ratings in Analytics',async()=>{
+  const [{runInNewContext},{createHash},{createWorkspaceData},analysis]=await Promise.all([
+    import('node:vm'),import('node:crypto'),import('./workspace-data.mjs'),import('./analysis.mjs')]);
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const row=id=>({id,platform:'rss',origin:'general',published_at:'2026-11-02T12:00:00Z',text:'Пожежа'});
+  const score=(id,value)=>({version:'argus-dsns-v1',status:'completed',content_sha256:analysis.rowChecksum(row(id),hash),
+    assessments:{sentiment:{value},critical:{value:true}}});
+  const snapshot_sha256='a'.repeat(64),live_sha256='b'.repeat(64);
+  const snapshot={snapshot_sha256,live_checkpoint:{last:14,sha:live_sha256},
+    items:[row('valid'),row('fresh'),row('removed'),{...row('edited'),text:'Змінено'}]};
+  const scores={snapshot_sha256,assessments:Object.fromEntries(snapshot.items.map(({id})=>[id,score(id,'positive')]))};
+  const view={snapshot:{projection:true,liveSequence:14,live_sha256,snapshot_sha256},scores};
+  const partial={snapshot_sha256,incomplete:true,assessments:{fresh:score('fresh','negative'),removed:null}};
+  const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
+  const code=section('function analyticsView()','function primeAnalytics(')+
+    section('function update(snapshot','let analysisWarning=')+
+    section('async function recoverAnalyticsScores(','async function refresh({scheduled')+
+    '\n({refreshAnalysis,analyticsView,recoverAnalyticsScores,update})';
+  const state={...analysis,createWorkspaceData,generation:1,activeSnapshot:snapshot,analyticsRecovery:null,
+    currentAnalysis:null,analysisWarning:'',publishedAnalytics:null,pendingCritical:new Map([['valid',{}]]),
+    ArgusCloud:{authenticated:true},analyticsReader:{current:()=>state.view},view,usingArchiveTone:false,
+    archivePhase:'ready',initialFeedPending:false,feedCatchingUp:false,startupFeedBlocked:false,
+    analysisPending:false,hydrating:false,tonePending:null,warmedSnapshot:snapshot,booted:false,
+    control:{preferences:()=>({}),observePosts:()=>assert.fail('unexpected alert')},sources:[],
+    reports:{update:(_,scores)=>{state.reportScores=scores;}},lastCompletePostRead:1,ragChat:null,
+    status:{},scheduleChrome(){},onAnalytics:()=>true,drive:{readPublishedAnalytics:async()=>null,
+      readAnalysis:async()=>partial,checksum:bytes=>{state.checks++;return hash(bytes);}},checks:0};
+  const {refreshAnalysis,analyticsView,recoverAnalyticsScores,update}=runInNewContext(code,state);
+  const summary=()=>JSON.parse(state.response('/api/analytics/summary?origin=general')).body;
+  const refresh=async()=>{await refreshAnalysis(snapshot,1);await new Promise(resolve=>setImmediate(resolve));};
+  await refresh();
+  assert.equal(state.checks,2);
+  assert.equal(analyticsView(),null);
+  assert.deepEqual(summary().sentiment,{positive:1,negative:1,neutral:0});
+  assert.equal(summary().postTone.estimated,4);
+  assert.equal(state.reportScores,partial);assert.equal(state.currentAnalysis,partial);
+  assert.equal(partial.assessments.removed,null);assert.equal(partial.assessments.valid,undefined);
+  assert.equal(JSON.parse(state.response('/api/posts')).body.posts.find(p=>p.id==='valid').mentionTone,'');
+  update(snapshot,partial);
+  assert.equal(summary().ai.assessed,2);
+  state.drive.readAnalysis=async()=>null;
+  await refresh();
+  assert.equal(summary().ai.assessed,0);
+  assert.equal(state.analyticsRecovery,null);
+
+  state.drive.readAnalysis=async()=>{throw new Error('offline');};
+  for(const unsafe of [{...view,loading:true},{...view,stale:true},{...view,scoreError:true},
+      {...view,snapshot:{...view.snapshot,liveSequence:15}},{...view,snapshot:{...view.snapshot,live_sha256:'f'.repeat(64)}}]){
+    state.view=unsafe;
+    await refresh();
+    assert.equal(summary().ai.assessed,0);assert.equal(state.checks,2);
+  }
+  state.view=view;
+  state.usingArchiveTone=false;
+  const late=recoverAnalyticsScores();
+  assert.equal(analyticsView(),view);
+  await late;
+  assert.equal(analyticsView(),null);
+  assert.equal(summary().ai.assessed,3);
+  state.drive.readAnalysis=async()=>{throw Object.assign(new Error('denied'),{status:403});};
+  await assert.rejects(refresh(),{status:403});
+  assert.equal(summary().ai.assessed,0);
+  await recoverAnalyticsScores();
+  assert.equal(summary().ai.assessed,0);
+  state.drive.readAnalysis=async()=>partial;
+  state.drive.checksum=bytes=>{state.view=null;return hash(bytes);};
+  await refresh();
+  assert.equal(summary().ai.assessed,1);
 });

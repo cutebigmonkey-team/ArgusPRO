@@ -1,8 +1,9 @@
+import {articleFields} from './daily-events.mjs';
 import {platformLabel} from './catalog.mjs';
-import {dailyView} from './daily-content.mjs';
+import {dailyView,speakerKey} from './daily-content.mjs';
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
-import {partnerDelivery,innovationQuote,publicFeedback,noticeQuote,correspondenceQuote} from './archive-report.mjs';
+import {partnerDelivery,innovationQuote,publicFeedback,noticeQuote,correspondenceQuote,speakerStatement} from './archive-report.mjs';
 
 const REVIEW='—';
 const text=value=>typeof value==='string'?value.trim():'';
@@ -42,11 +43,11 @@ function cite(parent,post,stamp=false){
   }else source.dataset.review='true';
 }
 function quote(post){
-  const value=[post?.reportExcerpt,post?.text,post?.content,post?.title].map(text).find(v=>/\p{L}/u.test(v));
+  const value=[post?.reportExcerpt,...articleFields(post??{})].map(text).find(v=>/\p{L}/u.test(v));
   if(value)return '«'+value.slice(0,360).trimEnd()+(value.length>360?'…':'')+'»';
 }
 function headline(post){
-  for(const value of [post?.reportExcerpt,post?.title,post?.text,post?.content]){
+  for(const value of [post?.reportExcerpt,post?.title,...articleFields(post??{},false)]){
     for(const part of text(value).split(/[\n]|(?<=[.!?])\s/u)){
       const title=part.trim().replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}!\s]+/u,'');
       if(/\p{L}/u.test(title))return title.length>100?title.slice(0,99).trimEnd()+'…':title;
@@ -54,7 +55,7 @@ function headline(post){
   }
 }
 function detail(post,labels){
-  for(const line of [post.text,post.content].map(text).join('\n').split(/[\n;]+/)){
+  for(const line of articleFields(post,false).map(text).join('\n').split(/[\n;]+/)){
     const colon=line.indexOf(':');
     if(colon<0)continue;
     const key=line.slice(0,colon).trim().toLocaleLowerCase('uk');
@@ -148,18 +149,15 @@ function overview(doc,report,partial,manual){
   }
 }
 
-function attributedQuote(post,name){
-  if(!post||!name)return;
-  const value=[post.text,post.content,post.title,post.reportExcerpt].map(text)
-    .find(v=>v.includes(name));
-  if(!value)return quote(post);
-  const at=value.indexOf(name);
-  const start=Math.max(0,at-150);
-  const lead=value.slice(start,at);
-  const boundary=Math.max(lead.lastIndexOf('. '),lead.lastIndexOf('\n'));
-  const from=boundary>=0?start+boundary+1:start;
-  const passage=value.slice(from,from+340).trim();
-  return '«'+(from>0&&boundary<0?'…':'')+passage+(from+340<value.length?'…':'')+'»';
+export function speakerDetails(person,posts,citations){
+  if(!person?.name || !person.role)return;
+  for(const post of posts){
+    const ref=citations?.get(post.id)?.speaker;
+    if(ref && speakerKey(ref[0],ref[1])===speakerKey(person.name,person.role))
+      return {post,subject:ref[2],comment:ref[3]};
+    const statement=speakerStatement(post,person);
+    if(statement)return {post,subject:headline({text:statement.context}),comment:statement.comment};
+  }
 }
 
 function eventsAndSpeakers(doc,report,items,manual){
@@ -206,24 +204,16 @@ function eventsAndSpeakers(doc,report,items,manual){
     add(personRow,'strong','spk-name',person?.name);
     if(manual||person?.role)add(personRow,'span','spk-pos',person?.role);
     add(personRow,'span','spk-count',manual?null:'Публікацій — '+count(person.count));
-    const posts=(person?.ids||[]).map(id=>items.get(id)).filter(Boolean),first=posts[0];
-    const attributed=report.citations?.get(first?.id)?.speaker;
-    const statement=attributed?.[0]===person?.name?attributed:null;
+    const posts=(person?.ids||[]).map(id=>items.get(id)).filter(Boolean);
+    const {post:source,subject,comment}=speakerDetails(person,posts,report.citations)||{};
     const line=add(card,'p','speaker-comment');
-    const subject=statement?.[2]||headline(first);
-    add(line,'strong','spk-row-val',endSentence(subject));
-    // A general score excerpt may end before the named statement. Select
-    // the passage that actually identifies this person, never a second speaker.
-    let comment=statement?.[3]||attributedQuote(first,person?.name);
-    if(comment?.startsWith('«'+subject)){
-      const rest=comment.slice(subject.length+1,-1).trim();
-      comment=rest?'«'+rest+'»':'';
-    }
+    if(manual||subject)add(line,'strong','spk-row-val',endSentence(subject));
     if(manual||comment){
-      line.append(' ');
-      add(line,'span','spk-thesis',comment);
+      if(manual||subject)line.append(' ');
+      add(line,'span',manual||subject?'spk-thesis':'spk-row-val spk-thesis',comment);
     }
-    for(const post of posts)cite(line,post,true);
+    if(source)cite(line,source,true);
+    for(const post of posts)if(post!==source)cite(line,post,true);
   }
   if(report.daily?.references.some(r=>r.speaker)){
     const note=doc.createElement('p');note.className='note';
@@ -290,9 +280,14 @@ function rescue(doc,report,items,analysis,manual){
   }
   for(const {post,entry} of examples){
     const p=add(tech,'p','inno-card');
+    // Avoid printing a truncated first line immediately before the same
+    // sentence in full. Keep both fields for independent editorial titles.
+    const repeated=entry.title?.endsWith('…') && entry.summary?.startsWith('«'+entry.title.slice(0,-1));
     if(entry.location)add(p,'strong','inno-country',endSentence(entry.location)+' ');
-    add(p,'strong','inno-title',endSentence(entry.title));
-    if(manual||entry.summary&&entry.summary!=='«'+entry.title+'»'){
+    add(p,'strong','inno-title',repeated?entry.summary:endSentence(entry.title));
+    if(repeated){
+      p.querySelector('.inno-title').classList.add('inno-row-content');
+    }else if(manual||entry.summary&&entry.summary!=='«'+entry.title+'»'){
       p.append(' ');
       add(p,'span','inno-row-content',entry.summary);
     }else if(entry.task){
@@ -571,7 +566,8 @@ function tone(doc,s,manual){
 }
 
 function feedback(doc,report,items,analysis,manual){
-  const e=report.evidence,crises=new Set([...(e.critical||[]),...(e.complaints||[]),...(e.publicComplaints||[])]);
+  // Urgency alone says nothing about an author's attitude to the service.
+  const e=report.evidence,crises=new Set([...(e.publicComplaints||[]),...(e.complaints||[]),...(e.reputationRisks||[])]);
   const seen=new Map();
   const columns=doc.querySelectorAll('.pn-col');
   for(const [i,col] of [...columns].entries()){
@@ -629,7 +625,7 @@ function feedback(doc,report,items,analysis,manual){
     }
     const p=add(group,'p','crisis-card');
     const complaint=e.publicComplaints?.includes(id)||a?.complaint?.value===true;
-    add(p,'strong','',complaint?'Скарга, позиція автора. ':'Критичне повідомлення. ');
+    add(p,'strong','',complaint?'Скарга, позиція автора. ':'Негативна згадка про ДСНС. ');
     add(p,'span','crisis-quote',quote(post));
     if(info.length)add(p,'span','note',' '+info.join('. ')+'.');
     cite(p,post);
@@ -641,6 +637,7 @@ function foreignMedia(doc,report,items,manual){
   const civil=add(group,'ul','civil-list');
   let foreign=false;
   for(const [key,cls,limit,label] of [
+    ...(!manual?[['critical','urgent-notice',2,'Критичне повідомлення за оцінкою TypeSafe']]:[]),
     ['civilEmergencies','civil-notice',3,'Повідомлення російського джерела'],
     ['civilResponse','enemy-card',2,'Заява МНС РФ'],
     ['officialCorrections','prop-text',2,'Офіційне спростування'],
@@ -652,9 +649,10 @@ function foreignMedia(doc,report,items,manual){
       const post=items.get(id);
       if(!manual&&(!post||seen.has(id)))continue;
       const literal=post&&(key==='correspondence'?correspondenceQuote(post):key.endsWith('Notices')?noticeQuote(post,key):null);
-      const body=report.citations?.get(id)?.civil||quote(literal?{reportExcerpt:literal}:post);
+      const body=(key==='civilEmergencies' && report.citations?.get(id)?.civil)||quote(literal?{reportExcerpt:literal}:post);
       if(!manual&&!body)continue;
-      if(key==='civilEmergencies'||key==='civilResponse')foreign=true;
+      if(key==='civilEmergencies'||key==='civilResponse'||key==='critical' &&
+          (e.civilEmergencies?.includes(id)||e.civilResponse?.includes(id)))foreign=true;
       seen.add(id);
       const line=add(civil,'li',cls);
       add(line,'strong','',label+'. ');
