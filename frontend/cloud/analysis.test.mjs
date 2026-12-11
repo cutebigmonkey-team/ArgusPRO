@@ -190,7 +190,11 @@ test('weekly fields distinguish explicit public correspondence, rebuttals, media
   assert.deepEqual(r.evidence.correspondence,['one']);
   assert.equal(r.statistics.official_rebuttals,1);
   assert.equal(r.statistics.declaration_mentions,1);
-  assert.equal(r.statistics.negative_media,1);
+  // Publishing on the service's own RSS channel is not outside media coverage.
+  assert.equal(r.statistics.negative_media,null);
+  const editorial=archiveReport({items:[{...items[0],origin:'general'}]},a,
+    {period:'all',platform:'all',region:'all'},new Date('2026-11-03T12:00:00Z'));
+  assert.equal(editorial.statistics.negative_media,1);
   assert.equal(r.statistics.engagement,null);
   assert.equal(r.statistics.known_interactions,3);
   assert.deepEqual(r.statistics.video_channels,['Канал ДСНС']);

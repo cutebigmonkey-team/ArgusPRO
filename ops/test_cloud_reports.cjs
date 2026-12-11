@@ -192,6 +192,27 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(measured[0].risks,0);
     assert.deepEqual(measured[1].totals,['14','2','100']);
     assert.deepEqual(measured[2].totals,['н/д','н/д','н/д']);
+    const topical=await page.evaluate(async({dailyTemplate,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const items=[
+        {...post,id:'article',origin:'general',text:'ГУДСНС повідомило про пожежу. Врятовано двох людей.'},
+        {...post,id:'unit',origin:'general',text:'Рятувальники ДПРЧ нагадали про правила безпеки.'},
+        {...post,id:'social',origin:'general',platform:'telegram',text:'ГСЧС Украины. В здании произошел пожар.'},
+        {...post,id:'self',text:'ДСНС опублікувала звіт.'}
+      ];
+      const r=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+      const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
+      fillReport(doc,'daily',r,{items},null);
+      const value=q=>doc.querySelector(q)?.textContent;
+      return {media:value('.media-mentions .card-val'),origin:value('.origin-note'),link:doc.querySelector('.origin-note a')?.href,
+        counts:[...doc.querySelectorAll('.topic-list strong')].map(el=>el.textContent),summary:value('.daily-topics'),note:value('.topic-note')};
+    },{dailyTemplate,post});
+    assert.equal(topical.media,'1');
+    assert.match(topical.origin,/«Всіх постах» — 2, з них у ЗМІ — 1.*без прямої згадки ДСНС — 1/);
+    assert.equal(topical.link,post.url);
+    assert.deepEqual(topical.counts,['2','1','1']);
+    assert.match(topical.summary,/для 3 із 4 публікацій.*Публікацій із кількома темами — 1/);
+    assert.match(topical.note,/Теми можуть перетинатися/);
     const support=await page.evaluate(async({dailyTemplate,post})=>{
       const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
       const items=['Рятувальники ДСНС залучили 6 одиниць техніки.',

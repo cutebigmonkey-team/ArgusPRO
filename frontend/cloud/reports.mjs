@@ -35,9 +35,10 @@ export function kyivReportCutoff(value,now=new Date()){
 // Match the registry fields used for media attribution. Ignore health,
 // polling timestamps and other unrelated changes to a source.
 function reportSourceRevision(sources){
-  return JSON.stringify(sources.map(s=>[s?.id,s?.platform,s?.url,s?.category,
-    Array.isArray(s?.references)?s.references.filter(r=>r?.kind==='verified_public_profile')
-      .map(r=>r.owner_kind).sort():[]]).map(row=>JSON.stringify(row)).sort());
+  return JSON.stringify(sources.map(s=>[s?.id,s?.platform,s?.url,s?.category,s?.origin,
+    Array.isArray(s?.references)?s.references.filter(r=>r?.kind==='verified_public_profile'||r?.kind==='discovered_public_channel')
+      .map(r=>JSON.stringify(r.kind==='verified_public_profile'?[r.kind,r.owner_kind]:[r.kind,r.url,r.verified_at]))
+      .sort():[]]).map(row=>JSON.stringify(row)).sort());
 }
 
 // Ignore catalog timestamps and unrelated scores so routine workspace
@@ -666,6 +667,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           ...Object.values(active.report.evidence).flat(),
           ...(active.report.topics||[]).map(t=>t.post_id),
           ...(active.report.daily_topics||[]).map(t=>t.post_id),
+          ...(active.report.statistics.mention_coverage?.media_examples||[]),
           ...(active.report.speakers||[]).flatMap(s=>s.ids),
           ...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),
           ...(active.report.recent||[])]);
