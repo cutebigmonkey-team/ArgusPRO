@@ -19,19 +19,30 @@ function originalUrl(value) {
   return u.username || u.password ? '' : href;
 }
 
-// Fast feeds can contain just an excerpt. Resolve only the selected post,
-// never another row with the same source, timestamp or URL.
+function matches(preview, row) {
+  return Boolean(preview.id && row && !row.sample && row.id === preview.id && row.platform === preview.platform);
+}
+
+// Projection rows can replace a full journal row at the same sequence.
+// Consult the verified rows directly without waiting for the entire archive
+// or promoting any partial replay to the workspace snapshot.
+export function readerJournalRow(preview, {lookup, tail, platforms}) {
+  const row = lookup?.(preview.id);
+  if (matches(preview,row)) return row;
+  return tail?.entries.find(entry=>matches(preview,entry.row))?.row ??
+    platforms?.get(preview.platform)?.find(item=>matches(preview,item));
+}
+
+// A preview can supply a link and metadata but never a partial body.
 export function postDetails(preview, items) {
-  const row = preview.id && items?.find(item => !item.sample && item.id === preview.id && item.platform === preview.platform);
+  const row = items?.find(item => matches(preview,item));
   const archived = row ? toPost(row) : null;
-  const result = {...preview, files:row?.files || []};
+  const result = {...preview, files:row?.files?.length ? row.files : preview.files || []};
   if (archived) {
-    const moreComplete = preview.textMayBeTruncated && !archived.textMayBeTruncated;
-    const longer = archived.text.length > (preview.text?.length || 0);
-    const wouldTruncate = !preview.textMayBeTruncated && archived.textMayBeTruncated;
-    if (archived.text && (!preview.text || moreComplete || (longer && !wouldTruncate))) {
+    if (!archived.textMayBeTruncated && archived.text.trim() &&
+        (preview.textMayBeTruncated || !preview.text || archived.text.length > preview.text.length)) {
       result.text = archived.text;
-      result.textMayBeTruncated = archived.textMayBeTruncated;
+      result.textMayBeTruncated = false;
     }
     for (const field of ['publishedAt','discoveredAt','title']) {
       if (archived[field]) result[field] = archived[field];
@@ -40,6 +51,10 @@ export function postDetails(preview, items) {
     for (const [key,known] of counters) {
       if (archived[known]) { result[key] = archived[key]; result[known] = true; }
     }
+  }
+  if (result.textMayBeTruncated) {
+    result.text = '';
+    result.title = '';
   }
   result.url = originalUrl(archived?.url) || originalUrl(preview.url);
   return result;
@@ -59,7 +74,7 @@ function button(cls, text, action) {
 }
 
 // The feed is mounted once. WASM can replace its children or append a new page.
-export function createPostReader(root, {drive, control, demandHistory, state, onClose}) {
+export function createPostReader(root, {drive, control, demandHistory, retry, state, onClose}) {
   let active;
   function close() {
     if (!active) return;
@@ -119,14 +134,23 @@ export function createPostReader(root, {drive, control, demandHistory, state, on
 
   function sync() {
     if (!active) return;
-    const {authenticated, snapshot, loading} = state();
+    const current = state();
+    const {authenticated, snapshot, loading, failed} = current;
     if (!authenticated || active.hash !== location.hash) { close(); return; }
     const v = active;
-    if (v.snapshot === snapshot && v.loading === loading && v.rendered) return;
-    v.snapshot = snapshot;
+    const row = readerJournalRow(v.preview,current);
+    if (v.snapshot === snapshot && v.loading === loading && v.failed === failed && v.row === row && v.rendered) return;
+    if (!v.rendered || v.snapshot !== snapshot) {
+      v.snapshot = snapshot;
+      v.saved = postDetails(v.preview,snapshot?.items);
+    }
+    v.failed = failed;
     v.loading = loading;
     v.rendered = true;
-    const p = postDetails(v.preview,snapshot?.items);
+    v.row = row;
+    // Keep the opened, verified text stable if a later page times out.
+    if (row) v.verified = row;
+    const p = v.verified ? postDetails(v.saved,[v.verified]) : v.saved;
     const {t} = v;
     v.source.textContent = p.sourceName || t('Невідоме джерело','Unknown source');
     v.date.textContent = [
@@ -136,10 +160,17 @@ export function createPostReader(root, {drive, control, demandHistory, state, on
     const text = p.text?.trim() || '';
     const title = p.title?.trim() || '';
     v.title.textContent = title && !text.startsWith(title) ? title : '';
-    v.text.textContent = text || (title ? '' : t('У цьому пості немає збереженого тексту.','No text was saved for this post.'));
-    v.note.textContent = loading && (p.textMayBeTruncated || !text || !p.url)
-      ? t('Шукаю повну версію в архіві…','Looking for the full post in the archive…')
-      : p.textMayBeTruncated ? t('В архіві може бути лише частина тексту.','The archive may contain only an excerpt.') : '';
+    const missing = p.textMayBeTruncated || (!text && !title);
+    const waiting = missing && loading && !v.verified;
+    const canRetry = missing && failed && !loading && Boolean(retry);
+    const body = text || (title || p.textMayBeTruncated || waiting || canRetry ? '' :
+      t('У цьому пості немає збереженого тексту.','No text was saved for this post.'));
+    if (v.text.textContent !== body) v.text.textContent = body;
+    v.text.setAttribute('aria-busy',String(Boolean(waiting)));
+    v.note.textContent = waiting ? t('Завантажую повний текст…','Loading the full text…')
+      : canRetry ? t('Не вдалося завантажити повний текст.','Could not load the full text.')
+      : p.textMayBeTruncated ? t('Повного тексту в архіві немає.','The archive does not contain the full text.') : '';
+    v.again.hidden = !canRetry;
     v.link.hidden = !p.url;
     if (p.url) v.link.href = p.url;
     else v.link.removeAttribute('href');
@@ -178,9 +209,10 @@ export function createPostReader(root, {drive, control, demandHistory, state, on
     text.dir = 'auto';
     const note = element('p','post-reader__note');
     note.setAttribute('role','status');
+    const again = button('post-reader__retry',t('Повторити','Retry'),()=>{retry?.();sync();});
     const media = element('div','post-reader__media');
     const counts = element('dl','post-reader__counts');
-    body.append(title,text,note,media,counts);
+    body.append(title,text,note,again,media,counts);
     const footer = element('footer');
     const link = element('a','post-reader__source',t('Перейти до джерела','Open original'));
     link.target = '_blank';
@@ -191,7 +223,7 @@ export function createPostReader(root, {drive, control, demandHistory, state, on
     panel.append(head,body,footer);
     dialog.append(panel);
     const view = {dialog, opener, preview, hash:location.hash, urls:new Set(), t, en,
-                  source, date, title, text, note, media, counts, link};
+                  source, date, title, text, note, again, media, counts, link};
     active = view;
     dialog.oncancel = event => {event.preventDefault(); close();};
     dialog.onclose = () => {if (active === view) close();};
@@ -199,7 +231,7 @@ export function createPostReader(root, {drive, control, demandHistory, state, on
     document.body.append(dialog);
     sync();
     dialog.showModal();
-    if (state().loading) demandHistory();
+    if (view.loading && !view.verified) demandHistory();
   }
 
   root.addEventListener('click', event => {

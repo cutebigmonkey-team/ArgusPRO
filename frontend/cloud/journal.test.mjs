@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createJournal,readRecentJournalPreview,createRecentFeedRetry} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,createRecentFeedRetry,mergeLiveFeedRows} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
@@ -29,6 +29,47 @@ test('a broken LIVE tail still returns the verified base instead of failing clos
   const incomplete=await read(base,ref(4),async()=>({previous:null,items:[post('c')]}));
   assert.equal(incomplete.live_degraded,'incomplete');
   assert.deepEqual(incomplete.items.map(p=>p.id),['a','b']);
+});
+
+test('one progress lookup exposes the newest validated row before replay finishes',async()=>{
+  const ref=n=>({first:n,last:n,id:'journalpage'+n,sha:String(n).padStart(64,'0')});
+  const row=(id,text)=>({id,text,platform:'max',files:[]});
+  const full=row('max:channel/one','а'.repeat(1000)+' завершення');
+  const base={items:[],packages:[]}, read=createJournal();
+  let lookup;
+  const progress=[];
+  const result=await read(base,ref(3),r=>{
+    if(r.last===3)return {items:[full],previous:ref(2)};
+    assert.equal(lookup(full.id),full);
+    assert.equal(lookup('missing'),undefined);
+    assert.deepEqual(read.fallback(base,'pending').items,[]);
+    if(r.last===2)return {items:[row(full.id,'older')],previous:ref(1)};
+    return {items:[row('invalid','one'),row('extra','two')],previous:null};
+  },(status,peek)=>{
+    lookup??=peek;
+    assert.equal(peek,lookup);
+    progress.push([status.pages,peek(full.id)?.text]);
+  });
+  assert.deepEqual(progress,[[0,undefined],[1,full.text],[2,full.text]]);
+  assert.equal(lookup('invalid'),undefined);
+  assert.equal(result.live_degraded,'incomplete_page');
+  assert.deepEqual(result.items,[]);
+});
+
+test('archive and live merges retain the completeness flag of the selected text',async()=>{
+  const head={first:1,last:1,id:'journalpage1',sha:'a'.repeat(64)};
+  const full={id:'max:channel/one',platform:'max',files:[],text:'а'.repeat(1000)+' завершення',
+    observed_at:'2026-12-11T09:00:00Z',text_may_be_truncated:false};
+  for(const [text,truncated] of [[full.text.slice(0,1000),true],['',true],['edited',false]]){
+    const row={...full,text,text_may_be_truncated:truncated,observed_at:'2026-12-11T10:00:00Z'};
+    const result=await createJournal()({items:[full],packages:[]},head,()=>({items:[row],previous:null}));
+    const live=mergeLiveFeedRows([full],null,{head,entries:[{row,sequence:1}]});
+    for(const [merged] of [result.items,live]){
+      assert.equal(merged.text,truncated?full.text:text);
+      assert.equal(merged.text_may_be_truncated,false);
+      assert.equal(merged.observed_at,row.observed_at);
+    }
+  }
 });
 
 test('disconnect midway through catch-up, retry, duplicate and late publication',async()=>{
@@ -165,7 +206,7 @@ test('stale compact request cannot leak data or interfere after a session change
 });
 
 test('saved journal originals reach both All posts and a lagging platform without refreshing the index', async()=>{
-  const {readLiveFeedWindow,mergeLiveFeedRows}=await import('./journal.mjs');
+  const {readLiveFeedWindow}=await import('./journal.mjs');
   const ref=n=>({id:'archivepage'+n,first:n,last:n,sha:String(n).padStart(64,'0')});
   const row=(id,platform,origin,time)=>({id,platform,origin,text:id,files:[],url:'https://example.org/'+id,published_at:time});
   const old=row('old','instagram','general','2025-01-01T00:00:00Z');
@@ -231,7 +272,16 @@ test('an advancing head reuses only a cryptographically linked interrupted suffi
       if(r.last===2 && scenario==='broken')p.previous=null;
       return p;
     };
-    const result=await read(scenario==='new-base'?{...base}:base,ref(7),load,p=>progress.push(p));
+    let lookup;
+    const result=await read(scenario==='new-base'?{...base}:base,ref(7),load,(p,peek)=>{
+      lookup??=peek;
+      assert.equal(peek,lookup);
+      if(p.skipped){
+        assert.equal(lookup('row4').text,'4');
+        assert.equal(lookup('duplicate').text,'7');
+      }
+      progress.push(p);
+    });
     if(scenario==='broken'){
       assert.equal(result.live_degraded,'incomplete');
       assert.deepEqual(result.items,[]);

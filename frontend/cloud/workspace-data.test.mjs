@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
-import {postDetails} from './post-reader.mjs';
+import {postDetails, readerJournalRow} from './post-reader.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
 
@@ -12,7 +12,7 @@ test('reader expands the exact verified post and retains verified zero counters'
   const full={...data,text:'Початок\nЗавершення',text_may_be_truncated:false,likes:0,
     files:[{name:'photo.jpg'}],url:'https://www.instagram.com/p/123/'};
   const other=[{...full,platform:'x'},{...full,id:'different'},{...full,sample:true}];
-  assert.equal(postDetails(preview,other).text,preview.text);
+  assert.equal(postDetails(preview,other).text,'');
   assert.equal(postDetails(preview,other).url,'');
   const result=postDetails(preview,[...other,full]);
   assert.equal(result.text,full.text);
@@ -25,9 +25,41 @@ test('reader expands the exact verified post and retains verified zero counters'
   assert.equal(preview.text,'Початок');
 });
 
-test('reader works without a URL, keeps capture notices and rejects unsafe original links',()=>{
+test('reader excludes metadata, search snippets and longer fragments on every platform',()=>{
+  for(const platform of ['facebook','instagram','x','vk','max','ok','rss','telegram','youtube','threads','tiktok','rutube','mailru']){
+    for(const partial of [{capture_mode:'search_preview'},{processing_status:'metadata_only'},{text_may_be_truncated:true}]){
+      const raw=item('chosen',{platform,...partial,title:'Preview',text:'x'.repeat(999)});
+      const preview=toPost(raw);
+      const result=postDetails(preview,[{...raw,text:'x'.repeat(2400)}]);
+      assert.equal(result.text,'');
+      assert.equal(result.title,'');
+      assert.equal(result.textMayBeTruncated,true);
+      assert.equal(result.url,raw.url);
+      const whole=item('chosen',{platform,text:'Complete',text_may_be_truncated:false});
+      assert.equal(postDetails(preview,[whole]).text,whole.text);
+      assert.equal(postDetails(toPost(whole),[raw]).text,whole.text);
+    }
+  }
+});
+
+test('reader finds the selected full post before archive completion, even under a compact projection',()=>{
+  const raw=item('target',{platform:'max',text:'x'.repeat(999),text_may_be_truncated:true});
+  const preview=toPost(raw);
+  const full={...raw,text:raw.text+' '+('довгий текст '.repeat(1000))+'кінець',text_may_be_truncated:false};
+  const platforms=new Map([['max',[full]]]);
+  const tail={entries:[{row:{...full,id:'wrong'}},{row:{...full,platform:'x'}},{row:full}]};
+  for(const state of [{platforms},{tail},{lookup:id=>id===raw.id?full:undefined},{lookup:()=>({...full,sample:true}),tail}]){
+    const row=readerJournalRow(preview,state);
+    assert.equal(row,full);
+    assert.equal(postDetails(postDetails(preview,[raw]),[row]).text,full.text);
+  }
+  assert.equal(readerJournalRow(preview,{lookup:()=>({...full,platform:'x'})}),undefined);
+});
+
+test('reader works without a URL, hides search snippets and rejects unsafe original links',()=>{
   const original=toPost(item('id',{capture_mode:'search_preview'}));
-  assert.match(postDetails(original,[]).text,/пошукове прев/);
+  assert.match(original.text,/пошукове прев/);
+  assert.equal(postDetails(original,[]).text,'');
   for(const url of ['javascript:alert(1)','https://user:pass@example.org/','data:text/html,unsafe','']){
     assert.equal(postDetails({...original,url},[]).url,'');
   }

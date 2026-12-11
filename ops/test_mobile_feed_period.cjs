@@ -70,7 +70,12 @@ const {chromium} = require('playwright');
       const state = {authenticated:true,loading:true,snapshot:{items:[]}};
       const reader = createPostReader(document.getElementById('app-root'),{
         state:()=>state, control:ArgusCloud.control, onClose(){}, drive:{},
-        demandHistory(){state.loading=false;state.snapshot={items:[full]};reader.sync();}
+        demandHistory(){
+          window.deliverReaderPost=()=>{
+            state.lookup=id=>id===full.id?full:undefined;
+            reader.sync();
+          };
+        }
       });
       ArgusCloud.response = createWorkspaceData({items:[item,{...item,id:'vk:2',origin:'general',platform:'vk',
         text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'}]});
@@ -82,6 +87,12 @@ const {chromium} = require('playwright');
     await card.locator('.post-card__text').tap({timeout:5000});
     assert.equal(await detail.count(),1);
     assert.equal(page.context().pages().length,1);
+    assert.equal(await detail.locator('img').count(),0);
+    assert.equal(await detail.locator('.post-reader__text').textContent(),'');
+    assert.equal((await detail.textContent()).includes('Початок'),false);
+    assert.equal(await detail.locator('.post-reader__text').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>window.deliverReaderPost());
+    assert.equal(await detail.locator('.post-reader__text').getAttribute('aria-busy'),'false');
     assert.equal(await detail.locator('img').count(),0);
     assert.match(await detail.locator('.post-reader__text').textContent(),/Завершення$/);
     assert.equal(await source.getAttribute('href'),'https://example.org/one');

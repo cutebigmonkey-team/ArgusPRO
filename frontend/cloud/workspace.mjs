@@ -67,9 +67,11 @@ async function ensureMaps() {
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const postReader = createPostReader(root, {
-  drive, control, demandHistory, onClose:scheduleChrome,
+  drive, control, demandHistory, retry:()=>void refresh(), onClose:scheduleChrome,
   state:()=>({authenticated:ArgusCloud.authenticated, snapshot:activeSnapshot,
-    loading:initialFeedPending || hydrating || feedCatchingUp})
+    lookup:feedLoad?.lookup, tail:liveWindow, platforms:startupJournalPlatforms?.rows,
+    failed:feedReadFailed || startupFeedBlocked || Boolean(activeSnapshot?.live_degraded),
+    loading:initialFeedPending || hydrating || feedCatchingUp || Boolean(feedLoad && startupFeedBlocked)})
 });
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const passwordPanel = document.getElementById('login-password');
@@ -613,7 +615,7 @@ let liveWindow=null,nextTailRead=0,startupTailFlight=null;
 function requestBoundedTail(current) {
   if(startupTailFlight||Date.now()<nextTailRead||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
   const flight=drive.readRecentTail(liveWindow).then(result=>{
-    if(current!==generation||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+    if(current!==generation||!(initialFeedPending||startupFeedBlocked)||!onFeedRoute())return;
     nextTailRead=Date.now()+30000;
     if(!result||result===liveWindow)return;
     liveWindow=result;
@@ -728,13 +730,14 @@ function startFeedLoad(current,initial=false) {
   const load={started:Date.now(),initial,verified:0,total:0,pages:0};
   feedLoad=load;scheduleChrome();
   return {
-    progress(value){
+    progress(value,lookup){
       if(current!==generation || feedLoad!==load)return;
+      load.lookup=lookup;
       load.offset??=value.verified;
       load.offset+=value.skipped||0;
       Object.assign(load,value);scheduleChrome();
     },
-    finish(){if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
+    finish(){delete load.lookup;if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
   };
 }
 async function refreshAnalysis(snapshot,current) {
