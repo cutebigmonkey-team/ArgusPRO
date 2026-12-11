@@ -83,7 +83,12 @@ export function createComments(drive){
   function card(group){
     const row=group.post,node=el('article','comment-post-card');node.dataset.postId=row.post_id;
     const meta=el('div','comment-post-card__meta');
-    meta.append(el('strong','',row.source_name||'Допис'),el('span','comment-platform-badge',names[row.platform]||row.platform),link('Відкрити допис',row.post_url));
+    const open=el('button','post-reader-open',document.documentElement?.lang==='en'?'Open post':'Відкрити пост');
+    open.type='button';
+    open.setAttribute('aria-haspopup','dialog');
+    open.argusPost={id:row.post_id,platform:row.platform,sourceName:row.source_name,
+      text:row.post_text,url:row.post_url,textMayBeTruncated:true};
+    meta.append(el('strong','',row.source_name||'Допис'),el('span','comment-platform-badge',names[row.platform]||row.platform),open);
     node.append(meta,el('p','comment-row__text',row.post_text));
     const title=el('h2','comment-discussion-title','Коментарі ('+group.comments.length+')');node.append(title);
     const discussion=el('div','comment-discussion'),ordered=threadOrder(group.comments),limit=visibleLimits.get(row.post_id)||100;

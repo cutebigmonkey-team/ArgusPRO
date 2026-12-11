@@ -1,4 +1,4 @@
-import {safeUrl} from './workspace-data.mjs';
+import {safeUrl, toPost} from './workspace-data.mjs';
 
 const POST_ID=/^(?:[a-f0-9]{64}|[a-z][a-z0-9_-]{0,23}:[A-Za-z0-9_-][A-Za-z0-9_./:-]{0,159})$/;
 export function notificationPostId(hash) {
@@ -55,6 +55,15 @@ export function createPushPostCard(document,location,history) {
         const excerpt=document.createElement('p');
         excerpt.textContent=text.slice(0,2000);
         panel.append(excerpt);
+      }
+      if(post && (text?.length>2000 || post.files?.length || post.text_may_be_truncated)){
+        const read=document.createElement('button');
+        read.type='button';
+        read.className='post-reader-open';
+        read.setAttribute('aria-haspopup','dialog');
+        read.textContent=en?'Open post':'Відкрити пост';
+        read.argusPost=toPost(post);
+        panel.append(read);
       }
       const url=post&&safeUrl(post.url);
       if(url){
