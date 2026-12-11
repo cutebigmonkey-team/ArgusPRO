@@ -18,6 +18,8 @@ from engagement_metrics import counters
 FORMAT = 'argus-analytics-view-v1'
 MULTIPART = 'argus-analytics-view-v2'
 PART_FORMAT = 'argus-analytics-part-v2'
+TONE_REVISION = 2
+_ESTIMATE = {'positive': 'p', 'neutral': 'z', 'negative': 'n'}
 POINTER = 'analytics-view.json'
 MAX_WIRE = min(MAX_JSON, 20 * 1024**2)
 MAX_PLAIN = 96 * 1024**2
@@ -51,10 +53,7 @@ def _bytes(value):
     return _ENCODER.encode(value).encode('utf-8')
 
 
-def _project(row):
-    # Lazy import keeps model loading off the collector and delivery paths.
-    from post_tone import tone_for_row
-
+def _project(row, *, multipart=False):
     def field(key):
         value = row.get(key)
         return value if isinstance(value, str) else ''
@@ -69,18 +68,36 @@ def _project(row):
         excerpt = (field('text') or field('content') or field('title'))[:160]
     full = sha256(_bytes(row)).hexdigest()
     stable = sha256(_bytes({key: value for key, value in row.items() if key not in MUTABLE_FIELDS})).hexdigest()
-    tone, supplemental = tone_for_row(row)
+    # Lazy imports keep scoring off delivery. Legacy readers have no way to
+    # distinguish tentative labels, so their existing fields stay conservative.
+    estimate = '-'
+    if multipart:
+        from post_tone import score_post_tone
+        tone, supplemental, estimated = score_post_tone(row)
+        if type(estimated) is not bool:
+            raise ValueError('invalid_analytics_estimate')
+        if estimated:
+            if tone not in _ESTIMATE:
+                raise ValueError('invalid_analytics_estimate')
+            estimate = _ESTIMATE[tone]
+            tone, supplemental = None, False
+    else:
+        from post_tone import tone_for_row
+        tone, supplemental = tone_for_row(row)
     if tone not in (None, 'positive', 'neutral', 'negative'):
         raise ValueError('invalid_analytics_tone')
     # Only anonymous legacy rows rely on a post URL for source identity.
     # Direct links (often long and unique) do not belong in the rankings.
     identity_url = '' if field('source_id') or field('source_name') else field('url')
-    return _bytes([
+    fields = [
         row['id'], row['platform'], field('origin'), field('source_id'), field('source_name'),
         field('source_url'), field('region'), field('category'), field('published_at') or field('publishedAt'),
         field('observed_at'), aliases, metrics['views'], metrics['likes'], metrics['comments'],
         identity_url, excerpt, full, stable, tone, bool(tone and supplemental),
-    ])
+    ]
+    if multipart:
+        fields.extend((field('discovered_at') or field('observed_at'), estimate))
+    return _bytes(fields)
 
 
 def _document(metadata, rows):
@@ -208,21 +225,29 @@ class _Blocks:
         out = BytesIO()
         header = b'{"format":"' + PART_FORMAT.encode() + b'","rows":['
         out.write(stream.compress(header))
-        length = len(header) + 2
+        estimates = bytearray()
+        length = len(header) + len(b'],"estimates":""}')
         count = 0
         for b in range(start, end):
-            values = [row for row in zlib.decompress(self.blocks[b]).split(b'\n') if row]
+            values = []
+            for row in zlib.decompress(self.blocks[b]).split(b'\n'):
+                if not row:
+                    continue
+                # _project always ends its internal v2 array with ,"x"].
+                # Separate this last field without parsing all rows again.
+                estimates.append(row[-3])
+                values.append(row[:-5] + b']')
             if not values:
                 continue
             raw = (b',' if count else b'') + b','.join(values)
             count += len(values)
-            length += len(raw)
+            length += len(raw) + len(values)
             if length > PART_PLAIN or count > PART_ROWS:
                 raise _Limit
             out.write(stream.compress(raw))
             if out.tell() > PART_WIRE:
                 raise _Limit
-        out.write(stream.compress(b']}'))
+        out.write(stream.compress(b'],"estimates":"' + bytes(estimates) + b'"}'))
         out.write(stream.flush())
         if out.tell() > PART_WIRE:
             raise _Limit
@@ -281,11 +306,11 @@ class AnalyticsView:
     def _replace(self, key, row):
         if not row or key != row['id']:
             raise ValueError('invalid_analytics_index')
-        stamp = row.get('discovered_at') or row.get('observed_at') or ''
         if self._packed is not None:
-            value = b'' if row.get('sample') else _project(row)[:-1] + b',' + _bytes(stamp) + b']'
+            value = b'' if row.get('sample') else _project(row, multipart=True)
             self._packed.put(key, value)
             return
+        stamp = row.get('discovered_at') or row.get('observed_at') or ''
         packed = None if row.get('sample') else zlib.compress(_project(row), 1)
         prior = self._rows.get(key)
         size = self._size + len(packed or b'') + len(stamp.encode())
@@ -314,7 +339,7 @@ class AnalyticsView:
                 yield key, key, row
 
     def iter_rows(self):
-        """Iterate the complete v2 rows as individual UTF-8 encoded JSON arrays."""
+        """Iterate UTF-8 arrays of 21 public fields plus one internal estimate code."""
         if self._packed is None or not self._complete or self._dirty:
             raise ValueError('incomplete_analytics_view')
         yield from self._packed.rows()
@@ -431,6 +456,8 @@ class AnalyticsView:
 
     def _publish(self, store, index, base, head):
         version = _version(base, head)
+        if self._packed is not None:
+            version['tone_revision'] = TONE_REVISION
         started = time.monotonic()
         if self._published == version and not self._dirty:
             return 'analytics_view_unchanged'
@@ -440,6 +467,8 @@ class AnalyticsView:
             return 'analytics_view_throttled'
         if not self._build(index, started + BUILD_SECONDS):
             return 'analytics_view_building'
+        if self._packed is not None:  # First build may have switched to multipart.
+            version['tone_revision'] = TONE_REVISION
         if time.monotonic() < self._next:
             return 'analytics_view_throttled'
         if time.monotonic() - started > BUILD_SECONDS * .8:

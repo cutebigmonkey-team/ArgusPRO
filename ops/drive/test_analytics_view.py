@@ -73,7 +73,8 @@ class ViewTests(unittest.TestCase):
         def tone(row):
             self.scored.append(row['id'])
             return ('positive', True) if row.get('origin') == 'dsns' else (None, False)
-        self.enterContext(patch.dict('sys.modules', post_tone=SimpleNamespace(tone_for_row=tone)))
+        self.model = SimpleNamespace(tone_for_row=tone, score_post_tone=lambda row: (*tone(row), False))
+        self.enterContext(patch.dict('sys.modules', post_tone=self.model))
 
     def advance(self, n):
         self.head = {'last': n, 'sha': hashlib.sha256(str(n).encode()).hexdigest()}
@@ -88,12 +89,15 @@ class ViewTests(unittest.TestCase):
 
     def read(self, slot):
         pointer = self.store.read_json(view.POINTER)
+        self.assertNotIn('tone_revision', pointer)
         self.assertEqual(pointer['slot'], slot)
         name = f'analytics-view-{slot}.gz'
         data = self.store.objects[name]
         self.assertEqual(pointer['id'], 'file_' + hashlib.sha256(name.encode()).hexdigest())
         self.assertEqual(pointer['sha256'], hashlib.sha256(data).hexdigest())
         document = json.loads(gzip.decompress(data))
+        self.assertNotIn('tone_revision', document)
+        self.assertNotIn('estimates', document)
         for field in ('base_sha256', 'live_sequence', 'live_sha256', 'format', 'generated_at'):
             self.assertEqual(document[field], pointer[field])
         self.assertEqual(len(document['rows']), pointer['rows'])
@@ -251,6 +255,7 @@ class ViewTests(unittest.TestCase):
     def read_parts(self):
         pointer = self.store.read_json(view.POINTER)
         self.assertEqual(pointer['format'], 'argus-analytics-view-v2')
+        self.assertEqual(pointer['tone_revision'], 2)
         result = []
         for number, descriptor in enumerate(pointer['parts']):
             name = view._part_name(number, descriptor['slot'])
@@ -262,6 +267,11 @@ class ViewTests(unittest.TestCase):
             self.assertTrue(document['rows'])
             self.assertEqual(len(document['rows']), descriptor['rows'])
             self.assertTrue(all(len(row) == 21 for row in document['rows']))
+            self.assertEqual(len(document['estimates']), descriptor['rows'])
+            self.assertRegex(document['estimates'], r'^[-pzn]+$')
+            for code, row in zip(document['estimates'], document['rows']):
+                if code != '-':
+                    self.assertEqual(row[18:20], [None, False])
             result.extend(document['rows'])
         self.assertEqual(len(result), pointer['rows'])
         return pointer, result
@@ -278,7 +288,7 @@ class ViewTests(unittest.TestCase):
         old, rows = self.read_parts()
         self.assertEqual(old['overview'], {'slot': 0, 'generated_at': old['generated_at']})
         self.assertEqual(len(old['parts']), 6)
-        self.assertEqual(passes, [rows, rows])
+        self.assertEqual(passes, [[row + ['-'] for row in rows]] * 2)
         self.assertEqual(len(rows), 21)
         self.assertEqual(rows[7][-1], '2026-11-04T00:00:00Z')
         self.assertEqual(rows[0][-1], self.index.rows['row000']['observed_at'])
@@ -295,6 +305,71 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(put.call_count, 4)
         self.assertEqual(self.subject._packed.buffered, 0)
         self.assertCountEqual(self.index.lookups, ['row003', 'row018', 'row022'])
+
+    def test_v2_estimates_are_separate_and_follow_visible_rows_across_parts(self):
+        self.multipart(9)
+        estimates = {
+            'row000': ('positive', False, True), 'row001': ('negative', True, False),
+            'row003': ('negative', False, True), 'row004': ('neutral', False, True),
+            'row005': ('neutral', False, False), 'row008': ('positive', False, True),
+        }
+        self.model.score_post_tone = lambda row: estimates.get(row['id'], (None, False, False))
+        self.change(fixture('row002', sample=True), fixture('row006', discovered_at='2026-11-03T00:00:00Z'))
+        preview = {}
+        def capture(store, rows, slot, metadata):
+            preview.update(metadata=metadata, rows=[json.loads(row) for row in rows()])
+        self.preview.publish_overview = capture
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        pointer, results = self.read_parts()
+        self.assertEqual(preview['metadata']['tone_revision'], 2)
+        self.assertEqual(preview['rows'], [row + [code] for row, code in zip(results, 'p-nz---p')])
+        self.assertEqual(results[1][18:20], ['negative', True])
+        self.assertEqual(results[4][18:20], ['neutral', False])
+        for i, expected in enumerate(['p-n', 'z---', 'p']):
+            wire = self.store.objects[view._part_name(i, pointer['parts'][i]['slot'])]
+            document = json.loads(gzip.decompress(wire))
+            self.assertEqual(document['estimates'], expected)
+            self.assertEqual(len(gzip.decompress(wire)), self.subject._receipts[i][3])
+        estimates['row004'] = ('negative', False, True)
+        self.change(self.index.rows['row004'])
+        self.advance(2)
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        newer, _ = self.read_parts()
+        self.assertEqual([p['slot'] for p in newer['parts']], [0, 1, 0])
+        self.assertEqual(preview['rows'][3][-1], 'n')
+
+    def test_tone_revision_upgrades_unchanged_head_without_legacy_estimates(self):
+        self.model.score_post_tone = lambda row: ('negative', False, True)
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        self.assertTrue(all(row[18:] == [None, False] for row in self.read(0)))
+        self.multipart()
+        self.subject = view.AnalyticsView()
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        pointer, _ = self.read_parts()
+        for prior_revision in (None, 1):
+            old = dict(pointer)
+            if prior_revision is None:
+                del old['tone_revision']
+            else:
+                old['tone_revision'] = prior_revision
+            self.store.json(view.POINTER, old, True)
+            self.subject = view.AnalyticsView()
+            self.assertEqual(self.publish(), 'analytics_view_published')
+            pointer, _ = self.read_parts()
+            self.assertEqual(pointer['parts'], old['parts'])
+            self.assertEqual(pointer['slot'], 1 - old['slot'])
+            self.assertEqual(self.publish(), 'analytics_view_unchanged')
+
+    def test_invalid_estimates_do_not_move_the_pointer(self):
+        self.multipart()
+        self.assertEqual(self.publish(), 'analytics_view_published')
+        before = self.store.read_json(view.POINTER)
+        self.advance(2)
+        self.change(fixture('row003', views=123))
+        for bad in ((None, False, True), ('invalid', False, True), ('negative', False, 'yes')):
+            self.model.score_post_tone = lambda row: bad
+            self.assertEqual(self.publish(), 'analytics_view_unavailable')
+            self.assertEqual(before, self.store.read_json(view.POINTER))
 
     def test_multipart_staged_failure_restarts_and_reuses_verified_data(self):
         self.multipart()
