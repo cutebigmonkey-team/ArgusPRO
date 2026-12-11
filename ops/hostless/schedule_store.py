@@ -22,7 +22,7 @@ ASSEMBLY_PAGE = 16
 LIVE_SOCIAL_PLATFORMS = frozenset({'facebook','instagram','tiktok','vk','x'})
 _CLAIM_HEALTH = ('last_success_at','last_post_published_at','last_new_post_at',
                  'collector_status','url','last_checked_at','host_cooldown_until','free_probe_until')
-_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max')
+_FAST_PLATFORMS = ('telegram','youtube','rss','reddit','gdelt','mailru','rutube','max','yandex')
 _BROWSER_PLATFORMS = ('facebook','threads','vk','ok','whatsapp')
 
 
@@ -375,6 +375,11 @@ class ScheduleStore:
                     urlsplit(sources[r['id']]['url']).path.strip('/').lower() in newsroom]
                 if preferred and (int(now//1800)%7!=0 or not live):
                     picked=preferred[0]
+                # An existing asynchronous public snapshot needs only a GET.
+                # Keep all due-time, source and lease checks above in force.
+                from brightdata_live import pending
+                key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+                picked=next((r for r in candidates if pending(sources[r['id']],key)),picked)
             first.append(picked)
             if live and picked['id']!=live[0]['id']:
                 live_remainder.append(live[0])
@@ -391,6 +396,21 @@ class ScheduleStore:
         reserved={row['id'] for row in first}
         live_ids={row['id'] for row in live_remainder}
         rest=live_remainder+[row for row in rows if row['id'] not in reserved|live_ids]
+        # A normal live slot can finish a pending snapshot without waiting
+        # for the much slower allowance for new submissions. Isolate that
+        # profile in its own child. All normal due/lease/circuit gates apply.
+        resume=set()
+        if classes=={'regular'} and not public_profile and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+            key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+            if key:
+                from brightdata_live import PENDING,pending
+                from cloud_provider_chain import applies
+                if PENDING.is_dir():
+                    resume={row['id'] for row in rows
+                            if sources[row['id']]['platform'] in ('instagram','x')
+                            and not sources[row['id']].get('resolve_archived_publisher')
+                            and not (json.loads(row['health']).get('free_probe_until') or 0)>now
+                            and applies(sources[row['id']]) and pending(sources[row['id']],key)}
         chosen=[]; estimated=0.0; browser_count=0; platform_seconds={}
         circuits={r['group_key']:r for r in self.execute('SELECT group_key,until_at,failures FROM runtime_circuits').fetchall()}
         probed=set()
@@ -398,11 +418,15 @@ class ScheduleStore:
         free_counts={}
         free_batch_size=None
         primary_batches={}
-        for row in first+rest:
+        order=first+rest
+        if resume:
+            order.sort(key=lambda row:(not collection_requested(row,now),row['id'] not in resume))
+        for row in order:
             if len(chosen)>=limit:break
             source=sources[row['id']]
+            if row['id'] in resume and chosen:continue
             platform=source['platform']
-            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1}.get(platform,0)
+            spacing={'instagram':2,'telegram':1,'youtube':1,'facebook':1,'threads':3,'tiktok':2,'vk':2,'ok':2,'x':2,'max':1,'rutube':1,'yandex':1}.get(platform,0)
             if spacing and platform not in reader_pacing:
                 reader_pacing[platform]=self.execute(
                     'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(platform,)).fetchone()
@@ -427,7 +451,7 @@ class ScheduleStore:
             # large Instagram catalogue spends most leases on deferred jobs.
             platform=source['platform']
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
-                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1}.get(platform,0)
+                    'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1,'yandex':1}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
             primary=None
@@ -466,6 +490,9 @@ class ScheduleStore:
                 leased={**source,'_lease_token':token}
                 if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
                 if primary is not None:primary_batches[platform]=primary
+                if row['id'] in resume:
+                    leased['_snapshot_only']=True
+                    limit=1
                 if hold>now:leased['_free_probe_until']=hold
                 chosen.append(leased)
                 if spacing:

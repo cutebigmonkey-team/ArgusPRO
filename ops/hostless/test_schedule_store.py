@@ -39,6 +39,28 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual([s['id'] for s in claim(1003)],['1'])
         self.assertFalse(claim(1006))
 
+    def test_durable_profile_budget_does_not_block_a_due_snapshot_read(self):
+        from unittest.mock import patch
+        import brightdata_live
+        sources=[{**source(i,'instagram'),'url':'https://www.instagram.com/news'+str(i)} for i in range(4)]
+        self.queue.sync({'sources':sources},{},{'instagram'})
+        key='independent-example-key'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(brightdata_live,'PENDING',Path(tmp)/'jobs'),patch.dict(
+                'os.environ',{'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_CLOUD_PROVIDERS':'1',
+                              'ARGUS_BRIGHTDATA_KEY':key},clear=True):
+            brightdata_live._save_ticket(sources[-1],key,'sd_fixture1234')
+            self.queue.execute("UPDATE runtime_schedule SET next_check_at=1001 WHERE id='3'")
+            self.assertFalse(self.queue.claim(1000,limit=4,classes={'regular'},allowed_sources={'3':sources[-1]}))
+            leases=self.queue.claim(1001,limit=4,classes={'regular'})
+            self.assertEqual([r['id'] for r in leases],['3'])
+            self.assertTrue(leases[0]['_snapshot_only'])
+            brightdata_live._save_ticket(sources[-1],key,None)
+            with patch.object(brightdata_live,'fetch') as fetch,patch.object(brightdata_live,'reserve') as reserve:
+                rows,status=brightdata_live.read(leases[0],key,brightdata_live.time.monotonic()+45)
+                self.assertEqual((rows,status),([],'snapshot_unavailable'))
+                fetch.assert_not_called()
+                reserve.assert_not_called()
+
     def test_primary_actor_latency_charged_once_per_eligible_live_batch(self):
         from unittest.mock import patch
         flags={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',

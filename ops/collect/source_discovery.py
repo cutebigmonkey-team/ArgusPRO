@@ -40,6 +40,7 @@ def profile(url):
         return None
     try:
         platform, canonical = normalize(url)
+        if platform == 'yandex':return platform, canonical
         if platform == 'max':
             from max_address import channel
             return (platform, canonical) if channel({'platform':platform, 'url':url}) else None
