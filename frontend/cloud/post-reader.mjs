@@ -1,5 +1,6 @@
 import {safeUrl, toPost} from './workspace-data.mjs';
 import {captureLabel} from './catalog.mjs';
+import {retainText} from './journal.mjs';
 
 const labels = new Map(Object.entries({
   facebook:'Facebook', instagram:'Instagram', x:'X', twitter:'X', telegram:'Telegram',
@@ -34,23 +35,40 @@ function completeBody(row) {
     full.startsWith(row.text) && full.trim() ? full : '';
 }
 
-// Each index is bounded. A matching ID with only a teaser is a fallback for
-// metadata, never a reason to stop looking for the complete publication.
+// A lagging projection can supply the missing body, never undo a newer
+// edit or replace the newest metrics. Keep identity stable across syncs.
+const expandedRows = new WeakMap();
+function supplement(latest, candidate) {
+  if (!latest || !candidate || candidate===latest) return latest ?? candidate;
+  const cached = expandedRows.get(latest);
+  if (cached?.candidate===candidate) return cached.result;
+  const body = completeBody(candidate);
+  if (!body) return latest;
+  const source = candidate.text_may_be_truncated===true
+    ? {...candidate,text:body,text_may_be_truncated:false} : candidate;
+  const merged = retainText(latest,source);
+  if (merged===latest) return latest;
+  const result = {...merged, url:latest.url || candidate.url,
+    files:latest.files?.length ? latest.files : candidate.files};
+  expandedRows.set(latest,{candidate,result});
+  return result;
+}
+
+// Each index is bounded. Keep searching after a matching teaser.
 export function readerJournalRow(preview, {lookup, tail, recent, platforms, feed, hot, lanes}) {
   const same = row=>matches(preview,row);
   const live = lookup?.(preview.id);
-  if (same(live) && completeBody(live)) return live;
   let fallback = same(live) ? live : undefined;
-  const fromTail = tail?.entries.find(entry=>same(entry.row))?.row;
-  if (completeBody(fromTail)) return fromTail;
-  fallback ??= fromTail;
+  if (completeBody(fallback)) return fallback;
+  fallback = supplement(fallback,tail?.entries.find(entry=>same(entry.row))?.row);
+  if (completeBody(fallback)) return fallback;
   const platform = preview.platform;
   for (const rows of [recent, platforms?.get(platform), feed, hot?.items,
                       hot?.byPlatform?.get(platform), lanes?.peek(platform)?.items]) {
     const row = rows?.find(same);
     if (!row) continue;
-    if (completeBody(row)) return row;
-    fallback ??= row;
+    fallback = supplement(fallback,row);
+    if (completeBody(fallback)) return fallback;
   }
   return fallback;
 }
@@ -166,21 +184,19 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     if (v.snapshot === snapshot && v.loading === loading && v.failed === failed && v.row === row && v.rendered) return;
     if (!v.rendered || v.snapshot !== snapshot) {
       v.snapshot = snapshot;
-      v.saved = postDetails(v.preview,snapshot?.items);
+      v.archived = snapshot?.items?.find(item=>matches(v.preview,item));
+      v.saved = postDetails(v.preview,[v.archived]);
     }
     v.failed = failed;
     v.loading = loading;
     v.rendered = true;
     v.row = row;
-    // Keep the opened, verified text stable if a later page times out.
-    if (row && (!v.verified || completeBody(row) || !completeBody(v.verified))) v.verified = row;
-    const p = v.verified ? postDetails(v.saved,[v.verified]) : v.saved;
-    if (p.text && !p.textMayBeTruncated) v.complete = p;
-    else if (v.complete) {
-      p.text = v.complete.text;
-      p.title = v.complete.title;
-      p.textMayBeTruncated = false;
-    }
+    // Keep a verified body through timeouts and compatible refreshes only.
+    if (row) v.verified = completeBody(row) ? row : supplement(supplement(row,v.verified),v.archived);
+    const chosen = v.verified;
+    const p = !chosen ? v.saved : chosen.text_may_be_truncated===true && !completeBody(chosen)
+      ? postDetails({...v.preview,textMayBeTruncated:true},[chosen])
+      : postDetails(v.saved,[chosen]);
     const {t} = v;
     v.source.textContent = p.sourceName || t('Невідоме джерело','Unknown source');
     v.date.textContent = [

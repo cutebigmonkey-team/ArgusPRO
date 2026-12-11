@@ -83,6 +83,25 @@ test('full bodies from verified feed payloads stay out of the card and survive c
   }
 });
 
+test('lagging copies only complete a compatible edition and never restore outdated metrics',()=>{
+  const latest=item('edited',{platform:'max',text:'Новий початок…',text_may_be_truncated:true,views:25,likes:0});
+  const preview=toPost(latest);
+  const obsolete={...latest,text:'Попередній текст',text_may_be_truncated:false,views:2,likes:3};
+  const compatible={...obsolete,text:'Новий початок і останній абзац.'};
+  const lanes={peek:()=>({items:[obsolete]})};
+  for(const state of [{lookup:()=>latest},{feed:[latest]},{tail:{entries:[{row:latest}]}}]){
+    const missing=readerJournalRow(preview,{...state,lanes});
+    assert.equal(missing,latest);
+    assert.equal(postDetails(preview,[missing]).text,'');
+    const withBody={...state,hot:{items:[obsolete]},lanes:{peek:()=>({items:[compatible]})}};
+    const result=readerJournalRow(preview,withBody);
+    assert.equal(result.text,compatible.text);
+    assert.equal(result.views,25);
+    assert.equal(result.likes,0);
+    assert.equal(readerJournalRow(preview,withBody),result);
+  }
+});
+
 test('reader works without a URL, hides search snippets and rejects unsafe original links',()=>{
   const original=toPost(item('id',{capture_mode:'search_preview'}));
   assert.match(original.text,/пошукове прев/);
