@@ -192,6 +192,24 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(measured[0].risks,0);
     assert.deepEqual(measured[1].totals,['14','2','100']);
     assert.deepEqual(measured[2].totals,['н/д','н/д','н/д']);
+    const support=await page.evaluate(async({dailyTemplate,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const items=['Рятувальники ДСНС залучили 6 одиниць техніки.',
+        'ДСНС розробили проєкт «Безпечний двір» за підтримки ЮНІСЕФ.', 'Огляд дня']
+        .map((text,i)=>({...post,id:'case'+i,url:'https://example.org/item/'+i,platform:i===2?'rss':'telegram',
+          text,published_at:'2026-10-30T10:59:00Z',...(i===1?{comments_count:2}:{})}));
+      const r=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+      const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
+      fillReport(doc,'daily',r,{items},null);
+      const field=q=>doc.querySelector(q)?.textContent;
+      return {intro:field('.platform-intro'),coverage:field('.sm-info'),tech:field('.technologies'),
+        aid:field('.deliveries'),links:[...doc.querySelectorAll('.technologies a,.deliveries a')].map(el=>el.href)};
+    },{dailyTemplate,post});
+    assert.match(support.intro,/61 хв/);
+    assert.match(support.coverage,/Telegram.*коментарі для 1 із 2/);
+    assert.match(support.tech,/Залучення техніки ДСНС.*6 одиниць/);
+    assert.match(support.aid,/Підтримка проєкту.*ЮНІСЕФ.*передачі майна/);
+    assert.deepEqual(support.links,['https://example.org/item/0','https://example.org/item/1']);
     // Two sources can have identical feedback excerpts. Link metrics to
     // the originating post even if the excerpt omits the first sentence.
     const complaintRows=await page.evaluate(async({dailyTemplate,post})=>{

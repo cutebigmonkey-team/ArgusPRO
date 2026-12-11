@@ -300,8 +300,9 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession, a
     const withComments=async source=>{
       const evidence=new Map(), reads=new AbortController();
       const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
+      let complete=false;
       try {
-        await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence,PERIODS.daily),8000,active);
+        complete=await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence,PERIODS.daily),12000,active);
       }catch(error){
         signal?.throwIfAborted();
         if([401,403].includes(error.status)){
@@ -309,7 +310,10 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession, a
           throw error;
         }
       }finally{reads.abort();}
-      return {...source,commentEvidence:evidence};
+      const result={...source,commentEvidence:evidence};
+      if(!complete)result.warning=[source.warning,
+        'Не вдалося прочитати весь архів коментарів за добу. Враховано доступні лічильники й перевірені коментарі.'].filter(Boolean).join(' ');
+      return result;
     };
     const result=await withComments(inputs);
     if(inputs.completeArchive)result.completeArchive=async()=>{
