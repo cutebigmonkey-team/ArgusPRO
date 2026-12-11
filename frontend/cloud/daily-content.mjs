@@ -42,25 +42,26 @@ function speakerPriority(role){
 }
 export const compareSpeakers=(a,b)=>speakerPriority(a.role)-speakerPriority(b.role)||b.count-a.count;
 
+// Grouping and passage selection must agree on both name and office.
+export function speakerKey(name,role){
+  const canonical=role.toLocaleLowerCase('uk').replace(/ україни$/u,'')
+    .replace(/державної служби(?: україни)? з надзвичайних ситуацій$/u,'дснс')
+    .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ')
+    .replace(/(?:міністерства )?внутрішніх справ$/u,'мвс').replace(/^держсекретар мвс$/u,'державний секретар мвс')
+    .replace(/^(?:глава|очільник|очільниця|керівник|керівниця|голова|міністр|міністерка) (мвс|дснс)$/u,'керівник $1');
+  return name+'|'+canonical;
+}
+
 function dailySpeakers(people,byId,refs){
   // Preserve distinct regional offices, even when two speakers share a
   // name. A matching editorial citation and its archive row count once.
-  const result=new Map(),cited=new Map();
-  const key=(name,role)=>{
-    const canonical=role.toLocaleLowerCase('uk').replace(/ україни$/u,'')
-      .replace(/державної служби(?: україни)? з надзвичайних ситуацій$/u,'дснс')
-      .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ')
-      .replace(/(?:міністерства )?внутрішніх справ$/u,'мвс').replace(/^держсекретар мвс$/u,'державний секретар мвс')
-      .replace(/^(?:глава|очільник|очільниця|керівник|керівниця|голова|міністр|міністерка) (мвс|дснс)$/u,'керівник $1');
-    return name+'|'+canonical;
-  };
+  const result=new Map();
   for(const source of refs){
     if(!source.speaker)continue;
-    const [name,role]=source.speaker,identity=key(name,role);
+    const [name,role]=source.speaker,identity=speakerKey(name,role);
     const person=result.get(identity)||{name,role,ids:new Set()};
     person.ids.add(source.id);
     result.set(identity,person);
-    cited.set(name+'|'+source.id,identity);
   }
   for(const {name,role,ids} of people){
     // The archive reader requires an explicit evacuation statement from
@@ -68,11 +69,10 @@ function dailySpeakers(people,byId,refs){
     const service=speakerPriority(role)<leadership.length || /ДСНС|Державної служби(?: України)? з надзвичайних ситуацій|омбудсмен|уповноважен(?:ий|а) .* з прав людини/iu.test(role);
     const eligible=ids.filter(id=>{
       const p=byId.get(id);
-      return p && (service || rescue.test([p.title,p.text,p.content].join(' ')));
+      return p && (service || rescue.test(articleFields(p).join(' ')));
     });
     if(!eligible.length)continue;
-    const match=eligible.find(id=>cited.has(name+'|'+id));
-    const identity=match?cited.get(name+'|'+match):key(name,role);
+    const identity=speakerKey(name,role);
     const person=result.get(identity)||{name,role,ids:new Set()};
     for(const id of eligible)person.ids.add(id);
     result.set(identity,person);
@@ -123,7 +123,7 @@ export function dailyContent(rows,selection,start,end,partial,people,score){
   // unused places with unrelated posts merely because they are recent.
   if(!events.length){
     const p=posts.find(p=>score(p.id)?.relevance?.value===true &&
-      [p.title,p.text,p.content].some(v=>typeof v==='string' && /\p{L}/u.test(v)));
+      articleFields(p).some(v=>typeof v==='string' && /\p{L}/u.test(v)));
     if(p)events.push({id:p.id});
   }
   const speakers=dailySpeakers(people,byId,refs);

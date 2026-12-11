@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {archiveReport} from './archive-report.mjs';
+import {speakerDetails} from './daily-document.mjs';
 
 const at=new Date('2031-06-17T12:00:00Z');
 const row=(text,id='one',extra={})=>({id,platform:'rss',origin:'general',url:'https://example.org/'+id,
@@ -70,6 +71,59 @@ test('different regional offices must not be joined just because speaker names m
   const b=row('Речниця ГУ ДСНС у Донецькій області Олена Коваль повідомила про навчання.','b');
   const c=row('Речниця Головного управління ДСНС України в Донецькій області Олена Коваль пояснила зміни.','c');
   assert.deepEqual(make([a,b,c]).daily.speakers.map(x=>[x.count,x.ids]),[[2,['b','c']],[1,['a']]]);
+});
+
+test('four speakers in one article keep their own statements, even when the teaser names everyone',()=>{
+  const lines=['Голова ДСНС Ігор Лис повідомив про навчання',
+    'Перша заступниця Голови ДСНС Олена Рибак пояснила зміни',
+    'Міністр внутрішніх справ України Антон Бондар повідомив про реформу',
+    'Заступниця міністра внутрішніх справ України Ірина Коваль пояснила рішення'];
+  const list='У залі були Ігор Лис, Олена Рибак, Антон Бондар та Ірина Коваль.';
+  for(const p of [row(lines.join('; ')),row(list,'one',{content:lines.join('. ')+'.',title:'Підсумки наради.'}),
+    row(lines.join('\n'),'one',{reportExcerpt:list})]){
+    const people=make([p]).daily.speakers;
+    assert.equal(people.length,4);
+    for(const person of people){
+      const detail=speakerDetails(person,[p]);
+      assert.equal(detail.comment.replace(/\.$/u,''),lines.find(s=>s.includes(person.name)));
+      assert.equal(detail.subject,undefined);
+    }
+  }
+});
+
+test('an earlier speaker or headline cannot replace the attributed text for a namesake',()=>{
+  const east='Речниця ГУ ДСНС у Донецькій області Олена Коваль повідомила про навчання.';
+  const north='Речниця ГУ ДСНС у Харківській області Олена Коваль пояснила причини негоди.';
+  const p=row(east+' '+north);
+  const [a,b]=make([p]).daily.speakers;
+  const refs=new Map([[p.id,{speaker:[a.name,a.role,'Навчання','Уточнення про навчання.']}]]);
+  assert.equal(speakerDetails(a,[p]).comment,east);
+  assert.equal(speakerDetails(a,[p],refs).comment,'Уточнення про навчання.');
+  assert.equal(speakerDetails(b,[p],refs).comment,north);
+});
+
+test('keep a direct quote once, fall back to a separate source for an ambiguous shared clause',()=>{
+  const p=row('❗️\n🔵 Рятувальники провели навчання. Голова ДСНС України Іван Коваль: «Усі учасники впоралися».','one');
+  const person=make([p]).daily.speakers[0];
+  assert.deepEqual(speakerDetails(person,[p]),{post:p,subject:'Рятувальники провели навчання.',comment:'«Усі учасники впоралися»'});
+  const ambiguous=row('Голова ДСНС Іван Коваль повідомив про зміни, а речниця ДСНС Олена Лис пояснила деталі.','two');
+  const second=row('Очільник ДСНС Іван Коваль повідомив: «Навчання тривають».','three');
+  assert.equal(speakerDetails(person,[ambiguous]),undefined);
+  const detail=speakerDetails(person,[ambiguous,second]);
+  assert.equal(detail.post,second);
+  assert.equal(detail.comment,'«Навчання тривають»');
+  assert.equal(speakerDetails(person,[{...p,text:'Іван Коваль був на зустрічі.',reportExcerpt:p.text}]),undefined);
+  assert.equal(speakerDetails(person,[{...p,capture_mode:'search_preview'}]),undefined);
+});
+
+test('a preceding direct quotation does not spill into another speaker’s statement',()=>{
+  const first='Голова ДСНС Ігор Лис: «Відбулися навчання.»';
+  const next='Речниця ДСНС Олена Рибак пояснила зміни.';
+  const p=row(first+' '+next);
+  const [a,b]=make([p]).daily.speakers;
+  assert.equal(speakerDetails(a,[p]).comment,'«Відбулися навчання.»');
+  assert.equal(speakerDetails(b,[p]).comment,next);
+  assert.equal(speakerDetails(b,[row('Голова ДСНС Ігор Лис: «Навчання», а '+next)]),undefined);
 });
 
 test('platform links use the newest confirmed publisher in-window across feeds',()=>{

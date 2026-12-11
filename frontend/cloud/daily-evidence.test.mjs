@@ -40,7 +40,7 @@ test('a full article supplements a teaser across both feeds without inventing as
 test('topic totals include verified material beyond display limits',()=>{
   const rows=Array.from({length:9},(_,i)=>post('aid'+i,'Рятувальники отримали генератор від партнерів.'));
   const r=report(rows);
-  assert.equal(r.evidence.partners.length,5);
+  assert.deepEqual(r.evidence.partners,['aid0']);
   assert.equal(r.daily_topics[0].topic,'partners');
   assert.equal(r.daily_topics[0].count,rows.length);
   assert.equal(r.daily_topics[0].verified,false);
@@ -131,4 +131,57 @@ test('discussion counts direct mentions and observed engagement without inferrin
   assert.deepEqual(r.platform_metrics.tiktok.views,{known:1,total:100});
   assert.deepEqual(r.platform_metrics.rss.views,{known:1,total:52});
   assert.deepEqual(r.platform_metrics.rss.comments,{known:1,total:3,lower_bound:true});
+});
+
+test('one repeated rescue excerpt gets one slot and cannot crowd out later evidence',()=>{
+  const first='Вогнеборці використали гідравлічні ножиці для деблокування людини.';
+  const second='Рятувальники обстежили будинок за допомогою тепловізора.';
+  const noCase='ДСНС відзначили за інноваційні підходи до проведення заходів.';
+  const items=[post('abstract',noCase),...Array.from({length:7},(_,i)=>
+    post('duplicate'+i,'Репортаж '+i+'. '+(i?'🚒 ':'')+first,{origin:i%2?'general':'dsns'})),
+    post('later',second),post('plan','Рятувальники планують придбати гідравлічні ножиці для деблокування людини.')];
+  const r=report(items);
+  assert.equal(r.statistics.posts,10);
+  assert.deepEqual(r.evidence.innovation,['duplicate0','later']);
+  assert.equal(innovationQuote(items[0]),undefined);
+  assert.equal(innovationQuote(items[1]),first);
+  const tag={status:'completed',version:'argus-dsns-v1',assessments:{topic:{value:'innovation'}}};
+  const labelled=report([items[0]],[],{assessments:{abstract:tag}});
+  assert.deepEqual(labelled.evidence.innovation,[]);
+  assert.equal(labelled.daily_topics[0].topic,'innovation');
+});
+
+test('repeat coverage counts but leaves room for a separate handover',()=>{
+  const repeated='Партнери з Канади передали ДСНС два автомобілі.';
+  const items=Array.from({length:8},(_,i)=>post('copy'+i,repeated));
+  items.push(post('next','Партнери з Канади передали ДСНС три генератори.'));
+  const r=report(items);
+  assert.deepEqual(r.evidence.partners,['copy0','next']);
+  assert.equal(r.daily_topics.find(t=>t.topic==='partners').count,9);
+});
+
+test('retracted complaints and sarcastic thanks are not evidence of public feedback',()=>{
+  const complaint='Мешканці подали скаргу на дії ДСНС.';
+  for(const content of [complaint+' Повідомлення спростували.',complaint+' Ця інформація не відповідає дійсності.',
+      'Пишуть, що мешканці подали скаргу на дії ДСНС, але це неправда.',
+      'Дякую ДСНС за чергову бездіяльність!', 'Дякую ДСНС за запізнення!']){
+    const r=report([post('excluded',content)]);
+    assert.deepEqual(r.evidence.publicComplaints,[],content);
+    assert.deepEqual(r.evidence.publicThanks,[],content);
+    assert.deepEqual(r.evidence.reputationRisks,[]);
+  }
+  assert.deepEqual(report([post('valid',complaint)]).evidence.publicComplaints,['valid']);
+});
+
+test('evidence after the feed preview and in captions stays attributable to its own publication',()=>{
+  const statement='Голова ДСНС Іван Лис повідомив про навчання.';
+  const preview='Огляд дня. ',handover='Партнери з Канади передали ДСНС два автомобілі.';
+  const items=[post('extended','',{text:preview,text_may_be_truncated:true,full_text:preview+statement}),
+    post('wrong','',{full_text:statement}),post('media','',{text:'',caption:handover}),
+    post('different','',{text:'Партнери з Канади передали',caption:'ДСНС два автомобілі.'}),
+    post('preview','',{capture_mode:'search_preview',transcript:statement})];
+  const r=report(items);
+  assert.deepEqual(r.daily.speakers.map(entry=>entry.ids),[['extended']]);
+  assert.deepEqual(r.evidence.partners,['media']);
+  assert.equal(r.statistics.posts,5);
 });

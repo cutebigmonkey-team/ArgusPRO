@@ -64,6 +64,21 @@ const positiveCue=/^(?:дяку\p{L}*|спасиб\p{L}*|вдяч\p{L}*|благ
 const negativeCue=/^(?:жах\p{L}*|ужас\p{L}*|ганьба|позор|погано|плохо|трагеді\p{L}*|трагеди\p{L}*|пожеж(?:а|і|у|ею|ами|ах)?|пожар(?:ы|а|е|ов)?|заги(?:б|ну)\p{L}*|погиб\p{L}*|смерть|лихо|біда|беда|горе|співчут\p{L}*|соболезн\p{L}*|поранен\p{L}*|постраждал\p{L}*|tragedy|tragic|terrible|bad|sad|awful|horrible|hurt|loss|killed|dead|deaths?|injured|disaster|hate|angry|failed|[😭😢💔😡👎😞😱])$/u;
 const readable=/[\p{L}\p{Extended_Pictographic}]/u;
 const clean=value=>value.replace(/https?:\/\/\S+|www\.\S+|@[\p{L}\d_]+/giu,' ').trim();
+// A status update denying casualties or reporting containment is factual.
+// Require the whole caption to consist of those clauses, so that another
+// sentence reporting casualties, opinion or grief cannot be cancelled.
+const casualty=String.raw`(?:загиблих|постраждалих|поранених|травмованих|жертв|погибших|пострадавших|раненых)`;
+const group=casualty+'(?:(?:, | (?:та|й|і|и) )'+casualty+'){0,3}';
+const noLoss=new RegExp('^(?:(?:без|немає|нема|нет) '+group+'|'+group+
+  ' (?:немає|нема|нет|відсутні|не виявлено)|(?:ніхто |никто )?не (?:загинув|загинула|загинули|постраждав|постраждала|постраждали|погиб|погибли|пострадал))$','iu');
+const contained=/^(?:(?:пожежу|займання|вогонь) (?:ліквідовано|локалізовано|загасили|ліквідували|локалізували)|пожар (?:ликвидирован|локализован|потушен))$/iu;
+function incidentStatus(value){
+  if(value.length>250)return null;
+  const line=clean(value).toLowerCase().replace(/\s+/gu,' ').replace(/[.!]+$/u,'').trim();
+  if(!line || /[?]/u.test(line))return null;
+  const parts=line.split(/[.;!]+\s*/u).flatMap(clause=>noLoss.test(clause)?[clause]:clause.split(/,\s*/u));
+  return parts.every(part=>noLoss.test(part)||contained.test(part))?'neutral':null;
+}
 function shortTone(value){
   const units=value.toLowerCase().match(/\p{L}+|\p{Extended_Pictographic}/gu);
   if(!units)return null;
@@ -149,11 +164,12 @@ export function toneForRow(row){
   if(prior && prior.title===title && prior.text===text && prior.content===content && prior.caption===caption && prior.description===description && prior.transcript===transcript)return prior;
   const body=text||content||caption||description||transcript;
   const primary=title&&!body.startsWith(title)?title+' '+body:body;
-  const prediction=predict(primary);
+  const status=incidentStatus(primary);
+  const prediction=status?null:predict(primary);
   const direct=prediction?.strong?prediction.tone:null;
-  let tone=direct||supplementalTone(primary,title,text,content);
-  const supplemental=!!tone&&!direct;
-  let estimated=false;
+  let tone=status||direct||supplementalTone(primary,title,text,content);
+  const supplemental=!!tone&&!direct&&!status;
+  let estimated=!!status;
   if(!tone){
     // Prefer the class for the whole post over cherry-picked conflicting fragments.
     tone=prediction?.tone;
@@ -164,7 +180,7 @@ export function toneForRow(row){
         const start=value.search(readable);
         if(start<0)continue;
         const visible=value.slice(start,start+sampleSize);
-        tone=predict(visible)?.tone??shortTone(visible);
+        tone=incidentStatus(visible)??predict(visible)?.tone??shortTone(visible);
         if(tone)break;
       }
     }
