@@ -33,14 +33,18 @@ test('projection deduplicates aliases and preserves exact local tone, source dim
   const all=summary(read);
   assert.equal(all.totalPosts,2);assert.equal(all.totalViews,5);assert.equal(all.uniqueSources,1);
   assert.equal(all.undatedPosts,1);assert.equal(all.postTone.positive,2);
+  assert.deepEqual(all.postToneByDay,[{date:'2026-11-02',positive:1,neutral:0,negative:0,unclassified:0}]);
+  assert.equal(all.postsByDay[0].negative,1);
   assert.equal(all.ai.assessed,1);assert.equal(all.sentiment.negative,1);
   assert.equal(summary(read,'origin=general&from=2026-11-02&to=2026-11-02').totalPosts,1);
   const d=summary(read,'origin=dsns&unit=unit-158&category=regional&platform=vk');
   assert.equal(d.totalPosts,1);assert.equal(d.topPosts[0].id,official[0]);assert.equal(d.topSources[0].count,1);
   assert.equal(JSON.parse(read("/api/posts?origin=dsns")).status,503);
   assert.equal(d.totalViews,null);assert.equal(d.totalComments,0);assert.equal(d.postTone.unclassified,1);
+  assert.deepEqual(d.postToneByDay,[{date:'2026-11-02',positive:0,neutral:0,negative:0,unclassified:1}]);
   read.replaceAnalyticsScores(null);
   assert.equal(summary(read).ai.assessed,0);
+  assert.deepEqual(summary(read).postToneByDay,all.postToneByDay);
   assert.equal(projectedRow({...snap.items[0]}),undefined);
   const edited=fields.slice();edited[16]=hash('edit');
   const withoutLive=await make([edited],{live_sequence:0,live_sha256:null}).decode();

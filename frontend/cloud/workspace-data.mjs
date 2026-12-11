@@ -2,7 +2,7 @@
 // No fixtures, remote images, or invented engagement/sentiment data.
 import {assessment,enrichSummary} from './analysis.mjs';
 import {projectedRow} from './analytics-view.mjs';
-import {summarizePostTone} from './post-tone.mjs';
+import {analyticsPostTone} from './post-tone.mjs';
 import {createDsnsUnitIndex} from './dsns-units.mjs';
 import {captureLabel,platformLabel} from './catalog.mjs';
 import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
@@ -375,7 +375,15 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       }
       case '/api/analytics/summary': {
         originals??=new Map(unique.map(p=>[p.id,p]));
-        const postTone=summarizePostTone(match,originals);
+        // A prepared summary can have the right total but a different day
+        // for a revised post. Use the matched rows' Kyiv dates for both charts.
+        const days=new Map();
+        let undatedPosts=0;
+        for(const {publicationDay:date} of match){
+          if(date)days.set(date,(days.get(date)||0)+1);
+          else undatedPosts++;
+        }
+        const postsByDay=continuousDays(days,q.get('from'),q.get('to'));
         const key=JSON.stringify([q.get('origin')||'',q.get('platform')==='all'?'':q.get('platform')||'',q.get('region')||'',q.get('category')==='all'?'':q.get('category')||'']);
         const prepared=!generalFeed&&!unit&&!q.get('from')&&!q.get('to')&&!keyword && published?.summaries?.[key];
         // Recompute stale groupings after resolving aliases.
@@ -384,29 +392,22 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
           prepared.postsByDay.reduce((n,d)=>n+d.posts,prepared.undatedPosts)===match.length &&
           prepared.platformBreakdown.reduce((n,d)=>n+d.count,0)===match.length) {
           body=structuredClone(prepared);
-          Object.assign(body,metricSummary(match),{postTone,totalPosts:match.length,
-            uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
-          body.postsByDay=continuousDays(new Map(body.postsByDay.map(d=>[d.date,d.posts])));
-          enrichSummary(body,match,analysis);
           body.aggregation={mode:'cloud',generatedAt:published.generated_at};
-          break;
+        }else{
+          const byPlatform = new Map(), byRegion = new Map();
+          for (const p of match) {
+            byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
+            if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
+          }
+          body = {
+            platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
+            regionBreakdown:[...byRegion].map(([region,count])=>({region,count})),
+            aggregation:{mode:'verified_archive',generatedAt:snapshot.updated_at||null}};
         }
-        const days = new Map(), byPlatform = new Map(), byRegion = new Map();
-        for (const p of match) {
-          const date = p.publicationDay;
-          if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.set(date, (days.get(date) || 0) + 1);
-          byPlatform.set(p.platform, (byPlatform.get(p.platform) || 0) + 1);
-          if (p.region) byRegion.set(p.region, (byRegion.get(p.region) || 0) + 1);
-        }
-        body = {postTone,totalPosts:match.length, uniqueSources:new Set(match.filter(p=>p.sourceId).map(p => p.platform+':'+p.sourceId)).size,
-          ...metricSummary(match),
-          sentiment:{positive:0,neutral:0,negative:0},
-          undatedPosts:match.filter(p=>!p.publicationDay).length,
-          postsByDay:continuousDays(days,q.get('from'),q.get('to')),
-          platformBreakdown:[...byPlatform].map(([platform,count])=>({platform,count})).sort((a,b)=>b.count-a.count||a.platform.localeCompare(b.platform)),
-          regionBreakdown:[...byRegion].map(([region,count])=>({region,count}))};
+        Object.assign(body,metricSummary(match),analyticsPostTone(match,originals,postsByDay),{
+          postsByDay,undatedPosts,totalPosts:match.length,
+          uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
         enrichSummary(body,match,analysis);
-        body.aggregation={mode:'verified_archive',generatedAt:snapshot.updated_at||null};
         break;
       }
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});

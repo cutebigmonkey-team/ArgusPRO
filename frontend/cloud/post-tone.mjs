@@ -160,16 +160,30 @@ export function warmPostTone(rows,{active=()=>true}={}){
   return job.pending;
 }
 
-export function summarizePostTone(posts,originalById){
-  const totals={positive:0,neutral:0,negative:0,unclassified:0};
+const emptyTone=()=>({positive:0,neutral:0,negative:0,unclassified:0});
+
+export function summarizePostTone(posts,originalById,byDay){
+  const totals=emptyTone();
   let supplemental=0;
   for(const post of posts){
     const original=originalById.get(post.id);
     const result=original && (projectedRow(original)??toneForRow(original));
-    totals[result?.tone||'unclassified']++;
+    const tone=result?.tone||'unclassified';
+    totals[tone]++;
+    // Reports only need totals. In analytics, an undated post still counts
+    // in the distribution without being assigned to its discovery date.
+    const day=byDay?.get(post.publicationDay);
+    if(day)day[tone]++;
     if(result?.supplemental)supplemental++;
   }
   // A subset of the three classified counts, never additional posts.
   if(supplemental)totals.supplemental=supplemental;
   return totals;
+}
+
+export function analyticsPostTone(posts,originalById,postsByDay){
+  const postToneByDay=postsByDay.map(({date})=>({date,...emptyTone()}));
+  const byDay=new Map(postToneByDay.map(day=>[day.date,day]));
+  const postTone=summarizePostTone(posts,originalById,byDay);
+  return {postTone,postToneByDay};
 }
