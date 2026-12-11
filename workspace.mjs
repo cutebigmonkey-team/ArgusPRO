@@ -367,7 +367,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   let lastRefresh=0;
   refreshTimer = setInterval(() => {
     if(document.hidden)return;
-    if(feedLoad && (onFeedRoute() || location.hash==='#/analytics'))scheduleChrome();
+    if(feedLoad && (onFeedRoute() || location.hash==='#/analytics' || reports.isMounted()))scheduleChrome();
     if(initialFeedPending||startupFeedBlocked)void requestStartupFeed(current);
     if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
   }, 1000);
@@ -1181,6 +1181,7 @@ function syncChrome() {
   if (menuBtn.getAttribute('aria-expanded') !== expanded) menuBtn.setAttribute('aria-expanded', expanded);
   const onFeed = onFeedRoute();
   const header=onFeed?app.querySelector(location.hash==='#/dsns'?'.dsns-res-header':'.page-header'):null;
+  if(reports.isMounted())reports.progress(feedLoad);
   if(location.hash==='#/analytics')syncAnalyticsLoad(app,en,feedLoad,startupFeedResponse,refresh);
   else syncFeedNotice(app,header);
   syncUnreadTools(app,header);
