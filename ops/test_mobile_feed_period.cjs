@@ -67,10 +67,17 @@ const {chromium} = require('playwright');
         text_may_be_truncated:true,source_name:'Тестова редакція',published_at:'2026-12-09T08:15:00Z'};
       const full = {...item, text:'Початок\\n<img onerror=alert(1)> ' + 'Дописи '.repeat(600) + 'Завершення',
         text_may_be_truncated:false,likes:0,url:'https://example.org/one'};
-      const state = {authenticated:true,loading:true,snapshot:{items:[]}};
+      // A checked journal page may also contain only a teaser. Its presence
+      // must not suppress the lookup for a full copy in the archive.
+      const state = {authenticated:true,loading:true,snapshot:{items:[]},tail:{entries:[{row:item}]}};
       const reader = createPostReader(document.getElementById('app-root'),{
         state:()=>state, control:ArgusCloud.control, onClose(){}, drive:{},
-        demandHistory(){state.loading=false;state.snapshot={items:[full]};reader.sync();}
+        demandHistory(){
+          window.deliverReaderPost=()=>{
+            state.lookup=id=>id===full.id?full:undefined;
+            reader.sync();
+          };
+        }
       });
       ArgusCloud.response = createWorkspaceData({items:[item,{...item,id:'vk:2',origin:'general',platform:'vk',
         text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'}]});
@@ -82,6 +89,12 @@ const {chromium} = require('playwright');
     await card.locator('.post-card__text').tap({timeout:5000});
     assert.equal(await detail.count(),1);
     assert.equal(page.context().pages().length,1);
+    assert.equal(await detail.locator('img').count(),0);
+    assert.equal(await detail.locator('.post-reader__text').textContent(),'');
+    assert.equal((await detail.textContent()).includes('Початок'),false);
+    assert.equal(await detail.locator('.post-reader__text').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>window.deliverReaderPost());
+    assert.equal(await detail.locator('.post-reader__text').getAttribute('aria-busy'),'false');
     assert.equal(await detail.locator('img').count(),0);
     assert.match(await detail.locator('.post-reader__text').textContent(),/Завершення$/);
     assert.equal(await source.getAttribute('href'),'https://example.org/one');
