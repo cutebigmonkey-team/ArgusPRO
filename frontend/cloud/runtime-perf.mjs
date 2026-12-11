@@ -282,7 +282,7 @@ export function startRuntimePerf() {
 
   const lightboxClick = event => {
     const img = event.target.closest?.('.post-card__thumb-img');
-    if (!img || !img.src) return;
+    if (event.defaultPrevented || !img || !img.src || img.closest('.post-readable')) return;
     event.preventDefault();
     openLightbox(img.currentSrc || img.src, img.alt);
   };

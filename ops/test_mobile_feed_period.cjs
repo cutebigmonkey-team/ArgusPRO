@@ -57,6 +57,50 @@ const {chromium} = require('playwright');
     await modal.getByRole('button', {name:'Скинути'}).tap();
     assert.equal(await cards.count(), 2);
     assert.equal(await button.textContent(), 'Фільтр за датою');
+
+    // Exercise the actual compiled cards, including the first, abbreviated
+    // version of a publication rendered before the archive arrives.
+    await page.evaluate(async () => {
+      const {createPostReader} = await import('/post-reader.mjs');
+      const {createWorkspaceData} = await import('/workspace-data.mjs');
+      const item = {id:'ig:1',platform:'instagram',origin:'dsns',text:'Початок',
+        text_may_be_truncated:true,source_name:'Тестова редакція',published_at:'2026-12-09T08:15:00Z'};
+      const full = {...item, text:'Початок\\n<img onerror=alert(1)> ' + 'Дописи '.repeat(600) + 'Завершення',
+        text_may_be_truncated:false,likes:0,url:'https://example.org/one'};
+      const state = {authenticated:true,loading:true,snapshot:{items:[]}};
+      const reader = createPostReader(document.getElementById('app-root'),{
+        state:()=>state, control:ArgusCloud.control, onClose(){}, drive:{},
+        demandHistory(){state.loading=false;state.snapshot={items:[full]};reader.sync();}
+      });
+      ArgusCloud.response = createWorkspaceData({items:[item,{...item,id:'vk:2',origin:'general',platform:'vk',
+        text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'}]});
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const detail=page.locator('dialog.post-reader[open]');
+    const source=detail.locator('a');
+    const card=page.locator('[data-argus-post-id="ig:1"]');
+    await card.locator('.post-card__text').tap({timeout:5000});
+    assert.equal(await detail.count(),1);
+    assert.equal(page.context().pages().length,1);
+    assert.equal(await detail.locator('img').count(),0);
+    assert.match(await detail.locator('.post-reader__text').textContent(),/Завершення$/);
+    assert.equal(await source.getAttribute('href'),'https://example.org/one');
+    assert.equal(await source.getAttribute('target'),'_blank');
+    assert.equal(await source.getAttribute('rel'),'noopener noreferrer');
+    assert.equal(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    await page.keyboard.press('Escape');
+    await detail.waitFor({state:'detached',timeout:3000});
+    await page.locator('[data-argus-post-id="vk:2"] .post-reader-open').press('Enter',{timeout:5000});
+    assert.equal(await detail.count(),1);
+    assert.equal(await source.isVisible(),false);
+    await detail.getByRole('button',{name:'Назад'}).tap();
+    await page.evaluate(()=>{history.replaceState(null,'','#/dsns');window.dispatchEvent(new PopStateEvent('popstate'));});
+    await card.locator('.post-reader-open').tap({timeout:5000});
+    assert.equal(await page.locator('.dsns-res-card a[target="_blank"]').count(),0);
+    assert.equal(await source.getAttribute('href'),'https://example.org/one');
+    await detail.getByRole('button',{name:'Закрити'}).tap();
+    assert.equal(await detail.count(),0);
+    assert.equal(new URL(page.url()).hash,'#/dsns');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

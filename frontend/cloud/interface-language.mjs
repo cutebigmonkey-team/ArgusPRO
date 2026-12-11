@@ -36,6 +36,7 @@ export const interfaceEnglish={
  'Тільки офіційні ресурси ДСНС':'Official DSNS sources only','Аналітичні дані з офіційних ресурсів ДСНС':'Analytics from official DSNS sources',
  'Спарсені пости з офіційних сторінок ДСНС':'Collected posts from official DSNS pages',
  'Оновлено':'Updated','Відкрити':'Open','Помилка':'Error','Очікує':'Pending','В процесі':'In progress','Завершено':'Completed',
+ 'Відкрити пост':'Open post',
  'Перегляд':'Preview','Період':'Period','Період:':'Period:','Дати':'Dates','Дати публікації:':'Publication dates:',
  'Оберіть дати':'Select dates','Обрати':'Select','Обрано':'Selected','Область:':'Region:',
  'Експорт':'Export','Друк':'Print','Огляд':'Overview','Редагування':'Editing','Шаблон':'Template','Шаблони':'Templates',

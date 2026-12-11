@@ -1,8 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkspaceData, toPost} from './workspace-data.mjs';
+import {postDetails} from './post-reader.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
+
+test('reader expands the exact verified post and retains verified zero counters',()=>{
+  const data=item('id',{platform:'instagram',text:'Початок',text_may_be_truncated:true,url:''});
+  const preview=toPost(data);
+  assert.equal(preview.textMayBeTruncated,true);
+  const full={...data,text:'Початок\nЗавершення',text_may_be_truncated:false,likes:0,
+    files:[{name:'photo.jpg'}],url:'https://www.instagram.com/p/123/'};
+  const other=[{...full,platform:'x'},{...full,id:'different'},{...full,sample:true}];
+  assert.equal(postDetails(preview,other).text,preview.text);
+  assert.equal(postDetails(preview,other).url,'');
+  const result=postDetails(preview,[...other,full]);
+  assert.equal(result.text,full.text);
+  assert.equal(result.textMayBeTruncated,false);
+  assert.equal(result.url,full.url);
+  assert.equal(result.likesKnown,true);
+  assert.equal(result.likes,0);
+  assert.equal(result.viewsKnown,false);
+  assert.deepEqual(result.files,full.files);
+  assert.equal(preview.text,'Початок');
+});
+
+test('reader works without a URL, keeps capture notices and rejects unsafe original links',()=>{
+  const original=toPost(item('id',{capture_mode:'search_preview'}));
+  assert.match(postDetails(original,[]).text,/пошукове прев/);
+  for(const url of ['javascript:alert(1)','https://user:pass@example.org/','data:text/html,unsafe','']){
+    assert.equal(postDetails({...original,url},[]).url,'');
+  }
+});
 
 test('saved personal feed keyword filters feeds without hiding archive analytics',()=>{
   const snapshot={items:[item('match',{text:'ПОВІНЬ у громаді'}),item('other',{text:'Інша новина'})]};
