@@ -407,3 +407,65 @@ test('a receipt 401 invalidates a session even with a usable legacy catalog',asy
   await assert.rejects(state.read(),{status:401});
   assert.equal(state.entries[4].reads,0);
 });
+
+// Include the view protocol and idle model checks in the Pages gate.
+import './analytics-view.test.mjs';
+import './post-tone-warm.test.mjs';
+
+import {overviewReader,createAnalyticsReader as overviewSession} from './analytics-reader.mjs';
+function quickFixture(){
+  const pointer={base_sha256:'a'.repeat(64),live_sequence:19,live_sha256:'b'.repeat(64),
+    generated_at:new Date().toISOString(),rows:2,overview:{id:'overview_1234',sha256:'c'.repeat(64)}};
+  const items=[{...row,views:100},{...row,id:'other',origin:'dsns',likes:3,comments:1}];
+  const read=createWorkspaceData({items});
+  const general=JSON.parse(read('/api/analytics/summary?origin=general&includeUnmarked=1')).body;
+  const dsns=JSON.parse(read('/api/analytics/summary?origin=dsns')).body;
+  const doc={...pointer,format:'argus-analytics-overview-v1',summaries:{general,dsns}};
+  return {pointer,doc};
+}
+test('the initial overview only serves whole feeds for the checked revision, without inferred AI scores',()=>{
+  const {pointer,doc}=quickFixture();
+  const read=overviewReader(pointer,doc);
+  const summary=q=>JSON.parse(read('/api/analytics/summary?'+q));
+  const body=summary('origin=general&includeUnmarked=1&platform=all&category=all').body;
+  assert.equal(body.totalViews,100);assert.equal(body.overview,true);assert.equal(body.ai,undefined);
+  assert.equal(summary('origin=dsns').body.totalInteractions,4);
+  for(const q of ['origin=general','origin=dsns&unit=unknown','origin=dsns&from=2026-11-01','origin=dsns&platform=rss'])
+    assert.equal(summary(q).status,503);
+  assert.equal(JSON.parse(read('/api/posts')).status,503);
+  assert.throws(()=>overviewReader(pointer,{...doc,live_sequence:20}));
+  doc.summaries.general.postTone.positive=400;
+  assert.throws(()=>overviewReader(pointer,doc));
+});
+test('a small checked overview paints both tabs before parts arrive and survives a part outage',async()=>{
+  const {pointer,doc}=quickFixture();
+  let finish,restores=0;
+  const drive={readAnalyticsView:async(previous,onPointer)=>{
+    await onPointer(pointer,1,async()=>doc);
+    return new Promise((resolve,reject)=>{finish=reject;});
+  }};
+  const api=overviewSession({drive,registry:()=>[],visible:()=>true,notify:()=>{},denied:()=>{},fallback:()=>restores++});
+  const pending=api.refresh();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(api.current().snapshot.overview,true);
+  api.useRecent([row]);
+  assert.equal(JSON.parse(api.current().read('/api/analytics/summary?origin=dsns')).body.totalPosts,1);
+  finish(new Error('part unavailable'));await pending;
+  assert.equal(api.current().stale,true);assert.equal(restores,1);
+  api.reset();assert.equal(api.current(),null);
+});
+test('feed prefetch stops at the small overview and opens the full filter dataset only on navigation',async()=>{
+  const {pointer,doc}=quickFixture();
+  let visible=false,reads=0;
+  const drive={readAnalyticsView:async(previous,onPointer,wantRows)=>{
+    await onPointer(pointer,1,async()=>doc);
+    if(!wantRows())return undefined;
+    reads++;
+    return {projection:true,items:[],updated_at:pointer.generated_at};
+  },readAnalysis:async()=>null};
+  const api=overviewSession({drive,registry:()=>[],visible:()=>visible,notify:()=>{},denied:()=>{},fallback:()=>{}});
+  await api.refresh();
+  assert.equal(api.current().snapshot.overview,true);assert.equal(reads,0);
+  visible=true;await api.refresh();assert.equal(reads,1);assert.equal(api.current().snapshot.projection,true);
+  api.reset();
+});

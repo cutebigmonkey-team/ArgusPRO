@@ -1,3 +1,4 @@
+import {projectedRow} from './analytics-view.mjs';
 // General tone of the post, separate from TypeSafe's DSNS-specific question.
 // The model and evaluation are documented in ops/post-tone.md.
 import {params,packed} from './post-tone-weights.mjs';
@@ -113,7 +114,7 @@ function supplementalTone(primary,title,text,content){
   return tone;
 }
 
-function toneForRow(row){
+export function toneForRow(row){
   const title=typeof row.title==='string'?row.title.trim():'';
   const text=typeof row.text==='string'?row.text:'';
   const content=typeof row.content==='string'?row.content:'';
@@ -128,12 +129,43 @@ function toneForRow(row){
   return result;
 }
 
+// Precompute both feeds without blocking the first paint. An interrupted run
+// leaves only ordinary per-row cache entries, never a partial aggregate.
+const warming=new WeakMap();
+async function warmRows(rows,active){
+  let i=0;
+  while(i<rows.length && active()){
+    const idle=await new Promise(resolve=>{
+      if(typeof requestIdleCallback==='function')requestIdleCallback(resolve,{timeout:250});
+      else setTimeout(resolve,0);
+    });
+    if(!active())return;
+    const end=performance.now()+6, limit=Math.min(rows.length,i+128);
+    // Always make progress even on a timed-out callback with no idle budget.
+    do {
+      const row=rows[i++];
+      if(row && !row.sample)toneForRow(row);
+    } while(i<limit && performance.now()<end && (!idle || idle.didTimeout || idle.timeRemaining()>1));
+  }
+}
+export function warmPostTone(rows,{active=()=>true}={}){
+  if(!rows?.length || !active())return Promise.resolve();
+  const prior=warming.get(rows);
+  if(prior?.active())return prior.pending;
+  const job={active};
+  warming.set(rows,job);
+  job.pending=warmRows(rows,()=>warming.get(rows)===job && active()).finally(()=>{
+    if(warming.get(rows)===job)warming.delete(rows);
+  });
+  return job.pending;
+}
+
 export function summarizePostTone(posts,originalById){
   const totals={positive:0,neutral:0,negative:0,unclassified:0};
   let supplemental=0;
   for(const post of posts){
     const original=originalById.get(post.id);
-    const result=original && toneForRow(original);
+    const result=original && (projectedRow(original)??toneForRow(original));
     totals[result?.tone||'unclassified']++;
     if(result?.supplemental)supplemental++;
   }

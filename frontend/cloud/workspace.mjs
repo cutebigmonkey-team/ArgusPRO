@@ -7,8 +7,10 @@ const feedCache=createFeedCache();
 import {ensureApp, ensureStyles} from './shell-load.mjs';
 import {startRuntimePerf} from './runtime-perf.mjs';
 import {createControlCenter} from './control-center.mjs';
-import {assessment,recoverArchiveScores} from './analysis.mjs';
+import {assessment,recoverArchiveScores,unchangedScores} from './analysis.mjs';
 import {syncAnalyticsLoad,syncArchiveProgress} from './analytics-preview.mjs';
+import {warmPostTone} from './post-tone.mjs';
+import {createAnalyticsReader,syncViewNotice} from './analytics-reader.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createPushPostCard} from './push-post.mjs';
 import {createPostReader} from './post-reader.mjs';
@@ -117,7 +119,41 @@ const badge=document.getElementById('cloud-new');
 let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=false;
 const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
-const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments';
+const onAnalytics=()=>location.hash==='#/analytics';
+const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments' || onAnalytics();
+let analyticsDraw=0,warmedSnapshot=null;
+const analyticsReader=createAnalyticsReader({
+  drive,registry:()=>sources,visible:onAnalytics,denied:error=>ArgusCloud.logout(error.message),
+  fallback:()=>{if(initialFeedPending)demandHistory();},
+  notify:()=>{
+    if(!onAnalytics()||analyticsDraw)return;
+    const session=generation;
+    analyticsDraw=requestAnimationFrame(()=>{
+      analyticsDraw=0;
+      if(session!==generation||!onAnalytics()||!ArgusCloud.authenticated)return;
+      if(booted&&root.querySelector('[data-argus-on-argus-live-analytics]'))redraw();
+      scheduleChrome();
+    });
+  },
+});
+function analyticsView(){
+  if(!onAnalytics()||!ArgusCloud.authenticated)return null;
+  const view=analyticsReader.current();
+  if(!view)return null;
+  if(!initialFeedPending&&!startupFeedBlocked&&archivePhase==='ready'){
+    const sequence=activeSnapshot?.liveSequence??activeSnapshot?.live_checkpoint?.last??0;
+    if(view.snapshot.partial||sequence>=view.snapshot.liveSequence&&
+       (currentAnalysis||!view.scores||!analysisPending&&lastDetails))return null;
+  }
+  return view;
+}
+function primeAnalytics(force=false){
+  if(!ArgusCloud.authenticated)return;
+  if(!initialFeedPending&&!startupFeedBlocked&&archivePhase==='ready')return;
+  void analyticsReader.refresh(force);
+  if(onAnalytics()&&startupFeedItems)analyticsReader.useRecent(startupFeedItems);
+}
+
 function holdStartupPosts(path,hash,pending) {
   if(!pending || !path.startsWith('/api/posts?'))return false;
   const origin=new URLSearchParams(path.split('?')[1]).get('origin');
@@ -250,7 +286,7 @@ document.addEventListener('scroll',event=>{
   if(event.target===document || event.target===document.querySelector('.dashboard-shell__wrapper')) scheduleChrome();
 },{capture:true,passive:true});
 window.ArgusCloud = {
-  control,
+  control,analyticsView,primeAnalytics,
   authenticated:false,
   async mountAi(main) {(await ensureRagChat()).mount(main);},
   unmountAi() {ragChat?.unmount();},
@@ -279,10 +315,13 @@ window.ArgusCloud = {
   unmountMaps() {maps?.clear();},
   response(path) {
     if(!response || !this.authenticated)return JSON.stringify({status:401,body:{error:'Увійдіть до Argus.'}});
-    if(location.hash==='#/analytics' && path.split('?')[0]==='/api/analytics/summary'){
-      // Sidebar navigation uses pushState, which does not fire hashchange.
-      // Join the initial load before a scheduled refresh can bypass it.
-      if(initialFeedPending && !archiveDemanded)demandHistory();
+    if(location.hash==='#/analytics' && ['/api/analytics/summary','/fixtures/regions.json'].includes(path.split('?')[0])){
+      // Sidebar navigation also uses pushState, without a hashchange event.
+      if(this.primeAnalytics)this.primeAnalytics();
+      else if(initialFeedPending&&!archiveDemanded)demandHistory();
+      const view=this.analyticsView?.();
+      if(view)return view.read(path);
+      if(path.split('?')[0]==='/fixtures/regions.json')return response(path);
       const {phase,error}=this.archiveSnapshot();
       if(phase!=='ready')return JSON.stringify({status:503,body:{error:error||'Завантаження аналітики…'}});
     }
@@ -300,6 +339,8 @@ window.ArgusCloud = {
     return response(path);
   },
   archiveSnapshot() {
+    if(location.hash==='#/analytics' && this?.analyticsView?.())
+      return {snapshot:activeSnapshot,phase:archivePhase,analyticsReady:true,error:archiveError};
     // The compact base may predate the entire selected period. Only the
     // completed journal read (or a previously verified overlay) can show zero.
     if(location.hash==='#/analytics' && !(activeSnapshot?.liveSequence>0 && activeSnapshot.live_sha256)){
@@ -324,6 +365,9 @@ window.ArgusCloud = {
     feedUnread.reset();
     feedAutoMore.clear();
     comments.clear();
+    analyticsReader.reset();warmedSnapshot=null;
+    if(analyticsDraw)cancelAnimationFrame(analyticsDraw);
+    analyticsDraw=0;
     generation++; pendingCount=0; feedRenderPending=false; badge.hidden=true; lastDetails=0; clearInterval(refreshTimer); drive.clearSession({revoke:options.revoke===true}); reports.clear(); response = null;
     hydrating=false; archiveDemanded=false; analysisPending=false;
     this.keywords = createKeywords();
@@ -366,6 +410,11 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
     void restoreCachedFeed(current);
     void requestStartupFeed(current);
   }
+  // Prepare both Analytics tabs after authentication. Give the feed priority.
+  if(pendingArchive){
+    if(onAnalytics())primeAnalytics();
+    else setTimeout(()=>{if(current===generation && onFeedRoute())primeAnalytics();},1500);
+  }
   // Preferences load refreshes bindings. It must not put the boot notice back.
   void control.load().then(identity=>{
     if(current!==generation) return;
@@ -384,6 +433,7 @@ async function enterWorkspace(snapshot, rows, current, {pendingArchive=false}={}
   let lastRefresh=0;
   refreshTimer = setInterval(() => {
     if(document.hidden)return;
+    if(onAnalytics())primeAnalytics();
     if(feedLoad && (onFeedRoute() || location.hash==='#/analytics' || reports.isMounted()))scheduleChrome();
     if(initialFeedPending||startupFeedBlocked)void requestStartupFeed(current);
     if(Date.now()-lastRefresh>=control.preferences().refreshSeconds*1000){lastRefresh=Date.now();void refresh({scheduled:true});}
@@ -660,8 +710,8 @@ async function requestStartupFeed(current) {
     requestSelectedPlatform(current,startupSelectedPlatform);
     requestBoundedTail(current);
   }else if(location.hash!=='#/analytics')return;
-  // Analytics shares only the verified compact index and journal preview.
-  // Its full summary stays unavailable until verification finishes.
+  // This is only the bounded feed preview. The separate Analytics reader
+  // verifies its own projection and cannot promote these rows to history.
   try{
     const index=await recentStartup.tryRead();
     if(current!==generation||!(initialFeedPending||startupFeedBlocked))return;
@@ -736,6 +786,11 @@ async function hydrateWorkspace(current) {
 function update(snapshot,analysis,warning='') {
   ragChat?.update(snapshot);
   currentAnalysis=analysis;
+  if(snapshot.items.length&&snapshot!==warmedSnapshot){
+    warmedSnapshot=snapshot;
+    const current=generation;
+    void warmPostTone(snapshot.items,{active:()=>generation===current&&snapshot===activeSnapshot});
+  }
   response = createWorkspaceData(snapshot,analysis,sources,publishedAnalytics,control.preferences()); snapshotDate = snapshot.updated_at; analysisDate=analysis?.updated_at;
   reports.update(snapshot,analysis,{completeAt:!initialFeedPending && !feedCatchingUp?lastCompletePostRead:0});
   ArgusCloud.syncAiArchive?.(snapshot);
@@ -762,18 +817,26 @@ function startFeedLoad(current,initial=false) {
   };
 }
 async function refreshAnalysis(snapshot,current) {
-  let analysis=null, warning='',published=null;
-  let failed=false;
-  try { analysis=await drive.readAnalysis(snapshot); }
-  catch(e) {if([401,403].includes(e.status))throw e;failed=true;}
-  if(current!==generation || snapshot!==activeSnapshot)return;
-  if(failed || analysis?.incomplete){
+  const [scores,statistics]=await Promise.allSettled([
+    drive.readAnalysis(snapshot),drive.readPublishedAnalytics(snapshot)
+  ]);
+  if(current!==generation)return;
+  for(const result of [scores,statistics]){
+    if(result.status==='rejected'&&[401,403].includes(result.reason?.status))throw result.reason;
+  }
+  let analysis=scores.value, published=statistics.value??null, warning='';
+  if(snapshot!==activeSnapshot){
+    // Avoid starving Analytics if a delivery overtakes every slow score read.
+    analysis=unchangedScores(snapshot,activeSnapshot,analysis);
+    snapshot=activeSnapshot;
+    published=publishedAnalytics;
+    if(!analysis)return;
+  }
+  if(scores.status==='rejected' || analysis?.incomplete){
     analysis=recoverArchiveScores(snapshot,{snapshot:activeSnapshot,analysis:currentAnalysis},analysis);
     warning=analysis?'Завантажено частину перевірених оцінок.':'Оцінки тимчасово недоступні.';
   }
-  try {published=await drive.readPublishedAnalytics(snapshot);}
-  catch(e) {if([401,403].includes(e.status))throw e;warning||='Статистику розраховано з перевіреного архіву.';}
-  if(current!==generation || snapshot!==activeSnapshot) return;
+  if(statistics.status==='rejected')warning||='Статистику розраховано з перевіреного архіву.';
   for(const [id,post] of pendingCritical) {
     const a=assessment(analysis,id);
     if(a){if(a.critical?.value===true)control.observePosts([{...post,critical:true}]);pendingCritical.delete(id);}
@@ -792,6 +855,7 @@ async function refresh({scheduled=false}={}) {
   if(location.hash==='#/comments') void comments.refresh().catch(e=>{
     if(current===generation&&location.hash==='#/comments')status.textContent=e.message;
   });
+  if(location.hash==='#/analytics')ArgusCloud.primeAnalytics?.(!scheduled);
   if(!archiveDemanded&&deferArchiveHere()){
     if(onFeedRoute())void requestStartupFeed(current);
     return;
@@ -836,9 +900,10 @@ async function refresh({scheduled=false}={}) {
       } else control.observePosts(fresh);
       pendingCount+=snapshot.items.filter(p=>!p.sample && !ids.has(p.id)).length;
       badge.hidden=pendingCount===0; badge.textContent='Нові публікації · '+pendingCount;
+      const retained=currentAnalysis?unchangedScores(activeSnapshot,snapshot,currentAnalysis):null;
       activeSnapshot=snapshot;
       publishedAnalytics=null;
-      update(snapshot,null);
+      update(snapshot,retained);
       if(onFeedRoute()) {
         if(readingOlder() || document.querySelector('.modal-overlay')) feedRenderPending=true;
         else if (feedRenderPending) applyPendingFeed();
@@ -1215,7 +1280,11 @@ function syncChrome() {
   const onFeed = onFeedRoute();
   const header=onFeed?app.querySelector(location.hash==='#/dsns'?'.dsns-res-header':'.page-header'):null;
   if(reports.isMounted())reports.progress(feedLoad);
-  if(location.hash==='#/analytics')syncAnalyticsLoad(app,en,feedLoad,startupFeedResponse,refresh);
+  if(location.hash==='#/analytics'){
+    const view=analyticsView();
+    syncViewNotice(app,view,en,!!feedLoad);
+    if(!view)syncAnalyticsLoad(app,en,feedLoad,startupFeedResponse,refresh);
+  }
   else syncFeedNotice(app,header);
   syncUnreadTools(app,header);
   if(header && feedRenderPending && !readingOlder() && !document.querySelector('.modal-overlay')) applyPendingFeed();
