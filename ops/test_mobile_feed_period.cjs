@@ -80,7 +80,9 @@ const {chromium} = require('playwright');
         }
       });
       ArgusCloud.response = createWorkspaceData({items:[item,{...item,id:'vk:2',origin:'general',platform:'vk',
-        text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'}]});
+        text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'},
+        {...item,id:'yandex:3',origin:'general',platform:'yandex',text:'Публікація для перевірки',
+          text_may_be_truncated:false,url:'https://dzen.ru/a/public_test'}]});
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     const detail=page.locator('dialog.post-reader[open]');
@@ -106,6 +108,17 @@ const {chromium} = require('playwright');
     await page.locator('[data-argus-post-id="vk:2"] .post-reader-open').press('Enter',{timeout:5000});
     assert.equal(await detail.count(),1);
     assert.equal(await source.isVisible(),false);
+    await detail.getByRole('button',{name:'Назад'}).tap();
+    const yandexTab=page.locator('.source-tabs').getByRole('button',{name:'Yandex',exact:true});
+    await yandexTab.tap({timeout:5000});
+    const yandex=page.locator('[data-argus-post-id="yandex:3"]');
+    await page.locator('.source-tabs__pill--active').filter({hasText:'Yandex'}).waitFor({timeout:5000});
+    await yandex.waitFor({state:'visible',timeout:5000});
+    assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.argusPostId)),['yandex:3']);
+    assert.equal(await yandex.locator('.post-card__platform-badge').textContent(),'Yandex');
+    await yandex.locator('.post-reader-open').tap({timeout:5000});
+    assert.equal(await detail.locator('.post-reader__platform').textContent(),'Yandex');
+    assert.equal(await source.getAttribute('href'),'https://dzen.ru/a/public_test');
     await detail.getByRole('button',{name:'Назад'}).tap();
     await page.evaluate(()=>{history.replaceState(null,'','#/dsns');window.dispatchEvent(new PopStateEvent('popstate'));});
     await card.locator('.post-reader-open').tap({timeout:5000});

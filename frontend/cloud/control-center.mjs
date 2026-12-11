@@ -1,6 +1,7 @@
 import {defaults,validatePreferences,formatDate,matchingPosts,tabs,profileDisplayName} from './preferences.mjs';
 import {createDevicePush,createMobilePushPrompt} from './web-push.mjs';
 import {helpArticles} from './help.mjs';
+import {platformLabel} from './catalog.mjs';
 import {interfaceEnglish} from './interface-language.mjs';
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const labels=['Всі пости','ДСНС ресурси','Джерела','Ключові слова','Аналітика','Коментарі','Карти','Телебачення','ARGUS_AI','Аналітична довідка','Сповіщення','Налаштування'];
@@ -288,7 +289,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       observeErrors(state);
       if(section!=='ai'){
         const sourceCard=el('section','','settings-card');sourceCard.append(el('h2',t('Моніторинг джерел','Source monitoring')));main.append(sourceCard);
-        const select=field(sourceCard,t('Джерело','Source'),state.sources[0]?.id||'',state.sources.map(r=>[r.id,r.name+' · '+r.platform]));
+        const select=field(sourceCard,t('Джерело','Source'),state.sources[0]?.id||'',state.sources.map(r=>[r.id,r.name+' · '+platformLabel(r.platform)]));
         const editor=el('div');sourceCard.append(editor);
         const drawSource=()=>{
           editor.replaceChildren();const row=state.sources.find(r=>r.id===select.value);if(!row)return;
@@ -354,11 +355,11 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
           el('p',t('Цей розділ лише показує стан архіву й не видаляє дані.','This page only shows archive status; it does not delete data.')),
           standaloneLink(t('Відкрити архів','Open archive'),'./archive/'));
       } else if(section==='collectors') {
-        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','rutube','reddit','gdelt'];
+        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','rutube','yandex','reddit','gdelt'];
         const rows=state?.sources||monitor?.sources||Object.values(monitor?.live?.sources||{});
         const table=el('table'),head=el('tr');for(const label of [t('Платформа','Platform'),t('Джерел у звіті','Sources in report'),t('Останній стан','Latest status')])head.append(el('th',label));table.append(head);
         for(const platform of [...new Set([...platforms,...rows.map(r=>r.platform).filter(Boolean)])]) {
-          const matches=rows.filter(r=>r.platform===platform),summary=monitor?.coverage?.platforms?.[platform],tr=el('tr');tr.append(el('td',platform.toUpperCase()),el('td',String(summary?.registered??matches.length)),el('td',summary?t('Успішно за 5 хв: ','Successful in 5 min: ')+summary.successful_sources_5m+' · '+t('Додано в архів за годину: ','Archived in 1 hour: ')+(summary.new_posts_1h??'—'):[...new Set(matches.map(r=>r.status||r.collector_status).filter(Boolean))].join(', ')||t('Немає даних у звіті','No data in report')));table.append(tr);
+          const matches=rows.filter(r=>r.platform===platform),summary=monitor?.coverage?.platforms?.[platform],tr=el('tr');tr.append(el('td',platformLabel(platform)),el('td',String(summary?.registered??matches.length)),el('td',summary?t('Успішно за 5 хв: ','Successful in 5 min: ')+summary.successful_sources_5m+' · '+t('Додано в архів за годину: ','Archived in 1 hour: ')+(summary.new_posts_1h??'—'):[...new Set(matches.map(r=>r.status||r.collector_status).filter(Boolean))].join(', ')||t('Немає даних у звіті','No data in report')));table.append(tr);
         }
         const wrap=el('div','','control-table');wrap.append(table);card.append(wrap,standaloneLink(t('Повний моніторинг','Full monitoring'),'./monitor/'));
       } else {

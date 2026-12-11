@@ -262,7 +262,7 @@ const std::unordered_map<std::string, std::string> kPlatformColors = {
     {"instagram", "#EC4899"}, {"x", "#0F172A"}, {"tiktok", "#0F172A"},
     {"threads", "#334155"}, {"rss", "#F59E0B"}, {"vk", "#0EA5E9"},
     {"ok", "#F97316"}, {"max", "#8B5CF6"}, {"reddit", "#FB7185"},
-    {"rutube", "#16385D"},
+    {"rutube", "#16385D"}, {"yandex", "#C73519"},
 };
 std::string platformColor(const std::string &p)
 {
@@ -277,6 +277,7 @@ std::string platformLabel(const std::string &p)
 {
     if (p == "max") return "MAX";
     if (p == "rutube") return "RuTube";
+    if (p == "yandex") return "Yandex";
     return p == "rss" ? "Сайти ДСНС" : p;
 }
 

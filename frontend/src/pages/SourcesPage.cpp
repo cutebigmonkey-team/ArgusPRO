@@ -76,6 +76,7 @@ const PlatformMeta &platformMeta(const std::string &id)
         {"youtube", {"video", "var(--rose-50)", "var(--rose-600)"}},
         {"max", {"message-circle", "#F3E8FF", "#7C3AED"}},
         {"rutube", {"video", "var(--blue-50)", "#16385D"}},
+        {"yandex", {"globe", "var(--rose-50)", "#C73519"}},
         {"rss", {"rss", "var(--orange-50)", "var(--orange-600)"}},
         {"x", {"at-sign", "var(--slate-100)", "var(--slate-700)"}},
     };
