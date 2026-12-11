@@ -21,10 +21,9 @@ function key(token){
   return h>>>0;
 }
 
-export function estimatePostTone(text){
+function predict(text){
   if(typeof text!=='string' || !text)return null;
-  const sample=text.slice(0,sampleSize).normalize('NFC').toLowerCase()
-    .replace(/https?:\/\/\S+|www\.\S+|@[\w]+/g,' ');
+  const sample=clean(text.slice(0,sampleSize).normalize('NFC').toLowerCase());
   const tokens=sample.match(/[а-яіїєґё]+|[!?]{1,3}/g);
   if(!tokens || tokens.length<3)return null;
   if(!weights)loadWeights();
@@ -49,7 +48,32 @@ export function estimatePostTone(text){
   const scale=params.scale/Math.sqrt(norm);
   const prob=scores.map((n,i)=>Math.exp(n*scale+params.bias[i]));
   const best=Math.max(...prob);
-  return best/(prob[0]+prob[1]+prob[2])>=0.75?labels[prob.indexOf(best)]:null;
+  return {tone:labels[prob.indexOf(best)],strong:best/(prob[0]+prob[1]+prob[2])>=0.75};
+}
+
+// Keep the high-confidence estimator used to validate the original model.
+// The best class below the threshold is separately identified in summaries.
+export function estimatePostTone(text){
+  const prediction=predict(text);
+  return prediction?.strong?prediction.tone:null;
+}
+
+// Very short captions, emoji and non-Cyrillic posts may not activate the
+// model vocabulary. Score observable language only, as a preliminary result.
+const positiveCue=/^(?:дяку\p{L}*|спасиб\p{L}*|вдяч\p{L}*|благодар\p{L}*|чудов\p{L}*|прекрасн\p{L}*|перемог[аиу]|врятовано|успіх|успех|радість|радость|молодці|браво|супер|ура|добре|хорошо|great|excellent|good|happy|thanks?|thank|wonderful|love|amazing|saved|success|danke|dziękuję|merci|gracias|[❤💚💙💛👍🙏👏😍😊🥰🎉])$/u;
+const negativeCue=/^(?:жах\p{L}*|ужас\p{L}*|ганьба|позор|погано|плохо|трагеді\p{L}*|трагеди\p{L}*|пожеж(?:а|і|у|ею|ами|ах)?|пожар(?:ы|а|е|ов)?|заги(?:б|ну)\p{L}*|погиб\p{L}*|смерть|лихо|біда|беда|горе|співчут\p{L}*|соболезн\p{L}*|поранен\p{L}*|постраждал\p{L}*|tragedy|tragic|terrible|bad|sad|awful|horrible|hurt|loss|killed|dead|deaths?|injured|disaster|hate|angry|failed|[😭😢💔😡👎😞😱])$/u;
+const readable=/[\p{L}\p{Extended_Pictographic}]/u;
+const clean=value=>value.replace(/https?:\/\/\S+|www\.\S+|@[\p{L}\d_]+/giu,' ').trim();
+function shortTone(value){
+  const units=value.toLowerCase().match(/\p{L}+|\p{Extended_Pictographic}/gu);
+  if(!units)return null;
+  let balance=0,negated=false;
+  for(const unit of units){
+    const delta=positiveCue.test(unit)?1:negativeCue.test(unit)?-1:0;
+    balance+=negated?-delta:delta;
+    negated=/^(?:не|ні|not|no|never)$/u.test(unit);
+  }
+  return balance>0?'positive':balance<0?'negative':'neutral';
 }
 
 // Only retry rejected documents, on the publisher's own text. Don't let
@@ -114,17 +138,39 @@ function supplementalTone(primary,title,text,content){
   return tone;
 }
 
+const string=value=>typeof value==='string'?value:'';
 export function toneForRow(row){
-  const title=typeof row.title==='string'?row.title.trim():'';
-  const text=typeof row.text==='string'?row.text:'';
-  const content=typeof row.content==='string'?row.content:'';
+  const title=string(row.title).trim(),preview=string(row.text);
+  const full=string(row.full_text);
+  const text=full.length>preview.length && full.startsWith(preview)?full:preview;
+  const content=string(row.content);
+  const caption=string(row.caption).trim(),description=string(row.description).trim(),transcript=string(row.transcript).trim();
   const prior=cache.get(row);
-  if(prior && prior.title===title && prior.text===text && prior.content===content)return prior;
-  const body=text||content;
+  if(prior && prior.title===title && prior.text===text && prior.content===content && prior.caption===caption && prior.description===description && prior.transcript===transcript)return prior;
+  const body=text||content||caption||description||transcript;
   const primary=title&&!body.startsWith(title)?title+' '+body:body;
-  const direct=estimatePostTone(primary);
-  const tone=direct||supplementalTone(primary,title,text,content);
-  const result={title,text,content,tone,supplemental:!!tone&&!direct};
+  const prediction=predict(primary);
+  const direct=prediction?.strong?prediction.tone:null;
+  let tone=direct||supplementalTone(primary,title,text,content);
+  const supplemental=!!tone&&!direct;
+  let estimated=false;
+  if(!tone){
+    // Prefer the class for the whole post over cherry-picked conflicting fragments.
+    tone=prediction?.tone;
+    if(!tone){
+      for(const raw of new Set([primary,content,caption,description,transcript])){
+        if(!raw)continue;
+        const value=clean(raw);
+        const start=value.search(readable);
+        if(start<0)continue;
+        const visible=value.slice(start,start+sampleSize);
+        tone=predict(visible)?.tone??shortTone(visible);
+        if(tone)break;
+      }
+    }
+    estimated=!!tone;
+  }
+  const result={title,text,content,caption,description,transcript,tone:tone||null,supplemental,estimated};
   cache.set(row,result);
   return result;
 }
@@ -140,7 +186,7 @@ async function warmRows(rows,active){
       else setTimeout(resolve,0);
     });
     if(!active())return;
-    const end=performance.now()+6, limit=Math.min(rows.length,i+128);
+    const end=performance.now()+6, limit=Math.min(rows.length,i+1024);
     // Always make progress even on a timed-out callback with no idle budget.
     do {
       const row=rows[i++];
@@ -164,9 +210,11 @@ const emptyTone=()=>({positive:0,neutral:0,negative:0,unclassified:0});
 
 export function summarizePostTone(posts,originalById,byDay){
   const totals=emptyTone();
-  let supplemental=0;
+  let supplemental=0,estimated=0;
   for(const post of posts){
     const original=originalById.get(post.id);
+    // A projection deliberately omits full text. Use only its certified
+    // result until the original archive replaces the initial summary.
     const result=original && (projectedRow(original)??toneForRow(original));
     const tone=result?.tone||'unclassified';
     totals[tone]++;
@@ -174,10 +222,12 @@ export function summarizePostTone(posts,originalById,byDay){
     // in the distribution without being assigned to its discovery date.
     const day=byDay?.get(post.publicationDay);
     if(day)day[tone]++;
-    if(result?.supplemental)supplemental++;
+    if(result?.estimated)estimated++;
+    else if(result?.supplemental)supplemental++;
   }
   // A subset of the three classified counts, never additional posts.
   if(supplemental)totals.supplemental=supplemental;
+  if(estimated)totals.estimated=estimated;
   return totals;
 }
 
