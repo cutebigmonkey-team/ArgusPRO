@@ -62,13 +62,13 @@ for name in ('maps.mjs','maps.css','maps-catalog.mjs','maps-core.mjs','maps-geo.
 for name in ('maplibre-gl.LICENSE.txt',): copy(source/name,name)
 for name in ('preferences.mjs','control-center.mjs','control-center.css','web-push.mjs','push-post.mjs','help.mjs','interface-language.mjs'): copy(source/name,name)
 for name in ('sw.js','manifest.webmanifest','pwa-icon-192.png','pwa-icon-512.png'): copy(source/name,name)
-for name in ('daily.html','dsns-emblem.svg'): copy(web/'report-templates'/name,'report-templates/'+name)
+for name in ('daily.html','dsns-emblem.svg','daily-rescuer.webp'): copy(web/'report-templates'/name,'report-templates/'+name)
 (out/'config.js').write_bytes(config.encode('utf-8'));expected.add('config.js')
 # A browser can keep yesterday's loader while Pages serves today's WASM.
 # Give the loader, its relative app.wasm and the ES module graph one release URL.
 assets=sorted(name for name in expected if '/' not in name and name not in {'sw.js'} and name.endswith(('.js','.wasm','.mjs','.css','.json','.svg')))
 # Keep the document layout and its renderer on the same release.
-assets.append('report-templates/daily.html')
+assets.extend(['report-templates/daily.html','report-templates/daily-rescuer.webp','report-templates/dsns-emblem.svg'])
 digest=hashlib.sha256()
 for name in assets:
     digest.update(name.encode()+b'\0'+hashlib.sha256((out/name).read_bytes()).digest())

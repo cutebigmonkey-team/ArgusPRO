@@ -1,6 +1,14 @@
 // Extractive only. The caller supplies the current report window, excluding
 // publications rejected by the relevance assessment. These are examples,
 // never new archive entries, separate incident counts or sentiment scores.
+// Some publishers provide a teaser in text and a full article in content.
+// Keep both, without duplicating identical syndication fields or using UI labels.
+export function articleFields(post,includeTitle=true){
+  const fields=[post.text,post.content];
+  if(includeTitle)fields.push(post.title);
+  return [...new Set(fields.filter(v=>typeof v==='string' && v.trim()))];
+}
+export const credible=post=>post.source_match!=='search_query_only' && post.capture_mode!=='search_preview';
 const service=/ДСНС|Державн\p{L}* служб\p{L}* України з надзвичайних ситуацій|рятувальни[кц]|пожежник|вогнебор/iu;
 const exclude=/головн\p{L}* (?:новин|поді)|дайджест|підсумки (?:дня|тижня|доби)|топ[- ]?\d|ціни на пальне|графік цін|збір коштів|номер картки|рекламний матеріал|за добу.{0,40}виїзд|(?:у|в|на) (?:росії|рф|московщині|москві|території рф)(?!\p{L})/iu;
 const disputed=/спростов|спростува|фейк|нібито|не відповідає дійсності|не підтверди|дезінформац|неправдива інформація/iu;
@@ -26,12 +34,13 @@ const clipped=(s,n)=>s.length<=n?s:s.slice(0,n-1).replace(/\s+\S*$/u,'').trimEnd
 const read=v=>typeof v==='string'?v.slice(0,1800):'';
 
 function example(p){
-  if(!p?.id || p.sample || p.source_match==='search_query_only'||p.capture_mode==='search_preview')return;
-  const title=read(p.title), body=read(p.text).trim()||read(p.content), lead=(title+' '+body).trim();
+  if(!p?.id || p.sample || !credible(p))return;
+  const title=read(p.title), bodies=articleFields(p,false).map(read);
+  const lead=[title,...bodies].join('\n').trim();
   if(!lead || (p.origin!=='dsns'&&!service.test(lead)) || !/[а-яіїєґ]{3}/iu.test(lead) ||
      exclude.test(lead) || disputed.test(lead) || nonUkrainian.test(lead) ||
      foreignService.test([p.source_name||p.sourceName,lead].join(' ')))return;
-  const rows=[...pieces(title),...pieces(body)];
+  const rows=[...new Set([title,...bodies].flatMap(pieces))];
   const topic=themes.find(([,match])=>match.test(lead));
   if(!topic)return;
   const [theme,match]=topic;
