@@ -90,3 +90,35 @@ test('platform links use the newest confirmed publisher in-window across feeds',
   assert.equal(report.platform_metrics.telegram.last_post_id,'tg');
   assert.equal(report.platform_metrics.x.last_post_id,undefined);
 });
+
+test('national DSNS and MVS leadership precede frequent other speakers before applying the card limit',()=>{
+  const batch=(text,key,n)=>Array.from({length:n},(_,i)=>row(text,key+i));
+  const report=make([
+    ...batch('Речник ДСНС Іван Кравчук пояснив зміни.','press',6),
+    ...batch('Начальник ГУ ДСНС у Львівській області Петро Гай повідомив про навчання.','region',4),
+    ...batch('Міський голова Луцька Павло Бондар повідомив про роботу ДСНС.','mayor',5),
+    ...batch('Міністр внутрішніх справ України Антон Бондар повідомив про реформу.','minister',3),
+    row('Заступниця міністра внутрішніх справ України Ірина Коваль пояснила рішення.','deputy'),
+    row('Перша заступниця Голови ДСНС Олена Рибак пояснила зміни.','dsns'),
+    row('Голова ДСНС Ігор Лис повідомив про навчання.','head'),
+    row('Очільник ДСНС України Ігор Лис розповів про роботу підрозділів.','head2'),
+    row('Колишній голова ДСНС Іван Сад повідомив про навчання.','excluded'),
+    row('Голова ДСНС Максим Ліс повідомив про навчання.','preview',{capture_mode:'search_preview'})
+  ]);
+  assert.deepEqual(report.daily.speakers.map(p=>[p.name,p.count]),[
+    ['Ігор Лис',2],['Олена Рибак',1],['Антон Бондар',3],['Ірина Коваль',1],
+    ['Іван Кравчук',6],['Павло Бондар',5],['Петро Гай',4]
+  ]);
+  assert.deepEqual(report.daily.speakers[0].ids,['head','head2']);
+});
+
+test('acting heads and deputies require an explicit attribution',()=>{
+  for(const role of ['В.о. голови ДСНС','Перший заступник Голови ДСНС',
+    'Голова Державної служби України з надзвичайних ситуацій','Глава МВС України',
+    'Міністр внутрішніх справ','Державний секретар МВС','Т.в.о. міністра внутрішніх справ']){
+    assert.equal(speakers(role+' Іван Коваль заявив про зміни.')[0]?.name,'Іван Коваль',role);
+    for(const text of [role+' Іван Коваль відвідав захід.',role+' Іван Коваль не заявив про зміни.',
+      'Колишній '+role+' Іван Коваль заявив про зміни.'])
+      assert.deepEqual(speakers(text),[],text);
+  }
+});

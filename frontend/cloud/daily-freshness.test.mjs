@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {rowChecksum} from './analysis.mjs';
 import {workspaceReportInputs} from './reports.mjs';
 import {archiveReport} from './archive-report.mjs';
 
@@ -83,4 +85,77 @@ test('the fresh index wins an observation tie with cached platform copies, prese
   assert.equal(loaded.snapshot.items.find(row=>row.id===fresh.id),fresh);
   assert.deepEqual(report(loaded).statistics.origins,{general:1,dsns:1,unknown:0});
   assert.equal(session.items[0],cached);
+});
+
+test('on a failed score read, the report verifies only missing in-period rows from live Analytics',async()=>{
+  const one=post('one'),unit=post('unit','facebook','dsns'),edited=post('edited');
+  const expired={...post('old'),published_at:'2026-12-10T08:59:59Z'};
+  const full=snapshot(14,one,unit,{...edited,text:'Змінена версія.'},expired);
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const score=(row,value)=>({version:'argus-dsns-v1',status:'completed',
+    content_sha256:rowChecksum(row,hash),assessments:{sentiment:{value}}});
+  const scores={format:'argus-typesafe-v1',snapshot_sha256:full.snapshot_sha256,
+    assessments:Object.fromEntries([one,unit,edited,expired].map(row=>[row.id,score(row,'negative')]))};
+  const view={snapshot:{...snapshot(13),projection:true},scores};
+  let current=view,checks=0;
+  const fresh={assessments:{one:score(one,'positive')},incomplete:true};
+  const drive={readArchive:async()=>full,readAnalysis:async()=>fresh,checksum:bytes=>{checks++;return hash(bytes);}};
+  const load=workspaceReportInputs(drive,noAuth,null,()=>current);
+  const read=()=>load(()=>({}),true,null,null,now);
+  const result=await read();
+  assert.deepEqual(Object.keys(result.analysis.assessments).sort(),['one','unit']);
+  assert.equal(checks,2); // edited and official only
+  assert.equal(result.analysis.incomplete,true);
+  assert.deepEqual(Object.keys(fresh.assessments),['one']);
+  const stats=report(result).statistics;
+  assert.equal(stats.positive,1);assert.equal(stats.negative,1);assert.equal(stats.assessed,2);
+  assert.equal(stats.posts,3);
+  drive.readAnalysis=async()=>{throw new Error('timeout');};
+  const restored=await read();
+  assert.equal(report(restored).statistics.assessed,2);
+  assert.match(restored.warning,/частину/);
+  for(const unsafe of [null,{...view,loading:true},{...view,stale:true},{...view,scoreError:true},
+      {...view,snapshot:{...view.snapshot,liveSequence:14,live_sha256:head(14,'fork').sha}}]){
+    current=unsafe;
+    assert.equal((await read()).analysis,null);
+  }
+  current=view;
+  drive.checksum=bytes=>{current=null;return hash(bytes);};
+  assert.equal((await read()).analysis,null);
+  current=view;
+  checks=0;
+  drive.checksum=bytes=>{checks++;return hash(bytes);};
+  drive.readAnalysis=async()=>null;
+  assert.equal((await read()).analysis,null);
+  assert.equal(checks,0);
+});
+
+test('a timed-out receipt stream keeps restored scores partial and dates only surviving daily revisions',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const first=post('streamed'),second=post('restored'),superseded=post('earlier');
+  const expired={...post('replacement'),identity_aliases:[superseded.id],published_at:'2026-12-10T08:59:59Z'};
+  const full=snapshot(14,first,second,superseded,expired);
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const score=(row,updated_at)=>({version:'argus-dsns-v1',status:'completed',updated_at,
+    content_sha256:rowChecksum(row,hash),assessments:{sentiment:{value:'positive'}}});
+  const latest='2026-12-11T08:30:00Z',unrelated='2026-12-11T08:59:59Z';
+  const scores={snapshot_sha256:full.snapshot_sha256,updated_at:unrelated,assessments:{
+    restored:score(second,latest),earlier:score(superseded,unrelated),replacement:score(expired,unrelated)}};
+  const view={snapshot:{...snapshot(13),projection:true},scores};
+  const streamed={assessments:{streamed:score(first,'2026-12-11T08:15:00Z')}};
+  let start,checks=0;
+  const ready=new Promise(resolve=>{start=resolve;});
+  const drive={readArchive:async()=>full,checksum:bytes=>{checks++;return hash(bytes);},
+    readAnalysis:(_,{onVerified})=>{onVerified(streamed);start();return new Promise(()=>{});}};
+  const load=workspaceReportInputs(drive,noAuth,null,()=>view);
+  const reading=load(()=>({}),true,null,null,now);
+  await ready;
+  t.mock.timers.tick(30000);
+  const result=await reading;
+  assert.equal(result.analysis.incomplete,true);
+  assert.equal(result.analysis.updated_at,latest);
+  assert.deepEqual(Object.keys(result.analysis.assessments).sort(),['restored','streamed']);
+  assert.equal(checks,1);
+  assert.equal(report(result).statistics.assessed,2);
+  assert.equal(streamed.incomplete,undefined);
 });

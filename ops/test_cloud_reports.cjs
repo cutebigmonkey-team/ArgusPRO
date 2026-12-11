@@ -97,7 +97,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.deepEqual(toneCases.negative.service,['0','0','1']);
     assert.match(toneCases.negative.coverage,/ставлення до ДСНС негативне/);
     assert.equal(toneCases.none.negative,'Без оцінки');
-    assert.match(toneCases.none.coverage,/TypeSafe ще не надав результатів/iu);
+    assert.match(toneCases.none.coverage,/немає підтверджених оцінок TypeSafe/iu);
     assert.deepEqual(toneCases.none.plots,[]);
     assert.equal(toneCases.single.serviceCaption,'TypeSafe · оцінено 1 із 2 перевірених');
     assert.deepEqual(toneCases.single.service,['0','1','0']);
@@ -151,6 +151,31 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.match(plotChecks.near.note,/майже порівну \(27 і 26\)/);
     assert.deepEqual(plotChecks.noResults.bars,[]);
     for(const check of Object.values(plotChecks))assert.doesNotMatch(check.text,/NaN|Infinity|undefined/);
+    const measured=await page.evaluate(async({dailyTemplate,post})=>{
+      const {archiveReport}=await import('/archive-report.mjs'),{fillReport}=await import('/reports.mjs');
+      const items=[
+        {...post,id:'general',origin:'general',platform:'telegram',text:'ДСНС попереджає про штормовий вітер.',
+          engagement:{likes:12,comments:2,views:100}},
+        {...post,id:'official',origin:'dsns',platform:'youtube',statistics:{viewCount:52,commentCount:0}},
+        {...post,id:'missing',origin:'general',platform:'rss'}
+      ];
+      const render=items=>{
+        const result=archiveReport({items},null,{period:'24h',platform:'all',region:'all'},new Date('2026-10-30T12:00:00Z'));
+        const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
+        fillReport(doc,'daily',result,{items},null);
+        return {totals:[...doc.querySelectorAll('tfoot .sm-metrics')].map(el=>el.textContent),
+          summary:doc.querySelector('.sm-info').textContent,detail:doc.querySelector('.pn-priority').textContent,
+          source:doc.querySelector('.discussion-card a')?.href,risks:doc.querySelectorAll('.crisis-card,.tone-service').length};
+      };
+      return [render(items),render([items[0]]),render([items[2]])];
+    },{dailyTemplate,post});
+    assert.deepEqual(measured[0].totals,['≥ 14','≥ 2','≥ 152']);
+    assert.match(measured[0].summary,/коментарі є для 2 із 3 дописів, про перегляди — для 2/);
+    assert.match(measured[0].detail,/прямою згадкою ДСНС.*— 1.*реакцій — щонайменше 12.*коментарів — щонайменше 2/);
+    assert.equal(measured[0].source,post.url);
+    assert.equal(measured[0].risks,0);
+    assert.deepEqual(measured[1].totals,['14','2','100']);
+    assert.deepEqual(measured[2].totals,['н/д','н/д','н/д']);
     // Two sources can have identical feedback excerpts. Link metrics to
     // the originating post even if the excerpt omits the first sentence.
     const complaintRows=await page.evaluate(async({dailyTemplate,post})=>{
@@ -251,6 +276,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const now=new Date('2026-10-30T12:00:00Z');
       return ['Т.в.о.','В.о.'].map(prefix=>{
         const snapshot={items:[
+          ...Array.from({length:5},(_,i)=>({...post,id:'regular'+i,text:'Речник ДСНС Петро Коваль підтвердив участь. Речник ДСНС Петро Коваль пояснив зміни.'})),
+          {...post,id:'low',text:'Речниця ДСНС Олена Лисенко повідомила про навчання.'},
           {...post,id:'quote',title:'❗️',text:'❗️\n🔵 Рятувальники провели навчання. Голова ДСНС України Іван Коваль: «Усі учасники впоралися».'},
           {...post,id:'acting',text:prefix+' голови Національної поліції України Анна Кравчук закликала дослухатися до порад ДСНС.'},
           {...post,id:'deputy',text:'Заступниця міністра внутрішніх справ України Ірина Ткач поінформувала про роботу рятувальників.'}
@@ -266,6 +293,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       });
     },{dailyTemplate,post});
     for(const [index,speakers] of speakersCheck.entries()){
+      assert.deepEqual(Object.keys(speakers),['Іван Коваль','Ірина Ткач','Петро Коваль','Анна Кравчук']);
       assert.equal(speakers['Іван Коваль'].subject,'Рятувальники провели навчання.');
       assert.equal(speakers['Іван Коваль'].role,'Голова ДСНС');
       assert.match(speakers['Ірина Ткач'].role,/^Заступниця міністра/);
@@ -885,10 +913,11 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await completedScoreDraft();
     const scorePeriod=await frame.locator('.doc-date').textContent();
     const toneCoverage=frame.locator('.tone-coverage');
-    assert.match(await toneCoverage.textContent(),/TypeSafe ще не надав результатів.*Кількість публікацій — 1\./);
+    assert.match(await toneCoverage.textContent(),/немає підтверджених оцінок TypeSafe.*Кількість публікацій — 1\./);
     await page.evaluate(()=>reports.update(window.scoreArchive,window.outsideAnalysis,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.pn-empty .card-val').first().textContent(),'Без оцінки');
-    await page.evaluate(()=>reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()}));
+    // A fresh score on the same complete archive can follow a pre-click archive read.
+    await page.evaluate(()=>reports.update(window.scoreArchive,window.arrivingAnalysis,{completeAt:Date.now()-3600000}));
     await frame.locator('.tone-service .tone-positive .tone-count').filter({hasText:'1'}).waitFor();
     assert.equal(await frame.locator('.pn-empty .card-val').nth(1).textContent(),'0%');
     assert.equal(await frame.locator('.doc-date').textContent(),scorePeriod);
@@ -945,7 +974,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     });
     await frame.locator('.spk-name').first().filter({hasText:'Анна Коваль'}).waitFor({timeout:5000});
     assert.equal(await periodLine(),frozen);
-    assert.match(await toneCoverage.textContent(),/TypeSafe ще не надав результатів.*Кількість публікацій — 5\./);
+    assert.match(await toneCoverage.textContent(),/немає підтверджених оцінок TypeSafe.*Кількість публікацій — 5\./);
     assert.match(await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent(),/подякували рятувальникам ДСНС/);
     assert.match(await frame.locator('.pn-col').last().locator('.pn-card-title').first().textContent(),/позиція автора/);
     assert.match(await frame.locator('.crisis-quote').first().textContent(),/подали скаргу/);

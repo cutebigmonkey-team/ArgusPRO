@@ -14,9 +14,18 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','reactions','favorite_count'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','digg_count','reactions','favorite_count'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
 function publisherMetric(item,key) {
-  for(const object of [item,item.engagement||{}])for(const name of aliases[key])if(known(object[name]))return object[name];
+  // Older archive entries retain provider-specific counter containers.
+  // Preserve explicit zeroes and prefer normalized counters over their aliases.
+  for(const object of [item,item.engagement,item.stats,item.statistics,item.public_metrics,item.statsV2]){
+    if(!object || typeof object!=='object' || Array.isArray(object))continue;
+    for(const name of aliases[key]){
+      const value=object[name];
+      if(known(value))return value;
+      if(object===item.statsV2 && typeof value==='string' && /^\d{1,16}$/.test(value) && known(Number(value)))return Number(value);
+    }
+  }
   return null;
 }
 function metricSummary(posts) {
