@@ -716,7 +716,7 @@ async function loadArchive(basePromise,onProgress,onRecent,previewWindow) {
       });
       step='page_invalid';
       return value;
-    },progress=>{if(current===generation)onProgress?.(progress);});
+    },(progress,lookup)=>{if(current===generation)onProgress?.(progress,lookup);});
     assertSession();
     if(!snapshot.live_degraded)clearLiveReplay();
     return snapshot;

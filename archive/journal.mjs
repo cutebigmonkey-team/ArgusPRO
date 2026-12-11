@@ -1,5 +1,12 @@
 import {fileId,validateSnapshot} from './catalog.mjs';
 
+function retainText(item,old) {
+  if(old?.text && (!item.text || old.text_may_be_truncated===false && item.text_may_be_truncated===true)){
+    item.text=old.text;
+    item.text_may_be_truncated=old.text_may_be_truncated;
+  }
+}
+
 // Immutable pages are linked backwards. Advance the local cursor only when every
 // page down to the prior committed sequence has passed validation.
 export function createJournal() {
@@ -35,7 +42,10 @@ export function createJournal() {
       let pages=resume?.pages ?? 0, nextUpdated=resume?.nextUpdated;
       let cursor=resume?.cursor ?? head, expected=cursor.last;
       const total=head.last-last;
-      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})});
+      // One lookup per in-flight read, including when a linked suffix replaces
+      // the map. The reader can consult validated pages without a second replay.
+      const lookup=id=>latestById.get(id)?.row;
+      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup);
       if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||
@@ -105,7 +115,7 @@ export function createJournal() {
       const merged=newer?{...old,...row,id}: {...row,...old,id};
       if(old?.files?.length) merged.files=old.files;
       if(old?.discovered_at && Date.parse(old.discovered_at)<Date.parse(merged.discovered_at)) merged.discovered_at=old.discovered_at;
-      if(old?.text && (!merged.text || (old.text_may_be_truncated===false && row.text_may_be_truncated===true))) merged.text=old.text;
+      retainText(merged,old);
       items.set(id,merged);
       for(const k of keys) aliases.set(k,id);
     }
@@ -260,7 +270,7 @@ export function mergeLiveFeedRows(items,baseHead,window) {
     if(!old||sequence>(baseHead?.last||0)){
       const item={...old,...row,id};
       if(old?.files?.length)item.files=old.files;
-      if(old?.text&&(!item.text||old.text_may_be_truncated===false&&row.text_may_be_truncated===true))item.text=old.text;
+      retainText(item,old);
       rows.set(id,item);
     }
   }
