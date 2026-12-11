@@ -477,6 +477,22 @@ function platformTable(doc,report,items,manual,partial){
     field(info,partial?'Триває завантаження публікацій за звітний період.':'У межах звітного періоду архів не містить публікацій.',true);
   }
   const reach=doc.querySelector('.reach');
+  const found=report.statistics.undated_discoveries;
+  if(found?.posts){
+    const details=doc.createElement('p');
+    details.className='limit undated-discoveries';
+    const breakdown=(counts,label)=>Object.entries(counts)
+      .sort(([a,n],[b,m])=>m-n || a.localeCompare(b,'uk'))
+      .map(([key,n])=>label(key)+' — '+count(n)).join(', ');
+    add(details,'strong','','Дописи без дати публікації. ');
+    details.append('За добу виявлено '+(partial?'щонайменше ':'')+count(found.posts)+
+      ' ('+breakdown(found.platforms,key=>platformLabel(key)||'Інші джерела')+'). До підсумків за датою публікації їх не включено.');
+    if(found.mentions)details.append(' Зовнішніх згадок ДСНС — '+count(found.mentions)+
+      (found.media_mentions?', з них у ЗМІ — '+count(found.media_mentions):'')+'.');
+    const subjects=breakdown(found.topics,key=>topicLabels[key]||extraTopicLabels[key]||'Інше');
+    if(subjects)details.append(' '+subjects+'.'+(Object.keys(found.topics).length>1?' Теми можуть перетинатися.':''));
+    reach.after(details);
+  }
   const known=Number.isFinite(report.statistics.reach_lower_bound);
   if(!known&&!manual){
     field(reach,'Унікальне охоплення аудиторії невідоме. Перегляди не визначають кількість людей.');

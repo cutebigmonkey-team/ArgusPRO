@@ -72,7 +72,11 @@ export function createJournal() {
       // The newest page is read first. Restore publication order before
       // resolving aliases with identical observation times in either view.
       const ordered=()=>[...latestById.values()].sort((a,b)=>a.first-b.first);
-      const preview={last:head.last,sha:head.sha,*rows(){
+      // A cold replay may outlive several index refreshes. Allow a report
+      // to use the corresponding compact base without importing a newer
+      // feed. On incremental replay use the previous verified result.
+      const anchor=result && previousBase===base?result:base;
+      const preview={last:head.last,sha:head.sha,baseRows:()=>anchor.items,*rows(){
         for(const {row} of ordered())yield row;
       }};
       const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup,preview);

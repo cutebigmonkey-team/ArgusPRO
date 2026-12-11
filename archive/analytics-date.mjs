@@ -3,6 +3,17 @@ export function publicationTime(value) {
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value))return NaN;
   return Date.parse(value);
 }
+// Only an explicit first discovery can place an undated record in a day.
+// A refresh of an older row changes observed_at and must not count again.
+export function undatedDiscoveryTime(post) {
+  if(post.published_at || post.publishedAt)return NaN;
+  const value=post.discovered_at || post.discoveredAt;
+  const time=publicationTime(value);
+  if(!Number.isFinite(time))return NaN;
+  // Date.parse can silently roll an impossible calendar day into next month.
+  const day=value.slice(0,10);
+  return new Date(day+'T00:00:00Z').toISOString().startsWith(day)?time:NaN;
+}
 export function publicationDay(value) {
   const time=publicationTime(value);if(!Number.isFinite(time))return '';
   const parts=Object.fromEntries(formatter.formatToParts(time).map(p=>[p.type,p.value]));
