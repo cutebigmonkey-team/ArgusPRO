@@ -1,10 +1,32 @@
-import {fileId,validateSnapshot} from './catalog.mjs';
+import {captureLabel,fileId,validateSnapshot} from './catalog.mjs';
 
-function retainText(item,old) {
-  if(old?.text && (!item.text || old.text_may_be_truncated===false && item.text_may_be_truncated===true)){
-    item.text=old.text;
-    item.text_may_be_truncated=old.text_may_be_truncated;
+// Keep the newest metadata, but don't let a card overwrite its matching body.
+// Some original records (e.g. Telegram) have no explicit completeness flag.
+// Never upgrade them on length alone, or join text across edits or aliases.
+export function retainText(newer,older) {
+  if(!older?.text || newer.text_may_be_truncated!==true ||
+     !newer.id || newer.id!==older.id || !newer.platform || newer.platform!==older.platform ||
+     newer.sample || older.sample || captureLabel(newer) || captureLabel(older) ||
+     older.capture_mode==='public_article_excerpt' ||
+     (older.text_may_be_truncated!=null && older.text_may_be_truncated!==false))return newer;
+  const prefix=(newer.text||'').trimEnd().replace(/(?:…|\.{3})$/u,'').trimEnd();
+  if(!prefix){
+    if(newer.text || older.text_may_be_truncated!==false)return newer;
+  }else{
+    if(!older.text.startsWith(prefix))return newer;
+    if(older.text_may_be_truncated!==false && older.text.length<=prefix.length)return newer;
   }
+  return {...newer,text:older.text,text_may_be_truncated:older.text_may_be_truncated};
+}
+
+function mergeRows(newer,older,id) {
+  const row=retainText(newer,older);
+  const merged={...older,...row,id};
+  // A previous excerpt's flags do not describe a later, newly collected body.
+  if(older?.text_may_be_truncated===true && !('text_may_be_truncated' in row))delete merged.text_may_be_truncated;
+  if(older?.capture_mode==='search_preview' && !('capture_mode' in row))delete merged.capture_mode;
+  if(older?.processing_status==='metadata_only' && !('processing_status' in row))delete merged.processing_status;
+  return merged;
 }
 
 // Immutable pages are linked backwards. Advance the local cursor only when every
@@ -59,7 +81,10 @@ export function createJournal() {
             // Preserve the newest payload and the earliest insertion order.
             for(const [id,entry] of latestById){
               const older=prior.latestById.get(id);
-              if(older)entry.first=older.first;
+              if(older){
+                entry.first=older.first;
+                entry.row=retainText(entry.row,older.row);
+              }
               prior.latestById.set(id,entry);
             }
             latestById=prior.latestById;
@@ -93,7 +118,10 @@ export function createJournal() {
         for(let i=page.items.length-1;i>=0;i--){
           const row=page.items[i], first=cursor.first+i;
           const entry=latestById.get(row.id);
-          if(entry)entry.first=first;
+          if(entry){
+            entry.first=first;
+            entry.row=retainText(entry.row,row);
+          }
           else latestById.set(row.id,{row,first});
         }
         pages++;
@@ -101,7 +129,8 @@ export function createJournal() {
         report();
       }
       if((cursor?.sha??null)!==digest || (cursor?.last??0)!==last) return verified(base,'changed');
-      for(const {row} of [...latestById.values()].sort((a,b)=>a.first-b.first)) overlay.set(row.id,row);
+      for(const {row} of [...latestById.values()].sort((a,b)=>a.first-b.first))
+        overlay.set(row.id,row.text_may_be_truncated===true?retainText(row,overlay.get(row.id)):row);
       last=head.last; digest=head.sha; result=null;latestUpdated=nextUpdated||base.updated_at;
     }
     if(!overlay.size) return base;
@@ -112,10 +141,9 @@ export function createJournal() {
       const keys=[row.id,...(row.identity_aliases||[])];
       const id=keys.map(k=>aliases.get(k)).find(Boolean)||row.id, old=items.get(id);
       const newer=!old || Date.parse(row.observed_at)>=Date.parse(old.observed_at);
-      const merged=newer?{...old,...row,id}: {...row,...old,id};
+      const merged=newer?mergeRows(row,old,id):mergeRows(old,row,id);
       if(old?.files?.length) merged.files=old.files;
       if(old?.discovered_at && Date.parse(old.discovered_at)<Date.parse(merged.discovered_at)) merged.discovered_at=old.discovered_at;
-      retainText(merged,old);
       items.set(id,merged);
       for(const k of keys) aliases.set(k,id);
     }
@@ -143,7 +171,7 @@ export function officialSocialRows(...platformIndexes) {
     if(!index)continue;
     for(const platform of officialSocialPlatforms){
       for(const post of index.get(platform)||[]){
-        if(post.platform===platform&&isOfficialSocialPost(post))rows.set(post.id,post);
+        if(post.platform===platform&&isOfficialSocialPost(post))rows.set(post.id,retainText(post,rows.get(post.id)));
       }
     }
   }
@@ -152,11 +180,12 @@ export function officialSocialRows(...platformIndexes) {
 
 export function startupPlatformRows(index, supplemental, platform) {
   const rows=new Map();
-  for(const post of supplemental)if(post.platform===platform)rows.set(post.id,post);
+  for(const post of supplemental)if(post.platform===platform)rows.set(post.id,retainText(post,rows.get(post.id)));
   // Compact index is writer-derived and has priority on conflicting versions.
   for(const post of index){
+    const old=rows.get(post.id);
     rows.delete(post.id);
-    if(post.platform===platform)rows.set(post.id,post);
+    if(post.platform===platform)rows.set(post.id,retainText(post,old));
   }
   return [...rows.values()];
 }
@@ -202,7 +231,9 @@ export async function readRecentJournalPreview(head,load,{now=Date.now(),maxPage
     // version in an earlier page.
     for(let i=page.items.length-1;i>=0;i--){
       const row=page.items[i];
-      if(row.id&&!rows.has(row.id))rows.set(row.id,row);
+      if(!row.id)continue;
+      const latest=rows.get(row.id);
+      rows.set(row.id,latest?retainText(latest,row):row);
     }
     expected=cursor.first-1;cursor=page.previous;
     if(onReady){
@@ -223,12 +254,20 @@ export async function readLiveFeedWindow(head,load,previous=null) {
   }
   const prior=previous?.head;
   if(!valid(head)||prior&&head.last<prior.last)throw new Error('Невірна позиція журналу стрічки.');
-  const entries=[], counts=new Map(), seen=new Set();
+  const entries=[], counts=new Map(), seen=new Map();
   function retain(entry){
-    if(seen.has(entry.row.id))return;
-    seen.add(entry.row.id);
+    const index=seen.get(entry.row.id);
+    if(index!==undefined){
+      if(index>=0){
+        const latest=entries[index];
+        const row=retainText(latest.row,entry.row);
+        if(row!==latest.row)entries[index]={...latest,row};
+      }
+      return;
+    }
     const key=JSON.stringify([entry.row.platform,entry.row.origin]);
     const count=counts.get(key)||0;
+    seen.set(entry.row.id,count<150?entries.length:-1);
     if(count<150){entries.push(entry);counts.set(key,count+1);}
   }
   let cursor=head, expected=head.last, pages=0;
@@ -268,11 +307,10 @@ export function mergeLiveFeedRows(items,baseHead,window) {
     for(const key of ids)aliases.set(key,id);
     const old=rows.get(id);
     if(!old||sequence>(baseHead?.last||0)){
-      const item={...old,...row,id};
+      const item=mergeRows(row,old,id);
       if(old?.files?.length)item.files=old.files;
-      retainText(item,old);
       rows.set(id,item);
-    }
+    }else rows.set(id,retainText(old,row));
   }
   return [...rows.values()];
 }

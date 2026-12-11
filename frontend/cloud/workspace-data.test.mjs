@@ -27,7 +27,7 @@ test('reader expands the exact verified post and retains verified zero counters'
 
 test('reader excludes metadata, search snippets and longer fragments on every platform',()=>{
   for(const platform of ['facebook','instagram','x','vk','max','ok','rss','telegram','youtube','threads','tiktok','rutube','mailru']){
-    for(const partial of [{capture_mode:'search_preview'},{processing_status:'metadata_only'},{text_may_be_truncated:true}]){
+    for(const partial of [{capture_mode:'search_preview'},{capture_mode:'public_article_excerpt'},{processing_status:'metadata_only'},{text_may_be_truncated:true}]){
       const raw=item('chosen',{platform,...partial,title:'Preview',text:'x'.repeat(999)});
       const preview=toPost(raw);
       const result=postDetails(preview,[{...raw,text:'x'.repeat(2400)}]);
@@ -54,6 +54,33 @@ test('reader finds the selected full post before archive completion, even under 
     assert.equal(postDetails(postDetails(preview,[raw]),[row]).text,full.text);
   }
   assert.equal(readerJournalRow(preview,{lookup:()=>({...full,platform:'x'})}),undefined);
+});
+
+test('full bodies from verified feed payloads stay out of the card and survive competing excerpts',()=>{
+  for(const platform of ['max','telegram','rss','facebook','instagram','x','vk','youtube','threads','tiktok','ok','mailru','rutube']){
+    const raw=Object.freeze(item('target',{platform,text:'я'.repeat(999)+'🚒',text_may_be_truncated:true}));
+    const full=raw.text+'\n\n'+'Довгий допис. '.repeat(900)+'\nОстанній рядок.';
+    const saved=Object.freeze({...raw,full_text:full});
+    const preview=toPost(saved);
+    assert.equal(preview.text,raw.text);
+    assert.equal(preview.full_text,undefined);
+    const journal={...raw,text:full,text_may_be_truncated:null};
+    for(const where of [
+      {feed:[saved]}, {recent:[journal]}, {tail:{entries:[{row:journal}]}},
+      {hot:{items:[saved]}}, {hot:{byPlatform:new Map([[platform,[saved]]])}},
+      {lanes:{peek:p=>p===platform?{items:[saved]}:null}},
+      {platforms:new Map([[platform,[journal]]])}
+    ]){
+      const row=readerJournalRow(preview,{lookup:()=>raw,tail:{entries:[{row:raw}]},...where});
+      const result=postDetails(preview,[row]);
+      assert.equal(result.text,full);
+      assert.equal(result.textMayBeTruncated,false);
+    }
+    for(const change of [{id:'other'},{platform:'other'},{sample:true},{capture_mode:'search_preview'},
+      {processing_status:'metadata_only'},{full_text:'інший текст'.repeat(500)},{full_text:raw.text},{full_text:42}]){
+      assert.equal(postDetails(preview,[{...saved,...change}]).text,'');
+    }
+  }
 });
 
 test('reader works without a URL, hides search snippets and rejects unsafe original links',()=>{

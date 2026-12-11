@@ -67,9 +67,16 @@ async function ensureMaps() {
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
 const postReader = createPostReader(root, {
-  drive, control, demandHistory, retry:()=>void refresh(), onClose:scheduleChrome,
+  drive, control, retry:()=>void refresh(), onClose:scheduleChrome,
+  demandHistory(platform) {
+    // An All posts card can have a complete copy in its platform feed.
+    // Reuse the existing throttled request while the archive catches up.
+    if (initialFeedPending && onFeedRoute()) requestSelectedPlatform(generation,platform);
+    demandHistory();
+  },
   state:()=>({authenticated:ArgusCloud.authenticated, snapshot:activeSnapshot,
     lookup:feedLoad?.lookup, tail:liveWindow, platforms:startupJournalPlatforms?.rows,
+    recent:startupJournalPlatforms?.items, feed:startupFeedItems, hot:startupHot?.feed, lanes:platformPreview,
     failed:feedReadFailed || startupFeedBlocked || Boolean(activeSnapshot?.live_degraded),
     loading:initialFeedPending || hydrating || feedCatchingUp || Boolean(feedLoad && startupFeedBlocked)})
 });
@@ -440,6 +447,7 @@ let startupSelectedPlatform='';
 function requestSelectedPlatform(current,platform) {
   if(!drive.hasPlatformFeed(platform))return;
   void platformPreview.request(platform,()=>{
+    if(current===generation && postReader.isOpen())scheduleChrome();
     if(current===generation&&platform===startupSelectedPlatform&&onFeedRoute()&&booted&&!readingOlder())redraw();
   },error=>{
     if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
@@ -503,10 +511,13 @@ function publishStartupFeed(items,current,source,head,platforms=null) {
   const sequence=head?.last||0, prior=startupFeedHead?.last||0;
   if(startupFeedSource && (sequence<prior ||
      sequence===prior && startupFeedHead?.sha!==head?.sha))return;
-  if(source==='journal'&&platforms?.size&&head){
-    startupJournalPlatforms={head,rows:platforms};
+  if(source==='journal'&&head){
+    // The journal's general rows include Telegram and RSS even when there
+    // is no dedicated platform projection. Retain them for the reader.
+    startupJournalPlatforms={head,rows:platforms??new Map(),items};
     startupScopedResponses.clear();
     startupHot?.responses.clear();
+    scheduleChrome();
   }
   if(source==='journal'&&['index','cache'].includes(startupFeedSource)){
     if(platforms?.size)refreshStartupView();

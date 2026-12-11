@@ -1,4 +1,5 @@
 import {safeUrl, toPost} from './workspace-data.mjs';
+import {captureLabel} from './catalog.mjs';
 
 const labels = new Map(Object.entries({
   facebook:'Facebook', instagram:'Instagram', x:'X', twitter:'X', telegram:'Telegram',
@@ -23,23 +24,46 @@ function matches(preview, row) {
   return Boolean(preview.id && row && !row.sample && row.id === preview.id && row.platform === preview.platform);
 }
 
-// Projection rows can replace a full journal row at the same sequence.
-// Consult the verified rows directly without waiting for the entire archive
-// or promoting any partial replay to the workspace snapshot.
-export function readerJournalRow(preview, {lookup, tail, platforms}) {
-  const row = lookup?.(preview.id);
-  if (matches(preview,row)) return row;
-  return tail?.entries.find(entry=>matches(preview,entry.row))?.row ??
-    platforms?.get(preview.platform)?.find(item=>matches(preview,item));
+// Only the reader consumes the optional body in a verified feed payload.
+// The card, its search text and the archive checkpoint remain unchanged.
+function completeBody(row) {
+  if (!row || captureLabel(row) || row.capture_mode==='public_article_excerpt') return '';
+  if (row.text_may_be_truncated!==true) return row.text?.trim() ? row.text : '';
+  const full = row.full_text;
+  return typeof full==='string' && row.text && full.length>row.text.length &&
+    full.startsWith(row.text) && full.trim() ? full : '';
+}
+
+// Each index is bounded. A matching ID with only a teaser is a fallback for
+// metadata, never a reason to stop looking for the complete publication.
+export function readerJournalRow(preview, {lookup, tail, recent, platforms, feed, hot, lanes}) {
+  const same = row=>matches(preview,row);
+  const live = lookup?.(preview.id);
+  if (same(live) && completeBody(live)) return live;
+  let fallback = same(live) ? live : undefined;
+  const fromTail = tail?.entries.find(entry=>same(entry.row))?.row;
+  if (completeBody(fromTail)) return fromTail;
+  fallback ??= fromTail;
+  const platform = preview.platform;
+  for (const rows of [recent, platforms?.get(platform), feed, hot?.items,
+                      hot?.byPlatform?.get(platform), lanes?.peek(platform)?.items]) {
+    const row = rows?.find(same);
+    if (!row) continue;
+    if (completeBody(row)) return row;
+    fallback ??= row;
+  }
+  return fallback;
 }
 
 // A preview can supply a link and metadata but never a partial body.
 export function postDetails(preview, items) {
   const row = items?.find(item => matches(preview,item));
-  const archived = row ? toPost(row) : null;
+  const body = completeBody(row);
+  const archived = row ? toPost(body && row.text_may_be_truncated===true
+    ? {...row, text:body, text_may_be_truncated:false} : row) : null;
   const result = {...preview, files:row?.files?.length ? row.files : preview.files || []};
   if (archived) {
-    if (!archived.textMayBeTruncated && archived.text.trim() &&
+    if (body && !archived.textMayBeTruncated &&
         (preview.textMayBeTruncated || !preview.text || archived.text.length > preview.text.length)) {
       result.text = archived.text;
       result.textMayBeTruncated = false;
@@ -149,8 +173,14 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     v.rendered = true;
     v.row = row;
     // Keep the opened, verified text stable if a later page times out.
-    if (row) v.verified = row;
+    if (row && (!v.verified || completeBody(row) || !completeBody(v.verified))) v.verified = row;
     const p = v.verified ? postDetails(v.saved,[v.verified]) : v.saved;
+    if (p.text && !p.textMayBeTruncated) v.complete = p;
+    else if (v.complete) {
+      p.text = v.complete.text;
+      p.title = v.complete.title;
+      p.textMayBeTruncated = false;
+    }
     const {t} = v;
     v.source.textContent = p.sourceName || t('Невідоме джерело','Unknown source');
     v.date.textContent = [
@@ -232,7 +262,7 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     document.body.append(dialog);
     sync();
     dialog.showModal();
-    if (view.needsHistory) demandHistory();
+    if (view.needsHistory) demandHistory(preview.platform);
   }
 
   root.addEventListener('click', event => {
