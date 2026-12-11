@@ -8,8 +8,49 @@ import json
 import tempfile
 import zlib
 import io
+from collections import OrderedDict
 from stream_json import load as stream_load
 from drive_store import encoded
+
+
+class RevisionWindow:
+    """Mark overwritten rows on the verified backwards walk, never by alias.
+
+    Bounded eviction can only cost an extra normal write. The scratch pages,
+    sequence checks, historical aliases and package receipts remain intact.
+    """
+    def __init__(self, capacity=8192, max_bytes=1024**2):
+        self.seen=OrderedDict()
+        self.capacity=capacity
+        self.remaining=max_bytes
+        self.masks=[]
+        self.overwritten=0
+
+    def record(self, items):
+        size=(len(items)+7)//8
+        if size>self.remaining:
+            self.masks.append(None)
+            return
+        mask=bytearray(size)
+        self.remaining-=size
+        for i in reversed(range(len(items))):
+            sid=items[i]['id']
+            if len(sid)>192 or not sid.isascii():continue
+            if sid in self.seen:
+                mask[i//8]|=1<<(i%8)
+                self.overwritten+=1
+                self.seen.move_to_end(sid)
+            else:
+                self.seen[sid]=None
+                if len(self.seen)>self.capacity:self.seen.popitem(last=False)
+        self.masks.append(mask)
+
+    def next_page(self,items):
+        mask=self.masks.pop()
+        if mask is not None and len(mask)!=(len(items)+7)//8:
+            raise ValueError('verified_replay_scratch_corruption')
+        for i,row in enumerate(items):
+            yield row, bool(mask is not None and mask[i//8] & (1<<(i%8)))
 
 
 class VerifiedReplay:

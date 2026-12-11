@@ -1,6 +1,7 @@
 """Source polling and reader preferences saved in the existing collection checkpoint."""
 from contextvars import ContextVar
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 
 reader_history = ContextVar('reader_history', default={})
@@ -18,6 +19,17 @@ PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailabl
 TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',
                     'unverified_markup','parsing_error','network_error','timeout','dns_error',
                     'publisher_unverified','connection_reset','http_500','http_502','http_503','http_504','x_incomplete_response'}
+
+
+def request_group(source):
+    """Use the actual origin for pacing, Retry-After and shared failures."""
+    platform=source['platform']
+    if platform=='yandex':
+        # All legacy Zen aliases make their requests to dzen.ru.
+        from yandex_address import address
+        home=address(source.get('url'))
+        return urlsplit(home).hostname if home else platform
+    return urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
 
 
 def effective_status(record):

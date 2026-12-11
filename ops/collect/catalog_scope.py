@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from pathlib import Path
+from source_health import request_group
 
 REQUESTED={'telegram','instagram','facebook','threads','vk','ok','max','tiktok','x'}
 
@@ -30,7 +31,7 @@ def cooling_hosts(catalog, state, now):
                 until=(instant(entry['last_checked_at'])+timedelta(hours=1)).isoformat()
             until=until or entry.get('next_check_at')
             if until and instant(until)>now:
-                cooling.add(urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform'])
+                cooling.add(request_group(source))
     return cooling
 
 
@@ -43,7 +44,7 @@ def due_batch(catalog, state, enabled, now, budget=36):
     for source in catalog['sources']:
         if not source.get('enabled', True) or source['platform'] not in enabled:
             continue
-        host = urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
+        host = request_group(source)
         publisher_only=publisher_copy_available(source,cooling)
         if host in cooling and not publisher_only:
             continue
@@ -176,7 +177,7 @@ def history_batch(catalog,state,enabled,now,per_platform=2,source_id=None):
         if source_id and source['id']!=source_id:continue
         platform=source['platform']
         if platform not in enabled or not source.get('enabled',True):continue
-        host=urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
+        host=request_group(source)
         publisher_only=publisher_copy_available(source,cooling)
         if host in cooling and not publisher_only:
             exclusions[platform+':host_cooldown']+=1

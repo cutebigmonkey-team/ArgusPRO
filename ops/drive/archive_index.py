@@ -174,7 +174,12 @@ class ArchiveIndex:
         if not initial:
             sql+=' ON CONFLICT(id) DO UPDATE SET discovered=excluded.discovered,published=excluded.published,payload=excluded.payload,feed_origin=excluded.feed_origin,feed_us=excluded.feed_us'
         db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1),origin,micros))
+        ArchiveIndex.put_aliases(db,item)
+
+    @staticmethod
+    def put_aliases(db,item):
         # Exact legacy IDs take precedence over aliases, independent of load order.
+        sid=item['id']
         db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id',(sid,sid))
         for key in identity_keys(item):
             db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO NOTHING',(key,sid))
