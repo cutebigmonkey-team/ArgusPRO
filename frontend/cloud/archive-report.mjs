@@ -4,7 +4,7 @@ import {dailyContent,leadershipOffice,compareSpeakers,speakerKey} from './daily-
 import {articleFields,credible} from './daily-events.mjs';
 import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
 import {summarizePostTone} from './post-tone.mjs';
-import {publicationDay, publicationTime} from './analytics-date.mjs';
+import {publicationDay, publicationTime, undatedDiscoveryTime} from './analytics-date.mjs';
 import {toPost,uniqueArchivePosts,observedReplies} from './workspace-data.mjs';
 
 function startOfKyivDay(now) {
@@ -620,6 +620,36 @@ export function correspondenceQuote(post){
   return passages(post).find(line=>targetedRequest.test(line) && !unconfirmed.test(line));
 }
 
+function textSignals(raw,directMention){
+  const fields=articleFields(raw),body=fields.join('\n');
+  const usable=credible(raw) && /\p{L}/u.test(body);
+  const mentions=usable && fields.some(directMention);
+  const unitOnly=usable && !mentions && raw.origin!=='dsns' && fields.some(hasUnitMention);
+  return {fields,body,usable,mentions,unitOnly};
+}
+// International coverage often names a local rescue service rather than DSNS.
+const rescueService=body=>germanInspection.test(body) || /рятувальник|надзвичайник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+
+// Discovery is evidence of collection only. Keep these observations outside
+// the publication, sentiment, engagement, examples and TypeSafe populations.
+function discoverySummary(rows,directMention,isMedia){
+  const platforms=new Map(),topics=new Map();
+  let mentions=0,mediaMentions=0;
+  for(const raw of rows){
+    platforms.set(raw.platform,(platforms.get(raw.platform)||0)+1);
+    const signals=textSignals(raw,directMention);
+    if(!signals.usable)continue;
+    const official=raw.origin==='dsns';
+    if(!official && signals.mentions){
+      mentions++;
+      if(isMedia(raw))mediaMentions++;
+    }
+    const related=official || signals.mentions || signals.unitOnly || rescueService(signals.body);
+    for(const topic of publicationTopics(signals.fields,related))topics.set(topic,(topics.get(topic)||0)+1);
+  }
+  return {posts:rows.length,platforms:Object.fromEntries(platforms),mentions,media_mentions:mediaMentions,topics:Object.fromEntries(topics)};
+}
+
 export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
   const {period,platform,region,dsns}=selection, end=now.getTime();
   const hours={'24h':24,'48h':48,'7d':168,'30d':720};
@@ -628,10 +658,16 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
   // latest non-sample row once, without modifying the verified source record.
   const isMedia=mediaLookup(sources), registered=registeredNotices(sources);
   const originalById=new Map(uniqueArchivePosts(snapshot.items).map(p=>[p.id,p]));
+  const discoveries=[];
   const posts=[...originalById.values()].filter(p=>{
     if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
     const t=publicationTime(p.published_at || p.publishedAt);
-    return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
+    if(Number.isFinite(t))return t<=end && (start===null || t>=start);
+    if(period==='24h'){
+      const found=undatedDiscoveryTime(p);
+      if(found>=start && found<=end)discoveries.push(p);
+    }
+    return start===null;
   }).map(item=>({...toPost(item),media:isMedia(item)}));
   const orderTime=p=>{const t=publicationTime(p.publishedAt);return Number.isFinite(t)?t:-Infinity;};
   posts.sort((a,b)=>orderTime(b)-orderTime(a)||a.id.localeCompare(b.id));
@@ -707,10 +743,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     const a=assessment(analysis,p.id);
     // Assess only the original publication. Interface labels and search
     // previews cannot stand in for a publisher's own wording.
-    const fields=articleFields(raw),body=fields.join('\n');
-    const usable=credible(raw) && /\p{L}/u.test(body);
-    const mentions=usable && fields.some(directMention);
-    const unitOnly=usable && !mentions && p.origin!=='dsns' && fields.some(hasUnitMention);
+    const {fields,body,usable,mentions,unitOnly}=textSignals(raw,directMention);
     if(unitOnly)mentionCoverage.unit_only++;
     if(mentions && p.origin!=='dsns'){
       discussion.mentions++;
@@ -791,8 +824,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     if(counterDisinformation && a?.relevance?.value!==false && evidence.informationNotices.length<3 &&
         !evidence.officialCorrections.includes(p.id) && noticeQuote(raw,'informationNotices'))
       evidence.informationNotices.push(p.id);
-    // International coverage often names a local rescue service rather than DSNS.
-    const civilProtection=relevant || germanInspection.test(body) || /рятувальник|надзвичайник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    const civilProtection=relevant || rescueService(body);
     // Service relevance limits editorial examples, not the observable
     // subjects of the publication. Keep only one vote per topic and post.
     const subjects=usable?publicationTopics(fields,civilProtection||unitOnly):new Set();
@@ -875,6 +907,7 @@ export function archiveReport(snapshot,analysis,selection,now=new Date(),sources
     ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
     filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
     statistics:{posts:posts.length,origins,discussion,
+      ...(discoveries.length?{undated_discoveries:discoverySummary(discoveries,directMention,isMedia)}:{}),
       mention_coverage:{...mentionCoverage,media_examples:mentionCoverage.media_examples.map(ref=>ref.id)},
       topic_coverage:topicCoverage,post_tone:summarizePostTone(posts,originalById),topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
       video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),

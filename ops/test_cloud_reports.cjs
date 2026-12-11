@@ -756,6 +756,32 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await finishReplay();
     await waitForComplete();
     assert.equal(await periodLine(),growingPeriod.replace(partialLine,''));
+    // A feed can advance after the long archive read starts. Show the
+    // larger, isolated preview but only let the newer exact head finish.
+    await pendingReplay(true);
+    await page.evaluate(()=>{
+      const {items}=replayTest.full;
+      reports.progress({started:Date.now(),initial:true,verified:20,total:40,
+        preview:{sha:'b'.repeat(64),last:40,baseRows:()=>[],*rows(){
+          yield* items;
+          yield {...items[0],id:'discovery',text:'ДСНС ліквідувала пожежу.',published_at:null,
+            discovered_at:'2025-01-02T12:00:00Z'};
+        }}});
+    });
+    const waitForLarger=()=>frame.locator('.cover').filter({hasText:partialLine.trim()}).filter({hasText:/Усього публікацій2\b/}).waitFor();
+    await waitForLarger();
+    const undated=await frame.locator('.undated-discoveries').innerText();
+    assert.match(undated,/виявлено щонайменше 1/);
+    assert.match(undated,/Зовнішніх згадок ДСНС — 1, з них у ЗМІ — 1/);
+    assert.match(undated,/Пожежі — 1/);
+    await finishReplay({liveSequence:40,live_sha256:'b'.repeat(64)});
+    await waitForLarger();
+    await page.evaluate(()=>reports.update({...replayTest.full,live_sha256:'c'.repeat(64)},null,{completeAt:Date.now()}));
+    await waitForLarger();
+    await page.evaluate(()=>reports.update(replayTest.full,null,{completeAt:Date.now()}));
+    await waitForComplete();
+    assert.equal(await frame.locator('.undated-discoveries').count(),0);
+    assert.equal((await reads())[0],1);
     // No workspace update. Complete either while a different route is open
     // or after remounting, both mid-read and after the preview deadline.
     for(const [timeout,detached] of [[false,false],[true,false],[true,true]]){

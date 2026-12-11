@@ -3,7 +3,7 @@ export {cleanTemplate,fillReport};
 import {assessment,analysisForArchive,recoverArchiveScores} from './analysis.mjs';
 import {uniqueArchivePosts} from './workspace-data.mjs';
 import {archiveReport,readReportComments} from './archive-report.mjs';
-import {publicationTime} from './analytics-date.mjs';
+import {publicationTime,undatedDiscoveryTime} from './analytics-date.mjs';
 import {syncArchiveProgress} from './analytics-preview.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h'});
@@ -55,10 +55,13 @@ function reportScoreRevision(recent,analysis) {
 }
 
 // Keep the latest real revision before filtering by time.
-function reportWindow(snapshot,cutoff){
+function reportWindow(snapshot,cutoff,includeDiscoveries=false){
   const end=cutoff.getTime(),start=end-86400000;
   const items=uniqueArchivePosts(snapshot.items).filter(post=>{
-    const at=publicationTime(post.published_at || post.publishedAt);
+    const published=publicationTime(post.published_at || post.publishedAt);
+    // Preserve discoveries for the separate note only. Score recovery
+    // continues to use the strict publication window.
+    const at=includeDiscoveries && !Number.isFinite(published)?undatedDiscoveryTime(post):published;
     return Number.isFinite(at) && at>=start && at<=end;
   });
   return {...snapshot,items};
@@ -84,11 +87,15 @@ export function growingWindow(prior,preview,cutoff){
   const merged=[...before.items];
   for(const row of preview.rows())merged.push(row);
   // Resolve revisions and alias links BEFORE filtering by publication time.
-  const {items}=reportWindow({items:merged},cutoff);
+  const {items}=reportWindow({items:merged},cutoff,true);
   const snapshot={items,packages:[],partial:true,live_sha256:preview.sha,liveSequence:preview.last};
+  return {...prior,snapshot,analysis:matchingAnalysis(prior,items)};
+}
+
+function matchingAnalysis(prior,items){
   let analysis=prior.analysis;
   if(analysis){
-    const originals=new Map(before.items.map(p=>[p.id,p]));
+    const originals=new Map(prior.snapshot.items.map(p=>[p.id,p]));
     const assessments=Object.create(null);
     for(const p of items){
       if(!assessment(analysis,p.id))continue;
@@ -97,7 +104,41 @@ export function growingWindow(prior,preview,cutoff){
     }
     analysis={...analysis,assessments,reports:[],incomplete:true};
   }
-  return {...prior,snapshot,analysis};
+  return analysis;
+}
+
+// An ongoing replay can start before the latest feed was written. In that
+// case, show a larger self-contained journal preview, never a union of two
+// heads. Keep the feed's exact minimum position for the completion check.
+export function progressWindow(prior,preview,cutoff,shown,current){
+  const before=prior.snapshot;
+  if(preview?.last===before.liveSequence)return growingWindow(prior,preview,cutoff);
+  if(current?.requiredHead && (preview?.last<current.liveSequence ||
+    (preview?.last===current.liveSequence && preview.sha!==current.live_sha256)))return null;
+  if(!before.partial || !before.live_sha256 || !Number.isSafeInteger(before.liveSequence) ||
+     !preview?.sha || !Number.isSafeInteger(preview.last) || preview.last<=0 ||
+     preview.last>=before.liveSequence || typeof preview.baseRows!=='function')return null;
+  const isolated={snapshot:{items:preview.baseRows(),partial:true,
+    liveSequence:preview.last,live_sha256:preview.sha},analysis:null};
+  const expanded=growingWindow(isolated,preview,cutoff);
+  const dated=expanded.snapshot.items.filter(p=>Number.isFinite(publicationTime(p.published_at || p.publishedAt))).length;
+  const continuing=current?.requiredHead && current.liveSequence===preview.last && current.live_sha256===preview.sha;
+  if(!continuing && dated<=shown)return null;
+  expanded.analysis=matchingAnalysis(prior,expanded.snapshot.items);
+  // Reply counters are separate verified observations. Reuse them only
+  // if the original parent (including its aliases and time) is identical.
+  if(prior.commentEvidence?.size){
+    const parents=new Map(before.items.filter(p=>prior.commentEvidence.has(p.id)).map(p=>[p.id,p]));
+    expanded.commentEvidence=new Map();
+    for(const post of expanded.snapshot.items){
+      const parent=parents.get(post.id);
+      if(parent && (post===parent || JSON.stringify(post)===JSON.stringify(parent)))
+        expanded.commentEvidence.set(post.id,prior.commentEvidence.get(post.id));
+    }
+  }
+  expanded.snapshot.requiredHead={last:before.liveSequence,sha:before.live_sha256};
+  expanded.warning='Часткова довідка за перевіреними сторінками архіву. Очікуємо звірки з новішою стрічкою.';
+  return expanded;
 }
 
 // Shared Drive reads may continue serving the workspace after this report stops waiting.
@@ -123,9 +164,10 @@ function digest(snapshot){
   return snapshot?.live_sha256||snapshot?.live_checkpoint?.sha;
 }
 function covers(previous,next){
-  const last=position(previous);
+  const last=previous?.requiredHead?.last??position(previous);
+  const sha=previous?.requiredHead?.sha??digest(previous);
   return !last || position(next)>last ||
-    (position(next)===last && (!digest(previous) || digest(next)===digest(previous)));
+    (position(next)===last && (!sha || sha===digest(next)));
 }
 function previewRows(full,workspace,compact,recent,session,hot,tail){
   // Pick one base. A failed replay may have returned the compact archive,
@@ -381,7 +423,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       ready={...ready,analysis:recoverArchiveScores(next,prior,ready.analysis)};
     if(next!==before){
       if(!generated.changes.has(next))
-        generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff).items));
+        generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff,true).items));
       if(generated.changes.get(next))return ready; // Use ratings verified for this snapshot only.
     }
     return freshScores(ready)?ready:null;
@@ -570,7 +612,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               inputs={...previous,analysis:newer?inputs.analysis:previous.analysis,
                 commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
             }
-            const sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
+            const sources=reportSources(), recent=reportWindow(inputs.snapshot,now,true);
             if(interim)recent.partial=true;
             const selection={period:PERIODS.daily,platform:'all',region:'all',dsns:false};
             const report=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
@@ -617,11 +659,10 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               let next=1;
               growPreview=load=>{
                 if(!valid() || completedFromWorkspace || draft || !generated?.inputs.snapshot.partial ||
-                   generated.report.generated_at!==generatedAt || load.verified<next || load.verified>=load.total ||
-                   inputs.snapshot.live_sha256!==load.preview.sha || inputs.snapshot.liveSequence!==load.preview.last)return;
+                   generated.report.generated_at!==generatedAt || load.verified<next || load.verified>=load.total)return;
                 next=Math.max(2000,load.verified*2);
                 try{
-                  const expanded=growingWindow(inputs,load.preview,now);
+                  const expanded=progressWindow(inputs,load.preview,now,generated.report.statistics.posts,generated.inputs.snapshot);
                   if(!expanded || !changedWindow(generated.recent.items,expanded.snapshot.items))return;
                   present(doc,expanded,false,true);
                 }catch{
@@ -664,6 +705,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             (inputs.snapshot.partial || inputs.snapshot.live_degraded)?
               (inputs.warning || 'Повний архів недоступний. У завантаженій частині за цей період публікацій немає.'):
               'За обрані 24 години в архіві немає публікацій. Виберіть інший час або оновіть архів.';
+          const discoveries=report.statistics.undated_discoveries?.posts;
+          if(discoveries)notice.textContent+=' За добу виявлено матеріалів без дати публікації — '+discoveries.toLocaleString('uk-UA')+'. До підсумку опублікованих за добу їх не включено.';
           return;
         }
         const html=draft?.html||doc.documentElement.outerHTML;
