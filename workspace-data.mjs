@@ -14,7 +14,13 @@ export const safeUrl = value => {
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
-const aliases={reach:['reach','accounts_reached','unique_reach'],views:['views','view_count','viewCount','playCount','play_count','impression_count'],likes:['likes','like_count','likeCount','diggCount','digg_count','reactions','favorite_count'],comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount'],shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards']};
+const aliases={
+  reach:['reach','accounts_reached','unique_reach'],
+  views:['views','view_count','viewCount','playCount','play_count','impression_count','viewsCount','views_count','videoViewCount'],
+  likes:['likes','like_count','likeCount','diggCount','digg_count','reactions','favorite_count','likesCount','likes_count','reactionsCount','reactions_count'],
+  comments:['comments','comments_count','comment_count','commentCount','reply_count','replyCount','commentsCount','repliesCount','replies_count'],
+  shares:['shares','shares_count','share_count','shareCount','reposts','repost_count','retweet_count','forwards','repostCount','repostsCount','sharesCount'],
+};
 function publisherMetric(item,key) {
   // Older archive entries retain provider-specific counter containers.
   // Preserve explicit zeroes and prefer normalized counters over their aliases.
@@ -28,17 +34,64 @@ function publisherMetric(item,key) {
   }
   return null;
 }
-function metricSummary(posts) {
-  const metricCoverage={}, result={metricCoverage};
-  for(const [name,out,value,has,complete] of [
-    ['views','totalViews',p=>p.views,p=>p.viewsKnown,p=>p.viewsKnown],
-    ['comments','totalComments',p=>p.commentsCount,p=>p.commentsKnown,p=>p.commentsKnown],
-    ['interactions','totalInteractions',p=>p.likes+p.commentsCount,p=>p.likesKnown||p.commentsKnown,p=>p.engagementKnown]]) {
-    const rows=posts.filter(has);
-    result[out]=rows.length?rows.reduce((n,p)=>n+value(p),0):null;
-    metricCoverage[name]={knownPosts:rows.length,totalPosts:posts.length,completePosts:posts.filter(complete).length};
+// The archive stores small, verified reply excerpts separately from the
+// publisher's count. Their IDs also appear as external_id on comment pages.
+// Never add all three totals together or turn an empty excerpt into a zero.
+export function observedReplies(post,archived,start,end,lastDay) {
+  const embedded=Array.isArray(post.public_comments) || Array.isArray(post.instagram_comments);
+  if(!embedded && !archived)return 0;
+  const published=publicationTime(post.published_at || post.publishedAt);
+  const earliest=Math.max(start??-Infinity,Number.isFinite(published)?published:-Infinity);
+  const ids=new Set();
+  if(archived)for(const [id,at] of archived){
+    if(Number.isFinite(at) && at>=earliest && at<=end)ids.add(id);
   }
-  return result;
+  if(!embedded || post.capture_mode==='search_preview' || post.source_match==='search_query_only')return ids.size;
+  const stamp=value=>typeof value==='number' && Number.isFinite(value)?value*1000:publicationTime(value);
+  const observed=stamp(post.observed_at || post.collected_at || post.imported_at);
+  for(const rows of [post.public_comments,post.platform==='instagram' && post.instagram_comments]){
+    if(!Array.isArray(rows))continue;
+    for(const row of rows){
+      if(!row || row.sample || row.private || row.public===false || !string(row.text).trim() ||
+          (row.platform && row.platform!==post.platform) ||
+          (row.post_id && row.post_id!==post.id &&
+            !(Array.isArray(post.identity_aliases) && post.identity_aliases.includes(row.post_id))))continue;
+      const id=known(row.id) && row.id>0?String(row.id):string(row.id).trim();
+      if(!id || id.length>300)continue;
+      const raw=row.published_at ?? row.timestamp ?? row.created_at ?? row.collected_at;
+      const at=raw==null?observed:stamp(raw);
+      if(Number.isFinite(at) && at>=earliest && at<=end &&
+          (!lastDay || publicationDay(new Date(at).toISOString())<=lastDay))ids.add(id);
+    }
+  }
+  return ids.size;
+}
+function metricSummary(posts,originals,now,to) {
+  const lastDay=to?.length===10?to:null;
+  const end=to&&!lastDay?Math.min(now,Date.parse(to)):now;
+  const coverage=()=>({knownPosts:0,totalPosts:posts.length,completePosts:0});
+  const views=coverage(),comments=coverage(),interactions=coverage();
+  let totalViews=0,totalComments=0,totalInteractions=0;
+  // Keep partial counts separate from exact publisher counters and don't
+  // create a second copy of a large archive to aggregate three metrics.
+  for(const p of posts){
+    if(p.viewsKnown){views.knownPosts++;views.completePosts++;totalViews+=p.views;}
+    const count=observedReplies(originals.get(p.id),null,null,end,lastDay);
+    const floor=count>p.commentsCount, known=p.commentsKnown || floor;
+    const replies=floor?count:p.commentsCount;
+    if(known){
+      comments.knownPosts++;
+      if(!floor)comments.completePosts++;
+      totalComments+=replies;
+    }
+    if(p.likesKnown || known){
+      interactions.knownPosts++;
+      if(!floor && p.engagementKnown)interactions.completePosts++;
+      totalInteractions+=p.likes+replies;
+    }
+  }
+  return {metricCoverage:{views,comments,interactions},totalViews:views.knownPosts?totalViews:null,
+    totalComments:comments.knownPosts?totalComments:null,totalInteractions:interactions.knownPosts?totalInteractions:null};
 }
 // Rank all matching rows before returning only the visible entries to WASM.
 function dsnsRankings(posts){
@@ -417,7 +470,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
             regionBreakdown:[...byRegion].map(([region,count])=>({region,count})),
             aggregation:{mode:'verified_archive',generatedAt:snapshot.updated_at||null}};
         }
-        Object.assign(body,metricSummary(match),analyticsPostTone(match,originals,postsByDay),{
+        Object.assign(body,metricSummary(match,originals,now,q.get('to')),analyticsPostTone(match,originals,postsByDay),{
           postsByDay,undatedPosts,totalPosts:match.length,
           uniqueSources:new Set(match.filter(p=>p.sourceId).map(p=>p.platform+':'+p.sourceId)).size});
         enrichSummary(body,match,analyticsScores);
