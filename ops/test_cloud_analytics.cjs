@@ -61,6 +61,18 @@ const root=path.resolve(__dirname,'..');
    assert.equal(await page.evaluate(()=>ArgusCloud.archiveSnapshot().phase),'loading');
   }
   await page.evaluate(()=>{
+   const prior=testResponse;
+   testResponse=path=>{
+    const data=JSON.parse(prior(path));
+    if(path.startsWith('/api/analytics/summary'))data.body.overview=true;
+    return JSON.stringify(data);
+   };
+   document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
+  });
+  assert.equal(await page.locator('.kpi-card__value').nth(2).innerText(),'120');
+  assert.equal(await page.getByRole('button',{name:'Весь час',exact:true}).count(),0);
+  assert((await page.locator('body').innerText()).includes('Завантажуємо оцінки TypeSafe'));
+  await page.evaluate(()=>{
    testViewReady=false;testItems=readyTestItems;testArchivePhase='ready';rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });

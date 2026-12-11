@@ -4,6 +4,72 @@ import {createWorkspaceData} from './workspace-data.mjs';
 import {projectedRow} from './analytics-view.mjs';
 import {recoverArchiveScores} from './analysis.mjs';
 
+import {continuousDays} from './analytics-date.mjs';
+
+// The owner-published overview covers both whole feeds. It must never
+// answer a filtered query, claim TypeSafe coverage or stand in for posts.
+function scoped(q){
+  return ['from','to','region','unit','keyword'].some(key=>q.get(key)) ||
+    ['platform','category'].some(key=>q.get(key)&&q.get(key)!=='all');
+}
+export function overviewReader(pointer,doc){
+  const valid=ok=>{if(!ok)throw new Error('Некоректне зведення аналітики.');};
+  const natural=n=>Number.isSafeInteger(n)&&n>=0;
+  valid(doc?.format==='argus-analytics-overview-v1' &&
+    ['base_sha256','live_sequence','live_sha256','generated_at'].every(key=>pointer[key]===doc[key]));
+  const responses=new Map();
+  let total=0;
+  for(const origin of ['general','dsns']){
+    const b=doc.summaries?.[origin];
+    valid(b&&natural(b.totalPosts)&&natural(b.undatedPosts)&&natural(b.uniqueSources)&&b.uniqueSources<=b.totalPosts);
+    total+=b.totalPosts;
+    const count=b.totalPosts;
+    for(const [metric,key] of [['views','totalViews'],['comments','totalComments'],['interactions','totalInteractions']]){
+      const c=b.metricCoverage?.[metric];
+      valid(c?.totalPosts===count&&natural(c.knownPosts)&&c.knownPosts<=count&&
+        natural(c.completePosts)&&c.completePosts<=c.knownPosts&&(c.knownPosts?natural(b[key]):b[key]===null));
+    }
+    const tone=['positive','neutral','negative','unclassified'].map(k=>b.postTone?.[k]);
+    valid(tone.every(natural)&&tone.reduce((a,n)=>a+n,0)===count);
+    valid(Array.isArray(b.platformBreakdown)&&b.platformBreakdown.every(p=>typeof p.platform==='string'&&natural(p.count))
+      &&b.platformBreakdown.reduce((a,p)=>a+p.count,0)===count);
+    valid(Array.isArray(b.regionBreakdown)&&b.regionBreakdown.every(r=>typeof r.region==='string'&&natural(r.count)));
+    valid(Array.isArray(b.postsByDay)&&b.postsByDay.every(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.date)&&Number.isFinite(Date.parse(p.date))&&natural(p.posts))
+      &&b.postsByDay.reduce((a,p)=>a+p.posts,b.undatedPosts)===count);
+    const days=new Map(b.postsByDay.map(p=>[p.date,p.posts]));
+    valid(days.size===b.postsByDay.length);
+    const dates=[...days.keys()].sort();
+    const span=Date.parse(dates.at(-1))-Date.parse(dates[0]);
+    const postsByDay=span>3660*86400000?b.postsByDay:continuousDays(days);
+    const {totalPosts,undatedPosts,uniqueSources,totalViews,totalComments,totalInteractions,metricCoverage,
+           postTone,platformBreakdown,regionBreakdown}=b;
+    const body={overview:true,totalPosts,undatedPosts,uniqueSources,totalViews,totalComments,totalInteractions,
+                metricCoverage,postTone,platformBreakdown,regionBreakdown,postsByDay};
+    if(origin==='dsns'){
+      valid(Array.isArray(b.topPosts)&&b.topPosts.length<=5&&Array.isArray(b.topSources)&&b.topSources.length<=8);
+      body.topPosts=b.topPosts.map(({text,sourceName,likes,commentsCount})=>{
+        valid(typeof text==='string'&&typeof sourceName==='string'&&natural(likes)&&natural(commentsCount));
+        return {text,sourceName,likes,commentsCount,engagementKnown:true};
+      });
+      body.topSources=b.topSources.map(({sourceId,sourceName,platform,count})=>{
+        valid([sourceId,sourceName,platform].every(s=>typeof s==='string')&&natural(count));
+        return {sourceId,sourceName,platform,count};
+      });
+    }
+    responses.set(origin,JSON.stringify({status:200,body}));
+  }
+  valid(total<=pointer.rows);
+  const unavailable=JSON.stringify({status:503,body:{error:'Завантажуємо дані для фільтрів…'}});
+  return path=>{
+    const [name,query]=path.split('?');
+    if(name==='/fixtures/regions.json')return JSON.stringify({status:200,body:{regions:[],platforms:[],categories:[],dsnsUnits:[]}});
+    if(name!=='/api/analytics/summary')return unavailable;
+    const q=new URLSearchParams(query),origin=q.get('origin');
+    if(scoped(q)||(origin==='general'&&q.get('includeUnmarked')!=='1'))return unavailable;
+    return responses.get(origin)??unavailable;
+  };
+}
+
 function retained(previous,next){
   if(!previous?.scores||!previous.snapshot.projection)return null;
   const before=new Map(previous.snapshot.items.map(row=>[row.id,projectedRow(row)]));
@@ -35,7 +101,7 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
     void score(state);
   }
   async function score(state){
-    if(!state||state!==view||state.loading)return;
+    if(!state||state!==view||state.loading||state.snapshot.overview)return;
     state.loading=true;
     const {snapshot,controller}=state;
     let last=0,scheduled=null,queued=null;
@@ -72,7 +138,7 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
     }
   }
   function useRecent(items){
-    if(!visible()||view?.snapshot.projection||!items?.length||items===recent||view?.loading)return;
+    if(!visible()||view?.snapshot.overview||view?.snapshot.projection||!items?.length||items===recent||view?.loading)return;
     recent=items;
     // The receipt reader may recover additional rows. Its private copy must
     // never append these to a feed, a report, or the published projection.
@@ -85,11 +151,34 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
       return;
     }
     const session=epoch;
+    let deferred=false;
     const previous=view?.snapshot.projection?view.snapshot:null;
     flight=(async()=>{
       try{
-        const snapshot=await drive.readAnalyticsView(previous);
+        const snapshot=await drive.readAnalyticsView(previous,async(p,_generation,fetchOverview)=>{
+          if(session!==epoch||previous)return;
+          if(view?.snapshot.overview){
+            const prior=view.snapshot;
+            if(p.live_sequence<prior.liveSequence||(p.live_sequence===prior.liveSequence&&p.live_sha256!==prior.live_sha256)
+              ||Date.parse(p.generated_at)<Date.parse(prior.updated_at))throw new Error('Застаріле зведення.');
+            if(p.generated_at===prior.updated_at)return;
+          }
+          if(!p.overview)return;
+          try{
+            const doc=await fetchOverview(p.overview);
+            if(session!==epoch||view?.snapshot.projection||view?.filtered)return;
+            const read=overviewReader(p,doc);
+            view?.controller.abort();
+            view={snapshot:{overview:true,updated_at:p.generated_at,liveSequence:p.live_sequence,live_sha256:p.live_sha256},
+              controller:new AbortController(),read,loading:false,stale:false};
+            notify();
+          }catch(error){
+            if([401,403].includes(error.status))throw error;
+            // A missing optional overview never prevents validated part reads.
+          }
+        },()=>session===epoch&&visible());
         if(session!==epoch)return;
+        if(snapshot===undefined){deferred=true;return;}
         missing=!snapshot;
         if(snapshot&&snapshot!==previous)make(snapshot);
         else if(view){
@@ -104,7 +193,7 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
       }finally{
         if(session===epoch){
           flight=null;
-          next=now()+(missing?30000:60000);
+          next=deferred?0:now()+(missing?30000:60000);
           if(visible()&&(missing||now()-Date.parse(view?.snapshot.updated_at)>900000))fallback();
           notify();
         }
@@ -115,9 +204,17 @@ export function createAnalyticsReader({drive,registry,notify,denied,fallback,vis
   function current(){
     if(!view)return null;
     const sources=registry();
+    if(view.snapshot.overview)return view;
     if(view.sources!==sources){
       view.sources=sources;
       view.read=createWorkspaceData(view.snapshot,view.scores,view.sources);
+    }
+    if(view.snapshot.partial&&view.read!==view.tracked){
+      const state=view, read=view.read;
+      state.tracked=state.read=path=>{
+        if(path.startsWith('/api/analytics/summary')&&scoped(new URLSearchParams(path.split('?')[1])))state.filtered=true;
+        return read(path);
+      };
     }
     return view;
   }
@@ -143,7 +240,8 @@ export function syncViewNotice(root,view,en,checking){
     :(en?'Archive as of '+when+' Kyiv time.':'Архів станом на '+when+' за Києвом.');
   const detail=checking?(en?' Checking the archive in the background.':' У фоні перевіряємо архів.'):
     stale||snapshot.partial?(en?' Waiting for the latest data.':' Очікуємо оновлення даних.'):'';
-  const scores=scoreError?(en?' Some TypeSafe scores may be missing.':' Частина оцінок TypeSafe може бути недоступною.'):
+  const scores=snapshot.overview?(en?' Loading filters and verified TypeSafe scores.':' Завантажуємо фільтри й перевірені оцінки TypeSafe.'):
+    scoreError?(en?' Some TypeSafe scores may be missing.':' Частина оцінок TypeSafe може бути недоступною.'):
     loading?(en?' Updating TypeSafe scores.':' Оновлюємо оцінки TypeSafe.'):'';
   const message=label+detail+scores;
   if(notice.textContent!==message)notice.textContent=message;

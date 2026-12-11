@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
-import {decodeAnalyticsView,projectedRow} from './analytics-view.mjs';
+import {decodeAnalyticsView,decodeAnalyticsParts,projectedRow,validateViewPointer} from './analytics-view.mjs';
 import {createAnalyticsReader} from './analytics-reader.mjs';
 import {analysisForArchive,unchangedScores} from './analysis.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
@@ -155,4 +155,130 @@ test('an archive revision overtaking a receipt keeps only identical original row
   assert.equal(unchangedScores(a,b,analysis).assessments[row.id],scored);
   assert.equal(unchangedScores(a,c,analysis),null);
   assert.equal(unchangedScores(a,{...b,partial:true},analysis),null);
+});
+
+function multipart(groups,changes={}){
+  const files=new Map();
+  const parts=groups.map((rows,i)=>{
+    const id='analytics_part_'+i;
+    const bytes=gzipSync(JSON.stringify({format:'argus-analytics-part-v2',rows}));
+    files.set(id,bytes);
+    return {id,slot:i%2,sha256:hash(bytes),rows:rows.length};
+  });
+  const p={...base,format:'argus-analytics-view-v2',slot:0,parts,rows:parts.reduce((s,r)=>s+r.rows,0),...changes};
+  return {p,files,read:id=>files.get(id)};
+}
+const item=(id,discovered='')=>[id,...fields.slice(1),discovered];
+
+test('multipart reads at most three files together, restores archive order and reuses only validated unchanged rows',async()=>{
+  const groups=[[item('b'),item('x','2026-01-03')],[item('a')],[item('c')],[item('d')],[item('😀'),item('\uE000')]];
+  groups[0][0][10]=['a'];groups[0][0][11]=999;
+  const first=multipart(groups);
+  let pending=0,maximum=0;
+  const snap=await decodeAnalyticsParts(first.p,async(id,limit)=>{
+    assert.equal(limit,10*1024*1024);
+    maximum=Math.max(maximum,++pending);
+    await tick();pending--;
+    return first.read(id);
+  },hash);
+  assert.equal(maximum,3);
+  assert.deepEqual(snap.items.map(r=>r.id),['x','😀','\uE000','d','c','b','a']);
+  const a=summary(createWorkspaceData(snap));
+  assert.equal(a.totalPosts,6);assert.equal(a.totalViews,30);
+  assert.equal(a.postTone.positive,6);
+  groups[2]=[item('e','2026-02-03')];
+  const next=multipart(groups,{live_sequence:800001});
+  const calls=[];
+  const fresh=await decodeAnalyticsParts(next.p,id=>{calls.push(id);return next.read(id);},hash,snap);
+  assert.deepEqual(calls,[next.p.parts[2].id]);
+  assert.equal(fresh.items[0].id,'e');
+  assert.equal(fresh.items[1],snap.items[0]);
+  assert.equal(snap.items[0].id,'x');
+  assert.ok(Object.isFrozen(fresh.items[1]));
+});
+
+test('multipart fails closed on duplicate IDs, wrong counts, unsupported parts, corrupt bytes or expired sessions',async()=>{
+  const {p,read}=multipart([[item('a')],[item('b')]]);
+  const ref=p.parts[0];
+  for(const bad of [{parts:[]},{parts:[ref,ref]},{rows:1},{rows:500001},
+    {parts:[{...ref,slot:2},p.parts[1]]},{parts:[{...ref,rows:25001}],rows:25001},
+    {parts:Array.from({length:49},(_,i)=>({...ref,id:'file_invalid_'+i})),rows:49},
+    {overview:{id:ref.id,sha256:ref.sha256}},{overview:{id:'broken',sha256:'bad'}}])
+    assert.throws(()=>validateViewPointer({...p,...bad}));
+  for(const fixture of [multipart([[item('same')],[item('same')]]),multipart([[fields]]),multipart([[item('x',42)]])])
+    await assert.rejects(decodeAnalyticsParts(fixture.p,fixture.read,hash));
+  const bad=gzipSync(JSON.stringify({format:'bad',rows:[item('a')]}));
+  await assert.rejects(decodeAnalyticsParts({...p,parts:[{...ref,sha256:hash(bad)}],rows:1},()=>bad,hash));
+  await assert.rejects(decodeAnalyticsParts(p,()=>bad,hash));
+  const previous=await decodeAnalyticsParts(p,read,hash);
+  await assert.rejects(decodeAnalyticsParts({...p,parts:[{...ref,rows:2}],rows:2},read,hash,previous));
+  let live=true;
+  await assert.rejects(decodeAnalyticsParts(p,id=>{live=false;return read(id);},hash,null,
+    ()=>{if(!live)throw new Error('expired');}),/expired/);
+  await assert.rejects(decodeAnalyticsParts(p,id=>{
+    if(id===ref.id)throw new Error('bad shard');
+    throw Object.assign(new Error('denied'),{status:403});
+  },hash),/denied/);
+});
+
+test('Drive authenticates multipart pointer and overview before parts, skips unchanged snapshot and isolates sessions',async t=>{
+  const folder='fixture_folder',pointer='fixture_pointer',owner='fixture_owner',overview='fixture_overview';
+  const raw=JSON.stringify({totalPosts:2}), descriptor={id:overview,sha256:hash(raw)};
+  const fixture=multipart([[item('a')],[item('b')]],{overview:descriptor});
+  const pathLog=[];
+  let trusted=true, overviewBody=raw;
+  const globals=['window','location','fetch'].map(k=>[k,globalThis[k]]);
+  t.after(()=>{for(const [k,v] of globals)if(v===undefined)delete globalThis[k];else globalThis[k]=v;});
+  globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{folderId:folder,authBaseUrl:'https://auth.fixture.invalid'}};
+  globalThis.location=new URL('https://test.invalid');
+  globalThis.fetch=async url=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/auth/login')return Response.json({authenticated:true,username:'test',session_token:'fixture',expires_in:3600});
+    if(path==='/api/drive/named/analytics-view.json')return Response.json({file:{id:pointer}});
+    if(path==='/api/drive/file/'+folder)return Response.json({owners:[{permissionId:owner}]});
+    if(path==='/api/drive/file/'+pointer)return Response.json({owners:[{permissionId:owner}],
+      lastModifyingUser:{permissionId:trusted?owner:'other'},sha256Checksum:hash(JSON.stringify(fixture.p))});
+    if(path==='/api/drive/file/'+pointer+'/media')return Response.json(fixture.p);
+    if(path==='/api/drive/file/'+overview+'/media'){
+      assert.equal(new URL(url).searchParams.get('limit'),'1048576');
+      pathLog.push('overview');return new Response(overviewBody);
+    }
+    for(const [id,file] of fixture.files)if(path==='/api/drive/file/'+id+'/media'){
+      pathLog.push(id);return new Response(file);
+    }
+    throw new Error('Unexpected path '+path);
+  };
+  const drive=await import('./drive.mjs?analytics-multipart-test');
+  await drive.passwordSignIn('test','fixture');
+  let priorFetch;
+  const callback=async(p,current,fetchOverview)=>{
+    pathLog.push('callback');priorFetch=fetchOverview;
+    assert.equal(typeof current,'number');
+    await assert.rejects(fetchOverview({...p.overview,id:'unrelated_file'}));
+    assert.deepEqual(await fetchOverview(p.overview),{totalPosts:2});
+  };
+  const snap=await drive.readAnalyticsView(null,callback);
+  assert.deepEqual(pathLog,['callback','overview',...fixture.files.keys()]);
+  assert.equal(snap.viewDigest,hash(JSON.stringify(fixture.p)));
+  pathLog.length=0;
+  assert.equal(await drive.readAnalyticsView(snap,callback),snap);
+  assert.deepEqual(pathLog,[]);
+  trusted=false;await assert.rejects(drive.readAnalyticsView(snap,callback));trusted=true;
+  assert.deepEqual(pathLog,[]);
+  fixture.p.live_sequence--;
+  await assert.rejects(drive.readAnalyticsView(snap,callback));assert.deepEqual(pathLog,[]);
+  fixture.p.live_sequence+=2;
+  overviewBody='{}';await assert.rejects(drive.readAnalyticsView(snap,callback));
+  assert.deepEqual(pathLog,['callback','overview']);
+  pathLog.length=0;overviewBody=raw;
+  const next=await drive.readAnalyticsView(snap,callback);
+  assert.deepEqual(pathLog,['callback','overview']);
+  assert.equal(next.items[0],snap.items[0]);
+  drive.clearSession();await assert.rejects(priorFetch(descriptor));
+  await drive.passwordSignIn('test','fixture');
+  pathLog.length=0;
+  const third=await drive.readAnalyticsView(next,callback);
+  assert.deepEqual(pathLog,['callback','overview',...fixture.files.keys()]);
+  assert.notEqual(third.items[0],next.items[0]);
+  drive.clearSession();
 });

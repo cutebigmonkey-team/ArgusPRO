@@ -64,7 +64,7 @@ struct TopPost
 
 struct AnalyticsSummary
 {
-    bool partial = false;
+    bool partial = false, overview = false;
     long totalPosts = 0, uniqueSources = 0;
     long long totalViews = 0, totalInteractions = 0, totalComments = 0;
     long positive = 0, neutral = 0, negative = 0;
@@ -166,6 +166,7 @@ AnalyticsSummary parseSummary(const nlohmann::json &body)
 {
     AnalyticsSummary s;
     s.partial = body.value("partial", false);
+    s.overview = body.value("overview", false);
     if (body.contains("ai")) s.ai = body["ai"];
     if (body.contains("postTone") && body["postTone"].is_object()) s.postTone = body["postTone"];
     if (body.contains("topics") && body["topics"].is_array()) s.topics = body["topics"];
@@ -365,6 +366,7 @@ void appendAssessmentCoverage(val card, const AnalyticsSummary &summary)
 
 val emptySentiment(const AnalyticsSummary &summary)
 {
+    if (summary.overview) return components::emptyState("Завантажуємо оцінки TypeSafe…", "");
     return components::emptyState(models::jsonLong(summary.ai,"assessed") > 0
         ? "Немає позитивних, нейтральних або негативних оцінок щодо ДСНС"
         : "Немає перевірених оцінок тональності щодо ДСНС", assessmentCoverage(summary));
@@ -450,7 +452,7 @@ void renderAllPostsTab(val container)
                                          fetchAllSummary();
                                      }));
     dom::appendChild(toolbar, dateGroup);
-    dom::appendChild(container, toolbar);
+    if (!g_allSummary.overview) dom::appendChild(container, toolbar);
 
     const std::string periodText = !g_allDateFrom.empty()
                                         ? (dmy(g_allDateFrom) + (g_allDateTo.empty() || g_allDateTo == g_allDateFrom
@@ -583,7 +585,7 @@ void renderAllPostsTab(val container)
     for (const auto &t : g_allSummary.topics)
         topicSlices.push_back({models::jsonStr(t, "label"), static_cast<double>(models::jsonLong(t, "count")), "#3B82F6"});
     if (topicSlices.empty())
-        dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", ""));
+        dom::appendChild(topicsCard, components::emptyState(g_allSummary.overview ? "Завантажуємо теми TypeSafe…" : "Немає оцінених тем", ""));
     else dom::appendChild(topicsCard, components::barList(topicSlices));
     dom::appendChild(topicsRow, topicsCard);
 
@@ -591,7 +593,7 @@ void renderAllPostsTab(val container)
     dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
     appendAssessmentCoverage(topicSentCard, g_allSummary);
     if (g_allSummary.topicSentiment.empty())
-        dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", ""));
+        dom::appendChild(topicSentCard, components::emptyState(g_allSummary.overview ? "Завантажуємо теми TypeSafe…" : "Немає оцінених тем", ""));
     for (const auto &t : g_allSummary.topicSentiment)
     {
         val row = dom::createEl("div", "analytics-legend");
@@ -807,7 +809,7 @@ void renderDsnsTab(val container)
         });
         dom::appendChild(toolbar, resetBtn);
     }
-    dom::appendChild(container, toolbar);
+    if (!g_dsnsSummary.overview) dom::appendChild(container, toolbar);
 
     if (g_dsnsSection == "Огляд")
     {
@@ -901,14 +903,14 @@ void renderDsnsTab(val container)
         std::vector<components::ChartSlice> slices;
         for (const auto &t : g_dsnsSummary.topics)
             slices.push_back({models::jsonStr(t,"label"),static_cast<double>(models::jsonLong(t,"count")),"#3B82F6"});
-        if (slices.empty()) dom::appendChild(topicsCard, components::emptyState("Немає оцінених тем", ""));
+        if (slices.empty()) dom::appendChild(topicsCard, components::emptyState(g_dsnsSummary.overview ? "Завантажуємо теми TypeSafe…" : "Немає оцінених тем", ""));
         else dom::appendChild(topicsCard, components::barList(slices));
         dom::appendChild(row, topicsCard);
 
         val topicSentCard = cardBegin("Тональність за темами");
         dom::appendChild(topicSentCard, legendDotsRow({{"#22C55E", "Позитивні"}, {"#CBD5E1", "Нейтральні"}, {"#EF4444", "Негативні"}}));
         appendAssessmentCoverage(topicSentCard, g_dsnsSummary);
-        if (g_dsnsSummary.topicSentiment.empty()) dom::appendChild(topicSentCard, components::emptyState("Немає оцінених тем", ""));
+        if (g_dsnsSummary.topicSentiment.empty()) dom::appendChild(topicSentCard, components::emptyState(g_dsnsSummary.overview ? "Завантажуємо теми TypeSafe…" : "Немає оцінених тем", ""));
         for (const auto &t : g_dsnsSummary.topicSentiment)
         {
             val entry = dom::createEl("div", "analytics-legend");
@@ -1058,7 +1060,7 @@ void render()
         archiveLoading = state["phase"].as<std::string>() == "loading" &&
                          (state["analyticsReady"].isUndefined() || !state["analyticsReady"].as<bool>());
     }
-    if (deployment::cloud && !g_loading && !archiveLoading) {
+    if (deployment::cloud && !g_loading && !archiveLoading && !g_allSummary.overview) {
         val filters = dom::createEl("div", "analytics-toolbar");
         dom::appendChild(filters, components::selectDropdown(g_platform, g_platformOptions, [](const std::string &v) {
             g_platform=v; fetchSummaries();

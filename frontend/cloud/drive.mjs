@@ -1,4 +1,4 @@
-import {projectedRow,validateViewPointer,decodeAnalyticsView} from './analytics-view.mjs';
+import {projectedRow,validateViewPointer,decodeAnalyticsView,decodeAnalyticsParts} from './analytics-view.mjs';
 import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview,readLiveFeedWindow,hasPlatformFeed} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
@@ -1270,9 +1270,11 @@ async function readVerifiedScores(snapshot,base,current,signal,onVerified) {
 }
 // A compact view supplies revision digests for TypeSafe. Require the
 // folder owner's publication and SHA, in addition to the usual session check.
-export async function readAnalyticsView(previous=null){
+const analyticsSessions=new WeakMap();
+export async function readAnalyticsView(previous=null,onPointer=null,wantRows=()=>true){
   const current=generation;
   const active=()=>{if(current!==generation)throw new Error('Сеанс завершено.');};
+  if(analyticsSessions.get(previous?.items)!==current)previous=null;
   const file=await named('analytics-view.json');
   active();
   if(!file)return null;
@@ -1280,7 +1282,7 @@ export async function readAnalyticsView(previous=null){
   const [folder,metadata,bytes]=await Promise.all([
     json('files/'+config.folderId+'?fields=owners(permissionId)'),
     json('files/'+file.id+'?fields=owners(permissionId),lastModifyingUser(permissionId),sha256Checksum'),
-    fetchBytes('files/'+file.id+'?alt=media',16384),
+    fetchBytes('files/'+file.id+'?alt=media',32768),
   ]);
   active();
   const owners=new Set(folder.owners?.map(v=>v.permissionId).filter(Boolean));
@@ -1289,16 +1291,39 @@ export async function readAnalyticsView(previous=null){
   const p=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   validateViewPointer(p);
   active();
+  const viewDigest=metadata.sha256Checksum;
   if(previous){
     if(p.live_sequence<previous.liveSequence || (p.live_sequence===previous.liveSequence&&p.live_sha256!==previous.live_sha256) ||
        Date.parse(p.generated_at)<Date.parse(previous.updated_at))throw new Error('Застаріла версія аналітики.');
-    if(previous.viewDigest===p.sha256)return previous;
+    if(previous.viewDigest===viewDigest)return previous;
   }
-  const payload=await fetchBytes('files/'+p.id+'?alt=media',MAX_INDEX);
+  const readPart=async(id,limit)=>{
+    active();
+    const data=await fetchBytes('files/'+id+'?alt=media',limit);
+    active();
+    return data;
+  };
+  const fetchOverview=async ref=>{
+    active();
+    if(!p.overview||ref?.id!==p.overview.id||ref.sha256!==p.overview.sha256)
+      throw new Error('Невідомий файл огляду аналітики.');
+    const data=await readPart(p.overview.id,1024*1024);
+    if(await checksum(data)!==p.overview.sha256)throw new Error('Не вдалося перевірити огляд аналітики.');
+    active();
+    const value=await parseJson(new TextDecoder('utf-8',{fatal:true}).decode(data));
+    active();
+    return value;
+  };
+  await onPointer?.(structuredClone(p),current,fetchOverview);
   active();
-  const snapshot=await decodeAnalyticsView(p,payload,checksum);
+  // Feed prefetch is limited to the small, verified overview.
+  if(!wantRows())return undefined;
+  const snapshot=p.format==='argus-analytics-view-v2'
+    ? await decodeAnalyticsParts(p,readPart,checksum,previous,active)
+    : await decodeAnalyticsView(p,await readPart(p.id,MAX_INDEX),checksum);
   active();
-  return {...snapshot,viewDigest:p.sha256};
+  analyticsSessions.set(snapshot.items,current);
+  return {...snapshot,viewDigest};
 }
 
 export async function readPublishedAnalytics(snapshot) {
