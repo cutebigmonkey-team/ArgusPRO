@@ -119,7 +119,9 @@ class Child:
             command.append('--backfill')
             emit('catchup_collector_started',sources=len(sources),mode='backfill',lane=lane)
         try:
-            env=public_feed_env(environment('hostless-'+uuid.uuid4().hex),sources,catchup,lane)
+            env=environment('hostless-'+uuid.uuid4().hex)
+            if lane=='public-profile':
+                env=public_feed_env(env,sources,catchup,lane)
             self.proc=subprocess.Popen(command,env=env,
                 cwd=ops.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         except BaseException:self.directory.cleanup();raise

@@ -23,12 +23,12 @@ class BrightDataProfiles(unittest.TestCase):
             endpoint, body = prepare(src, 100)
             url = urlsplit(endpoint)
             self.assertEqual((url.scheme, url.netloc, url.path),
-                             ('https','api.brightdata.com','/datasets/v3/scrape'))
+                             ('https','api.brightdata.com','/datasets/v3/trigger'))
             self.assertEqual(parse_qs(url.query)['dataset_id'], [dataset])
             self.assertEqual(len(body['input']), 1)
         self.assertEqual(prepare(SOURCE, 99)[1], {'input':[{'url': SOURCE['url'], 'num_of_posts':3}],
                                                   'limit_per_input':3})
-        self.assertEqual(prepare(SOURCE_X)[1], {'input':[{'url':'https://x.com/other'}]})
+        self.assertEqual(prepare(SOURCE_X)[1], {'input':[{'url':'https://x.com/other','max_number_of_posts':3}]})
 
     def test_admission(self):
         for source in (dict(SOURCE, id=''), dict(SOURCE, enabled=False), dict(SOURCE_X, isProtected=True),

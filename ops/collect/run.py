@@ -1323,6 +1323,10 @@ async def run(args):
                     async with semaphore:
                         sid=source['id']
                         timeout=source_time_budget(args,source['platform'])
+                        if profile_key and depth.live_polling() and source['platform'] in ('instagram','x') and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+                            # One isolated job can outlast the normal page read. The supervisor
+                            # still enforces its 210s child deadline and the normal lease.
+                            timeout=155
                         receipt_only=False
                         if prepared:
                             remaining=timeout-(time.monotonic()-prepared[2])

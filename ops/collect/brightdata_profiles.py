@@ -55,14 +55,14 @@ def _target(source, limit):
 def prepare(source, limit=3):
     """Return one API URL and JSON-compatible payload without any credentials."""
     platform, owner, limit = _target(source, limit)
-    params = dict(dataset_id=DATASETS[platform], include_errors='true', notify='false', format='json')
+    params = dict(dataset_id=DATASETS[platform], include_errors='true', notify='false')
     if platform == 'instagram':
         params.update(type='discover_new', discover_by='url')
         body = {'input': [{'url': f'https://www.instagram.com/{owner}/', 'num_of_posts': limit}],
                 'limit_per_input': limit}
     else:
-        body = {'input': [{'url': f'https://x.com/{owner}'}]}
-    return 'https://api.brightdata.com/datasets/v3/scrape?' + urlencode(params), body
+        body = {'input': [{'url': f'https://x.com/{owner}', 'max_number_of_posts': 3}]}
+    return 'https://api.brightdata.com/datasets/v3/trigger?' + urlencode(params), body
 
 
 def _identity(platform, owner, row):

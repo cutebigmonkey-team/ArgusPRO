@@ -118,6 +118,29 @@ class BrightDataRead(unittest.TestCase):
                     self.assertGreater(timeout,0)
                     self.assertLessEqual(timeout,55)
 
+    def test_collects_one_async_result_without_restarting_or_following_redirects(self):
+        sid='sd_examplefixture'
+        self.fetch.side_effect=[FREE,{'snapshot_id':sid},{'status':'running'},
+                                {'status':'ready','snapshot_id':sid},[self.post]]
+        with patch.object(live.time,'sleep'):
+            rows,status=self.read()
+        self.assertEqual((status,len(rows)),('ok',1))
+        self.assertEqual(sum(c.args[2] is not None for c in self.fetch.call_args_list),1)
+        self.assertEqual([c.args[1] for c in self.fetch.call_args_list[2:]],
+                         [live.API+'progress/'+sid]*2+[live.API+'snapshot/'+sid+'?format=json'])
+
+    def test_snapshot_identity_and_deadline(self):
+        with patch.object(live.time,'sleep'):
+            for sid,expected in (('sd_../../test',2),('sd_examplefixture',3)):
+                self.fetch.reset_mock()
+                self.fetch.side_effect=[FREE,{'snapshot_id':sid},{'status':'ready','snapshot_id':'other'}]
+                self.assertEqual(self.read(),([], 'invalid_output'))
+                self.assertEqual(self.fetch.call_count,expected)
+            self.fetch.reset_mock()
+            self.fetch.side_effect=[FREE,{'snapshot_id':'sd_examplefixture'}]+[{'status':'running'}]*15
+            self.assertEqual(self.read(),([], 'provider_pending'))
+            self.assertEqual(sum(c.args[2] is not None for c in self.fetch.call_args_list),1)
+
     def test_no_quota_no_post(self):
         for quota in (dict(FREE,is_enabled=False),dict(FREE,left_credits=99,used_credits=4901)):
             self.fetch.reset_mock()

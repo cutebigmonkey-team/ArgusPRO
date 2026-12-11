@@ -13,6 +13,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from brightdata_profiles import normalize, prepare
 
 CREDITS_URL = 'https://api.brightdata.com/trials/free_tier'
+API = 'https://api.brightdata.com/datasets/v3/'
+SNAPSHOT = r'sd?_[A-Za-z0-9_-]{8,80}'
 INTERVALS = {'instagram': 1800, 'x': 3600}
 MAX_BYTES = 3 * 1024 * 1024
 
@@ -53,8 +55,10 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def fetch(key, url, body, timeout):
-    if not (url == CREDITS_URL and body is None or
-            url.startswith('https://api.brightdata.com/datasets/v3/scrape?') and body is not None):
+    read_url = (url == CREDITS_URL or re.fullmatch(
+        re.escape(API) + rf'(?:progress/{SNAPSHOT}|snapshot/{SNAPSHOT}\?format=json)', url))
+    if not (read_url and body is None or
+            url.startswith(API+'trigger?') and body is not None):
         raise ValueError('invalid_endpoint')
     request = Request(url, data=None if body is None else json.dumps(body).encode(),
                       headers={'Authorization':'Bearer ' + key, 'Content-Type':'application/json',
@@ -68,9 +72,33 @@ def fetch(key, url, body, timeout):
     try:
         return json.loads(data)
     except json.JSONDecodeError:
-        if body is None:
+        if body is None and not url.startswith(API+'snapshot/'):
             raise
         return [json.loads(line) for line in data.splitlines() if line.strip()]
+
+
+def results(key, ticket, deadline):
+    """Poll one job. No second submission on timeout, no external delivery links."""
+    if not isinstance(ticket,dict) or 'snapshot_id' not in ticket:
+        return ticket
+    sid=ticket['snapshot_id']
+    if not isinstance(sid,str) or not re.fullmatch(SNAPSHOT,sid):
+        raise ValueError('invalid_output')
+    for delay in (5,8,10,10,12,12,12,12,12,12,12):
+        if deadline-time.monotonic() < delay+10:
+            break
+        time.sleep(delay)
+        state=fetch(key,API+'progress/'+sid,None,6)
+        if not isinstance(state,dict) or state.get('snapshot_id',sid)!=sid:
+            raise ValueError('invalid_output')
+        if state.get('status')=='ready':
+            seconds=min(14,deadline-time.monotonic()-3)
+            if seconds<2:
+                break
+            return fetch(key,API+'snapshot/'+sid+'?format=json',None,seconds)
+        if state.get('status') not in ('starting','running','pending'):
+            raise ValueError('invalid_output')
+    raise ValueError('provider_pending')
 
 
 def read(source, key, deadline, head=None):
@@ -92,10 +120,11 @@ def read(source, key, deadline, head=None):
         allowance = fetch(key, CREDITS_URL, None, 5)
         if not free_quota(allowance):
             return [], 'budget_exhausted'
-        seconds = min(58, deadline - time.monotonic() - 3)
+        seconds = min(12, deadline - time.monotonic() - 3)
         if seconds < 9:
             return [], 'deferred_budget'
-        data = fetch(key, url, body, seconds)
+        ticket = fetch(key, url, body, seconds)
+        data = results(key, ticket, deadline)
         rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3)
         return rows, 'ok' if rows else 'partial_results'
     except HTTPError as error:
