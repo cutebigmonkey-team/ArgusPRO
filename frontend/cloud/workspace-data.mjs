@@ -87,6 +87,7 @@ export function toPost(item) {
     publicationDay: publicationDay(published),
     reach:reach??0,reachKnown:reach!==null,
     text, title: string(item.title), url, imageUrl: postImage(item), mentionTone: '',
+    textMayBeTruncated: item.text_may_be_truncated === true,
     provider,
     likes:count(likes),views:count(views),commentsCount:count(comments),shares:count(shares),
     viewsKnown:known(views),likesKnown:known(likes),commentsKnown:known(comments),sharesKnown:known(shares),engagementKnown:known(likes)&&known(comments),

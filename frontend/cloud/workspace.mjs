@@ -11,6 +11,7 @@ import {assessment,recoverArchiveScores} from './analysis.mjs';
 import {syncAnalyticsLoad,syncArchiveProgress} from './analytics-preview.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 import {createPushPostCard} from './push-post.mjs';
+import {createPostReader} from './post-reader.mjs';
 import {createReportsController, workspaceReportInputs} from './reports.mjs';
 import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
@@ -65,6 +66,11 @@ async function ensureMaps() {
 }
 
 const root = document.getElementById('app-root'), login = document.getElementById('cloud-login');
+const postReader = createPostReader(root, {
+  drive, control, demandHistory, onClose:scheduleChrome,
+  state:()=>({authenticated:ArgusCloud.authenticated, snapshot:activeSnapshot,
+    loading:initialFeedPending || hydrating || feedCatchingUp})
+});
 const button = document.getElementById('signin'), error = document.getElementById('login-error');
 const passwordPanel = document.getElementById('login-password');
 const passwordSubmit = document.getElementById('signin-password');
@@ -211,6 +217,7 @@ function syncLoginButtons() {
   if (!button.disabled && loginWaitKind === 'boot') stopLoginWait('boot');
 }
 function redraw() {
+  if (postReader.isOpen() && onFeedRoute()) { feedRenderPending=true; return; }
   if(location.hash==='#/argus-ai') return;
   if(location.hash==='#/tv') return;
   if(location.hash==='#/maps') return;
@@ -297,6 +304,7 @@ window.ArgusCloud = {
     return {snapshot:activeSnapshot,phase,error:archiveError};
   },
   logout(message = '', options = {}) {
+    postReader.close();
     if (!options.retainArchive) { bindArchiveScope(''); void clearArchiveCache(); void feedCache.clear(); }
     else feedCache.unbind();
     ragChat?.clear();
@@ -1135,6 +1143,7 @@ function syncUnreadTools(app,header) {
 }
 function syncChrome() {
   if (!ArgusCloud.authenticated) return;
+  postReader.sync();
   const app = document.getElementById('app-root');
   if (!app) return;
   feedAutoMore.bind(app);

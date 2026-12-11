@@ -1,6 +1,7 @@
 #include "PostCard.h"
 
 #include "core/DateUtil.h"
+#include "core/Deployment.h"
 #include "core/Dom.h"
 
 #include <cstdio>
@@ -52,6 +53,34 @@ std::string formatCount(long n)
 }
 
 }  // namespace
+
+void attachPostReader(val card, val stats, const models::Post &post)
+{
+    // A fast feed page can precede the full archive. Keep its exact record
+    // with the DOM node, without registering one permanent WASM callback per row.
+    val data = val::object();
+    data.set("id", post.id);
+    data.set("platform", post.platform);
+    data.set("sourceName", post.sourceName);
+    data.set("title", post.title);
+    data.set("text", post.text);
+    data.set("url", post.url);
+    data.set("publishedAt", post.publishedAt);
+    data.set("discoveredAt", post.discoveredAt);
+    data.set("textMayBeTruncated", post.textMayBeTruncated);
+    if (post.likesKnown) data.set("likes", post.likes);
+    if (post.commentsKnown) data.set("commentsCount", post.commentsCount);
+    if (post.sharesKnown) data.set("shares", post.shares);
+    if (post.viewsKnown) data.set("views", post.views);
+    card.set("argusPost", data);
+    dom::addClass(card, "post-readable");
+    val button = dom::createEl("button", "post-reader-open");
+    dom::setAttr(button, "type", "button");
+    dom::setAttr(button, "aria-haspopup", "dialog");
+    dom::setText(button, "Відкрити пост");
+    dom::appendChild(button, dom::icon("chevron-right", 15));
+    dom::appendChild(stats, button);
+}
 
 val postCard(const models::Post &post)
 {
@@ -147,7 +176,9 @@ val postCard(const models::Post &post)
     dom::setAttr(views,"title",post.viewsKnown ? "Перегляди: " + std::to_string(post.views) : "Джерело не надало кількість переглядів");
     dom::appendChild(stats, views);
 
-    if (!post.url.empty())
+    if (deployment::cloud)
+        attachPostReader(card, stats, post);
+    else if (!post.url.empty())
     {
         val link = dom::createEl("a", "post-card__external-link");
         dom::setAttr(link, "href", post.url);

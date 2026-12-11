@@ -3,6 +3,7 @@
 
 #include "components/DateRangeButton.h"
 #include "components/Pagination.h"
+#include "components/PostCard.h"
 #include "components/QueryState.h"
 #include "components/SearchInput.h"
 #include "components/SelectDropdown.h"
@@ -401,7 +402,12 @@ val buildCard(const Post &p)
     addStat("eye", p.views, p.viewsKnown, "Перегляди");
     dom::appendChild(stats, statsLeft);
 
-    if (!p.url.empty())
+    if (deployment::cloud)
+    {
+        dom::setAttr(card, "data-argus-post-id", p.id);
+        components::attachPostReader(card, stats, p);
+    }
+    else if (!p.url.empty())
     {
         val link = dom::createEl("a", "dsns-res-card__link");
         dom::setAttr(link, "href", p.url);

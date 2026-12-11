@@ -45,6 +45,7 @@ struct Post
     long views = 0;
     long shares = 0;
     bool likesKnown = false, commentsKnown = false, viewsKnown = false, sharesKnown = false;
+    bool textMayBeTruncated = false;
 };
 
 inline Post parsePost(const nlohmann::json &j)
@@ -63,6 +64,7 @@ inline Post parsePost(const nlohmann::json &j)
     p.title = jsonStr(j, "title");
     p.imageUrl = jsonStr(j, "imageUrl");
     p.url = jsonStr(j, "url");
+    p.textMayBeTruncated = j.contains("textMayBeTruncated") && j.at("textMayBeTruncated") == true;
     p.provider = jsonStr(j, "provider", "native");
     p.mentionTone = jsonStr(j, "mentionTone");
     p.likes = jsonLong(j, "likes");
