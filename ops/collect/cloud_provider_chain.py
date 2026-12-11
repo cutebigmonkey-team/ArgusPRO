@@ -1087,7 +1087,9 @@ def _counter_owner_matches(platform, source, raw, url):
         if platform in ('x', 'tiktok', 'ok'):
             owner = urlsplit(source['url']).path.strip('/').lower().lstrip('@')
             prefix = urlsplit(url).path.strip('/').lower().lstrip('@')
-            if not owner or not prefix.startswith(owner + '/'):
+            # Catalog targets can also be exact post URLs. The caller already
+            # verified the numeric post ID, and the host check still applies.
+            if not owner or (prefix != owner and not prefix.startswith(owner + '/')):
                 return False
         return _row_matches_source(platform, source, raw)
     except (ValueError, TypeError, OverflowError):
@@ -1170,6 +1172,10 @@ def _generic_post(platform, source, raw):
         if match:
             extracted = match.group(1)
             break
+    if platform == 'tiktok' and not extracted:
+        photo = _clockworks_tiktok_address(url)
+        if photo and photo[1] == 'photo':
+            extracted = photo[2]
     if extracted and (
         not key
         or 'http' in key.lower()
