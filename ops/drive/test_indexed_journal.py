@@ -523,6 +523,27 @@ class IncrementalProjectionTests(unittest.TestCase):
         case.setUp()
         self.fixture=case
 
+    def test_analytics_view_is_derived_after_ack_and_recovered_after_failure(self):
+        case=self.fixture
+        feed=case.feed
+        package=case.package(1)
+        report=case.report()
+        feed.deliver(package,report)
+        self.assertNotIn('analytics-view.json',case.store.files)
+        with patch('analytics_view.AnalyticsView.publish',side_effect=RuntimeError('optional')):
+            feed.maintenance(report)
+        self.assertNotIn('analytics-view.json',case.store.files)
+        self.assertFalse(getattr(feed,'invalid',False))
+        feed.maintenance(report)
+        pointer=case.store.read_json('analytics-view.json')
+        self.assertEqual(pointer['live_sequence'],feed.head['last'])
+        self.assertEqual(pointer['rows'],feed.index.count())
+        with patch.object(feed._analytics_view,'changed',side_effect=RuntimeError('optional')):
+            feed.deliver(case.package(2),case.report())
+        self.assertIsNone(feed._analytics_view)
+        self.assertEqual(feed.index.count(),3)
+        self.assertEqual(case.store.read_json('analytics-view.json'),pointer)
+
     def test_verified_deltas_keep_analytics_and_monitor_stream_single_pass(self):
         from analytics_snapshot import AnalyticsIndex
         case=self.fixture

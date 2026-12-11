@@ -42,6 +42,7 @@ class IndexedFeedJournal(FeedJournal):
         self.index=None
         self._compact_retry_at=0
         self._analytics=None
+        self._analytics_view=None
         self._analytics_sources=None
         self._analytics_dimensions=None
         self._recent_verified=None
@@ -273,6 +274,9 @@ class IndexedFeedJournal(FeedJournal):
         self.snapshot={**self.snapshot,'items':Rows(self.index)}
         self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
         self._platform_apply(snapshot['items'])
+        if self._analytics_view is not None:
+            try:self._analytics_view.changed(snapshot['items'])
+            except Exception:self._analytics_view=None
 
     def deliver(self,package,report):
         if getattr(self,'invalid',False):
@@ -316,6 +320,7 @@ class IndexedFeedJournal(FeedJournal):
         from cursor_journal import CursorJournal
         self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
         self._analytics=None
+        self._analytics_view=None
         self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
         self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 
@@ -576,7 +581,23 @@ class IndexedFeedJournal(FeedJournal):
                 else:raise
         else:
             skipped.append('analytics_deferred_until_delivery')
-        extra={'maintenance_skipped':skipped} if skipped else {}
+        # Only the private, verified SQLite index feeds the optional view.
+        # No model inference on delivery and no dependency on browser sessions.
+        extra={}
+        if self._analytics_ready and os.getenv('ARGUS_ANALYTICS_VIEW','1')=='1':
+            outcome='analytics_view_unavailable'
+            try:
+                if not getattr(self,'invalid',False) and self.index_head==self.head:
+                    from analytics_view import AnalyticsView
+                    if self._analytics_view is None:self._analytics_view=AnalyticsView()
+                    outcome=self._analytics_view.publish(self.store,self.index,self.base,self.head,
+                                                         self.snapshot.get('updated_at'))
+            except Exception:
+                self._analytics_view=None
+            extra['analytics_view']=outcome
+            if outcome in ('analytics_view_unavailable','analytics_view_size_limit','analytics_view_conflict'):
+                skipped.append(outcome)
+        if skipped:extra['maintenance_skipped']=skipped
         if runtime is not None:extra['runtime']=runtime
         self.monitor=write_monitor(self.store,report,self.snapshot,verified_state=self.verified_state,
                                    catalog=self.catalog,items_factory=self.index.source_index.monitor_items,extra=extra)
