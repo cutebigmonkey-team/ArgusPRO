@@ -4,6 +4,7 @@ import {assessment,recoverArchiveScores} from './analysis.mjs';
 import {uniqueArchivePosts} from './workspace-data.mjs';
 import {archiveReport,readReportComments} from './archive-report.mjs';
 import {publicationTime} from './analytics-date.mjs';
+import {syncArchiveProgress} from './analytics-preview.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h'});
 
@@ -41,12 +42,10 @@ function reportSourceRevision(sources){
 
 // Ignore catalog timestamps and unrelated scores so routine workspace
 // refreshes do not keep rebuilding the document.
-function reportScoreRevision({snapshot,analysis},cutoff) {
-  const end=cutoff.getTime(),start=end-86400000,rows=new Map();
-  for(const post of uniqueArchivePosts(snapshot.items)){
+function reportScoreRevision(recent,analysis) {
+  const rows=new Map();
+  for(const post of recent.items){
     if(post.sample || !assessment(analysis,post.id))continue;
-    const at=publicationTime(post.published_at || post.publishedAt);
-    if(!Number.isFinite(at) || at<start || at>end){rows.delete(post.id);continue;}
     const score=analysis.assessments[post.id];
     rows.set(post.id,[score.content_sha256,score.updated_at,score.excerpt,
       ...['topic','sentiment','risk','relevance','critical','complaint','resonance'].map(key=>score.assessments[key]?.value)]);
@@ -96,6 +95,11 @@ function position(snapshot){
 }
 function digest(snapshot){
   return snapshot?.live_sha256||snapshot?.live_checkpoint?.sha;
+}
+function covers(previous,next){
+  const last=position(previous);
+  return !last || position(next)>last ||
+    (position(next)===last && (!digest(previous) || digest(next)===digest(previous)));
 }
 function previewRows(full,workspace,compact,recent,session,hot,tail){
   // Pick one base. A failed replay may have returned the compact archive,
@@ -285,13 +289,16 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
   let completeInput=null, resumeFromWorkspace=null, draft=null, cutoffValue='';
+  // A Drive replay belongs to the signed-in session, not to the route that
+  // started it. Only the currently mounted view may display its result.
+  let view=null, editRevision=0, generationRequest=null, latestGeneration=null;
   const staleScores=candidate=>{
     const prior=Date.parse(generated.inputs.analysis?.updated_at),next=Date.parse(candidate.analysis?.updated_at);
     return Number.isFinite(prior) && Number.isFinite(next) && next<prior;
   };
-  const freshScores=(candidate,cutoff)=>{
+  const freshScores=candidate=>{
     if(!candidate.analysis || staleScores(candidate))return false;
-    return reportScoreRevision(candidate,cutoff)!==generated.scoreRevision;
+    return reportScoreRevision(generated.recent,candidate.analysis)!==generated.scoreRevision;
   };
   const refreshInputs=(ready,cutoff)=>{
     // A historical period does not make a pre-click archive fresh enough
@@ -299,8 +306,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
     if(!ready || ready.completeAt<Date.parse(generated.report.generated_at))return null;
     const prior=generated.inputs, next=ready.snapshot, before=prior.snapshot;
     if(next===before && ready.analysis===prior.analysis)return null;
-    if(position(next)<position(before))return null;
-    if(position(before)&&position(next)===position(before)&&digest(before)&&digest(next)!==digest(before))return null;
+    if(!covers(before,next))return null;
     if(before.partial || before.live_degraded)return ready;
     // A workspace update can publish a partly read catalogue before its
     // remaining scores arrive. Keep ratings on this exact snapshot only.
@@ -311,19 +317,22 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff).items));
       if(generated.changes.get(next))return ready; // Use ratings verified for this snapshot only.
     }
-    return freshScores(ready,cutoff)?ready:null;
+    return freshScores(ready)?ready:null;
   };
   return {
     update(s,a,{completeAt=0}={}) {
       snapshot=s;analysis=a;
       completeInput=Number.isFinite(completeAt) && completeAt>0 && s && !s.partial && !s.live_degraded
         ? {snapshot:s,analysis:a,completeAt} : null;
-      if(completeInput || generated)resumeFromWorkspace?.();
+      if(mountedTitle?.isConnected && (completeInput || generated))resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;cutoffValue='';session++;},
+    progress(load){view?.progress(load);},
+    clear() {
+      session++;latestGeneration?.abort();latestGeneration=generationRequest=view=null;editRevision=0;
+      snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;cutoffValue='';
+    },
     mount(main) {
-      resumeFromWorkspace=null;
       const current=session;
       const el=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls||'';if(value!=null)e.textContent=value;return e;};
       const title=el('h1','page-header__title','Аналітична довідка');main.append(title);mountedTitle=title;
@@ -333,6 +342,12 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       header.append(el('div','report-preview-header__title','Попередній перегляд довідки'),tools);preview.append(header);
       const notice=el('p','report-summary-box');
       notice.setAttribute('role','status');preview.append(notice);
+      // Reuse the workspace's verification counts. Journal changes do not
+      // represent the number of publications in the daily report.
+      const tracker=el('div','report-archive-progress'), details=el('small'), bar=el('progress');
+      tracker.hidden=true;tracker.style.cssText='display:grid;gap:6px;padding:10px 12px';
+      bar.style.cssText='width:100%;height:8px;accent-color:#176ac3';
+      tracker.append(el('strong','','Перевірка архіву'),details,bar);preview.append(tracker);
       const frame=el('iframe','report-preview-frame');frame.title='Попередній перегляд довідки';frame.style.cssText='width:100%;border:0';frame.hidden=true;
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
       grid.append(card,preview);main.append(grid);
@@ -351,7 +366,6 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       cutoff.oninput=()=>{cutoffValue=cutoff.value;reset.hidden=!cutoffValue&&!cutoff.validity.badInput;};
       let active=null, editable=false, ready=false, request=0, previewSize;
       let userDraft=false;
-      let editRevision=0, generationRequest=null, latestGeneration=null;
       const capture=()=>{
         if(userDraft && ready && active)
           draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited,approvedAt:active.approvedAt};
@@ -438,7 +452,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           if(active){editRevision++;active.edited=true;updateActions();capture();}
         });
       };
-      const generate=async(resumeCutoff=null)=>{
+      const generate=async()=>{
         if(generationRequest){
           generationRequest.abort(new Error('Генерацію скасовано.'));
           return;
@@ -446,17 +460,16 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         let now;
         const requestedAt=new Date();
         try{
-          if(!resumeCutoff && !cutoff.reportValidity())return;
-          now=resumeCutoff || kyivReportCutoff(cutoff.value,requestedAt);
+          if(!cutoff.reportValidity())return;
+          now=kyivReportCutoff(cutoff.value,requestedAt);
         }catch(error){notice.textContent=error.message;return;}
         const controller=new AbortController();
         latestGeneration?.abort();
         latestGeneration=generationRequest=controller;
-        generateButton.textContent='Скасувати генерацію';
-        cutoff.disabled=reset.disabled=true;
+        view.busy(true);
         const revision=editRevision,initialComplete=completeInput;
-        const generatedAt=resumeCutoff?generated.report.generated_at:requestedAt.toISOString();
-        const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
+        const generatedAt=requestedAt.toISOString();
+        const valid=()=>!controller.signal.aborted && current===session && editRevision===revision;
         const getCurrent=()=>valid()?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
         let finalized=false, completedFromWorkspace=false;
@@ -464,12 +477,24 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           const template=waitForReport(loadTemplate(),15000,controller.signal);
           const present=(dailyDoc,inputs,interim,fromWorkspace=false)=>{
             if(!valid() || (interim && finalized && !fromWorkspace))return;
+            if(!fromWorkspace && generated?.report.generated_at===generatedAt &&
+                !covers(generated.inputs.snapshot,inputs.snapshot)){
+              // The preview can already contain newer publications than the
+              // original archive request. Never regress to an older/forked head.
+              if(!interim && !completedFromWorkspace){
+                generated.interim=false;
+                generated.inputs.warning='Часткова довідка. Очікуємо на оновлення архіву до версії стрічки.';
+                view.message(generated.inputs.warning);
+                resumeFromWorkspace?.();
+              }
+              return;
+            }
             if(completedFromWorkspace && !fromWorkspace){
               // The workspace can finish replay before this read finishes
               // checking scores and comments. Only enrich that exact archive.
               if(interim || inputs.snapshot!==generated.inputs.snapshot || inputs.snapshot.partial || inputs.snapshot.live_degraded)return;
               const previous=generated.inputs;
-              const newer=freshScores(inputs,now);
+              const newer=freshScores(inputs);
               if(!newer && !inputs.commentEvidence?.size)return;
               inputs={...previous,analysis:newer?inputs.analysis:previous.analysis,
                 commentEvidence:new Map([...(previous.commentEvidence || []),...(inputs.commentEvidence || [])])};
@@ -481,10 +506,10 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             // The generation timestamp is independent of a historical cutoff.
             report.generated_at=generatedAt;
             const doc=report.statistics.posts?fillReport(dailyDoc.cloneNode(true),'daily',report,recent,inputs.analysis):null;
-            const next=begin();draft=null;
-            generated={inputs,recent,changes:new WeakMap(),report,doc,interim,scoreRevision:reportScoreRevision(inputs,now),
+            draft=null;
+            generated={inputs,recent,changes:new WeakMap(),report,doc,interim,scoreRevision:reportScoreRevision(recent,inputs.analysis),
               sourceRevision:reportSourceRevision(sources)};
-            userDraft=false;showGenerated(next);
+            view.render();
             if(!fromWorkspace && (inputs.snapshot.partial || inputs.snapshot.live_degraded ||
                 (completeInput && completeInput!==initialComplete && completeInput.snapshot!==inputs.snapshot)))resumeFromWorkspace?.();
           };
@@ -493,7 +518,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           // keeping its original 24-hour window.
           resumeFromWorkspace=()=>{
             const ready=completeInput;
-            if(!valid() || !generated || generated.report.generated_at!==generatedAt)return;
+            if(!valid() || !mountedTitle?.isConnected || !generated || generated.report.generated_at!==generatedAt)return;
             const prior=generated;
             const upgrade=refreshInputs(ready,now);
             if(!upgrade && prior.sourceRevision===reportSourceRevision(reportSources()))return;
@@ -507,20 +532,19 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               }
               completedFromWorkspace=true;
               present(doc,{...upgrade,commentEvidence:generated.inputs.commentEvidence},false,true);
-            }).catch(()=>{});
+            }).catch(error=>{if(valid() && generated===prior)view.message(error.message);});
           };
           const preview=async inputs=>present(await template,inputs,true);
-          const [doc,inputs]=await Promise.all([template,resumeCutoff?null:
+          const [doc,inputs]=await Promise.all([template,
             loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),100000,controller.signal):getCurrent()]);
           finalized=true;
           if(valid()){
-            if(resumeCutoff)resumeFromWorkspace?.();
-            else present(doc,inputs,false);
+            present(doc,inputs,false);
             if(inputs?.completeArchive){
               const failed=error=>{
                 if(!valid() || completedFromWorkspace)return;
                 generated.inputs.warning=error?.message || 'Повний архів недоступний. Показано часткову довідку.';
-                notice.textContent=generated.inputs.warning;
+                view.message(generated.inputs.warning);
               };
               inputs.completeArchive().then(full=>{
                 if(!valid())return;
@@ -528,18 +552,16 @@ export function createReportsController(loadInputs, reportSources = () => []) {
               }).catch(failed);
             }
           }
-          else if(current===session && title.isConnected && editRevision!==revision && active?.status!=='approved'){
+          else if(current===session && editRevision!==revision && draft?.status!=='approved'){
             if(generated)generated.interim=false;
-            notice.textContent='Збережено відредаговану чернетку.';
+            view.message('Збережено відредаговану чернетку.');
           }
-        }catch(e){if(current===session && title.isConnected && !completedFromWorkspace && editRevision===revision){
+        }catch(e){if(current===session && !completedFromWorkspace && editRevision===revision){
           if(generated){generated.interim=false;generated.inputs={...generated.inputs,warning:e.message};}
-          notice.textContent=e.message;
+          view.message(e.message);
         }} finally {
           finalized=true;
-          generationRequest=null;
-          cutoff.disabled=reset.disabled=false;
-          generateButton.textContent='Згенерувати довідку';
+          if(generationRequest===controller){generationRequest=null;view.busy(false);}
         }
       };
       const showGenerated=(seq=begin())=>{
@@ -609,7 +631,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:approvedAt,
           ...(partial()?{coverage:'partial',coverage_note:partialLabel}:{}),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
-          sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
+          sources:(generated?.recent.items || []).filter(p=>sourceIds.has(p.id))
             .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at || p.publishedAt,
               text:[p.text,p.content,p.title].find(value=>typeof value==='string'&&value.trim())})),
           unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].filter(e=>!e.closest('[hidden]') && e.getClientRects().length).map(e=>e.dataset.reportField||e.className)};
@@ -640,19 +662,26 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Завантажити затверджену довідку';
       });
       edit.disabled=approve.disabled=print.disabled=true;
+      view={
+        render(){
+          if(!title.isConnected)return;
+          userDraft=false;
+          showGenerated();
+        },
+        message(text){if(title.isConnected)notice.textContent=text;},
+        progress(load){
+          tracker.hidden=!(load?.initial || load?.total>0);
+          if(!tracker.hidden)syncArchiveProgress(details,bar,load,false,'Перебіг перевірки архіву');
+        },
+        busy(running){
+          cutoff.disabled=reset.disabled=running;
+          generateButton.textContent=running?'Скасувати генерацію':'Згенерувати довідку';
+        }
+      };
+      view.busy(!!generationRequest);
       openDaily();
-      // Navigation disconnects the original generation's view. Rebind an
-      // untouched draft for archive completion or newly verified scores, retaining
-      // its original period cutoff without rereading the archive or the provider.
-      if(generated){
-        resumeFromWorkspace=()=>{
-          const cutoff=new Date(generated.report.filters.end*1000);
-          if(current!==session || !title.isConnected || draft || generationRequest || !Number.isFinite(cutoff.getTime()))return;
-          if(generated.sourceRevision===reportSourceRevision(reportSources()) && !refreshInputs(completeInput,cutoff))return;
-          void generate(cutoff);
-        };
-        resumeFromWorkspace();
-      }
+      if(generationRequest && !generated)notice.textContent='Завантаження…';
+      if(generated && !draft)resumeFromWorkspace?.();
     }
   };
 }
