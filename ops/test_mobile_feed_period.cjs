@@ -81,7 +81,7 @@ const {chromium} = require('playwright');
     const card=page.locator('[data-argus-post-id="ig:1"]');
     await card.locator('.post-card__text').tap({timeout:5000});
     assert.equal(await detail.count(),1);
-    assert.equal(await page.context().pages().then(pages=>pages.length),1);
+    assert.equal(page.context().pages().length,1);
     assert.equal(await detail.locator('img').count(),0);
     assert.match(await detail.locator('.post-reader__text').textContent(),/Завершення$/);
     assert.equal(await source.getAttribute('href'),'https://example.org/one');
