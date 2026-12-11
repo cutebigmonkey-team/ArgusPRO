@@ -563,6 +563,14 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await generate.click();
     await page.getByRole('status').filter({hasText:'Часткова довідка'}).waitFor();
     await waitForPartial();
+    const archiveBar=page.getByRole('progressbar',{name:'Перебіг перевірки архіву'});
+    await page.evaluate(()=>reports.progress({started:Date.now(),initial:true,verified:40,total:75}));
+    await archiveBar.waitFor();
+    assert.equal(await archiveBar.getAttribute('value'),'40');
+    assert.match(await page.locator('.report-archive-progress').textContent(),/Перевірено змін.*40 \/ 75/);
+    await page.evaluate(()=>reports.progress(null));
+    assert(await page.locator('.report-archive-progress').isHidden());
+    await waitForPartial();
     await checkPrint(true);
     await reviewPartial(false);
     assert(await approve.isEnabled());
@@ -585,6 +593,99 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     await generate.waitFor();
     await waitForPartial();
     assert.match(await page.getByRole('status').textContent(),/Часткову довідку затверджено/);
+
+    // Drive the real report loader without waiting 45 seconds for its timeout.
+    // Only intercept the two timers it schedules synchronously on entry.
+    async function pendingReplay(timeout){
+      await page.evaluate(async post=>{
+        reports.clear();const main=document.getElementById('main');main.replaceChildren();
+        const m=await import('/reports.mjs');
+        const state=window.replayTest={reads:0,previews:0,scores:0};
+        const head={last:41,sha:'a'.repeat(64)};
+        const row=(id,origin,published_at)=>({...post,id,origin,published_at});
+        const first=row('first','general','2025-01-01T21:45:12Z');
+        state.full={liveSequence:head.last,live_sha256:head.sha,items:[
+          first,row('last','dsns','2025-01-02T21:45:12Z'),
+          row('expired','general','2025-01-01T21:45:11Z'),row('later','dsns','2025-01-02T21:45:13Z')]};
+        const read=m.workspaceReportInputs({
+          readArchive:()=>{state.reads++;return new Promise(resolve=>{state.release=resolve;});},
+          readRecentFeed:async()=>{state.previews++;return {items:[first],head};},
+          readAnalysis:async()=>{state.scores++;return null;},
+        },()=>{throw Error('unexpected sign-out');});
+        window.reports=m.createReportsController((...args)=>{
+          const native=window.setTimeout;
+          window.setTimeout=(fn,ms,...rest)=>{
+            if(ms===1200){state.preview=fn;return 0;}
+            if(ms===45000){state.expire=fn;return 0;}
+            return native(fn,ms,...rest);
+          };
+          try{
+            state.done=read(...args).then(inputs=>{
+              const complete=inputs.completeArchive;
+              if(complete)inputs.completeArchive=()=>state.done=complete();
+              return inputs;
+            });
+            return state.done;
+          }finally{window.setTimeout=native;}
+        });
+        reports.update({items:[]},null);reports.mount(main);
+      },post);
+      await page.locator('.report-period input').fill('2025-01-02T23:45:12');
+      await generate.click();
+      await page.evaluate(()=>replayTest.preview());
+      await waitForPartial();
+      if(timeout){
+        await page.evaluate(()=>replayTest.expire());
+        await generate.waitFor();
+        await waitForPartial();
+      }
+      return periodLine();
+    }
+    const leaveReport=()=>page.evaluate(()=>document.getElementById('main').replaceChildren());
+    const returnToReport=()=>page.evaluate(()=>reports.mount(document.getElementById('main')));
+    const finishReplay=(patch={})=>page.evaluate(async patch=>{
+      replayTest.release({...replayTest.full,...patch});
+      await Promise.allSettled([replayTest.done]);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },patch);
+    const reads=()=>page.evaluate(()=>[replayTest.reads,replayTest.previews,replayTest.scores]);
+    // No workspace update. Complete either while a different route is open
+    // or after remounting, both mid-read and after the preview deadline.
+    for(const [timeout,detached] of [[false,false],[true,false],[true,true]]){
+      const period=await pendingReplay(timeout);
+      await leaveReport();
+      if(!detached){await returnToReport();await waitForPartial();}
+      await finishReplay();
+      if(detached)await returnToReport();
+      await waitForComplete();
+      assert.equal(await periodLine(),period.replace(partialLine,''));
+      assert.deepEqual(await frame.locator('.totals .card-val').allTextContents(),['2','1','1']);
+      assert.deepEqual(await reads(),[1,1,2]);
+    }
+    await pendingReplay(true);
+    await leaveReport();await returnToReport();await waitForPartial();
+    await edit.click();
+    const manualTitle=frame.locator('.doc-title');
+    await manualTitle.fill('Ручна правка після повернення');
+    await finishReplay();
+    await waitForPartial();
+    assert.equal(await manualTitle.textContent(),'Ручна правка після повернення');
+    assert.equal((await reads())[0],1);
+
+    // A slow replay may finish behind the newer preview or on another fork.
+    // Only a coherent, fresh workspace read can complete either draft.
+    for(const patch of [{liveSequence:40},{live_sha256:'b'.repeat(64)}]){
+      const period=await pendingReplay(true);
+      await finishReplay(patch);
+      await waitForPartial();
+      await page.evaluate(()=>reports.update(replayTest.full,null,{completeAt:Date.now()-3600000}));
+      await waitForPartial();
+      await page.evaluate(()=>reports.update(replayTest.full,null,{completeAt:Date.now()}));
+      await waitForComplete();
+      assert.equal(await periodLine(),period.replace(partialLine,''));
+      assert.equal((await reads())[0],1);
+    }
+    console.log('PASS: one archive replay survives navigation, preserving the Kyiv cutoff, edits and verified journal head');
 
     // A later workspace refresh must rescue an untouched partial draft after
     // its original replay failed, without mistaking a compact base for full data.
