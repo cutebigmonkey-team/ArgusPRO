@@ -67,7 +67,12 @@ export function createJournal() {
       // One lookup per in-flight read, including when a linked suffix replaces
       // the map. The reader can consult validated pages without a second replay.
       const lookup=id=>latestById.get(id)?.row;
-      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup);
+      // Lazy view of rows that passed both page digest and shape checks. This
+      // is not a checkpoint. Only the completed read commits the overlay.
+      const preview={last:head.last,sha:head.sha,*rows(){
+        for(const {row} of latestById.values())yield row;
+      }};
+      const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup,preview);
       if(Number.isSafeInteger(total)&&total>0)report();
       while(expected>last) {
         if(!cursor || !fileId(cursor.id) || !/^[a-f0-9]{64}$/.test(cursor.sha) ||

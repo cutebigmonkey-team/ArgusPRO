@@ -76,7 +76,10 @@ test('cold catch-up resumes over verified pages without exposing a partial tail 
   });
   await drive.passwordSignIn('fixture','fixture');
   const progress=[];
-  const read=()=>drive.readArchive(Promise.resolve(base),(value,lookup)=>{
+  const read=()=>drive.readArchive(Promise.resolve(base),(value,lookup,preview)=>{
+    assert.equal(preview.sha,head.sha);
+    assert.equal(preview.last,head.last);
+    assert.equal([...preview.rows()].length,value.verified);
     progress.push(value);
     if(value.verified)assert.equal(lookup('live-post-'+head.last)?.id,'live-post-'+head.last);
   });

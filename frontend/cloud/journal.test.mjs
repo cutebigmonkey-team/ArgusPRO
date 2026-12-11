@@ -37,7 +37,7 @@ test('one progress lookup exposes the newest validated row before replay finishe
   const row=(id,text)=>({id,text,platform:'max',files:[]});
   const full=row('max:channel/one','а'.repeat(1000)+' завершення');
   const base={items:[],packages:[]}, read=createJournal();
-  let lookup;
+  let lookup,partial;
   const progress=[];
   const result=await read(base,ref(3),r=>{
     if(r.last===3)return {items:[full],previous:ref(2)};
@@ -46,13 +46,19 @@ test('one progress lookup exposes the newest validated row before replay finishe
     assert.deepEqual(read.fallback(base,'pending').items,[]);
     if(r.last===2)return {items:[row(full.id,'older')],previous:ref(1)};
     return {items:[row('invalid','one'),row('extra','two')],previous:null};
-  },(status,peek)=>{
+  },(status,peek,preview)=>{
+    partial??=preview;
+    assert.equal(preview,partial);
+    assert.equal(preview.last,3);
+    assert.equal(preview.sha,ref(3).sha);
+    assert.deepEqual([...preview.rows()],status.pages?[full]:[]);
     lookup??=peek;
     assert.equal(peek,lookup);
     progress.push([status.pages,peek(full.id)?.text]);
   });
   assert.deepEqual(progress,[[0,undefined],[1,full.text],[2,full.text]]);
   assert.equal(lookup('invalid'),undefined);
+  assert.deepEqual([...partial.rows()],[full]);
   assert.equal(result.live_degraded,'incomplete_page');
   assert.deepEqual(result.items,[]);
 });
