@@ -156,6 +156,7 @@ class ScheduleStore:
         return value if self.sqlite else struct.unpack('!d',bytes.fromhex(value))[0]
 
     def sync(self, catalog, state, enabled):
+        from source_origin import profile_rank
         health = state.get('incremental_polling', {})
         with self.transaction():
             self.execute('UPDATE runtime_schedule SET enabled=0')
@@ -171,7 +172,10 @@ class ScheduleStore:
                     old=existing.get(source['id']);current=health.get(source['id'],{})
                     if current.get('url')!=source['url']:current={}
                     active=int(source.get('enabled',True) and source['platform'] in enabled)
-                    priority=max(-10,min(10,int(source.get('priority',0))))
+                    # Keep explicit operator choices (including zero) and the
+                    # exact source JSON used by the integrity check in claim.
+                    configured=source['priority'] if 'priority' in source else profile_rank(source)
+                    priority=max(-10,min(10,int(configured)))
                     if old is None:
                         inserts.append((source['id'],json.dumps(source),json.dumps(current),stamp(current.get('next_check_at')),active,stamp(current.get('last_checked_at')),priority))
                         continue
@@ -345,6 +349,8 @@ class ScheduleStore:
                 live=[row for row in candidates
                       if recently_productive(json.loads(row['health']),now,dated_only=scarce_social)]
             requested=[row for row in candidates if collection_requested(row, now)]
+            focus=[row for row in candidates if row['priority']>=8] if platform in {
+                'facebook','instagram','x','vk'} else []
             overdue=[row for row in candidates
                      if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
             # When a platform can afford only one reader, alternate an aged
@@ -354,18 +360,23 @@ class ScheduleStore:
             last_turn=max(row['last_reserved_at'] for row in candidates)
             last_live=max((row['last_reserved_at'] for row in live),default=-1)
             aged=overdue if live and last_live>=last_turn else []
-            if scarce_social and live and overdue and not requested:
+            if (focus or (scarce_social and live)) and overdue and not requested:
                 # The last reader can still be leased or waiting for its next check.
                 # Its durable reservation decides the next turn even after a restart.
-                previous=self.execute(f"""SELECT {self._claim_health_sql()} AS health FROM runtime_schedule
+                previous=self.execute(f"""SELECT priority,{self._claim_health_sql()} AS health FROM runtime_schedule
                     WHERE enabled=1 AND last_reserved_at=(SELECT reserved_at FROM runtime_reader_pacing
                         WHERE group_key=?) AND {self._platform_sql()}=? ORDER BY id LIMIT 1""",
                     (platform,platform)).fetchone()
                 aged=[]
-                if previous is None or recently_productive(json.loads(previous['health']),now,dated_only=True):
+                if focus:
+                    # An overdue ordinary source gets the turn following a
+                    # priority reservation, even while that lease is active.
+                    if previous and previous['priority']>=8:
+                        aged=[row for row in overdue if row['priority']<8]
+                elif previous is None or recently_productive(json.loads(previous['health']),now,dated_only=True):
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
-            picked=(requested or aged or live or candidates)[0]
+            picked=(requested or aged or focus or live or candidates)[0]
             if public_profile and not requested:
                 # Prefer established public newsrooms for a scarce provider slot.
                 # Native rotation and all eligibility and circuit gates are unchanged.
@@ -373,7 +384,7 @@ class ScheduleStore:
                           'suspilne.news','suspilne_news','ukrinform','ukrpravda_news','tsn.ua','tsnua'}
                 preferred=[r for r in candidates if
                     urlsplit(sources[r['id']]['url']).path.strip('/').lower() in newsroom]
-                if preferred and (int(now//1800)%7!=0 or not live):
+                if preferred and not (focus or aged) and (int(now//1800)%7!=0 or not live):
                     picked=preferred[0]
                 # An existing asynchronous public snapshot needs only a GET.
                 # Keep all due-time, source and lease checks above in force.

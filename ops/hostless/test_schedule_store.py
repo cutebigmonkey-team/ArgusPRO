@@ -27,6 +27,43 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_reviewed_profiles_rotate_with_waiting_sources_on_all_four_networks(self):
+        from source_origin import reviewed_profiles
+        profiles=list(reviewed_profiles())
+        for platform in ('instagram','x','vk','facebook'):
+            with self.subTest(platform=platform):
+                self.queue.release_abandoned()
+                people=[r for r in profiles if r['platform']==platform][:2]
+                regular=source(platform+'-ordinary',platform)
+                self.queue.sync({'sources':[regular,*people]}, {}, {platform})
+                for offset,expected in enumerate((people, [regular], people)):
+                    queue=ScheduleStore(self.db,sqlite=True)
+                    picked=queue.claim(1000+offset*3,limit=1,platforms={platform},
+                        allowed_sources={r['id']:r for r in [regular,*people]})
+                    self.assertEqual(len(picked),1)
+                    self.assertIn(picked[0]['id'],{r['id'] for r in expected})
+
+    def test_profile_rank_respects_operator_controls_requests_and_retry_time(self):
+        from source_origin import reviewed_profiles
+        pages=[r for r in reviewed_profiles() if r['platform']=='facebook'][:4]
+        pages[0]['priority']=0
+        pages[1]['enabled']=False
+        request={**source('manual','facebook'),'collection_requested_at':iso(990)}
+        health={'url':pages[2]['url'],'next_check_at':iso(4000)}
+        self.queue.sync({'sources':[*pages,request]}, {'incremental_polling':{pages[2]['id']:health}}, {'facebook'})
+        self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'manual')
+        self.assertEqual(self.queue.claim(1003,limit=1)[0]['id'],pages[3]['id'])
+        self.assertEqual(self.queue.claim(1006,limit=1)[0]['id'],pages[0]['id'])
+        self.assertFalse(self.queue.claim(1010,limit=1))
+
+    def test_public_snapshot_does_not_always_pick_the_same_newsroom(self):
+        from source_origin import reviewed_profiles
+        people=[r for r in reviewed_profiles() if r['platform']=='instagram'][:2]
+        regular={**source('room','instagram'),'url':'https://www.instagram.com/24tvua'}
+        self.queue.sync({'sources':[regular,*people]}, {}, {'instagram'})
+        self.assertNotEqual(self.queue.claim(2000,limit=1,public_profile=True)[0]['id'],'room')
+        self.assertEqual(self.queue.claim(2003,limit=1,public_profile=True)[0]['id'],'room')
+
     def test_free_profile_leases_respect_pacing_and_use_registered_public_feeds_only(self):
         sources=[{**source(i,'instagram'),'url':'https://www.instagram.com/'+handle}
                  for i,handle in enumerate(('p/ABC','other','24tvua','private.news'))]
