@@ -494,15 +494,19 @@ function tone(doc,s,manual){
   const classified=s.sentiment_classified||0;
   const checked=s.assessed??classified;
   const distribution=data=>toneLabels.map(([key,label])=>[key,label,data[key]]);
+  const rest=Number.isSafeInteger(general?.unclassified)&&general.unclassified>0
+    ?' Без тексту — '+count(general.unclassified)+'.':'';
   if(known){
     tonePlot(plots,'general','Загальний тон текстів',
       'Оцінено '+count(known)+' із '+count(s.posts)+' ('+share(known,s.posts)+')',distribution(general),known);
-    const rest=general.unclassified?' Без оцінки загального тону — '+count(general.unclassified)+'.':'';
+    const estimated=Number.isSafeInteger(general.estimated)&&general.estimated>0&&general.estimated<=known
+      ?' Попередніх оцінок — '+count(general.estimated)+'. Вони мають нижчий рівень упевненості й входять до підсумку.':'';
     const extra=general.supplemental;
     const detail=Number.isInteger(extra)&&extra>0&&extra<=known
       ?' За заголовком або фрагментами тексту оцінено '+count(extra)+' із '+count(known)+' матеріалів із визначеним тоном.':'';
-    field(doc.querySelector('.tone-note'),describeTone(general,known)+detail+rest);
+    field(doc.querySelector('.tone-note'),describeTone(general,known)+detail+estimated+rest);
   }else if(manual)field(doc.querySelector('.tone-note'),null);
+  else if(rest)field(doc.querySelector('.tone-note'),'Немає оцінок загального тону.'+rest);
   else doc.querySelector('.tone-note').remove();
 
   // A completed TypeSafe check may contain no applicable sentiment. In this

@@ -28,14 +28,24 @@ exact matches to held-out documents. Logistic regression uses binary TF-IDF
 over words, prefixes, suffixes and punctuation in the first 1,024 characters.
 The runtime uses unsigned 32-bit FNV-1a hashes and 8-bit weights.
 The decision threshold of 0.75 was chosen on the validation split to prioritize
-precision over coverage. The softmax score is not calibrated. Fewer than three
-Cyrillic words, insufficient vocabulary or a score below threshold leave a post
-unclassified. Short headlines, sarcasm, mixed sentiment, other languages, and
-long posts with a change of tone may be misclassified.
+precision over coverage. The softmax score is not calibrated.
+The high-confidence stage still uses this threshold and checks other passages
+when the first prediction is uncertain. After that, the full-archive summary uses
+the top class of the original model as a preliminary estimate. Sparse or
+non-Cyrillic text uses a small sentiment lexicon with adjacent negation handling.
+Equal positive and negative cue counts, including no matches in readable text,
+yield a preliminary neutral label. Short headlines, sarcasm, mixed sentiment,
+other languages and long posts with a change of tone can be misclassified.
+
+Both daily reports and Analytics include preliminary estimates in their three
+class counts and disclose the subset separately. The fast projection does not
+have full text, so its pending entries wait for archive processing. Without
+readable words or emoji in the original, title or captions, the entry stays
+outside the text distribution. Source names and comments supply no labels.
 
 ## Evaluation
 
-The exported JavaScript classifier was evaluated on the entire official test split.
+Only the original high-confidence classifier was evaluated on the entire official test split.
 Mixed gold labels count as errors if the classifier chooses one of the three tones.
 
 | Language | Documents | Classified | Correct among classified |

@@ -66,7 +66,7 @@ const root=path.resolve(__dirname,'..');
   await page.evaluate(()=>{
    window.toneSamples=['Дуже дякую за чудову роботу! Ви найкращі!',
     'Верховна Рада України ухвалила закон про внесення змін до бюджету.',
-    'Це ганьба і повний жах! Огидно!','Тест'];
+    'Це ганьба і повний жах! Огидно!',''];
    testItems=[{...readyTestItems[0],text:toneSamples[0]},readyTestItems[1]];
    rebuild();
    const prior=testResponse;
@@ -95,7 +95,8 @@ const root=path.resolve(__dirname,'..');
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert((await toneTotal.innerText()).includes('Визначено для 103 із 272'));
-  assert((await toneTotal.innerText()).includes('без оцінки — 169'));
+  assert((await toneTotal.innerText()).includes('Без тексту — 169'));
+  assert(!(await toneTotal.innerText()).includes('Попередніх оцінок'));
   assert((await page.locator('body').innerText()).includes('не застосовується до ДСНС — 22'));
   assert.equal(await dsnsTotal.count(),0);
   assert.equal(await dsnsTrend.count(),0);
@@ -119,12 +120,20 @@ const root=path.resolve(__dirname,'..');
   await page.getByText('24 години',{exact:true}).click();
   assert.equal(await page.getByRole('textbox',{name:'Ключове слово або фраза'}).count(),0);
   await page.evaluate(()=>{
-   testItems.push({...testItems[0],id:'isolated:new'});rebuild();
+   testItems.push({...testItems[0],id:'isolated:new',text:'Test'});rebuild();
    document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert(await page.getByRole('button',{name:'24 години',exact:true}).isVisible());
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'2');
+  const estimated=await toneTotal.innerText();
+  assert(estimated.includes('Визначено для 2 із 2'));
+  assert(estimated.includes('Попередніх оцінок — 2'));
+  assert(!estimated.includes('Без тексту'));
+  assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(0)','(1)','(1)']);
+  assert(await toneTrend.locator('.area-chart__svg svg').isVisible());
+  assert.equal(await dsnsTotal.count(),0);
   await page.evaluate(()=>{
+   testItems=testItems.map(row=>row.origin==='dsns'?row:{...row,text:row.id==='isolated:new'?'https://example.org/item':''});
    const completed=()=>({status:'completed',version:'argus-dsns-v1',assessments:{
     sentiment:{value:'not_applicable'},topic:{value:'fire'}}});
    testAnalysis={assessments:{'isolated:1':completed(),'isolated:2':completed()}};
@@ -133,6 +142,7 @@ const root=path.resolve(__dirname,'..');
   const allAssessedText=await page.locator('body').innerText();
   assert(allAssessedText.includes('Оцінено дописів — 1. Тональність визначено для 0 із 2. Без визначеної тональності — 2 (не оцінено — 1, невизначено — 0, не застосовується до ДСНС — 1).'));
   assert((await toneTotal.innerText()).includes('Немає оцінок загального тону'));
+  assert((await toneTotal.innerText()).includes('Без тексту — 2'));
   assert(!allAssessedText.includes('Немає перевірених оцінок тональності'));
   assert(allAssessedText.includes('Пожежі: + 0 / нейтральні 0 / − 0 / не застосовується до ДСНС 1'));
   assert(allAssessedText.includes('Загальний тон текстів (оцінка моделі)'));
@@ -146,12 +156,13 @@ const root=path.resolve(__dirname,'..');
     if(i===2)delete row.origin;
     return row;
    });
-   testItems=readyTestItems.concat(extra);
+   testItems=testItems.concat(extra);
    rebuild();document.querySelector('[data-argus-on-argus-live-analytics]').dispatchEvent(new Event('argus-live-analytics'));
   });
   assert.equal(await page.locator('.kpi-card__value').first().innerText(),'6');
   assert((await page.locator('body').innerText()).includes('Оцінено дописів — 5. Тональність визначено для 3 із 6. Без визначеної тональності — 3 (не оцінено — 1, невизначено — 1, не застосовується до ДСНС — 1).'));
-  assert((await toneTotal.innerText()).includes('Позитивних — 1, нейтральних — 1, негативних — 1, без оцінки — 3.'));
+  assert((await toneTotal.innerText()).includes('Позитивних — 1, нейтральних — 1, негативних — 1'));
+  assert((await toneTotal.innerText()).includes('Без тексту — 3'));
   assert.deepEqual(await toneTotal.locator('.analytics-donut-row__value').allTextContents(),['(1)','(1)','(1)']);
   assert.deepEqual(await dsnsTotal.locator('.analytics-donut-row__value').allTextContents(),['(0)','(1)','(2)']);
   assert.equal(await dsnsTrend.locator('.area-chart__svg path').count(),2);

@@ -41,6 +41,10 @@ test('projection deduplicates aliases and preserves exact local tone, source dim
   assert.equal(d.totalPosts,1);assert.equal(d.topPosts[0].id,official[0]);assert.equal(d.topSources[0].count,1);
   assert.equal(JSON.parse(read("/api/posts?origin=dsns")).status,503);
   assert.equal(d.totalViews,null);assert.equal(d.totalComments,0);assert.equal(d.postTone.unclassified,1);
+  assert.equal(d.projection,true);
+  const full=summary(createWorkspaceData({items:[{...snap.items.find(r=>r.origin==='dsns'),text:'Пожежа'}]}),'origin=dsns');
+  assert.equal(full.projection,undefined);
+  assert.deepEqual(full.postTone,{positive:0,neutral:0,negative:1,unclassified:0,estimated:1});
   assert.deepEqual(d.postToneByDay,[{date:'2026-11-02',positive:0,neutral:0,negative:0,unclassified:1}]);
   read.replaceAnalyticsScores(null);
   assert.equal(summary(read).ai.assessed,0);

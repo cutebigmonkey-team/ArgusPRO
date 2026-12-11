@@ -422,6 +422,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       default: return JSON.stringify({status:503,body:{error:'Цей розділ ще не підключений до хмарних даних.'}});
     }
     if(u.pathname==='/api/analytics/summary'){
+      if(compact)body.projection=true;
       if(snapshot.partial)body.partial=true;
       if(q.get('origin')==='dsns')Object.assign(body,dsnsRankings(match));
     }

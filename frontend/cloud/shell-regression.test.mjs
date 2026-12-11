@@ -564,3 +564,33 @@ test('Analytics progress uses only newly verified changes for the retry estimate
   assert.equal(bar.value,undefined);
   assert.match(details.textContent,/Застосовую оновлення/);
 });
+
+test('Analytics shows the fast view first and requests originals once for full tone coverage',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const view={snapshot:{projection:true,liveSequence:42},scores:{}};
+  const snapshot={liveSequence:42},queue=[];
+  let reads=0;
+  const state={ArgusCloud:{authenticated:true},activeSnapshot:snapshot,analyticsReader:{current:()=>view,refresh(){}},
+    onAnalytics:()=>state.visible,initialFeedPending:true,startupFeedBlocked:false,archiveDemanded:false,generation:1,
+    visible:false,archivePhase:'loading',startupFeedItems:null,setTimeout:f=>queue.push(f),tonePending:null,
+    analysisPending:false,hydrating:false,currentAnalysis:null,usingArchiveTone:false,
+    demandHistory(){state.archiveDemanded=true;reads++;}};
+  const {primeAnalytics,analyticsView}=runInNewContext(
+    workspace.slice(workspace.indexOf('function analyticsView()'),workspace.indexOf('function holdStartupPosts('))+
+    '\n({primeAnalytics,analyticsView})',state);
+  primeAnalytics();assert.equal(queue.length,0);
+  state.visible=true;primeAnalytics();state.generation++;
+  queue.shift()();assert.equal(reads,0);
+  primeAnalytics();primeAnalytics();
+  assert.equal(analyticsView(),view);assert.equal(reads,0);
+  for(const fn of queue)fn();
+  assert.equal(reads,1);
+  state.initialFeedPending=false;state.archivePhase='ready';state.tonePending=snapshot;
+  assert.equal(analyticsView(),view);
+  state.tonePending=null;state.analysisPending=true;
+  assert.equal(analyticsView(),view);
+  state.analysisPending=false;
+  assert.equal(analyticsView(),null);
+  state.tonePending=state.activeSnapshot={liveSequence:43};
+  assert.equal(analyticsView(),null);
+});
