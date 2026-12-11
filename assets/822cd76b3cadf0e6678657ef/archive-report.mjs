@@ -1,0 +1,592 @@
+import {dailyContent} from './daily-content.mjs';
+import {articleFields,credible} from './daily-events.mjs';
+import {assessment, enrichSummary, topicLabels} from './analysis.mjs';
+import {summarizePostTone} from './post-tone.mjs';
+import {publicationDay, publicationTime} from './analytics-date.mjs';
+import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
+
+function startOfKyivDay(now) {
+  const midnight=publicationDay(now.toISOString())+'T00:00:00';
+  const zone=new Intl.DateTimeFormat('en',{timeZone:'Europe/Kyiv',timeZoneName:'longOffset'});
+  const offset=zone.formatToParts(new Date(midnight+'Z')).find(p=>p.type==='timeZoneName').value.slice(3);
+  return Date.parse(midnight+offset);
+}
+
+const dsnsMention = /(?:ДСНС|Державн[а-яіїєґ]* служб[а-яіїєґ]* України з надзвичайних ситуацій)/iu;
+
+// Count posts once per topic. Literal subjects are a fallback for reporting,
+// never a substitute for a model sentiment, risk or relevance assessment.
+const literalTopics = [
+  ['fire', /пожеж(?:[аіуе]|огасін)|загорянн|гасінн[яі] (?:вогню|пожеж)|загасили (?:вогонь|полум[’ʼ']я)/iu],
+  ['rescue', /[ву]рятува|порятун|рятувальн.{0,8}робот|пошуково-рятувальн|деблокува|евакуюва|евакуаці[яїю] (?:людей|населення|мешканців|дітей|цивільних)/iu],
+  ['mines', /розмінуван|мінн.{0,6}безпек/iu],
+  ['weather', /повін|павод|підтоплен|негод|штормов\p{L}* попереджен|небезпечн\p{L}* (?:погодн|метеорологічн)|ожеледиц/iu],
+  ['prevention', /профілакти|запобіган|правил.{0,8}безпек|клас\p{L}* безпеки|пожежн\p{L}* безпек/iu],
+];
+// Rescue words also occur in recipes and other figurative uses. Without an
+// explicit service context, require an operation or a person/animal being saved.
+const rescueOperation=/рятувальн.{0,8}робот|пошуково-рятувальн|(?:[ву]рятува[а-яіїєґ]*|порятун[а-яіїєґ]*)\s+(?:(?:\d+|одну|одного|двох|трьох|кількох)\s+)?(?:людину|людей|дитину|дітей|осіб|постраждалих|потерпілих|чоловіка|жінку|хлопчика|дівчинку|туриста|туристів|тварину|тварин|кота|котів|кошеня|кошенят|собаку|собак|пса|псів)(?=$|[^\p{L}])/iu;
+
+// Match a real registry identity only. Source names, article URLs and
+// lookalike accounts on other platforms cannot establish newsroom ownership.
+const newsroom = value => typeof value==='string' && /^(?:(?:(?:national|regional|local)_)?media|змі|медіа)$/iu.test(value.trim());
+function registeredNotices(sources){
+  const ids=new Map();
+  for(const source of sources){
+    if(source?.platform!=='telegram' || !source.id)continue;
+    if(ids.has(source.id)){ids.set(source.id,null);continue;}
+    ids.set(source.id,String(source.url||'').toLowerCase().replace(/\/$/,''));
+  }
+  return p=>{
+    if(p.platform!=='telegram' || p.source_match==='search_query_only' || p.capture_mode==='search_preview')return '';
+    const address=ids.get(p.source_id);
+    if(!address || (p.source_url && String(p.source_url).toLowerCase().replace(/\/$/,'')!==address))return '';
+    return address;
+  };
+}
+// Public newsroom profiles can arrive without category metadata. Match only
+// the registered publisher's exact address on the corresponding platform.
+const outlets=new Map([
+  ['telegram',new Set(['ukrinform_news','zhytomir_info','ivisti','suspilnenews','suspilnekherson',
+    'suspilnecherkasy','suspilneternopil','suspilnezhytomyr','suspilneodesa','suspilnelviv','suspilnesumy',
+    'suspilnechernihiv','ternopoliany_te_ua'])],
+  ['threads',new Set(['@ukranewscom','@lviv_media'])],
+]);
+function knownOutlet(source){
+  if(!outlets.has(source?.platform) || source.origin==='dsns')return false;
+  try{
+    const url=new URL(source.url);
+    const origin=source.platform==='telegram'?/^https:\/\/t\.me$/u:/^https:\/\/(?:www\.)?threads\.(?:net|com)$/u;
+    return !url.username && !url.password && !url.search && !url.hash && origin.test(url.origin)
+      && outlets.get(source.platform).has(url.pathname.slice(1).replace(/\/$/,'').toLowerCase());
+  }catch{return false;}
+}
+function mediaLookup(sources){
+  const byId=new Map(), byUrl=new Map();
+  const add=(index,key,source)=>index.set(key,index.has(key)?null:source);
+  for(const source of sources){
+    if(!source?.platform)continue;
+    const prefix=source.platform+':';
+    if(source.id)add(byId,prefix+source.id,source);
+    if(typeof source.url==='string' && /^https?:\/\/\S+$/iu.test(source.url))add(byUrl,prefix+source.url,source);
+  }
+  return post=>{
+    if(!credible(post))return false;
+    if(['rss','website','web','news'].includes(post.platform))return true;
+    const prefix=post.platform+':';
+    const source=post.source_id?byId.get(prefix+post.source_id):byUrl.get(prefix+post.source_url);
+    if(source===null)return false; // Ambiguous identity.
+    const owners=Array.isArray(source?.references)
+      ? source.references.filter(ref=>ref?.kind==='verified_public_profile' && ref.owner_kind) : [];
+    if(owners.length)return owners.every(ref=>ref.owner_kind==='media');
+    return newsroom(source?.category) || newsroom(post.category) ||
+      (!source?.category && (!post.source_url || post.source_url===source?.url) && knownOutlet(source));
+  };
+}
+
+// Require an explicit role, full name and speech verb or direct quotation in one field.
+// Keep regional offices distinct so they cannot fill national leadership slots.
+const service=String.raw`(?:ДСНС|Державної служби(?: України)? з надзвичайних ситуацій)`;
+const division=String.raw`(?:ГУ|Головного управління|обласного управління)`;
+const region=String.raw`(?:[ув] (?:(?:м\. ?|місті )?Києві|[а-яіїєґ-]{3,32} (?:області|обл\.))|[а-яіїєґ-]{3,32}(?:щини|ччини)|Волині|Закарпаття|Буковини|Києва|області)`;
+const regional=String.raw`(?:(?:начальник|начальниця) ${division}|(?:речник|речниця)(?: пресслужби)?(?: ${division})?) ${service}(?: України)? ${region}`;
+const pressOffice=String.raw`(?:речник|речниця)(?: пресслужби)?(?: ${division})? ${service}`;
+const police=String.raw`(?:голова|(?:т\. ?)?в\. ?о\. голови) (?:НПУ|Нацполіції|Національної поліції)`;
+// A free-form city here would consume the first name in “міський голова Іван Коваль”.
+const city=String.raw`(?:Вінниці|Дніпра|Донецька|Житомира|Запоріжжя|Івано-Франківська|Києва|Ковеля|Кропивницького|Луганська|Луцька|Львова|Миколаєва|Одеси|Полтави|Рівного|Сум|Тернополя|Ужгорода|Харкова|Херсона|Хмельницького|Черкас|Чернівців|Чернігова|Чорткова)`;
+const mayor=String.raw`(?:(?:[а-яіїєґ-]{1,36}ський )?міськ(?:ий|а) голова(?: ${city})?|мер [а-яіїєґ'’ʼ-]{3,32})`;
+const ombudsman=String.raw`(?:омбудсмен(?:ка)?|уповноважен(?:ий|а) (?:Верховної Ради України|ВРУ?) з прав людини)`;
+const ombudsmanRole=new RegExp('^'+ombudsman+'$','iu');
+const office=String.raw`(?<role>${ombudsman}|${regional}|${pressOffice}|${mayor}|голова ДМС України|${police}|командувач НГУ|т\.в\.о\. голови ДПСУ|голова ДСНС|міністр внутрішніх справ|державний секретар МВС|заступни(?:к|ця) міністра внутрішніх справ)(?: України)?`;
+const person=String.raw`(?<name>[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]{1,40} [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]{1,40})`;
+const properName=/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+ [А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+$/u;
+const attribution=String.raw`(?:повідомив|повідомила|зазначив|зазначила|розповів|розповіла|наголосив|наголосила|пояснив|пояснила|заявив|заявила|підкреслив|підкреслила|уточнив|уточнила|прокоментував|прокоментувала|додав|додала|зауважив|зауважила|написав|написала|поінформував|поінформувала|подякував|подякувала|відзначив|відзначила|закликав|закликала|сказав|сказала|озвучив|озвучила|доповів|доповіла|каже|зазначає|пояснює|повідомляє|розповідає)`;
+// The only intervening words may identify the interview or its outlet.
+// Never search forward to a later, possibly unrelated, verb or name.
+const outlet=String.raw`(?:Суспільному(?: (?:Вінниця|Дніпро|Донбас|Житомир|Запоріжжя|Івано-Франківськ|Київ|Кропивницький|Луцьк|Львів|Миколаїв|Одеса|Полтава|Рівне|Суми|Тернопіль|Ужгород|Харків|Херсон|Хмельницький|Черкаси|Чернівці|Чернігів))?|Житомир\.info|Укрінформу|РБК-Україна|[«“][^»”!?]{1,55}[»”])`;
+const interview=String.raw`(?:[ву] (?:прямому )?(?:теле)?ефірі(?: (?:телемарафону|${outlet}))?|[ув] коментарі(?: (?:виданню|редакції))?(?: ${outlet})?|на брифінгу|журналістам|${outlet})`;
+const excludedSpeaker=new RegExp(String.raw`(?:^|[^\p{L}])(?:не (?:${attribution} )?|колишній |колишня |екс(?: |\p{Pd} ?)|в\. ?о\. )$`,'iu');
+const boundary=String.raw`(?<![\p{L}\p{Pd}])`;
+const spoken=String.raw`(?:${interview} )?${attribution}(?=[ ,:;.!?]|$)`;
+const statedBy=String.raw`${attribution} (?:${interview} )?`;
+const statements=[
+  new RegExp(String.raw`${boundary}${office} ${person} ?: ?(?<quote>«[^«»]{1,1200}»|“[^“”]{1,1200}”|"[^"]{1,1200}")`,'giu'),
+  new RegExp(String.raw`${boundary}${office} ${person} ${spoken}`,'giu'),
+  new RegExp(String.raw`${boundary}${statedBy}${office} ${person}(?=[ ,:;.!?]|$)`,'giu'),
+  new RegExp(String.raw`${boundary}${person}, ${office}, ${spoken}`,'giu'),
+  new RegExp(String.raw`${boundary}${statedBy}${person}, ${office}(?=[,;.!?]|$)`,'giu'),
+];
+// A quoted public statement is evidence of what was said. Never
+// translate negotiations or an announcement into a completed evacuation.
+const evacuation=/(?:евакуаці\p{L}*|евакуюва\p{L}*) (?:\p{L}+ ){0,3}(?:цивільн|людей|дітей|населення|мешканців|жителів|родин|сімей|громадян)/iu;
+const ombudsmanText=/омбудсмен|уповноважен(?:ий|а) (?:Верховної Ради України|ВРУ?) з прав людини/iu;
+function attributedSpeakers(post){
+  const found=new Map();
+  for(const part of articleFields(post)){
+    if(!/ДСНС|надзвичайних\s+ситуацій|рятувальник|вогнебор|МВС|внутрішніх\s+справ|НПУ|Нацполіції|Національної\s+поліції|НГУ|ДПСУ|ДМС/iu.test(part) && !ombudsmanText.test(part))continue;
+    const body=part.replace(/\s+/gu,' ');
+    for(const pattern of statements)for(const match of body.matchAll(pattern)){
+      const {name,quote}=match.groups;
+      if(quote && !/\p{L}/u.test(quote))continue;
+      if(ombudsmanRole.test(match.groups.role) &&
+          !passages({text:part}).some(line=>line.includes(match[0]) && evacuation.test(line) && !disputedNotice.test(line)))continue;
+      if(/міськ[аи]й? голова|мер /iu.test(match.groups.role) && !/ДСНС|рятувальник|вогнебор/iu.test(body))continue;
+      const role=match.groups.role.replace(/(?:Нацполіції|Національної поліції)$/iu,'НПУ').replace(/\. (?=[во]\.)/giu,'.');
+      // A third name-like word may mean an unrecognized locality before
+      // the full name. Do not report the locality and first name as a person.
+      const end=match.index+match[0].length;
+      if(match[0].endsWith(name) && /^ [А-ЯІЇЄҐ][а-яіїєґ]/u.test(body.slice(end,end+3)))continue;
+      const before=body.slice(Math.max(0,match.index-32),match.index);
+      if(!properName.test(name) || name.startsWith('України ') || excludedSpeaker.test(before))continue;
+      const key=(role+' '+name).toLocaleLowerCase('uk')
+        .replace('головного управління дснс','гу дснс').replace(/дснс(?: україни)? [ув] /u,'дснс у ');
+      found.set(key,{role,name});
+    }
+  }
+  return found;
+}
+
+// Read comment pages only for parents in the two report periods. Keep timestamps
+// for distinct comments, never their text, author or other personal fields.
+export async function readReportComments(drive, items, now, signal, evidence, period='7d') {
+  const end=now.getTime(), start=end-(period==='24h'?1:7)*86400000;
+  const parents=new Map();
+  uniqueArchivePosts(items,(key,post)=>{
+    const at=publicationTime(post.published_at || post.publishedAt);
+    if(Number.isFinite(at) && at>=start && at<=end)parents.set(key,post.id);
+  });
+  if(!parents.size)return;
+  const catalog=await drive.readCommentsCatalog();
+  const seenPages=new Set();
+  const pages=[...(catalog?.pages || [])].sort((a,b)=>publicationTime(b.last)-publicationTime(a.last));
+  for(const page of pages){
+    signal.throwIfAborted();
+    if(seenPages.has(page.sha256) || publicationTime(page.last)<start || publicationTime(page.first)>end)continue;
+    if(!page.platforms.some(platform=>page.posts.some(id=>parents.has(platform+':'+id))))continue;
+    let rows;
+    try { rows=await drive.readCommentsPage(page); }
+    catch(error){if([401,403].includes(error.status))throw error;continue;}
+    signal.throwIfAborted();
+    seenPages.add(page.sha256);
+    for(const row of rows){
+      if(!row || row.sample)continue;
+      const id=parents.get(row.platform+':'+row.post_id);
+      const published=publicationTime(row.published_at);
+      // An undated comment observed in this window on an in-window parent
+      // already existed by the cutoff; retain that observation as a floor.
+      const at=Number.isFinite(published)?published:publicationTime(row.collected_at);
+      if(!id || typeof row.id!=='string' || !row.id || !Number.isFinite(at) || at<start || at>end)continue;
+      if(!evidence.has(id))evidence.set(id,new Map());
+      evidence.get(id).set(row.id,at);
+    }
+  }
+}
+
+// Keep titles, sentences and source fields separate. A partner mentioned in
+// one paragraph cannot turn an unrelated receipt in another into a delivery.
+function passages(post){
+  return articleFields(post)
+    .flatMap(value=>value.split(/(?<=[.!?])\s+|[;\n]+/u)).map(line=>line.trim()).filter(Boolean);
+}
+const disputedNotice=/фейк про евакуац|спростувал|не повідомля|не підтверди|нібито|неправдива інформація|[?]/iu;
+const informationSubject=/дезінформац|маніпуляц|пропаганд|мереж\p{L}* (?:псевдомедіа|сайтів)|(?:фейков|підроблен)\p{L}* (?:повідомлен|сайт|акаунт|документ|лист|сторінк)|поширю\p{L}* фейк/iu;
+export function noticeQuote(post,key){
+  if(!credible(post))return;
+  if(key==='informationNotices')return passages(post).find(line=>informationSubject.test(line) &&
+    !line.includes('?') && /вияв|викри|зафікс|попередж|поширю|поширил|спрост|іміту|маску|створи|діє мережа/iu.test(line));
+  if(key!=='civilNotices')return;
+  return passages(post).find(line=>{
+    if(!evacuation.test(line) || disputedNotice.test(line))return false;
+    if(post.origin==='dsns' && /повідомля|організува|евакуюва|проводя|трива|здійсню|заверш|оголос|розпоча|допомог/iu.test(line))return true;
+    return ombudsmanText.test(line) && [...attributedSpeakers({text:line}).values()].some(p=>ombudsmanRole.test(p.role));
+  });
+}
+const unconfirmed=/(?:^|[^\p{L}])(?:не|нібито|якби|якщо|щоб|аби|можливо|начебто|буцімто|би|б|буде|будуть|(?:плану|заплан|обіця|очіку)\p{L}*|спрост[\p{L}]*|фейк[\p{L}]*|not|never|would|will|may|might)(?!\p{L})|\?/iu;
+const completedTransfer=/(?<!\p{L})(?:переда(?:в|ла|ли|ло|но)|отрима(?:в|ла|ли|ло|но)|подарува(?:в|ла|ли|ло|но)|donated|handed over)(?!\p{L})/iu;
+const aidContext=/гуманітарн|благодійн|партнер|донор|волонтер|фонд(?:у)?\s+[«“„"]|humanitarian|donated/iu;
+const donor=String.raw`(?<donor>(?:(?:міжнародні|міжнародних|[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)(?:і|их))\s+)?(?:партнер(?:и|ів)|волонтер(?:и|ів)|донор(?:и|ів))(?:\s+(?:із|з|зі)\s+[\p{L}’'-]+)?|(?:благодійн(?:ий|ого)\s+)?фонд(?:у)?(?:\s+(?:«[^»]{1,80}»|“[^”]{1,80}”|„[^“]{1,80}“|"[^"]{1,80}"))?)`;
+const recipient=String.raw`(?<recipient>ДСНС(?: України)?|рятувальникам|вогнеборцям|пожежникам)`;
+// In subject position the receipt verb delimits the locality. Do not
+// extend the indirect object of a transfer, where it could be the item.
+const receiver=String.raw`(?<recipient>ДСНС(?: України)?|(?:рятувальники|вогнеборці|пожежники)(?:\s+(?<place>[а-яіїєґ][а-яіїєґ’ʼ'-]{1,39}(?:\s+області)?))?)`;
+const delivered=String.raw`(?<delivered>[^,;:.!?]{1,140})`;
+// In aid notices the dash can separate a named charity from the actual
+// item. Keep ordinal counts and place names verbatim, without inferring totals.
+const charity=String.raw`(?<donor>(?:[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)ої\s+)?благодійної\s+організації\s+(?:«[^»]{1,80}»|"[^"]{1,80}"|[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,5}))`;
+// A named organisation can also be the subject. Keep the place only when
+// a following equipment noun separates it unambiguously from the donation.
+const charitySubject=String.raw`(?<donor>(?:[а-яіїєґ’ʼ'-]{2,30}(?:ськ|цьк|зьк)а\s+)?благодійна\s+організація\s+(?:«[^»]{1,80}»|"[^"]{1,80}"|[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,5}))`;
+const localRecipient=String.raw`(?<recipient>(?:рятувальникам|вогнеборцям|пожежникам)(?:\s+(?<place>[а-яіїєґ’ʼ'-]{2,45}(?:\s+області)?))?)`;
+const equipment=String.raw`(?<delivered>(?:(?:один|два|три|черговий|новий|нові|пожежний|пожежні|спеціалізований|броньований|евакуаційний|[1-9]\d?)\s+){0,4}(?:автомобіл[ьі]|генератор(?:и)?|пікап(?:и)?|авто)(?!\p{L})[^,;:.!?]{0,95})`;
+// An internal civil protection programme is not evidence of a foreign donor.
+const communityVehicle=/^(?:у|в) (?:межах|рамках) (?:реалізації )?про[єе]кту (?:МВС )?«Офіцер-рятувальник громади»(?:, започаткованого Міністерством внутрішніх справ України)?,? (?<recipient>офіцерам-рятувальникам (?:[а-яіїєґ’ʼ'-]+ )?громад(?: [а-яіїєґ’ʼ'-]+)?) (?:було )?переда(?:ли|но) (?<delivered>(?:[1-9]\d?|два|три|чотири|п[’ʼ']ять|шість|сім|вісім|дев[’ʼ']ять|десять) (?:нових |нові )?(?:спеціалізованих |спеціалізовані )?(?:пікапів|пікапи|автомобіл(?:і|ів) на базі пікапів))$/iu;
+const deliveries=[
+  new RegExp(String.raw`^${charitySubject}\s+(?:передала|подарувала)\s+${localRecipient}\s+${equipment}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+(?:чергову\s+|гуманітарну\s+)?допомогу\s+від\s+${charity}\s+[–—-]\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+${delivered}\s+від\s+${charity}$`,'iu'),
+  new RegExp(String.raw`^${donor}\s+(?:переда|подарува)(?:в|ла|ли|ло)\s+${recipient}\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+від\s+${donor}\s+${delivered}$`,'iu'),
+  new RegExp(String.raw`^${receiver}\s+отрима(?:в|ла|ли|ло)\s+${delivered}\s+від\s+${donor}$`,'iu'),
+];
+export function partnerDelivery(post,classified=false){
+  const lines=passages(post);
+  if(lines.some(line=>/спростувал|спростовує|фейк|неправдива інформація|передачу не підтверджено/iu.test(line)))return null;
+  const labelled=lines.some(line=>/^(?:донор|партнер)\s*:\s*\S/iu.test(line));
+  // A label alone must not override a denial or a promise in the prose.
+  const disputed=lines.some(line=>/(?:переда|отрима|отримув|подару|дарува|donat|handed over)/iu.test(line)
+    && (unconfirmed.test(line) || /передадуть|передасть|отрима[єю]|подару[єю]|передати|подарувати|отримати/iu.test(line)));
+  let fallback=null;
+  for(const quote of lines){
+    if(!completedTransfer.test(quote) || unconfirmed.test(quote) || (disputed && typeof post.title==='string' && quote===post.title.trim())
+      || /(?:новин|повідомлення|запит|вітання|інформаці|слово|сигнал|пропозиці|обіцянк|запрошення)/iu.test(quote))continue;
+    const sentence=quote.replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u,'')
+      .replace(/^(?:сьогодні|вчора|учора)\s+/iu,'').replace(/[.!]+$/u,'');
+    const programme=communityVehicle.exec(sentence);
+    if(programme && !disputed)return {quote,...programme.groups};
+    if(/^(?:що\s+)?передано\s*:/iu.test(quote)){
+      if(disputed || !labelled)continue;
+    }else if(!classified && !aidContext.test(quote))continue;
+    for(const pattern of deliveries){
+      const match=pattern.exec(sentence);
+      if(!match)continue;
+      // A region following "рятувальникам" can qualify the recipient.
+      // Keep the sentence, never mislabel that region as the donated item.
+      const {recipient,delivered,donor,place}=match.groups;
+      if(place && !/^[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+(?:-[А-ЯІЇЄҐ][а-яіїєґ’ʼ'-]+)*(?:\s+області)?$/u.test(place))break;
+      if(/^[«“„"]/u.test(delivered) || (!/^ДСНС/iu.test(recipient) && /^\p{Lu}/u.test(delivered)))break;
+      return {quote,recipient,delivered,donor};
+    }
+    if(!classified && /(?:школі|лікарні|дитсадку|університету|притулку)(?!\p{L})/iu.test(quote)
+        && !/(?:ДСНС|рятувальн|вогнебор|пожежник)/iu.test(quote))continue;
+    fallback ??= {quote};
+  }
+  return fallback;
+}
+
+const innovation=/інноваці|нов[а-яіїєґ]+ технологі|(?:випробува|протестува)(?:в|ла|ли|ло|но)(?!\p{L}).{0,70}(?<!\p{L})(?:робот(?:а|ів|изован[а-яіїєґ]+)?|датчик[а-яіїєґ]*|сенсор[а-яіїєґ]*)(?!\p{L})|tested.{0,65}(?:rescue robot|firefighting robot)/iu;
+// A separate fire-service inventory can follow an explicit crew count below.
+// Ukrainian "робота" alone can mean work.
+const rescueRobot=/(?<!\p{L})(?:(?:пожежн|рятувальн|наземн)(?:ого робота|ий робот|их роботів)|(?:firefighting|fire-fighting|rescue) robots?)(?!\p{L})/iu;
+const operation=/(?:гасіння|гасінні|пожеж[іуе]|пожежею|порятунк|евакуаці|гасили|extinguish|fighting a fire|rescue operation)/iu;
+const completedUse=/(?<!\p{L})(?:(?:залучи|застосува|використа|задія)(?:в|ла|ли|ло|но)|залучено|deployed|used)(?!\p{L})/iu;
+const equipmentList=/^(?:[1-9]\d{0,2}|дві|три|чотири|п[’ʼ']ять|шість|сім|вісім|дев[’ʼ']ять|десять)\s+одиниц(?:і|ь)\s+техніки\s+(?:та|і)$/iu;
+const fireCrew=/^(?:за даними ДСНС(?: [а-яіїєґ’ʼ'-]+){0,3},[ \t]+)?вогонь[ \t]+гасили[ \t]+(?:понад[ \t]+)?[1-9]\d{0,2}[ \t]+(?:рятувальників|вогнеборців)\.$/iu;
+function deployedRobot(line){
+  const device=rescueRobot.exec(line);
+  if(!device || !operation.test(line))return false;
+  if(/^наземн/iu.test(device[0]) && !/(?:до|для|під час) гасіння|гасили пожежу/iu.test(line))return false;
+  const action=completedUse.exec(line);
+  if(!action || Math.abs(action.index-device.index)>90)return false;
+  // Avoid connecting an unrelated crew or a planned purchase to the verb.
+  if(action.index<device.index){
+    const modifiers=line.slice(action.index+action[0].length,device.index).trim();
+    if(equipmentList.test(modifiers))return /^залучили$/iu.test(action[0]) &&
+      /^пожежного робота$/iu.test(device[0]) &&
+      /^(?:[.!»”" )]*|[»”"],\s*[–—-]\s*(?:зазначили|повідомили) (?:рятувальники|вогнеборці)\.?)$/iu.test(line.slice(device.index+device[0].length));
+    return !modifiers || modifiers.split(/\s+/).every(word=>
+      /^(?:(?:модульн|наземн|нов|спеціальн|керован|дистанційн|українськ|перш)(?:ого|их|о)|двох|трьох|a|the|new|their|an|two|one|remote-controlled)$/iu.test(word));
+  }
+  const between=line.slice(device.index+device[0].length,action.index).trim();
+  return !between || /^(?:[—–-]\s*такі сили|рятувальники|вогнеборці|ДСНС)$/iu.test(between);
+}
+// Quote the actual civil use, not a device mentioned in a separate
+// headline, purchase notice or plan. A public alert is a capability, not
+// evidence that any particular warning was delivered.
+const serviceDevice=/обладнанням для (?:захисних споруд|укриттів)|тепловіз|застосунок|додаток|thermal (?:imaging|camera|drone)|wärmebildkamera|(?<!\p{L})dron(?:a)?(?!\p{L})/iu;
+const searchInPolish=/(?<!\p{L})(?:dron pomógł odnaleźć zaginion(?:ego|ą) (?:\d{1,3}-latk[ęa]|osobę|turyst(?:ę|kę)|mężczyznę|kobietę|chłopca|dziewczynkę)|operatorzy strażackiego drona namierzyli [^.!?]{0,60}zaginiony|w zlokalizowaniu zaginion(?:ego|ej) odegrał operator drona z OSP)(?!\p{L})/iu;
+const thermalTool=String.raw`(?:за допомогою|з використанням) (?:дрона з тепловізором|тепловізора|тепловізійної камери)`;
+const thermalAction=String.raw`(?:обстежили|перевірили|знайшли|виявили|врятували) (?:(?:[а-яіїєґ’ʼ'-]+|\d+) ){0,3}(?:будинок|будівл|приміщення|осеред|люд|чоловіка|жінку|дитину|дітей|зникл)\p{L}*`;
+const thermalRescue=new RegExp(String.raw`(?<!\p{L})(?:${thermalTool} ${thermalAction}|${thermalAction} ${thermalTool})(?!\p{L})`,'iu');
+const englishSearch=/(?<!\p{L})firefighters (?:used (?:a )?thermal (?:imaging camera|camera|drone|imaging) to (?:locate|find|rescue)|(?:located|found|rescued)) (?:a|one|two|three|\d{1,2}) (?:missing )?(?:people|persons?|residents?|children|child|man|woman)(?!\p{L})/iu;
+const germanInspection=/(?<!\p{L})(?:Feuerwehr (?:kontrollierte|überprüfte|untersuchte) (?:das Gebäude|das Haus|die Wohnung) mit (?:einer |der )?(?:Drohne mit )?Wärmebildkamera|Drohne mit Wärmebildkamera kam zum Einsatz, um (?:mögliche )?(?:weitere )?Brandherde aufzuspüren)(?!\p{L})/iu;
+function serviceTechnology(line,origin){
+  if(!serviceDevice.test(line) || /(?:^|[^\p{L}])(?:nie|rzekomo|jakoby|може|могли|начебто|навчальн\p{L}*|макет|nicht|kein\p{L}*|angeblich|übung|training|drill|reportedly|allegedly|hoax|fake)(?!\p{L})/iu.test(line))return false;
+  if(/(?:фахівці ДСНС|рятувальники|представники ДСНС) ознайомилися з (?:\p{L}+ ){0,2}обладнанням для (?:захисних споруд|укриттів)/iu.test(line))return true;
+  if(searchInPolish.test(line))return true;
+  if(germanInspection.test(line))return true;
+  const search=englishSearch.exec(line);
+  if(search)return / used /iu.test(search[0]) || /^ (?:using|with) (?:a )?thermal (?:imaging camera|camera|drone|imaging)(?!\p{L})/iu.test(line.slice(search.index+search[0].length));
+  const action=thermalRescue.exec(line);
+  if(action){
+    const before=line.slice(0,action.index);
+    return /(?<!\p{L})(?:у ДСНС|рятувальники|пожежники|вогнеборці)\s+$/iu.test(before)
+      || origin==='dsns' && !before.trim();
+  }
+  if(origin!=='dsns' && !/(?<!\p{L})ДСНС(?!\p{L})/iu.test(line))return false;
+  return /(?:застосунок|додаток) (?:[«“"][^»”"]{1,40}[»”"] )?(?:інформує|попереджає|сповіщає) про (?:небезпечні |стихійні |та |й )*(?:погодні|метеорологічні) явища/iu.test(line)
+    || /(?:застосунок|додаток) [«“"]?(?:112 Ukraine|цеПогода)[»”"]? (?:отримав (?:важливі )?оновлення|оновлено)(?!\p{L})/iu.test(line);
+}
+export function innovationQuote(post){
+  const lines=passages(post);
+  if(lines.some(line=>/спростувал|спростовує|фейк|неправдива інформація/iu.test(line)))return;
+  const single=lines.find(line=>(innovation.test(line) || deployedRobot(line) || serviceTechnology(line,post.origin)) && !unconfirmed.test(line));
+  if(single)return single;
+  // Only pair a crew statement and an immediate equipment list within
+  // one body paragraph. Never infer context from the title or another post.
+  const body=articleFields(post,false).join('\n');
+  if(!rescueRobot.test(body))return;
+  for(const paragraph of body.split(/[\r\n;]/u)){
+    const sentences=paragraph.trim().split(/(?<=[.!?])[ \t]+/u);
+    for(let i=1;i<sentences.length;i++){
+      const line=sentences[i];
+      if(!/^Залучили[ \t]+/iu.test(line) || !fireCrew.test(sentences[i-1]))continue;
+      const device=rescueRobot.exec(line);
+      if(!device || !equipmentList.test(line.slice('Залучили'.length,device.index).trim()))continue;
+      const quote=sentences[i-1]+' '+line;
+      if(!unconfirmed.test(quote) && deployedRobot(quote))return quote;
+    }
+  }
+}
+
+// Group only the examples. Keep every independent publication in the totals.
+function deploymentKey(p,body){
+  const city=body.match(/(?<!\p{L})[УуВв]\s+([А-ЯІЇЄҐ][а-яіїєґ’'-]{2,})/u)?.[1];
+  const times=[...new Set(body.match(/(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)/g))].sort();
+  if(city && times.length>=2)return JSON.stringify([p.publicationDay,city,times]);
+  return JSON.stringify([p.publicationDay,body.toLowerCase().replace(/\s+/g,' ').trim()]);
+}
+
+// Literal public feedback is separate from TypeSafe sentiment. Require the
+// action and its target in the same sentence; never infer it from casualties.
+const thanks=/(?<!\p{L})(?:дякую|дякуємо|подякува(?:в|ла|ли|ло)|вислови(?:в|ла|ли|ло) подяку) (?:працівникам |фахівцям |рятувальникам |співробітникам |бійцям )?(?:ГУ )?ДСНС(?!\p{L})/iu;
+const complaint=/(?<!\p{L})(?:поскаржи(?:вся|лася|лись|лися)|подали скаргу|подав скаргу|подала скаргу) на (?:бездіяльність|дії|роботу|реагування) (?:працівників |рятувальників |підрозділів )?(?:ГУ )?ДСНС(?!\p{L})/iu;
+export function publicFeedback(post){
+  if(!credible(post))return;
+  const body=articleFields(post).join('\n');
+  if(!/дяку|подяк|скар/iu.test(body))return;
+  let result;
+  for(const quote of passages(post)){
+    if(unconfirmed.test(quote) || /жарт|іроні|сарка|запереч|помилков|маніпуляц/iu.test(quote))continue;
+    const praise=thanks.test(quote), criticism=complaint.test(quote);
+    if(!praise && !criticism)continue;
+    const key=praise?'publicThanks':'publicComplaints';
+    if((praise && criticism) || (result && result.key!==key))return;
+    if(quote.length<=360)result??={key,quote};
+  }
+  return result;
+}
+const targetedRequest=/(?<!\p{L})(?:надісла(?:в|ли|ла|но)|направи(?:в|ла|ли)|скерува(?:в|ла|ли)|подали|подала|подав)\s+(?:(?:журналістськ|інформаційн)(?:ий|і)\s+)?запит(?:и)?\s+(?:до\s+)?(?:(?:ГУ|Головного управління|обласного управління)\s+)?ДСНС(?!\p{L})/iu;
+export function correspondenceQuote(post){
+  return passages(post).find(line=>targetedRequest.test(line) && !unconfirmed.test(line));
+}
+
+export function archiveReport(snapshot,analysis,selection,now=new Date(),sources=[],commentEvidence=null) {
+  const {period,platform,region,dsns}=selection, end=now.getTime();
+  const hours={'24h':24,'48h':48,'7d':168,'30d':720};
+  const start=period==='all'?null:period==='today'?startOfKyivDay(now):end-hours[period]*3600000;
+  // The same archive identity can be visible in both feed views. Count the
+  // latest non-sample row once, without modifying the verified source record.
+  const isMedia=mediaLookup(sources), registered=registeredNotices(sources);
+  const originalById=new Map(uniqueArchivePosts(snapshot.items).map(p=>[p.id,p]));
+  const posts=[...originalById.values()].filter(p=>{
+    if(p.sample || (platform!=='all' && platform!==p.platform) || (region!=='all' && region!==p.region) || (dsns && p.origin!=='dsns')) return false;
+    const t=publicationTime(p.published_at || p.publishedAt);
+    return Number.isFinite(t) ? t<=end && (start===null || t>=start) : start===null;
+  }).map(item=>({...toPost(item),media:isMedia(item)}));
+  const orderTime=p=>{const t=publicationTime(p.publishedAt);return Number.isFinite(t)?t:-Infinity;};
+  posts.sort((a,b)=>orderTime(b)-orderTime(a)||a.id.localeCompare(b.id));
+  const summary=enrichSummary({postsByDay:[]},posts,analysis);
+  const {positive,neutral,negative}=summary.sentiment, classified=summary.ai.sentimentClassified;
+  const percent=n=>classified?Math.round(1000*n/classified)/10:null;
+  const evidence={informationNotices:[],civilNotices:[],top:[],positive:[],negative:[],critical:[],complaints:[],resonance:[],innovation:[],partners:[],civilEmergencies:[],officialCorrections:[],civilResponse:[]};
+  evidence.publicThanks=[];evidence.publicComplaints=[];
+  const narratives={positive:new Map(),negative:new Map()};
+  const informationRisks=[],reputationRisks=[];
+  const flagCoverage={critical:0,complaint:0,resonance:0,criticism:0};
+  let mediaMentions=0, mediaArticles=0, reachLowerBound=null;
+  const origins={general:0,dsns:0,unknown:0};
+  const reportTopics=new Map();
+  const addTopic=(topic,p,verified)=>{
+    const group=reportTopics.get(topic) || {topic,count:0,post_id:p.id,verified:false};
+    if(verified && !group.verified){group.post_id=p.id;group.verified=true;}
+    group.count++;
+    reportTopics.set(topic,group);
+  };
+  const speakers=new Map();
+  const videoSentiment={positive:0,neutral:0,negative:0};
+  const videoChannels=new Map();
+  const correspondence=[],negativeVideos=[],primary=[],other=[];
+  const deployments=new Set();
+  let knownInteractions=0, measuredPosts=0, negativeMedia=0, mediaWithTone=0;
+  let rebuttals=0, declarations=0;
+  const topicPosts=new Map(), platforms=new Map(), platformMetrics=Object.create(null);
+  const observedComments=Object.create(null);
+  for(const p of posts) {
+    origins[p.origin]++;
+    const archived=commentEvidence?.get(p.id);
+    let observed=0;
+    if(archived)for(const at of archived.values())if(at<=end && (start===null || at>=start))observed++;
+    const commentFloor=observed>p.commentsCount;
+    const comments=Math.max(p.commentsCount,observed);
+    if(commentFloor)observedComments[p.id]=observed;
+    platforms.set(p.platform,(platforms.get(p.platform)||0)+1);
+    const row=platformMetrics[p.platform] ||= {posts:0,likes:{known:0,total:0},comments:{known:0,total:0},
+      shares:{known:0,total:0},views:{known:0,total:0}};
+    row.posts++;
+    // Sorted newest first. An uncertain publisher can contribute to the
+    // volume but cannot serve as the source of the latest publication.
+    const raw=originalById.get(p.id);
+    if(!row.last_post_id && raw.source_match!=='search_query_only' && raw.capture_mode!=='search_preview'
+        && Number.isFinite(publicationTime(p.publishedAt)))row.last_post_id=p.id;
+    if(p.likesKnown || p.commentsKnown || commentFloor){
+      knownInteractions+=p.likes+comments;
+      measuredPosts++;
+    }
+    if(p.platform==='youtube' && p.sourceName && p.sourceName!==p.platform)
+      videoChannels.set(p.sourceName,(videoChannels.get(p.sourceName)||0)+1);
+    for(const [key,value,known] of [['likes',p.likes,p.likesKnown],['comments',comments,p.commentsKnown||commentFloor],
+      ['shares',p.shares,p.sharesKnown],['views',p.views,p.viewsKnown]]) {
+      if(known){row[key].known++;row[key].total+=value;}
+    }
+    if(commentFloor)row.comments.lower_bound=true;
+    if(p.reachKnown)reachLowerBound=Math.max(reachLowerBound??0,p.reach);
+    const a=assessment(analysis,p.id);
+    // Assess only the original publication. Interface labels and search
+    // previews cannot stand in for a publisher's own wording.
+    const body=articleFields(raw).join('\n');
+    const usable=credible(raw) && /\p{L}/u.test(body);
+    const mentions=dsnsMention.test(body);
+    const media=p.media;
+    if(media){
+      mediaArticles++;
+      if(mentions)mediaMentions++;
+    }
+    for(const [key,{role,name}] of (usable?attributedSpeakers(raw):[])){
+      const speaker=speakers.get(key) || {role,name,count:0,ids:[],reach_lower_bound:null};
+      if(p.reachKnown)speaker.reach_lower_bound=Math.max(speaker.reach_lower_bound??0,p.reach);
+      speaker.count++;
+      // Daily selection still has to reject previews, unrelated speeches
+      // and explicitly excluded posts before picking five source links.
+      if(period==='24h' || speaker.ids.length<5)speaker.ids.push(p.id);
+      speakers.set(key,speaker);
+    }
+    const subject=a?.topic?.value;
+    const relevant=a?.relevance?.value !== false &&
+      (p.origin==='dsns' || mentions || a?.relevance?.value===true);
+    // toPost() adds interface notices even when the publisher provided no
+    // content. Such records count as posts but cannot displace real examples.
+    const examples=relevant?primary:other;
+    if(examples.length<10 && usable && a?.relevance?.value!==false)
+      examples.push(p.id);
+    // Use attributed civil-protection notices and official corrections only.
+    const emergencyService=/МЧС (?:России|РФ)|МЧС Москв/iu.test(p.sourceName);
+    if(usable && a?.relevance?.value!==false && emergencyService && /павод|затоплен|подтоплен|наводнен|пожар|эвакуаци/iu.test(body)){
+      const response=passages(raw).some(line=>/в результате обстрела|после обстрела|после атаки/iu.test(line) &&
+        /эвакуировали|оказали помощь|спасли людей|потушили пожар/iu.test(line) && !/не |якобы|[?]/iu.test(line));
+      const group=response?evidence.civilResponse:evidence.civilEmergencies;
+      if(group.length<(response?2:5))group.push(p.id);
+    }
+    const source=usable?registered(raw):'';
+    const counterDisinformation=source==='https://t.me/centercounteringdisinformation' || source==='https://t.me/spravdi';
+    if(usable && a?.relevance?.value!==false && evidence.civilNotices.length<3 && (p.origin==='dsns' || media) &&
+        evacuation.test(body) && noticeQuote(raw,'civilNotices'))evidence.civilNotices.push(p.id);
+    if(usable && relevant){
+      const official=p.origin==='dsns' || (mentions && (counterDisinformation || source==='https://t.me/mvs_ukraine'));
+      if(official && /(?:спростовуємо|спростувала|спростували) (?:цю |поширену )?(?:неправдиву інформацію|фейк)|ця інформація не відповідає дійсності|(?:це|інформація є) (?:— )?фейк(?!\p{L})/iu.test(body) &&
+          !/не спростув|не спростов|це (?:— )?фейк\?/iu.test(body)){
+        rebuttals++;
+        if(/пропаганд|ворож.{1,12}медіа|російськ.{1,12}(?:медіа|канал)/iu.test(body) && evidence.officialCorrections.length<3)evidence.officialCorrections.push(p.id);
+      }
+      if(/(?:електронн.{1,4}|щорічн.{1,4}) деклараці|деклараці.{1,4} (?:про доходи|посадов)/iu.test(body))declarations++;
+      if(correspondence.length<3 && (/(?:інформаційн(?:ий|ого|і) запит|звернення громадян|письмове звернення|запит на публічну інформацію)/iu.test(body) ||
+          (/запит/iu.test(body) && correspondenceQuote(raw))))
+        correspondence.push(p.id);
+      if(a?.sentiment?.value==null && (evidence.publicThanks.length<8 || evidence.publicComplaints.length<8)){
+        const feedback=publicFeedback(raw);
+        if(feedback && evidence[feedback.key].length<8 &&
+            !(feedback.key==='publicComplaints' && a?.complaint?.value===false) &&
+            !(feedback.key==='publicThanks' && a?.complaint?.value===true))evidence[feedback.key].push(p.id);
+      }
+    }
+    // Prioritize a service-specific correction without using up one of
+    // the separate slots for general information notices.
+    if(counterDisinformation && a?.relevance?.value!==false && evidence.informationNotices.length<3 &&
+        !evidence.officialCorrections.includes(p.id) && noticeQuote(raw,'informationNotices'))
+      evidence.informationNotices.push(p.id);
+    // International coverage often names a local rescue service rather than DSNS.
+    const civilProtection=relevant || germanInspection.test(body) || /рятувальник|вогнебор|пожежник|пожежн.{0,10}служб|цивільн.{0,8}захист|firefighters?|fire (?:and rescue )?service/iu.test(body);
+    if(usable && a?.relevance?.value!==false){
+      // Topic totals include every matching publication. The card limits
+      // below and grouping of duplicate stories only affect the examples.
+      const delivery=(civilProtection || subject==='partners') && completedTransfer.test(body)
+        && partnerDelivery(raw,subject==='partners');
+      const robot=rescueRobot.test(body);
+      const search=searchInPolish.test(body);
+      const techCandidate=civilProtection || robot || search || subject==='innovation';
+      const quote=techCandidate && (robot || innovation.test(body) || serviceDevice.test(body)) && innovationQuote(raw);
+      const deployment=quote && robot && deployedRobot(quote);
+      const technology=deployment || (civilProtection || subject==='innovation' || searchInPolish.test(quote||'')) &&
+        (quote || (subject==='innovation' && !innovation.test(body) && !robot && !serviceDevice.test(body)));
+      const match=literalTopics.find(([topic,pattern])=>pattern.test(body) &&
+        (topic!=='rescue' || civilProtection || rescueOperation.test(body)));
+      if(Object.hasOwn(topicLabels,subject))addTopic(subject,p,true);
+      else if(match)addTopic(match[0],p,false);
+      else if(delivery)addTopic('partners',p,false);
+      else if(technology)addTopic('innovation',p,false);
+
+      if(delivery && evidence.partners.length<5)evidence.partners.push(p.id);
+      if(technology && evidence.innovation.length<5){
+        const key=deployment?deploymentKey(p,body):null;
+        if(!key || !deployments.has(key))evidence.innovation.push(p.id);
+        if(key)deployments.add(key);
+      }
+    }
+    if(!a) continue;
+    for(const field of ['critical','complaint','resonance']){
+      if(typeof a[field]?.value==='boolean')flagCoverage[field]++;
+    }
+    if (p.platform==='youtube' && Object.hasOwn(videoSentiment,a.sentiment?.value)) videoSentiment[a.sentiment.value]++;
+    const tone=a.sentiment?.value, topic=a.topic?.value;
+    // TypeSafe sentiment is explicitly about DSNS. An urgent threat is a
+    // separate flag; it must never become criticism in the weekly report.
+    if(['positive','neutral','negative','not_applicable'].includes(tone))flagCoverage.criticism++;
+    if(media && ['positive','neutral','negative'].includes(tone)){
+      mediaWithTone++;
+      if(tone==='negative')negativeMedia++;
+    }
+    if(tone==='negative' && p.platform==='youtube' && negativeVideos.length<3)negativeVideos.push(p.id);
+    if(Object.hasOwn(narratives,tone)){
+      // Do not lose assessed examples without a subject, even if they fall
+      // outside the five most recent individual items for this sentiment.
+      const key=Object.hasOwn(topicLabels,topic)?topic:'unclassified';
+      const bucket=narratives[tone], item=bucket.get(key) || {topic:key,count:0,post_id:p.id};
+      item.count++;bucket.set(key,item);
+    }
+    if(['high','medium'].includes(a.risk?.value) && informationRisks.length<5)informationRisks.push(p.id);
+    // General information risks and urgent events do not establish a risk to
+    // DSNS's reputation. Keep only applicable complaints or assessed criticism.
+    const dsnsTone=['positive','neutral','negative'].includes(tone);
+    if(dsnsTone && (a.complaint?.value===true || tone==='negative' && ['high','medium'].includes(a.risk?.value)) &&
+      reputationRisks.length<5)reputationRisks.push(p.id);
+    if(Object.hasOwn(topicLabels,topic) && !topicPosts.has(topic)) topicPosts.set(topic,p.id);
+    const matches={top:a.relevance?.value,critical:a.critical?.value,complaints:a.complaint?.value,resonance:a.resonance?.value,
+      positive:a.sentiment?.value==='positive',negative:a.sentiment?.value==='negative'};
+    if(usable){
+      for(const [key,match] of Object.entries(matches))if(match===true && evidence[key].length<5)evidence[key].push(p.id);
+    }
+  }
+  return {
+    ...(period==='24h'?{daily:dailyContent(posts.map(p=>originalById.get(p.id)),selection,start,end,
+      snapshot.partial || snapshot.live_degraded,speakers.values(),id=>assessment(analysis,id))}:{}),
+    ...(snapshot.partial || snapshot.live_degraded ? {coverage:'partial'} : {}),
+    filters:{period,platform,region,dsns,start:start===null?null:start/1000,end:end/1000},
+    statistics:{posts:posts.length,origins,post_tone:summarizePostTone(posts,originalById),topic_count:reportTopics.size,media_mentions_lower_bound:mediaMentions,media_articles:mediaArticles,reach_lower_bound:reachLowerBound,video_sentiment:videoSentiment,
+      video_channels:[...videoChannels.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5).map(([name])=>name),
+      official_rebuttals:rebuttals,declaration_mentions:declarations,
+      negative_media:mediaWithTone?negativeMedia:null,known_interactions:measuredPosts?knownInteractions:null,assessed:summary.ai.assessed,
+      critical:flagCoverage.critical?summary.ai.critical:null,complaints:flagCoverage.complaint?summary.ai.complaints:null,
+      criticism:flagCoverage.criticism?negative:null,
+      resonance:flagCoverage.resonance?summary.ai.resonance:null,flag_coverage:flagCoverage,
+      positive,neutral,negative,sentiment_classified:classified,negative_percent:percent(negative),positive_neutral_percent:percent(positive+neutral),
+      sentiment_unclassified:summary.ai.sentimentUnclassified,unassessed:summary.ai.unassessed,
+      sentiment_not_applicable:summary.ai.sentimentNotApplicable,sentiment_unknown:summary.ai.sentimentUncertain,
+      engagement:!Object.keys(observedComments).length && posts.length && posts.every(p=>p.engagementKnown)?posts.reduce((n,p)=>n+p.likes+p.commentsCount,0):null},
+    narratives:Object.fromEntries(Object.entries(narratives).map(([tone,topics])=>[tone,
+      [...topics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic))])),
+    evidence:{...evidence,informationRisks,reputationRisks,correspondence,negativeVideos},topics:summary.topics.slice(0,5).map(t=>({topic:t.topic,count:t.count,post_id:topicPosts.get(t.topic)})),
+    speakers:[...speakers.values()].map(s=>({...s,ids:s.ids.slice(0,5)})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'uk')),
+    daily_topics:[...reportTopics.values()].sort((a,b)=>b.count-a.count || a.topic.localeCompare(b.topic)).slice(0,5),
+    recent:[...primary,...other].slice(0,10),platforms:[...platforms].map(([platform,posts])=>({platform,posts})),
+    observed_comments:observedComments, platform_metrics:platformMetrics, generated_at:now.toISOString(),status:'draft',note:'Показники розраховано за публікаціями архіву. Оцінки TypeSafe враховано лише для перевірених версій публікацій.'
+  };
+}

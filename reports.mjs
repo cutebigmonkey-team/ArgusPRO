@@ -7,6 +7,30 @@ import {publicationTime} from './analytics-date.mjs';
 const REVIEW = '—';
 const PERIODS = Object.freeze({daily:'24h'});
 
+// datetime-local supplies a wall clock without an offset. Interpret it in
+// Kyiv even on a device abroad. A DST gap or overlap is not a unique instant.
+const kyivClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+export function kyivReportCutoff(value,now=new Date()){
+  if(!value)return now;
+  const wall=Date.parse(value+'Z');
+  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?$/.test(value) || !Number.isFinite(wall) ||
+     !new Date(wall).toISOString().startsWith(value))throw new Error('Укажіть повну дату й час за Києвом.');
+  const local=at=>{
+    const p=Object.fromEntries(kyivClock.formatToParts(at).map(({type,value})=>[type,Number(value)]));
+    return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second);
+  };
+  const candidates=new Set();
+  for(const day of [wall-86400000,wall+86400000]){
+    const instant=wall-(local(day)-day);
+    if(local(instant)===wall)candidates.add(instant);
+  }
+  if(candidates.size!==1)throw new Error('Під час переведення годинника цей час пропущено або він повторюється. Виберіть іншу годину.');
+  const end=new Date([...candidates][0]);
+  if(end>now)throw new Error('Кінець періоду не може бути в майбутньому.');
+  return end;
+}
+
 // Match the registry fields used for media attribution. Ignore health,
 // polling timestamps and other unrelated changes to a source.
 function reportSourceRevision(sources){
@@ -133,7 +157,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           try {return await waitForReport(read(),10000,signal);}
           catch(error){signal?.throwIfAborted();if([401,403].includes(error.status))throw error;return null;}
         };
-        let feedPromise,finished=false;
+        let feedPromise,previewPromise,finished=false;
         const partialInputs=async(full,readError)=>{
           feedPromise??=Promise.all([
             optional(()=>drive.readRecentFeed?.()),optional(()=>recentForSession?.()),
@@ -143,14 +167,17 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
           const [recent,session,hot,tail,compact]=await feedPromise;
           if(!current())throw new Error('Сеанс завершено.');
           const snapshot=previewRows(full,fromWorkspace()?.snapshot,compact,recent,session,hot,tail);
-          if(!snapshot.items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
-          return withScores({snapshot,analysis:null});
+          // Owner-verified receipts can carry the exact archived publication
+          // even if the compact index and both feed projections are offline.
+          const result=await withScores({snapshot,analysis:null});
+          if(!result.snapshot.items.length)throw readError || new Error('Не вдалося завантажити архів для довідки.');
+          return result;
         };
         // Render an interim draft during a slow replay. Only the verified
         // archive can produce a complete draft. A fast read skips the preview.
         const timer=onPreview && setTimeout(async()=>{
           try{
-            const preview=await partialInputs();
+            const preview=await (previewPromise=partialInputs());
             if(!finished && current())await onPreview(preview);
           }catch(error){
             if(!finished && current() && [401,403].includes(error.status))onUnauthorized(error);
@@ -193,9 +220,10 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
               return snapshot && !snapshot.live_degraded && !snapshot.partial ? scoredFull(snapshot) : null;
             };
             let partial;
-            try{partial=await partialInputs(null,readError);}
+            try{partial=await (previewPromise || partialInputs(null,readError));}
             catch(error){
-              if(error!==readError)throw error;
+              signal?.throwIfAborted();
+              if([401,403].includes(error.status))throw error;
               partial={snapshot:{items:[],partial:true},analysis:null};
             }
             return {...partial,completeArchive,warning:['Часткова довідка. Повний архів продовжує завантажуватися.',partial.warning].filter(Boolean).join(' ')};
@@ -235,7 +263,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
       const evidence=new Map(), reads=new AbortController();
       const active=signal?AbortSignal.any([signal,reads.signal]):reads.signal;
       try {
-        await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence),8000,active);
+        await waitForReport(readReportComments(drive,source.snapshot.items,now,active,evidence,PERIODS.daily),8000,active);
       }catch(error){
         signal?.throwIfAborted();
         if([401,403].includes(error.status)){
@@ -256,7 +284,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
 
 export function createReportsController(loadInputs, reportSources = () => []) {
   let snapshot=null, analysis=null, session=0, mountedTitle, generated=null;
-  let completeInput=null, resumeFromWorkspace=null, draft=null;
+  let completeInput=null, resumeFromWorkspace=null, draft=null, cutoffValue='';
   const staleScores=candidate=>{
     const prior=Date.parse(generated.inputs.analysis?.updated_at),next=Date.parse(candidate.analysis?.updated_at);
     return Number.isFinite(prior) && Number.isFinite(next) && next<prior;
@@ -266,12 +294,18 @@ export function createReportsController(loadInputs, reportSources = () => []) {
     return reportScoreRevision(candidate,cutoff)!==generated.scoreRevision;
   };
   const refreshInputs=(ready,cutoff)=>{
-    if(!ready || ready.completeAt<cutoff.getTime())return null;
+    // A historical period does not make a pre-click archive fresh enough
+    // to promote a partial read to a complete, approvable document.
+    if(!ready || ready.completeAt<Date.parse(generated.report.generated_at))return null;
     const prior=generated.inputs, next=ready.snapshot, before=prior.snapshot;
     if(next===before && ready.analysis===prior.analysis)return null;
     if(position(next)<position(before))return null;
     if(position(before)&&position(next)===position(before)&&digest(before)&&digest(next)!==digest(before))return null;
     if(before.partial || before.live_degraded)return ready;
+    // A workspace update can publish a partly read catalogue before its
+    // remaining scores arrive. Keep ratings on this exact snapshot only.
+    if(ready.analysis?.incomplete && next===before)
+      ready={...ready,analysis:recoverArchiveScores(next,prior,ready.analysis)};
     if(next!==before){
       if(!generated.changes.has(next))
         generated.changes.set(next,changedWindow(generated.recent.items,reportWindow(next,cutoff).items));
@@ -287,7 +321,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       if(completeInput || generated)resumeFromWorkspace?.();
     },
     isMounted() {return !!mountedTitle?.isConnected;},
-    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;session++;},
+    clear() {snapshot=null;analysis=null;generated=null;mountedTitle=null;completeInput=null;resumeFromWorkspace=null;draft=null;cutoffValue='';session++;},
     mount(main) {
       resumeFromWorkspace=null;
       const current=session;
@@ -303,6 +337,18 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       frame.setAttribute('sandbox','allow-same-origin allow-modals');preview.append(frame);
       grid.append(card,preview);main.append(grid);
       const button=(parent,label,fn)=>{const b=el('button','report-toolbar-btn',label);b.onclick=fn;parent.append(b);return b;};
+      card.style.cssText='flex-wrap:wrap;align-items:center;gap:10px';
+      const period=el('label','report-period','Кінець періоду (Київ) · без дати — останні 24 години');
+      period.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;min-width:0';
+      const cutoff=el('input','form-input');
+      cutoff.type='datetime-local';cutoff.step='1';cutoff.value=cutoffValue;
+      cutoff.style.cssText='width:auto;max-width:100%;min-width:0;min-height:44px;box-sizing:border-box';
+      period.append(cutoff);card.append(period);
+      const reset=button(card,'Останні 24 години',()=>{
+        cutoff.value=cutoffValue='';reset.hidden=true;
+      });
+      reset.hidden=!cutoffValue;
+      cutoff.oninput=()=>{cutoffValue=cutoff.value;reset.hidden=!cutoffValue&&!cutoff.validity.badInput;};
       let active=null, editable=false, ready=false, request=0, previewSize;
       let userDraft=false;
       let editRevision=0, generationRequest=null, latestGeneration=null;
@@ -310,7 +356,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         if(userDraft && ready && active)
           draft={html:frame.contentDocument.documentElement.outerHTML,status:active.status,edited:active.edited};
       };
-      const incomplete=()=>!!active && !active.manual && !!(active.interim || active.snapshot.partial ||
+      const incomplete=()=>!!active && !active.manual && !!(!active.report.statistics.posts || active.interim || active.snapshot.partial ||
         active.snapshot.live_degraded || active.report.coverage==='partial');
       const updateActions=()=>{
         const pending=!ready || !active || incomplete();
@@ -391,11 +437,19 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           generationRequest.abort(new Error('Генерацію скасовано.'));
           return;
         }
+        let now;
+        const requestedAt=new Date();
+        try{
+          if(!resumeCutoff && !cutoff.reportValidity())return;
+          now=resumeCutoff || kyivReportCutoff(cutoff.value,requestedAt);
+        }catch(error){notice.textContent=error.message;return;}
         const controller=new AbortController();
         latestGeneration?.abort();
         latestGeneration=generationRequest=controller;
         generateButton.textContent='Скасувати генерацію';
-        const revision=editRevision,now=resumeCutoff || new Date(),initialComplete=completeInput;
+        cutoff.disabled=reset.disabled=true;
+        const revision=editRevision,initialComplete=completeInput;
+        const generatedAt=resumeCutoff?generated.report.generated_at:requestedAt.toISOString();
         const valid=()=>!controller.signal.aborted && current===session && title.isConnected && editRevision===revision;
         const getCurrent=()=>valid()?{snapshot,analysis}:null;
         notice.textContent='Завантаження…';
@@ -417,7 +471,9 @@ export function createReportsController(loadInputs, reportSources = () => []) {
             const sources=reportSources(), recent=reportWindow(inputs.snapshot,now);
             const selection={period:PERIODS.daily,platform:'all',region:'all',dsns:false};
             const report=archiveReport(recent,inputs.analysis,selection,now,sources,inputs.commentEvidence);
-            const doc=fillReport(dailyDoc.cloneNode(true),'daily',report,recent,inputs.analysis);
+            // The generation timestamp is independent of a historical cutoff.
+            report.generated_at=generatedAt;
+            const doc=report.statistics.posts?fillReport(dailyDoc.cloneNode(true),'daily',report,recent,inputs.analysis):null;
             const next=begin();draft=null;
             generated={inputs,recent,changes:new WeakMap(),report,doc,interim,scoreRevision:reportScoreRevision(inputs,now),
               sourceRevision:reportSourceRevision(sources)};
@@ -430,7 +486,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           // keeping its original 24-hour window.
           resumeFromWorkspace=()=>{
             const ready=completeInput;
-            if(!valid() || !generated || generated.report.generated_at!==now.toISOString())return;
+            if(!valid() || !generated || generated.report.generated_at!==generatedAt)return;
             const prior=generated;
             const upgrade=refreshInputs(ready,now);
             if(!upgrade && prior.sourceRevision===reportSourceRevision(reportSources()))return;
@@ -448,7 +504,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           };
           const preview=async inputs=>present(await template,inputs,true);
           const [doc,inputs]=await Promise.all([template,resumeCutoff?null:
-            loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),90000,controller.signal):getCurrent()]);
+            loadInputs?waitForReport(loadInputs(getCurrent,true,preview,controller.signal,now),100000,controller.signal):getCurrent()]);
           finalized=true;
           if(valid()){
             if(resumeCutoff)resumeFromWorkspace?.();
@@ -475,6 +531,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         }} finally {
           finalized=true;
           generationRequest=null;
+          cutoff.disabled=reset.disabled=false;
           generateButton.textContent='Згенерувати довідку';
         }
       };
@@ -482,9 +539,16 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         approve.textContent='Затвердити та завантажити';
         const {inputs,report,doc}=generated;
         const digest=inputs.snapshot.snapshot_sha256 || inputs.analysis?.snapshot_sha256 || null;
-        const html=draft?.html||doc.documentElement.outerHTML;
         active={report,snapshot:inputs.snapshot,interim:generated.interim,digest,status:draft?.status||'draft'};
         userDraft=!!draft;
+        if(!report.statistics.posts){
+          notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':
+            (inputs.snapshot.partial || inputs.snapshot.live_degraded)?
+              (inputs.warning || 'Повний архів недоступний. У завантаженій частині за цей період публікацій немає.'):
+              'За обрані 24 години в архіві немає публікацій. Виберіть інший час або оновіть архів.';
+          return;
+        }
+        const html=draft?.html||doc.documentElement.outerHTML;
         show(new DOMParser().parseFromString(html,'text/html'),seq);
         notice.textContent=generated.interim?'Часткова довідка. Завантажуємо повний архів…':inputs.warning||(inputs.analysis?.incomplete?'Завантажено частину перевірених оцінок.':'');
         if(incomplete())notice.textContent+=(notice.textContent?' ':'')+'Друк і затвердження стануть доступні після завантаження повного архіву.';
@@ -532,7 +596,8 @@ export function createReportsController(loadInputs, reportSources = () => []) {
         const artifact={format:'argus-reviewed-report-v1',status:'approved',approved_at:new Date().toISOString(),
           snapshot_sha256:active.digest,report:active.report,html:doc.documentElement.outerHTML,
           sources:uniqueArchivePosts(active.snapshot.items).filter(p=>sourceIds.has(p.id))
-            .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at,text:p.text})),
+            .map(p=>({id:p.id,url:safeUrl(p.url),published_at:p.published_at || p.publishedAt,
+              text:[p.text,p.content,p.title].find(value=>typeof value==='string'&&value.trim())})),
           unresolved_fields:[...doc.querySelectorAll('[data-review="true"]')].filter(e=>!e.closest('[hidden]') && e.getClientRects().length).map(e=>e.dataset.reportField||e.className)};
         const url=URL.createObjectURL(new Blob([JSON.stringify(artifact,null,2)],{type:'application/json'}));
         const a=el('a');a.href=url;a.download='argus-report-reviewed.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -546,7 +611,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
       // its original period cutoff without rereading the archive or the provider.
       if(generated){
         resumeFromWorkspace=()=>{
-          const cutoff=new Date(generated.report.generated_at);
+          const cutoff=new Date(generated.report.filters.end*1000);
           if(current!==session || !title.isConnected || draft || generationRequest || !Number.isFinite(cutoff.getTime()))return;
           if(generated.sourceRevision===reportSourceRevision(reportSources()) && !refreshInputs(completeInput,cutoff))return;
           void generate(cutoff);
