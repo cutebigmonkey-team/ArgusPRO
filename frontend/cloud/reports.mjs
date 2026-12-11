@@ -667,7 +667,7 @@ export function createReportsController(loadInputs, reportSources = () => []) {
           ...Object.values(active.report.evidence).flat(),
           ...(active.report.topics||[]).map(t=>t.post_id),
           ...(active.report.daily_topics||[]).map(t=>t.post_id),
-          ...(active.report.statistics.mention_coverage?.media_examples||[]),
+          ...(active.report.statistics?.mention_coverage?.media_examples||[]),
           ...(active.report.speakers||[]).flatMap(s=>s.ids),
           ...Object.values(active.report.narratives||{}).flat().map(t=>t.post_id),
           ...(active.report.recent||[])]);
