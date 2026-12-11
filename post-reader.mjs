@@ -1,10 +1,6 @@
 import {safeUrl, toPost} from './workspace-data.mjs';
 
-const labels = new Map(Object.entries({
-  facebook:'Facebook', instagram:'Instagram', x:'X', twitter:'X', telegram:'Telegram',
-  youtube:'YouTube', threads:'Threads', tiktok:'TikTok', vk:'VK', ok:'OK', max:'MAX',
-  rutube:'RuTube', rss:'RSS', mailru:'Mail.ru', reddit:'Reddit', wordpress:'WordPress'
-}));
+import {platformLabel} from './catalog.mjs';
 const counters = [
   ['likes','likesKnown','Реакції','Reactions'],
   ['commentsCount','commentsKnown','Коментарі','Comments'],
@@ -193,7 +189,7 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     const panel = element('article','post-reader__panel');
     const head = element('header');
     const author = element('div','post-reader__author');
-    const platform = element('span','post-reader__platform',labels.get(preview.platform) || preview.platform || 'ARGUS');
+    const platform = element('span','post-reader__platform',platformLabel(preview.platform) || 'ARGUS');
     const source = element('h2');
     source.id = 'post-reader-source';
     dialog.setAttribute('aria-labelledby',source.id);

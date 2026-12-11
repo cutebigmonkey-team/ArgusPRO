@@ -1,4 +1,8 @@
 import {parseJson} from './json-parse.mjs';
+const brands=new Map(Object.entries({facebook:'Facebook',instagram:'Instagram',vk:'VK',x:'X',max:'MAX',rutube:'RuTube',
+  yandex:'Yandex',rss:'RSS',youtube:'YouTube',tiktok:'TikTok',telegram:'Telegram',threads:'Threads',ok:'OK',mailru:'Mail.ru',
+  twitter:'X',website:'Сайти',whatsapp:'WhatsApp',gdelt:'GDELT',wordpress:'WordPress',reddit:'Reddit'}));
+export const platformLabel=id=>brands.get(id)??(typeof id==='string'?id.charAt(0).toUpperCase()+id.slice(1):'');
 export const FORMAT = 'argus-drive-catalog-v1';
 export const fileId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(value);
 export function captureLabel(item) {

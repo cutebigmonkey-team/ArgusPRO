@@ -439,10 +439,20 @@ const platformResponses=new Map();
 let startupSelectedPlatform='';
 function requestSelectedPlatform(current,platform) {
   if(!drive.hasPlatformFeed(platform))return;
-  void platformPreview.request(platform,()=>{
+  const pending=platformPreview.request(platform,()=>{
     if(current===generation&&platform===startupSelectedPlatform&&onFeedRoute()&&booted&&!readingOlder())redraw();
   },error=>{
     if(current===generation&&error?.status===401)ArgusCloud.logout(error.message);
+  });
+  // If the first page has no cursor, scrolling cannot request history. Give the
+  // verified lane first chance, then recover a missing, empty or stale short index.
+  if(!['facebook','instagram','vk','x','yandex'].includes(platform)||archiveDemanded)return;
+  void Promise.resolve(pending).then(()=>{
+    if(current!==generation||!initialFeedPending||archiveDemanded||platform!==startupSelectedPlatform||
+       !onFeedRoute()||location.hash==='#/dsns')return;
+    const lane=platformPreview.peek(platform);
+    if(!lane?.items.length || (lane.items.length<=50 && (lane.head?.last??0)<(startupFeedHead?.last??0)))
+      demandHistory();
   });
 }
 function currentPlatformIndex(platform) {

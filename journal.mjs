@@ -130,7 +130,7 @@ export function createJournal() {
 // caller's loader verifies each immutable page's SHA before decoding it.
 // Journal arrival order is not publication order: late historical imports
 // never belong in the first screen.
-const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube']);
+const STARTUP_FILTER_PLATFORMS=new Set(['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube','yandex']);
 export const hasPlatformFeed=platform=>STARTUP_FILTER_PLATFORMS.has(platform);
 const SOURCE_TIME=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 

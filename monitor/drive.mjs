@@ -763,6 +763,20 @@ export async function readCommentsPage(page) {
 }
 const MAX_RESERVED_HANDLES=new Set(['join','chat','share','login','auth','bot','download','profile','settings',
   'help','account','channels','messages','search','invite','start','channel','web']);
+const DZEN_RESERVED=new Set(['news','video','shorts','search','feed','profile','login','id','settings','help','media','authors']);
+function yandexAddress(u,host) {
+  const path=u.pathname.replace(/\/$/,'').toLowerCase();
+  const dzen=host==='dzen.ru'||host==='zen.yandex.ru';
+  const allowed=dzen
+    ? (/^\/[a-z0-9_][a-z0-9_.-]{1,79}$/.test(path)&&!DZEN_RESERVED.has(path.slice(1)))||
+      /^\/news\/rubric\/[a-z0-9_-]{2,50}$/.test(path)||/^\/id\/[a-f0-9]{24}$/.test(path)
+    : host==='yandex.ru'&&path==='/company/news';
+  if(!allowed||u.protocol!=='https:'||u.hash||
+      [...u.searchParams.keys()].some(k=>!/^(utm_|fbclid$|gclid$|yclid$)/i.test(k)))
+    throw new Error('Вкажіть https://yandex.ru/company/news, відкритий канал або рубрику новин Дзена без параметрів доступу.');
+  const key=(dzen?'dzen.ru':'yandex.ru')+path;
+  return {platform:'yandex',url:'https://'+key,key};
+}
 export function sourceAddress(value) {
   let u;
   try {u=new URL(value);} catch {throw new Error('Вкажіть повну публічну адресу джерела.');}
@@ -776,6 +790,7 @@ export function sourceAddress(value) {
     'youtu.be':'youtube','instagram.com':'instagram','x.com':'x','twitter.com':'x','threads.net':'threads',
     'threads.com':'threads','vk.com':'vk','vk.ru':'vk','ok.ru':'ok','tiktok.com':'tiktok','vm.tiktok.com':'tiktok',
     'vt.tiktok.com':'tiktok','reddit.com':'reddit','rutube.ru':'rutube'};
+  if(h==='yandex.ru'||/(^|\.)(?:dzen\.ru|zen\.yandex\.ru)$/.test(h))return yandexAddress(u,h);
   if(/(^|\.)max\.ru$/.test(h)) {
     const handle=p.match(/^\/([a-zA-Z0-9_][a-zA-Z0-9_-]{2,63})\/?$/)?.[1];
     if(h!=='max.ru'||!handle||u.hash||MAX_RESERVED_HANDLES.has(handle.toLowerCase())||/_bot$/i.test(handle)||

@@ -10,7 +10,7 @@ function applyPreferences() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyPreferences);
 import {coverageView,monitorHeadline} from './coverage.mjs';
 import {checkPublication} from './publication-check.mjs';
-import {filterItems,summarize,captureLabel} from './catalog.mjs';
+import {filterItems,summarize,captureLabel,platformLabel} from './catalog.mjs';
 const $=id=>document.getElementById(id), monitor=location.pathname.replace(/\/$/,'').endsWith('/monitor');
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 if(monitor) {
@@ -87,7 +87,7 @@ function sourceLink(url,label) {
   } catch{return null;}
 }
 function card(item) {
-  const el=node('article','','card'), title=node('h2',item.tool || item.platform);
+  const el=node('article','','card'), title=node('h2',item.tool || platformLabel(item.platform));
   if(item.sample) title.append(node('span','Тестовий матеріал','badge'));
   el.append(title,node('p',(item.published_at?'Опубліковано: ':'Виявлено: ')+stamp(item.published_at || item.discovered_at || item.observed_at),'meta'));
   if(captureLabel(item)) el.append(node('p',captureLabel(item),'badge'));
@@ -142,7 +142,7 @@ function card(item) {
 }
 function charts(summary) {
   $('charts').replaceChildren();
-  for(const [label,values] of [['За платформою',Object.entries(summary.platforms)],['За датою',Object.entries(summary.days).sort().slice(-14)]]) {
+  for(const [label,values] of [['За платформою',Object.entries(summary.platforms).map(([id,n])=>[platformLabel(id),n])],['За датою',Object.entries(summary.days).sort().slice(-14)]]) {
     const group=node('section','');group.append(node('h3',label));const max=Math.max(1,...values.map(([,v])=>v));
     for(const [name,value] of values) {const row=node('div','','bar'),meter=document.createElement('meter');meter.max=max;meter.value=value;meter.setAttribute('aria-label',name);row.append(node('span',name),meter,node('span',value));group.append(row);}
     $('charts').append(group);
@@ -185,7 +185,7 @@ function renderMonitor(report) {
     panel.append(node('p',`Активні джерела: ${total('active')} · Перевірені за годину: ${total('checked')} · Без успішної перевірки: ${total('without_success')} · Черга доставки: ${queue} · Черга помилок: ${live.dead_letters}`));
     panel.append(node('p','Остання успішна перевірка: '+(live.last_success?stamp(new Date(live.last_success*1000).toISOString()):'—')));
     for(const [platform,m] of Object.entries(live.platforms)) {
-      panel.append(node('h3',platform),node('p',`Нові за 1 / 5 / 15 / 60 хв: ${[1,5,15,60].map(n=>m.new[n]).join(' / ')} · Перевірено за годину: ${m.checked}/${m.active}`),
+      panel.append(node('h3',platformLabel(platform)),node('p',`Нові за 1 / 5 / 15 / 60 хв: ${[1,5,15,60].map(n=>m.new[n]).join(' / ')} · Перевірено за годину: ${m.checked}/${m.active}`),
         node('p',`Останні перевірки джерел · отримано ${m.received}, збережено нових ${m.saved}, дублікатів ${m.duplicates}, джерел із помилкою ${m.errors} · Затримка за годину, середня / p95: ${m.mean_seconds??'—'} / ${m.p95_seconds??'—'} с`));
     }
     const details=node('details','');details.append(node('summary','Остання перевірка кожного джерела'));
@@ -215,7 +215,7 @@ async function refresh() {
       const changed=archive.updated_at!==value.updated_at || archive.liveSequence!==value.liveSequence || !$('content').children.length;
       archive=value;const selected=$('platform').value;
       $('platform').replaceChildren(node('option','Усі платформи'));$('platform').firstChild.value='';
-      for(const name of Object.keys(summarize(archive.items).platforms).sort()) {const option=node('option',name);option.value=name;$('platform').append(option);}
+      for(const name of Object.keys(summarize(archive.items).platforms).sort()) {const option=node('option',platformLabel(name));option.value=name;$('platform').append(option);}
       $('platform').value=selected;if(changed)render();
     }
     $('status').textContent='Оновлено: '+stamp(monitor?(monitorHeadline(value)?.at||value?.updated_at):value?.updated_at);
