@@ -26,7 +26,7 @@ test('reader expands the exact verified post and retains verified zero counters'
 });
 
 test('reader excludes metadata, search snippets and longer fragments on every platform',()=>{
-  for(const platform of ['facebook','instagram','x','vk','max','ok','rss','telegram','youtube','threads','tiktok','rutube','mailru']){
+  for(const platform of ['facebook','instagram','x','vk','max','ok','rss','telegram','youtube','threads','tiktok','rutube','mailru','yandex']){
     for(const partial of [{capture_mode:'search_preview'},{processing_status:'metadata_only'},{text_may_be_truncated:true}]){
       const raw=item('chosen',{platform,...partial,title:'Preview',text:'x'.repeat(999)});
       const preview=toPost(raw);

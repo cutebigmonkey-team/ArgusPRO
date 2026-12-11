@@ -21,8 +21,8 @@ globalThis.window={isSecureContext:true,ARGUS_CLOUD_CONFIG:{authBaseUrl:'https:/
 globalThis.location={protocol:'https:',hostname:'fixture.invalid'};
 const drive=await import('./drive.mjs');
 
-test('MAX and RuTube platform feeds keep ownership, origin and analytics counts separate',async()=>{
-  for(const platform of ['max','rutube']){
+test('MAX, RuTube and Yandex platform feeds keep ownership, origin and analytics counts separate',async()=>{
+  for(const platform of ['max','rutube','yandex']){
     const other=platform==='max'?'rutube':'max';
     const general=row(platform+'-general',platform,1000);
     const unit=row(platform+'-unit',platform,2000,{origin:'dsns'});
@@ -141,10 +141,15 @@ test('existing platform route prefers authenticated dedicated page without globa
 function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
   const workspace=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
   const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
+  let historyReads=0;
   const context={
     URL,URLSearchParams,location:{hash:'#/feed'},generation:1,initialFeedPending:true,startupFeedBlocked:false,
-    archiveDemanded:false,booted:false,onFeedRoute:()=>true,scheduleChrome(){},demandHistory(){},feedUnread:{observe(){}},
-    drive:{hasPlatformFeed:drive.hasPlatformFeed,readPlatformFeed:async platform=>lanes.get(platform)},
+    archiveDemanded:false,booted:false,onFeedRoute:()=>true,scheduleChrome(){},
+    demandHistory(){context.archiveDemanded=true;historyReads++;},feedUnread:{observe(){}},
+    drive:{hasPlatformFeed:drive.hasPlatformFeed,readPlatformFeed:async platform=>{
+      const lane=lanes.get(platform);if(lane instanceof Error)throw lane;
+      return lane;
+    }},
     createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows,
     sources:[],control:{preferences:()=>({})},createWorkspaceData,liveWindow,
     startupFeedItems:index.items,startupFeedHead:index.head,response:()=>assert.fail('full archive still pending')
@@ -160,6 +165,7 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
   api.init(hot,journal);
   return {
     load:platform=>api.platformPreview.request(platform),
+    historyReads:()=>historyReads,
     page(platform='',origin='all',cursor=''){
       context.location.hash=origin==='dsns'?'#/dsns':'#/feed';
       const path='/api/posts?pagination=cursor&limit=50&origin='+origin+
@@ -169,8 +175,34 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
   };
 }
 
+test('a selected sparse feed recovers missing history once, without forcing a replay on initial load or navigation',async()=>{
+  const index=await drive.verifyRecentFeed(create({general:[row('latest','telegram')],dsns:[]},head(101)),now);
+  for(const platform of ['instagram','vk','facebook','x','yandex']){
+    const preview=row('public',platform);
+    const feed=async (entries,at)=>drive.verifyPlatformFeed(platform,create({general:entries,dsns:[]},head(at)),now);
+    const hot=await drive.verifyHotFeed(create({general:index.items,dsns:[],byPlatform:{[platform]:{general:[preview]}}},index.head),now);
+    for(const lane of [undefined,await feed([],101),await feed([preview],100),new Error('temporarily unavailable')]){
+      const lanes=new Map([[platform,lane]]);
+      const api=previewRoute(index,lanes,{hot});
+      assert.deepEqual(api.page().posts.map(p=>p.id),['latest']);
+      assert.equal(api.historyReads(),0);
+      assert.deepEqual(api.page(platform).posts.map(p=>p.id),['public']);
+      await api.load(platform);
+      api.page(platform);
+      await Promise.resolve();
+      assert.equal(api.historyReads(),1,platform);
+    }
+    const ready=previewRoute(index,new Map([[platform,await feed([preview],101)]]));
+    ready.page(platform);await ready.load(platform);
+    assert.equal(ready.historyReads(),0);
+    const changed=previewRoute(index,new Map());
+    changed.page(platform);changed.page();await changed.load(platform);
+    assert.equal(changed.historyReads(),0,'user switched back to the unfiltered feed');
+  }
+});
+
 test('an empty or lagging platform preview cannot hide a visible All posts result',async()=>{
-  for(const platform of ['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube']){
+  for(const platform of ['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube','yandex']){
     const fresh=row('fresh',platform);
     const index=await drive.verifyRecentFeed(create({general:[fresh],dsns:[]},head(101)),now);
     const lane=await drive.verifyPlatformFeed(platform,create({general:[],dsns:[]},head(100)),now);

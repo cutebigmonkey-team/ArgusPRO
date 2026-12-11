@@ -1,6 +1,6 @@
 import {safeUrl} from './workspace-data.mjs';
 
-const names={telegram:'Telegram',youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',reddit:'Reddit',rss:'Сайти',wordpress:'WordPress',x:'X',threads:'Threads',tiktok:'TikTok',vk:'VK',ok:'OK',max:'MAX',rutube:'RuTube',disqus:'Disqus'};
+const names={telegram:'Telegram',youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',reddit:'Reddit',rss:'Сайти',wordpress:'WordPress',x:'X',threads:'Threads',tiktok:'TikTok',vk:'VK',ok:'OK',max:'MAX',rutube:'RuTube',yandex:'Yandex',disqus:'Disqus'};
 const fold=v=>String(v||'').toLocaleLowerCase('uk-UA');
 const kyivDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Kyiv'});
 const time=v=>{const n=Date.parse(v);return Number.isFinite(n)?n:-Infinity;};

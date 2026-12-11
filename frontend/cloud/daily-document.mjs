@@ -1,3 +1,4 @@
+import {platformLabel} from './catalog.mjs';
 import {dailyView} from './daily-content.mjs';
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
@@ -333,9 +334,6 @@ function rescue(doc,report,items,analysis,manual){
   if(!aid.children.length)context(aid,report,'Підтверджених повідомлень про передану допомогу');
 }
 
-const platformNames=new Map(Object.entries({telegram:'Telegram',facebook:'Facebook',instagram:'Instagram',x:'X',threads:'Threads',
-  youtube:'YouTube',tiktok:'TikTok',vk:'VK',ok:'OK',rss:'RSS',website:'Сайти',mailru:'Mail.ru',rutube:'RuTube',
-  whatsapp:'WhatsApp',max:'MAX',gdelt:'GDELT',wordpress:'WordPress'}));
 function platformTable(doc,report,items,manual,partial){
   const metrics=report.platform_metrics||{};
   const body=doc.querySelector('.sm-platforms tbody'),table=body.parentElement;
@@ -353,7 +351,7 @@ function platformTable(doc,report,items,manual,partial){
   for(const key of platforms){
     const row=byPlatform.get(key)||{};
     const tr=add(body,'tr','sm-platform-card');
-    const platform=add(tr,'td','sm-platform-head',platformNames.get(key)||key||'Інші джерела');
+    const platform=add(tr,'td','sm-platform-head',platformLabel(key)||'Інші джерела');
     if(!manual){
       const bar=add(platform,'span','meter');bar.setAttribute('aria-hidden','true');
       add(bar,'i','').style.width=(100*row.posts/most)+'%';
@@ -403,7 +401,7 @@ function platformTable(doc,report,items,manual,partial){
   if(manual)field(intro,null);
   else if(total){
     const leaders=platforms.filter(k=>byPlatform.get(k).posts===most);
-    const lead=leaders.length===1?(platformNames.get(leaders[0])||leaders[0])+' — '+share(most,total)+' публікацій.':
+    const lead=leaders.length===1?platformLabel(leaders[0])+' — '+share(most,total)+' публікацій.':
       'Платформ із публікаціями — '+count(platforms.length)+'.';
     field(intro,lead+(commentPlatforms&&(comments||!commentFloor)?
       ' Коментарі за доступними даними — '+(commentFloor?'щонайменше ':'')+count(comments)+'.':''));

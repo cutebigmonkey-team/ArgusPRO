@@ -17,6 +17,8 @@ val sourceTabs(const std::vector<models::Platform> &platforms, const std::string
             "button",
             std::string("source-tabs__pill") + (p.id == active ? " source-tabs__pill--active" : ""));
         dom::setText(tab, p.label);
+        if (p.id == "yandex")
+            dom::setAttr(tab, "title", "Новини компанії Yandex та публікації з окремої платформи Дзен.");
         dom::on(tab, "click", [id = p.id, onChange](val) { onChange(id); });
         dom::appendChild(wrap, tab);
     }
