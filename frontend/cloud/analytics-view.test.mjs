@@ -290,3 +290,49 @@ test('Drive authenticates multipart pointer and overview before parts, skips unc
   assert.notEqual(third.items[0],next.items[0]);
   drive.clearSession();
 });
+
+test('revision 2 binds estimates to verified rows before sorting, without inflating TypeSafe counts',async()=>{
+  const rows=[item('trusted'),[...official,''],item('estimate'),item('empty')];
+  rows[2][18]=rows[3][18]=null;
+  async function load(estimates,revision=2,prior=null){
+    const {p}=multipart([rows],{tone_revision:revision});
+    const bytes=gzipSync(JSON.stringify({format:'argus-analytics-part-v2',rows,estimates}));
+    p.parts[0].sha256=hash(bytes);
+    return decodeAnalyticsParts(p,()=>bytes,hash,prior);
+  }
+  const snap=await load('-zn-');
+  assert.equal(snap.toneRevision,2);
+  const read=createWorkspaceData(snap);
+  const general=summary(read),dsns=summary(read,'origin=dsns');
+  assert.deepEqual(general.postTone,{positive:1,negative:1,neutral:0,unclassified:1,estimated:1});
+  assert.deepEqual(dsns.postTone,{positive:0,negative:0,neutral:1,unclassified:0,estimated:1});
+  assert.equal(general.ai.assessed,0);assert.equal(dsns.ai.assessed,0);
+  assert.equal(general.postToneByDay[0].negative,1);
+  for(const bad of [undefined,1,{},'-pn','-pn--','-x--','nn--','-pn\n'])
+    await assert.rejects(load(bad));
+  await assert.rejects(load('-zn-',3,snap));
+  let fail=false;
+  const {api,counts}=reader({readAnalyticsView:async()=>{if(fail)throw Error('transient');return snap;},readAnalysis:async()=>null});
+  await api.refresh();fail=true;await api.refresh(true);await api.refresh();
+  assert.equal(counts().replays,0);
+  assert.ok(api.current().stale);
+  api.reset();
+});
+
+test('the workspace never starts history for revised projections, even during upgrade from legacy data',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const source=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
+  const script=source.slice(source.indexOf('function primeAnalytics('),source.indexOf('function holdStartupPosts('));
+  const snapshot={projection:true,toneRevision:2};
+  let replay=0,scheduled=null;
+  const scope={onAnalytics:()=>true,ArgusCloud:{authenticated:true},initialFeedPending:true,
+    archiveDemanded:false,generation:1,startupFeedItems:null,demandHistory(){replay++;},
+    analyticsReader:{refresh(){},current:()=>({snapshot})},setTimeout(fn){scheduled=fn;}};
+  runInNewContext(script+';primeAnalytics()',scope);
+  assert.equal(scheduled,null);assert.equal(replay,0);
+  delete snapshot.toneRevision;
+  scope.primeAnalytics();snapshot.toneRevision=2;scheduled();assert.equal(replay,0);
+  delete snapshot.toneRevision;
+  scope.primeAnalytics();scheduled();assert.equal(replay,1);
+});

@@ -127,7 +127,7 @@ test('media-only rows and links cannot acquire a tone from metadata or unrelated
 });
 
 test('short incident updates respect negation and containment without reversing a death into praise',()=>{
-  for(const text of ['Загиблих немає.', 'Ніхто не постраждав!', 'Пожежу ліквідовано.',
+  for(const text of ['Загиблих немає.', 'Ніхто не постраждав!', 'Пожежу ліквідовано.', 'Не було загиблих.', 'Загиблих не було.',
     'Постраждалих немає, пожежу ліквідовано.', 'Пожежу локалізовано. Без жертв.',
     'Постраждалих не виявлено','Загиблих і травмованих немає','Не загинув','Без поранених',
     'Нет погибших','Пострадавших нет. Пожар ликвидирован.'])
