@@ -1,0 +1,46 @@
+name: Request active VK sources once
+on:
+  pull_request:
+    paths:
+      - .github/workflows/request-vk-once.yml
+      - ops/drive/*request_vk_once.py
+  workflow_dispatch:
+    inputs:
+      reviewed_release_sha:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s ops/drive -p test_request_vk_once.py
+  request:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cutebigmonkey-team/ArgusPRO' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == github.workflow_sha &&
+      github.sha == inputs.reviewed_release_sha &&
+      github.run_attempt == '1'
+    environment: typesafe-runtime-preflight
+    concurrency:
+      group: argus-vk-request-once
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -I ops/drive/request_vk_once.py
+        env:
+          ARGUS_DRIVE_OAUTH: ${{ secrets.ARGUS_DRIVE_OAUTH }}
+          ARGUS_DRIVE_FOLDER_ID: ${{ vars.ARGUS_DRIVE_FOLDER_ID }}
