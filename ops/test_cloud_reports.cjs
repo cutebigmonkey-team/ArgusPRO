@@ -22,7 +22,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       if(/^report-templates\/.*\.html$/.test(relative))requestedTemplates.add(relative);
       const file=path.resolve(root,folder,relative);
       if(!file.startsWith(path.join(root,folder)+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
-      return route.fulfill({path:file,contentType:file.endsWith('.mjs')?'text/javascript':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.css')?'text/css':'text/html'});
+      return route.fulfill({path:file,contentType:file.endsWith('.mjs')?'text/javascript':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.webp')?'image/webp':file.endsWith('.css')?'text/css':'text/html'});
     });
     const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
     await page.goto('https://argus-test.invalid/');
@@ -59,7 +59,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       reports.mount(document.getElementById('main'));
       return result;
     },{dailyTemplate,post,report});
-    assert.deepEqual(result.masthead,['Щоденна аналітична довідка','Державний центр управління в надзвичайних ситуаціях']);
+    assert.deepEqual(result.masthead,['Державний центр управління в надзвичайних ситуаціях','Щоденна аналітична довідка']);
     assert(result.stylesSame,'daily CSS');
     assert(!result.fakeNames);assert(!result.fakeNumbers);assert(result.unknown);
     assert(result.evidence);assert.equal(result.injectedImages,0);assert.equal(result.unsafeLinks,false);
@@ -101,9 +101,9 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.deepEqual(toneCases.none.plots,[]);
     assert.equal(toneCases.single.serviceCaption,'TypeSafe · оцінено 1 із 2 перевірених');
     assert.deepEqual(toneCases.single.service,['0','1','0']);
-    assert.match(toneCases.single.header,/«Всі пости» — 0 · «ДСНС ресурси» — 3/);
+    assert.match(toneCases.single.header,/«Всі пости»Уточнюється«ДСНС ресурси»3/);
     assert.match(toneCases.single.header,/За завантаженими публікаціями/);
-    assert.match(toneCases.single.header,/Усього публікацій — 3/);
+    assert.match(toneCases.single.header,/Усього публікацій3/);
     assert.doesNotMatch(toneCases.single.header,/Тональність щодо ДСНС/);
     assert.match(toneCases.single.coverage,/Без перевірки TypeSafe — 1/);
     // The text classifier and the checks of attitude towards DSNS have
@@ -197,7 +197,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         fillReport(doc,'daily',report,snapshot,null);
         const links=[...doc.querySelectorAll('a[href]')].map(el=>el.href);
         const eventLinks=[...doc.querySelectorAll('p.post-card .post-footer a[href]')].map(el=>el.href);
-        const names=[...doc.querySelectorAll('table.spk-rating tbody tr.spk-card td.spk-name')].map(el=>el.textContent.trim());
+        const names=[...doc.querySelectorAll('.speaker-details article.spk-card .spk-name')].map(el=>el.textContent.trim());
         return {count:report.statistics.posts,header:fields('.doc-date'),titles:fields('.post-title'),details:fields('.post-text'),
           names,eventLinks,heading:fields('h3.top5-label'),partners:fields('.partner-row-val'),technology:fields('.inno-title'),
           sources:[...doc.querySelectorAll('.speaker-details p')].map(p=>p.querySelector('a[href]')?.href),
@@ -214,7 +214,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       }
       assert.equal(first.count,1);
       assert.equal(first.heading,'П’ять подій у висвітленні ДСНС');
-      assert.match(first.header,/Усього публікацій — 1\b/);
+      assert.match(first.header,/Усього публікацій1\b/);
       assert.match(first.titles,/торговельному центрі/iu);
       assert.match(first.details,/\b32\b/);
       assert.deepEqual(first.names.sort(),['Іван Вигівський','Ігор Чайка','Ірина Романюк','Сергій Данілін'].sort());
@@ -227,8 +227,8 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       for(const url of expectedLinks)assert(first.links.includes(url),'Missing daily source '+url);
       assert.equal(next.count,2);
       assert.equal(next.heading,'Події у висвітленні ДСНС');
-      assert.match(next.header,/Усього публікацій — 2\b/);
-      assert.match(next.header,/«Всі пости» — 1 · «ДСНС ресурси» — 1/);
+      assert.match(next.header,/Усього публікацій2\b/);
+      assert.match(next.header,/«Всі пости»1«ДСНС ресурси»1/);
       assert.match(next.titles,/Луцьку/);
       assert.match(next.details,/Люди не постраждали/);
       assert.doesNotMatch(next.body,/ціни на пальне|торговельному центрі|три автомобілі|Вигівський|FIAT Ducato|Пожежний робот|Ігор Чайка/iu);
@@ -258,7 +258,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         const r=archiveReport(snapshot,null,{period:'24h',platform:'all',region:'all'},now);
         const doc=new DOMParser().parseFromString(dailyTemplate,'text/html');
         fillReport(doc,'daily',r,snapshot,null);
-        const rows=[...doc.querySelectorAll('.spk-rating tbody tr.spk-card')];
+        const rows=[...doc.querySelectorAll('.speaker-details article.spk-card')];
         const details=doc.querySelectorAll('.speaker-details p');
         const speakers=Object.fromEntries(rows.map((row,i)=>[row.querySelector('.spk-name').textContent.trim(),{
           role:row.querySelector('.spk-pos').textContent.trim(),subject:details[i].querySelector('.spk-row-val').textContent.trim()}]));
@@ -311,7 +311,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const field=selector=>doc.querySelector(selector)?.textContent.trim();
       return {rows:doc.querySelectorAll('.sm-platform-card').length,platform:field('.sm-platform-head'),
         count:field('.sm-total'),total:field('.sm-grand-total'),date:field('.latest-post'),
-        link:doc.querySelector('.latest-post')?.href,source:field('.sm-metrics'),heading:field('.speaker-heading'),
+        link:doc.querySelector('.latest-post')?.href,source:doc.querySelector('.latest-post').title,heading:field('.speaker-heading'),
         speakerCount:doc.querySelectorAll('.spk-card').length,excerpt:field('.statement-text'),
         citation:doc.querySelector('.institution a')?.href,body:doc.body.textContent};
     },{dailyTemplate,post});
@@ -334,25 +334,26 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const dimensions=await child.evaluate(async el=>{
         const doc=el.ownerDocument, view=doc.defaultView;
         const logo=el.querySelector('.doc-header .doc-logo');
-        await logo.decode();
+        const art=el.querySelector('.doc-art');
+        await Promise.all([logo.decode(),art.decode()]);
         const title=el.querySelector('.doc-header .doc-title'),subtitle=el.querySelector('.doc-header .doc-org');
         const titleStyle=view.getComputedStyle(title),postStyle=view.getComputedStyle(el.querySelector('p.post-card .post-text'));
         const rect=el.getBoundingClientRect();
         return {width:rect.width,viewport:doc.documentElement.clientWidth,scroll:doc.documentElement.scrollWidth,
           font:parseFloat(postStyle.fontSize),face:postStyle.fontFamily,logo:new URL(logo.src).pathname,
           titleColor:titleStyle.color,heading:title.innerText,logoWidth:logo.getBoundingClientRect().width,
-          logoLeft:logo.getBoundingClientRect().right<title.getBoundingClientRect().left,
-          subtitleBelow:subtitle.getBoundingClientRect().top>=title.getBoundingClientRect().bottom,
+          art:art.naturalWidth,
+          headingBelow:title.getBoundingClientRect().top>=subtitle.getBoundingClientRect().bottom-1,
           body:doc.body.getBoundingClientRect().height, frame:view.innerHeight};
       });
       assert.equal(dimensions.logo,'/report-templates/dsns-emblem.svg');
-      assert(dimensions.logoLeft && dimensions.subtitleBelow);
-      assert.equal(dimensions.heading,'ЩОДЕННА АНАЛІТИЧНА ДОВІДКА');
-      assert.equal(dimensions.titleColor,'rgb(30, 58, 110)');
-      assert.match(dimensions.face,/Times New Roman/i);
+      assert(dimensions.headingBelow&&dimensions.art>1000);
+      assert.equal(dimensions.heading.replace(/\s+/g,' '),'Щоденна аналітична довідка');
+      assert.equal(dimensions.titleColor,'rgb(6, 31, 71)');
+      assert.match(dimensions.face,/Inter|Arial/i);
       assert(dimensions.scroll<=dimensions.viewport+1,JSON.stringify(dimensions));
       assert(await child.locator('table').evaluateAll(tables=>tables.every(t=>
-        [...t.rows].every(row=>[...row.cells].reduce((sum,cell)=>sum+cell.colSpan,0)===(t.matches('.sm-platforms')?4:3) &&
+        [...t.rows].every(row=>[...row.cells].reduce((sum,cell)=>sum+cell.colSpan,0)===6 &&
           [...row.cells].every(cell=>cell.scrollWidth<=cell.clientWidth+1)))));
       if(width<=800){
         assert(dimensions.width<=dimensions.viewport,JSON.stringify(dimensions));
@@ -363,7 +364,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
         assert(targets.every(value=>value>=44),JSON.stringify(targets));
       } else {
         assert(dimensions.width>794 && dimensions.width<=890,JSON.stringify(dimensions));
-        assert.equal(dimensions.logoWidth,64);
+        assert(dimensions.logoWidth>=36 && dimensions.logoWidth<=54);
       }
       await page.emulateMedia({media:'print'});
       assert(await child.evaluate(el=>{
@@ -386,14 +387,13 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.equal(await page.locator('.report-generation-actions button[aria-pressed]').count(),0);
     assert.equal(await frame.locator('.spk-card').count(),4);
     assert.deepEqual(await frame.locator('.sheet h2.section-title').allTextContents(),
-      ['1. Медіависвітлення діяльності ДСНС','2. Рятувальні технології та допомога','3. Публікації за платформами та інформаційні ризики']);
+      ['Медійна присутність ДСНС','Технології та допомога партнерів','Платформи та тональність']);
     assert.deepEqual(await frame.locator('.sheet h3').allTextContents(),
-      ['П’ять подій у висвітленні ДСНС','Публічні заяви та коментарі','Застосування рятувальних технологій',
-       'Допомога рятувальникам','Тональність публікацій і ставлення до ДСНС','Повідомлення російських медіа та офіційні спростування']);
-    assert.deepEqual(await frame.locator('.spk-rating thead th').allTextContents(),['Спікер','Посада або роль','Публікації']);
-    assert.deepEqual(await frame.locator('.sm-platforms thead th')
-      .evaluateAll(headers=>headers.map(th=>th.getAttribute('aria-label')||th.textContent)),
-      ['Платформа','Публікації','Останній допис','Показники та джерела']);
+      ['Теми дня','П’ять подій у висвітленні ДСНС','Ключові спікери','Рятувальні технології',
+       'Допомога рятувальникам','Медіа та інформаційні ризики','Тон публікацій і ставлення до ДСНС','Репутаційні ризики та відгуки']);
+    assert.equal(await frame.locator('.spk-card .spk-pos').count(),4);
+    assert.deepEqual(await frame.locator('.sm-platforms thead th').allTextContents(),
+      ['Платформа','Дописи','Останній допис','Взаємодії','Коментарі','Перегляди']);
     await blankEdit.click();
     await frame.locator('.post-text').first().fill('Власний текст до генерації');
     const manualDownload=page.waitForEvent('download');
@@ -428,15 +428,19 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert.match(await frame.locator('.inno-title').first().textContent(),/пожежного робота/);
     assert.equal(await frame.locator('table.sm-platforms tbody tr.sm-platform-card').count(),13);
     for(const label of ['RSS','YouTube','VK','OK','TikTok','Mail.ru','MAX','Сайти']){
-      const row=frame.locator('.sm-platforms').getByText(label,{exact:true}).locator('..');
+      const row=frame.locator('.sm-platforms').getByText(label,{exact:true}).locator('xpath=ancestor::tr[1]');
       assert.equal(await row.locator('td.sm-platform-head').textContent(),label);
       assert.equal(await row.locator('td.sm-total').textContent(),'1');
-      if(label!=='RSS')assert.match(await row.locator('td.sm-metrics').textContent(),/\b24\b/);
+      if(label!=='RSS')assert.match(await row.locator('td.sm-views').textContent(),/\b24\b/);
     }
     assert.equal(await frame.locator('.partner-donor-name').first().textContent(),'Фонд з TikTok');
     assert.match(await frame.locator('.civil-list li').first().textContent(),/паводке/);
     assert.equal(await frame.locator('.enemy-card').filter({hasText:'паводке'}).count(),0);
     assert.match(await frame.locator('.prop-text').first().textContent(),/спростовуємо фейк/);
+    assert.equal(await frame.locator('.tone-ring').innerText(),'1');
+    assert.equal(await frame.locator('.cover .stat').count(),4);
+    assert.equal(await frame.locator('.sm-platform-card .sm-comments').first().textContent(),'н/д');
+    assert.equal(await frame.locator('.topic-list li').count()>0,true);
     await verifyLayout();
     const edit=page.getByRole('button',{name:'Редагувати',exact:true});
     await edit.click();
@@ -458,7 +462,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     if(process.env.REPORT_SCREENSHOT)await page.screenshot({path:process.env.REPORT_SCREENSHOT,fullPage:true});
     assert.equal(artifact.report.filters.period,'24h');
     assert.equal(artifact.report.filters.end-artifact.report.filters.start,86400);
-    assert.match(await frame.locator('.doc-date').textContent(),/Усього публікацій — 13/);
+    assert.match(await frame.locator('.doc-date').textContent(),/Усього публікацій13/);
     await frame.locator('.post-text').first().filter({hasText:'Перевірений текст редактора'}).waitFor();
     assert.equal(await page.evaluate(()=>window.reportReads),2);
     await generate.click();
@@ -514,10 +518,10 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
 
     // Complete a partial preview at the original 24-hour cutoff.
     const header=frame.locator('.doc-date');
-    const periodLine=async()=>(await header.textContent()).split('\n')[0];
+    const periodLine=()=>header.locator('.period').textContent();
     const partialLine=' · За завантаженими публікаціями';
-    const waitForPartial=()=>header.filter({hasText:partialLine.trim()}).filter({hasText:/Усього публікацій — 1\b/}).waitFor();
-    const waitForComplete=()=>header.filter({hasNotText:partialLine.trim()}).filter({hasText:/Усього публікацій — 2\b/}).waitFor();
+    const waitForPartial=()=>frame.locator('.cover').filter({hasText:partialLine.trim()}).filter({hasText:/Усього публікацій1\b/}).waitFor();
+    const waitForComplete=()=>frame.locator('.cover').filter({hasNotText:partialLine.trim()}).filter({hasText:/Усього публікацій2\b/}).waitFor();
     await page.evaluate(async({post})=>{
       reports.clear();const main=document.getElementById('main');main.replaceChildren();
       const m=await import('/reports.mjs');
@@ -687,7 +691,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       reports.update(window.sourceArchive,window.arrivingAnalysis,{completeAt:Date.now()});reports.mount(main);
     },post);
     await generate.click();
-    await frame.locator('.media-mentions .card-val').filter({hasText:/^0$/}).waitFor();
+    await frame.locator('.media-mentions .card-val').filter({hasText:/^ЗМІ не визначено$/}).waitFor();
     const sourcePeriod=await frame.locator('.doc-date').textContent();
     await page.evaluate(()=>{
       window.registered=[{platform:'instagram',id:'outlet',category:'ЗМІ'}];
@@ -699,7 +703,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
       const main=document.getElementById('main');main.replaceChildren();
       window.registered=[];reports.update(window.sourceArchive,null);reports.mount(main);
     });
-    await frame.locator('.media-mentions .card-val').filter({hasText:/^0$/}).waitFor();
+    await frame.locator('.media-mentions .card-val').filter({hasText:/^ЗМІ не визначено$/}).waitFor();
     assert.equal(await page.evaluate(()=>window.registryReads),1);
     await completedScoreDraft();
     const scorePeriod=await frame.locator('.doc-date').textContent();
@@ -717,7 +721,7 @@ const report={filters:{period:'24h',platform:'all',region:'all',dsns:false,start
     assert((await frame.locator('.pn-col').first().locator('.pn-card-text').first().textContent()).includes('score-today'));
     await page.evaluate(()=>reports.update({...window.scoreArchive},window.staleAnalysis,{completeAt:Date.now()}));
     assert.equal(await frame.locator('.pn-empty .card-val').first().textContent(),'100%');
-    assert.match(await header.textContent(),/Усього публікацій — 1\b/);
+    assert.match(await header.textContent(),/Усього публікацій1\b/);
     assert.equal(await page.evaluate(()=>window.completeScoreReads),1);
 
     for(const protectedState of ['untouched','edited','approved']){

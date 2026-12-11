@@ -1,8 +1,7 @@
-import {selectDailyEvents} from './daily-events.mjs';
+import {selectDailyEvents,credible,articleFields} from './daily-events.mjs';
 import {publicSources} from './daily-sources.mjs';
 
 const rescue=/ДСНС|рятувальни[кц]|вогнебор|пожежник|служб\p{L}* України з надзвичайних ситуацій/iu;
-const credible=post=>post.source_match!=='search_query_only' && post.capture_mode!=='search_preview';
 const unique=ids=>[...new Set(ids)];
 function address(url){
   try{
@@ -43,7 +42,9 @@ function dailySpeakers(people,byId,refs){
     cited.set(name+'|'+source.id,identity);
   }
   for(const {name,role,ids} of people){
-    const service=/ДСНС|Державної служби(?: України)? з надзвичайних ситуацій/iu.test(role);
+    // The archive reader requires an explicit evacuation statement from
+    // the ombudsman, even when it does not mention a specific rescue unit.
+    const service=/ДСНС|Державної служби(?: України)? з надзвичайних ситуацій|омбудсмен|уповноважен(?:ий|а) .* з прав людини/iu.test(role);
     const eligible=ids.filter(id=>{
       const p=byId.get(id);
       return p && (service || rescue.test([p.title,p.text,p.content].join(' ')));
@@ -67,7 +68,7 @@ function serviceStatements(posts,events){
     if(post.origin!=='dsns' || used.has(post.id) || !address(post.url))continue;
     const source=String(post.source_name||post.sourceName||'').trim();
     if(!source||publishers.has(source))continue;
-    const content=[post.text,post.content,post.title].find(v=>typeof v==='string'&&v.trim().length>=32);
+    const content=articleFields(post).filter(v=>v.trim().length>=32).sort((a,b)=>b.length-a.length)[0];
     if(!content)continue;
     const key=content.slice(0,500).toLocaleLowerCase('uk').replace(/https?:\/\/\S+/gu,'')
       .replace(/[^\p{L}\d]+/gu,' ').trim();

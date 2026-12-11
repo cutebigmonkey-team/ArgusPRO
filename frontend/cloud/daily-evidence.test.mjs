@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {archiveReport,readReportComments,noticeQuote,innovationQuote} from './archive-report.mjs';
+
+const stamp='2031-06-17T10:00:00Z',now=new Date('2031-06-17T12:00:00Z');
+const selection={period:'24h',platform:'all',region:'all'};
+const post=(id,content,extra={})=>({id,content,origin:'general',platform:'rss',
+  published_at:stamp,text:'Короткий вступ до публікації.',url:'https://example.org/'+id,...extra});
+const report=(items,sources=[],analysis=null)=>archiveReport({items},analysis,selection,now,sources);
+
+test('a full article supplements a teaser across both feeds without inventing assessments or double counting',()=>{
+  const address='Речниця ДСНС Олена Коваль повідомила про пожежу в будинку.';
+  const tech='Фахівці ДСНС ознайомилися з фінським обладнанням для захисних споруд.';
+  const rows=[
+    post('brief',address,{title:address}),
+    post('aid','Партнери з Канади передали ДСНС два автомобілі.'),
+    post('unit',tech,{origin:'dsns',platform:'telegram'}),
+    post('thanks','Міський голова подякував рятувальникам ДСНС за допомогу.'),
+    post('class','Рятувальники відкрили клас безпеки для дітей.'),
+    post('weather','ДСНС видала штормове попередження про ожеледицю.'),
+  ];
+  const snapshot=structuredClone(rows);
+  const r=report(rows);
+  assert.deepEqual(r.statistics.origins,{general:5,dsns:1,unknown:0});
+  assert.equal(r.statistics.media_mentions_lower_bound,4);
+  assert.deepEqual(r.evidence.partners,['aid']);
+  assert.deepEqual(r.evidence.publicThanks,['thanks']);
+  assert.deepEqual(r.evidence.innovation,['unit']);
+  assert.equal(innovationQuote(rows[2]),tech);
+  assert.equal(r.daily.speakers[0].name,'Олена Коваль');
+  assert.equal(r.daily.speakers[0].count,1);
+  assert.ok(r.daily.events.some(e=>e.id==='brief'));
+  assert.deepEqual(Object.fromEntries(r.daily_topics.map(t=>[t.topic,t.count])),
+    {fire:1,prevention:1,weather:1,partners:1,innovation:1});
+  assert.equal(r.statistics.assessed,0);
+  assert.equal(r.statistics.negative_percent,null);
+  assert.deepEqual(rows,snapshot);
+});
+
+test('topic totals include verified material beyond display limits',()=>{
+  const rows=Array.from({length:9},(_,i)=>post('aid'+i,'Рятувальники отримали генератор від партнерів.'));
+  const r=report(rows);
+  assert.equal(r.evidence.partners.length,5);
+  assert.equal(r.daily_topics[0].topic,'partners');
+  assert.equal(r.daily_topics[0].count,rows.length);
+  assert.equal(r.daily_topics[0].verified,false);
+  assert.equal(r.statistics.assessed,0);
+});
+
+test('search previews cannot displace real evidence or turn article fragments into claims',()=>{
+  const item='Партнери з Канади передали ДСНС генератор.';
+  const inputs=Array.from({length:6},(_,i)=>post('bad'+i,item,{capture_mode:'search_preview'}));
+  inputs.push(post('query',item,{source_match:'search_query_only'}),post('real',item),
+    post('split','повідомила про роботу рятувальників.',{text:'Речниця ДСНС Олена Коваль'}),
+    post('denied','Це фейк.',{text:item}));
+  const r=report(inputs);
+  assert.deepEqual(r.evidence.partners,['real']);
+  assert.deepEqual(r.daily.speakers,[]);
+  assert.equal(r.statistics.media_articles,3);
+  assert.equal(r.statistics.posts,inputs.length);
+});
+
+test('reports preserve attributed civilian and information notices without inflating DSNS corrections',()=>{
+  const source={id:'press',platform:'telegram',url:'https://t.me/CenterCounteringDisinformation'};
+  const human='Омбудсмен України Іван Коваль повідомив про переговори щодо евакуації цивільних.';
+  const agency='ЦПД виявив мережу псевдомедіа, що поширює дезінформацію.';
+  const account={platform:'telegram',source_id:'press',source_url:source.url};
+  const row=post('human',human),network=post('network',agency,account);
+  const r=report([row,network,post('region','Триває евакуація мешканців громади.',{origin:'dsns',platform:'telegram'}),
+    post('alias',agency,{...account,source_url:source.url+'2'}),
+    post('mimic',agency,{...account,source_id:'wrong'}),
+    post('preview',agency,{...account,capture_mode:'search_preview'}),
+    post('split','Обговорили евакуацію людей.',{text:'Омбудсмен Іван Коваль повідомив про іншу тему.'}),
+    post('old',human,{published_at:'2031-06-15T00:00:00Z'})],[source]);
+  assert.deepEqual(r.evidence.civilNotices,['human','region']);
+  assert.deepEqual(r.evidence.informationNotices,['network']);
+  assert.deepEqual(r.daily.speakers.map(s=>s.ids),[['human']]);
+  assert.equal(r.statistics.official_rebuttals,0);
+  assert.equal(noticeQuote(row,'civilNotices'),human);
+  assert.equal(noticeQuote(network,'informationNotices'),agency);
+  const excluded={status:'completed',version:'argus-dsns-v1',assessments:{relevance:{value:false}}};
+  const hidden=report([row,network],[source],{assessments:{human:excluded,network:excluded}});
+  assert.deepEqual(hidden.evidence.informationNotices,[]);
+  assert.deepEqual(hidden.evidence.civilNotices,[]);
+  assert.deepEqual(hidden.daily.speakers,[]);
+});
+
+test('a daily reader skips older pages and aliases but still merges distinct present-day comments',async()=>{
+  const older='2031-06-16T09:00:00Z';
+  const items=[post('old','',{published_at:older}),post('new','',{identity_aliases:['alias'],comments:0})];
+  const page=(id,at)=>({platforms:['rss'],posts:[id],sha256:id,first:at,last:at});
+  const pages=[page('old',stamp),page('alias',stamp),page('new',older)];
+  const reads=[],evidence=new Map();
+  await readReportComments({
+    readCommentsCatalog:async()=>({pages}),
+    readCommentsPage:async page=>{
+      reads.push(page.sha256);
+      return [{id:'ok',post_id:'alias',platform:'rss',published_at:stamp},
+        {id:'ok',post_id:'new',platform:'rss',published_at:stamp},
+        {id:'old',post_id:'new',platform:'rss',published_at:older}];
+    }
+  },items,now,new AbortController().signal,evidence,'24h');
+  assert.deepEqual(reads,['alias']);
+  assert.equal(evidence.get('new').size,1);
+  const r=archiveReport({items},null,selection,now,[],evidence);
+  assert.equal(r.platform_metrics.rss.comments.total,1);
+  assert.equal(r.platform_metrics.rss.comments.lower_bound,true);
+});

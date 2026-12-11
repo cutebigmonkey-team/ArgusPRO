@@ -1,7 +1,7 @@
 import {dailyView} from './daily-content.mjs';
 import {assessment,topicLabels} from './analysis.mjs';
 import {toPost,uniqueArchivePosts} from './workspace-data.mjs';
-import {partnerDelivery,innovationQuote,publicFeedback} from './archive-report.mjs';
+import {partnerDelivery,innovationQuote,publicFeedback,noticeQuote,correspondenceQuote} from './archive-report.mjs';
 
 const REVIEW='—';
 const text=value=>typeof value==='string'?value.trim():'';
@@ -11,7 +11,7 @@ export function safeUrl(value){
     return ['https:','http:'].includes(url.protocol)?url.href:'';
   }catch{return '';}
 }
-const count=n=>n.toLocaleString('uk-UA');
+const count=n=>n.toLocaleString('uk-UA',{useGrouping:'always'});
 const clock=(at,full=false)=>new Date(at).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv',
   ...(full?{year:'numeric',month:'long',day:'numeric'}:{}),hour:'2-digit',minute:'2-digit'});
 const endSentence=s=>!s||/[.!?…]$/u.test(s)?s:s+'.';
@@ -31,7 +31,7 @@ function add(parent,tag,cls,value){
 }
 function cite(parent,post,stamp=false){
   const href=safeUrl(post?.url),at=post?.published_at||post?.publishedAt;
-  const name=text(post?.source_name)||text(post?.platform)||'Джерело';
+  const name=text(post?.source_name)||text(post?.sourceName)||text(post?.platform)||'Джерело';
   const label=stamp&&Number.isFinite(Date.parse(at))?name+', '+clock(at):name;
   parent.append(' ');
   const source=add(parent,href?'a':'span','source',label);
@@ -53,7 +53,7 @@ function headline(post){
   }
 }
 function detail(post,labels){
-  for(const line of (text(post.text)||text(post.content)).split(/[\n;]+/)){
+  for(const line of [post.text,post.content].map(text).join('\n').split(/[\n;]+/)){
     const colon=line.indexOf(':');
     if(colon<0)continue;
     const key=line.slice(0,colon).trim().toLocaleLowerCase('uk');
@@ -62,26 +62,89 @@ function detail(post,labels){
   }
 }
 
-function overview(doc,report,partial){
+function context(group,report,label){
+  const partial=report.coverage==='partial';
+  const message=partial?'Архів ще завантажується. '+label+' у поточній вибірці немає.':
+    label+' за цей період у вибірці немає.';
+  add(group,'p','limit',message);
+}
+function overview(doc,report,partial,manual){
   const s=report.statistics,counts=s.origins;
-  const start=report.filters.start,end=report.filters.end;
-  const period=(start==null?'Увесь архів':clock(start*1000,true))+' — '+clock(end*1000,true)+' за київським часом';
-  const totals=['Усього публікацій — '+count(s.posts)];
-  if(counts && counts.general+counts.unknown+counts.dsns===s.posts){
-    const unmarked=counts.unknown?' (без позначки джерела — '+count(counts.unknown)+')':'';
-    totals.push('«Всі пости» — '+count(counts.general+counts.unknown)+unmarked,'«ДСНС ресурси» — '+count(counts.dsns));
+  const start=report.filters?.start,end=report.filters?.end;
+  const fmt=(time,options)=>new Date(time*1000).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv',...options});
+  const stamp=time=>fmt(time,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const day=manual?null:fmt(end,{day:'numeric',month:'long',year:'numeric'}).replace(/ р[.]$/u,'');
+  const period=manual?null:(start==null?'Увесь архів':stamp(start))+' – '+stamp(end)+' за Києвом'+(partial?' · За завантаженими публікаціями':'');
+  const logo=new URL('./report-templates/dsns-emblem.svg',import.meta.url).href;
+  doc.querySelector('.doc-logo').src=logo;
+  doc.querySelector('.doc-art').src=new URL('./report-templates/daily-rescuer.webp',import.meta.url).href;
+  field(doc.querySelector('.doc-day'),day);
+  field(doc.querySelector('.period'),period);
+  const consistent=counts && counts.general+counts.unknown+counts.dsns===s.posts;
+  const stats=[['Усього публікацій',s.posts],['«Всі пости»',consistent?counts.general+counts.unknown:null],
+    ['«ДСНС ресурси»',consistent?counts.dsns:null]];
+  const totals=doc.querySelector('.totals');
+  for(const [i,[name,n]] of stats.entries()){
+    const box=add(totals,'div','stat');
+    const label=add(box,'span','stat-label',name);
+    const val=add(box,'strong','card-val',manual?null:n==null?'Не визначено':partial&&!n?'Уточнюється':count(n));
+    if(!manual&&(n==null||partial&&!n))val.classList.add('word');
+    if(partial && n>0)val.title='За завантаженою частиною архіву';
+    label.setAttribute('aria-label',name);
   }
-  const note=report.daily?.references.length?' Відкриті джерела доповнюють добірку й не змінюють показників архіву.':'';
-  field(doc.querySelector('.period'),period+(partial?' · За завантаженими публікаціями':''));
-  field(doc.querySelector('.totals'),totals.join(' · ')+'.'+note);
-  const known=Number.isFinite(s.media_mentions_lower_bound)&&(!partial||s.media_articles>0);
-  const mentions=s.media_mentions_lower_bound;
-  field(doc.querySelector('.media-mentions .card-val'),known?
-    (partial&&!mentions?'0 у вибірці':(partial?'≥ ':'')+mentions):'ЗМІ ще не визначено',!known);
-  const topics=(report.daily_topics||report.topics||[]).map(t=>(topicLabels[t.topic]||'Інше')+' ('+t.count+')');
-  const summary=doc.querySelector('.daily-topics');
-  if(topics.length)field(summary,'Основні теми за кількістю публікацій — '+topics.join(', ')+'.');
-  else summary.remove();
+  const mentions=doc.querySelector('.media-mentions .card-val');
+  const known=Number.isFinite(s.media_mentions_lower_bound)&&s.media_articles>0;
+  field(mentions,manual?null:known ? (partial&&!s.media_mentions_lower_bound?'Уточнюється':(partial?'≥ ':'')+count(s.media_mentions_lower_bound)):
+    partial?'Уточнюється':'ЗМІ не визначено',!known);
+  if(!manual&&/\p{L}/u.test(mentions.textContent))mentions.classList.add('word');
+  const note=[];
+  if(counts?.unknown)note.push('У стрічці «Всі пости» без позначки походження — '+count(counts.unknown)+'.');
+  if(report.daily?.references?.length)note.push('Додаткові відкриті джерела не змінюють показників архіву.');
+  field(doc.querySelector('.origin-note'),note.join(' '));
+  const topics=(report.daily_topics||report.topics||[]).filter(t=>Number.isFinite(t.count)&&t.count>0).slice(0,5);
+  const list=doc.querySelector('.topic-list'),summary=doc.querySelector('.daily-topics');
+  const topic=t=>topicLabels[t.topic]||'Інше';
+  if(manual)field(summary,null);
+  else if(topics.length){
+    const first=topics[0],second=topics[1];
+    const leading=topics.filter(t=>t.count===first.count);
+    const title=leading.length===1?'Провідна тема доби — '+topic(first).toLocaleLowerCase('uk'):
+      'Теми з найбільшою кількістю публікацій';
+    field(doc.querySelector('.lead h2'),title);
+    const excerpt=report.daily?.events?.[0];
+    const comparison=leading.length>1?leading.map(t=>topic(t)).join(', ')+' — по '+count(first.count)+'.':
+      '«'+topic(first)+'» — '+count(first.count)+(second?', «'+topic(second)+'» — '+count(second.count):'')+'.';
+    field(summary,comparison+(excerpt?.title?' '+(excerpt.location?excerpt.location+'. ':'')+endSentence(excerpt.title):''));
+    for(const item of topics){
+      const row=add(list,'li'),name=add(row,'div','topic-name');
+      add(name,'span','',topic(item));
+      add(name,'strong','',count(item.count));
+      const bar=add(row,'span','track');
+      bar.setAttribute('aria-hidden','true');
+      add(bar,'i','').style.width=(100*item.count/first.count)+'%';
+    }
+    field(doc.querySelector('.topic-note'),'Кількість дописів за темою. Кілька дописів можуть стосуватися однієї події.');
+  }else{
+    field(summary,s.posts?'За період опрацьовано публікацій — '+count(s.posts)+'. Для виділення провідної теми бракує даних.':
+      partial?'Завантажуємо публікації за вибрану добу.':'За вибрану добу в архіві немає публікацій.');
+    doc.querySelector('.topics').remove();
+    doc.querySelector('.split').classList.add('single');
+  }
+  if(manual)for(let i=0;i<5;i++)add(list,'li','',null);
+  for(const [i,sheet] of [...doc.querySelectorAll('.sheet')].entries()){
+    if(i){
+      const head=doc.createElement('header');head.className='running';sheet.prepend(head);
+      const img=add(head,'img');img.src=logo;img.alt='ДСНС';
+      add(head,'b','',doc.querySelector('.doc-org').textContent);
+      const info=add(head,'span','','Щоденна аналітична довідка');
+      add(info,'time','',day);
+    }
+    const footer=add(sheet,'footer');
+    add(footer,'b','','ARGUS');
+    add(footer,'span','edition',partial?'Часткова вибірка':'Щоденна довідка');
+    add(footer,'time','',day);
+    add(footer,'strong','',String(i+1).padStart(2,'0')+' / 03');
+  }
 }
 
 function attributedQuote(post,name){
@@ -118,18 +181,13 @@ function eventsAndSpeakers(doc,report,items,manual){
     const footer=add(line,'span','post-footer');
     if(p)cite(footer,ref||p,true);
   }
-  if(!group.children.length){
-    doc.querySelector('.top5-label').remove();
-    group.remove();
-  }
-  const people=report.speakers||[],table=doc.querySelector('.spk-rating'),details=doc.querySelector('.speaker-details');
+  if(!group.children.length)context(group,report,'Підтверджених подій');
+  const people=report.speakers||[],details=doc.querySelector('.speaker-details');
   if(!manual&&!people.length){
-    table.remove();
     const heading=doc.querySelector('.speaker-heading');
     const statements=(report.daily?.statements||[]).map(id=>items.get(id)).filter(Boolean);
     if(!statements.length){
-      heading.remove();
-      details.remove();
+      context(details,report,'Публікацій із підтвердженим спікером або заявою підрозділу');
       return;
     }
     field(heading,'Офіційні повідомлення підрозділів ДСНС');
@@ -141,14 +199,16 @@ function eventsAndSpeakers(doc,report,items,manual){
     return;
   }
   for(const person of rows(people,manual,4)){
-    const tr=add(table.tBodies[0],'tr','spk-card');
-    add(tr,'td','spk-name',person?.name);
-    add(tr,'td','spk-pos',person?.role);
-    add(tr,'td','spk-count',person?.count);
+    const card=add(details,'article','spk-card');
+    const personRow=add(card,'div','spk-person');
+    if(person?.name)personRow.dataset.initials=person.name.split(/\s+/).slice(0,2).map(t=>t[0]).join('');
+    add(personRow,'strong','spk-name',person?.name);
+    if(manual||person?.role)add(personRow,'span','spk-pos',person?.role);
+    add(personRow,'span','spk-count',manual?null:'Публікацій — '+count(person.count));
     const posts=(person?.ids||[]).map(id=>items.get(id)).filter(Boolean),first=posts[0];
     const attributed=report.citations?.get(first?.id)?.speaker;
     const statement=attributed?.[0]===person?.name?attributed:null;
-    const line=add(details,'p','speaker-comment');
+    const line=add(card,'p','speaker-comment');
     const subject=statement?.[2]||headline(first);
     add(line,'strong','spk-row-val',endSentence(subject));
     // A general score excerpt may end before the named statement. Select
@@ -167,7 +227,7 @@ function eventsAndSpeakers(doc,report,items,manual){
   if(report.daily?.references.some(r=>r.speaker)){
     const note=doc.createElement('p');note.className='note';
     note.textContent='Кількість публікацій про кожного спікера враховує матеріали архіву та окремо перевірені джерела без повторів.';
-    table.after(note);
+    doc.querySelector('.page-note').replaceWith(note);
   }
 }
 
@@ -225,7 +285,7 @@ function rescue(doc,report,items,analysis,manual){
       'Кількість публікацій про рятувальні технології у добірці — '+examples.length+'.');
   }else{
     summary.remove();
-    tech.previousElementSibling.remove();
+    context(tech,report,'Описів застосування рятувальних технологій');
   }
   for(const {post,entry} of examples){
     const p=add(tech,'p','inno-card');
@@ -270,14 +330,7 @@ function rescue(doc,report,items,analysis,manual){
     if(delivery.note)add(p,'span','factcheck',' '+delivery.note);
     if(post)cite(p,post);
   }
-  const section=aid.closest('.sheet');
-  if(!aid.children.length)aid.previousElementSibling.remove();
-  if(!examples.length&&!aid.children.length)section.remove();
-  else if(!examples.length||!aid.children.length){
-    const title=section.querySelector('.section-title');
-    title.lastChild.textContent=examples.length?'Рятувальні технології':'Допомога рятувальникам';
-    section.querySelector('h3')?.remove();
-  }
+  if(!aid.children.length)context(aid,report,'Підтверджених повідомлень про передану допомогу');
 }
 
 const platformNames=new Map(Object.entries({telegram:'Telegram',facebook:'Facebook',instagram:'Instagram',x:'X',threads:'Threads',
@@ -293,11 +346,18 @@ function platformTable(doc,report,items,manual,partial){
     [...byPlatform.keys()].filter(key=>byPlatform.get(key).posts>0)
       .sort((a,b)=>byPlatform.get(b).posts-byPlatform.get(a).posts||String(a).localeCompare(String(b),'uk'));
   const info=doc.querySelector('.sm-info');
-  let total=0,hasFloor=partial;
+  const intro=doc.querySelector('.platform-intro');
+  const most=byPlatform.get(platforms[0])?.posts;
+  let total=0,hasFloor=partial,comments=0,commentFloor=partial,commentPlatforms=0;
+
   for(const key of platforms){
     const row=byPlatform.get(key)||{};
     const tr=add(body,'tr','sm-platform-card');
-    add(tr,'td','sm-platform-head',platformNames.get(key)||key||'Інші джерела');
+    const platform=add(tr,'td','sm-platform-head',platformNames.get(key)||key||'Інші джерела');
+    if(!manual){
+      const bar=add(platform,'span','meter');bar.setAttribute('aria-hidden','true');
+      add(bar,'i','').style.width=(100*row.posts/most)+'%';
+    }
     add(tr,'td','sm-total',manual?null:(partial?'≥ ':'')+count(row.posts));
     if(!manual)total+=row.posts;
     const latest=items.get(row.last_post_id),at=latest?.published_at||latest?.publishedAt;
@@ -309,29 +369,54 @@ function platformTable(doc,report,items,manual,partial){
       if(href){link.href=href;link.target='_blank';link.rel='noopener noreferrer';}
       link.title=[text(latest.source_name),clock(at,true)].filter(Boolean).join(' · ');
     }else field(recent,manual?null:'Час уточнюється',true);
-    const measures=[];
-    for(const [key,label] of [['views','Перегляди'],['likes','Реакції'],['comments','Коментарі'],['shares','Поширення']]){
-      const stat=row[key];
-      if(!stat?.known)continue;
-      const floor=partial||stat.lower_bound||stat.known<row.posts;
-      // A lower bound of zero conveys no evidence about the missing posts.
-      if(floor&&!stat.total)continue;
-      if(floor)hasFloor=true;
-      measures.push(label+' — '+(floor?'≥ ':'')+count(stat.total));
-    }
-    const publisher=text(latest?.source_name)||text(latest?.sourceName);
-    const evidence=measures.join('. ')||(publisher?'Останнє джерело — '+publisher:'');
-    field(add(tr,'td','sm-metrics'),manual?null:evidence||'Показники не надано',!evidence);
+    const {likes,comments:replies,views,shares}=row;
+    const lower=stat=>partial||stat?.lower_bound||stat?.known<row.posts;
+    const engagement=(likes?.known||replies?.known)?{
+      total:(likes?.total||0)+(replies?.total||0),known:row.posts,
+      lower_bound:!likes?.known||!replies?.known||lower(likes)||lower(replies)
+    }:null;
+    if(replies?.known){
+      comments+=replies.total;commentPlatforms++;
+      if(lower(replies))commentFloor=true;
+    }else commentFloor=true;
+    const cell=(stat,label,cls)=>{
+      const td=add(tr,'td','sm-metrics '+cls);
+      td.dataset.label=label;
+      if(manual){field(td,null);return td;}
+      if(!stat?.known || (lower(stat)&&!stat.total)){
+        td.classList.add('sm-missing');
+        field(td,'н/д');
+        td.title='Платформа не надала достатньо даних';
+      }else{
+        if(lower(stat))hasFloor=true;
+        field(td,(lower(stat)?'≥ ':'')+count(stat.total));
+      }
+      return td;
+    };
+    const interactions=cell(engagement,'Взаємодії','sm-interactions');
+    cell(replies,'Коментарі','sm-comments');
+    cell(views,'Перегляди','sm-views');
+    const detail=[[likes,'Реакції'],[shares,'Поширення']].filter(([stat])=>stat?.known&&(!lower(stat)||stat.total))
+      .map(([stat,label])=>label+' — '+(lower(stat)?'≥ ':'')+count(stat.total));
+    if(detail.length)interactions.title=detail.join('. ');
   }
+  if(manual)field(intro,null);
+  else if(total){
+    const leaders=platforms.filter(k=>byPlatform.get(k).posts===most);
+    const lead=leaders.length===1?(platformNames.get(leaders[0])||leaders[0])+' — '+share(most,total)+' публікацій.':
+      'Платформ із публікаціями — '+count(platforms.length)+'.';
+    field(intro,lead+(commentPlatforms&&(comments||!commentFloor)?
+      ' Коментарі за доступними даними — '+(commentFloor?'щонайменше ':'')+count(comments)+'.':''));
+  }else intro.remove();
   if(manual)field(info,null);
   else if(platforms.length){
     const tr=add(table.createTFoot(),'tr');
     add(tr,'th','','Разом').scope='row';
     add(tr,'td','sm-grand-total',(partial?'≥ ':'')+count(total));
     const note=add(tr,'td','sm-scope',partial?'За завантаженими матеріалами':'За звітний період');
-    note.colSpan=2;
+    note.colSpan=4;
     const legend=hasFloor?' Знак ≥ позначає мінімальне підтверджене значення.':'';
-    field(info,'Час останніх публікацій зазначено за Києвом. У таблиці враховано лише платформи, з яких надійшли матеріали.'+legend);
+    field(info,'Показано платформи з дописами за період. Час за Києвом. Взаємодії включають реакції та коментарі. Позначка «н/д» означає, що даних недостатньо.'+legend);
   }else{
     table.remove();
     field(info,partial?'Триває завантаження публікацій за звітний період.':'У межах звітного періоду архів не містить публікацій.',true);
@@ -339,7 +424,7 @@ function platformTable(doc,report,items,manual,partial){
   const reach=doc.querySelector('.reach');
   const known=Number.isFinite(report.statistics.reach_lower_bound);
   if(!known&&!manual){
-    reach.remove();
+    field(reach,'Унікальне охоплення аудиторії невідоме. Перегляди не визначають кількість людей.');
     return;
   }
   reach.append('Підтверджене охоплення — ');
@@ -366,6 +451,13 @@ function tonePlot(container,kind,title,caption,rows,total){
   const heading=add(fig,'figcaption','');
   add(heading,'strong','',title);
   add(heading,'span','tone-caption',caption);
+  if(kind==='general'){
+    const ring=add(fig,'div','tone-ring');
+    ring.setAttribute('aria-hidden','true');
+    const green=rows[0][2]*100/total,blue=(rows[0][2]+rows[1][2])*100/total;
+    ring.style.background='conic-gradient(#148373 0 '+green+'%,#155aa8 '+green+'% '+blue+'%,#cc584b '+blue+'% 100%)';
+    add(ring,'span','',count(total));
+  }
   for(const [key,label,n] of rows){
     const row=add(fig,'div','tone-row tone-'+key);
     add(row,'span','tone-label',label);
@@ -455,7 +547,7 @@ function tone(doc,s,manual){
     flags.push(s[metric]?label+' — '+count(s[metric])+' із '+count(n)+' ('+share(s[metric],n)+').':
       none+' не виявлено (перевірено '+count(n)+').');
   }
-  if(!manual&&!flags.length)doc.querySelector('.pn-priority').remove();
+  if(!manual&&!flags.length)field(doc.querySelector('.pn-priority'),'Для оцінки скарг і резонансу потрібні окремі результати перевірки.');
   else field(doc.querySelector('.pn-priority'),manual?null:flags.join(' '));
 }
 
@@ -508,28 +600,45 @@ function feedback(doc,report,items,analysis,manual){
 }
 
 function foreignMedia(doc,report,items,manual){
-  const group=doc.querySelector('.foreign'),e=report.evidence;
+  const group=doc.querySelector('.foreign'),e=report.evidence,seen=new Set();
   const civil=add(group,'ul','civil-list');
-  for(const [key,cls,limit] of [['civilEmergencies','civil-notice',5],['civilResponse','enemy-card',2],['officialCorrections','prop-text',3]]){
-    for(const id of rows(e[key]||[],manual,limit)){
+  let foreign=false;
+  for(const [key,cls,limit,label] of [
+    ['civilEmergencies','civil-notice',3,'Повідомлення російського джерела'],
+    ['civilResponse','enemy-card',2,'Заява МНС РФ'],
+    ['officialCorrections','prop-text',2,'Офіційне спростування'],
+    ['informationNotices','notice',2,'Протидія дезінформації'],
+    ['civilNotices','notice',2,'Евакуація цивільних'],
+    ['correspondence','notice',1,'Звернення та запити']
+  ]){
+    for(const id of rows(e[key]||[],manual,manual?1:limit)){
       const post=items.get(id);
-      if(!manual&&!post)continue;
+      if(!manual&&(!post||seen.has(id)))continue;
+      const literal=post&&(key==='correspondence'?correspondenceQuote(post):key.endsWith('Notices')?noticeQuote(post,key):null);
+      const body=report.citations?.get(id)?.civil||quote(literal?{reportExcerpt:literal}:post);
+      if(!manual&&!body)continue;
+      if(key==='civilEmergencies'||key==='civilResponse')foreign=true;
+      seen.add(id);
       const line=add(civil,'li',cls);
-      const official=key==='officialCorrections';
-      if(official)add(line,'strong','','Офіційне спростування. ');
-      add(line,'span','',report.citations?.get(id)?.civil||quote(post));
-      if(post)cite(line,post);
+      add(line,'strong','',label+'. ');
+      add(line,'span','',body);
+      if(post)cite(line,post,true);
     }
   }
-  if(!manual&&(e.civilEmergencies?.length||e.civilResponse?.length)){
+  if(!manual&&foreign){
     const caveat=doc.createElement('p');
-    caveat.textContent='Наведені повідомлення російських джерел потребують незалежної перевірки.';
+    caveat.textContent='Повідомлення російських джерел потребують незалежної перевірки.';
     civil.before(caveat);
   }
-  if(!civil.children.length){
-    group.previousElementSibling.remove();
-    group.remove();
-  }
+  if(!civil.children.length)context(group,report,'Повідомлень про евакуацію, інформаційні загрози чи спростування з підтвердженим джерелом');
+  const recommendation=doc.querySelector('.recommendation p');
+  const flags=[...(e.publicComplaints||[]),...(e.complaints||[]),...(e.critical||[]),...(e.reputationRisks||[])];
+  const advice=flags.length?'Перевірити першоджерела повідомлень, що потребують реагування, і звірити їх із позицією відповідних підрозділів.':
+    e.officialCorrections?.length||e.informationNotices?.length?'Додати до роз’яснень посилання на першоджерела. Перевірити, чи опублікували медіа уточнення.':
+    foreign?'Звірити повідомлення російських каналів з незалежними джерелами перед цитуванням.':
+    report.statistics.posts?'В оновленнях про події зазначати час, джерело даних і поточний стан рятувальних робіт.':
+    'Перевірити звітний період і завантаження архіву перед підготовкою висновків.';
+  field(recommendation,manual?null:advice);
 }
 
 // The editor and print view use one document. The template contains no
@@ -543,17 +652,15 @@ function render(doc,template,report,snapshot,analysis){
   }));
   report=manual?{statistics:{},evidence:{}}:dailyView(report,items);
   const partial=!!(snapshot.partial||snapshot.live_degraded||report.coverage==='partial');
-  doc.querySelector('.doc-logo').src=new URL('./report-templates/dsns-emblem.svg',location.href).href;
-  if(manual){
-    for(const el of doc.querySelectorAll('.period,.totals,.media-mentions .card-val,.daily-topics'))field(el,null);
-  }else overview(doc,report,partial);
+
+  overview(doc,report,partial,manual);
   eventsAndSpeakers(doc,report,items,manual);
   rescue(doc,report,items,analysis,manual);
   platformTable(doc,report,items,manual,partial);
   tone(doc,report.statistics,manual);
   feedback(doc,report,items,analysis,manual);
   foreignMedia(doc,report,items,manual);
-  [...doc.querySelectorAll('.section-no')].forEach((el,i)=>field(el,(i+1)+'.'));
+
   return doc;
 }
 export function cleanTemplate(doc,template){return render(doc,template,null,{items:[]});}
