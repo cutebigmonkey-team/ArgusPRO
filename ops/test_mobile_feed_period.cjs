@@ -70,15 +70,27 @@ const {chromium} = require('playwright');
       // A checked journal page may also contain only a teaser. Its presence
       // must not suppress the lookup for a full copy in the archive.
       const state = {authenticated:true,loading:true,snapshot:{items:[]},tail:{entries:[{row:item}]}};
+      window.historyReads=0;
       const reader = createPostReader(document.getElementById('app-root'),{
         state:()=>state, control:ArgusCloud.control, onClose(){}, drive:{},
         demandHistory(){
+          window.historyReads++;
           window.deliverReaderPost=()=>{
             state.lookup=id=>id===full.id?full:undefined;
             reader.sync();
           };
         }
       });
+      window.useCompactPost=()=>{
+        state.lookup=()=>item;
+        state.feed=[{...item,full_text:full.text,url:full.url}];
+        reader.sync();
+      };
+      window.dropCompactPost=()=>{
+        state.feed=[];
+        state.lookup=()=>item;
+        reader.sync();
+      };
       ArgusCloud.response = createWorkspaceData({items:[item,{...item,id:'vk:2',origin:'general',platform:'vk',
         text:'Без адреси',text_may_be_truncated:false,url:'javascript:alert(1)'},
         {...item,id:'yandex:3',origin:'general',platform:'yandex',text:'Публікація для перевірки',
@@ -99,6 +111,10 @@ const {chromium} = require('playwright');
     assert.equal(await detail.locator('.post-reader__text').getAttribute('aria-busy'),'false');
     assert.equal(await detail.locator('img').count(),0);
     assert.match(await detail.locator('.post-reader__text').textContent(),/Завершення$/);
+    const entire=await detail.locator('.post-reader__text').textContent();
+    assert.ok(entire.length>4000);
+    await page.evaluate(()=>window.dropCompactPost());
+    assert.equal(await detail.locator('.post-reader__text').textContent(),entire);
     assert.equal(await source.getAttribute('href'),'https://example.org/one');
     assert.equal(await source.getAttribute('target'),'_blank');
     assert.equal(await source.getAttribute('rel'),'noopener noreferrer');
@@ -120,9 +136,17 @@ const {chromium} = require('playwright');
     assert.equal(await detail.locator('.post-reader__platform').textContent(),'Yandex');
     assert.equal(await source.getAttribute('href'),'https://dzen.ru/a/public_test');
     await detail.getByRole('button',{name:'Назад'}).tap();
+    await page.evaluate(()=>window.useCompactPost());
+    const reads=await page.evaluate(()=>window.historyReads);
     await page.evaluate(()=>{history.replaceState(null,'','#/dsns');window.dispatchEvent(new PopStateEvent('popstate'));});
     await card.locator('.post-reader-open').tap({timeout:5000});
     assert.equal(await page.locator('.dsns-res-card a[target="_blank"]').count(),0);
+    assert.equal(await detail.locator('.post-reader__text').textContent(),entire);
+    assert.equal(await page.evaluate(()=>window.historyReads),reads);
+    const content=detail.locator('.post-reader__content');
+    assert.equal(await content.evaluate(el=>el.scrollHeight>el.clientHeight),true);
+    await content.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    assert.equal(await content.evaluate(el=>el.querySelector('.post-reader__text').getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),true);
     assert.equal(await source.getAttribute('href'),'https://example.org/one');
     await detail.getByRole('button',{name:'Закрити'}).tap();
     assert.equal(await detail.count(),0);

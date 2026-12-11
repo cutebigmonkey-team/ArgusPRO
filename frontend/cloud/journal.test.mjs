@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createJournal,readRecentJournalPreview,createRecentFeedRetry,mergeLiveFeedRows} from './journal.mjs';
+import {createJournal,readRecentJournalPreview,createRecentFeedRetry,mergeLiveFeedRows,
+  readLiveFeedWindow,retainText,startupPlatformRows,officialSocialRows} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 test('verified compaction skips old pages and resumes deltas without duplicate rows',async()=>{
@@ -70,6 +71,81 @@ test('archive and live merges retain the completeness flag of the selected text'
       assert.equal(merged.observed_at,row.observed_at);
     }
   }
+});
+
+test('a newer excerpt keeps its counters and finds the matching full text on an older verified page',async()=>{
+  const now=Date.parse('2026-12-11T11:00:00Z');
+  const ref=n=>n?Object.freeze({first:n,last:n,id:'journalpage'+n,sha:String(n).padStart(64,'0')}):null;
+  const prefix='а'.repeat(1000);
+  for(const flag of [false,null,undefined]){
+    const full=Object.freeze({id:'channel/1',platform:'max',origin:'dsns',files:[],views:1,
+      published_at:'2026-12-11T09:00:00Z',observed_at:'2026-12-11T09:30:00Z',
+      text:prefix+'\nКінець допису',text_may_be_truncated:flag});
+    const card=Object.freeze({...full,text:prefix+'…',text_may_be_truncated:true,views:42,observed_at:'2026-12-11T10:00:00Z'});
+    const load=r=>({items:[r.last===1?full:card],previous:ref(r.last-1)});
+    const base={items:[],packages:[]};
+    const updates=[];
+    const snapshot=await createJournal()(base,ref(2),load,(status,peek)=>updates.push(peek(card.id)));
+    assert.equal(updates[1],card);
+    const preview=await readRecentJournalPreview(ref(2),load,{now});
+    const tail=await readLiveFeedWindow(ref(2),load);
+    const oldTail=await readLiveFeedWindow(ref(1),load);
+    Object.freeze(oldTail.entries[0]);
+    const advanced=await readLiveFeedWindow(ref(2),load,oldTail);
+    assert.equal(advanced.entries[0].sequence,2);
+    assert.equal(advanced.entries.length,1);
+    const lane=post=>new Map([['max',[post]]]);
+    const read=createJournal();
+    await read(base,ref(1),load);
+    const refreshed=await read(base,ref(2),load);
+    for(const result of [updates[2],snapshot.items[0],preview[0],tail.entries[0].row,advanced.entries[0].row,
+      refreshed.items[0],mergeLiveFeedRows([card],ref(1),oldTail)[0],mergeLiveFeedRows([full],ref(1),tail)[0],
+      startupPlatformRows([card],[full],'max')[0],officialSocialRows(lane(full),lane(card))[0]]){
+      assert.deepEqual(result,{...card,text:full.text,text_may_be_truncated:flag});
+    }
+  }
+});
+
+test('a linked replay continuation supplies full text without re-reading the skipped page',async()=>{
+  const ref=n=>n?{first:n,last:n,id:'journalpage'+n,sha:String(n).padStart(64,'0')}:null;
+  const full={id:'one',platform:'telegram',files:[],text:'Перша частина і продовження',views:1};
+  const card={...full,text:'Перша частина',text_may_be_truncated:true,views:7};
+  const base={items:[],packages:[]},read=createJournal();
+  await assert.rejects(read(base,ref(2),r=>{
+    if(r.last===1)throw Object.assign(Error('offline'),{status:408});
+    return {items:[full],previous:ref(1)};
+  }),/offline/);
+  let duringSkip;
+  const result=await read(base,ref(3),r=>{
+    assert.notEqual(r.last,2);
+    return {items:[r.last===3?card:{...full,id:'other'}],previous:ref(r.last-1)};
+  },(status,peek)=>{if(status.skipped)duringSkip=peek(card.id);});
+  assert.equal(duringSkip.text,full.text);
+  assert.equal(duringSkip.views,7);
+  assert.equal(result.items.find(p=>p.id===card.id).text,full.text);
+});
+
+test('a partial body cannot recover text across unrelated records or from unverified captures',()=>{
+  const full={id:'same',platform:'max',text:'Початок\nКінець',text_may_be_truncated:false};
+  const card={...full,text:'Початок...',text_may_be_truncated:true};
+  for(const change of [{id:'alias',identity_aliases:['same']},{platform:'x'},{sample:true},
+    {capture_mode:'search_preview'},{processing_status:'metadata_only'},{text:'Змінений текст'}]){
+    assert.equal(retainText(card,{...full,...change}),card);
+    const changed={...card,...change};
+    assert.equal(retainText(changed,full),changed);
+  }
+  assert.equal(retainText(card,{...full,text_may_be_truncated:true}),card);
+  const shortened={...card,text:'Початок',text_may_be_truncated:false};
+  assert.equal(retainText(shortened,full),shortened);
+  const cleared={...shortened,text:''};
+  assert.equal(retainText(cleared,full),cleared);
+  const original={...full,text:'Початок',text_may_be_truncated:null};
+  assert.equal(retainText(card,original),card);
+  const head={first:1,last:1,id:'journalpage1',sha:'a'.repeat(64)};
+  const noFlag={id:'same',platform:'max',text:'Оновлений повний допис'};
+  const [fresh]=mergeLiveFeedRows([{...card,capture_mode:'search_preview',processing_status:'metadata_only'}],null,
+    {head,entries:[{sequence:1,row:noFlag}]});
+  assert.deepEqual(fresh,noFlag);
 });
 
 test('disconnect midway through catch-up, retry, duplicate and late publication',async()=>{
@@ -206,7 +282,6 @@ test('stale compact request cannot leak data or interfere after a session change
 });
 
 test('saved journal originals reach both All posts and a lagging platform without refreshing the index', async()=>{
-  const {readLiveFeedWindow}=await import('./journal.mjs');
   const ref=n=>({id:'archivepage'+n,first:n,last:n,sha:String(n).padStart(64,'0')});
   const row=(id,platform,origin,time)=>({id,platform,origin,text:id,files:[],url:'https://example.org/'+id,published_at:time});
   const old=row('old','instagram','general','2025-01-01T00:00:00Z');
