@@ -1,6 +1,7 @@
 import {safeUrl, toPost} from './workspace-data.mjs';
+import {captureLabel,platformLabel} from './catalog.mjs';
+import {retainText} from './journal.mjs';
 
-import {platformLabel} from './catalog.mjs';
 const counters = [
   ['likes','likesKnown','Реакції','Reactions'],
   ['commentsCount','commentsKnown','Коментарі','Comments'],
@@ -19,23 +20,63 @@ function matches(preview, row) {
   return Boolean(preview.id && row && !row.sample && row.id === preview.id && row.platform === preview.platform);
 }
 
-// Projection rows can replace a full journal row at the same sequence.
-// Consult the verified rows directly without waiting for the entire archive
-// or promoting any partial replay to the workspace snapshot.
-export function readerJournalRow(preview, {lookup, tail, platforms}) {
-  const row = lookup?.(preview.id);
-  if (matches(preview,row)) return row;
-  return tail?.entries.find(entry=>matches(preview,entry.row))?.row ??
-    platforms?.get(preview.platform)?.find(item=>matches(preview,item));
+// Only the reader consumes the optional body in a verified feed payload.
+// The card, its search text and the archive checkpoint remain unchanged.
+function completeBody(row) {
+  if (!row || captureLabel(row) || row.capture_mode==='public_article_excerpt') return '';
+  if (row.text_may_be_truncated!==true) return row.text?.trim() ? row.text : '';
+  const full = row.full_text;
+  return typeof full==='string' && row.text && full.length>row.text.length &&
+    full.startsWith(row.text) && full.trim() ? full : '';
+}
+
+// A lagging projection can supply the missing body, never undo a newer
+// edit or replace the newest metrics. Keep identity stable across syncs.
+const expandedRows = new WeakMap();
+function supplement(latest, candidate) {
+  if (!latest || !candidate || candidate===latest) return latest ?? candidate;
+  const cached = expandedRows.get(latest);
+  if (cached?.candidate===candidate) return cached.result;
+  const body = completeBody(candidate);
+  if (!body) return latest;
+  const source = candidate.text_may_be_truncated===true
+    ? {...candidate,text:body,text_may_be_truncated:false} : candidate;
+  const merged = retainText(latest,source);
+  if (merged===latest) return latest;
+  const result = {...merged, url:latest.url || candidate.url,
+    files:latest.files?.length ? latest.files : candidate.files};
+  expandedRows.set(latest,{candidate,result});
+  return result;
+}
+
+// Each index is bounded. Keep searching after a matching teaser.
+export function readerJournalRow(preview, {lookup, tail, recent, platforms, feed, hot, lanes}) {
+  const same = row=>matches(preview,row);
+  const live = lookup?.(preview.id);
+  let fallback = same(live) ? live : undefined;
+  if (completeBody(fallback)) return fallback;
+  fallback = supplement(fallback,tail?.entries.find(entry=>same(entry.row))?.row);
+  if (completeBody(fallback)) return fallback;
+  const platform = preview.platform;
+  for (const rows of [recent, platforms?.get(platform), feed, hot?.items,
+                      hot?.byPlatform?.get(platform), lanes?.peek(platform)?.items]) {
+    const row = rows?.find(same);
+    if (!row) continue;
+    fallback = supplement(fallback,row);
+    if (completeBody(fallback)) return fallback;
+  }
+  return fallback;
 }
 
 // A preview can supply a link and metadata but never a partial body.
 export function postDetails(preview, items) {
   const row = items?.find(item => matches(preview,item));
-  const archived = row ? toPost(row) : null;
+  const body = completeBody(row);
+  const archived = row ? toPost(body && row.text_may_be_truncated===true
+    ? {...row, text:body, text_may_be_truncated:false} : row) : null;
   const result = {...preview, files:row?.files?.length ? row.files : preview.files || []};
   if (archived) {
-    if (!archived.textMayBeTruncated && archived.text.trim() &&
+    if (body && !archived.textMayBeTruncated &&
         (preview.textMayBeTruncated || !preview.text || archived.text.length > preview.text.length)) {
       result.text = archived.text;
       result.textMayBeTruncated = false;
@@ -138,15 +179,19 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     if (v.snapshot === snapshot && v.loading === loading && v.failed === failed && v.row === row && v.rendered) return;
     if (!v.rendered || v.snapshot !== snapshot) {
       v.snapshot = snapshot;
-      v.saved = postDetails(v.preview,snapshot?.items);
+      v.archived = snapshot?.items?.find(item=>matches(v.preview,item));
+      v.saved = postDetails(v.preview,[v.archived]);
     }
     v.failed = failed;
     v.loading = loading;
     v.rendered = true;
     v.row = row;
-    // Keep the opened, verified text stable if a later page times out.
-    if (row) v.verified = row;
-    const p = v.verified ? postDetails(v.saved,[v.verified]) : v.saved;
+    // Keep a verified body through timeouts and compatible refreshes only.
+    if (row) v.verified = completeBody(row) ? row : supplement(supplement(row,v.verified),v.archived);
+    const chosen = v.verified;
+    const p = !chosen ? v.saved : chosen.text_may_be_truncated===true && !completeBody(chosen)
+      ? postDetails({...v.preview,textMayBeTruncated:true},[chosen])
+      : postDetails(v.saved,[chosen]);
     const {t} = v;
     v.source.textContent = p.sourceName || t('Невідоме джерело','Unknown source');
     v.date.textContent = [
@@ -228,7 +273,7 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     document.body.append(dialog);
     sync();
     dialog.showModal();
-    if (view.needsHistory) demandHistory();
+    if (view.needsHistory) demandHistory(preview.platform);
   }
 
   root.addEventListener('click', event => {
