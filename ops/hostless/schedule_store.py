@@ -66,6 +66,22 @@ def request_group(source):
     return urlsplit(source['url']).hostname if source['platform'] in ('rss','mailru') else source['platform']
 
 
+def _primary_batch_size(source):
+    """Mirror run.primary_groups eligibility for the live cloud browser lane."""
+    platform=source['platform']
+    if (platform not in ('facebook','vk') or source.get('resolve_archived_publisher')
+            or os.getenv('ARGUS_CLOUD_PROVIDERS')!='1'
+            or not any(os.getenv(key,'').strip() for key in ('ARGUS_APIFY_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN'))):
+        return 1
+    from apify_catalog import _adapter
+    from cloud_provider_chain import actor_id,applies,batch_size,platform_mode
+    from run import _skip_local_browser
+    if (_skip_local_browser(platform) and applies(source) and platform_mode(platform)=='primary'
+            and _adapter(platform,actor_id(platform)) is not None):
+        return max(1,min(12,batch_size()))
+    return 1
+
+
 def repaired_timeout_retry(row, now):
     """An operator may retry one exact timeout after repairing its cause."""
     try:
@@ -249,7 +265,7 @@ class ScheduleStore:
         suffix='' if self.sqlite else '::text'
         return function+'('+','.join(values)+')'+suffix
 
-    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None):
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False):
         # Reserve the worst-case result size BEFORE starting a source. A Drive
         # outage cannot overfill SQL while an admitted child finishes its work.
         reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
@@ -292,6 +308,18 @@ class ScheduleStore:
               and (platforms is None or sources[row['id']]['platform'] in platforms)
               and sources[row['id']]['platform'] not in exclude_platforms
               and (allowed_sources is None or allowed_sources.get(row['id']) == sources[row['id']])]
+        if public_profile:
+            # Only due, registered public profiles. Never consume free-probe leases.
+            from brightdata_profiles import prepare
+            eligible=[]
+            for row in rows:
+                source=sources[row['id']]
+                if source.get('resolve_archived_publisher') or (json.loads(row['health']).get('free_probe_until') or 0)>now:
+                    continue
+                try:prepare(source,2)
+                except ValueError:continue
+                eligible.append(row)
+            rows=eligible
         if not rows:return []
         # Priority grants a bounded head start, never permanent precedence over
         # an older eligible reservation. Stored Retry-After/circuits still gate
@@ -338,6 +366,15 @@ class ScheduleStore:
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or live or candidates)[0]
+            if public_profile and not requested:
+                # Prefer established public newsrooms for a scarce provider slot.
+                # Native rotation and all eligibility and circuit gates are unchanged.
+                newsroom={'24tvua','hromadske.ua','hromadskeua','dsns_ukraine','sesu_ua',
+                          'suspilne.news','suspilne_news','ukrinform','ukrpravda_news','tsn.ua','tsnua'}
+                preferred=[r for r in candidates if
+                    urlsplit(sources[r['id']]['url']).path.strip('/').lower() in newsroom]
+                if preferred and (int(now//1800)%7!=0 or not live):
+                    picked=preferred[0]
             first.append(picked)
             if live and picked['id']!=live[0]['id']:
                 live_remainder.append(live[0])
@@ -360,6 +397,7 @@ class ScheduleStore:
         reader_pacing={}
         free_counts={}
         free_batch_size=None
+        primary_batches={}
         for row in first+rest:
             if len(chosen)>=limit:break
             source=sources[row['id']]
@@ -392,6 +430,7 @@ class ScheduleStore:
                     'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
+            primary=None
             if free_batch:
                 if free_batch_size is None:
                     from cloud_provider_chain import batch_size
@@ -401,7 +440,16 @@ class ScheduleStore:
                 if free_counts.get(platform,0)%free_batch_size:
                     cost=1
                     pacing=0
-            group=platform if pacing or free_batch else urlsplit(source['url']).hostname
+            elif not pace and classes=={'browser'} and (size:=_primary_batch_size(source))>1:
+                # The child measures each receipt from the same batch start.
+                # Budget its slowest member once plus a second per extra receipt.
+                # Advance only on a winning lease, never across batch boundaries.
+                count,peak=primary_batches.get(platform,(0,0))
+                primary=(count+1,max(cost,peak)) if count+1<size else (0,0)
+                if count:
+                    cost=1+max(0,cost-peak)
+                    pacing=0
+            group=platform if pacing or free_batch or primary is not None else urlsplit(source['url']).hostname
             platform_budget=200 if platform in ('telegram','youtube') else 100
             if platform_seconds.get(group,0)+cost+pacing>platform_budget and group in platform_seconds:continue
             if len(chosen)>=8 and estimated+cost>500: continue
@@ -417,6 +465,7 @@ class ScheduleStore:
             if result.rowcount:
                 leased={**source,'_lease_token':token}
                 if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
+                if primary is not None:primary_batches[platform]=primary
                 if hold>now:leased['_free_probe_until']=hold
                 chosen.append(leased)
                 if spacing:

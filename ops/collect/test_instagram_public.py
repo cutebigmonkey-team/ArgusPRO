@@ -30,6 +30,31 @@ def page(code, owner=OWNER):
 
 
 class InstagramPublicTests(unittest.TestCase):
+    def test_verified_detail_survives_later_failure_with_stop_intact(self):
+        cached = {'canonical_key':'instagram:'+THIRD,'published_at':'2026-12-05T16:00:00+00:00'}
+        for previous in ([], [cached]):
+            for error, expected in ((ValueError('robots_denied'), 'robots_denied'),
+                                    (ValueError('http_429'), 'http_429'), (TimeoutError(), 'timeout')):
+                progress={'instagram_last_post_date':cached['published_at']}
+                token=depth.browser_progress.set(progress)
+                try:
+                    calls=[(card(HEAD)+card(SECOND)+card(THIRD), PROFILE),
+                           (page(HEAD), PROFILE+'p/'+HEAD+'/'),error]
+                    with self.subTest(cached=bool(previous),stop=expected), \
+                         patch('rss_gateway.collect',return_value=previous), \
+                         patch('crawl_common.CrawlState.read',side_effect=calls) as read, \
+                         patch('cloud_provider_chain.collect') as reserve, \
+                         patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1'},clear=True):
+                        rows,status,attempts=asyncio.run(run.collect_source(None,SOURCE,5))
+                        self.assertEqual((status,attempts[-1]['status'],attempts[-1]['posts']),(expected,expected,1))
+                        self.assertEqual(rows[0]['canonical_key'],'instagram:'+HEAD)
+                        self.assertEqual(rows[1:],previous)
+                        self.assertEqual(read.call_count,3)
+                        self.assertNotIn('instagram_verified',progress)
+                        reserve.assert_not_awaited()
+                finally:
+                    depth.browser_progress.reset(token)
+
     def test_normal_entry_reuses_cached_rows_and_spends_detail_reads_on_unseen_owner_cards(self):
         profile_html = ''.join([card('ABC12'), card(HEAD, 'coauthor'), card(SECOND), card(HEAD), card(THIRD), card(THIRD)])
         cached = {'canonical_key':'instagram:'+HEAD, 'published_at':'2026-12-05T16:00:00+00:00'}

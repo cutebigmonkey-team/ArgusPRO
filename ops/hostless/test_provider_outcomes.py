@@ -5,6 +5,21 @@ from provider_outcomes import ProviderOutcomes
 
 
 class ProviderOutcomesTests(unittest.TestCase):
+    def test_apify_budget_reasons_are_separate_from_legacy_totals(self):
+        rollup=ProviderOutcomes()
+        attempts=[{'tool':'apify','status':s,'batch_size':2} for s in (
+            'budget_exhausted','usd_budget_exhausted','budget_exhausted','budget_exhausted_private')]
+        attempts.append({'tool':'crawlee_cloud','status':'budget_exhausted','batch_size':1})
+        rollup.observe('instagram',{'platform':'instagram','attempts':attempts})
+        apify,free=rollup.take()
+        self.assertEqual(apify['outcomes'],{'budget_denied':3,'other':1})
+        self.assertEqual(apify['budget_denial_reasons'],{'budget_exhausted':2,'usd_budget_exhausted':1})
+        self.assertEqual(apify['cohort_reports'],4)
+        self.assertNotIn('private',json.dumps(apify))
+        self.assertNotIn('budget_denial_reasons',free)
+        self.assertEqual(free['outcomes'],{'budget_denied':1})
+        self.assertEqual(rollup.take(),[])
+
     def test_rollup_never_echoes_attempt_strings_or_sums_a_shared_batch(self):
         rollup=ProviderOutcomes()
         secret='sample-id/token https://feeds.example/private'

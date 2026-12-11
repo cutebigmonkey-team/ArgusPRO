@@ -57,6 +57,73 @@ class InstagramPilot(unittest.IsolatedAsyncioTestCase):
                 await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
                 reserve.assert_not_awaited()
 
+    async def test_known_bridge_head_with_inconclusive_embed_only_tries_free_reader(self):
+        def post(code, offset):
+            return run.post(SOURCE, 'instagram:'+code, 'https://www.instagram.com/p/'+code+'/', code, stamp(offset))
+        known, old, fresh = post('known', -120), post('older', -240), post('fresh', -60)
+        head = known['published_at']
+        progress = {'social_archive_head':head, 'instagram_last_post_date':head,
+                    'instagram_last_post_id':known['canonical_key']}
+        for var, value in ((depth.bounded_poll, True), (depth.browser_progress, progress)):
+            self.addCleanup(var.reset, var.set(value))
+        flags = dict(FLAGS, ARGUS_CLOUD_ACTOR_BATCH_SIZE='1', ARGUS_APIFY_TOKEN='must-not-be-used')
+        with patch.dict(os.environ, flags, clear=True), patch.object(chain, '_apify_reserve') as paid:
+            for bridge, embed in ((known, []), (known, [old]), (known, TimeoutError()),
+                                  (known, ValueError('stale_feed_only')), (old, TimeoutError())):
+                with self.subTest(bridge=bridge['canonical_key'], embed=str(embed)), \
+                        patch('rss_gateway.collect', return_value=[bridge]), \
+                        patch('public_embeds.collect', side_effect=embed if isinstance(embed, Exception) else None,
+                              return_value=embed), \
+                        patch.object(chain, 'try_provider', return_value=(
+                            {SOURCE['id']:[fresh]}, {'tool':'crawlee_cloud','status':'ok','posts':1})) as reader:
+                    rows, status, _ = await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
+                    reader.assert_awaited_once()
+                    self.assertEqual(reader.await_args.args[:3], ('crawlee_cloud', 'https://oracle.example/v2', 'free'))
+                    self.assertEqual(reader.await_args.kwargs['recovering_ids'], {SOURCE['id']})
+                    self.assertEqual(status, 'ok')
+                    self.assertIn(bridge, rows)
+                    self.assertIn(fresh, rows)
+            paid.assert_not_called()
+            self.access.assert_not_called()
+
+    async def test_free_probe_preserves_limits_stops_and_cached_publications(self):
+        head = stamp(-120)
+        known = run.post(SOURCE, 'instagram:known', 'https://www.instagram.com/p/known/', 'known', head)
+        progress = {'social_archive_head':head, 'instagram_last_post_date':head,
+                    'instagram_last_post_id':known['canonical_key']}
+        for var, value in ((depth.bounded_poll, True), (depth.browser_progress, progress)):
+            self.addCleanup(var.reset, var.set(value))
+        with patch.dict(os.environ, FLAGS, clear=True), patch('rss_gateway.collect', return_value=[known]), \
+                patch.object(chain, 'collect') as reader:
+            for stop in ('robots_denied','http_403','http_429','login_required','challenge_required','private_account'):
+                with patch('public_embeds.collect', side_effect=ValueError(stop)):
+                    rows, status, _ = await run.collect_source(None, SOURCE, 3, crawlee_token='free')
+                    self.assertEqual((rows,status), ([known],stop))
+            with patch('public_embeds.collect', return_value=[]):
+                for var, value in ((depth.source_deadline, run.time.monotonic()+3), (depth.mode, 'backfill'), (depth.bounded_poll, False)):
+                    token = var.set(value)
+                    try:
+                        await run.collect_source(None, SOURCE, 3, crawlee_token='free')
+                    finally:
+                        var.reset(token)
+                with patch.dict(progress, instagram_last_post_id='instagram:other'):
+                    await run.collect_source(None, SOURCE, 3, crawlee_token='free')
+                for base in ('', 'https://api.apify.com/v2'):
+                    with patch.dict(os.environ, ARGUS_CRAWLEE_CLOUD_BASE_URL=base):
+                        await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
+                with patch.dict(known, published_at_is_estimated=True):
+                    await run.collect_source(None, SOURCE, 3, crawlee_token='free')
+                await run.collect_source(None, SOURCE, 3, actor_token='paid')
+                reader.assert_not_awaited()
+                for response, expected in ((TimeoutError(),'partial_results'), (([known],'ok',[]),'partial_results'),
+                                           (OSError(),'partial_results'), (([],'no_new_posts',[]),'partial_results'),
+                                           (([],'http_429',[]),'http_429'), (([],'private_account',[]),'private_account')):
+                    reader.side_effect = [response]
+                    rows, status, _ = await run.collect_source(None, SOURCE, 3, actor_token='paid', crawlee_token='free')
+                    reader.assert_awaited_once_with(SOURCE, 3, crawlee_token='free', allow_paid=False)
+                    self.assertEqual((rows,status), ([known],expected))
+                    reader.reset_mock()
+
     async def test_stale_reserve_preserves_rows_and_honors_deadline_and_access(self):
         old = run.post(SOURCE, 'instagram:old', 'https://www.instagram.com/p/old/', 'old', stamp(-240))
         progress = depth.browser_progress.set({'social_archive_head':stamp(-120)})

@@ -145,28 +145,36 @@ def parse_x(body,source,limit):
     entries=data.get('props',{}).get('pageProps',{}).get('timeline',{}).get('entries',[]);items={}
     count('raw_input',len(entries))
     for entry in entries:
-        if not isinstance(entry,dict):continue
-        row=entry.get('content',{}).get('tweet',{})
+        if not isinstance(entry,dict) or not isinstance(entry.get('content'),dict):continue
+        row=entry['content'].get('tweet')
         if not isinstance(row,dict):continue
         user=row.get('user') or {};identity=str(row.get('id_str') or '')
-        if str(user.get('screen_name','')).lower()!=name.lower():
+        if not isinstance(user,dict) or user.get('protected') or str(user.get('screen_name','')).lower()!=name.lower():
             count('source_owner_mismatch')
             continue
-        if not identity.isdigit():
+        if not re.fullmatch(r'[0-9]{1,22}',identity):
             count('invalid_post_identity')
             continue
         media=[]
-        for part in (row.get('extended_entities') or row.get('entities') or {}).get('media',[]):
+        entities=row.get('extended_entities') or row.get('entities')
+        parts=entities.get('media') if isinstance(entities,dict) else None
+        for part in parts if isinstance(parts,list) else []:
             if not isinstance(part,dict):continue
-            videos=[v for v in (part.get('video_info') or {}).get('variants',[]) if v.get('content_type')=='video/mp4']
+            info=part.get('video_info')
+            variants=info.get('variants') if isinstance(info,dict) else None
+            videos=[v for v in variants if isinstance(v,dict) and v.get('content_type')=='video/mp4'
+                    and type(v.get('bitrate',0)) is int] if isinstance(variants,list) else []
             if videos:
                 media.append(max(videos,key=lambda v:v.get('bitrate',0)).get('url'))
             media.append(part.get('media_url_https'))
+        body=row.get('full_text') or row.get('text') or ''
+        if not isinstance(body,str):continue
         item=post(source,'x:'+identity,'https://x.com/'+name+'/status/'+identity,
-                  str(row.get('full_text') or row.get('text') or ''),timestamp(row.get('created_at')),media)
+                  body,timestamp(row.get('created_at')),media)
         refs=[]
+        retweet=row.get('retweeted_status')
         for label,ref in [('replied_to',row.get('in_reply_to_status_id_str')),('quoted',row.get('quoted_status_id_str')),
-                          ('retweeted',(row.get('retweeted_status') or {}).get('id_str'))]:
+                          ('retweeted',retweet.get('id_str') if isinstance(retweet,dict) else None)]:
             if ref and str(ref).isdigit():
                 refs.append({'type':label,'id':str(ref)})
         item.update(capture_mode='public_timeline_embed',text_may_be_truncated=not bool(row.get('full_text')),x_references=refs)
