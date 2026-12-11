@@ -58,7 +58,11 @@ COPY ops/crawlee-cloud/light-http/server.py /app/ops/crawlee-cloud/light-http/se
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql \
     && rm -rf /var/lib/apt/lists/*
-RUN sh /app/ops/hostless/check_comments_build.sh
+# Only disposable fixtures use this bounded mount. Keep all release tests,
+# their database, and the production scratch configuration unchanged.
+RUN --mount=type=tmpfs,target=/run/argus-build-fixtures,size=134217728 \
+    TMPDIR=/run/argus-build-fixtures SQLITE_TMPDIR=/run/argus-build-fixtures \
+    sh /app/ops/hostless/check_comments_build.sh
 
 FROM worker-source AS production
 # Activate the private projections in the same rollout as their verified writer.
