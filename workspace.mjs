@@ -158,12 +158,16 @@ function primeAnalytics(force=false){
   if(!ArgusCloud.authenticated)return;
   if(!initialFeedPending&&!startupFeedBlocked&&archivePhase==='ready')return;
   void analyticsReader.refresh(force);
-  // Only on Analytics, follow the compact view with the complete archive.
-  // Let the initial charts render before starting the existing shared read.
-  if(onAnalytics() && initialFeedPending && !archiveDemanded && analyticsReader.current()?.snapshot.projection){
+  // Only older workers omitted preliminary grades. A complete new projection
+  // needs no journal replay to finish the charts or to apply filters.
+  const needsText=()=>{
+    const snapshot=analyticsReader.current()?.snapshot;
+    return snapshot?.projection && snapshot.toneRevision!==2;
+  };
+  if(onAnalytics() && initialFeedPending && !archiveDemanded && needsText()){
     const session=generation;
     setTimeout(()=>{
-      if(session===generation && onAnalytics() && initialFeedPending && !archiveDemanded)demandHistory();
+      if(session===generation && onAnalytics() && initialFeedPending && !archiveDemanded && needsText())demandHistory();
     },0);
   }
   if(onAnalytics()&&startupFeedItems)analyticsReader.useRecent(startupFeedItems);
