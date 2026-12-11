@@ -21,6 +21,17 @@ from startup import Startup,StartupCheckFailed,error_type,known_code
 HOSTLESS_REGISTRY_SOURCE='builtin'
 
 
+def instagram_apify_configured():
+    """Static live fallback configuration only. No source, ledger or Actor requests."""
+    import cloud_provider_chain as chain
+    from apify_instagram_pilot import BASE, FLAG
+    token = os.getenv('ARGUS_SOURCE_ACTOR_TOKEN') or os.getenv('ARGUS_APIFY_TOKEN') or ''
+    return bool(chain.enabled() and token.strip() and os.getenv(FLAG, '1') == '1'
+                and 'instagram' in chain.selective_platforms() and chain.apify_base() == BASE
+                and chain.max_usd_per_run('instagram') > 0 and chain.apify_budget() > 0
+                and chain.apify_monthly_usd_budget() > 0 and chain.apify_reserve_usd() > 0)
+
+
 def load_hostless_registry(w):
     """Load the Hostless collector registry with an explicit builtin source."""
     source=HOSTLESS_REGISTRY_SOURCE
@@ -413,7 +424,8 @@ def run(w):
                    monthly_apify_usd_budget=apify_monthly_usd_budget() if apify else 0,
                    apify_primary=primary,
                    actors_configured=actors,
-                   instagram_apify=False)
+                   instagram_apify=instagram_apify_configured(),
+                   instagram_apify_scope='live_fallback_configuration_only')
         except Exception as error:
             w.emit('cloud_providers_status',enabled=False,error_type=type(error).__name__)
         w.emit('preflight_ok',mode='collect',tls='verify-full',archive_posts=feed.index.count(),

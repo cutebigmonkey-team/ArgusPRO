@@ -138,6 +138,10 @@ def collect(source, limit):
     for code in pending[:pages-1]:
         if len(items) >= limit or time.monotonic() >= deadline:
             break
+        # Publish an immutable snapshot before the next optional network read.
+        # The caller can time out while this thread is still waiting for it.
+        if items and 'instagram_verified' in progress:
+            progress['instagram_verified'] = tuple(sorted(items, key=lambda row: row['published_at'], reverse=True)[:limit])
         link, thumbnail = candidates[code]
         body, final = reader.read(link)
         ref = permalink(final)

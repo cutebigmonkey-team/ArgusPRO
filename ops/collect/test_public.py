@@ -10,6 +10,18 @@ from media_metadata import normalize
 
 
 class PublicTests(unittest.TestCase):
+    def test_x_malformed_siblings_do_not_drop_verified_posts(self):
+        source={'platform':'x','url':'https://x.com/example'}
+        tweet={'id_str':'1234','user':{'screen_name':'Example'},'full_text':'Verified post',
+               'created_at':'Wed Oct 28 12:00:00 +0000 2026'}
+        entries=[{'content':{'tweet':tweet}}, {'content':None},
+                 {'content':{'tweet':{**tweet,'user':['wrong']}}},
+                 {'content':{'tweet':{**tweet,'id_str':'2234','user':{'screen_name':'Example','protected':True}}}},
+                 {'content':{'tweet':{**tweet,'id_str':'3234','extended_entities':{'media':[
+                     {'video_info':{'variants':[None,{'content_type':'video/mp4','bitrate':None}]}}]}}}}]
+        html='<script id="__NEXT_DATA__">'+json.dumps({'props':{'pageProps':{'timeline':{'entries':entries}}}})+'</script>'
+        self.assertEqual([r['canonical_key'] for r in parse_x(html,source,5)],['x:3234','x:1234'])
+
     def test_tiktok_embed_uses_only_requested_profile_and_deduplicates(self):
         s={'platform':'tiktok','url':'https://www.tiktok.com/@example'}
         row={'id':'123456789123','desc':'Real video','createTime':1793275200}

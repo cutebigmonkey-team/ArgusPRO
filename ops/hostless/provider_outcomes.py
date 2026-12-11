@@ -2,8 +2,9 @@
 from collections import Counter
 
 _PLATFORMS=frozenset({'facebook','instagram','threads','tiktok','x','vk','ok'})
-_PROVIDERS={'apify':'apify','crawlee_cloud':'crawlee_cloud'}
+_PROVIDERS={'apify':'apify','crawlee_cloud':'crawlee_cloud','brightdata':'brightdata'}
 _CATEGORIES={
+    'partial_results':'inconclusive','provider_pending':'pending',
     'ok':'normalized','no_public_posts':'empty','no_new_posts':'empty',
     'provider_auth_rejected':'provider_auth','http_401':'provider_auth',
     'budget_exhausted':'budget_denied','usd_budget_exhausted':'budget_denied',
@@ -51,6 +52,11 @@ class ProviderOutcomes:
             })
             category=_CATEGORIES.get(raw_status,'other')
             row['outcomes'][category]+=1
+            # Keep legacy totals unchanged. Only these two receipt codes are safe
+            # to emit. A generic denial cannot distinguish daily pacing from quota.
+            if tool=='apify' and raw_status in ('budget_exhausted','usd_budget_exhausted'):
+                reasons=row.setdefault('budget_denial_reasons',{})
+                reasons[raw_status]=reasons.get(raw_status,0)+1
             size=attempt.get('batch_size')
             posts=_size(attempt.get('posts')) if category=='normalized' else 0
             comments=_size(attempt.get('comments')) if category=='normalized' else 0

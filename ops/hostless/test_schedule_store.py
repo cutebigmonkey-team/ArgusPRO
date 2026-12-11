@@ -27,6 +27,77 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_free_profile_leases_respect_pacing_and_use_registered_public_feeds_only(self):
+        sources=[{**source(i,'instagram'),'url':'https://www.instagram.com/'+handle}
+                 for i,handle in enumerate(('p/ABC','other','24tvua','private.news'))]
+        sources[-1]['is_private']=True
+        self.queue.sync({'sources':sources},{},{'instagram'})
+        claim=lambda t:self.queue.claim(t,limit=1,classes={'regular'},platforms={'instagram'},
+                                        pace=True,public_profile=True)
+        self.assertEqual([s['id'] for s in claim(1000)],['2'])
+        self.assertFalse(claim(1001))
+        self.assertEqual([s['id'] for s in claim(1003)],['1'])
+        self.assertFalse(claim(1006))
+
+    def test_primary_actor_latency_charged_once_per_eligible_live_batch(self):
+        from unittest.mock import patch
+        flags={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',
+               'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'4'}
+        for platform,prefix in (('facebook','https://www.facebook.com/page'),
+                                ('vk','https://vk.com/club')):
+            for config,expected in (({},4),({'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'2'},2),
+                    ({'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'1'},1),({'ARGUS_APIFY_TOKEN':''},1),
+                    ({'ARGUS_CLOUD_MODE_'+platform.upper():'fallback'},1),
+                    ({'ARGUS_CLOUD_PROVIDERS':'0'},1),({'ARGUS_CLOUD_SKIP_LOCAL_BROWSER':'0'},1),
+                    ({'ARGUS_APIFY_ACTOR_'+platform.upper():'custom/unknown'},1)):
+                with self.subTest(platform=platform,config=config), patch.dict(
+                        'os.environ',{**flags,**config},clear=True):
+                    self.queue.execute('DELETE FROM runtime_schedule')
+                    self.db.commit()
+                    rows=[{**source(i,platform),'url':prefix+str(i)} for i in range(1,7)]
+                    self.queue.sync({'sources':rows},{},{platform})
+                    self.queue.execute('UPDATE runtime_schedule SET latency=55')
+                    self.db.commit()
+                    picked=self.queue.claim(1000,limit=6,classes={'browser'},pace=False)
+                    self.assertEqual([s['id'] for s in picked],[s['id'] for s in rows[:expected]])
+                    self.assertEqual(len({s['_lease_token'] for s in picked}),expected)
+
+    def test_primary_batches_reserve_per_source_and_keep_paced_readers_serial(self):
+        from unittest.mock import patch
+        rows=[{**source(i,'vk'),'url':'https://vk.com/club'+str(i)} for i in range(1,10)]
+        self.queue.sync({'sources':rows},{},{'vk'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=55')
+        self.db.commit()
+        with patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',
+                                       'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'8'},clear=True):
+            self.assertEqual(len(self.queue.claim(1000,limit=8,classes={'browser'},pace=True)),1)
+            self.assertEqual(len(self.queue.claim(1003,limit=8,classes={'browser'},pace=False)),5)
+            self.assertEqual(self.queue.claim(1006,limit=8,classes={'browser'},pace=False),[])
+
+    def test_primary_batches_obey_cost_peak_and_independent_groups(self):
+        from unittest.mock import patch
+        rows=[{**source(i,'facebook'),'url':'https://www.facebook.com/page'+str(i)}
+              for i in range(1,8)]
+        rows[1]['resolve_archived_publisher']=True
+        self.queue.sync({'sources':rows},{},{'facebook'})
+        self.queue.execute('UPDATE runtime_schedule SET latency=55')
+        self.queue.execute("UPDATE runtime_schedule SET latency=10 WHERE id='1'")
+        self.queue.execute("UPDATE runtime_schedule SET health=? WHERE id='4'",
+                           (json.dumps({'free_probe_until':9000}),))
+        self.db.commit()
+        with patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',
+                                       'ARGUS_CLOUD_ACTOR_BATCH_SIZE':'2'},clear=True):
+            # A fast item can pair with a slower one. Separate resolver/free jobs
+            # and the next batch keep their full cost, so they cannot all fit.
+            self.queue.execute("UPDATE runtime_schedule SET next_check_at=2000 WHERE id='2'")
+            self.db.commit()
+            chosen=self.queue.claim(1000,limit=12,classes={'browser'},pace=False)
+            self.assertEqual([s['id'] for s in chosen],['1','3'])
+            self.queue.execute("UPDATE runtime_schedule SET next_check_at=0 WHERE id='2'")
+            self.db.commit()
+            chosen=self.queue.claim(1001,limit=12,classes={'browser'},pace=False)
+            self.assertEqual([s['id'] for s in chosen],['2'])
+
     def test_grouped_free_reserve_is_charged_once_per_network_batch(self):
         from unittest.mock import patch
         rows=[source(i,'instagram') for i in range(6)]

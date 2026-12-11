@@ -77,6 +77,17 @@ class Limits:
         return max(lane_limit, min(12, max(1, batch)))
 
 
+def public_feed_env(env, sources, catchup, lane):
+    """Only the scheduled live IG/X collector receives this provider credential."""
+    key = os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+    if (key and not catchup and lane=='public-profile' and len(sources)==1
+            and env.get('ARGUS_CLOUD_PROVIDERS') == '1'
+            and env.get('ARGUS_COLLECTOR_RUNTIME') == 'hostless'
+            and any(s.get('platform') in ('instagram','x') for s in sources)):
+        return {**env, 'ARGUS_BRIGHTDATA_KEY':key}
+    return env
+
+
 class Child:
     def __init__(self,sources,state,registry,environment,ops,*,clock=time.monotonic,emit=lambda *a,**k:None,
                  catchup=False,concurrency=1,lane='collector'):
@@ -102,13 +113,16 @@ class Child:
             '--output',str(self.root/'result'),'--sources-per-platform','0','--posts','20',
             '--window-hours','0','--concurrency',str(workers),
             '--batch-seconds','105','--source-timeout','65']
-        if lane in {'cloud-http-fallback','browser-native-http','bootstrap-rss','idle-social-http'}:
+        if lane in {'cloud-http-fallback','browser-native-http','bootstrap-rss','idle-social-http','public-profile'}:
             command.append('--http-only')
         if catchup:
             command.append('--backfill')
             emit('catchup_collector_started',sources=len(sources),mode='backfill',lane=lane)
         try:
-            self.proc=subprocess.Popen(command,env=environment('hostless-'+uuid.uuid4().hex),
+            env=environment('hostless-'+uuid.uuid4().hex)
+            if lane=='public-profile':
+                env=public_feed_env(env,sources,catchup,lane)
+            self.proc=subprocess.Popen(command,env=env,
                 cwd=ops.parent,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         except BaseException:self.directory.cleanup();raise
         from memory import process_rss_bytes
@@ -181,6 +195,7 @@ class Loop:
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='argus-drive')
         self.jobs={};self.future=None;self.item=None;self.kind=None
         self._admission_turn=0;self._served={};self._idle_regular_after=0
+        self._profile_next={}
         self._last_browser_lane=None
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
@@ -414,17 +429,31 @@ class Loop:
                 use_pace=(spec is idle_regular or lane=='browser-native-http' or not (
                     (browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes)))
                 claim_platforms=platforms if isinstance(platforms,set) or platforms is None else set(platforms)
-                sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
-                                            platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
+                # A single isolated public profile in an existing regular slot.
+                # No additional child, no API key in native or mixed batches.
+                profile=('instagram' if lane=='instagram' else 'x' if lane=='priority-social' else None)
+                sources=[]
+                if (profile and profile in allow and cloud and profile in (claim_platforms or ())
+                        and os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
+                        and now>=self._profile_next.get(profile,0)):
+                    from brightdata_live import INTERVALS
+                    sources=self.schedule.claim(time.time(),limit=1,classes=classes,platforms={profile},
+                                                exclude_platforms=excluded,pace=True,public_profile=True)
+                    self._profile_next[profile]=now+(INTERVALS[profile]+5 if sources else 90)
+                profile_job=bool(sources)
+                if not sources:
+                    sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
+                                                platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
                 if sources:
                     from catchup import catchup_for_lane
-                    catchup=catchup_for_lane(classes,memory_level=mem_level)
+                    catchup=not profile_job and catchup_for_lane(classes,memory_level=mem_level)
                     concurrency=2 if platforms=={'telegram'} and len(sources)>1 and mem_level=='ok' else 1
                     try:
                         # Selective cloud must not strand a due native X/TikTok
                         # source; the existing paced idle slot stays HTTP-only.
                         child_lane=('idle-social-http' if spec is idle_regular and cloud
                                     and sources[0]['platform'] not in hard_cloud else lane)
+                        if profile_job:child_lane='public-profile'
                         self.jobs[job_slot]=self.start(sources,catchup=catchup,concurrency=concurrency,lane=child_lane)
                     except TypeError:
                         # Older start() callables (tests) only accept sources.
