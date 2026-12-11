@@ -24,6 +24,24 @@ def run(rows):
 
 
 class OverviewTests(TestCase):
+    def test_estimates_are_labeled_after_deduplication_and_kyiv_date_selection(self):
+        data = run([post('old', aliases=['a'], observed=EARLY) + ['n'],
+                    post('a', observed=LATE, published='2026-11-01T22:30:00Z') + ['p'],
+                    post('b', published=LATE, tone='neutral', supplemental=True) + ['-'],
+                    post('c', published='') + ['n'], post('d') + ['-'],
+                    post('e', origin='dsns') + ['z']])
+        s = data['general']
+        self.assertEqual(s['postTone']['unclassified'], 3)
+        self.assertEqual(s['postToneV2'], dict(positive=1, neutral=1, negative=1,
+                                               unclassified=1, supplemental=1, estimated=2))
+        self.assertEqual(s['postToneByDay'], [
+            dict(date='2026-11-01', positive=0, neutral=0, negative=0, unclassified=1),
+            dict(date='2026-11-02', positive=1, neutral=1, negative=0, unclassified=0)])
+        self.assertEqual(data['dsns']['postToneV2']['estimated'], 1)
+        self.assertEqual(data['dsns']['postToneByDay'][0]['neutral'], 1)
+        with self.assertRaisesRegex(ValueError, 'analytics_conflicting_tone'):
+            run([post('conflict', tone='neutral') + ['p']])
+
     def test_counter_coverage_unknown_dates_and_unknown_origin(self):
         result = run([
             post('a', origin='legacy', published='2026-11-01T22:30:00Z', likes=4,

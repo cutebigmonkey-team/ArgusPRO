@@ -450,6 +450,9 @@ class IndexedJournalTests(unittest.TestCase):
                 self.feed.maintenance(self.report())
 
     def test_ambiguous_head_retry_never_reloads_full_archive(self):
+        from analytics_view import AnalyticsView
+        view=self.feed._analytics_view=AnalyticsView()
+        self.assertTrue(view._build(self.feed.index,float('inf')))
         package=self.package(1);report=self.report();write=self.store.json;lost=[False]
         def lose(name,value,mutable=False):
             answer=write(name,value,mutable)
@@ -461,6 +464,10 @@ class IndexedJournalTests(unittest.TestCase):
             self.feed.deliver(package,report)
         self.assertEqual(self.feed.index.count(),2)
         self.assertTrue(self.feed.reconciled)  # recovered edits/posts require a bounded comments resweep
+        self.assertIs(self.feed._analytics_view,view)
+        self.assertTrue(view._dirty)
+        self.assertTrue(view._build(self.feed.index,float('inf')))
+        self.assertEqual(len(view._rows),2)
         self.assertEqual(report['new_to_archive'],1)
 
     def test_failed_local_index_after_remote_commit_reconciles_tail(self):

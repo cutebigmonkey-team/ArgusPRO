@@ -313,6 +313,11 @@ class IndexedFeedJournal(FeedJournal):
             # committed to the canonical index. The sidecar cannot affect ACK.
             if self._platform_order is not None:
                 self._platform_apply(row for page in pages for row in page['items'])
+            # The base and the tail have been verified. Keep completed work
+            # across an ambiguous acknowledgement, including a partial scan.
+            if self._analytics_view is not None:
+                try:self._analytics_view.changed(row for page in pages for row in page['items'])
+                except Exception:self._analytics_view=None
         meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
         self.head=head;self.index_head=head
         self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:head}
@@ -320,7 +325,6 @@ class IndexedFeedJournal(FeedJournal):
         from cursor_journal import CursorJournal
         self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
         self._analytics=None
-        self._analytics_view=None
         self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
         self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 

@@ -11,6 +11,7 @@ _KYIV = ZoneInfo('Europe/Kyiv')
 _TIMESTAMP = re.compile(r'^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$')
 _MAX_LINK_BYTES = 4 * 1024**2
 _MAX_CANDIDATE_BYTES = 12 * 1024**2
+_ESTIMATES = {'p': 'positive', 'z': 'neutral', 'n': 'negative', '-': None}
 
 
 def _keys(row):
@@ -154,6 +155,7 @@ class _Totals:
         self.days, self.platforms, self.regions = Counter(), Counter(), Counter()
         self.region_order = {}
         self.tone = Counter(positive=0, neutral=0, negative=0, unclassified=0)
+        self.estimates, self.daily = Counter(), {}
 
     def add(self, row, position, day):
         platform, region = row[1], row[6]
@@ -165,6 +167,17 @@ class _Totals:
         self.tone[row[18] or 'unclassified'] += 1
         if row[19]:
             self.tone['supplemental'] += 1
+        estimate = _ESTIMATES[row[21]] if len(row) > 21 else None
+        if estimate:
+            if row[18] or row[19]:
+                raise ValueError('analytics_conflicting_tone')
+            self.estimates[estimate] += 1
+        if day and self.daily is not None:
+            if day not in self.daily:
+                self.daily[day] = Counter(positive=0, neutral=0, negative=0, unclassified=0)
+            self.daily[day][row[18] or estimate or 'unclassified'] += 1
+            if len(self.daily) > 3660:
+                self.daily = None
         if region:
             self.regions[region] += 1
             if position > self.region_order.get(region, ()):
@@ -220,6 +233,16 @@ class _Totals:
             regionBreakdown=[dict(region=k, count=self.regions[k]) for k in
                              sorted(self.regions, key=self.region_order.get, reverse=True)],
         )
+        # Old clients can only label high-confidence results. Supply the
+        # expanded distribution separately for clients that label estimates.
+        expanded = self.tone.copy()
+        if self.estimates:
+            expanded.update(self.estimates)
+            expanded['estimated'] = sum(self.estimates.values())
+            expanded['unclassified'] -= expanded['estimated']
+        body['postToneV2'] = dict(expanded)
+        if self.daily is not None:
+            body['postToneByDay'] = [dict(date=k, **v) for k, v in sorted(self.daily.items())]
         if self.official:
             order = lambda g: (-g['count'], g['platform'], g['sourceId'])
             body['topSources'] = sorted((g for _, g in self.groups.values()), key=order)[:8]
