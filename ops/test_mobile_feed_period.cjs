@@ -67,7 +67,9 @@ const {chromium} = require('playwright');
         text_may_be_truncated:true,source_name:'Тестова редакція',published_at:'2026-12-09T08:15:00Z'};
       const full = {...item, text:'Початок\\n<img onerror=alert(1)> ' + 'Дописи '.repeat(600) + 'Завершення',
         text_may_be_truncated:false,likes:0,url:'https://example.org/one'};
-      const state = {authenticated:true,loading:true,snapshot:{items:[]}};
+      // A checked journal page may also contain only a teaser. Its presence
+      // must not suppress the lookup for a full copy in the archive.
+      const state = {authenticated:true,loading:true,snapshot:{items:[]},tail:{entries:[{row:item}]}};
       const reader = createPostReader(document.getElementById('app-root'),{
         state:()=>state, control:ArgusCloud.control, onClose(){}, drive:{},
         demandHistory(){

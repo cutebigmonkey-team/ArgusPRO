@@ -161,7 +161,8 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     const title = p.title?.trim() || '';
     v.title.textContent = title && !text.startsWith(title) ? title : '';
     const missing = p.textMayBeTruncated || (!text && !title);
-    const waiting = missing && loading && !v.verified;
+    const waiting = missing && loading;
+    v.needsHistory = loading && (missing || !v.verified);
     const canRetry = missing && failed && !loading && Boolean(retry);
     const body = text || (title || p.textMayBeTruncated || waiting || canRetry ? '' :
       t('У цьому пості немає збереженого тексту.','No text was saved for this post.'));
@@ -231,7 +232,7 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     document.body.append(dialog);
     sync();
     dialog.showModal();
-    if (view.loading && !view.verified) demandHistory();
+    if (view.needsHistory) demandHistory();
   }
 
   root.addEventListener('click', event => {
