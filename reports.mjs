@@ -1,6 +1,6 @@
 import {cleanTemplate,fillReport,safeUrl} from './daily-document.mjs';
 export {cleanTemplate,fillReport};
-import {assessment,recoverArchiveScores} from './analysis.mjs';
+import {assessment,analysisForArchive,recoverArchiveScores} from './analysis.mjs';
 import {uniqueArchivePosts} from './workspace-data.mjs';
 import {archiveReport,readReportComments} from './archive-report.mjs';
 import {publicationTime} from './analytics-date.mjs';
@@ -123,9 +123,43 @@ function previewRows(full,workspace,compact,recent,session,hot,tail){
   return {items:uniqueArchivePosts(rows),packages:[],partial:true,live_sha256:head?.sha,liveSequence:head?.last};
 }
 
+// If the fresh score read failed, Analytics may already have verified the
+// same publication. Only recheck missing rows in the frozen daily window.
+// The projection's excerpts and its aggregate totals never enter the report.
+async function recoverDailyScores(snapshot,partial,analytics,checksum,now,signal){
+  if(!analytics || !checksum || snapshot.partial || snapshot.live_degraded || snapshot.projection)return partial;
+  const view=analytics(), scores=view?.scores;
+  if(!view?.snapshot.projection || view.stale || view.loading || view.scoreError || scores?.incomplete ||
+      !scores?.snapshot_sha256 || scores.snapshot_sha256!==view.snapshot.snapshot_sha256 ||
+      !covers(view.snapshot,snapshot))return partial;
+  signal?.throwIfAborted();
+  const present=partial?.assessments||{}, recent=reportWindow(snapshot,now);
+  const items=recent.items.filter(row=>!Object.hasOwn(present,row.id) && assessment(scores,row.id));
+  if(!items.length)return partial;
+  // A window has no archive digest. Require the SHA-256 of every complete
+  // row even if the two readers happen to share the same compact base.
+  const checked=await analysisForArchive(scores,{items},checksum).catch(error=>{
+    if([401,403].includes(error?.status) || error?.name==='AbortError')throw error;
+    return null;
+  });
+  signal?.throwIfAborted();
+  if(!checked || analytics()!==view || view.scores!==scores || view.stale || view.loading || view.scoreError ||
+      !Object.keys(checked.assessments).length)return partial;
+  const analysis={...checked,snapshot_sha256:snapshot.snapshot_sha256};
+  const merged=recoverArchiveScores(snapshot,{snapshot,analysis},partial);
+  // A later receipt outside the window must not block an in-period update.
+  let updated_at=null,latest=-Infinity;
+  for(const {id} of recent.items){
+    if(!assessment(merged,id))continue;
+    const stamp=merged.assessments[id].updated_at, at=Date.parse(stamp);
+    if(at>latest){latest=at;updated_at=stamp;}
+  }
+  return {...merged,updated_at,incomplete:true};
+}
+
 // Reuse data from the signed-in workspace. Its regular refresh owns the full archive.
-export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
-  const readInputs=async (current = () => ({}), refreshScores = false, onPreview, signal) => {
+export function workspaceReportInputs(drive, onUnauthorized, recentForSession, analytics) {
+  const readInputs=async (current = () => ({}), refreshScores = false, onPreview, signal, now) => {
     const fromWorkspace = () => {
       const {snapshot, analysis} = current() || {};
       return snapshot?.items?.length || snapshot?.snapshot_sha256 ? {snapshot, analysis} : null;
@@ -145,15 +179,15 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
         const fresh=await waitForReport(drive.readAnalysis(inputs.snapshot,{
           signal:active,onVerified:value=>{verified=value;}
         }),30000,active);
-        if(fresh?.incomplete)return {...inputs,analysis:recoverArchiveScores(inputs.snapshot,fromWorkspace(),fresh),
-          warning:'Завантажено частину перевірених оцінок.'};
-        return {...inputs,analysis:fresh};
+        if(!fresh?.incomplete)return {...inputs,analysis:fresh};
+        verified=fresh;
       } catch(error) {
         signal?.throwIfAborted();
-        if ([401,403].includes(error.status))throw error;
-        verified=recoverArchiveScores(inputs.snapshot,fromWorkspace(),verified);
-        return {...inputs,analysis:verified,warning:verified?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
+        if ([401,403].includes(error.status) || error.name==='AbortError')throw error;
       }finally{reads.abort();}
+      verified=recoverArchiveScores(inputs.snapshot,fromWorkspace(),verified);
+      const analysis=await recoverDailyScores(inputs.snapshot,verified,analytics,drive.checksum,now,signal);
+      return {...inputs,analysis,warning:analysis?'Завантажено частину перевірених оцінок.':'Оцінки недоступні.'};
     };
     try {
       if(refreshScores){
@@ -261,7 +295,7 @@ export function workspaceReportInputs(drive, onUnauthorized, recentForSession) {
     }
   };
   return async (current, refreshScores, onPreview, signal, now=new Date())=>{
-    const inputs=await readInputs(current,refreshScores,onPreview,signal);
+    const inputs=await readInputs(current,refreshScores,onPreview,signal,now);
     if(!refreshScores || !drive.readCommentsCatalog || !drive.readCommentsPage)return inputs;
     const withComments=async source=>{
       const evidence=new Map(), reads=new AbortController();
@@ -303,8 +337,11 @@ export function createReportsController(loadInputs, reportSources = () => []) {
   const refreshInputs=(ready,cutoff)=>{
     // A historical period does not make a pre-click archive fresh enough
     // to promote a partial read to a complete, approvable document.
-    if(!ready || ready.completeAt<Date.parse(generated.report.generated_at))return null;
+    if(!ready)return null;
     const prior=generated.inputs, next=ready.snapshot, before=prior.snapshot;
+    // On the very same complete archive a new score can arrive after
+    // generation even when the last archive read preceded the click.
+    if(next!==before && ready.completeAt<Date.parse(generated.report.generated_at))return null;
     if(next===before && ready.analysis===prior.analysis)return null;
     if(!covers(before,next))return null;
     if(before.partial || before.live_degraded)return ready;
