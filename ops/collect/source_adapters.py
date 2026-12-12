@@ -47,7 +47,10 @@ def http_json(url, *, body=None, token=None, params=None, accepted=(200, 201)):
                 data.extend(block)
                 if len(data) > 4 * 1024**2:
                     raise ValueError('response_too_large')
-            return json.loads(data)
+            try:
+                return json.loads(data)
+            except json.JSONDecodeError as error:
+                raise ValueError('invalid_output') from error
 
 
 def pravaha(source, limit):

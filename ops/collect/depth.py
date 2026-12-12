@@ -8,6 +8,11 @@ mode = ContextVar('depth_mode', default='live')
 browser_progress = ContextVar('browser_progress',default=None)
 bounded_poll = ContextVar('bounded_poll',default=False)
 attempt_trace = ContextVar('attempt_trace',default=None)
+source_deadline = ContextVar('source_deadline',default=None)
+
+
+def live_polling():
+    return bounded_poll.get() and mode.get() == 'live'
 
 
 def policy(platform):

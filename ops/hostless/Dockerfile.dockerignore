@@ -8,8 +8,14 @@
 !ops/local-storage/*.py
 !ops/hostless/
 !ops/hostless/**
+!ops/crawlee-cloud/
+!ops/crawlee-cloud/light-http/
+!ops/crawlee-cloud/light-http/server.py
 !ops/ai/
 !ops/ai/**
+!ops/validation/
+!ops/validation/comments-ui/
+!ops/validation/comments-ui/**
 !backend/
 !backend/src/
 !backend/src/platforms/

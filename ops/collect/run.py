@@ -26,21 +26,23 @@ from functools import lru_cache
 from bs4 import BeautifulSoup
 import feedparser
 from record_quality import merge_observations
-from source_health import instant, reader_history, platform_status
+from source_health import instant, reader_history, platform_status, effective_status, request_group
 import candidate_audit
 from url_identity import url_ok
 
-PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp')
+PLATFORMS = ('telegram','youtube','x','facebook','instagram','rss','tiktok','threads','vk','ok','max','reddit','rutube','mailru','whatsapp','gdelt','yandex')
+MAX_STREAM_RESULT_BYTES = 8*1024**2
 HOSTS = {
     'telegram': ('t.me',), 'youtube': ('youtube.com','www.youtube.com','m.youtube.com'),
     'x': ('x.com','www.x.com','twitter.com','www.twitter.com'),
     'facebook': ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com'),
     'instagram': ('instagram.com','www.instagram.com'),
     'tiktok': ('tiktok.com','www.tiktok.com','vt.tiktok.com','vm.tiktok.com'), 'threads': ('threads.net','www.threads.net','threads.com','www.threads.com'),
-    'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru'),
+    'vk': ('vk.com','www.vk.com','m.vk.com','vk.ru','www.vk.ru','m.vk.ru'),
     'ok': ('ok.ru','www.ok.ru','m.ok.ru'), 'max': ('max.ru','web.max.ru','www.max.ru'),
     'reddit': ('reddit.com','www.reddit.com','old.reddit.com'),
     'rutube': ('rutube.ru','www.rutube.ru'), 'whatsapp': ('whatsapp.com','www.whatsapp.com'),
+    'gdelt': ('api.gdeltproject.org',),
 }
 IDENTITIES = {
     'facebook': r'(?:/(?:posts|permalink|videos|reel|reels)/|[?&](?:story_fbid|fbid)=)([A-Za-z0-9_-]+)',
@@ -51,6 +53,21 @@ IDENTITIES = {
 }
 
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def write_stream_result(path,payload):
+    # Hostless already rejects a result above 8 MiB before parsing it. Preserve
+    # that exact quarantine outcome while bounding the temporary file itself.
+    remaining=MAX_STREAM_RESULT_BYTES+1 if os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless' else None
+    with path.open('wb') as stream:
+        for token in json.JSONEncoder(ensure_ascii=False).iterencode(payload):
+            block=token.encode('utf-8')
+            if remaining is not None:
+                block=block[:remaining]
+                remaining-=len(block)
+            stream.write(block)
+            if remaining==0:break
+
 
 @lru_cache(maxsize=4096)
 def public_host(host):
@@ -82,9 +99,19 @@ def fetch(url, timeout=12):
 def plain(value): return BeautifulSoup(str(value),'html.parser').get_text(' ',strip=True)[:100000]
 
 def date(value):
-    if not value: return None
+    if not value and value != 0: return None
+    if isinstance(value,(int,float)):
+        seconds=float(value)
+        if seconds>1e12: seconds/=1000.0
+        if 1e9 < seconds < 1e11:
+            return dt.datetime.fromtimestamp(seconds,tz=dt.timezone.utc).isoformat()
+        return None
+    text=str(value).strip()
+    if not text: return None
+    if text.isdigit():
+        return date(int(text))
     try:
-        parsed=dt.datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        parsed=dt.datetime.fromisoformat(text.replace('Z','+00:00'))
         if parsed.tzinfo is None: return None
         return parsed.astimezone(dt.timezone.utc).isoformat()
     except (ValueError,TypeError): return None
@@ -97,7 +124,8 @@ def post(source, key, url, text, published=None, media=()):
             'discovered_at':observed,'media':[],
             'media_urls':list(dict.fromkeys(u for u in media if isinstance(u,str) and url_ok(u)))[:12],
             'origin':source.get('origin') if source.get('origin') in ('general','dsns') else 'unknown',
-            'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url']}
+            'source_id':str(source.get('id','')),'source_name':source.get('name',''),'source_url':source['url'],
+            'provider':'native'}
 
 def social_url(url):
     parsed=urllib.parse.urlsplit(url)
@@ -182,9 +210,17 @@ def feed_entries(source, entries, limit, *, base_url=None):
             candidate_audit.reject('no_public_content',key)
             continue
         item['capture_mode']='native_feed'
-        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','...'))
+        item['text_may_be_truncated']=not bool(entry.get('content') and plain(content)) or text.rstrip().endswith(('вЂ¦','…','...'))
         from social_links import outbound
         item.update(outbound(content,url))
+        if platform in ('rss', 'mailru'):
+            from engagement_metrics import explicit_count, unique_counts
+            # In RSS, <comments> is a URL. Only Slash and Atom thread
+            # extensions publish an explicit number of responses.
+            metrics=unique_counts(('comments',explicit_count(entry.get(name))) for name in ('slash_comments','thr_total'))
+            if metrics:item['engagement']=metrics
+            from record_quality import attest_social_observation
+            attest_social_observation(item, text)
         items.append(item)
         seen.add(key)
         if len(items)>=limit: break
@@ -207,6 +243,9 @@ def feeds(source, limit):
         match=re.search(r'/r/([A-Za-z0-9_]+)',url)
         if not match: raise ValueError('invalid_subreddit')
         url='https://www.reddit.com/r/'+match[1]+'/new/.rss'
+        if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
+            from gdelt_public import permitted
+            permitted(url,fetch)
     body,final=fetch(url); items=feed_posts(source,body,limit,base_url=final)
     if not items and platform in ('rss','mailru'):
         soup=BeautifulSoup(body,'html.parser')
@@ -253,7 +292,13 @@ async def social(browser, source, limit):
 def source_valid(source):
     platform=source.get('platform'); url=source.get('url','')
     if platform not in PLATFORMS or not url_ok(url): return False
+    if os.getenv('ARGUS_ANONYMOUS_ONLY')=='1' and any(key.lower() in {
+        'token','access_token','api_key','apikey','session','sessionid','auth','cookie','csrf','password','oauth_token'}
+        for key,_ in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)):return False
     host=urllib.parse.urlsplit(url).hostname
+    if platform=='yandex':
+        from yandex_address import publisher_url
+        return publisher_url(url) is not None
     if platform=='instagram' and urllib.parse.urlsplit(url).path.strip('/').split('/')[0] in ('accounts','explore','direct'):return False
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 
@@ -265,6 +310,20 @@ def error_code(error):
         return 'http_'+str(error.code)
     if isinstance(error,(TimeoutError,asyncio.TimeoutError)): return 'timeout'
     if type(error).__module__.startswith('playwright') and type(error).__name__=='TimeoutError':return 'timeout'
+    # Apify/Crawlee HTTP uses requests; map its timeouts/network errors explicitly so
+    # Hostless does not collapse them into opaque collection_failed.
+    module = type(error).__module__ or ''
+    name = type(error).__name__
+    if module.startswith('requests') or module.startswith('urllib3'):
+        if 'Timeout' in name or 'timeout' in str(error).lower():
+            return 'timeout'
+        if name in {'ConnectionError', 'ConnectTimeout', 'ReadTimeout', 'ChunkedEncodingError'}:
+            return 'network_error'
+        if name == 'HTTPError' and getattr(error, 'response', None) is not None:
+            code = getattr(error.response, 'status_code', None)
+            if isinstance(code, int):
+                return 'http_' + str(code)
+        return 'network_error'
     if isinstance(error,ValueError) and re.fullmatch(r'[a-z0-9_]{1,70}',str(error)): return str(error)
     if isinstance(error,urllib.error.URLError):
         reason=error.reason
@@ -277,15 +336,256 @@ def error_code(error):
         return 'network_error'
     return 'collection_failed'
 
-async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None):
+def _skip_local_browser(platform, crawlee_token=None, actor_token=None):
+    """Prefer remote Crawlee HTTP over local Chromium on Hostless Free.
+
+    When Crawlee BASE_URL is configured, never start Playwright even if the
+    auth token is still missing — empty cloud results beat child_process OOM.
+    Apify-only fallback stays native-first unless ARGUS_CLOUD_MODE=primary.
+    """
+    if os.getenv('ARGUS_CLOUD_PROVIDERS') != '1':
+        return False
+    if platform not in {'facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'}:
+        return False
+    if os.getenv('ARGUS_CLOUD_SKIP_LOCAL_BROWSER', '1') != '1':
+        return False
+    if (os.getenv('ARGUS_CRAWLEE_CLOUD_BASE_URL') or '').strip():
+        return True
+    from cloud_provider_chain import platform_mode
+    has_remote = bool(
+        actor_token or os.getenv('ARGUS_APIFY_TOKEN') or os.getenv('ARGUS_SOURCE_ACTOR_TOKEN')
+        or (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip()
+    )
+    return platform_mode(platform) == 'primary' and has_remote
+
+
+def _tiktok_embed_evidence(items, head, checked_at):
+    # --window-hours=0 must keep archive rows, not mistake every embed row
+    # for a live publication. Reuse the same-source, Drive-acknowledged head.
+    def exact_time(raw):
+        normalized = date(raw)
+        return dt.datetime.fromisoformat(normalized) if normalized else None
+    head_time = exact_time(head.get('last_post_published_at'))
+    if head_time and head_time > checked_at:
+        head_time = None
+    last_id = head.get('last_post_id')
+    floor = checked_at - dt.timedelta(hours=48)
+    incomplete = False
+    for row in items:
+        published = exact_time(row.get('published_at'))
+        if not published or published > checked_at or row.get('published_at_is_estimated'):
+            incomplete = True
+            continue
+        if (row.get('canonical_key') != last_id and published >= floor
+                and (not head_time or published >= head_time)):
+            return 'fresh'
+    if not items:
+        return 'unproven_empty'
+    return 'date_unconfirmed' if incomplete else 'stale_or_known'
+
+
+def _instagram_free_probe(items, attempts, progress, head, status, crawlee_token):
+    """A known bridge row and an inconclusive live embed can use the free reader only."""
+    import depth
+    from cloud_provider_chain import _free_reserve, crawlee_base
+    if (not head or not depth.live_polling() or candidate_audit.publication_window.get() is not None
+            or not (crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN'))
+            or not _free_reserve(crawlee_base()) or len(attempts) != 2):
+        return False
+    bridge, embed = attempts
+    if (bridge.get('tool') != 'rss_bridge' or bridge.get('status') != 'ok'
+            or embed.get('tool') != 'public_embed'
+            or embed.get('status') not in ('no_public_posts', 'stale_feed_only', 'ok', 'timeout')):
+        return False
+    checkpoint = instant(head)
+    known = progress.get('instagram_last_post_id')
+    matched = False
+    for row in items:
+        raw = date(row.get('published_at'))
+        stamp = instant(raw) if raw else None
+        if not stamp or row.get('published_at_is_estimated') or stamp > checkpoint:
+            return False
+        if stamp == checkpoint:
+            if row.get('canonical_key') != known or known not in progress.get('instagram_cached_keys', ()):
+                return False
+            matched = True
+    # A strictly older bridge already has its own path unless the embed timed out.
+    return matched or status == 'timeout'
+
+
+async def collect_source(browser,source,limit,media_fallback=False,*,actor_token=None,primary_result=None,
+                         crawlee_token=None,tiktok_head=None,cloud_response=None):
+    # Native HTTP collectors stay first in fallback mode. Local Chromium is skipped when
+    # Crawlee BASE_URL is configured so Hostless Free cannot orphan Playwright children.
+    # Do not force cloud primary until Oracle returns real publications.
+    if source.get('platform') == 'ok' and source_valid(source):
+        from ok_public import collect as collect_ok, group_id
+        if group_id(source):
+            # The configured paid OK actor accepts direct posts, not group feeds.
+            # Do not retry a public access wall through another provider.
+            import depth
+            items, status, attempt = await asyncio.to_thread(
+                collect_ok, source, limit, progress=depth.browser_progress.get())
+            return items, status, [attempt]
+    prior = []
+    cloud = None
+    pinned_tiktok = False
+    skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)
+    if skip_browser:
+        browser = None
+    if source_valid(source) and source['platform'] in ('facebook', 'instagram', 'threads', 'tiktok', 'x', 'vk', 'ok'):
+        from cloud_provider_chain import (
+            applies, collect as cloud_collect, WALL as CLOUD_WALL, platform_mode, should_escalate, live_x_search,
+            PROVIDER_AUTH_REJECTED, INSTAGRAM_RESTRICTED, actor_id, _uses_clockworks_tiktok_posts, _clockworks_tiktok_address,
+        )
+        if applies(source):
+            mode = platform_mode(source.get('platform'))
+            if primary_result is None and cloud_response is None and live_x_search(source,actor_token):
+                mode = 'primary'
+                browser = None
+            cloud = (cloud_collect, CLOUD_WALL, mode, should_escalate)
+            pinned_tiktok = source['platform'] == 'tiktok' and _uses_clockworks_tiktok_posts('tiktok', actor_id('tiktok'))
+            if cloud[2] == 'primary':
+                # An empty batch receipt is still an attempted read. Retry only
+                # through the existing native branch, never another paid Actor.
+                if cloud_response is None:
+                    cloud_response = await cloud_collect(
+                        source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+                items, status, prior = cloud_response
+                if items or status in CLOUD_WALL or status.startswith('robots_'):
+                    return items, status, prior
+                if status == PROVIDER_AUTH_REJECTED:
+                    # Failed runner auth may use existing anonymous native
+                    # readers, not another Actor or authenticated fallback.
+                    actor_token = None
+                    browser = None
+                # Empty Apify/Oracle (including collection_failed) still falls through to
+                # non-browser native HTTP adapters. Only hard walls stop the lane.
+                # Budget stops are already continued inside cloud_collect.
     if (os.getenv('ARGUS_SOURCE_ADAPTERS') == '1' and source_valid(source)
             and source['platform'] in ('x', 'threads', 'instagram', 'tiktok')):
         from source_adapters import collect, supplement_threads
-        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, actor_token, primary_result)
+        # Avoid a second billable Apify call after the cloud chain already tried it.
+        token = None if (source['platform'] == 'instagram' and cloud) or any(a.get('tool') == 'apify' for a in prior) else actor_token
+        items, status, attempts = await collect(browser, source, limit, media_fallback, collect_existing, token, primary_result)
+        attempts = prior + attempts
         if source['platform'] == 'threads' and items and status == 'ok' and os.getenv('ARGUS_SOCIAL_COLLECTION') == '1':
             await supplement_threads(source, limit, items, attempts)
+    else:
+        items, status, attempts = await collect_existing(browser, source, limit, media_fallback)
+        attempts = prior + attempts
+    platform = source.get('platform')
+    if platform == 'instagram' and cloud:
+        for outcome in [status] + [a.get('status') for a in attempts]:
+            if outcome in INSTAGRAM_RESTRICTED:
+                return items, outcome, attempts
+    if cloud and cloud[2] == 'fallback' and (
+        platform in ('x','instagram') or (platform in ('facebook','vk') and not items) or pinned_tiktok
+    ) and (
+        status in cloud[1] or status.startswith('robots_')
+        or any(a.get('status','') in cloud[1] or a.get('status','').startswith('robots_') for a in attempts)
+    ):
+        # An explicit publisher wall or rate limit is not a reason to pay
+        # another reader to try that same target. Fallback starts with native
+        # evidence here, not a provider API authentication response.
         return items, status, attempts
-    return await collect_existing(browser, source, limit, media_fallback)
+    # A stale Instagram bridge may still contain valid rows when the public
+    # embed is empty or also behind. Only strict, dated lag can enter paid recovery.
+    if cloud and cloud[2] == 'fallback' and items and (
+            status == 'ok' or (platform == 'instagram' and status in ('stale_feed_only', 'partial_results', 'timeout'))):
+        import depth
+        from cloud_provider_chain import merge_profile_rows, profile_rows_status
+        progress = depth.browser_progress.get() or {}
+        head = progress.get('social_archive_head')
+        stale = head and status != 'timeout' and profile_rows_status(items, head) == 'stale_feed_only'
+        free_probe = (not stale and platform == 'instagram' and status != 'ok'
+                      and _instagram_free_probe(items, attempts, progress, head, status, crawlee_token))
+        if stale or free_probe:
+            for attempt in attempts:
+                stop = attempt.get('status', '')
+                if stop in cloud[1] or stop.startswith('robots_') or stop in (PROVIDER_AUTH_REJECTED, 'rate_limited', 'forbidden', 'auth_required'):
+                    return items, stop, attempts
+            attempts.append({'tool':'profile_checkpoint','status':'partial_results' if free_probe else 'stale_feed_only','posts':0})
+            if platform == 'instagram':
+                # A paid fetch still requires independent public-page verification.
+                deadline = depth.source_deadline.get()
+                seconds = None if deadline is None else deadline - time.monotonic() - 5
+                if seconds is not None and seconds <= 0:
+                    return items, 'partial_results', attempts
+                try:
+                    async with asyncio.timeout(seconds):
+                        options = {'allow_paid': False} if free_probe else {'apify_token': actor_token}
+                        reserve, outcome, receipt = await cloud[0](
+                            source, limit, crawlee_token=crawlee_token, **options)
+                except TimeoutError:
+                    attempts.append({'tool':'profile_checkpoint', 'status':'timeout', 'posts':0})
+                    return items, 'partial_results', attempts
+                except Exception as exc:
+                    if not free_probe:
+                        raise
+                    attempts.append({'tool':'profile_checkpoint', 'status':error_code(exc), 'posts':0})
+                    return items, 'partial_results', attempts
+                if outcome in INSTAGRAM_RESTRICTED:
+                    return merge_profile_rows(items, reserve), outcome, attempts + receipt
+                if free_probe and outcome == 'no_new_posts':
+                    outcome = 'partial_results'
+            else:
+                reserve, outcome, receipt = await cloud[0](source, limit, crawlee_token=crawlee_token, allow_paid=False)
+            if outcome == 'ok':
+                outcome = profile_rows_status(reserve, head, recovering=True) if reserve else 'partial_results'
+            elif not (outcome in cloud[1] or outcome.startswith('robots_') or outcome in ('no_new_posts', 'stale_feed_only')):
+                outcome = 'partial_results'
+            return merge_profile_rows(items, reserve), outcome, attempts + receipt
+    if (pinned_tiktok and cloud[2] == 'fallback' and status == 'ok' and items
+            and _clockworks_tiktok_address(source['url'])
+            and all(row.get('capture_mode') == 'public_creator_embed' for row in items)
+            and any(a.get('tool') == 'public_embed' and a.get('status') == 'ok' for a in attempts)
+            and not any(a.get('status') in ('rate_limited','forbidden','auth_required') for a in attempts)):
+        import depth
+        deadline = depth.source_deadline.get()
+        if (depth.bounded_poll.get() and depth.mode.get() == 'live' and deadline is not None
+                and candidate_audit.publication_window.get() is None):
+            stamp = dt.datetime.now(dt.timezone.utc)
+            head = tiktok_head or {}
+            # Preserve prior observations without treating a populated but
+            # old or undated public embed as a successful freshness check.
+            evidence = _tiktok_embed_evidence(items, head, stamp)
+            if evidence in ('stale_or_known','date_unconfirmed'):
+                attempts.append({'tool':'tiktok_embed_evidence','status':evidence,'posts':0})
+                seconds = deadline - time.monotonic() - 5
+                if seconds <= 0:
+                    return items, 'partial_results', attempts
+                try:
+                    async with asyncio.timeout(seconds):
+                        cloud_items, cloud_status, cloud_attempts = await cloud[0](
+                            source, limit, crawlee_token=crawlee_token, allow_paid=False)
+                except Exception as error:
+                    # Leave the normal cancellation/deadline behavior intact.
+                    attempts.append({'tool':'tiktok_freshness_fallback','status':error_code(error),'posts':0})
+                    return items, 'partial_results', attempts
+                attempts += cloud_attempts
+                merged = {p['canonical_key']:p for p in items}
+                for row in cloud_items:
+                    key = row['canonical_key']
+                    merged[key] = merge_observations(merged.get(key), row)
+                if cloud_status in cloud[1] or cloud_status.startswith('robots_'):
+                    return list(merged.values()), cloud_status, attempts
+                fresh = _tiktok_embed_evidence(list(merged.values()), head, dt.datetime.now(dt.timezone.utc)) == 'fresh'
+                return list(merged.values()), 'ok' if fresh else 'partial_results', attempts
+    incomplete_instagram = platform == 'instagram' and not items and status in (
+        'partial_results', 'stale_feed_only', 'public_post_markup_not_exposed')
+    if cloud and cloud[2] == 'fallback' and (incomplete_instagram or cloud[3](status, items)):
+        cloud_collect, CLOUD_WALL, _, _ = cloud
+        # Native already failed/empty; one selective cloud attempt may recover public posts.
+        cloud_items, cloud_status, cloud_attempts = await cloud_collect(
+            source, limit, crawlee_token=crawlee_token, apify_token=actor_token)
+        attempts = attempts + cloud_attempts
+        if cloud_items:
+            return cloud_items, cloud_status, attempts
+        if cloud_status in CLOUD_WALL or cloud_status.startswith('robots_') or (
+                platform == 'instagram' and cloud_status not in ('not_configured','skipped')):
+            return [], cloud_status, attempts
+    return items, status, attempts
 
 
 async def collect_existing(browser,source,limit,media_fallback=False):
@@ -295,6 +595,34 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if trace is not None:trace['attempts']=attempts
     if not source_valid(source):return [],'invalid_source',[{'tool':'source_validation','status':'invalid_source','posts':0}]
     platform=source['platform']
+    if platform=='max':
+        from max_public import channel, collect as collect_max
+        if channel(source):
+            return await collect_max(source,limit)
+    if platform in {'max','whatsapp'} and os.getenv('ARGUS_ANONYMOUS_ONLY')=='1':
+        return [],'unsupported',[{'tool':'anonymous_policy','status':'unsupported','posts':0,
+                                 'reason':'no_verified_permitted_anonymous_message_reader'}]
+    if platform=='rutube':
+        from rutube_public import TOOL, channel, collect as collect_rutube
+        if channel(source):
+            try:
+                return await asyncio.to_thread(collect_rutube,source,limit)
+            except Exception as error:
+                status=error_code(error)
+                return [],status,[{'tool':TOOL,'status':status,'posts':0}]
+    if platform=='yandex':
+        from yandex_public import collect as read_news
+        try:
+            return await asyncio.to_thread(read_news,source,limit)
+        except Exception as error:
+            reason=error_code(error)
+            return [],reason,[{'tool':'yandex_public','status':reason,'posts':0}]
+    if platform=='gdelt':
+        from gdelt_public import collect as collect_gdelt
+        try:
+            items,status=await asyncio.to_thread(collect_gdelt,source,limit,fetch)
+        except Exception as error:items,status=[],error_code(error)
+        return items,status,[{'tool':'gdelt_public_json','status':status,'posts':len(items)}]
     remaining_enabled = os.environ.get('ARGUS_REMAINING_COLLECTION') == '1'
     if platform == 'threads' and os.getenv('ARGUS_SOCIAL_COLLECTION') != '1':
         from threads_public import collect as public_threads
@@ -374,13 +702,62 @@ async def collect_existing(browser,source,limit,media_fallback=False):
     if platform=='instagram' and re.fullmatch(r'/[A-Za-z0-9_.]{1,30}/?',profile_path):
         from rss_gateway import collect as gateway
         try:
-            items=await asyncio.wait_for(asyncio.to_thread(gateway,source,limit),timeout=35)
+            deadline=time.monotonic()+35
+            source_deadline=depth.source_deadline.get()
+            if source_deadline is not None:
+                deadline=min(deadline,source_deadline)
+            async with asyncio.timeout(max(0,deadline-time.monotonic())):
+                items=await asyncio.to_thread(gateway,source,limit,deadline=deadline)
             raw=len(items)
             items=candidate_audit.windowed(items)
             gateway_status='ok' if items else 'stale_feed_only' if raw else 'no_public_posts'
         except Exception as error:gateway_status=error_code(error)
         attempts.append({'tool':'rss_bridge','status':gateway_status,'posts':len(items)})
-        if items:return items,'ok',attempts
+        progress=depth.browser_progress.get() or {}
+        cached=items
+        last_key=progress.get('instagram_last_post_id')
+        newest=max(cached,key=lambda item:item.get('published_at') or '',default={})
+        last_date=progress.get('instagram_last_post_date')
+        unchanged=bool(last_key and newest.get('canonical_key')==last_key)
+        behind=bool(last_date and newest.get('published_at') and instant(newest['published_at'])<=instant(last_date))
+        if cached and not (unchanged or behind):return cached,'ok',attempts
+        # If the bridge is at or behind the previous head, check the public profile
+        # without re-reading details already supplied by the bridge.
+        progress['instagram_cached_keys']={item['canonical_key'] for item in cached}
+
+        from public_embeds import collect as embed
+        # Scope provisional rows to this read, including any late thread completion.
+        probe=dict(progress,instagram_verified=())
+        token=depth.browser_progress.set(probe)
+        try:
+            seconds=18 if source_deadline is None else max(0,min(18,source_deadline-time.monotonic()-1))
+            items=await asyncio.wait_for(asyncio.to_thread(embed,source,limit),timeout=seconds)
+            count=len(items)
+            items=candidate_audit.windowed(items)
+            status='ok' if items else 'stale_feed_only' if count else 'no_public_posts'
+        except Exception as error:
+            items=candidate_audit.windowed(list(probe['instagram_verified']))
+            status=error_code(error)
+        finally:
+            depth.browser_progress.reset(token)
+        attempts.append({'tool':'public_embed','status':status,'posts':len(items)})
+        if cached:
+            from record_quality import latest_publications
+            fresh={item['canonical_key']:item for item in items}
+            for item in cached:
+                key=item['canonical_key']
+                if depth.live_polling() and key in fresh:
+                    fresh[key]=merge_observations(item,fresh[key])
+                else:
+                    fresh.setdefault(key,item)
+            if status=='no_public_posts':
+                status='partial_results'
+            if status=='ok' and items and last_date and all(item.get('published_at') and instant(item['published_at'])<=instant(last_date) for item in items):
+                status='stale_feed_only'
+            selected=latest_publications(fresh.values(),limit) if depth.live_polling() else list(fresh.values())[:limit]
+            return selected,status,attempts
+        if items or status.startswith('robots_') or status in ('stale_feed_only','no_new_posts','http_401','http_403','http_429','login_required','challenge_required'):
+            return items,status,attempts
     if os.environ.get('ARGUS_EMBED_COLLECTION')=='1' and platform in ('instagram','facebook'):
         from embed_social import collect as embed_collect, STOP
         items, extra_attempts = await embed_collect(source,min(limit,100))
@@ -401,6 +778,19 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             items=[];attempt={'tool':'instaloader' if platform=='instagram' else 'facebook-scraper','status':error_code(error),'posts':0}
         attempts.append(attempt)
         if items or attempt['status'] in STOP:return items,attempt['status'],attempts
+    if platform=='tiktok' and urllib.parse.urlsplit(source['url']).hostname in {'vt.tiktok.com','vm.tiktok.com'}:
+        # Short links never expose an @handle; resolve once to the public profile URL.
+        try:
+            _, final = await asyncio.wait_for(asyncio.to_thread(fetch, source['url']), timeout=12)
+            handle = re.fullmatch(r'/@([A-Za-z0-9_.-]+)/?', urllib.parse.urlsplit(final).path)
+            if handle:
+                source = {**source, 'url': 'https://www.tiktok.com/@' + handle[1]}
+                profile_path = urllib.parse.urlsplit(source['url']).path
+                attempts.append({'tool':'tiktok_short_link','status':'ok','posts':0,'resolved_url':source['url']})
+            else:
+                attempts.append({'tool':'tiktok_short_link','status':'unresolved_short_link','posts':0})
+        except Exception as error:
+            attempts.append({'tool':'tiktok_short_link','status':error_code(error),'posts':0})
     if (platform=='tiktok' and re.fullmatch(r'/@[A-Za-z0-9_.-]+/?',profile_path)) or (platform=='x' and x_profile(source)):
         from public_embeds import collect as embed
         try:
@@ -440,6 +830,19 @@ async def collect_existing(browser,source,limit,media_fallback=False):
             items=await asyncio.wait_for(asyncio.to_thread(fn,source,limit),timeout=50)
         elif platform=='facebook' and browser:
             # The public browser has already run before the HTTP adapters.
+            return items,attempts[-1]['status'],attempts
+        elif browser is None and depth.live_polling() and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless' and platform in ('facebook','vk'):
+            # A cloud job deliberately has no Chromium process. Its last native
+            # reader must work with the public HTML alone.
+            from public_social_http import collect as read_public
+            try:
+                items=await asyncio.to_thread(read_public,source,limit)
+                status='ok' if items else 'no_public_posts'
+            except Exception as error:
+                items,status=[],error_code(error)
+            attempts.append({'tool':platform+'_public_http','status':status,'posts':len(items)})
+            return items,status,attempts
+        elif browser is None and depth.live_polling() and platform in ('x','instagram') and attempts:
             return items,attempts[-1]['status'],attempts
         else:items=await asyncio.wait_for(social(browser,source,limit),timeout=depth.policy('browser')[2]+22)
         if not enhanced_web:status='ok' if items else 'no_public_posts'
@@ -481,9 +884,11 @@ async def collect_existing(browser,source,limit,media_fallback=False):
 def source_time_budget(args, platform):
     timeout=getattr(args,'source_timeout',165)
     if getattr(args,'stream_results',False):
-        timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':35,
-                             'tiktok':40,'youtube':45,'facebook':40,'threads':40,
-                             'vk':35,'ok':35,'whatsapp':20,'x':35,'rutube':65}.get(platform,65))
+        # Cloud Actors (Apify sync ~60s + Oracle reserve) need headroom beyond the
+        # HTTP-only budgets used for Telegram/RSS. Keep Facebook/X/VK/OK/TikTok alive.
+        timeout=min(timeout,{'rss':45,'mailru':45,'telegram':35,'instagram':70,
+                             'tiktok':90,'youtube':45,'facebook':120,'threads':90,
+                             'vk':90,'ok':90,'whatsapp':20,'x':90,'rutube':65}.get(platform,65))
     return timeout
 
 
@@ -495,8 +900,10 @@ async def run(args):
     from cloud_social import isolate_platform_tokens
     from x_api import collect as collect_x_api, target as x_target
     x_bearer = os.environ.pop('ARGUS_X_BEARER_TOKEN', None)
+    profile_key = os.environ.pop('ARGUS_BRIGHTDATA_KEY', None)
     isolate_platform_tokens()
-    actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None)
+    actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None) or os.environ.pop('ARGUS_APIFY_TOKEN', None)
+    crawlee_token = os.environ.pop('ARGUS_CRAWLEE_CLOUD_TOKEN', None)
     tinyfish = TinyFetch()
     if 'ARGUS_TINYFISH_FREE_URLS_PER_RUN' in os.environ:
         allowance=os.environ['ARGUS_TINYFISH_FREE_URLS_PER_RUN']
@@ -515,7 +922,8 @@ async def run(args):
         registry_hash=hashlib.sha256(registry_bytes).hexdigest()
         args.posts=100 if getattr(args,'public_page',False) else min(args.posts,registry['execution']['max_posts'])
         args.media_fallback=args.media_fallback and registry['execution']['media_fallback']
-        disabled={c['platform'] for c in registry['collectors'] if not c['enabled']}
+        disabled={c['platform'] for c in registry['collectors'] if not c['enabled']
+                  or (c['platform']=='max' and c['engine']=='unsupported')}
     cursors={}; state_updates={}; polling={}
     adaptive=getattr(args,'adaptive',False)
     incremental=getattr(args,'incremental',False)
@@ -526,6 +934,15 @@ async def run(args):
     batch_time=dt.datetime.now(dt.timezone.utc)
     hours=0 if backfill else getattr(args,'window_hours',0)
     since=batch_time-dt.timedelta(hours=hours) if hours and not catalog.get('permalink_backfill') else None
+    # Hostless catch-up after 14.11.2026 outage: floor missed pubs without cookies.
+    if backfill and since is None:
+        raw=(os.getenv('ARGUS_CATCHUP_SINCE') or os.getenv('ARGUS_BACKFILL_SINCE') or '2026-11-14T00:00:00+00:00').strip()
+        try:
+            since=dt.datetime.fromisoformat(raw.replace('Z','+00:00'))
+            if since.tzinfo is None:
+                since=since.replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            since=None
     if getattr(args,'cursors',None):
         state=json.loads(Path(args.cursors).read_text())
         if state.get('schema')!='argus-collection-cursors-v1': raise ValueError('invalid_cursor_schema')
@@ -541,22 +958,23 @@ async def run(args):
     browser_gate=asyncio.Semaphore(1) if getattr(args,'stream_results',False) else asyncio.Semaphore(concurrency)
     # Sensitive platforms stay serial; bounded Telegram/YouTube polling admits
     # two readers with paced starts, within the shared global limit.
-    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0}
+    paced={'x':3.0,'instagram':3.0,'tiktok':3.0,'facebook':1.0,'vk':2.0,'ok':2.0,'threads':3.0,'telegram':1.0,'max':1.0,'rutube':1.0}
     if incremental:paced['youtube']=1.0
-    def request_group(source):
-        if source['platform'] in ('rss','mailru'):
-            return urllib.parse.urlsplit(source['url']).hostname
-        return source['platform']
     for source in sources:
-        if source['platform'] in ('rss','mailru') and request_group(source):
-            paced[request_group(source)]=1.0
+        if source['platform'] in ('rss','mailru','yandex') and (group:=request_group(source)):
+            paced[group]=1.0
     from source_admission import Admission
     admission=Admission(paced,{'telegram':2,'youtube':2} if depth.bounded_poll.get() else {})
     paused_platforms=set(catalog.get('cooling_platforms',[]))
+    if 'yandex' in paused_platforms:
+        # Older prepared plans did not identify which origin set this hold.
+        paused_platforms.update(('yandex.ru','dzen.ru'))
     x_reads = {}
     head_cache={}
     head_errors={}
-    async with async_playwright() as playwright:
+    from syndication_feed import belongs as syndication_source
+    from browser_pool import LazyRuntime
+    async with LazyRuntime(async_playwright) as playwright:
         import shutil
         from browser_pool import LazyBrowser
         browser=LazyBrowser(playwright.chromium,executable_path=shutil.which('google-chrome') if incremental or backfill else None,
@@ -574,7 +992,7 @@ async def run(args):
             spool=root/'spool';spool.mkdir(exist_ok=True)
             name=hashlib.sha256(source['id'].encode()).hexdigest()
             temporary=spool/(name+'.tmp')
-            temporary.write_text(json.dumps(payload,ensure_ascii=False),encoding='utf-8')
+            write_stream_result(temporary,payload)
             temporary.replace(spool/(name+'.json'))
             streamed.add(source['id'])
             # Once exported, parent persists this result before acknowledging a
@@ -589,9 +1007,10 @@ async def run(args):
                             'platform':source['platform'],'status':status,'posts':0,'seconds':0,
                             'canonical_keys':[],'attempts':[],'full_history_verified':False})
 
+        free_reads={}
         started_sources=[]
         started_at={}
-        async def collect_one(source):
+        async def collect_one(source,prepared=None,receipt_only=False):
             started_sources.append(source['id'])
             started_at[source['id']]=now()
             from source_health import retry_hints
@@ -614,6 +1033,14 @@ async def run(args):
             progress={'resume':cursor.get('next_url') if cursor.get('url')==source['url'] else None,
                       'facebook_pending':cursor.get('pending',[]) if cursor.get('url')==source['url'] else [],
                       'date_probes':cursor.get('date_probes',{}) if cursor.get('url')==source['url'] else {}}
+            if depth.bounded_poll.get() and source['platform'] in {'facebook', 'instagram', 'threads', 'vk', 'x'}:
+                from cloud_provider_chain import profile_head
+                progress['social_archive_head'] = profile_head(source, health(source))
+            if incremental and source['platform']=='instagram':
+                progress['instagram_last_post_id']=health(source).get('last_post_id')
+                progress['instagram_last_post_date']=health(source).get('last_post_published_at')
+            if incremental and source['platform']=='max':
+                progress['max_last_post_id']=health(source).get('last_post_id')
             depth.browser_progress.set(progress if incremental or backfill else None)
             normalization=candidate_audit.start()
             rejected=[]
@@ -624,7 +1051,37 @@ async def run(args):
             group=request_group(source)
             can_request=group not in paused_platforms
             use_x_api = bool(x_bearer and (incremental or backfill) and x_target(source))
-            if not can_request:
+            if prepared:
+                response,started_at[source['id']],begin,batch_hints=prepared
+                hints.extend(batch_hints)
+                can_request=can_request and not receipt_only
+            # An independent public profile poll, selected before native readers.
+            # Never replay access errors, history, prepared results or paid actors.
+            profile_rows, profile_attempt = [], None
+            if (profile_key and can_request and not (prepared or use_x_api or primary_result)
+                    and source['platform'] in ('instagram','x') and source['id'] not in free_reads
+                    and depth.live_polling() and since is None and source_valid(source)
+                    and not source.get('resolve_archived_publisher')
+                    and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless'):
+                from cloud_provider_chain import applies
+                if applies(source):
+                    from brightdata_live import read as read_profile
+                    profile_rows, profile_status = await asyncio.to_thread(
+                        read_profile, source, profile_key, depth.source_deadline.get(),
+                        progress.get('social_archive_head'))
+                    profile_attempt = {'tool':'brightdata','status':profile_status,
+                                       'batch_size':1,'posts':len(profile_rows)}
+            if profile_rows or (profile_attempt and profile_attempt['status']=='provider_pending') or source.get('_snapshot_only'):
+                # An in-flight profile is neither a successful empty check nor
+                # a reason to launch a second provider after its deadline.
+                items,status,attempts=profile_rows,'ok' if profile_rows else 'partial_results',[]
+                can_request=False
+            elif prepared and not can_request:
+                items,status,attempts=response
+            elif source['id'] in free_reads:
+                items,status,attempts,started_at[source['id']],begin=free_reads[source['id']]
+                can_request=False  # Only stage this receipt; no additional native enrichment.
+            elif not can_request:
                 items,status,attempts=[],'deferred_rate_limit',[]
                 if source['id'] in head_errors:
                     status=head_errors[source['id']]
@@ -638,6 +1095,21 @@ async def run(args):
                     attempts=[attempt]
                     if items or attempt['status'] in WALL:
                         status=attempt['status']
+            elif source.get('resolve_archived_publisher'):
+                from archive_publisher_probe import probe
+                try:
+                    publisher=await asyncio.to_thread(probe,source['platform'],source['url'])
+                    status='publisher_identified' if publisher else 'publisher_unverified'
+                except Exception as error:
+                    publisher=None;status=error_code(error)
+                skipped(source,status)
+                record=results[-1]
+                attempt={'tool':'archive_publisher_resolution','status':status,'posts':0}
+                if publisher:attempt['publisher_url']=publisher
+                record.update(checked_at=now(),started_at=started_at[source['id']],
+                              seconds=round(time.monotonic()-begin,3),attempts=[attempt],new_keys=[])
+                if hints:record['retry_after']=max(hints,key=instant)
+                return
             elif use_x_api:
                 first_since=since
                 last_success=health(source).get('last_success_at')
@@ -671,6 +1143,13 @@ async def run(args):
                 except Exception as error:
                     status=error_code(error)
                     items,attempts=[],[{'tool':'telegram_public_history','status':status,'posts':0}]
+            elif syndication_source(source):
+                from syndication_feed import collect as collect_embeds
+                items,status,attempts,update=await asyncio.to_thread(collect_embeds,source,cursor,seconds)
+                if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
+                # These are observations on a separate publisher. Never contact
+                # a social platform for detail, counters or follow-up on this path.
+                can_request=False
             elif (incremental or backfill) and source['platform'] in ('rss','mailru'):
                 from feed_history import collect as collect_feed
                 cursor=cursors.get(source['id'],{})
@@ -685,36 +1164,60 @@ async def run(args):
                     seconds=seconds,reuse_channel=depth.bounded_poll.get())
                 if update:state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
             else:
-                items,status,attempts=await collect_source(browser,source,args.posts,args.media_fallback,actor_token=actor_token,primary_result=primary_result)
+                items,status,attempts=await collect_source(
+                    None if getattr(args,'http_only',False) else browser,source,args.posts,args.media_fallback,
+                    actor_token=actor_token,primary_result=primary_result,crawlee_token=crawlee_token,
+                    **({'cloud_response':response} if prepared else {}),
+                    **({'tiktok_head':health(source)} if source['platform']=='tiktok' else {}))
                 for wall in ('http_401','http_403','http_429','challenge_required','login_required','timeout',
                              'unexpected_destination','http_503','http_502','http_504','collection_failed'):
                     if normalization.get('browser_stop_'+wall):
                         status=wall
                         break
+            if profile_attempt:
+                attempts=[profile_attempt,*attempts]
             if can_request and not use_x_api and os.environ.get('ARGUS_FACEBOOK_BROWSER_ONLY') != 'true':
                 try:
                     async with asyncio.timeout(max(.01,150-(time.monotonic()-begin))):
                         items,status,attempts = await tinyfish.recover(source,args.posts,items,status,attempts)
                 except Exception as error:
                     attempts.append({'tool':'tinyfish_fetch','status':error_code(error),'posts':0})
-            if can_request and not use_x_api and items and status=='ok':
-                try:
-                    async with asyncio.timeout(max(.01,155-(time.monotonic()-begin))):
-                        if os.environ.get('ARGUS_FACEBOOK_X') == '1' and source['platform'] in ('facebook','x'):
-                            from facebook_x import enrich_one
-                            await enrich_one(source,items,attempts)
-                        if os.getenv('ARGUS_SOURCE_ADAPTERS') == '1':
-                            from source_adapters import WALL, enrich_detail, enrich_media
-                            if not any(a['status'] in WALL for a in attempts):
-                                await enrich_detail(source,items,attempts,actor_token)
-                            if args.media_fallback and os.getenv('ARGUS_COBALT_READY')=='1' and not any(a['status'] in WALL for a in attempts):
-                                await enrich_media(items,attempts)
-                except Exception as error:
-                    attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
+            fb_x_detail=os.getenv('ARGUS_FACEBOOK_X')=='1' and source['platform'] in ('facebook','x')
+            adapters=os.getenv('ARGUS_SOURCE_ADAPTERS')=='1'
+            if can_request and not use_x_api and items and status=='ok' and (fb_x_detail or adapters):
+                # Leave time to stage the feed even if an optional permalink stalls.
+                detail_seconds=max(.01,155-(time.monotonic()-begin))
+                deadline=depth.source_deadline.get()
+                if depth.bounded_poll.get() and deadline is not None:
+                    detail_seconds=min(detail_seconds,deadline-time.monotonic()-1)
+                if detail_seconds<=0:
+                    attempts.append({'tool':'detail_enrichment','posts':0,'status':'deferred_budget'})
+                else:
+                    try:
+                        async with asyncio.timeout(detail_seconds):
+                            if fb_x_detail:
+                                from facebook_x import enrich_one
+                                await enrich_one(source,items,attempts)
+                            if adapters:
+                                from source_adapters import WALL, enrich_detail, enrich_media
+                                if not any(a['status'] in WALL for a in attempts):
+                                    await enrich_detail(source,items,attempts,actor_token)
+                                if args.media_fallback and os.getenv('ARGUS_COBALT_READY')=='1' and not any(a['status'] in WALL for a in attempts):
+                                    await enrich_media(items,attempts)
+                    except Exception as error:
+                        attempts.append({'tool':'detail_enrichment','posts':0,'status':error_code(error)})
             metric_state={k:cursor[k] for k in ('metrics_checked_at','metrics_offset') if k in cursor and cursor.get('url')==source['url']}
             metrics_fit=(not getattr(args,'stream_results',False) or
                          time.monotonic()-begin+10 < source_time_budget(args,source['platform']))
-            if (incremental or backfill) and can_request and items and status in ('ok','no_new_posts') and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45) and metrics_fit:
+            # A partial TikTok embed may already have valid permalinks but no
+            # creation dates. Allow the same bounded detail refresh in that case.
+            partial_tiktok = (source['platform'] == 'tiktok' and status == 'partial_results'
+                              and any(not p.get('published_at') for p in items)
+                              and not any(a.get('status', '').startswith('robots_')
+                                          or a.get('status') in {'deferred_rate_limit', 'rate_limited',
+                                                                 'forbidden', 'auth_required', 'unexpected_destination'}
+                                          for a in attempts))
+            if (incremental or backfill) and can_request and items and (status in ('ok','no_new_posts') or partial_tiktok) and time.monotonic()-begin < (20 if depth.bounded_poll.get() else 45) and metrics_fit:
                 from post_metrics import refresh,bounded_refresh
                 from source_adapters import WALL
                 if not any(a.get('status') in WALL for a in attempts):
@@ -747,7 +1250,8 @@ async def run(args):
                 state_updates[source['id']]={**({'x_api':cursor['x_api']} if cursor.get('url')==source['url'] and cursor.get('x_api') else {}),
                                              'url':source['url'],'next_url':progress['next_url'],'updated_at':checked_at,
                                              'based_on':cursor.get('updated_at')}
-            if source['platform'] in ('vk','ok') and progress['date_probes'] and items:
+            if progress['date_probes'] and items and (source['platform'] in ('vk','ok') or
+                    (source['platform']=='max' and progress['date_probes']!=cursor.get('date_probes'))):
                 update = state_updates.setdefault(source['id'],{**cursor,'url':source['url'],'updated_at':checked_at,
                                                                   'based_on':cursor.get('updated_at')})
                 update['date_probes']=progress['date_probes']
@@ -765,11 +1269,18 @@ async def run(args):
                     state_updates.pop(source['id'],None)
                 if not items and status in ('ok','no_public_posts','no_new_posts') and any(
                         normalization.get(k) for k in ('before_publication_window','future_publication')):
-                    status='no_new_posts' if source['platform'] in ('telegram','rss','youtube','mailru','reddit') else 'stale_feed_only'
+                    status='no_new_posts' if source['platform'] in ('telegram','rss','youtube','mailru','reddit','yandex') else 'stale_feed_only'
             producing=[a for a in attempts if a.get('posts') and a.get('tool')]
             for item in items:
                 engine=item.get('capture_mode') or (producing[0]['tool'] if producing else 'unknown')
                 item.setdefault('tool',engine)
+                if not item.get('provider'):
+                    if engine == 'apify':
+                        item['provider'] = 'apify'
+                    elif engine in ('crawlee_cloud', 'oracle'):
+                        item['provider'] = 'oracle'
+                    else:
+                        item['provider'] = 'native'
                 owner=next((a for a in producing if a['tool'].replace('-','_')==engine.replace('-','_')),None)
                 if owner is None and len(producing)==1:owner=producing[0]
                 if owner is not None:
@@ -808,6 +1319,8 @@ async def run(args):
             record['parser_exclusions']=dict(normalization)
             record['undated_posts']=sum(not p.get('published_at') for p in items)
             record['media_only_posts']=sum(not p['text'] and bool(p.get('media_urls') or p.get('media')) for p in items)
+            if source['id'] in free_reads:
+                record['free_probe_until']=source['_free_probe_until']
             record['checked_at']=checked_at
             record['started_at']=started_at[source['id']]
             hints.extend(a['retry_after'] for a in attempts if a.get('retry_after'))
@@ -820,6 +1333,7 @@ async def run(args):
             if use_x_api:
                 record['coverage'] = 'x_api_v2'
                 record['remaining_ranges'] = int(bool((checkpoint or cursor).get('x_api',{}).get('next_token')))
+            record['status']=effective_status(record)
             if items and attempts and attempts[-1]['tool']=='tinyfish_fetch':
                 record['coverage']='available_page_only'
             record['full_history_verified']=False
@@ -828,7 +1342,11 @@ async def run(args):
                 record['full_text_with_date']=sum(bool(p['text'] and not p.get('text_may_be_truncated',True) and p.get('published_at')) for p in items)
             results.append(record)
             print(json.dumps({k:record[k] for k in ('platform','status','posts','seconds')}),flush=True)
-        async def one(source):
+        def over_budget():
+            elapsed=time.monotonic()-start
+            return (incremental and elapsed>getattr(args,'batch_seconds',240)) or (adaptive and elapsed>18*60)
+
+        async def one(source,prepared=None):
             platform=request_group(source)
             previous=health(source)
             reader_history.set(previous.get('engines',{}))
@@ -843,10 +1361,22 @@ async def run(args):
                 depth.attempt_trace.set(trace)
                 try:
                     async with semaphore:
-                        if source['id'] not in x_reads and ((incremental and time.monotonic()-start>getattr(args,'batch_seconds',240)) or (adaptive and time.monotonic()-start>18*60)):
-                            return skipped(source,'deferred_budget')
+                        sid=source['id']
                         timeout=source_time_budget(args,source['platform'])
-                        await asyncio.wait_for(collect_one(source),timeout=timeout)
+                        if profile_key and depth.live_polling() and source['platform'] in ('instagram','x') and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+                            # One isolated job can outlast the normal page read. The supervisor
+                            # still enforces its 210s child deadline and the normal lease.
+                            timeout=155
+                        receipt_only=False
+                        if prepared:
+                            remaining=timeout-(time.monotonic()-prepared[2])
+                            # Stage already returned data, but start no new I/O.
+                            receipt_only=remaining<=1 or over_budget()
+                            if not receipt_only:timeout=remaining
+                        elif sid not in free_reads and sid not in x_reads and over_budget():
+                            return skipped(source,'deferred_budget')
+                        depth.source_deadline.set(time.monotonic()+timeout)
+                        await asyncio.wait_for(collect_one(source,prepared,receipt_only),timeout=timeout)
                 except Exception as exc:
                     state_updates.pop(source['id'],None)
                     status=error_code(exc)
@@ -870,7 +1400,11 @@ async def run(args):
                 if source['platform'] in {'facebook','threads','vk','ok','whatsapp'}:
                     async with browser_gate:return await bounded()
                 return await bounded()
-            async with admission.enter(platform):await admitted()
+            if source['id'] in free_reads or (prepared and (
+                    prepared[0][1] in ('http_429','rate_limited') or platform in paused_platforms)):
+                await bounded()
+            else:
+                async with admission.enter(platform):await admitted()
         selected=[];summaries=[]
         for platform in PLATFORMS:
             candidates=[s for s in sources if s.get('platform')==platform]
@@ -930,13 +1464,111 @@ async def run(args):
             for source in group:
                 await one(source)
 
+        async def free_groups(group):
+            from cloud_provider_chain import batch_size,profile_head,recover_free_group
+            size=max(1,min(12,batch_size()))
+            for offset in range(0,len(group),size):
+                part=group[offset:offset+size]
+                if request_group(part[0]) in paused_platforms:
+                    for source in part:
+                        skipped(source, 'deferred_rate_limit')
+                        stream_result(source)
+                    continue
+                stamp=now();started=time.monotonic()
+                heads={s['id']:h for s in part if (h:=profile_head(s,health(s)))}
+                try:
+                    async with semaphore,asyncio.timeout(source_time_budget(args,part[0]['platform'])):
+                        prepared=await recover_free_group(part,args.posts,heads,crawlee_token)
+                except Exception as error:
+                    code=error_code(error)
+                    prepared={s['id']:([],code,[{'tool':'crawlee_cloud','status':code,'posts':0}]) for s in part}
+                for s in part:
+                    free_reads[s['id']]=(*prepared[s['id']],stamp,started)
+                    await one(s)
+
+        async def primary_groups(group):
+            # Multi-source Actors must be dispatched before the serial browser
+            # gate. Native fallbacks and optional enrichment still use one().
+            from cloud_provider_chain import batch_size,collect_batch,profile_head,_source_result
+            from source_health import retry_hints
+            platform=group[0]['platform']
+            size=max(1,min(12,batch_size()))
+            for offset in range(0,len(group),size):
+                part=group[offset:offset+size]
+                async with admission.enter(platform),semaphore:
+                    if platform in paused_platforms or over_budget():
+                        reason='deferred_rate_limit' if platform in paused_platforms else 'deferred_budget'
+                        for source in part:
+                            skipped(source,reason)
+                            stream_result(source)
+                        continue
+                    stamp=now(); begin=time.monotonic()
+                    timeout=source_time_budget(args,platform)
+                    token=depth.source_deadline.set(begin+timeout)
+                    batch_hints=[]
+                    hint_token=retry_hints.set(batch_hints)
+                    try:
+                        heads={s['id']:h for s in part if (h:=profile_head(s,health(s)))}
+                        async with asyncio.timeout(timeout):
+                            batch=await collect_batch(part,args.posts,crawlee_token=crawlee_token,
+                                                      apify_token=actor_token,live_heads=heads)
+                        responses={s['id']:_source_result(s['id'],*batch) for s in part}
+                    except Exception as error:
+                        code=error_code(error)
+                        responses={s['id']:([],code,[{'tool':'cloud_batch','status':code,'posts':0}]) for s in part}
+                    finally:
+                        depth.source_deadline.reset(token)
+                        retry_hints.reset(hint_token)
+                if any(status in ('http_429','rate_limited') or (status=='http_503' and batch_hints)
+                       for _,status,_ in responses.values()):
+                    paused_platforms.add(platform)
+                # Flush successes before a slow native fallback for another source.
+                for source in sorted(part,key=lambda s:not responses[s['id']][0]):
+                    await one(source,(responses[source['id']],stamp,begin,batch_hints))
+
+        recovering=collections.defaultdict(list)
+        primary=collections.defaultdict(list)
+        normal=[]
+        for s in ready:
+            if s.get('_free_probe_until') and s['platform'] in ('facebook','instagram'):
+                recovering[s['platform']].append(s)
+            elif (depth.live_polling() and s['platform'] in ('facebook','vk')
+                  and not s.get('resolve_archived_publisher')
+                  and _skip_local_browser(s['platform'],crawlee_token,actor_token)):
+                from cloud_provider_chain import applies,platform_mode,actor_id
+                from apify_catalog import _adapter
+                if (applies(s) and platform_mode(s['platform'])=='primary'
+                        and _adapter(s['platform'],actor_id(s['platform'])) is not None):
+                    primary[s['platform']].append(s)
+                else:normal.append(s)
+            else:normal.append(s)
         batch_x = not (x_bearer and (incremental or backfill)) and 'x' not in disabled and 'x' not in paused_platforms and os.getenv('ARGUS_SOURCE_ADAPTERS') == '1'
-        x_group = [s for s in ready if batch_x and s['platform'] == 'x']
-        jobs = [one(s) for s in ready if not batch_x or s['platform'] != 'x']
+        if batch_x and actor_token:
+            from cloud_provider_chain import live_x_search
+            if any(live_x_search(s,actor_token) for s in normal):
+                batch_x=False
+        if profile_key and depth.live_polling() and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+            # Preserve the individual X reader on non-reserved ticks.
+            batch_x=False
+        x_group = [s for s in normal if batch_x and s['platform'] == 'x']
+        from platform_workers import run_workers
+        jobs = [run_workers([s for s in normal if not batch_x or s['platform'] != 'x'],one,
+            {'telegram':2,'youtube':2,'rss':concurrency,'mailru':min(2,concurrency)})]
+        jobs.extend(free_groups(group) for group in recovering.values())
+        jobs.extend(primary_groups(group) for group in primary.values())
         if x_group:
             jobs.append(collect_x_batch(x_group))
-        await asyncio.gather(*jobs)
-        await browser.close()
+        try:
+            outcomes=await asyncio.gather(*jobs,return_exceptions=True)
+            for outcome in outcomes:
+                if isinstance(outcome,BaseException):raise outcome
+        finally:
+            await browser.close()
+    # Hostless consumes only the individually bounded source results. Its
+    # supervisor builds the delivery report after durable staging; writing a
+    # second aggregate here could materialize an otherwise rejected huge result.
+    if getattr(args,'stream_results',False) and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+        return
     for summary in summaries:
         records=[r for r in results if r['platform']==summary['platform']]
         summary['posts']=sum(r['posts'] for r in records)
@@ -972,6 +1604,7 @@ if __name__=='__main__':
     parser.add_argument('--media-fallback',action='store_true')
     parser.add_argument('--registry')
     parser.add_argument('--public-page',action='store_true')
+    parser.add_argument('--http-only',action='store_true',help='Disable Chromium for this collector child.')
     parser.add_argument('--telegram-history',action='store_true')
     parser.add_argument('--cursors')
     parser.add_argument('--adaptive',action='store_true')

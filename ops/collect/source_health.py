@@ -1,6 +1,7 @@
 """Source polling and reader preferences saved in the existing collection checkpoint."""
 from contextvars import ContextVar
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 
 reader_history = ContextVar('reader_history', default={})
@@ -9,6 +10,49 @@ SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_b
 LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
 EMPTY = {'no_public_posts', 'no_new_posts'}
+DZEN_PARSE_FAILURES = {'unverified_markup','publisher_unverified','parsing_error','extraction_failed'}
+SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok','max','rutube'}
+# These are provider admission failures. A public reader retains its normal
+# poll interval. Paid requests still require a separate budget reservation.
+PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable',
+                     'budget_ledger_unavailable','source_interval','batch_not_returned',
+                     'provider_auth_rejected','public_access_unconfirmed'}
+TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',
+                    'unverified_markup','parsing_error','network_error','timeout','dns_error',
+                    'publisher_unverified','connection_reset','http_500','http_502','http_503','http_504','x_incomplete_response'}
+
+
+def request_group(source):
+    """Use the actual origin for pacing, Retry-After and shared failures."""
+    platform=source['platform']
+    if platform=='yandex':
+        # All legacy Zen aliases make their requests to dzen.ru.
+        from yandex_address import address
+        home=address(source.get('url'))
+        return urlsplit(home).hostname if home else platform
+    return urlsplit(source['url']).hostname if platform in ('rss','mailru') else platform
+
+
+def effective_status(record):
+    status=record['status']
+    attempts=record.get('attempts') or []
+    if status in EMPTY | {'ok'} and not record.get('canonical_keys') and attempts:
+        # An empty HTML page, embed or Actor response cannot establish source silence.
+        # Preserve a conditional feed read and an exhausted official response.
+        validated=any(
+            (a.get('tool')=='x_api_v2' and a.get('status')=='no_new_posts' and a.get('pages'))
+            or (record.get('platform')=='rutube' and a.get('tool')=='rutube_channel'
+                and a.get('status')=='no_new_posts' and a.get('verified_unchanged',0)>0)
+            or (a.get('tool')=='public_feed_history' and isinstance(a.get('pages'),list)
+                and any(isinstance(page,dict) and page.get('not_modified') for page in a['pages']))
+            for a in attempts)
+        if not validated and (status=='no_public_posts' or record.get('platform') in SOCIAL or
+                              any(a.get('tool') in {'apify','crawlee_cloud'} for a in attempts)):
+            return 'partial_results'
+    if status in EMPTY|{'ok'} and (record.get('fetch_complete') is False or
+            (record.get('remaining_ranges') and not record.get('canonical_keys'))):
+        return 'partial_results'
+    return status
 
 
 def platform_status(configured, statuses, posts):
@@ -18,6 +62,10 @@ def platform_status(configured, statuses, posts):
     attempted = statuses - SKIPPED
     if not attempted:
         return 'disabled' if statuses <= {'disabled_by_registry'} else 'partial'
+    if statuses.intersection(SKIPPED - {'disabled_by_registry'}):
+        return 'partial'
+    if 'partial_results' in attempted:
+        return 'partial'
     if attempted - EMPTY - {'ok'}:
         return 'partial' if posts or attempted.intersection(EMPTY | {'ok'}) else 'failed'
     return 'collected' if posts else 'no_posts'
@@ -52,16 +100,24 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         previous = {}
     if previous.get('last_checked_at') and instant(previous['last_checked_at']) >= instant(when):
         return previous
-    status = record['status']
+    status = effective_status(record)
     if status in SKIPPED:
         return previous
     checked = instant(when)
     new = set(record['new_keys'])
+    resolver = next((a for a in record['attempts'] if a.get('tool') == 'archive_publisher_resolution'), {})
+    publisher = resolver.get('publisher_url') if status == 'publisher_identified' else None
+    free_until = record.get('free_probe_until') or previous.get('free_probe_until') or 0
     success = status == 'ok' or status in EMPTY or (status=='publisher_only' and bool(record.get('canonical_keys')))
-    failures = 0 if success else previous.get('consecutive_errors', 0) + 1
-    quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
     platform = record.get('platform')
-    base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok','max') else 5
+    # This bounded TikTok poll verified public rows but not the fresh head.
+    # It is incomplete, not an outage and not a reason to defer a live lane.
+    tiktok_partial = platform=='tiktok' and status=='partial_results' and any(
+        a.get('tool')=='tiktok_embed_evidence' and a.get('status') in {'stale_or_known','date_unconfirmed'}
+        for a in record['attempts'])
+    failures = 0 if success or publisher or tiktok_partial else previous.get('consecutive_errors', 0) + 1
+    quiet = previous.get('quiet_checks', 0) + 1 if success and not new else 0
+    base = 1 if platform in ('telegram','rss') else 10 if platform in ('vk','ok') else 5
     interval = min(base * 2**min(quiet,3), base * 5)
     # A quiet poll immediately after a publication is common for a live publisher.
     # Keep it eligible for the next tick while its confirmed publication is recent.
@@ -72,7 +128,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     # Keep the existing platform base interval for a verified populated wall.
     if success and platform in ('vk','ok') and record.get('delivery',{}).get('saved_ids'):
         interval = min(interval, base)
-    if success and target_seconds is not None:
+    if (success or tiktok_partial) and target_seconds is not None:
         # The scheduler target is a ceiling, not a replacement for adaptive
         # freshness. Preserve Telegram's existing cloud interval.
         interval = ((target_seconds-headroom_seconds) / 60 if platform=='telegram'
@@ -95,11 +151,31 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
+    if status=='partial_results' and record.get('remaining_ranges'):
+        # A retained continuation is unfinished collection, not source silence.
+        # Server retry deadlines below remain authoritative.
+        interval=1
     if (platform=='youtube' and status=='partial_results' and record.get('remaining_ranges')
             and any(a.get('tool')=='youtube_uploads' and a.get('status')=='ok' for a in record['attempts'])):
         # A verified playlist with deferred details is unfinished work, not an
         # origin outage. Do not strand its durable queue in exponential backoff.
         interval=1
+    # A failed or incomplete anonymous read should not park an otherwise
+    # eligible social source for days. Access restrictions and explicit
+    # provider/owner deadlines still gate the next request.
+    if platform=='yandex' and target_seconds is not None and status in DZEN_PARSE_FAILURES:
+        # A changed public layout is retryable. Never shorten a server hold.
+        if not any(a.get('status') in LIMITED | BLOCKED or str(a.get('status','')).startswith('robots_')
+                   for a in record['attempts']):
+            interval=min(interval,target_seconds/60)
+    if target_seconds is not None and (platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL:
+        interval=min(interval,target_seconds/60)
+    if target_seconds is not None and platform in SOCIAL and status in PROVIDER_DEFERRED:
+        denied=LIMITED | BLOCKED | {'private_account','private_profile','auth_required','forbidden',
+                                    'unexpected_destination','deferred_rate_limit'}
+        if not any(a.get('status') in denied or str(a.get('status','')).startswith('robots_')
+                   for a in record['attempts']):
+            interval=min(interval,target_seconds/60)
     next_check=checked+timedelta(minutes=interval)
     host_until=None
     if record.get('retry_after'):
@@ -139,11 +215,19 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                          'last_status':attempt['status'], 'last_error_type':attempt.get('error_type'), 'last_checked_at':when, 'last_seconds':round(seconds,2), 'max_process_rss_kib':attempt.get('max_process_rss_kib'),
                          'last_publication_lag_hours':lag,
                          'score':round(prior.get('score',score)*0.6 + score*0.4, 3)}
+        if platform=='rutube' and tool=='rutube_channel':
+            from rutube_public import remember
+            engines[tool]['recent']=remember(prior,attempt,record)
+            engines[tool]['head']=previous.get('last_post_published_at')
+            published=record.get('latest_published_at')
+            if (record.get('delivery',{}).get('saved_ids') and published and
+                    (not engines[tool]['head'] or instant(published)>instant(engines[tool]['head']))):
+                engines[tool]['head']=published
     if status in LIMITED:
         label = 'Rate Limited'
     elif status in ('login_required','http_401'):
         label = 'Login Required'
-    elif status in ('stale_feed_only','publisher_only') or record.get('remaining_ranges') or any(
+    elif status in ('stale_feed_only','publisher_only','partial_results') or record.get('remaining_ranges') or any(
             surface.get('stop') in {'time_budget','snapshot_limit','login_prompt','login_required','http_429'}
             for attempt in record['attempts'] for surface in attempt.get('surfaces',[]) if record.get('posts')):
         label = 'Partial Results'
@@ -171,6 +255,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                           'pooled_http':record.get('pooled_http'),
                           'delivery_seconds':(record.get('collection_latency') or {}).get('discovery_to_archive_readback',[])})
     return {'url':record['url'], 'last_checked_at':when, 'recent_checks':recent_checks,
+            'actual_interval_seconds':(checked-instant(previous['last_checked_at'])).total_seconds() if previous.get('last_checked_at') else None,
             'last_attempt_at':record.get('started_at') or when,'last_completed_at':when,
             'consecutive_failures':failures,
             'last_success_at':when if success else previous.get('last_success_at'),
@@ -182,7 +267,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                 if a.get('tool') and a.get('posts')),next((a['tool'] for a in record['attempts'] if a.get('tool')),None)),
             'discovered_posts':len(new),'archived_posts':len(set(record.get('canonical_keys',[]))),
             'last_post_id':last_id, 'last_post_published_at':latest_date,
-            'remaining_ranges':record.get('remaining_ranges',0),
+            'remaining_ranges':record.get('remaining_ranges'),
             **({'x_pipeline':{'found':record.get('parser_inputs'), 'processed':record.get('collector_rows'),
                               'saved_new':len(new), 'already_archived':len(set(record.get('canonical_keys',[]))-new), 'verified':len(set(record.get('canonical_keys',[]))),
                               'skipped_by_reason':record.get('parser_exclusions',{}),
@@ -199,5 +284,7 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                         'new_keys':len(new),
                         'archive_verified_keys':len(set(record.get('canonical_keys',[])))},
 
+            **({'verified_archive_publisher': publisher} if publisher else {}),
+            **({'free_probe_until': free_until} if free_until > checked.timestamp() else {}),
             'collector_status':('no_new_posts' if status=='ok' and not new else status),
             'consecutive_errors':failures, 'engines':engines}

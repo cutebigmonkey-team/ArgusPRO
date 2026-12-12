@@ -10,6 +10,18 @@ from media_metadata import normalize
 
 
 class PublicTests(unittest.TestCase):
+    def test_x_malformed_siblings_do_not_drop_verified_posts(self):
+        source={'platform':'x','url':'https://x.com/example'}
+        tweet={'id_str':'1234','user':{'screen_name':'Example'},'full_text':'Verified post',
+               'created_at':'Wed Oct 28 12:00:00 +0000 2026'}
+        entries=[{'content':{'tweet':tweet}}, {'content':None},
+                 {'content':{'tweet':{**tweet,'user':['wrong']}}},
+                 {'content':{'tweet':{**tweet,'id_str':'2234','user':{'screen_name':'Example','protected':True}}}},
+                 {'content':{'tweet':{**tweet,'id_str':'3234','extended_entities':{'media':[
+                     {'video_info':{'variants':[None,{'content_type':'video/mp4','bitrate':None}]}}]}}}}]
+        html='<script id="__NEXT_DATA__">'+json.dumps({'props':{'pageProps':{'timeline':{'entries':entries}}}})+'</script>'
+        self.assertEqual([r['canonical_key'] for r in parse_x(html,source,5)],['x:3234','x:1234'])
+
     def test_tiktok_embed_uses_only_requested_profile_and_deduplicates(self):
         s={'platform':'tiktok','url':'https://www.tiktok.com/@example'}
         row={'id':'123456789123','desc':'Real video','createTime':1793275200}
@@ -68,6 +80,29 @@ class PublicTests(unittest.TestCase):
         for invalid in (card.replace('123456789"','123456780"',1),card.replace('@example?','@foreign?'),
                         card.replace('@example/video','@foreign/video'),card.replace('Original caption','')):
             self.assertEqual(publisher_tiktok_rows(source,invalid,url),[])
+
+    def test_tiktok_publisher_live_selects_newest_from_one_page(self):
+        import depth
+        from public_embeds import publisher_tiktok
+        first_url='https://news.example/one'
+        source={'id':'verified','platform':'tiktok','url':'https://www.tiktok.com/@example','origin':'general',
+                'references':[{'kind':'verified_public_profile','url':'https://news.example/'},
+                              {'kind':'publisher_embed','url':first_url},
+                              {'kind':'publisher_embed','url':'https://news.example/two'}]}
+        def card(key,stamp):
+            return (f'<blockquote class="tiktok-embed" cite="https://www.tiktok.com/@example/video/{key}" '
+                    f'data-video-id="{key}"><section><a href="https://www.tiktok.com/@example">@example</a>'
+                    f'<time datetime="{stamp}"></time><p>Caption</p></section></blockquote>')
+        html=card('123456789','2025-01-01T00:00:00Z')+card('223456789','2025-02-01T00:00:00Z')
+        with patch('crawl_common.CrawlState.read',return_value=(html,first_url)) as fetch:
+            token=depth.bounded_poll.set(True)
+            try:
+                rows,attempt=publisher_tiktok(source,1)
+            finally:
+                depth.bounded_poll.reset(token)
+            fetch.assert_called_once_with(first_url)
+            self.assertEqual([r['canonical_key'] for r in rows],['tiktok:223456789'])
+            self.assertEqual(attempt['keys'],['tiktok:223456789'])
 
     def test_publisher_embeds_do_not_replace_native_caption_on_rereads(self):
         from record_quality import merge_observations

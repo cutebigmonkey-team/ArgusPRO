@@ -45,23 +45,49 @@ def wall_owner(source, row, permalink):
     author = urlsplit(row.get('ownerUrl') or '')
     author_path = author.path.strip('/').lower() if author.hostname in HOSTS[platform] else ''
     if platform == 'vk':
-        club = re.fullmatch(r'(?:public|club)(\d+)', owner)
-        wall = re.fullmatch(r'/wall(-?\d+)_\d+', urlsplit(permalink).path)
-        return bool(wall and (wall[1] == '-' + club[1] if club else author_path == owner))
+        from apify_store_vk import target
+        requested, candidate = urlsplit(source['url']), urlsplit(permalink)
+        if requested.hostname not in HOSTS[platform] or candidate.hostname not in HOSTS[platform]:
+            return False
+        # Browser permalinks can carry tracking queries; the signed wall/post
+        # identity is entirely in the path, as in the existing native reader.
+        seed, wall = (target('https://vk.com' + url.path) for url in (requested, candidate))
+        if not seed or not wall or wall[1] != 'post':
+            return False
+        if seed[1] == 'post':
+            return seed == wall
+        if seed[1] == 'wall':
+            return seed[2] == wall[2]
+        return author_path == owner
     if row.get('privateCard'):
         return False
     path = urlsplit(permalink).path.strip('/').lower()
-    group = row.get('groupId')
+    group = str(row.get('groupId') or '')
+    if platform == 'ok':
+        if not re.search(r'(?:^|/)(?:topic|statuses)/\d+', path):
+            return False
+        from public_surfaces import OK_ALIASES
+        expected = owner.split('/', 1)[1] if owner.startswith('group/') else next(
+            (gid for gid, alias in OK_ALIASES.items() if alias == owner), '')
+        if group and expected and group != expected:
+            return False
+        page = urlsplit(row.get('pageUrl') or source.get('url') or '').path.strip('/').lower()
+        if expected and (page.startswith('group/' + expected) or page.startswith(owner + '/') or group == expected):
+            return True
+        return path.rsplit('/', 2)[0] == owner and (not author_path or author_path == owner)
     if group:
         return owner == 'group/' + group
     return path.rsplit('/', 2)[0] == owner and (not author_path or author_path == owner)
 
 
 def normalize_rows(source,rows,limit):
+    import depth
     from run import HOSTS, IDENTITIES, post, social_url
     from public_embeds import timestamp
     from candidate_audit import count, reject
+    from record_quality import latest_publications, merge_observations
     platform=source['platform'];items={}
+    live = depth.live_polling() and platform in {'facebook','instagram','tiktok','x','vk'}
     for row in rows:
         count('raw_input')
         if not isinstance(row,dict):
@@ -108,8 +134,14 @@ def normalize_rows(source,rows,limit):
             item.update(text_may_be_truncated=False,facebook_text_source='expanded_card')
         if platform=='facebook' and item.get('published_at'):
             item['facebook_date_source']='card_timestamp'
-        items[item['canonical_key']]=item
-        if len(items)>=limit and platform not in ('vk','ok'):break
+        key = item['canonical_key']
+        items[key] = merge_observations(items.get(key), item) if live else item
+        if not live and len(items)>=limit and platform not in ('vk','ok'):break
+    if live:
+        # A pinned card must not consume the budget before a newer card that
+        # is already in the same response. VK keeps all wall rows for its
+        # subsequent bounded date probes, including undated publications.
+        return latest_publications(items.values(), len(items) if platform == 'vk' else limit)
     return list(items.values())
 
 
@@ -209,6 +241,11 @@ async def collect(browser,source,limit):
         # Use the platform's expressly public feed, not a login-dependent wall.
         targets=[surface[0]]
         scope=surface[1]
+        # Mobile VK walls sometimes bounce; keep desktop wall + catalogue URL as
+        # same-owner fallbacks before declaring unexpected_destination.
+        if platform=='vk' and surface[0].startswith('https://m.vk.com/wall'):
+            targets.append('https://vk.com/' + surface[0].split('https://m.vk.com/',1)[1])
+            targets.append(source['url'])
     if platform=='x' and parsed.path.rstrip('/')=='/search':
         from x_api import target as x_target
         if not x_target(source):raise ValueError('x_search_query_required')
@@ -226,7 +263,11 @@ async def collect(browser,source,limit):
                 response=await page.goto(target,wait_until='domcontentloaded',timeout=15000)
                 if await http_status(response)>=400:raise ValueError('http_'+str(response.status))
                 if page_error(page.url,'') == 'login_required':raise ValueError('login_required')
-                if platform in ('vk','ok') and urlsplit(page.url).hostname not in HOSTS[platform]:
+                host=urlsplit(page.url).hostname or ''
+                if platform in ('vk','ok') and host not in HOSTS[platform]:
+                    # Anonymous VK often lands on login.*/id.*/oauth.*; report access, not a false destination.
+                    if platform=='vk' and (host.startswith(('login.','id.','oauth.')) or 'login' in host):
+                        raise ValueError('login_required')
                     raise ValueError('unexpected_destination')
                 await page.wait_for_timeout(1200)
                 body=await page.locator('body').inner_text(timeout=2500)

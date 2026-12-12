@@ -39,14 +39,60 @@ class PublicationTests(unittest.TestCase):
             package=self.root/'native.zip';pack(source,extracted/'media',package,sample=True)
         publish(self.store,package,True)
         self.assertTrue(all(p.get('platform_post_id')=='12_34' and p.get('conversation_id')=='34' for p in load_snapshot(self.store)['items']))
+    def test_inline_oracle_replies_survive_archive_and_repeated_observations(self):
+        urls = {'instagram':'https://www.instagram.com/p/Alpha99/', 'threads':'https://www.threads.com/@test/post/Alpha99',
+                'tiktok':'https://www.tiktok.com/@test/video/12345', 'x':'https://x.com/test/status/12345',
+                'vk':'https://vk.com/wall-100_12345', 'ok':'https://ok.ru/group/100/topic/12345'}
+        media = self.root / 'empty-media'
+        media.mkdir()
+        for day in (1, 2):
+            rows = []
+            for platform, url in urls.items():
+                key = platform + ':' + url.rstrip('/').split('/')[-1].removeprefix('wall')
+                post = dict(canonical_key=key, platform=platform, post_url=url, text='Publication.',
+                            published_at='2026-11-30T00:00:00Z', observed_at=f'2026-12-0{day}T00:00:00Z',
+                            source_id='publisher', media=[], provider='oracle', capture_mode='crawlee_cloud')
+                if day == 1:
+                    post['public_comments'] = [
+                        {'id':101,'text':'First.','public':True},
+                        {'id':102,'text':'Reply.','parent_id':101,'public':True},
+                        {'id':'private','text':'Hidden.','public':False},
+                        {'id':'missing','text':'Missing visibility.'},
+                        {'id':'','text':'Missing ID.','public':True}]
+                rows.append(post)
+            source = self.root / 'inline.jsonl'
+            source.write_text(''.join(json.dumps(p)+'\n' for p in rows))
+            package = self.root / f'inline-{day}.zip'
+            pack(source,media,package)
+            publish(self.store,package)
+        for saved in load_snapshot(self.store)['items']:
+            with self.subTest(platform=saved['platform']):
+                comments = saved.get('public_comments', [])
+                self.assertEqual([(v['id'], v['text']) for v in comments], [('101','First.'),('102','Reply.')])
+                self.assertEqual(comments[1]['parent_id'],'101')
+                self.assertTrue(all(v['collection_provider']=='oracle' for v in comments))
+
     def test_replay_and_media_dedup_without_database(self):
         with patch('storage.psql',side_effect=AssertionError('No local DB allowed')):
             self.assertEqual(publish(self.store,self.package,True)['status'],'imported')
             old=copy.deepcopy(self.store.files)
-            self.assertEqual(publish(self.store,self.package,True)['status'],'already_imported')
+            again=publish(self.store,self.package,True)
+            self.assertEqual(again['status'],'already_imported')
+            self.assertIsInstance(again['new_keys'], list)
             self.assertEqual(self.store.files,old)
         self.assertEqual(len(load_snapshot(self.store)['items']),2)
         self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+
+    def test_already_imported_without_delta_returns_empty_list(self):
+        first=publish(self.store,self.package,True)
+        self.assertEqual(first['status'],'imported')
+        # Simulate legacy snapshot missing collection_deltas for this package.
+        snap=load_snapshot(self.store)
+        snap.pop('collection_deltas', None)
+        self.store.json(self.store.read_json('catalog.json')['snapshot_name'], snap)
+        again=publish(self.store,self.package,True,previous_snapshot=snap)
+        self.assertEqual(again['status'],'already_imported')
+        self.assertEqual(again['new_keys'], [])
     def test_sample_opt_in_and_public_folder_refused(self):
         with self.assertRaises(ValueError): publish(self.store,self.package)
         self.assertEqual(self.store.files,{})
@@ -71,6 +117,28 @@ class PublicationTests(unittest.TestCase):
         create(self.root/'old.zip');publish(self.store,self.root/'old.zip',True)
         self.assertTrue(all(p['text']=='updated' for p in load_snapshot(self.store)['items']))
         self.assertEqual(len([n for n in self.store.files if n.startswith('media-')]),1)
+    def test_instagram_partial_comment_excerpts_survive_archive_refresh(self):
+        media = self.root / 'empty-media'
+        media.mkdir()
+        post = {'platform':'instagram', 'canonical_key':'instagram:ExamplePost',
+                'post_url':'https://www.instagram.com/p/ExamplePost/', 'text':'Fixture',
+                'published_at':None, 'media':[]}
+        excerpts = [
+            [{'id':'111', 'text':'First', 'published_at':'2026-12-01T00:00:00Z'}],
+            [{'id':'222', 'text':'Second'}],
+            [{'id':'111', 'text':'Edited'}],
+            [],
+        ]
+        for day, comments in enumerate(excerpts, 1):
+            post.update(observed_at=f'2026-12-0{day}T12:00:00Z', instagram_comments=comments)
+            source = self.root / 'posts.jsonl'
+            source.write_text(json.dumps(post) + '\n')
+            package = self.root / f'comments-{day}.zip'
+            pack(source, media, package)
+            publish(self.store, package)
+        saved = load_snapshot(self.store)['items'][0]['instagram_comments']
+        self.assertEqual(saved, [dict(excerpts[0][0], text='Edited'), excerpts[1][0]])
+
     def test_tiktok_analysis_retained_once_when_caption_refreshes(self):
         media = self.root / 'empty-media'
         media.mkdir()

@@ -2,6 +2,7 @@
 
 No login, cookies, playback, or media downloads. A missing value stays unknown.
 """
+from datetime import datetime, timezone
 import json
 import re
 import time
@@ -10,14 +11,31 @@ from bs4 import BeautifulSoup
 from engagement_metrics import counters, displayed_count, retain_counters, telegram_counters
 
 
-def tiktok_metrics(body, item):
-    target = re.fullmatch(r'/@([\w.-]+)/video/(\d+)', urlsplit(item['post_url']).path)
-    if not target: return {}
+def tiktok_metadata(body, item, checked_at):
+    from candidate_feeds import tiktok_target
+    target = tiktok_target(item['post_url'])
+    if not target or not target[2] or item.get('canonical_key') != 'tiktok:' + target[2]:
+        return {}, None
+    dates = set()
     soup = BeautifulSoup(body, 'html.parser')
     candidates = []
     for script in soup.select('script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE, script#__FRONTITY_CONNECT_STATE__'):
         try: data = json.loads(script.string or script.get_text())
         except ValueError: continue
+        if script.get('id') == '__UNIVERSAL_DATA_FOR_REHYDRATION__' and isinstance(data, dict):
+            detail = data
+            for key in ('__DEFAULT_SCOPE__', 'webapp.video-detail'):
+                detail = detail.get(key) if isinstance(detail, dict) else None
+            info = detail.get('itemInfo') if isinstance(detail, dict) and detail.get('statusCode', 0) == 0 else None
+            row = info.get('itemStruct') if isinstance(info, dict) else None
+            if isinstance(row, dict):
+                owner = row.get('author')
+                owner = owner.get('uniqueId') if isinstance(owner, dict) else None
+                created = str(row.get('createTime', ''))
+                if (str(row.get('id')) == target[2] and isinstance(owner, str)
+                        and owner.lower() == target[1].lower() and not row.get('privateItem')
+                        and re.fullmatch(r'[1-9][0-9]{9}', created) and int(created) <= checked_at):
+                    dates.add(int(created))
         stack = [data]
         while stack:
             value = stack.pop()
@@ -30,7 +48,13 @@ def tiktok_metrics(body, item):
                 else: stack.extend(v for v in value.values() if isinstance(v, (dict,list)))
     result = {}
     for row in candidates: retain_counters(result,row)
-    return result.get('engagement',{})
+    published = datetime.fromtimestamp(dates.pop(), timezone.utc).isoformat() if len(dates) == 1 else None
+    return result.get('engagement', {}), published
+
+
+def tiktok_metrics(body, item):
+    values, _ = tiktok_metadata(body, item, time.time())
+    return values
 
 
 def youtube_metrics(body, video):
@@ -127,16 +151,44 @@ def refresh(source,items,previous,reader=None,clock=time.time):
     attempt={'tool':'public_post_metrics','posts':0,'status':'not_exposed'}
     try:
         url=item['post_url']
-        target=url+'?embed=1&mode=tme' if platform=='telegram' else url
+        target=url
+        if platform=='telegram':
+            # Use the existing rotating request, never add another request.
+            # If the channel supplied both counters, check only the missing
+            # discussion total instead of downloading the same card again.
+            known=counters(item)
+            discussion=known['views'] is not None and known['likes'] is not None and known['comments'] is None
+            target=url+('?embed=1&discussion=1&comments_limit=1' if discussion else '?embed=1&mode=tme')
         body,final=reader(target,timeout=8)
         if urlsplit(final).hostname!=urlsplit(target).hostname:raise ValueError('unexpected_destination')
         if error:=page_error(final,body.decode('utf-8','replace')):raise ValueError(error)
         values={}
         if platform=='telegram':
             identity=item['canonical_key'].removeprefix('telegram:')
-            for node in BeautifulSoup(body,'html.parser').select('.tgme_widget_message[data-post]'):
+            from comment_public import telegram_discussion_count, telegram_target
+            requested=telegram_target(url)
+            if (not requested or requested!=telegram_target(final)
+                    or requested.removeprefix('https://t.me/').lower()!=identity):
+                raise ValueError('unexpected_destination')
+            soup=BeautifulSoup(body,'html.parser')
+            for node in soup.select('.tgme_widget_message[data-post]'):
                 if node['data-post'].lower()==identity:values=telegram_counters(node);break
-        elif platform=='tiktok':values=tiktok_metrics(body,item)
+            count=telegram_discussion_count(soup,requested)
+            if count is not None and not soup.select_one('.tgme_widget_message_error, .tme_no_messages_found'):
+                values['comments']=count
+        elif platform == 'tiktok':
+            from candidate_feeds import tiktok_target
+            requested, landed = tiktok_target(url), tiktok_target(final)
+            if not requested or not landed or requested.groups() != landed.groups():
+                raise ValueError('unexpected_destination')
+            values, published = tiktok_metadata(body, item, now)
+            publisher = tiktok_target(source['url'])
+            if (published and publisher and publisher[1].lower() == requested[1].lower()
+                    and publisher[2] in (None, requested[2])
+                    and (not item.get('published_at') or item.get('published_at_is_estimated'))):
+                item.update(published_at=published, date_source='public_permalink_metadata')
+                item.pop('published_at_is_estimated', None)
+                attempt.update(status='ok', posts=1, confirmed_publication_time=True)
         else:values=youtube_metrics(body,item['canonical_key'].removeprefix('youtube:'))
         if values:
             retain_counters(item,values)

@@ -28,7 +28,7 @@ def deliver(store, package, report, *, before_readback=None):
     write_monitor(store,report,snapshot)
 
 
-def write_monitor(store,report,snapshot,*,verified_state=None,catalog=None):
+def write_monitor(store,report,snapshot,*,verified_state=None,catalog=None,items_factory=None,extra=None):
     from datetime import datetime,timezone
     from collection_health import summarize
     from monitoring_metrics import summarize as monitoring_summary
@@ -41,8 +41,13 @@ def write_monitor(store,report,snapshot,*,verified_state=None,catalog=None):
     if catalog is None:catalog=store.read_json('sources.json') or {}
     state=verified_state if verified_state is not None else store.read_json('collection-cursors.json') or {}
     when=datetime.now(timezone.utc)
-    monitor['source_health']=summarize(catalog,state,snapshot['items'],when)
-    monitor['coverage']=monitoring_summary(catalog,state,snapshot['items'],when)
+    items=items_factory if items_factory is not None else lambda: snapshot['items']
+    def read_health(rows):
+        monitor['source_health']=summarize(catalog,state,rows,when)
+    monitor['coverage']=monitoring_summary(catalog,state,items(),when,consume_items=read_health)
+    if extra is not None:
+        monitor.pop('maintenance_skipped',None)
+        monitor.update(extra)
     store.json('monitor.json',monitor,mutable=True)
     return monitor
 

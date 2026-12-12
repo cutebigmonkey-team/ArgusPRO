@@ -1,0 +1,114 @@
+{
+  "status": "NO_GO",
+  "at_kyiv": "2026-11-13T21:24:50.083710+02:00",
+  "base_commit": "ef14d34",
+  "production_branch_head": "NOT_VERIFIED",
+  "production_modified": false,
+  "github_published": false,
+  "hostless": {
+    "total": 159,
+    "passed": 146,
+    "skipped_postgresql": 13,
+    "runtime": "genuine cached Python 3.12.16 / psycopg 3.3.8"
+  },
+  "archive_available": {
+    "passed": 97,
+    "excluded_from_available_subset": [
+      "test_x_delivery"
+    ],
+    "full_suite_status": "BLOCKED on sandbox async wakeups, not passed"
+  },
+  "standalone_postgresql": {
+    "version": "15.19",
+    "startup_sql_statements_passed": 38,
+    "same_pid_lost_lock_proof": "PASSED",
+    "multi_client_session_or_TLS_proof": false
+  },
+  "full_collector": {
+    "status": "NOT_PASSED",
+    "timeout_seconds": 180,
+    "observed_failures": [
+      "test_both_real_engines_follow_queue_and_keep_identical_identity",
+      "test_real_crawl4ai_markdown_is_offline_and_article_only"
+    ],
+    "optional_toolchain_skips_observed": true,
+    "async_hang_at": "test_stale_instagram_cache_continues_to_public_profile"
+  },
+  "frontend_candidate": {
+    "commit": "43ffbc0285adee3115b4d5b7bde615dff2979e6d",
+    "node_cases_passed": 30,
+    "cross_language_trace": "PASSED_SYNTHETIC",
+    "real_browser": "NOT_VERIFIED",
+    "production_client": "NOT_VERIFIED"
+  },
+  "vendored_frontend": {
+    "manifest": "3a524df8e838cb2e0005f07edb46b03f124aa07f",
+    "node_test_files_passed": 15
+  },
+  "gates": {
+    "production_docker_build": "BLOCKED: sandbox read-only /run",
+    "temporary_postgres_server": "BLOCKED: Unix socket bind EPERM",
+    "async_full_regression": "BLOCKED: socketpair.send errno 1",
+    "chromium": "BLOCKED: sandbox shutdown EPERM/SIGTRAP",
+    "cgroup_768MiB_025CPU": "NOT_VERIFIED",
+    "strict_gate": "FAILS_CLOSED_without_disposable_DSN_or_with_skips"
+  },
+  "current_live_new_publications": {
+    "5m": null,
+    "30m": null,
+    "60m": null
+  },
+  "logs": {
+    "hostless": {
+      "local_path": "/tmp/argus-recovery-hostless.log",
+      "sha256": "56a089b1613cc6c7d1178d2d35e567549ff29e5fa1d505e809e6010905ecf8c3"
+    },
+    "archive_available": {
+      "local_path": "/tmp/argus-recovery-archive-available.log",
+      "sha256": "d6d298e655f85d813e5ef4e2566dce4d3c7bdaf258fe2cdcf81a4f6edb336fa1"
+    },
+    "full_collector": {
+      "local_path": "/tmp/argus-recovery-collect.log",
+      "sha256": "cae12ed71254f2aded85b4dae0a3df15048bb72e7ff6f46a68ee4684962e2973"
+    },
+    "full_archive_interrupted": {
+      "local_path": "/tmp/argus-recovery-archive.log",
+      "sha256": "8624e611c752a09e5f4bc25db763a00fcae136767c6019c356a8958b8586e450"
+    },
+    "async_hang_trace": {
+      "local_path": "/tmp/argus-recovery-hang-trace.log",
+      "sha256": "312eb44970d7bdf4c70ca4e8e287202c09c127cf65063ecf467198df1241132e"
+    },
+    "docker_build": {
+      "local_path": "/tmp/argus-recovery-docker-build.log",
+      "sha256": "b1ecc4c5201a88f5b0168aa0efb24d9b9a780368cec01bdded092c6fbdbeb373"
+    },
+    "chromium": {
+      "local_path": "/tmp/argus-recovery-browser.log",
+      "sha256": "7ae99f366afec2ac9d497597943df92899f2bb2a8153132f37c23483103a0aea"
+    },
+    "strict_gate": {
+      "local_path": "/tmp/argus-recovery-strict-gate.log",
+      "sha256": "e0f746b0bb84912418c24c6058afdfe09ed8a56e7dbb35ad031ec347169c8705"
+    },
+    "standalone_sql": {
+      "local_path": "/tmp/argus-single-pg-gate.log",
+      "sha256": "048ff0e66d1b73b4f75d5e04822c3d739035923637f545cc1e09e7523ab4ca19"
+    },
+    "standalone_lock_proof": {
+      "local_path": "/tmp/argus-recovery-lock-proof.log",
+      "sha256": "85da95e8a679283884a788723637f8286b8b049e2100016973bb5278ef1be611"
+    },
+    "frontend_candidate": {
+      "local_path": "/tmp/argus-recovery-frontend-tests.log",
+      "sha256": "898cd74073698fa813278f64a4c5e786b2c38cae9a13ae1bd2219d7f59a4f731"
+    },
+    "frontend_vendored": {
+      "local_path": "/tmp/argus-recovery-vendored-ui.log",
+      "sha256": "1ac53abd7894e0dfd5b6778b67dcb0130b7b8fcc9fdcde89f808818633349bbb"
+    }
+  },
+  "archive_benchmark": "archive-benchmark.json",
+  "production_receipts": "NOT_VERIFIED",
+  "deployment": "NOT_AUTHORIZED_NOT_PERFORMED"
+}

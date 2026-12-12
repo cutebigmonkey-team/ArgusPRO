@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt). Set DOMAIN in .env.prod.
+{$DOMAIN} {
+	reverse_proxy api:3000
+}
+
+dashboard.{$DOMAIN} {
+	reverse_proxy dashboard:3001
+}

@@ -1,0 +1,131 @@
+{
+  "platforms": [
+    "facebook",
+    "threads",
+    "tiktok",
+    "x",
+    "vk",
+    "ok"
+  ],
+  "actors": {
+    "instagram": {
+      "id": "apify~instagram-scraper",
+      "actor_id": "shu8hvrXbJbY3Eb9W",
+      "crawlee_name": "argus-instagram-public",
+      "apify_secondary": "apify/instagram-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Native and Oracle first. The live Instagram posts fallback uses the fixed public-post actor and the shared budget ledger."
+    },
+    "facebook": {
+      "id": "apify~facebook-posts-scraper",
+      "actor_id": "KoJrdxJCTtpon81KY",
+      "crawlee_name": "argus-facebook-public",
+      "apify_secondary": "apify/facebook-posts-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": false,
+      "free_tier_usd_per_result": 0.005,
+      "max_usd_per_run": 0.05,
+      "notes": "Official public posts Actor. Apify-first; Oracle/native reserve. Free plan ~$0.005/post."
+    },
+    "threads": {
+      "id": "logiover~threads-scraper",
+      "actor_id": "aJ3YkjI9lFva5zbFe",
+      "crawlee_name": "argus-threads-public",
+      "apify_secondary": "logiover/threads-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Public Threads posts/replies without login. Apify-first after native/Oracle underperform."
+    },
+    "tiktok": {
+      "id": "clockworks~free-tiktok-scraper",
+      "actor_id": "OtzYfK1ndEGdwWFKQ",
+      "crawlee_name": "argus-tiktok-public",
+      "apify_secondary": "clockworks/free-tiktok-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Native TikTok collector stays primary. Apify/Oracle only escalate on native failure."
+    },
+    "x": {
+      "id": "apidojo~twitter-scraper-lite",
+      "actor_id": "nfp1fpt5gUlBwPcor",
+      "crawlee_name": "argus-x-public",
+      "apify_secondary": "apidojo/twitter-scraper-lite",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": false,
+      "max_usd_per_run": 0.02,
+      "notes": "Public monitoring-compatible profile search. Native/Oracle first; one query per run under the unchanged $0.02 ceiling and shared ledger. Direct tweet lookup exceeds this cap and stays on free readers.",
+      "mode": "fallback"
+    },
+    "vk": {
+      "id": "piotrv1001~vk-posts-scraper",
+      "actor_id": "bUcMrU3xeDZXF3JfP",
+      "crawlee_name": "argus-vk-public",
+      "apify_secondary": "piotrv1001/vk-posts-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "max_usd_per_run": 0.05,
+      "notes": "Public wall posts/comments. Apify-first; Oracle/native reserve."
+    },
+    "ok": {
+      "id": "codenest~ok-ru-post-scraper",
+      "actor_id": "Pk58pt7CWSQ4fOcsW",
+      "crawlee_name": "argus-ok-public",
+      "apify_secondary": "codenest/ok-ru-post-scraper",
+      "pricing": "PAY_PER_EVENT",
+      "anonymous_public": true,
+      "comments": true,
+      "free_tier_usd_per_result": 0.02,
+      "max_usd_per_run": 0.12,
+      "notes": "Anonymous OK.ru posts. Apify-first within free monthly USD cap."
+    }
+  },
+  "apify_base": "https://api.apify.com/v2",
+  "defaults": {
+    "mode": "fallback",
+    "max_posts": 3,
+    "timeout_seconds": 90,
+    "daily_apify_run_budget": 48,
+    "monthly_apify_usd_budget": 4.5,
+    "reserve_usd_per_run": 0.05,
+    "batch_size": 6,
+    "batch_wait_seconds": 1.5,
+    "min_interval_seconds": 600,
+    "max_usd_per_run": 0.08,
+    "platforms_allowlist": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads",
+      "instagram"
+    ],
+    "apify_primary_platforms": [
+      "facebook",
+      "vk",
+      "ok",
+      "threads"
+    ],
+    "apify_comment_platforms": [
+      "facebook",
+      "x",
+      "tiktok",
+      "vk",
+      "ok",
+      "threads"
+    ]
+  },
+  "coverage_math": {
+    "note": "Shared posts/comments budget and configured prepaid ceiling remain unchanged. Native/Oracle sustain the five-minute source checks; paid Actors are selective fallbacks or explicitly configured primary readers. X Lite admits one profile query under $0.02; empty runs can charge. Budget exhaustion always retains free/native collection."
+  }
+}

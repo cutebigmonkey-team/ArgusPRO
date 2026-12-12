@@ -1,0 +1,172 @@
+ARGUS PRO — мінімальний startup hotfix поверх 87248fc
+
+Статус: IMPLEMENTED / TESTED_OFFLINE. VERIFIED_IN_PRODUCTION: ні.
+Production, registry, env, DB, pending, Drive і worker replicas не змінювалися.
+Гілка: hotfix/continuous-startup-20261113. База: 87248fcff7b419a13ce13579b5e9e030034db8b1.
+
+1. Інцидент і межа доказів
+
+За наданими production evidence: streaming runtime стартував 2026-11-13T17:54:29Z
+(19:54:29 Europe/Kyiv), за три секунди worker_error RuntimeError/unclassified;
+archive_verified після цього немає. Це не встановлює точний failing call.
+Власник повідомив, що recovery/hostless-minimal-oom містить 87248fc. Приватний
+GitHub fetch поточного файла повторно повернув 404; deployed image незалежно
+не прочитано. Базою hotfix є точний локальний об'єкт повідомленого коміту.
+
+Підтверджена причина втрати діагностики: worker.error_category не класифікував
+startup-guards і pinned PostgreSQL session errors; continuous_runtime.run не
+позначав фаз. Це не доказ, що саме cutover або DB conflict спричинив інцидент.
+Underlying production root cause / precise failing phase: NOT_VERIFIED.
+Не відключено жоден guard, не встановлено owner flag автоматично.
+
+2. Перевірений шлях 87248fc і всі відомі RuntimeError-гілки
+
+worker.run -> import continuous_runtime -> runtime_policy.require_cloud ->
+mode/required config/Limits.environment -> Drive creation/assert_private ->
+PostgresJournal -> fetch_registry -> preflight або owner gate ->
+IndexedFeedJournal -> feed.compact -> ScheduleStore/Pending -> recover_drive ->
+Comments -> source/control sync -> Loop -> collection/delivery ticks.
+
+RuntimeError може бути спричинений:
+- require_cloud: немає дозволеного GitHub runner або explicit Hostless Linux.
+- required configuration: хоча б один required key відсутній.
+- archive writer cutover: owner не підтверджено.
+- registry.fetch_registry: JSONBin HTTP status або connection failure.
+- pinned PostgresJournal: collector_writer_already_running або
+  database_session_changed_use_session_pooling. TLS/driver/connect помилки
+  можуть мати інший тип; вони також класифікуються без raw message.
+- control.sync -> probe: invalid_models_response при виконанні наявної команди.
+- імпорт залежностей, Drive API, локальний індекс/файлова система, SQL/schema,
+  callbacks, ThreadPoolExecutor можуть повертати сторонні RuntimeError; для них
+  застосовується фіксований код відповідної фази, без припущень із тексту.
+- recover_drive може впасти під час реального durable recovery; це runtime
+  operation, не read-only startup check, і тепер має окремі події.
+
+runtime_policy.py, continuous.py та indexed_journal.py проінспектовані, не змінені:
+cloud admission, Limits, bounded executor і journal integrity checks збережені.
+Pinned ARGUS-Collectors 54af59c52e5da9d64069dd31eabab3a2ff198fe9 postgres.py
+перевірено через GitHub. Він бере session advisory lock до DDL; при conflict
+закриває тільки своє нове connection, перевіряє backend PID без reconnect.
+Hotfix не змінює цей пакет, schema hash, lock key, TLS або DSN.
+
+3. Hotfix
+
+startup.py визначає allowlisted phases/codes і безпечний StartupFailure.
+Для кожної фази: startup_phase_started; рівно один terminal completed/failed.
+Вкладена pipeline failure також завершує outer runtime_state phase з cause_phase;
+StartupFailure зберігає початкову точну фазу. elapsed_ms — monotonic duration.
+Немає exception text/traceback/args, credentials, env values, DSN, Drive IDs,
+registry IDs, source URLs або token-bearing URLs у цих подіях. error_type та
+SQLSTATE теж обмежені фіксованими enum. Invalid mode у worker_started виводиться
+як fixed enum invalid, а не фактичне помилкове значення.
+
+Порядок collect startup тепер:
+  runtime_import -> cloud_environment -> configuration -> archive_writer_cutover
+  -> archive_access -> registry_load -> database_session
+  -> archive_index_initialization -> source_configuration
+  -> runtime_state_initialization (SQL transaction)
+     -> pipeline_initialization -> transaction commit -> startup_completed.
+
+Ранній owner guard не дає відкрити session чи archive writer без cutover.
+Index construction читає verified Drive journal у disposable scratch; compaction
+не виконується перед завершенням startup. Initial scheduler/comments/control
+initialization — одна SQL transaction, включно з pipeline construction; помилка
+відкочує її. Existing cursors/pending не ack/delete під час startup.
+PostgresJournal може виконати additive CREATE IF NOT EXISTS для власних таблиць
+після успішного lock; hotfix не обіцяє відсутності цього DDL у collect mode.
+Він не змінює existing outbox rows і не створює іншого логічного writer.
+
+Preflight тепер read-only: archive/registry reads; database session не відкривається,
+DDL і collector processes відсутні. startup_completed містить database_session=
+not_acquired. Це не видається за перевірку DB-з'єднання.
+
+Після startup_completed виконується існуючий recover_drive з runtime_recovery_*
+подіями; лише потім admission. Recovery cursor state та comments передаються
+scheduler. SQL runtime_pending як і раніше доставляється Loop/Pending із
+verified readback та атомарним acknowledgement. Existing control commands
+обробляються чинною maintenance-операцією, не до успішного startup.
+Compaction залишається в чинному delivery/maintenance lifecycle.
+
+4. Фази та fixed default codes
+
+runtime_import                 runtime_import_failed
+cloud_environment              cloud_environment_invalid
+configuration                  configuration_invalid / configuration_missing
+archive_writer_cutover         archive_writer_cutover_not_confirmed
+archive_access                 archive_access_failed
+registry_load                  registry_load_failed
+database_session               database_session_initialization_failed
+archive_index_initialization   archive_index_initialization_failed
+source_configuration           source_configuration_failed
+runtime_state_initialization   runtime_state_initialization_failed
+pipeline_initialization        pipeline_initialization_failed
+preflight_archive_read         archive_read_verification_failed
+
+Known lock/PID errors у будь-якій фазі: database_session_conflict.
+Recovery після startup: pending_recovery_failed або database_session_conflict.
+Приклад безсекретної failure-події:
+{"event":"startup_phase_failed","phase":"database_session","error_code":"database_session_conflict","error_type":"RuntimeError","elapsed_ms":10}
+Це приклад формату, НЕ production event інциденту.
+
+5. Тести й безпека даних
+
+Точні counts/checksums/commands наведені в test-results.json.
+Hostless: 139 tests, 129 passed, 10 skipped. Нові startup tests: 22 passed,
+3 real PostgreSQL integration cases skipped (немає disposable DSN).
+Доступний archive regression subset: 91 passed.
+Повний archive discover: 92 tests, один dependency error — playwright відсутній.
+Не підмінено залежності й не оголошено весь release gate успішним.
+
+Failure injection перевіряє всі фази: import, cloud, кожен required config,
+invalid mode/limits, cutover, Drive access, JSONBin, existing writer, зміну PID,
+DB connect, index runtime/disk/checksum failures, source config, SQL/Comments,
+executor initialization, preflight read. Також перевіряється runtime recovery
+failure без неправдивої startup failure.
+
+SQLite + справжній IndexedFeedJournal fixture порівнює повні Drive bytes і SQL
+records до/після невдалого startup: archive posts, embedded comments, cursor
+snapshot і pending BLOB незмінні. Recovery не викликається при startup failure;
+чужа session не закривається, власні ресурси закриваються. Реальний worker.py
+subprocess із секретним canary у invalid mode не друкує його; зовнішні exception
+text/class names також не потрапляють у phase logs. Це synthetic/offline evidence.
+
+Реальні PostgreSQL тести додані в existing check_comments_build.sh:
+- competing constructor не відбирає advisory lock у попереднього owner;
+- index failure закриває лише власну session; successor читає той самий pending;
+- late pipeline failure відкочує actual PostgreSQL initialization і leases.
+Вони запускаються тільки в disposable argus_comments_test. У цьому середовищі
+немає psycopg/PostgreSQL; Podman info блокується sandbox read-only /run.
+Отже real PostgreSQL / pinned image validation тут BLOCKED, не passed.
+
+6. Безпечний release і rollback
+
+Жодного deployment, restart, зміни env, clear pending, release чужого lock,
+Drive write або synthetic production publication у цій роботі не виконано.
+
+До запиту deployment authorization:
+1) Звірити hotfix parent із фактичним deployed SHA/image. Пройти existing
+   Dockerfile comments-backend-check з pinned dependencies і новими startup tests
+   на ізольованій build-системі; не спрямовувати ARGUS_COMMENTS_TEST_DSN на production.
+2) Прочитати production registry/pending/cursor heads і worker count read-only.
+   Не виводити значення credentials, DSN, env, Drive IDs або URL tokens у логи.
+3) Надати exact candidate SHA/image digest та результати gates для окремого дозволу.
+
+Тільки після успішної валідації й explicit authorization: звичайне оновлення
+наявного одного Hostless worker, без другого replica/writer. Не змінювати schema,
+DSN, archive root або cursors. Перевірити phase sequence, startup_completed,
+runtime_recovery_completed, archive_verified і нормальне скорочення pending.
+Відсутність archive_verified сама по собі не доводить відсутність доступних постів.
+
+Якщо gate зупинив startup: використовувати phase/error_code. При DB conflict
+з'ясувати власника session read-only; не завершувати чужий connection і не
+створювати обхідний lock. При cutover failure підтвердити справжнє ownership
+окремою процедурою, а не автоматично в коді. При checksum/index failure не
+очищати archive, cursors або pending. Наступне виправлення має спиратися на
+отриманий fixed code/phase, а не на припущення.
+
+Rollback коду — до перевіреного сумісного streaming image з тим самим journal
+protocol; 87248fc є parent, але має відомий непояснений startup failure, тому не
+оголошується здоровим fallback. Hotfix не вводить міграції archive/cursor format.
+Дані, pending, cursor heads та comments не відкочувати. Старий non-streaming
+writer може не розуміти cursor deltas: не запускати його без окремого перевіреного
+checkpoint/cutover плану. За невдалого recovery зберегти pending та зупинити admission.

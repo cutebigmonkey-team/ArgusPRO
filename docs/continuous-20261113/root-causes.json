@@ -1,0 +1,61 @@
+{
+  "scope": "code/fixture-confirmed issues, NOT a causal attribution to current inaccessible production",
+  "issues": [
+    {
+      "priority": "P0",
+      "failure": "blocking collection/delivery cycles",
+      "location": "ops/hostless/worker.py:legacy_run; ops/hostless/continuous.py:Loop._tick",
+      "evidence": "legacy code phases plus historical cycles; overlap fixture",
+      "implemented_correction": "bounded independent collector and delivery lanes",
+      "production_verified": false
+    },
+    {
+      "priority": "P0",
+      "failure": "full archive/comment allocations",
+      "location": "ops/drive/indexed_journal.py:IndexedFeedJournal; ops/hostless/comments_store.py:Comments.sync/publish",
+      "evidence": "code inspection; archive-scale fixture, historical OOM does not isolate allocator",
+      "implemented_correction": "disk index, streamed compaction and bounded keyset reads",
+      "production_verified": false
+    },
+    {
+      "priority": "P0",
+      "failure": "incomplete/deferred checks reported as success",
+      "location": "ops/collect/source_health.py:effective_status/platform_status/update",
+      "evidence": "test_health_completeness fixtures; production frequency unknown",
+      "implemented_correction": "incomplete remains partial, deferred counted, no completed-success timestamp",
+      "production_verified": false
+    },
+    {
+      "priority": "P1",
+      "failure": "small batches can starve sources/platforms",
+      "location": "ops/hostless/schedule_store.py:ScheduleStore.claim",
+      "evidence": "bounded priority and multi-platform fairness fixtures",
+      "implemented_correction": "age/reservation fairness plus protected Telegram lanes",
+      "production_verified": false
+    },
+    {
+      "priority": "P1",
+      "failure": "cursor snapshot rewritten per microbatch",
+      "location": "ops/drive/cursor_journal.py:CursorJournal.commit/compact",
+      "evidence": "1000-row cursor fixture rejects full-snapshot reads during delivery",
+      "implemented_correction": "verified immutable deltas; checkpoint for legacy readers",
+      "production_verified": false
+    },
+    {
+      "priority": "P1",
+      "failure": "browser startup consumes extraction budget",
+      "location": "ops/collect/facebook_feed.py; ops/collect/browser_pool.py",
+      "evidence": "deadline and lazy-driver fixtures, live Facebook failure rate unverified",
+      "implemented_correction": "remaining-budget timeouts, lazy browser runtime",
+      "production_verified": false
+    },
+    {
+      "priority": "P0",
+      "failure": "unknown dates/origin hidden from recent feed",
+      "location": "frontend/cloud/workspace-data.mjs; frontend/src/pages/HomePage.cpp; frontend/src/pages/DsnsResourcesPage.cpp",
+      "evidence": "cross-language fixture and Node tests; browser unverified",
+      "implemented_correction": "separate discovery view, All Posts includes unknown origin, DSNS strict",
+      "production_verified": false
+    }
+  ]
+}

@@ -17,11 +17,19 @@ from run import error_code
 
 class WebsiteRepairTests(unittest.TestCase):
     def test_repeated_extraction_does_not_consume_process_global_dedup_cache(self):
+        try:
+            import trafilatura  # noqa: F401
+        except ImportError:
+            self.skipTest('trafilatura installed in collector image/CI')
         texts=[article_rows(ARTICLE,'https://news.example/story/42')[0]['text'] for _ in range(12)]
         self.assertEqual(len(set(texts)),1)
         self.assertIn(PARAGRAPHS[0],texts[-1])
 
     def test_www_canonical_keeps_catalog_identity(self):
+        try:
+            import trafilatura  # noqa: F401
+        except ImportError:
+            self.skipTest('trafilatura installed in collector image/CI')
         url='https://gtrkpskov.ru/television/example.html'
         html=ARTICLE.replace('</head>','<link rel="canonical" href="https://www.gtrkpskov.ru/television/example.html"></head>')
         rows=article_rows(html,url)

@@ -1,0 +1,50 @@
+[
+  {
+    "id": "public-vk-tassagency-26284064",
+    "name": "ТАСС",
+    "url": "https://vk.com/club26284064",
+    "platform": "vk",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/d31c890cc8ce6f9f387bd892e0aa38e6/",
+        "profile_url": "https://vk.com/tassagency",
+        "sample_permalink": "https://vk.com/wall-26284064_7709410"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-mosmchs-42334351",
+    "name": "МЧС Москвы",
+    "url": "https://vk.com/club42334351",
+    "platform": "vk",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/mosmchs",
+        "profile_url": "https://vk.com/mosmchs",
+        "sample_permalink": "https://vk.com/wall-42334351_41825"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-mil-133441491",
+    "name": "Минобороны России",
+    "url": "https://vk.com/club133441491",
+    "platform": "vk",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://tgdr.ru/resource/minoborony-rossii/",
+        "profile_url": "https://vk.com/mil",
+        "sample_permalink": "https://vk.com/wall-133441491_952621"
+      }
+    ]
+  }
+]

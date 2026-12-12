@@ -1,5 +1,6 @@
 """Cloud-only adapters with common post identity and ownership validation."""
 import asyncio
+import depth
 import datetime as dt
 import json
 import os
@@ -10,6 +11,8 @@ import time
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from cloud_social import STOP, process, require_cloud, tool_root, platform_token
+
+LIVE_PLATFORMS = frozenset({'facebook', 'instagram', 'x', 'tiktok', 'vk'})
 
 MANIFEST = json.loads(Path(__file__).with_name('remaining-upstreams.json').read_text())
 CHAINS = {'facebook': ('fbgql', 'skraper', 'socialfetch', 'granary'),
@@ -28,12 +31,14 @@ def owner(url):
 
 
 def same_owner(expected, actual):
-    if not actual:
+    if not isinstance(actual, str) or not actual:
         return False
     return expected == actual.lower().strip('/').removeprefix('@')
 
 
 def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
+    from record_quality import latest_publications, merge_observations
+    live = depth.live_polling() and source['platform'] in LIVE_PLATFORMS
     from run import HOSTS, IDENTITIES, post, plain, social_url, url_ok
     expected = owner(source['url']).removeprefix('@')
     requested = re.search(IDENTITIES[source['platform']], source['url'])
@@ -69,7 +74,8 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
         if not text and not media:
             reasons['no_public_content']+=1
             continue
-        stamp = row.get('published')
+        stamp = (row.get('vk_header_published') if tool == 'skraper' and source['platform'] == 'vk'
+                 else row.get('published'))
         if isinstance(stamp, (int, float)):
             try:
                 stamp = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat() if stamp > 0 else None
@@ -89,12 +95,12 @@ def normalize(source, rows, limit, tool, commit=None, *, rejected=None):
             item['facebook_story_id'] = str(row['facebook_story_id'])
             if item['published_at']:
                 item['facebook_date_source'] = 'story_creation_time'
-        if tool == 'skraper' and source['platform'] == 'vk' and item['published_at']:
-            item['published_at'] = None
         if key in result:reasons['duplicate_in_response']+=1
-        result[key] = item
-        if len(result) >= limit:
+        result[key] = merge_observations(result[key], item) if live and key in result else item
+        if not live and len(result) >= limit:
             break
+    if live:
+        return latest_publications(result.values(), limit)
     return list(result.values())
 
 
@@ -114,7 +120,9 @@ async def adapter(source, limit, tool):
     with tempfile.TemporaryDirectory(prefix='argus-remaining-') as directory:
         work = Path(directory)
         request, output = work/'request.json', work/'result.json'
-        request.write_text(json.dumps({'source':source,'limit':limit,'tool':tool,'tools':str(tool_root())}), encoding='utf-8')
+        job = {'source':source,'limit':limit,'tool':tool,'tools':str(tool_root()),
+               'live_selection':depth.live_polling() and source['platform'] in LIVE_PLATFORMS}
+        request.write_text(json.dumps(job), encoding='utf-8')
         environment = 'short-post-python' if tool in ('TikTok-Api', 'snscrape') else 'remaining-python'
         command = [str(tool_root()/environment/'bin/python'), str(Path(__file__).with_name('remaining_worker.py')),
                    str(request), str(output)]
@@ -146,7 +154,7 @@ async def adapter(source, limit, tool):
 
 async def collect(source, limit, *, skip=()):
     require_cloud()
-    from record_quality import merge_observations
+    from record_quality import latest_publications, merge_observations
     collected = {}
     attempts = []
     deadline = time.monotonic() + 75
@@ -174,4 +182,6 @@ async def collect(source, limit, *, skip=()):
         if len(collected) >= limit or attempt['status'] in STOP:
             break
         await asyncio.sleep(1)
+    if depth.live_polling() and source['platform'] in LIVE_PLATFORMS:
+        return latest_publications(collected.values(), limit), attempts
     return list(collected.values())[:limit], attempts

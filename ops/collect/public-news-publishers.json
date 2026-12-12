@@ -1,0 +1,3831 @@
+[
+  {
+    "id": "public-telegram-c736f9eed65a9af59c",
+    "name": "Kotsnews — Александр Коц",
+    "platform": "telegram",
+    "url": "https://t.me/sashakots",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sashakots",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/sashakots/66403"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-81578a6a461ff12bd3",
+    "name": "Евгений Поддубный",
+    "platform": "telegram",
+    "url": "https://t.me/epoddubny",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/epoddubny",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/epoddubny/30334"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-9d8b5e77fee052cd5d",
+    "name": "Сладков+ — Александр Сладков",
+    "platform": "telegram",
+    "url": "https://t.me/sladkov_plus",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Sladkov_plus",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/Sladkov_plus/16308"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-2968b1e7c1ead1b51e",
+    "name": "WarGonzo — Семён Пегов",
+    "platform": "telegram",
+    "url": "https://t.me/wargonzo",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/wargonzo",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/wargonzo/38939"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1a454ce4c4f26bd7f7",
+    "name": "Операция Z: Военкоры Русской Весны",
+    "platform": "telegram",
+    "url": "https://t.me/rvvoenkor",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/RVvoenkor",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/RVvoenkor/128954"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-a6f16efe5e90d0790d",
+    "name": "Рыбарь",
+    "platform": "telegram",
+    "url": "https://t.me/rybar",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rybar",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/rybar/85259"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-6eecba1974c55bfd9b",
+    "name": "Colonelcassad — Борис Рожин",
+    "platform": "telegram",
+    "url": "https://t.me/boris_rozhin",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/boris_rozhin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/boris_rozhin/236538"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-85f73f6d52a441857d",
+    "name": "Стрелков Игорь Иванович",
+    "platform": "telegram",
+    "url": "https://t.me/strelkovii",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/strelkovii",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/strelkovii/7672"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b2adaa78b9b885af66",
+    "name": "Александр Ходаковский",
+    "platform": "telegram",
+    "url": "https://t.me/aleksandr_skif",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/aleksandr_skif",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/aleksandr_skif/3987"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c2a00032d4922f96ca",
+    "name": "Военкор Котенок",
+    "platform": "telegram",
+    "url": "https://t.me/voenkorkotenok",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/voenkorKotenok",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/voenkorKotenok/78753"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-18e04f796cf97af07e",
+    "name": "Репортёр Руденко V",
+    "platform": "telegram",
+    "url": "https://t.me/rtrdonetsk",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rtrdonetsk",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/RtrDonetsk/41015"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-8c8d9a86aa739fade2",
+    "name": "Репортер Filatov",
+    "platform": "telegram",
+    "url": "https://t.me/filatovcorr",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/FilatovCorr",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/filatovcorr/7837"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-917c163f8fa095f06f",
+    "name": "Пул N3",
+    "platform": "telegram",
+    "url": "https://t.me/dimsmirnov175",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dimsmirnov175",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dimsmirnov175/141202"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-bd92693be49d623253",
+    "name": "Два майора",
+    "platform": "telegram",
+    "url": "https://t.me/dva_majors",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dva_majors",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dva_majors/103287"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-95589082ec0b8559e3",
+    "name": "Русская Весна Z : спецоперация на Украине и Донбассе",
+    "platform": "telegram",
+    "url": "https://t.me/rusvesnasu",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rusvesnasu",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/rusvesnasu/34131"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-057e447b281f6905f4",
+    "name": "Zvezdanews | «Звезда»",
+    "platform": "telegram",
+    "url": "https://t.me/zvezdanews",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zvezdanews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/zvezdanews/185812"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-d231e99a3974f23830",
+    "name": "Intel Slava",
+    "platform": "telegram",
+    "url": "https://t.me/intelslava",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/intelslava",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/intelslava/99503"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-12fa00f701510d1617",
+    "name": "Военкор l Z l Лисицын ZOV-TV",
+    "platform": "telegram",
+    "url": "https://t.me/evgeniy_lisitsyn",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/evgeniy_lisitsyn",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/evgeniy_lisitsyn/23367"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-5b0c60146b3aa46a17",
+    "name": "Русский тарантасъ — Дмитрий Стешин",
+    "platform": "telegram",
+    "url": "https://t.me/dmitriysteshin",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/DmitriySteshin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/DmitriySteshin/17419"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-7d76459662ac9a6f52",
+    "name": "Ратник 2-го раZряда",
+    "platform": "telegram",
+    "url": "https://t.me/ratnik2nd",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Ratnik2nd",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/Ratnik2nd/6530"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1704e1d2dd86e6fa72",
+    "name": "Realdoc",
+    "platform": "telegram",
+    "url": "https://t.me/realdocproductions",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/RealdocProductions",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/RealdocProductions/879"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-879dad1d06d950f235",
+    "name": "Марочко Live",
+    "platform": "telegram",
+    "url": "https://t.me/marochkolive",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/marochkolive",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/marochkolive/52311"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-72df8b009a21fe0825",
+    "name": "ANNA NEWS",
+    "platform": "telegram",
+    "url": "https://t.me/anna_news",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/anna_news",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/anna_news/96647"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-8de7afa42c0c6b135e",
+    "name": "Маргарита Симоньян",
+    "platform": "telegram",
+    "url": "https://t.me/margaritasimonyan",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/margaritasimonyan",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/margaritasimonyan/16882"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-a2e9fc2eda3462fd8a",
+    "name": "Юлия Витязева",
+    "platform": "telegram",
+    "url": "https://t.me/vityzeva",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vityzeva",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vityzeva/156996"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b0efca857097940e4b",
+    "name": "Скабеева",
+    "platform": "telegram",
+    "url": "https://t.me/skabeeva",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/skabeeva",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/skabeeva/45390"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-dff32c5521a1acf3b8",
+    "name": "ШАФРАН",
+    "platform": "telegram",
+    "url": "https://t.me/annashafran",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/annashafran",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/annashafran/17640"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-765f809546ebae3f11",
+    "name": "МИХЕЕВ",
+    "platform": "telegram",
+    "url": "https://t.me/sergeymiheev",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sergeymiheev",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/sergeymiheev/37170"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-38ee31c2a071609afe",
+    "name": "ГАСПАРЯН",
+    "platform": "telegram",
+    "url": "https://t.me/asgasparyan",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ASGasparyan",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/ASGasparyan/76499"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-3df8350007a30510f0",
+    "name": "ГОЛОВАНОВ",
+    "platform": "telegram",
+    "url": "https://t.me/romagolovanov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/romagolovanov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/romagolovanov/21795"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-63dcb0288f2c327345",
+    "name": "Андрей Медведев",
+    "platform": "telegram",
+    "url": "https://t.me/medvedevvesti",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/MedvedevVesti",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/MedvedevVesti/28881"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1174a3c5261338fdbd",
+    "name": "МАРДАН",
+    "platform": "telegram",
+    "url": "https://t.me/mardanaka",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/mardanaka",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/mardanaka/41693"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-751b5dff09e322814a",
+    "name": "АНТОН ВЯЧЕСЛАВОВИЧ",
+    "platform": "telegram",
+    "url": "https://t.me/krasovkin",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/krasovkin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/krasovkin/15183"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-9cff8c0cd99926df6f",
+    "name": "Захар Прилепин",
+    "platform": "telegram",
+    "url": "https://t.me/zakharprilepin",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zakharprilepin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/zakharprilepin/32121"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-89d8bb89938e551c65",
+    "name": "Мир сегодня с \"Юрий Подоляка\"",
+    "platform": "telegram",
+    "url": "https://t.me/yurasumy",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/yurasumy",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/yurasumy/30312"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-d6ed9a4aa3f34ad8af",
+    "name": "Дмитрий Никотин",
+    "platform": "telegram",
+    "url": "https://t.me/dmitrynikotin",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dmitrynikotin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dmitrynikotin/57154"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-45f94532b52dcd7132",
+    "name": "КАРНАУХОВ",
+    "platform": "telegram",
+    "url": "https://t.me/sskarnaukhov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sskarnaukhov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/sskarnaukhov/94995"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-867648a86dffcb6693",
+    "name": "ДОКТОР СОСНОВСКИЙ",
+    "platform": "telegram",
+    "url": "https://t.me/dr_alex_sosnowski",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dr_alex_sosnowski",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dr_alex_sosnowski/32186"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-58afaf8c46be681f42",
+    "name": "ДТ Д.Куликов-VZ-Т.Сергейцев",
+    "platform": "telegram",
+    "url": "https://t.me/dtlive",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dtlive",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dtlive/130464"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-907afb348e05e3e855",
+    "name": "Килинкаров Спиридон",
+    "platform": "telegram",
+    "url": "https://t.me/kilinkarovspiridon",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/KilinkarovSpiridon",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/KilinkarovSpiridon/19784"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c8db91aebdf8d35c41",
+    "name": "Профессор смотрит в мiръ. Авторский Анонимный канал Дмитрия Евстафьева",
+    "platform": "telegram",
+    "url": "https://t.me/dimonundmir",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dimonundmir",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/dimonundmir/24361"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-9389d561ecfdbca130",
+    "name": "Саваничи",
+    "platform": "telegram",
+    "url": "https://t.me/savanichi",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/savanichi",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/savanichi/62838"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-e488cedc40626ee30d",
+    "name": "РИА Новости",
+    "platform": "telegram",
+    "url": "https://t.me/rian_ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rian_ru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/rian_ru/351394"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-778720195ff5fc87ba",
+    "name": "ТАСС",
+    "platform": "telegram",
+    "url": "https://t.me/tass_agency",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tass_agency",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/tass_agency/410348"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-042b501ee5a0613b10",
+    "name": "IZ.RU",
+    "platform": "telegram",
+    "url": "https://t.me/izvestia",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/izvestia",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/izvestia/258576"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-30cb70dbcb77a3d21e",
+    "name": "ВЕСТИ",
+    "platform": "telegram",
+    "url": "https://t.me/vestiru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vestiru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vestiru/239803"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-88802b3502502d7841",
+    "name": "НТВ",
+    "platform": "telegram",
+    "url": "https://t.me/ntvnews",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ntvnews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/ntvnews/182806"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c0db6d286768f44c81",
+    "name": "РЕН ТВ|Новости",
+    "platform": "telegram",
+    "url": "https://t.me/rentv_news",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rentv_news",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/rentv_news/231526"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-de0a01796dbbedc6bb",
+    "name": "Абзац",
+    "platform": "telegram",
+    "url": "https://t.me/absatzmedia",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/absatzmedia",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/absatzmedia/174775"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c9934e02cae73669d5",
+    "name": "Царьград ТВ",
+    "platform": "telegram",
+    "url": "https://t.me/tsargradtv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tsargradtv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/tsargradtv/149096"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-3cfd23542a04d7164f",
+    "name": "СМОТРИ",
+    "platform": "telegram",
+    "url": "https://t.me/smotri_media",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/smotri_media",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/smotri_media/138397"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-d6e53a5e2d0fc3ec6e",
+    "name": "СМОТРИМ",
+    "platform": "telegram",
+    "url": "https://t.me/smotrim_ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/smotrim_ru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/smotrim_ru/34991"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-4b2c3f531beb93a26a",
+    "name": "Позывной Брюс — Александр Симонов",
+    "platform": "telegram",
+    "url": "https://t.me/brussinf",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/brussinf",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/brussinf/10750"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-34cae8a1f67eef8566",
+    "name": "Роман Сапоньков",
+    "platform": "telegram",
+    "url": "https://t.me/rsaponkov",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/RSaponkov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/RSaponkov/14058"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b0ae9f1333b1eff001",
+    "name": "Oleg Blokhin",
+    "platform": "telegram",
+    "url": "https://t.me/oleg_blokhin",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Oleg_Blokhin",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/Oleg_Blokhin/91774"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-7edac2a6824735895e",
+    "name": "Военный Осведомитель",
+    "platform": "telegram",
+    "url": "https://t.me/milinfolive",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/milinfolive",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/milinfolive/184601"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-5b419c0f4231bf33cd",
+    "name": "Romanov Лайт",
+    "platform": "telegram",
+    "url": "https://t.me/romanov_92",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/romanov_92",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/romanov_92/56850"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-146c5fbc8019e155a0",
+    "name": "Владлен Татарский — канал памяти",
+    "platform": "telegram",
+    "url": "https://t.me/vladlentatarsky",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vladlentatarsky",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vladlentatarsky/25435"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-f54033e662548f7a9b",
+    "name": "ЖИВОВЪ",
+    "platform": "telegram",
+    "url": "https://t.me/zhivoff",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zhivoff",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/zhivoff/28949"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-9fd61e258995c17835",
+    "name": "КОРНИЛОВ",
+    "platform": "telegram",
+    "url": "https://t.me/kornilov1968",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/kornilov1968",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/kornilov1968/40309"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1913ae73d51af1b5b0",
+    "name": "Логика Маркова",
+    "platform": "telegram",
+    "url": "https://t.me/logikamarkova",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/logikamarkova",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/logikamarkova/22551"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-31ee89a8bd67fa7692",
+    "name": "Комсомольская правда: KP.RU",
+    "platform": "telegram",
+    "url": "https://t.me/truekpru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/truekpru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/truekpru/219150"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-e6cad5f4da4e1533a8",
+    "name": "Аргументы и Факты — АиФ.ru",
+    "platform": "telegram",
+    "url": "https://t.me/aifonline",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/aifonline",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/aifonline/204975"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c727a290c05a4f8b38",
+    "name": "Лента дня",
+    "platform": "telegram",
+    "url": "https://t.me/lentadnya",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/lentadnya",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/lentadnya/165187"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b0301d91d841d3e70f",
+    "name": "Газета.Ru",
+    "platform": "telegram",
+    "url": "https://t.me/gazetaru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/gazetaru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/gazetaru/76252"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-6a58bda0f48b24a668",
+    "name": "Verum Regnum|Наш Regnum",
+    "platform": "telegram",
+    "url": "https://t.me/regnum_na",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/regnum_na",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/regnum_na/91621"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-461a5591bc35c3b30d",
+    "name": "Телеканал СПАС",
+    "platform": "telegram",
+    "url": "https://t.me/spastv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/spastv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/spastv/83897"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-472264034d7f314a5f",
+    "name": "Военкор Кулько",
+    "platform": "telegram",
+    "url": "https://t.me/dkulko",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/DKulko",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/DKulko/1828"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-56505812ce0c43166e",
+    "name": "Военная хроника",
+    "platform": "telegram",
+    "url": "https://t.me/warhronika",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Warhronika",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/Warhronika/17507"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-bf13e6ca1444c66837",
+    "name": "Анастасия Кашеварова",
+    "platform": "telegram",
+    "url": "https://t.me/akashevarova",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/akashevarova",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/akashevarova/8938"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-4d953fb75195ab567f",
+    "name": "Старше Эдды",
+    "platform": "telegram",
+    "url": "https://t.me/vysokygovorit",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vysokygovorit",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vysokygovorit/24271"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-48b4750f9bc1c0d64a",
+    "name": "Журналистка — канал семьи Анны Прокофьевой",
+    "platform": "telegram",
+    "url": "https://t.me/zhurnalistka_z",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zhurnalistka_z",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/zhurnalistka_z/4325"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b93fac0ce21c1be583",
+    "name": "Синяя Z Борода",
+    "platform": "telegram",
+    "url": "https://t.me/beard_tim",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/beard_tim",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/beard_tim/35978"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-71ea67a9627ae1926b",
+    "name": "Фронтовая птичка",
+    "platform": "telegram",
+    "url": "https://t.me/frontbird",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/frontbird",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/frontbird/40471"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-7bb8c6d887b3cd7148",
+    "name": "БЕСОГОН",
+    "platform": "telegram",
+    "url": "https://t.me/nikitabsg",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/nikitabsg",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/nikitabsg/2420"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-5cbbedf94636ab2439",
+    "name": "Первый канал. Новости",
+    "platform": "telegram",
+    "url": "https://t.me/news_1tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/news_1tv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/news_1tv/59519"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b3ce3d1582911ce688",
+    "name": "ИЗОЛЕНТА live",
+    "platform": "telegram",
+    "url": "https://t.me/izolentalive",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/izolentalive",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/izolentalive/28091"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-4ab6dbe5e82f32b7a3",
+    "name": "ШАХНАЗАРОВ",
+    "platform": "telegram",
+    "url": "https://t.me/iikhu",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/iikhu",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/iikhu/36114"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-a35293c82e8b60a916",
+    "name": "Осташко! Важное",
+    "platform": "telegram",
+    "url": "https://t.me/ostashkonews",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ostashkonews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/OstashkoNews/230867"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b9bf5d7bab8a599e22",
+    "name": "ПолитНавигатор. Новости и аналитика",
+    "platform": "telegram",
+    "url": "https://t.me/politnavigator",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/politnavigator",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/Politnavigator/187256"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-eff2402bb22929caa5",
+    "name": "Военный обозреватель",
+    "platform": "telegram",
+    "url": "https://t.me/new_militarycolumnist",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/new_militarycolumnist",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/new_militarycolumnist/183107"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-f445718fb16b7e5446",
+    "name": "Башня Жданова — Игорь Жданов",
+    "platform": "telegram",
+    "url": "https://t.me/zhdanovrt",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zhdanovrt",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/zhdanovrt/1481"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c8804dde1ec377f6d8",
+    "name": "Влад Андрица",
+    "platform": "telegram",
+    "url": "https://t.me/vandrytsa",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vandrytsa",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vandrytsa/1672"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-222585a142ebb6ea7a",
+    "name": "Военкор Астрахань",
+    "platform": "telegram",
+    "url": "https://t.me/astrahandm",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/astrahandm",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/astrahandm/15957"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-cc88cd2e9fea250af1",
+    "name": "Неофициальный Безсонов",
+    "platform": "telegram",
+    "url": "https://t.me/neoficialniybezsonov",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/NeoficialniyBeZsonoV",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/NeoficialniyBeZsonoV/54314"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-57625e58eb38cefee6",
+    "name": "Fighterbomber",
+    "platform": "telegram",
+    "url": "https://t.me/bomber_fighter",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/bomber_fighter",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/bomber_fighter/27434"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-11abab967fd88a158e",
+    "name": "Повёрнутые на войне",
+    "platform": "telegram",
+    "url": "https://t.me/voenacher",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/voenacher",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/voenacher/99539"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-420ece0de281c50874",
+    "name": "Кирилл Фёдоров / Война История Оружие",
+    "platform": "telegram",
+    "url": "https://t.me/warhistoryalconafter",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/warhistoryalconafter",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/warhistoryalconafter/293716"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-c8f30319ff17cccad0",
+    "name": "Часовой погоды | Ставка | Тишковец Евгений",
+    "platform": "telegram",
+    "url": "https://t.me/chasovojpogody",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ChasovojPogody",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/ChasovojPogody/42925"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-00d8323ccf8c6ba76a",
+    "name": "Марьяна Батьковна — Марьяна Наумова",
+    "platform": "telegram",
+    "url": "https://t.me/maryananaumova",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/maryananaumova",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/maryananaumova/5481"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1d3ba7033e1d6e20ac",
+    "name": "Оперативные сводки",
+    "platform": "telegram",
+    "url": "https://t.me/opersvodki",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/opersvodki",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/opersvodki/35289"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-b751e236557a4e214e",
+    "name": "Портфель Генштаба",
+    "platform": "telegram",
+    "url": "https://t.me/genshtab24",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/genshtab24",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/genshtab24/121027"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-58e111a2a1b5612b47",
+    "name": "ZERGULIO",
+    "platform": "telegram",
+    "url": "https://t.me/sergeykolyasnikov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/SergeyKolyasnikov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/SergeyKolyasnikov/82623"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-a0f088f2776259ae9b",
+    "name": "МИГ России",
+    "platform": "telegram",
+    "url": "https://t.me/mig41",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/mig41",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/mig41/53502"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-d096182169662141da",
+    "name": "Политджойстик / Politjoystic ™",
+    "platform": "telegram",
+    "url": "https://t.me/politjoystic",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/politjoystic",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/politjoystic/59297"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-fab6b1c3a1e86595a4",
+    "name": "Олег Царёв",
+    "platform": "telegram",
+    "url": "https://t.me/olegtsarov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/olegtsarov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/olegtsarov/50630"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-3cf2edecf2c0809bca",
+    "name": "Константин Малофеев",
+    "platform": "telegram",
+    "url": "https://t.me/kvmalofeev",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/kvmalofeev",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/kvmalofeev/4383"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-20a9b4d06c9e79d5ad",
+    "name": "Егор Холмогоров",
+    "platform": "telegram",
+    "url": "https://t.me/holmogor_talks",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/holmogor_talks",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/holmogor_talks/48512"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-1ea41c8f640f4fee43",
+    "name": "Евгений Попов",
+    "platform": "telegram",
+    "url": "https://t.me/vladivostok1978",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vladivostok1978",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/vladivostok1978/24114"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-12f76a705444e1fc67",
+    "name": "Борис Корчевников",
+    "platform": "telegram",
+    "url": "https://t.me/boriskorchevnikov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/boriskorchevnikov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/boriskorchevnikov/8410"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-926dc394b2352c0305",
+    "name": "Readovka",
+    "platform": "telegram",
+    "url": "https://t.me/readovkanews",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/readovkanews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/readovkanews/117751"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-22e9f6bf6e58dee860",
+    "name": "Коммерсантъ",
+    "platform": "telegram",
+    "url": "https://t.me/kommersant",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/kommersant",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/kommersant/121500"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-7aa382c43870be7eb6",
+    "name": "Антимайдан",
+    "platform": "telegram",
+    "url": "https://t.me/antimaydan_info",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/antimaydan_info",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/antimaydan_info/103761"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-ee532512fb72b59006",
+    "name": "RT.Док | Документальное кино",
+    "platform": "telegram",
+    "url": "https://t.me/rtdocu",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rtdocu",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/rtdocu/10582"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-8392b435df0013a19f",
+    "name": "360.ru",
+    "platform": "telegram",
+    "url": "https://t.me/tv360",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tv360",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/tv360/225087"
+      }
+    ]
+  },
+  {
+    "id": "public-telegram-4185f430f98a22f733",
+    "name": "ТВ Центр | ТВЦ",
+    "platform": "telegram",
+    "url": "https://t.me/tvc_ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tvc_ru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://t.me/tvc_ru/109366"
+      }
+    ]
+  },
+  {
+    "id": "public-max-1c2e925b772182a83a",
+    "name": "КОЦ",
+    "platform": "max",
+    "url": "https://max.ru/kots",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sashakots",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/kots/AaJk-jcbPE8"
+      }
+    ]
+  },
+  {
+    "id": "public-max-dd4fb7c90c318857bc",
+    "name": "Поддубный",
+    "platform": "max",
+    "url": "https://max.ru/epoddubny",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/epoddubny",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/epoddubny/AaJlF7cDdxM"
+      }
+    ]
+  },
+  {
+    "id": "public-max-c0144ff3fa443ef3c2",
+    "name": "WarGonzo",
+    "platform": "max",
+    "url": "https://max.ru/WarGonzo",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/wargonzo",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/WarGonzo/AaJg8MC_Krs"
+      }
+    ]
+  },
+  {
+    "id": "public-max-98f3c7996cf4a0074c",
+    "name": "Операция Z: Военкоры Русской Весны",
+    "platform": "max",
+    "url": "https://max.ru/RVvoenkor",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/RVvoenkor",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/RVvoenkor/AaJiDJ1QYLc"
+      }
+    ]
+  },
+  {
+    "id": "public-max-04ef7ef96ffb081819",
+    "name": "Рыбарь",
+    "platform": "max",
+    "url": "https://max.ru/Rybar",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rybar",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/Rybar/AaJlEUNlZmY"
+      }
+    ]
+  },
+  {
+    "id": "public-max-97f7b12bdc202178ed",
+    "name": "Военкор Котенок",
+    "platform": "max",
+    "url": "https://max.ru/voenkorKotenok",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/voenkorKotenok",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/voenkorKotenok/AaJkglL_HfY"
+      }
+    ]
+  },
+  {
+    "id": "public-max-7db17ca5dc52d2bcca",
+    "name": "Репортёр Руденко V",
+    "platform": "max",
+    "url": "https://max.ru/RtrDonetsk",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rtrdonetsk",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/RtrDonetsk/AaJfCkQZX6M"
+      }
+    ]
+  },
+  {
+    "id": "public-max-8e542b569f03581abb",
+    "name": "Пул N3",
+    "platform": "max",
+    "url": "https://max.ru/dimsmirnov175",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dimsmirnov175",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/dimsmirnov175/AaI8okvuQwQ"
+      }
+    ]
+  },
+  {
+    "id": "public-max-76a35b781e33120944",
+    "name": "Два майора",
+    "platform": "max",
+    "url": "https://max.ru/dva_majors",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/dva_majors",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/dva_majors/AaJjNSgFaR0"
+      }
+    ]
+  },
+  {
+    "id": "public-max-aa36357a77cfa51a3d",
+    "name": "Zvezdanews | «Звезда»",
+    "platform": "max",
+    "url": "https://max.ru/zvezdanews",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zvezdanews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/zvezdanews/AaJiGzy9eAA"
+      }
+    ]
+  },
+  {
+    "id": "public-max-f15fa81caf73a6b3dd",
+    "name": "Военкор l Z l Лисицын ZOV-TV",
+    "platform": "max",
+    "url": "https://max.ru/evgeniy_lisitsyn",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/evgeniy_lisitsyn",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/evgeniy_lisitsyn/AaJjoDFtTSU"
+      }
+    ]
+  },
+  {
+    "id": "public-max-4a29c0050aa200316c",
+    "name": "Марочко Live",
+    "platform": "max",
+    "url": "https://max.ru/marochkolive",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/marochkolive",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/marochkolive/AaJfMJYNQRk"
+      }
+    ]
+  },
+  {
+    "id": "public-max-0bdc1248eff9d77d88",
+    "name": "Ч.Т.Д.",
+    "platform": "max",
+    "url": "https://max.ru/channel_Simonyan_chtd",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/margaritasimonyan",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/channel_Simonyan_chtd/AaJRJoF8d7E"
+      }
+    ]
+  },
+  {
+    "id": "public-max-8c1108aa668d72c3d6",
+    "name": "ШАФРАН",
+    "platform": "max",
+    "url": "https://max.ru/annashafran",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/annashafran",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/annashafran/AaJgrawcS3Q"
+      }
+    ]
+  },
+  {
+    "id": "public-max-cb322affa8002570d8",
+    "name": "ГОЛОВАНОВ",
+    "platform": "max",
+    "url": "https://max.ru/romagolovanov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/romagolovanov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/romagolovanov/AaJMkP4eX0k"
+      }
+    ]
+  },
+  {
+    "id": "public-max-be5d0a356d7b90abbe",
+    "name": "Мир сегодня с Юрием Подолякой",
+    "platform": "max",
+    "url": "https://max.ru/yurasumy",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/yurasumy",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/yurasumy/AaJhhZU6FD0"
+      }
+    ]
+  },
+  {
+    "id": "public-max-fac53b5d2e733e78ba",
+    "name": "РИА Кремлинпул",
+    "platform": "max",
+    "url": "https://max.ru/RIAKremlinpool",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://max.ru/RIAKremlinpool",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/RIAKremlinpool/AaJgB0hZXS8"
+      }
+    ]
+  },
+  {
+    "id": "public-max-def876b527d39f821e",
+    "name": "ТАСС",
+    "platform": "max",
+    "url": "https://max.ru/tass_agency",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tass_agency",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/tass_agency/AaJiNBclCEw"
+      }
+    ]
+  },
+  {
+    "id": "public-max-d5465e4b0396752a29",
+    "name": "IZ.RU",
+    "platform": "max",
+    "url": "https://max.ru/izvestia",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/izvestia",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/izvestia/AaJkPmObaVU"
+      }
+    ]
+  },
+  {
+    "id": "public-max-dd81e364ff7ef5cd04",
+    "name": "ВЕСТИ",
+    "platform": "max",
+    "url": "https://max.ru/vesti",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/vestiru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/vesti/AaJiOJBEaog"
+      }
+    ]
+  },
+  {
+    "id": "public-max-55ed7d2e68a1d322cb",
+    "name": "НТВ",
+    "platform": "max",
+    "url": "https://max.ru/ntv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ntvnews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/ntv/AaJhWGIjTCA"
+      }
+    ]
+  },
+  {
+    "id": "public-max-02cd44f1a69ea55e60",
+    "name": "РЕН ТВ|Новости",
+    "platform": "max",
+    "url": "https://max.ru/rentv_news",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rentv_news",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/rentv_news/AaJiOLNYRBk"
+      }
+    ]
+  },
+  {
+    "id": "public-max-7cab739badc9f2b9e9",
+    "name": "Абзац",
+    "platform": "max",
+    "url": "https://max.ru/absatzmedia",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/absatzmedia",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/absatzmedia/AaJhwvoQEl4"
+      }
+    ]
+  },
+  {
+    "id": "public-max-c2c5268e0172582c05",
+    "name": "Царьград",
+    "platform": "max",
+    "url": "https://max.ru/tsargrad",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tsargradtv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/tsargrad/AaJiDw2hDnw"
+      }
+    ]
+  },
+  {
+    "id": "public-max-758873e28d63ddc15d",
+    "name": "КОРНИЛОВ",
+    "platform": "max",
+    "url": "https://max.ru/kornilov1968",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/kornilov1968",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/kornilov1968/AaJjsah7V84"
+      }
+    ]
+  },
+  {
+    "id": "public-max-7b483cfa3c78d9072a",
+    "name": "Комсомольская правда",
+    "platform": "max",
+    "url": "https://max.ru/truekpru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/truekpru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/truekpru/AaJh-HY2ZTE"
+      }
+    ]
+  },
+  {
+    "id": "public-max-57a73bde8daf6d03d8",
+    "name": "Аргументы и Факты — АиФ.ru",
+    "platform": "max",
+    "url": "https://max.ru/aif",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/aifonline",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/aif/AaJiL16vG3Y"
+      }
+    ]
+  },
+  {
+    "id": "public-max-690a82744b76e105fa",
+    "name": "Газета | Новости",
+    "platform": "max",
+    "url": "https://max.ru/gazeta",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/gazetaru",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/gazeta/AaJiGMHyMgQ"
+      }
+    ]
+  },
+  {
+    "id": "public-max-ee7dc8c189500dc7b2",
+    "name": "Телеканал СПАС",
+    "platform": "max",
+    "url": "https://max.ru/spas",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/spastv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/spas/AaJhjb08Db4"
+      }
+    ]
+  },
+  {
+    "id": "public-max-d06b7c0e4e46f46d15",
+    "name": "Военкор Кулько",
+    "platform": "max",
+    "url": "https://max.ru/dkulko_official",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/DKulko",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/dkulko_official/AaJh2hFRKbA"
+      }
+    ]
+  },
+  {
+    "id": "public-max-7f5b99908e0a5205eb",
+    "name": "Военная Хроника",
+    "platform": "max",
+    "url": "https://max.ru/Warhronika",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Warhronika",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/Warhronika/AaJhUXVwIzY"
+      }
+    ]
+  },
+  {
+    "id": "public-max-2fa59540c42bb4a8b8",
+    "name": "Анастасия Кашеварова",
+    "platform": "max",
+    "url": "https://max.ru/akashevarova",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/akashevarova",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/akashevarova/AaJbyyPjNAM"
+      }
+    ]
+  },
+  {
+    "id": "public-max-55e1cda9f7c3117953",
+    "name": "Фронтовая птичка",
+    "platform": "max",
+    "url": "https://max.ru/frontbird",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/frontbird",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/frontbird/AaJkVZi9d58"
+      }
+    ]
+  },
+  {
+    "id": "public-max-226192d9c0e9391fd2",
+    "name": "Первый канал",
+    "platform": "max",
+    "url": "https://max.ru/tv1",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/news_1tv",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/tv1/AaJhbbfhZU8"
+      }
+    ]
+  },
+  {
+    "id": "public-max-3394dbb11c58dfcdc5",
+    "name": "Радио Sputnik",
+    "platform": "max",
+    "url": "https://max.ru/radio_sputnik",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://max.ru/radio_sputnik",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/radio_sputnik/AaJhgglOEGo"
+      }
+    ]
+  },
+  {
+    "id": "public-max-38053476c68a36d1c7",
+    "name": "Осташко! Важное | СВО новости политика Россия",
+    "platform": "max",
+    "url": "https://max.ru/OstashkoNews",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/ostashkonews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/OstashkoNews/AaJj7g9BCTo"
+      }
+    ]
+  },
+  {
+    "id": "public-max-96f37610dccb6ae615",
+    "name": "Кирилл Фёдоров / Война История Оружие",
+    "platform": "max",
+    "url": "https://max.ru/warhistoryalconafter",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/warhistoryalconafter",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/warhistoryalconafter/AaI210KfFA0"
+      }
+    ]
+  },
+  {
+    "id": "public-max-9ffeb07e4fb73209c6",
+    "name": "Оперативные сводки",
+    "platform": "max",
+    "url": "https://max.ru/opersvodki",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/opersvodki",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/opersvodki/AaJPDOkQX8E"
+      }
+    ]
+  },
+  {
+    "id": "public-max-9c3646827d2d818e00",
+    "name": "Олег Царёв",
+    "platform": "max",
+    "url": "https://max.ru/olegtsarov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/olegtsarov",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/olegtsarov/AaJhpg1zEoY"
+      }
+    ]
+  },
+  {
+    "id": "public-max-425b4c6908c597d9a0",
+    "name": "Readovka",
+    "platform": "max",
+    "url": "https://max.ru/readovkanews",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/readovkanews",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/readovkanews/AaJhnwd9asQ"
+      }
+    ]
+  },
+  {
+    "id": "public-max-9d24645bc3254f58cd",
+    "name": "Коммерсантъ",
+    "platform": "max",
+    "url": "https://max.ru/kommersant",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/kommersant",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/kommersant/AaJjuK4VL0c"
+      }
+    ]
+  },
+  {
+    "id": "public-max-c7c6ab63a9303895ff",
+    "name": "RT.Док | Документальное кино",
+    "platform": "max",
+    "url": "https://max.ru/rtdocu",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/rtdocu",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/rtdocu/AaJhIwPrWzE"
+      }
+    ]
+  },
+  {
+    "id": "public-max-57fa5bef0984b45ed9",
+    "name": "360 Новости",
+    "platform": "max",
+    "url": "https://max.ru/tv360",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/tv360",
+        "checked_on": "2026-12-11",
+        "sample_permalink": "https://max.ru/tv360/AaJhvF7WTy4"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-db487bd92e7d2208ba",
+    "name": "Рыбарь",
+    "platform": "vk",
+    "url": "https://vk.com/club216162493",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/rybar_force",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/rybar_force",
+        "sample_permalink": "https://vk.com/wall-216162493_32686"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-fcde9529c1765a964f",
+    "name": "ANNA-News|Фронтовое аналитическое агентство",
+    "platform": "vk",
+    "url": "https://vk.com/club35276355",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/anna_news",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/anna_news",
+        "sample_permalink": "https://vk.com/wall-35276355_2650701"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-46b5b9b3ac38580d31",
+    "name": "Поддубный. Военный корреспондент",
+    "platform": "vk",
+    "url": "https://vk.com/club219850031",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/poddubny_official",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/poddubny_official",
+        "sample_permalink": "https://vk.com/wall-219850031_336989"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-fa1b4528b15e33e3b8",
+    "name": "Военкор Кулько",
+    "platform": "vk",
+    "url": "https://vk.com/club226685422",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/dkulko_official",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/dkulko_official",
+        "sample_permalink": "https://vk.com/wall-226685422_5614"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-7c55c54dc2a7e752b2",
+    "name": "Бесогон",
+    "platform": "vk",
+    "url": "https://vk.com/club26662151",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/besogon",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/besogon",
+        "sample_permalink": "https://vk.com/wall-26662151_987793"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-5590d153f7791ad585",
+    "name": "РИА Новости",
+    "platform": "vk",
+    "url": "https://vk.com/club15755094",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/ria",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/ria",
+        "sample_permalink": "https://vk.com/wall-15755094_51247545"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-b1c23235f88442180b",
+    "name": "IZ.RU",
+    "platform": "vk",
+    "url": "https://vk.com/club27532693",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/izvestia",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/izvestia",
+        "sample_permalink": "https://vk.com/wall-27532693_8362926"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-770d072d965d456289",
+    "name": "НТВ",
+    "platform": "vk",
+    "url": "https://vk.com/club28658784",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/ntv",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/ntv",
+        "sample_permalink": "https://vk.com/wall-28658784_11909299"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-f0e0c23543880a72ed",
+    "name": "Первый канал",
+    "platform": "vk",
+    "url": "https://vk.com/club25380626",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/1tv",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/1tv",
+        "sample_permalink": "https://vk.com/wall-25380626_3653325"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-fc2497dc7f68b57f30",
+    "name": "РЕН ТВ | Телеканал",
+    "platform": "vk",
+    "url": "https://vk.com/club38168721",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/rentv_channel",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/rentv_channel",
+        "sample_permalink": "https://vk.com/wall-38168721_1223219"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-953dd8b30905e47abc",
+    "name": "Российская Газета",
+    "platform": "vk",
+    "url": "https://vk.com/club23304496",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/rgru",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/rgru",
+        "sample_permalink": "https://vk.com/wall-23304496_3552425"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-8d21f4b73550e9079a",
+    "name": "Газета.Ru",
+    "platform": "vk",
+    "url": "https://vk.com/club20169232",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/gazeta",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/gazeta",
+        "sample_permalink": "https://vk.com/wall-20169232_11020340"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-4e356cbd8f6daccaf6",
+    "name": "Телеканал Царьград",
+    "platform": "vk",
+    "url": "https://vk.com/club75679763",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/tsargradtv",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/tsargradtv",
+        "sample_permalink": "https://vk.com/wall-75679763_11540309"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-9764ef08c444baacae",
+    "name": "Лента.ру",
+    "platform": "vk",
+    "url": "https://vk.com/club67991642",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/lentaru",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/lentaru",
+        "sample_permalink": "https://vk.com/wall-67991642_12545345"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-9399311d5401c0a62c",
+    "name": "Телеканал «ЗВЕЗДА»",
+    "platform": "vk",
+    "url": "https://vk.com/club6384628",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/tvzvezda",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/tvzvezda",
+        "sample_permalink": "https://vk.com/wall-6384628_4291287"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-b7b16c02f8efda6439",
+    "name": "Телеканал «СПАС»",
+    "platform": "vk",
+    "url": "https://vk.com/club55490878",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/spastv",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/spastv",
+        "sample_permalink": "https://vk.com/wall-55490878_1881642"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-634012141cf9ba6499",
+    "name": "Дмитрий Никотин",
+    "platform": "vk",
+    "url": "https://vk.com/club187988380",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/nikotindmitry",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/nikotindmitry",
+        "sample_permalink": "https://vk.com/wall-187988380_89926"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-ea855884b31ca6bca1",
+    "name": "Телеканал 360",
+    "platform": "vk",
+    "url": "https://vk.com/club43618728",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/tv360",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/tv360",
+        "sample_permalink": "https://vk.com/wall-43618728_6432715"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-2eed9e17163c419287",
+    "name": "Комсомольская правда - KP.RU",
+    "platform": "vk",
+    "url": "https://vk.com/club15722194",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/kpru",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/kpru",
+        "sample_permalink": "https://vk.com/wall-15722194_14264011"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-ee5ef6b80a1b8aa066",
+    "name": "РЕН ТВ | Новости",
+    "platform": "vk",
+    "url": "https://vk.com/club26493942",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/rentvchannel",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/rentvchannel",
+        "sample_permalink": "https://vk.com/wall-26493942_12331862"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-b38f2278559bbd5ca9",
+    "name": "Телеканал РОССИЯ 1",
+    "platform": "vk",
+    "url": "https://vk.com/club24371598",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/russiatv",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/russiatv",
+        "sample_permalink": "https://vk.com/wall-24371598_1851720"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-2abf38b6bb030bdec9",
+    "name": "ВЕСТИ",
+    "platform": "vk",
+    "url": "https://vk.com/club24136539",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/vesti",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/vesti",
+        "sample_permalink": "https://vk.com/wall-24136539_10514758"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-6e193ea2ccbb916684",
+    "name": "TVC+",
+    "platform": "vk",
+    "url": "https://vk.com/club35647551",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/tvcplus",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/tvcplus",
+        "sample_permalink": "https://vk.com/wall-35647551_2757426"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-cd965c63baffe90637",
+    "name": "PostNews",
+    "platform": "vk",
+    "url": "https://vk.com/club152992737",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/postnews",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/postnews",
+        "sample_permalink": "https://vk.com/wall-152992737_11724408"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-abb7c0b876690c3544",
+    "name": "Сводки СВО",
+    "platform": "vk",
+    "url": "https://vk.com/club211411957",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/specvoenoper",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/specvoenoper",
+        "sample_permalink": "https://vk.com/wall-211411957_3780633"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-ddd7960bd974a92313",
+    "name": "Лапша Медиа",
+    "platform": "vk",
+    "url": "https://vk.com/club208719014",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/lapshamedia",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/lapshamedia",
+        "sample_permalink": "https://vk.com/wall-208719014_502477"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-8d3a480e311d6794ce",
+    "name": "Портфель Генштаба",
+    "platform": "vk",
+    "url": "https://vk.com/club206639135",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/shtab24",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/shtab24",
+        "sample_permalink": "https://vk.com/wall-206639135_853607"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-dc842f200e608070d9",
+    "name": "Стрелков Игорь Иванович",
+    "platform": "vk",
+    "url": "https://vk.com/club129997795",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/iistrelkov",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/iistrelkov",
+        "sample_permalink": "https://vk.com/wall-129997795_199710"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-ea2650baa1a03dbf6b",
+    "name": "Коммерсантъ",
+    "platform": "vk",
+    "url": "https://vk.com/club23482909",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/kommersant",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/kommersant",
+        "sample_permalink": "https://vk.com/wall-23482909_5133158"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-6b9f2d05a9eeee45bc",
+    "name": "ИА Регнум",
+    "platform": "vk",
+    "url": "https://vk.com/club51966513",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/regnum",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/regnum",
+        "sample_permalink": "https://vk.com/wall-51966513_1224109"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-538b51151d57639ee4",
+    "name": "Военная хроника",
+    "platform": "vk",
+    "url": "https://vk.com/club219928383",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/militarychronicles",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/militarychronicles",
+        "sample_permalink": "https://vk.com/wall-219928383_293150"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-7fe74ae46ada7cbbfe",
+    "name": "ВЕСТИ КРЫМ",
+    "platform": "vk",
+    "url": "https://vk.com/club169005748",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.tmaks.ru/c/vk/vesti.crimea",
+        "checked_on": "2026-12-11",
+        "profile_url": "https://vk.com/vesti.crimea",
+        "sample_permalink": "https://vk.com/wall-169005748_161401"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-cdbf32fcd6e74b6bdc",
+    "name": "Ратник 2-го раZряда",
+    "platform": "vk",
+    "url": "https://vk.com/andronik_m",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Ratnik2nd",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-6eea5e034d373551be",
+    "name": "Realdoc",
+    "platform": "vk",
+    "url": "https://vk.com/realdocproductions",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/RealdocProductions",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-1e97a740b08db3efd0",
+    "name": "АНТОН ВЯЧЕСЛАВОВИЧ",
+    "platform": "vk",
+    "url": "https://vk.com/krasovkin",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/krasovkin",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-30cecc58c8bba0f436",
+    "name": "Военкор Астрахань",
+    "platform": "vk",
+    "url": "https://vk.com/astrahandm",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/astrahandm",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-vk-6b2b04ad3ec92d07af",
+    "name": "Марьяна Батьковна — Марьяна Наумова",
+    "platform": "vk",
+    "url": "https://vk.com/naumova_maryana",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/maryananaumova",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-529a2746b354d9f1c3",
+    "name": "Дзен · Захар Прилепин",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/6091546c064ac9639c18017d",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zakharprilepin",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-f8771abad4e2d5f1c2",
+    "name": "Дзен · Анастасия Кашеварова",
+    "platform": "yandex",
+    "url": "https://dzen.ru/akashevarova",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/akashevarova",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-83b8ac9c31dd54eb11",
+    "name": "Дзен · БЕСОГОН",
+    "platform": "yandex",
+    "url": "https://dzen.ru/besogon",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/nikitabsg",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-cd4fc1380d1f2f52cc",
+    "name": "Дзен · Телеканал СПАС",
+    "platform": "yandex",
+    "url": "https://dzen.ru/spastv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/spastv/83900",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-56250bbb705aa6ab17",
+    "name": "Дзен · Военная хроника",
+    "platform": "yandex",
+    "url": "https://dzen.ru/militarychronicles",
+    "origin": "general",
+    "enabled": true,
+    "category": "military_blog",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/Warhronika/17507",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-f3510bd6268719c97a",
+    "name": "Дзен · ANNA NEWS",
+    "platform": "yandex",
+    "url": "https://dzen.ru/anna-news.info",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/anna_news",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-a107d9729a1ff71d72",
+    "name": "Дзен · Военкор Астрахань",
+    "platform": "yandex",
+    "url": "https://dzen.ru/astrahandm",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/astrahandm",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-cbd5ca2d761e6907c2",
+    "name": "Дзен · Телеканал Царьград",
+    "platform": "yandex",
+    "url": "https://dzen.ru/tsargrad.tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/6a75f5228f6e5ca4edf4e709b4bf44a7/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-ef7286eb8462bd4e96",
+    "name": "Дзен · Звезда LIVE",
+    "platform": "yandex",
+    "url": "https://dzen.ru/zvezdalive",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/bcfa7d4da6e9425d6562d89361d473f5/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-02265dc3a16d6fae23",
+    "name": "Дзен · Лапша Медиа",
+    "platform": "yandex",
+    "url": "https://dzen.ru/lapshamedia",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/4bddae59a6d3d01b58364bf6f3ea1c75/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-b18c47b5f35f213586",
+    "name": "Дзен · Вести Алтай",
+    "platform": "yandex",
+    "url": "https://dzen.ru/vestialtai",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/plst/70418/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-8dd52f1f1e59f64744",
+    "name": "Дзен · Вести Ставропольский край",
+    "platform": "yandex",
+    "url": "https://dzen.ru/vesti26",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/52875e5a1e1b2cc2d989c8e27843ee4b/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-39418ae2680f722cc9",
+    "name": "Дзен · ГТРК Башкортостан",
+    "platform": "yandex",
+    "url": "https://dzen.ru/b24tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/u/gtrkrb/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-e84f6877795ec6c52c",
+    "name": "Дзен · Телеканал МИР",
+    "platform": "yandex",
+    "url": "https://dzen.ru/mir24tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/7a95bde2cb70d05cac84a57321b0ca41/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-f4bbc035e072f16b3c",
+    "name": "Дзен · Metametrica",
+    "platform": "yandex",
+    "url": "https://dzen.ru/metametrica",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/fa4d48072527754f90b4bbb7540b932f/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-10ed0af30b6377bccd",
+    "name": "Дзен · Эмпатия Манучи",
+    "platform": "yandex",
+    "url": "https://dzen.ru/empatia_manuchi",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/3b98b81b832bd6b09ece328e9329cd95/",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-ea2c338b28d6706327",
+    "name": "Дзен · Сладков+",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/6284b4ae87757c1460114d32",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/1f3498a7b0a559ce8c1280cb0a26ab10/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-582a47a5fc95fe4ef5",
+    "name": "Дзен · Военкор Марат Хайруллин",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/618e7231a9f3bf3d07208985",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/voenkorkhayrullin?after=6058",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-88f837d9ca987600e9",
+    "name": "Дзен · Дмитрий Зименкин",
+    "platform": "yandex",
+    "url": "https://dzen.ru/dzimenkin",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zimenkin?before=777",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-c9136a2732f145dd26",
+    "name": "Дзен · Соловьёв LIVE",
+    "platform": "yandex",
+    "url": "https://dzen.ru/soloviev",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://live.vkvideo.ru/solovievlive/about",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-28f5853d2f529aac9f",
+    "name": "Дзен · Аббас Джума",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/6519cdf26d3e1f56ca46549c",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Abbasdjuma?before=24686",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-25ad9cc20a976d1fa5",
+    "name": "Дзен · Сергей Карнаухов",
+    "platform": "yandex",
+    "url": "https://dzen.ru/skarnauhov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sskarnaukhov?after=92565",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-1c7352accf98a2af6d",
+    "name": "Дзен · Дмитрий Дробницкий",
+    "platform": "yandex",
+    "url": "https://dzen.ru/drobnitski_channel",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/DDrobnitski?before=7575",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-32d834c57a7d16e73b",
+    "name": "Дзен · Евгений Спицын",
+    "platform": "yandex",
+    "url": "https://dzen.ru/istorik115",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/SpicynEY?before=746",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-bd2f30c95af60b29bc",
+    "name": "Дзен · Малькевич LIVE",
+    "platform": "yandex",
+    "url": "https://dzen.ru/malkevichlive",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/f55b0debcbb8e2b15cf9f8aad3e6877f/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-481cc7deabe7e8a5bd",
+    "name": "Дзен · Media Малькевич",
+    "platform": "yandex",
+    "url": "https://dzen.ru/malkevich_media",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/alexandr_malkevich/25492",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-795a825590f3975011",
+    "name": "Дзен · Заголовки новостей",
+    "platform": "yandex",
+    "url": "https://dzen.ru/zagnews",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/channel/26269476/shorts/page-2/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-ba34235f61b6190165",
+    "name": "Дзен · Первый Республиканский канал",
+    "platform": "yandex",
+    "url": "https://dzen.ru/1resptv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/resptv",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-2bd092232ed2fff4af",
+    "name": "Дзен · Вести Эл Алтай",
+    "platform": "yandex",
+    "url": "https://dzen.ru/gtrkgorny",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/elaltay",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-dd5ead6040906de8a2",
+    "name": "Дзен · РИА Новости Крым",
+    "platform": "yandex",
+    "url": "https://dzen.ru/crimea.ria.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/dbe53a20e7d1497e875b5877ae94dbc1/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-31c3ad2f9ae9222d0f",
+    "name": "Дзен · Украина.ру",
+    "platform": "yandex",
+    "url": "https://dzen.ru/ukraina.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/3033a7dac3009507aa3f5e899ca0dc18/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-774adcddad4599b6b9",
+    "name": "Дзен · РБК",
+    "platform": "yandex",
+    "url": "https://dzen.ru/rbc.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.rbc.ru/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-74758ca3f6f1f38436",
+    "name": "Дзен · NEWS.ru",
+    "platform": "yandex",
+    "url": "https://dzen.ru/news.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/nwsru?before=99962",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-e8b5c6c5dfdd851bc6",
+    "name": "Дзен · Консерватор",
+    "platform": "yandex",
+    "url": "https://dzen.ru/conservator_tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/7e5b74375af385b65218a4f2b34f9ae8/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-b5d2bf0b965d8b389d",
+    "name": "Дзен · Радио АВРОРА",
+    "platform": "yandex",
+    "url": "https://dzen.ru/aurora_network",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/31fdfc87ea23b927f579ebd7e0d8171c/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-ukrinform-ua",
+    "name": "Укрінформ · вбудовані публікації (UA)",
+    "platform": "rss",
+    "url": "https://www.ukrinform.ua/sitemap/last.xml",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.ukrinform.ua/sitemap/last.xml",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "syndication-ukrinform-net",
+    "name": "Укрінформ · вбудовані публікації (NET)",
+    "platform": "rss",
+    "url": "https://www.ukrinform.net/sitemap/last.xml",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.ukrinform.net/sitemap/last.xml",
+        "checked_on": "2026-12-11"
+      }
+    ]
+  },
+  {
+    "id": "syndication-ki",
+    "name": "The Kyiv Independent · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://kyivindependent.com/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://kyivindependent.com/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-24tv",
+    "name": "24 Канал · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://24tv.ua/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://24tv.ua/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-tsn",
+    "name": "ТСН · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://tsn.ua/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://tsn.ua/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  }
+]
