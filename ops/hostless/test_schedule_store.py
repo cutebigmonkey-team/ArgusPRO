@@ -419,6 +419,21 @@ class DurableSchedule(unittest.TestCase):
             self.assertGreater(later['next_check_at'],iso(1500))
         self.assertEqual(update({},dict(record,retry_after=iso(8900)),target_seconds=300)['next_check_at'],iso(8900))
 
+    def test_old_unclassified_302_gets_one_attempt_and_login_stays_held(self):
+        from source_health import update
+        desk=dict(source('desk','yandex'),url='https://dzen.ru/desk')
+        old=payload({**desk,'_lease_token':'a'},1000,'http_302')['record']
+        old['attempts']=[{'tool':'yandex_public','status':'http_302'}]
+        state={'incremental_polling':{'desk':update({},old)}}
+        self.queue.sync({'sources':[desk]},state,{'yandex'})
+        checked=self.queue.claim(1300)
+        self.assertEqual(len(checked),1)
+        result=payload(checked[0],1301,'login_required')
+        self.queue.stage(result,1301)
+        acknowledge(self.queue,[result])
+        self.queue.sync({'sources':[desk]},state,{'yandex'})
+        self.assertFalse(self.queue.claim(2000))
+
     def test_yandex_skips_retired_newsroom_and_rotates_channels_after_restart(self):
         rows=[dict(source(k,'yandex'),url=url) for k,url in (
             ('a','https://dzen.ru/desk'),('b','https://zen.yandex.ru/other'),

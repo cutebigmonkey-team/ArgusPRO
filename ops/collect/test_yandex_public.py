@@ -88,6 +88,35 @@ class PublicNewsTests(unittest.TestCase):
         self.assertRegex(item['canonical_key'],r'^yandex:[a-f0-9]{64}$')
         self.assertEqual(item['source_id'],'desk')
 
+    def test_public_same_page_redirect_rechecks_policy_and_discards_cookies(self):
+        def reply(url, headers, seconds):
+            self.assertNotIn('Cookie',headers)
+            if url==HOME:
+                raise HTTPError(url,302,'redirect',{'Location':'/desk/','Set-Cookie':'ignore=1'},None)
+            if url==HOME+'/':
+                return fixture(HOME)[0],url
+            return fixture(url)
+        with patch('run.safe_url'),patch('time.sleep'),patch('http_pool.request',side_effect=reply) as read:
+            rows,status,_=collect(dict(SOURCE,url=HOME),1)
+            self.assertEqual((status,len(rows),read.call_count),('ok',1,4))
+        with patch('run.safe_url'),patch('time.sleep'),patch('http_pool.request',side_effect=[
+                (b'User-agent: *\nDisallow: /desk/', 'https://dzen.ru/robots.txt'),
+                HTTPError(HOME,302,'redirect',{'Location':'/desk/'},None)]) as read:
+            self.assertEqual(collect(dict(SOURCE,url=HOME),1)[1],'robots_denied')
+            self.assertEqual(read.call_count,2)
+
+    def test_redirects_cannot_request_login_or_reassign_a_publisher(self):
+        for location,status in [('https://sso.dzen.ru/install?x=private','login_required'),
+                                ('/login','login_required'),('/showcaptcha','challenge_required'),
+                                ('/desk?access_token=test','redirect_unverified'),
+                                ('//other.invalid/desk/','redirect_unverified'),
+                                ('/other','redirect_unverified'),('/desk','redirect_unverified')]:
+            with patch('run.safe_url'),patch('time.sleep'),patch('http_pool.request',side_effect=[
+                    (b'User-agent: *\nAllow: /','https://dzen.ru/robots.txt'),
+                    HTTPError(HOME,302,'redirect',{'Location':location},None)]) as read:
+                self.assertEqual(collect(dict(SOURCE,url=HOME),1)[:2],([],status))
+                self.assertEqual(read.call_count,2)
+
     def test_robots_and_sso_are_not_empty_success(self):
         with patch('run.safe_url'), patch('time.sleep'),patch('http_pool.request',return_value=(
                 b'User-agent: *\nDisallow: /desk', 'https://dzen.ru/robots.txt')) as read:

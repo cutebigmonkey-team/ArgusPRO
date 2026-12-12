@@ -81,7 +81,9 @@ def _primary_batch_size(source):
 
 def dzen_layout_retry(source, health):
     """Recognize only an old, deterministic parser backoff in a verified cursor."""
-    if (health.get('collector_status') not in DZEN_PARSE_FAILURES or
+    # A pre-upgrade redirect had no destination classification. Recheck
+    # once with the new reader. Its login / challenge status then owns the hold.
+    if (health.get('collector_status') not in DZEN_PARSE_FAILURES | {'http_302'} or
             health.get('host_cooldown_until') or health.get('retry_after') or
             any(k in source for k in ('control_retry_delay','control_retry_limit','control_interval'))):
         return None

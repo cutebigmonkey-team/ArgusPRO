@@ -13,6 +13,31 @@ import depth
 from yandex_address import publisher_url
 
 
+def redirect_target(url, error):
+    """Follow only an equivalent public permalink. Never log Location or pass cookies."""
+    if error.code not in (301,302,303,307,308):
+        raise error
+    location=(error.headers or {}).get('Location') or (error.headers or {}).get('location') or ''
+    if not location or len(location)>2048 or any(ord(c)<32 for c in location):
+        raise ValueError('redirect_unverified')
+    try:
+        target=urlsplit(urljoin(url,location))
+    except ValueError:
+        raise ValueError('redirect_unverified') from None
+    if target.netloc.lower() in ('sso.dzen.ru','passport.yandex.ru','id.vk.com'):
+        raise ValueError('login_required')
+    if target.scheme!='https' or target.netloc!='dzen.ru':
+        raise ValueError('redirect_unverified')
+    if target.path.rstrip('/') in ('/login','/auth','/sso'):
+        raise ValueError('login_required')
+    if 'captcha' in target.path.lower():
+        raise ValueError('challenge_required')
+    if (target.query or target.fragment or target.path.rstrip('/')!=urlsplit(url).path.rstrip('/')
+            or target.path==urlsplit(url).path or target.path.endswith('//')):
+        raise ValueError('redirect_unverified')
+    return target.geturl()
+
+
 def reader(home):
     from protego import Protego
     from browser_public import page_error
@@ -36,16 +61,18 @@ def reader(home):
     try:
         rules = raw(robots_url)
     except HTTPError as error:
-        if error.code != 404:
-            raise
-        rules = ''
+        if error.code==404:
+            rules = ''
+        else:
+            # A robots redirect must itself identify the same policy document.
+            rules = raw(redirect_target(robots_url,error))
     error = robots_error(robots_url, rules)
     if error:
         raise ValueError(error)
     policy = Protego.parse(rules)
     delay = max(1, policy.crawl_delay(USER_AGENT) or 0)
     last = time.monotonic()
-    def get(url):
+    def paced(url):
         nonlocal last
         if not policy.can_fetch(url, USER_AGENT):
             raise ValueError('robots_denied')
@@ -54,7 +81,14 @@ def reader(home):
             raise TimeoutError()
         time.sleep(pause)
         last = time.monotonic()
-        html = raw(url)
+        return raw(url)
+
+    def get(url):
+        try:
+            html = paced(url)
+        except HTTPError as error:
+            target=redirect_target(url,error)
+            html=paced(target)
         failure = page_error(url,html)
         if failure:
             raise ValueError(failure)
