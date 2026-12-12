@@ -127,7 +127,17 @@ jobs:
                               print('DZEN article item',k,form(val))
                               if isinstance(val,str) and val.startswith(('{','[')):
                                   try:val=json.loads(val)
-                                  except:continue
+                                  except:
+                                      print('DZEN JSON invalid');continue
+                                  info('CONTENT',val)
+                                  if isinstance(val,dict):
+                                      for sub in names(val)[:12]:
+                                          part=val[sub]
+                                          print('DZEN content part',sub,form(part))
+                                          if isinstance(part,list) and part:info('part',part[0])
+                                          if isinstance(part,dict):
+                                              for key in names(part)[:10]:
+                                                  if isinstance(part[key],list) and part[key]:info('inner',part[key][0])
                               if isinstance(val,dict) and 'blocks' in val:val=val['blocks']
                               if isinstance(val,list) and val:
                                   info('BLOCK',val[0])
@@ -164,7 +174,7 @@ jobs:
                       owner_id=channel_data['channel']['source']['publisher_id']
                       card_reference=next(i for i in dzen.public_cards(channel_data) if dzen.public_link(i['link'])==candidate)
                       page=get(candidate)
-                      item=dzen.verified_article(source,home,candidate,page)
+                      item=dzen.verified_article(source,home,candidate,page,card_reference)
                       print('DZEN result verified',bool(item),'public timestamp',bool(item and item.get('published_at')),'author',bool(item and item['source_url']==home),'post',item['post_url'] if item else '-',item['published_at'] if item else '-')
               except Exception as exc:
                   status=error_code(exc)

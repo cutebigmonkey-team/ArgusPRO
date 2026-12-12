@@ -316,7 +316,7 @@ def public_cards(export):
                     return
 
 
-def channel_links(home, data):
+def channel_links(home, data, evidence=None):
     export=data.get('exportResponse')
     if not isinstance(export,dict):
         return
@@ -338,6 +338,8 @@ def channel_links(home, data):
         if not re.fullmatch(r'https://dzen\.ru/(?:(?:a|b)/[A-Za-z0-9_-]{6,220}|video/watch/[a-f0-9]{24})',link):
             continue
         matches[link]=public_date(item.get('publicationDate')) or ''
+        if evidence is not None:
+            evidence[link]=item
     yield from sorted(matches,key=matches.get,reverse=True)
 
 
@@ -373,7 +375,56 @@ def video_caption(source,home,url,meta):
     return article(source,url,title,body,stamp)
 
 
-def verified_article(source,home,url,detail):
+def article_blocks(source,url,response,card):
+    """Bind the public article to its own channel card, excluding previews and related content."""
+    if not isinstance(card,dict) or not isinstance(response,dict) or response.get('isArchive'):
+        return None
+    envelope=response.get('data')
+    doc=envelope.get('data') if isinstance(envelope,dict) else None
+    if (not isinstance(doc,dict) or doc.get('isIndexable') is not True
+            or doc.get('isModerationMode') or not (doc.get('isArticle') or doc.get('isMicroPost'))):
+        return None
+    pub=doc.get('publication')
+    author=doc.get('publisher')
+    if (not isinstance(pub,dict) or not isinstance(author,dict)
+            or author.get('isBanned') or pub.get('isBanned') or pub.get('darkPost')
+            or pub.get('premiumTariffs')!=[] or pub.get('publisherId')!=author.get('id')
+            or pub.get('publisherId')!=card['source']['id'] or public_link(card.get('link'))!=url):
+        return None
+    stamp=public_date(pub.get('publishTime'))
+    if not stamp or stamp!=public_date(card.get('publicationDate')):
+        return None
+    content=pub.get('content')
+    if not isinstance(content,dict):
+        return None
+    article_content=content.get('articleContent')
+    if not isinstance(article_content,dict):
+        return None
+    state=article_content.get('contentState')
+    if isinstance(state,str) and len(state)<=2*1024**2:
+        try:
+            state=json.loads(state)
+        except (ValueError,RecursionError):
+            return None
+    blocks=state.get('blocks') if isinstance(state,dict) else None
+    if not isinstance(blocks,list) or len(blocks)>5000:
+        return None
+    lines=[]
+    for block in blocks:
+        if not isinstance(block,dict) or not isinstance(block.get('text'),str):
+            return None
+        text=block['text'].strip()
+        if text and block.get('type')!='atomic':
+            lines.append(text)
+    title=card.get('title') or ''
+    if not lines or not isinstance(title,str):
+        return None
+    if lines[0]==title.strip():
+        title=''
+    return article(source,url,title or lines[0],'\n\n'.join(lines if title else lines[1:]),stamp)
+
+
+def verified_article(source,home,url,detail,card=None):
     targets = detail.select('link[rel=canonical][href]',limit=2)
     if len(targets)!=1 or targets[0]['href'].rstrip('/') != url:
         return None
@@ -382,6 +433,8 @@ def verified_article(source,home,url,detail):
     data=public_data(detail)
     if video and isinstance(data.get('videoMetaResponse'),dict):
         return video_caption(source,home,url,data['videoMetaResponse'])
+    if not video and 'publishersResponse' in data:
+        return article_blocks(source,url,data['publishersResponse'],card)
     for obj in structured(detail):
         if video and obj.get('@type') != 'VideoObject':
             continue
@@ -422,7 +475,8 @@ def dzen(source, home, soup, get):
         raise ValueError('publisher_unverified')
     seen = set()
     data=public_data(soup)
-    supplied=channel_links(home,data) if 'exportResponse' in data else candidates(soup)
+    evidence={}
+    supplied=channel_links(home,data,evidence) if 'exportResponse' in data else candidates(soup)
     for href in supplied:
         if not isinstance(href,str) or not href or len(href)>2048:
             continue
@@ -434,7 +488,7 @@ def dzen(source, home, soup, get):
             continue
         seen.add(url)
         try:
-            item = verified_article(source,home,url,get(url))
+            item = verified_article(source,home,url,get(url),evidence.get(url))
         except HTTPError as exc:
             if exc.code not in (404,410):
                 raise
