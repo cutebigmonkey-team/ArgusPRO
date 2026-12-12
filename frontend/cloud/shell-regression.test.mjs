@@ -549,6 +549,33 @@ test('reports retry a transient degraded Drive read once, leaving integrity and 
   }
 });
 
+test('DSNS resources omit RuTube before pagination and export while the main feed retains it',async()=>{
+  const page=readFileSync(new URL('../src/pages/DsnsResourcesPage.cpp',import.meta.url),'utf8');
+  assert.doesNotMatch(page.slice(page.indexOf('kPlatforms ='),page.indexOf('const PlatformMeta &platformMeta')),/rutube/i);
+  assert.ok(page.includes('/api/posts?pagination=cursor&limit=50&origin=dsns&view=resources'));
+  assert.ok(page.includes('/api/posts?origin=dsns&view=resources'));
+  const {createWorkspaceData}=await import('./workspace-data.mjs');
+  const post=(platform,origin='dsns')=>({id:platform+':'+origin,platform,origin,source_id:'s',
+    files:[],text:'Test',published_at:'2026-12-01T12:00:00Z'});
+  const read=createWorkspaceData({items:[post('telegram'),post('rutube'),post('youtube'),post('rutube','general')]});
+  const body=path=>JSON.parse(read(path)).body;
+  const resources='/api/posts?origin=dsns&view=resources';
+  const url=resources+'&pagination=cursor&limit=1';
+  const first=body(url);
+  assert.equal(first.totalMatched,2);
+  assert.ok(first.nextCursor);
+  const second=body(url+'&cursor='+encodeURIComponent(first.nextCursor));
+  assert.equal(second.nextCursor,null);
+  const names=rows=>rows.map(p=>p.platform).sort();
+  assert.deepEqual(names([...first.posts,...second.posts]),['telegram','youtube']);
+  assert.deepEqual(names(body(resources).posts),['telegram','youtube']);
+  assert.deepEqual(body(resources+'&platform=rutube').posts,[]);
+  assert.equal(body('/api/posts?origin=dsns&platform=rutube').posts.length,1);
+  assert.equal(body('/api/posts?origin=all&platform=rutube&pagination=cursor').totalMatched,2);
+  assert.ok(body('/api/platforms').platforms.some(p=>p.id==='rutube'));
+  assert.equal(body('/api/analytics/summary?origin=dsns').totalPosts,3);
+});
+
 test('Analytics previews deduplicate posts, respect origin and never present a missing slice as zero',async()=>{
   const {previewSummary}=await import('./analytics-preview.mjs');
   const {createWorkspaceData}=await import('./workspace-data.mjs');

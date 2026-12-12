@@ -57,7 +57,6 @@ const std::vector<std::pair<std::string, PlatformMeta>> kPlatforms = {
     {"threads", {"Threads", "at-sign", "#1E293B"}},
     {"tiktok", {"TikTok", "video", "#0F172A"}},
     {"youtube", {"YouTube", "video", "#DC2626"}},
-    {"rutube", {"RuTube", "video", "#16385D"}},
 };
 
 const PlatformMeta &platformMeta(const std::string &platform)
@@ -147,6 +146,11 @@ std::string lower(const std::string &s)
     return val(s).call<std::string>("toLowerCase");
 }
 
+bool isDsnsResource(const Post &post)
+{
+    return post.origin == "dsns" && post.platform != "rutube";
+}
+
 std::vector<const Post *> filteredPosts(const std::vector<Post> &posts = g_posts, bool prefiltered = false)
 {
     std::vector<const Post *> out;
@@ -155,7 +159,7 @@ std::vector<const Post *> filteredPosts(const std::vector<Post> &posts = g_posts
     const std::string toDate = g_dateTo;
     for (const auto &p : posts)
     {
-        if (p.origin != "dsns") continue;
+        if (!isDsnsResource(p)) continue;
         if (prefiltered) { out.push_back(&p); continue; }
         if (g_platform != "all" && p.platform != g_platform) continue;
         if (!deployment::cloud && g_scope != "all" && p.region != g_scope) continue;
@@ -297,7 +301,7 @@ val buildFilterCard()
         if (g_cursorMode)
         {
             // Preserve full filtered export even though the display is paged.
-            std::string url = "/api/posts?origin=dsns";
+            std::string url = "/api/posts?origin=dsns&view=resources";
             if (g_scope != "all") url += "&unit=" + encodeFilter(g_scope);
             if (g_platform != "all") url += "&platform=" + encodeFilter(g_platform);
             fetch::getJson(url, [](bool ok, nlohmann::json body, int) {
@@ -543,7 +547,7 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
 
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
-    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=dsns"
+    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=dsns&view=resources"
                                         : "/api/posts?limit=1000&origin=dsns";
     if (deployment::cloud)
     {
@@ -590,7 +594,7 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
         for (const auto &item : body["posts"])
         {
             Post post = models::parsePost(item);
-            if (post.origin == "dsns" && (!append || std::none_of(g_posts.begin(), g_posts.end(), [&](const Post &p) { return p.id == post.id; })))
+            if (isDsnsResource(post) && (!append || std::none_of(g_posts.begin(), g_posts.end(), [&](const Post &p) { return p.id == post.id; })))
                 g_posts.push_back(std::move(post));
         }
         const val existingGrid = dom::query(g_main, ".dsns-res-grid");

@@ -653,7 +653,8 @@ function refreshStartupView(){
   const items=mergeLiveFeedRows([...new Map(base.map(row=>[row.id,row])).values()],startupFeedHead,liveWindow);
   startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
   if(!archiveDemanded)feedUnread.observe(items);
-  startupFeedCounts={general:items.filter(p=>!p.sample&&(p.platform!=='yandex'||!isYandexNewsroom(p))).length,dsns:items.filter(p=>!p.sample&&p.origin==='dsns').length};
+  startupFeedCounts={general:items.filter(p=>!p.sample&&(p.platform!=='yandex'||!isYandexNewsroom(p))).length,
+    dsns:items.filter(p=>!p.sample&&p.origin==='dsns'&&p.platform!=='rutube').length};
   if(onFeedRoute()&&booted){
     if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
     else redraw();
