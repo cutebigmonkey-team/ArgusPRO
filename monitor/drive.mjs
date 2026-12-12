@@ -174,7 +174,7 @@ export async function passwordSignIn(username, password) {
   cancelPasswordResume();
   if (!secure) throw new Error('Вхід дозволений лише через HTTPS або localhost.');
   const base=authBase();
-  if (!base) throw new Error('Сервер логіна ще не підключено власником.');
+  if (!base) throw new Error('Сервер входу ще не підключено власником.');
   const current=generation;
   const timed=withTimeout(AUTH_TIMEOUT_MS,'auth');
   try {
@@ -186,7 +186,7 @@ export async function passwordSignIn(username, password) {
     });
     const data=await response.json().catch(()=>({}));
     if (!response.ok || !data.session_token) {
-      throw Object.assign(new Error(data.error || 'Невірний логін або пароль.'),{status:response.status});
+      throw Object.assign(new Error(data.error || 'Неправильна електронна адреса або пароль.'),{status:response.status});
     }
     if (current!==generation) throw new Error('Вхід скасовано.');
     passwordIdentity=verifiedPasswordIdentity(data);
