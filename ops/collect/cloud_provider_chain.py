@@ -48,6 +48,7 @@ INSTAGRAM_RESTRICTED = frozenset({
 })
 PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
 BUDGET_STOP = frozenset({
+    'provider_budget_hold',
     'budget_exhausted', 'usd_budget_exhausted', 'usage_unavailable', 'not_configured',
     'actor_not_configured', 'budget_ledger_unavailable', 'source_interval',
 })
@@ -1686,6 +1687,17 @@ async def collect_batch(sources, limit, *, crawlee_token=None, apify_token=None,
     live_heads = live_heads or {}
     remaining = sources
     for name, base, token in providers:
+        # A recent denial from another short-lived worker only suppresses
+        # billable routes. Preserve per-source receipts, Oracle, native reads
+        # and all access walls, with no second reservation or usage request.
+        if (platform in os.getenv('ARGUS_APIFY_BUDGET_PAUSE','').split(',')
+                and (name=='apify' or (base and not _free_reserve(base)))):
+            if not any(by_source.values()):
+                attempts.append({'tool':name,'provider':name,'platform':platform,
+                    'status':'provider_budget_hold','posts':0,'batch_size':len(remaining),
+                    'source_receipts':{s['id']:{'status':'provider_budget_hold','posts':0,'comments':0}
+                                       for s in remaining}})
+            continue
         # A partly successful batch may use its existing free reserve. Do not
         # open an extra paid run solely because another source returned posts.
         if platform == 'instagram' and name == 'apify':

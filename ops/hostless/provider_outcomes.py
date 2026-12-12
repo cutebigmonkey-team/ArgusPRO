@@ -1,5 +1,6 @@
 """Secret-free rollups of staged post-collector receipts, not vendor invocations."""
 from collections import Counter
+import time
 
 _PLATFORMS=frozenset({'facebook','instagram','threads','tiktok','x','vk','ok'})
 _PROVIDERS={'apify':'apify','crawlee_cloud':'crawlee_cloud','brightdata':'brightdata'}
@@ -8,6 +9,7 @@ _CATEGORIES={
     'ok':'normalized','no_public_posts':'empty','no_new_posts':'empty',
     'provider_auth_rejected':'provider_auth','http_401':'provider_auth',
     'budget_exhausted':'budget_denied','usd_budget_exhausted':'budget_denied',
+    'provider_budget_hold':'free_only',
     'usage_unavailable':'budget_unavailable','budget_ledger_unavailable':'budget_unavailable',
     'source_interval':'source_cooldown','not_configured':'not_configured',
     'actor_not_configured':'not_configured','skipped_platform_policy':'not_eligible',
@@ -24,6 +26,35 @@ _CATEGORIES={
     'http_500':'transport_error','http_502':'transport_error','http_503':'transport_error',
     'http_504':'transport_error',
 }
+
+
+class BudgetPause:
+    """Avoid repeated paid admission work while a public reader is eligible.
+
+    An explicit daily denial may also mean pacing. Probe again after five
+    minutes, at the latest at the UTC day boundary. The durable ledger must
+    still authorize each run after this local negative cache expires.
+    """
+    def __init__(self,clock=time.monotonic,wall=time.time):
+        self.clock=clock
+        self.wall=wall
+        self.until={}
+
+    def observe(self,rows):
+        for row in rows:
+            if row.get('provider')!='apify' or row.get('platform') not in _PLATFORMS:continue
+            reasons=row.get('budget_denial_reasons') or {}
+            if not (reasons.get('budget_exhausted') or reasons.get('usd_budget_exhausted')):continue
+            platform=row['platform']
+            now=self.clock()
+            if now>=self.until.get(platform,0):
+                self.until[platform]=now+min(300,86400-self.wall()%86400)
+
+    def environment(self,env):
+        now=self.clock()
+        paused=sorted(k for k,until in self.until.items() if now<until)
+        if not paused:return env
+        return {**env,'ARGUS_APIFY_BUDGET_PAUSE':','.join(paused)}
 
 
 def _size(value):

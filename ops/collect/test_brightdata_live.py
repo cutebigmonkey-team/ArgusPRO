@@ -103,6 +103,42 @@ class BrightDataRead(unittest.TestCase):
     def read(self, source=IG, key=AUTH, seconds=55):
         return live.read(source, key, time.monotonic()+seconds, head=self.head)
 
+    def test_pending_download_keeps_the_original_job_until_real_rows_arrive(self):
+        sid='sd_examplefixture'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(live,'PENDING',Path(tmp)/'jobs'), \
+             patch.dict(os.environ,{'ARGUS_COLLECTOR_RUNTIME':'hostless'}), patch.object(live.time,'sleep'):
+            self.fetch.side_effect=[FREE,{'snapshot_id':sid},{'status':'ready'},
+                                    {'snapshot_id':sid},{'status':'ready'},[self.post]]
+            self.assertEqual(self.read(),([], 'provider_pending'))
+            self.assertEqual(live.pending(IG,AUTH),sid)
+            rows,status=self.read(dict(IG,_snapshot_only=True))
+            self.assertEqual((status,len(rows)),('ok',1))
+            self.assertIsNone(live.pending(IG,AUTH))
+            self.assertEqual(sum(c.args[2] is not None for c in self.fetch.call_args_list),1)
+            self.slot.assert_called_once()
+
+    def test_provider_throttle_is_propagated_to_the_existing_scheduler(self):
+        from source_health import retry_hints
+        for code in (429,503):
+            hints=[]
+            token=retry_hints.set(hints)
+            try:
+                self.fetch.side_effect=HTTPError(CREDITS_URL,code,'slow down',{'Retry-After':'7200'},None)
+                self.assertEqual(self.read(),([], 'http_'+str(code)))
+                self.assertEqual(len(hints),1)
+                self.assertGreaterEqual(datetime.fromisoformat(hints[0]),self.now+timedelta(hours=2))
+            finally:
+                retry_hints.reset(token)
+
+    def test_pending_download_cannot_switch_ticket_identity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(live,'PENDING',Path(tmp)/'jobs'), \
+             patch.dict(os.environ,{'ARGUS_COLLECTOR_RUNTIME':'hostless'}), patch.object(live.time,'sleep'):
+            self.fetch.side_effect=[FREE,{'snapshot_id':'sd_original_ticket'},{'status':'ready'},
+                                    [{'snapshot_id':'sd_unrelated_ticket'}]]
+            self.assertEqual(self.read(),([], 'invalid_output'))
+            self.assertIsNone(live.pending(IG,AUTH))
+            self.slot.assert_called_once()
+
     def test_balance_checked_before_one_bounded_read(self):
         for source,payload,expected in ((IG,self.post,'instagram:DIWPWGpsUQX'),(X,self.x,'x:901')):
             with self.subTest(platform=source['platform']):

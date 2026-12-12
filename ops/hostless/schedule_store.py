@@ -394,6 +394,7 @@ class ScheduleStore:
             platform=sources[row['id']]['platform']
             groups.setdefault(platform,[]).append(row)
         first=[];live_remainder=[]
+        resume=set()
         for platform,candidates in groups.items():
             scarce_social=limit<=len(groups) and platform in LIVE_SOCIAL_PLATFORMS
             live=[]
@@ -453,11 +454,17 @@ class ScheduleStore:
                     urlsplit(sources[r['id']]['url']).path.strip('/').lower() in newsroom]
                 if preferred and not (focus or aged) and (int(now//1800)%7!=0 or not live):
                     picked=preferred[0]
-                # An existing asynchronous public snapshot needs only a GET.
-                # Keep all due-time, source and lease checks above in force.
+            if public_profile:
+                # A pending ticket is GET-only even in the dedicated profile
+                # slot. Expiry between selection and startup cannot turn it
+                # into a new submission. Keep an operator request first.
                 from brightdata_live import pending
                 key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
-                picked=next((r for r in candidates if pending(sources[r['id']],key)),picked)
+                eligible=[picked] if requested else candidates
+                ticket=next((r for r in eligible if pending(sources[r['id']],key)),None)
+                if ticket is not None:
+                    picked=ticket
+                    resume.add(ticket['id'])
             first.append(picked)
             if live and picked['id']!=live[0]['id']:
                 live_remainder.append(live[0])
@@ -477,7 +484,6 @@ class ScheduleStore:
         # A normal live slot can finish a pending snapshot without waiting
         # for the much slower allowance for new submissions. Isolate that
         # profile in its own child. All normal due/lease/circuit gates apply.
-        resume=set()
         if classes=={'regular'} and not public_profile and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
             key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
             if key:

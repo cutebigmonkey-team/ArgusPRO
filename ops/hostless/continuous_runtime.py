@@ -256,12 +256,23 @@ def run(w):
             shared={'state':state,'catalog':catalog,'registry':registry,'refresh':False,
                     'site_roster':initial_roster,'roster_history':[(time.time(),initial_roster)]}
 
+            from provider_outcomes import BudgetPause
+            budget_pause=BudgetPause()
+
+            def child_event(event,**fields):
+                if event=='collector_provider_outcomes':
+                    budget_pause.observe(fields['rows'])
+                w.emit(event,**fields)
+
+            def reader_environment(run_id):
+                return budget_pause.environment(w.collector_environment(run_id))
+
             def start(sources, catchup=False, concurrency=1, lane='collector'):
                 from syndication_feed import attach
                 enabled_now={r['platform'] for r in shared['registry']['collectors'] if r['enabled']}
                 sources=attach(sources,shared['catalog'],enabled_now)
-                return Child(sources, shared['state'], shared['registry'], w.collector_environment, w.OPS,
-                             emit=w.emit, catchup=catchup, concurrency=concurrency, lane=lane)
+                return Child(sources, shared['state'], shared['registry'], reader_environment, w.OPS,
+                             emit=child_event, catchup=catchup, concurrency=concurrency, lane=lane)
 
             def assemble(max_bytes):
                 with tempfile.TemporaryDirectory(prefix='argus-delivery-package-') as temporary:

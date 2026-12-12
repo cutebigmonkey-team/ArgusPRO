@@ -5,6 +5,28 @@ from provider_outcomes import ProviderOutcomes
 
 
 class ProviderOutcomesTests(unittest.TestCase):
+    def test_real_denial_only_pauses_its_platform_and_never_self_extends(self):
+        from provider_outcomes import BudgetPause
+        clock=[100]
+        pause=BudgetPause(lambda:clock[0],lambda:50000)
+        env={'example':'safe'}
+        rollup=ProviderOutcomes()
+        def receipt(s):
+            rollup.observe('vk',{'platform':'vk','attempts':[{'tool':'apify','status':s}]})
+            pause.observe(rollup.take())
+        receipt('source_interval')
+        self.assertIs(pause.environment(env),env)
+        receipt('budget_exhausted')
+        self.assertEqual(pause.environment(env),{'example':'safe','ARGUS_APIFY_BUDGET_PAUSE':'vk'})
+        clock[0]=399
+        receipt('provider_budget_hold')
+        clock[0]=400
+        self.assertIs(pause.environment(env),env)
+        pause.wall=lambda:86391
+        receipt('usd_budget_exhausted')
+        clock[0]+=9
+        self.assertIs(pause.environment(env),env)
+
     def test_apify_budget_reasons_are_separate_from_legacy_totals(self):
         rollup=ProviderOutcomes()
         attempts=[{'tool':'apify','status':s,'batch_size':2} for s in (

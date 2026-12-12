@@ -14,7 +14,7 @@ DZEN_PARSE_FAILURES = {'unverified_markup','publisher_unverified','parsing_error
 SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok','max','rutube'}
 # These are provider admission failures. A public reader retains its normal
 # poll interval. Paid requests still require a separate budget reservation.
-PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable',
+PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable','provider_budget_hold',
                      'budget_ledger_unavailable','source_interval','batch_not_returned',
                      'provider_auth_rejected','public_access_unconfirmed'}
 TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',

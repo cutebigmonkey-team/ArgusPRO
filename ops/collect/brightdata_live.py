@@ -148,7 +148,13 @@ def results(key, ticket, deadline, *, resume=False):
             seconds=min(14,deadline-time.monotonic()-3)
             if seconds<2:
                 break
-            return fetch(key,API+'snapshot/'+sid+'?format=json',None,seconds)
+            data=fetch(key,API+'snapshot/'+sid+'?format=json',None,seconds)
+            # A ready progress response can precede dataset availability.
+            # Preserve the existing ticket only for its own pending download.
+            for row in data if isinstance(data,list) else [data]:
+                if isinstance(row,dict) and 'snapshot_id' in row and row['snapshot_id']!=sid:
+                    raise ValueError('invalid_output')
+            return data
         if state.get('status') not in ('starting','running','pending'):
             raise ValueError('invalid_output')
     raise ValueError('provider_pending')
@@ -187,6 +193,7 @@ def read(source, key, deadline, head=None):
                 _save_ticket(source,key,ticket['snapshot_id'])
         try:
             data = results(key, ticket, deadline, resume=bool(saved))
+            rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3)
         except ValueError as error:
             if str(error)!='provider_pending':
                 _save_ticket(source,key,None)
@@ -196,9 +203,11 @@ def read(source, key, deadline, head=None):
                 _save_ticket(source,key,None)
             raise
         _save_ticket(source,key,None)
-        rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3)
         return rows, 'ok' if rows else 'partial_results'
     except HTTPError as error:
+        if error.code in (429,503) and error.headers:
+            from source_health import note_retry_after
+            note_retry_after(error.headers.get('Retry-After'),datetime.now(timezone.utc))
         return [], 'http_' + str(error.code)
     except TimeoutError:
         return [], 'timeout'

@@ -49,10 +49,12 @@ def _facebook(source, soup):
 
 def _vk(source, soup):
     from apify_store_vk import publication, target
+    from public_surfaces import vk_wall_id
     from run import post
     seed = target(source['url'])
     if not seed:
         return
+    owner = vk_wall_id(seed)
     for card in soup.select('.post, .wall_item', limit=80):
         if card.parent is None:
             continue
@@ -64,8 +66,16 @@ def _vk(source, soup):
         authors = [target(urljoin(source['url'], a['href'])) for a in card.select(
             '.PostHeaderTitle a[href], .post_author[href], .post_author a[href], '
             '.pi_author[href], .wi_author[href], header a[href]')]
-        if seed[1] == 'handle' and seed not in authors:
-            continue
+        if seed[1] == 'handle':
+            # A verified alias can appear as a numeric group in the byline.
+            # Its own signed permalink must agree as well. Unknown aliases
+            # still require the literal handle; never infer a mapping here.
+            if owner:
+                profiles = [a for a in authors if a and a[1] in ('handle', 'wall')]
+                if not profiles or any(vk_wall_id(a) != owner for a in profiles):
+                    continue
+            elif seed not in authors:
+                continue
         body = card.select_one('.wall_post_text, .pi_text, .wi_body .wi_text, .PostText')
         text = body.get_text(' ', strip=True) if body else ''
         if not text:
@@ -76,7 +86,7 @@ def _vk(source, soup):
             if not wall or wall[1] != 'post':
                 continue
             key = wall[2] + '_' + wall[3]
-            if (seed[1] == 'post' and seed != wall or seed[1] == 'wall' and seed[2] != wall[2]
+            if (seed[1] == 'post' and seed != wall or owner and owner != wall[2]
                     or card.get('data-post-id', key) != key):
                 continue
             dates = set()

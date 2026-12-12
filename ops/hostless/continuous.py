@@ -419,6 +419,8 @@ class Loop:
             # phases. Empty claims, denied gates and active jobs earn no turn.
             lanes.sort(key=lambda spec:self._served.get(admission_group(spec[0]),0))
             if idle_regular is not None:lanes.append(idle_regular)
+            light_backlog=sum(self._overdue.get(p,0) for p in
+                ('telegram','youtube','max','rutube','yandex','mailru','rss'))>=MAX_SPOOL//MAX_RESULT
             for spec in lanes:
                 lane,classes,limit,platforms,excluded=spec
                 job_slot='cloud-browser' if lane=='browser-native-http' else lane
@@ -440,6 +442,17 @@ class Loop:
                 elif group=='fast' and boost and sum(self._overdue.get(p,0)>0 for p in
                         ('youtube','max','rutube','yandex','mailru','rss'))>=3:
                     limit=3
+                elif (light_backlog and lane in {'other','priority-social'} and 'tiktok' not in excluded
+                      and (platforms is None or 'tiktok' in platforms)):
+                    # Both lanes may target the same serial TikTok reader.
+                    # Keep one paced owner and avoid reserving the entire
+                    # spool for sequential work. The grouped browser and
+                    # Instagram actors keep their existing batch limits.
+                    limit=min(limit,2)
+                    if any(s.get('platform')=='tiktok' for k,j in self.jobs.items()
+                           if k in {'other','priority-social'} for s in j.sources):
+                        excluded=set(excluded)|{'tiktok'}
+                        if platforms and not set(platforms)-excluded:continue
                 kind='browser' if ('browser' in classes and lane.startswith('browser-') and lane!='browser-native-http') else 'light'
                 try:
                     admitted=self.can_admit(kind)
