@@ -407,7 +407,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
       (u.pathname==='/api/analytics/summary' && q.get('includeUnmarked')==='1'));
     const unit=q.get('origin')==='dsns'?(q.get('unit')||''):'';
     // Scope the resource feed before pagination without changing shared analytics.
-    const resources=u.pathname==='/api/posts'&&q.get('origin')==='dsns';
+    const resources=u.pathname==='/api/posts'&&q.get('origin')==='dsns'&&q.get('view')==='resources';
     const filterKey=[resources?'dsns-resources':generalFeed?'posts':'',q.get('origin')||'',q.get('platform')||'',q.get('region')||'',q.get('category')||'',keyword,q.get('from')||'',q.get('to')||''].concat(unit?[unit]:[]).join('\0');
     if(u.pathname==='/fixtures/regions.json')return JSON.stringify({status:200,body:{regions,dsnsUnits:unitIndex.options,
       platforms,categories:[...new Set(posts.map(p=>p.category).filter(Boolean))].sort()}});

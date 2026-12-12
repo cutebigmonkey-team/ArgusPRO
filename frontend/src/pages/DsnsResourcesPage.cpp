@@ -301,7 +301,7 @@ val buildFilterCard()
         if (g_cursorMode)
         {
             // Preserve full filtered export even though the display is paged.
-            std::string url = "/api/posts?origin=dsns";
+            std::string url = "/api/posts?origin=dsns&view=resources";
             if (g_scope != "all") url += "&unit=" + encodeFilter(g_scope);
             if (g_platform != "all") url += "&platform=" + encodeFilter(g_platform);
             fetch::getJson(url, [](bool ok, nlohmann::json body, int) {
@@ -547,7 +547,7 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
 
     const int myEpoch = EventBridge::instance().epoch();
     const unsigned long myFetchGeneration = ++g_fetchGeneration;
-    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=dsns"
+    std::string url = deployment::cloud ? "/api/posts?pagination=cursor&limit=50&origin=dsns&view=resources"
                                         : "/api/posts?limit=1000&origin=dsns";
     if (deployment::cloud)
     {
