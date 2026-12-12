@@ -56,6 +56,7 @@ jobs:
                       public=parse_qs(back.query).get('redirectUrl',[])==[url]
                       prefs=dzen.guest_preferences(e)
                       changed=bool(prefs and prefs!=headers.get('Cookie'))
+                      print('DZEN endpoint contract', resolved.path=='/',resolved.scheme,len(target.geturl())<2049,not resolved.fragment,back.path in ('/api/auth/web/autologin-vk','/api/auth/web/autologin-vk/'),back.scheme,not back.fragment, [k for k in parse_qs(back.query,keep_blank_values=True) if re.fullmatch('[a-zA-Z_]{1,34}',k)][:9], 'handler',back.path if re.fullmatch('/(?:api/)?auth/[a-zA-Z-]{1,12}/[a-zA-Z-]{1,28}/?',back.path) else 'other','params',len(parse_qs(resolved.query,keep_blank_values=True)))
                       print('DZEN optional offer',opt,'publisher',back.netloc=='dzen.ru','same public path',public,'pair',bool(prefs),'updated',changed, 'issued',[c.split('=')[0] for c in e.headers.getlist('Set-Cookie') if c.split('=')[0] in ('zen_sso_checked','zen_vk_sso_checked')])
                   raise
               body=result[0]
@@ -88,7 +89,7 @@ jobs:
           http_pool.request=observed
           items, status, _ = dzen.collect(source,1)
           print('DZEN outcome',status,'confirmed',len(items))
-          if not items and status in ('login_required','redirect_unverified'):
+          if not items and status in ('publisher_unverified','unverified_markup'):
               import time
               time.sleep(2)
               try:
