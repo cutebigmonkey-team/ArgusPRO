@@ -88,9 +88,11 @@ def updated_guest(url, previous, error):
         if (set(query)!={'act','redirect_uri','state','uuid','app_id','flow_source'}
                 or query['act']!=['autologin']):
             return None
+        if any(ord(c)<=32 for c in query['redirect_uri'][0]):
+            return None
         bridge=urlsplit(query['redirect_uri'][0])
         if (bridge.scheme!='https' or bridge.netloc!='dzen.ru' or bridge.fragment
-                or bridge.path!='/api/auth/web/autologin-vk'):
+                or bridge.path!='/api/auth/web/autologin-vk-log-only'):
             return None
         dest=parse_qs(bridge.query,strict_parsing=True,keep_blank_values=True,max_num_fields=1)
         if dest!={'redirectUrl':[url]}:
@@ -354,4 +356,7 @@ def collect(source, limit):
             status = 'ok'
     except Exception as error:
         status = error_code(error)
-    return list(items.values()), status, [{'tool':'yandex_public','status':status,'posts':len(items)}]
+    attempt={'tool':'yandex_public','status':status,'posts':len(items)}
+    if status=='redirect_unverified':
+        attempt['error_type']='DzenUnverifiedDestination'
+    return list(items.values()), status, [attempt]
