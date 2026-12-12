@@ -71,6 +71,7 @@ FROM worker-source AS production
 # root (including /var/lib) is read-only at runtime. Build tools remain unchanged.
 # The optional 2 GiB profile still verifies actual disk backing and free space.
 ENV ARGUS_HOT_FEED_ENABLED=1 ARGUS_PLATFORM_FEEDS_ENABLED=1 SQLITE_TMPDIR=/app/.cache TMPDIR=/app/.cache
+ENV ARGUS_BOOTSTRAP_STAGE_RSS=1 ARGUS_BOOTSTRAP_STAGE_NATIVE_PLATFORMS=rss,telegram,youtube,mailru
 COPY --from=comments-backend-check /comments-backend-verified.json /app/comments-backend-verified.json
 COPY --from=comments-ui-check /comments-ui-verified.json /app/comments-ui-verified.json
 CMD ["python","/app/ops/hostless/worker.py"]

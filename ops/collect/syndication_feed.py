@@ -3,10 +3,43 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 INDEXES = {'syndication-ukrinform-'+tld: 'https://www.ukrinform.'+tld+'/sitemap/last.xml'
            for tld in ('ua','net')}
+
+
+DESKS = {
+    'kyivindependent.com': r'/[a-z0-9-]{18,280}/',
+    '24tv.ua': r'/[a-z0-9_-]{10,350}_n[0-9]{6,9}/?',
+    'tsn.ua': r'/(?:[a-z0-9-]+/){1,3}[a-z0-9-]{8,320}-[0-9]{6,9}\.html',
+}
+INDEXES.update({'syndication-ki':'https://kyivindependent.com/',
+                'syndication-24tv':'https://24tv.ua/', 'syndication-tsn':'https://tsn.ua/'})
+
+
+def desk_targets(body, home, previous):
+    """Only direct editorial permalinks from the registered publisher."""
+    from bs4 import BeautifulSoup, SoupStrainer
+    host=urlsplit(home).netloc
+    if len(body)>4*1024**2:raise ValueError('response_too_large')
+    links=BeautifulSoup(body,'html.parser',parse_only=SoupStrainer('a',href=True))
+    hits={}
+    known=set(previous)
+    for link in links.find_all('a',limit=2500):
+        href=link['href']
+        if len(href)>1024 or re.search(r'[\s\\\x00-\x1f]',href):continue
+        try:page=urlsplit(urljoin(home,href))
+        except ValueError:continue
+        if (page.scheme!='https' or page.netloc!=host or page.query or page.fragment or
+                not re.fullmatch(DESKS[host],page.path)):continue
+        url=page.geturl()
+        signal=re.search(r'instagram|facebook|twitter|threads|tiktok|socmerez|інстаграм|фейсбук|твіт|соцмереж|zelensk|dsns',
+                         page.path+' '+link.get_text(' ',strip=True),re.I)
+        hits[url]=hits.get(url,False) or bool(signal)
+    if not hits:raise ValueError('unverified_markup')
+    fresh=[u for u in hits if digest(u) not in known]
+    return list(dict.fromkeys([u for u in fresh if hits[u]][:3]+fresh))
 
 
 def belongs(source):
@@ -20,7 +53,7 @@ def attach(sources, catalog, enabled):
     if not any(map(belongs,sources)):
         return sources
     profiles=[{k:p[k] for k in ('platform','id','name','url','origin') if k in p}
-              for p in catalog['sources'] if p.get('platform') in {'instagram','x'} & enabled
+              for p in catalog['sources'] if p.get('platform') in {'instagram','x','facebook'} & enabled
               and p.get('enabled',True) is True and not p.get('is_private') and not p.get('resolve_archived_publisher')]
     return [dict(r,_embed_profiles=profiles) if belongs(r) else r for r in sources]
 
@@ -31,6 +64,7 @@ def digest(url):
 
 def targets(body, home, previous, now):
     from news_sitemap import NS, document
+    if urlsplit(home).netloc in DESKS:return desk_targets(body,home,previous)
     root=document(body)
     if root.tag!='{'+NS['sm']+'}urlset':
         raise ValueError('invalid_news_sitemap')
@@ -55,7 +89,7 @@ def targets(body, home, previous, now):
             continue
         # Alternate a likely embed (headline names a registered figure or a
         # social network) with a current story from the unrestricted rotation.
-        signal=bool(re.search(r'instagram|instagr[a-z]*|twitter|socmerez|zelensk|klicko|klitschko',parsed.path))
+        signal=bool(re.search(r'instagram|instagr[a-z]*|facebook|fejsbuk|twitter|socmerez|zelensk|klicko|klitschko|dsns',parsed.path))
         results[url]=(signal,stamp)
     if not found:
         raise ValueError('unverified_markup')
@@ -74,7 +108,7 @@ def collect(source, previous, seconds):
     if not profiles:
         return [],'not_configured',[],None
     home=source['url']
-    reader=CrawlState({'platform':'rss','url':home},100,5)
+    reader=CrawlState({'platform':'rss','url':home},100,7)
     stop=time.monotonic()+min(22,seconds)
     seen=previous.get('embed_pages',[]) if previous.get('url')==home else []
     seen=[key for key in seen if isinstance(key,str) and re.fullmatch('[a-f0-9]{24}',key)][-512:]
@@ -85,11 +119,18 @@ def collect(source, previous, seconds):
         body,final=reader.read(home)
         if final!=home:
             raise ValueError('unexpected_destination')
-        for url in targets(body,home,seen,datetime.now(timezone.utc))[:4]:
+        for url in targets(body,home,seen,datetime.now(timezone.utc))[:6]:
             if time.monotonic()+4>=stop:
                 if not checked:status='partial_results'
                 break
-            page,final=reader.read(url)
+            try:
+                page,final=reader.read(url)
+            except Exception as error:
+                # A deleted article should not strand all its newer siblings.
+                if error_code(error) not in ('http_404','http_410'):raise
+                seen.append(digest(url))
+                checked+=1
+                continue
             if final!=url:
                 raise ValueError('unexpected_destination')
             for row in extract(page,final,profiles):

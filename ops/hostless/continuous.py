@@ -105,7 +105,7 @@ class Child:
                            ('cursors',state),('registry',registry)]:
             (self.root/(name+'.json')).write_text(json.dumps(value))
         self.owners={hashlib.sha256(s['id'].encode()).hexdigest():s for s in sources}
-        # Hostless Free: per-child concurrency stays 1 (2 only for multi-telegram).
+        # At most two concurrent lightweight reads in one process.
         workers=max(1,min(int(concurrency),len(sources),2))
         command=[sys.executable,str(ops/'collect/run.py'),'--incremental','--public-page',
             '--telegram-history','--stream-results','--sources',str(self.root/'sources.json'),
@@ -196,6 +196,7 @@ class Loop:
         self.jobs={};self.future=None;self.item=None;self.kind=None
         self._admission_turn=0;self._served={};self._idle_regular_after=0
         self._profile_next={}
+        self._history_turn={}
         self._last_browser_lane=None
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
@@ -261,8 +262,9 @@ class Loop:
             maintenance_due=not self.stopping and now>=self.next_maintenance
             if (maintenance_due and delivered and not self.extra_drain_used
                     and now-self.next_maintenance<120
-                    and self.schedule.spool_bytes()>=self.limits.delivery_bytes):
-                # At most one extra full batch before a due maintenance slot.
+                    and self.schedule.spool_bytes()>=min(self.limits.delivery_bytes,512*1024)):
+                # A backlog of small, text-only results can be minutes old
+                # before reaching 4 MiB. Allow just one additional drain.
                 # Only a successful ACK admits it, never a retry or shutdown.
                 self.extra_drain_used=True
                 maintenance_due=False
@@ -451,7 +453,23 @@ class Loop:
                     if len(sources)==1 and sources[0].get('_snapshot_only') and sources[0]['platform'] in allow:
                         profile_job=True
                     catchup=not profile_job and catchup_for_lane(classes,memory_level=mem_level)
-                    concurrency=2 if platforms=={'telegram'} and len(sources)>1 and mem_level=='ok' else 1
+                    # Recovery should not monopolise the live-only readers.
+                    # First visit is live. Keep every fourth turn for history
+                    # with the same leases, admission and provider ceilings.
+                    group=admission_group(lane)
+                    if catchup:
+                        turn=self._history_turn.get(group,0)+1
+                        self._history_turn[group]=turn
+                        catchup=turn%4==0
+                    # Pair distinct fast sources only. The per-host pacing
+                    # check and per-source deadlines still apply in run.py.
+                    paired=(lane.startswith('fast-') and not catchup and not spool_hot
+                            and len(sources)==2
+                            and len({s['platform'] for s in sources})==2
+                            and all(s['platform'] in {'youtube','rss','mailru','max','rutube','yandex'}
+                                    for s in sources))
+                    concurrency=2 if mem_level=='ok' and (paired or (
+                        platforms=={'telegram'} and len(sources)>1)) else 1
                     try:
                         # Selective cloud must not strand a due native X/TikTok
                         # source; the existing paced idle slot stays HTTP-only.

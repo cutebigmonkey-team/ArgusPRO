@@ -43,6 +43,7 @@ class IndexedFeedJournal(FeedJournal):
         self.index=None
         self._compact_retry_at=0
         self._analytics=None
+        self._analytics_build=None
         self._analytics_view=None
         self._analytics_sources=None
         self._analytics_dimensions=None
@@ -133,7 +134,7 @@ class IndexedFeedJournal(FeedJournal):
                             revisions.record(page['items'])
                             if not older:
                                 try:
-                                    pages.append_wire(wire)
+                                    pages.append_verified(page,wire,revisions.masks[-1])
                                 except ValueError as error:
                                     if str(error)!='verified_replay_capacity_exceeded' or not len(pages):
                                         raise
@@ -251,6 +252,39 @@ class IndexedFeedJournal(FeedJournal):
         # it on each write would scan all posts while the only writer is held.
         if self._analytics is not None:
             self._analytics.update(changed)
+        elif self._analytics_build is not None:
+            # A new item may sort before the last scanned ID. Incorporate
+            # acknowledged changes even while the first projection is partial.
+            self._analytics_build[0].update(changed)
+
+    def _advance_analytics(self,seconds=20):
+        """Yield the sole writer between bounded scans of a cold archive."""
+        if self._analytics is not None or (not self._analytics_build and self.index.count()<10000):
+            return True
+        from analytics_snapshot import AnalyticsIndex
+        sources=(self.catalog or {}).get('sources') or self._analytics_sources or []
+        dimensions={(s['platform'],s['id']):(s.get('category'),s.get('region'),s.get('name'))
+                    for s in sources}
+        if self._analytics_build is None or self._analytics_build[2]!=dimensions:
+            self._analytics_build=None
+            self._analytics_build=(AnalyticsIndex((),sources),None,dimensions)
+        building,cursor,_=self._analytics_build
+        deadline=time.monotonic()+seconds
+        def scan(start):
+            nonlocal cursor
+            for key,row in self.index.after(start,128):
+                yield row
+                cursor=key
+        while True:
+            start=cursor
+            building.update(scan(start))
+            if cursor==start:
+                self._analytics=building
+                self._analytics_dimensions=dimensions
+                self._analytics_build=None
+                return True
+            self._analytics_build=(building,cursor,dimensions)
+            if time.monotonic()>=deadline:return False
 
     @property
     def analytics(self):
@@ -262,6 +296,7 @@ class IndexedFeedJournal(FeedJournal):
         dimensions={(s['platform'],s['id']):(s.get('category'),s.get('region'),s.get('name'))
                     for s in sources}
         if self._analytics is None or dimensions!=self._analytics_dimensions:
+            self._analytics_build=None
             self._analytics=None
             self._analytics=AnalyticsIndex(self.index.rows(),sources)
             self._analytics_dimensions=dimensions
@@ -269,6 +304,7 @@ class IndexedFeedJournal(FeedJournal):
 
     @analytics.setter
     def analytics(self,value):
+        self._analytics_build=None
         self._analytics=value
 
     def restore_cursors(self):
@@ -338,6 +374,7 @@ class IndexedFeedJournal(FeedJournal):
         from cursor_journal import CursorJournal
         self.cursor=CursorJournal(self.store);self.verified_state=self.cursor.state
         self._analytics=None
+        self._analytics_build=None
         self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
         self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 
@@ -588,7 +625,9 @@ class IndexedFeedJournal(FeedJournal):
                 if code in {'compaction_readback','feed_compaction_required','cursor_compaction_readback'}:
                     skipped.append(code);continue
                 raise
-        if self._analytics_ready:
+        if self._analytics_ready and not self._advance_analytics():
+            skipped.append('analytics_backfill')
+        elif self._analytics_ready:
             try:self.publish_analytics()
             except ValueError as error:
                 code=str(error) or type(error).__name__

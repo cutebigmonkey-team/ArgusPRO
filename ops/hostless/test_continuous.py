@@ -54,6 +54,23 @@ class Job:
 
 
 class CollectorLaneFairnessTests(unittest.TestCase):
+    def test_existing_fast_slot_prioritizes_live_before_history(self):
+        schedule=Mock(spool_bytes=lambda:0)
+        schedule.claim.side_effect=lambda *a,**k: ([{'platform':'max'},{'platform':'rutube'}]
+            if k['classes']=={'fast'} and k['platforms'] is None else [])
+        seen=[]
+        def start(rows,**opts):
+            seen.append((opts['catchup'],opts['concurrency']))
+            return Mock(sources=rows,started=0,poll=Mock(return_value=True))
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0)
+        self.addCleanup(loop.close)
+        with patch('memory.pressure_level',return_value=('ok',{})),patch('catchup.catchup_for_lane',return_value=True):
+            for _ in range(5):loop.tick()
+        self.assertEqual(seen,[(False,2)]*3+[(True,1),(False,2)])
+
     def test_single_admission_slot_rotates_due_telegram_fast_browser_and_instagram(self):
         schedule=Mock(spool_bytes=lambda:0)
         def claim(*args,**kwargs):
