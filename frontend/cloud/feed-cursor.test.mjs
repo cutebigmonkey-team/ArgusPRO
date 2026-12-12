@@ -9,6 +9,40 @@ const read=(respond,params={})=>JSON.parse(respond('/api/posts?'+new URLSearchPa
   pagination:'cursor',origin:'general',...params,
 }))).body;
 
+test('verified channel addresses support Cyrillic and handle search without relabeling posts',()=>{
+  const items=[
+    item('lach',{platform:'telegram',url:'https://t.me/s/LachenTYT/52?single'}),
+    item('stern',{platform:'telegram',source_name:'STERNENKO',url:'https://t.me/ssternenko/23'}),
+    item('x',{platform:'x',url:'https://twitter.com/sternenko/status/91'}),
+    item('fb',{platform:'facebook',source_url:'https://www.facebook.com/sternenko/'}),
+    item('ig',{platform:'instagram',source_id:'account',url:'https://www.instagram.com/p/Abc/'}),
+    item('other',{platform:'telegram',url:'https://t.me/ssternenko_news/1'}),
+    item('wrong',{platform:'telegram',url:'https://t.me/sternenko/1'}),
+    item('host',{platform:'telegram',url:'https://example.org/t.me/ssternenko/1'}),
+    item('query',{platform:'telegram',url:'https://t.me/not_this/1?ref=ssternenko'}),
+    item('snippet',{platform:'x',source_match:'search_query_only',source_url:'https://x.com/sternenko'}),
+  ];
+  const registered=[{id:'account',platform:'instagram',name:'STERNENKO',url:'https://instagram.com/s_sternenko'}];
+  const respond=createWorkspaceData({items},null,registered);
+  const find=(search,params={})=>read(respond,{origin:'all',search,...params}).posts.map(p=>p.id);
+  assert.deepEqual(find('лачен'),['lach']);
+  assert.deepEqual(find('@LachenTYT'),['lach']);
+  assert.deepEqual(find('@ssternenko'),['stern']);
+  assert.deepEqual(find('https://t.me/lachentyt'),['lach']);
+  assert.deepEqual(find('СТЕРНЕНКО'),['x','stern','ig','fb']);
+  assert.deepEqual(find('стерненко',{platform:'telegram'}),['stern']);
+  assert.deepEqual(find('стерненко',{origin:'dsns'}),[]);
+  assert.deepEqual(find('Instagram.com/s_sternenko'),['ig']);
+  assert.deepEqual(find('стерненко',{from:'2026-02-13'}),[]);
+  const row=read(respond,{search:'стерненко',platform:'telegram'}).posts[0];
+  assert.equal(row.sourceName,'STERNENKO');
+  assert.equal(row.text,'текст');
+  assert.equal(row.searchAliases,undefined);
+  const registry=JSON.parse(respond('/api/sources')).body.sources;
+  assert.match(registry.find(s=>s.id==='instagram:account').searchAliases,/Стерненко/);
+  assert.match(registry.find(s=>s.id==='telegram:t.me/LachenTYT').searchAliases,/Лачен/);
+});
+
 test('descending true publication order, stable id ties, default 50 and dedup',()=>{
   const numbered=Array.from({length:83},(_,i)=>item('row-'+String(i).padStart(3,'0'))).reverse();
   const posts=[item('old',{published_at:old,discovered_at:'2026-03-01T00:00:00Z'}),

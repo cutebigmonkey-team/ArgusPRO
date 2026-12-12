@@ -187,6 +187,34 @@ export function toPost(item) {
 }
 // Opaque, filter-scoped keyset; an undated original uses its recorded discovery.
 const cursorText=value=>String(value??'').normalize('NFC').toLowerCase();
+// Address aliases are search hints only. Keep the publisher's name, text,
+// source identity, dates and ranking unchanged, even in feed-only previews.
+const profileAddress=Symbol('profileAddress');
+const profilePatterns=new Map([
+  ['telegram',/^https?:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?(\w{3,64})(?:\/\d+)?\/?(?:[?#].*)?$/i],
+  ['x',/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(\w+)(?:\/status\/\d+)?\/?(?:[?#].*)?$/i],
+  ['facebook',/^https?:\/\/(?:(?:www|m)\.)?facebook\.com\/([\w.]+)(?:\/posts\/[\w-]+)?\/?(?:[?#].*)?$/i],
+  ['instagram',/^https?:\/\/(?:www\.)?instagram\.com\/([\w.]+)\/?(?:[?#].*)?$/i],
+]);
+const profileNames=new Map([
+  ['telegram:lachentyt','Лачен пише'],['telegram:ssternenko','Сергій Стерненко'],
+  ['x:sternenko','Сергій Стерненко'],['facebook:sternenko','Сергій Стерненко'],
+  ['instagram:s_sternenko','Сергій Стерненко'],
+]);
+function profileAliases(platform,url){
+  const handle=profilePatterns.get(platform)?.exec(url)?.[1].toLowerCase();
+  if(!handle)return '';
+  const channel=platform==='telegram'?'\nhttps://t.me/'+handle:'';
+  return '@'+handle+'\n'+(profileNames.get(platform+':'+handle)||'')+channel;
+}
+function matchesProfile(post,search){
+  const address=post[profileAddress];
+  if(address===undefined)return false;
+  const aliases=cursorText(profileAliases(post.platform,address||post.url));
+  if(search.startsWith('@'))return aliases.startsWith(search+'\n');
+  return aliases.includes(search) ||
+    Boolean(address&&/^https?:\/\//i.test(address)&&cursorText(address.split(/[?#]/,1)[0]).includes(search));
+}
 function cursorTime(post) {
   const time=post.publicationAt || (post.url && post.discoveredAt);
   const ms=publicationTime(time);
@@ -231,6 +259,7 @@ function readCursor(token,scope){
 function cursorPage(rows,q,filterKey,saved,cache,estimated){
   const search=cursorText(q.get('search')).trim();
   const origin=q.get('origin');
+  const publisherOnly=search==='@lachentyt'||search==='@ssternenko';
   const scope=JSON.stringify([filterKey,saved,search]);
   const token=q.get('cursor');
   const anchor=token?readCursor(token,scope):null;
@@ -238,9 +267,9 @@ function cursorPage(rows,q,filterKey,saved,cache,estimated){
   const raw=q.get('limit');
   const limit=raw&&/^\d{1,3}$/.test(raw)?Math.max(1,Math.min(50,Number(raw))):50;
   if(!cache.has(scope)){
-    const ordered=rows.filter(p=>p.id&&(!saved||[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved)))&&(!search||(origin==='dsns'
+    const ordered=rows.filter(p=>p.id&&(!saved||[p.title,p.text,...p.keywords].some(text=>String(text).normalize('NFC').toLocaleLowerCase().includes(saved)))&&(!search||(publisherOnly?p.platform==='telegram'&&matchesProfile(p,search):(origin==='dsns'
       ?[p.text,p.sourceName,p.region]:[p.text,p.title,p.sourceName])
-      .some(v=>cursorText(v).includes(search)))).map(p=>({p,key:estimated.has(p.id)?[null,p.id]:keyOf(p)}))
+      .some(v=>cursorText(v).includes(search))||matchesProfile(p,search)))).map(p=>({p,key:estimated.has(p.id)?[null,p.id]:keyOf(p)}))
       .sort((a,b)=>compareKeys(a.key,b.key));
     if(cache.size>=8)cache.delete(cache.keys().next().value);
     cache.set(scope,ordered);
@@ -312,6 +341,8 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     // media metadata or sorting the whole archive just to aggregate it.
     const post=compact?projectedPost(item,source):toPost({...item,source_name:item.source_name||source.name,category:item.category||source.category,
       region:item.region||source.region});
+    if(!compact&&item.source_match!=='search_query_only'&&item.capture_mode!=='search_preview')
+      post[profileAddress]=string(item.source_url)||string(source.url);
     if(post.origin==='dsns')post.dsnsUnit=unitIndex.forPost(item);
     return post;
   });
@@ -332,12 +363,14 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
     if(isYandexNewsroom(r))continue;
     const id=r.platform+':'+r.id;
     sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
+      searchAliases:profileAliases(r.platform,r.url),
       status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});
   }
   if(!compact)for (const p of posts) {
     const key = p.platform + ':' + p.sourceId;
     const freshness = p.publishedAt || p.discoveredAt;
-    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:freshness, url:''});
+    if (!sourceMap.has(key)) sourceMap.set(key, {id:key, name:p.sourceName, platform:p.platform, region:p.region, origin:p.origin, status:'active', postCountTotal:0, postCount24h:0, lastPostAt:freshness, url:'',
+      searchAliases:p[profileAddress]===undefined?'':profileAliases(p.platform,p[profileAddress]||p.url)});
     const s = sourceMap.get(key); s.postCountTotal++;
     if(!s.lastPostAt || Date.parse(freshness) > Date.parse(s.lastPostAt)) s.lastPostAt=freshness;
     if (Date.now() - Date.parse(freshness) <= 86400000 && Date.parse(freshness) <= Date.now()) s.postCount24h++;
