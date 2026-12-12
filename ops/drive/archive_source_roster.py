@@ -9,7 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from site_sources import site_address_key
 from source_discovery import profile
+from source_origin import PRIORITY_TELEGRAM
 from url_identity import url_ok
+
+PRIORITY_OWNERS=tuple(sorted('https://t.me/'+handle for _,handle in PRIORITY_TELEGRAM))
 
 
 @lru_cache(maxsize=4096)
@@ -95,8 +98,10 @@ def projection(item):
         owner=''  # A syndicated article is not the address of its feed.
     address=address or owner
     origin=item.get('origin') if item.get('origin') in ('general','dsns') else 'unknown'
-    from archive_publisher_probe import sample_url
-    sample=sample_url(platform,url) if publisher_post and not address and not item.get('source_id') else ''
+    sample=''
+    if publisher_post and not address and not item.get('source_id'):
+        from archive_publisher_probe import sample_url
+        sample=sample_url(platform,url)
     return platform,identity,label,address,origin,owner,sample
 
 
@@ -124,7 +129,8 @@ class ArchiveSourceIndex:
     """Connection-local metadata. The verified archive and warm-cache format stay intact."""
     def __init__(self,db):
         self.db=db
-        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL) WITHOUT ROWID')
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL, priority_us INTEGER) WITHOUT ROWID')
+        db.execute('CREATE INDEX temp.priority_publications ON archive_source_posts(owner,priority_us DESC,post_id DESC) WHERE priority_us IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
         db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(platform,identity,address)')
@@ -137,10 +143,24 @@ class ArchiveSourceIndex:
             fields=('platform','source_id','published_at','published_at_is_estimated',
                     'discovered_at','observed_at','discovery_is_upper_bound','first_archived_at')
             monitor=json.dumps({key:item[key] for key in fields if key in item},separators=(',',':'))
-            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?)',
-                            (item['id'],*row,supplemental_feed_time(item),monitor))
+            # Only an owner-bearing original can supply a priority preview.
+            platform,_,_,address,origin,owner,_=row
+            priority_us=None
+            if (platform=='telegram' and origin=='general' and owner in PRIORITY_OWNERS
+                    and address==owner and not item.get('internal') and not item.get('confidential')
+                    and item.get('visibility','public')=='public'
+                    and re.fullmatch(r'https://(?:t\.me|telegram\.me)/(?:s/)?[a-z0-9_]+/\d+/?',item['url'],re.I|re.ASCII)):
+                from recent_feed import precise_publication
+                _,priority_us=precise_publication(item)
+            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                            (item['id'],*row,supplemental_feed_time(item),monitor,priority_us))
         elif not initial:
             self.db.execute('DELETE FROM archive_source_posts WHERE post_id=?',(item['id'],))
+
+    def priority_ids(self, at):
+        for owner in PRIORITY_OWNERS:
+            yield from self.db.execute('SELECT post_id FROM archive_source_posts WHERE owner=? AND priority_us<=? '
+                                       'ORDER BY priority_us DESC,post_id DESC LIMIT 10',(owner,at))
 
     def supplemental(self, origin, at, platform=None):
         scope = ' AND platform=?' if platform else ''

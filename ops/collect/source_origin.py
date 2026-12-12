@@ -10,6 +10,7 @@ from import_sheet import normalize, is_catalog_addition
 
 SOCIAL_PROFILES=frozenset({'vk','facebook','instagram','x'})
 PUBLISHERS=SOCIAL_PROFILES | {'max','telegram','yandex','rss'}
+PRIORITY_TELEGRAM=frozenset({('telegram','lachentyt'),('telegram','ssternenko')})
 
 
 def catalog_url(url):
@@ -97,7 +98,14 @@ def _profile_ranks():
     return ranks
 
 
+def priority_telegram(source):
+    # Operator-managed rows keep their original IDs and names across releases.
+    return (source.get('platform')=='telegram' and source.get('origin')=='general'
+            and channel_key(source) in PRIORITY_TELEGRAM)
+
+
 def profile_rank(source):
+    if priority_telegram(source):return 8
     if source.get('platform') not in SOCIAL_PROFILES or source.get('origin')!='general':return 0
     return _profile_ranks().get(channel_key(source),0)
 
@@ -169,8 +177,10 @@ def catalog_origins(store, *, register=False, site_sources=()):
     shipped = public_catalog(active_channels=active)
     # A newly submitted channel may already be leased before it is in
     # sources.json. Only trust site rows from the supervisor, never the post.
-    submitted=[s for s in site_sources if s.get('platform') in ('max','rutube','yandex')
-               and s.get('id','').startswith('web-') and s.get('references')==[{'kind':'site_submission'}]]
+    submitted=[s for s in site_sources if s.get('id','').startswith('web-')
+               and s.get('references')==[{'kind':'site_submission'}]
+               and (s.get('platform') in ('max','rutube','yandex')
+                    or (s.get('enabled') is True and priority_telegram(s)))]
     if catalog is None:
         return SourceOrigins(shipped['sources']+submitted)
     # The normal writer commits the first package before refreshing sources.json in Drive.
