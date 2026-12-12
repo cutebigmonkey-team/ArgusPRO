@@ -99,6 +99,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
     await store.putSessionAsync(token, {
       username: identity.username,
       display: identity.display,
+      email: identity.email,
       version: identity.version,
       role: identity.role,
       must_change: identity.must_change,
@@ -168,6 +169,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           authenticated: true,
           username: identity.display || identity.username,
           account_id: identity.username,
+          email: identity.email,
           role: identity.role,
           must_change_password: identity.must_change,
           session_token: session.token,
@@ -209,7 +211,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         // No Set-Cookie, renewal, or change in privileges. The bearer is
         // restored into the current document's memory only.
         return json({authenticated:true, username:session.display || session.username,
-          account_id:session.username, role:session.role, must_change_password:!!session.must_change,
+          account_id:session.username, email:session.email, role:session.role, must_change_password:!!session.must_change,
           session_token:session.token, expires_in:expiresIn},200,headers);
       }
 
@@ -234,6 +236,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
           const next = await createSession({
             ...updated,
             display: profile?.display || updated.username,
+            email: session.email,
             role: 'reader',
             must_change: false,
           });

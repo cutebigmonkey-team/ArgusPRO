@@ -101,6 +101,7 @@ export class D1AuthStore {
     return {
       username: row.username,
       display: row.display || row.username,
+      email: row.verified_email || (name.includes('@') ? name.trim().toLowerCase() : undefined),
       version: row.version,
       role: row.role || 'reader',
       must_change: !!row.must_change,
@@ -126,7 +127,7 @@ export class D1AuthStore {
     ).bind(
       id,
       record.username,
-      record.display,
+      record.email || record.display,
       record.version,
       record.role,
       record.must_change ? 1 : 0,
@@ -135,11 +136,15 @@ export class D1AuthStore {
   }
 
   async getSessionAsync(id) {
-    const row = await this.db.prepare('select * from auth_sessions where id = ?').bind(id).first();
+    // The session label can carry the reserved address before the first password reset.
+    // Keep the existing profile name stable for account-scoped preferences.
+    const row = await this.db.prepare(`select s.*, u.verified_email, u.display as profile_display
+      from auth_sessions s join auth_users u on u.username=s.username where s.id = ?`).bind(id).first();
     if (!row) return null;
     return {
       username: row.username,
-      display: row.display,
+      display: row.profile_display || row.display,
+      email: row.verified_email || (row.display?.includes('@') ? row.display : undefined),
       version: row.version,
       role: row.role,
       must_change: !!row.must_change,

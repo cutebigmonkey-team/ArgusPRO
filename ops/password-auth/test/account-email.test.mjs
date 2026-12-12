@@ -70,6 +70,10 @@ test('verified DSNS signup creates a reader only after proof and organization, a
   assert.equal((await f.call('login',setup)).status,200);
   const byAddress=await f.call('login',{username:email,password:setup.password});
   assert.equal(byAddress.account_id,setup.username);
+  assert.equal(byAddress.email,email);
+  const legacy=await f.call('login',setup);
+  assert.equal(legacy.email,email);
+  assert.equal(legacy.account_id,byAddress.account_id);
   assert.equal((await f.call('register/confirm',reg)).status,400);
 });
 
@@ -146,6 +150,11 @@ test('reserved owner email works before recovery and never overrides an existing
   const login=username=>f.call('login',{username,password:setup.password});
   const temporary=await login(owner.toUpperCase());
   assert.equal(temporary.account_id,'franchuk');
+  assert.equal(temporary.email,owner);
+  const resume=token=>f.call('resume',{}, {headers:{Cookie:'argus_password_session='+token}});
+  const restored=await resume(temporary.session_token);
+  assert.equal(restored.email,owner);
+  assert.equal(restored.username,'Franchuk');
   assert.equal(temporary.must_change_password,true);
   assert.equal((await login('franchuk@dsns.gov.ua')).status,401);
   assert.equal((await login('owner@dsns.gov.ua.invalid')).status,401);

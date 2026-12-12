@@ -38,7 +38,7 @@
       <form id="login-password" method="post">
         <fieldset id="password-fields" aria-describedby="password-availability password-login-error">
           <label for="login-username">Електронна пошта</label>
-          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="name@dsns.gov.ua" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
+          <div class="login-input-wrap login-username"><input id="login-username" name="username" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
           <label for="login-password-input">Пароль</label>
           <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
           <button id="signin-password" disabled type="submit" class="login-submit">Увійти <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
@@ -64,7 +64,7 @@
       <h2 id="account-title"></h2>
       <form id="account-form" method="post">
         <label for="account-email">Електронна пошта</label>
-        <div class="login-input-wrap"><input id="account-email" name="email" type="email" autocomplete="email" placeholder="name@dsns.gov.ua" maxlength="76" required></div>
+        <div class="login-input-wrap"><input id="account-email" name="email" type="email" autocomplete="email" maxlength="76" required></div>
         <fieldset id="account-confirm" hidden disabled>
           <label for="account-code">Код із листа</label>
           <div class="login-input-wrap"><input id="account-code" name="code" autocomplete="one-time-code" spellcheck="false" maxlength="32" required></div>
