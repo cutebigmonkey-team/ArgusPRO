@@ -367,7 +367,13 @@ html.dark .cloud-comments :is(.comment-row--dsns,[data-topic="1"]){
 html.dark .cloud-comments :is(.comment-row--leadership,[data-topic="2"]){
   --topic-bg:#392a18;--topic-ink:#ffce80;--topic-accent:#f5ad47
 }
-#app-root .cloud-comments :is(.comment-row--dsns,.comment-row--leadership){
+.cloud-comments :is(.comment-row--staff,[data-topic="staff"]){
+  --topic-bg:#f1ebff;--topic-ink:#61349a;--topic-accent:#8952cc
+}
+html.dark .cloud-comments :is(.comment-row--staff,[data-topic="staff"]){
+  --topic-bg:#302344;--topic-ink:#dcc4ff;--topic-accent:#bd90ff
+}
+#app-root .cloud-comments :is(.comment-row--dsns,.comment-row--leadership,.comment-row--staff){
   background:var(--topic-bg);border-inline-start:4px solid var(--topic-accent);
   padding:12px 14px;margin-block:6px;border-radius:8px;color:var(--text-primary)
 }
