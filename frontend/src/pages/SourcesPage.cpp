@@ -15,7 +15,6 @@
 #include "core/Toast.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <memory>
 #include <unordered_map>
@@ -30,7 +29,7 @@ namespace {
 
 struct Source
 {
-    std::string id, name, url, platform, region, origin, status, lastPostAt;
+    std::string id, name, url, platform, region, origin, status, lastPostAt, searchText;
     long postCount24h = 0;
     long postCountTotal = 0;
     bool isStatic = false;  // "source":"static" fallback rows (Postgres unreachable, read-only)
@@ -62,9 +61,7 @@ int g_idCounter = 1000;
 
 std::string lower(const std::string &s)
 {
-    std::string out = s;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::tolower(c); });
-    return out;
+    return val(s).call<val>("normalize").call<std::string>("toLowerCase");
 }
 
 const PlatformMeta &platformMeta(const std::string &id)
@@ -103,8 +100,7 @@ std::vector<const Source *> filteredSorted()
         if (g_platformFilter != "all" && s.platform != g_platformFilter) continue;
         if (g_originFilter != "all" && s.origin != g_originFilter) continue;
         if (g_statusFilter != "all" && s.status != g_statusFilter) continue;
-        if (!q.empty() && lower(s.name).find(q) == std::string::npos &&
-            lower(s.url).find(q) == std::string::npos)
+        if (!q.empty() && s.searchText.find(q) == std::string::npos)
             continue;
         out.push_back(&s);
     }
@@ -261,6 +257,7 @@ void openAddModal(val)
         s.id = "src-new-" + std::to_string(++g_idCounter);
         s.name = name;
         s.url = url;
+        s.searchText = lower(s.name + "\n" + s.url);
         s.platform = dom::val2str(platformSelect["value"]);
         s.region = dom::val2str(regionSelect["value"]);
         s.origin = *originValue;
@@ -415,6 +412,7 @@ void openDetailModal(std::string sourceId)
                 {
                     s.name = dom::val2str(nameInput["value"]);
                     s.url = dom::val2str(urlInput["value"]);
+                    s.searchText = lower(s.name + "\n" + s.url);
                     s.region = dom::val2str(regionSelect["value"]);
                 }
             }
@@ -768,6 +766,7 @@ void mount(val main)
                     s.id = models::jsonStr(item, "id");
                     s.name = models::jsonStr(item, "name");
                     s.url = models::jsonStr(item, "url");
+                    s.searchText = lower(s.name + "\n" + s.url + "\n" + models::jsonStr(item, "searchAliases"));
                     s.platform = models::jsonStr(item, "platform");
                     s.region = models::jsonStr(item, "region");
                     s.origin = models::jsonStr(item, "origin");

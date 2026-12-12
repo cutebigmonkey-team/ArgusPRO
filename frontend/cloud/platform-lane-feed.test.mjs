@@ -168,9 +168,9 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
     load:platform=>api.platformPreview.request(platform),
     historyReads:()=>historyReads,
     visibleCount:()=>context.startupFeedCounts.general,
-    page(platform='',origin='all',cursor=''){
+    page(platform='',origin='all',cursor='',search=''){
       context.location.hash=origin==='dsns'?'#/dsns':'#/feed';
-      const path='/api/posts?pagination=cursor&limit=50&origin='+origin+
+      const path='/api/posts?pagination=cursor&limit=50&origin='+origin+(search?'&search='+encodeURIComponent(search):'')+
         (platform?'&platform='+platform:'')+(cursor?'&cursor='+encodeURIComponent(cursor):'');
       return JSON.parse(api.app.response(path)).body;
     }
@@ -306,6 +306,29 @@ test('unclassified originals retain their origin in the general feed and stay ou
   await assert.rejects(read(envelope([old,old])));
   await assert.rejects(read(envelope([{...old,origin:'dsns'}])));
   await assert.rejects(read(envelope([{...old,platform:'youtube'}])));
+});
+
+test('verified priority posts remain searchable beyond the chronological prefix in Telegram and All posts',async()=>{
+  const general=[row('new','telegram',100,{url:'https://t.me/other_news/5',text:'@ssternenko @lachentyt'})];
+  const priority=['lachentyt','ssternenko'].map((name,i)=>row(name,'telegram',10000+i,{url:'https://t.me/'+name+'/42',text:'новини'}));
+  const verify=extra=>drive.verifyRecentFeed(create({general,dsns:[],priority:extra}),now);
+  const index=await verify(priority);
+  const hot=await drive.verifyHotFeed(create({general:[...general,row('mid','telegram',500),priority[0]],dsns:[],byPlatform:{}}),now);
+  const view=previewRoute(index,new Map(),{hot});
+  for(const origin of ['all','general']){
+    for(const platform of ['','telegram']){
+      assert.deepEqual(view.page(platform,origin).posts.map(p=>p.id),['new','mid','lachentyt','ssternenko']);
+      for(const handle of ['lachentyt','ssternenko']){
+        const posts=view.page(platform,origin,'','@'+handle).posts;
+        assert.deepEqual(posts.map(p=>p.id),[handle]);
+      }
+    }
+  }
+  assert.deepEqual(view.page('telegram','dsns').posts,[]);
+  for(const change of [{url:'https://t.me/ssternenko_fake/42'},{platform:'x'},{origin:'dsns'},
+      {source_match:'search_query_only'},{id:'new'},{published_at_is_estimated:true},{published_at:stamp(-120000)}])
+    await assert.rejects(verify([{...priority[0],...change}]));
+  await assert.rejects(verify(Array.from({length:11},(_,i)=>({...priority[0],url:'https://t.me/lachentyt/'+i,id:'id'+i}))));
 });
 
 test('a verified newsroom-only Yandex page requests archive history and keeps Dzen preview posts',async()=>{

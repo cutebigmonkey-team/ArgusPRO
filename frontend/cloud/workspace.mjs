@@ -653,7 +653,8 @@ function startupHotPosts(path) {
       startupHot.responses.set(scopeKey,scoped);
       return scoped(path);
     }
-    const compact=startupFeedItems.filter(post=>post.origin===origin&&post.published_at);
+    const compact=startupFeedItems.filter(post=>post.origin===origin&&post.published_at&&!post.priorityPreview);
+    const priority=startupFeedItems.filter(post=>post.origin===origin&&post.priorityPreview);
     const hot=items.filter(post=>post.origin===origin&&post.published_at);
     const undated=items.filter(post=>post.origin===origin&&!post.published_at);
     // Any issued compact cursor must have the same anchor and predecessor
@@ -667,7 +668,7 @@ function startupHotPosts(path) {
     const supplemental=[...journal,...(byPlatform.get(scope)||[])].filter(post=>post.origin===origin||(origin==='general'&&post.origin==='unknown'));
     const unclassified=origin==='general'
       ?[...startupFeedItems,...items].filter(post=>post.origin==='unknown'):[];
-    const main=[...(hot.length>=compact.length?hot:compact),...undated,...unclassified];
+    const main=[...(hot.length>=compact.length?hot:compact),...undated,...unclassified,...priority];
     const rows=scope==='all'?main:startupPlatformRows(main,supplemental,scope);
     if(!rows.length)return null;
     startupHot.responses.set(scopeKey,startupResponse(rows));
