@@ -19,7 +19,8 @@ def public_return(url, target):
     The optional visitor handoff and its identifier never leave this function.
     No requests to identity providers, scripts, credentials or cookie jar.
     """
-    if (target.scheme!='https' or target.path!='/push' or target.fragment
+    if (target.scheme!='https' or target.netloc!='sso.passport.yandex.ru'
+            or target.path!='/push' or target.fragment
             or urlsplit(url).path=='/robots.txt' or urlsplit(url).query):
         raise ValueError('login_required')
     try:
@@ -37,6 +38,36 @@ def public_return(url, target):
                              'is_autologin_ya=true&yredirect=true'}):
         raise ValueError('redirect_unverified')
     return back
+
+
+def guest_preferences(error):
+    """Return only the two website-issued guest markers for a single HTTPS return.
+
+    Ignore account, tracking and all other cookies. No cookie jar or persistence.
+    """
+    headers=error.headers
+    if not hasattr(headers,'getlist'):
+        return None
+    allowed={'zen_sso_checked','zen_vk_sso_checked'}
+    found={}
+    for field in headers.getlist('Set-Cookie'):
+        first,*attrs=field.split(';')
+        name,sep,value=first.strip().partition('=')
+        if not sep or name not in allowed:
+            continue
+        if name in found or not re.fullmatch(r'[A-Za-z0-9_.=-]{1,96}',value):
+            return None
+        for attr in attrs:
+            key,_,v=attr.strip().partition('=')
+            if key.lower()=='domain' and v.lower() not in ('dzen.ru','.dzen.ru'):
+                return None
+            if key.lower()=='path' and v!='/':
+                return None
+            if key.lower()=='max-age' and (not v.isdigit() or int(v)<=0):
+                return None
+        found[name]=value
+    if found.keys()==allowed:
+        return '; '.join(f'{k}={v}' for k,v in sorted(found.items()))
 
 
 def redirect_target(url, error):
@@ -73,14 +104,17 @@ def reader(home):
     from run import safe_url
     root = 'https://' + urlsplit(home).netloc
     until = depth.source_deadline.get() or time.monotonic()+25
-    def raw(url):
+    def raw(url, guest=None):
         if not url.startswith(root+'/'):
             raise ValueError('unexpected_destination')
         safe_url(url)
         seconds = min(7, until-time.monotonic()-1)
         if seconds < 1:
             raise TimeoutError()
-        data, final = request(url, {'User-Agent':USER_AGENT, 'Accept':'text/html,text/plain'}, seconds)
+        headers={'User-Agent':USER_AGENT, 'Accept':'text/html,text/plain'}
+        if guest:
+            headers['Cookie']=guest
+        data, final = request(url, headers, seconds)
         if final != url:
             raise ValueError('unexpected_destination')
         return data.decode('utf-8-sig', 'replace')
@@ -100,7 +134,7 @@ def reader(home):
     policy = Protego.parse(rules)
     delay = max(1, policy.crawl_delay(USER_AGENT) or 0)
     last = time.monotonic()
-    def paced(url):
+    def paced(url, guest=None):
         nonlocal last
         if not policy.can_fetch(url, USER_AGENT):
             raise ValueError('robots_denied')
@@ -109,7 +143,7 @@ def reader(home):
             raise TimeoutError()
         time.sleep(pause)
         last = time.monotonic()
-        return raw(url)
+        return raw(url,guest)
 
     def get(url):
         try:
@@ -117,7 +151,7 @@ def reader(home):
         except HTTPError as error:
             target=redirect_target(url,error)
             try:
-                html=paced(target)
+                html=paced(target,guest_preferences(error) if '?' in target else None)
             except HTTPError as second:
                 if second.code in (301,302,303,307,308):
                     redirect_target(target,second)

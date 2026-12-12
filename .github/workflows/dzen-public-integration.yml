@@ -30,7 +30,10 @@ jobs:
           live = http_pool.request
           def observed(url, headers, timeout):
               u = urlsplit(url)
-              assert u.netloc=='dzen.ru' and u.scheme=='https' and set(headers)=={'User-Agent','Accept'}
+              assert u.netloc=='dzen.ru' and u.scheme=='https' and set(headers)<={'User-Agent','Accept','Cookie'}
+              if 'Cookie' in headers:
+                  assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
+                  print('DZEN same publisher one-shot markers')
               stage = 'policy' if u.path=='/robots.txt' else 'channel' if u.path=='/drobnitski_channel' else 'detail'
               try:
                   result = live(url,headers,timeout)
@@ -42,8 +45,6 @@ jobs:
                   recognized = back.query in ('is_autologin_ya=true','yredirect=true&is_autologin_ya=true','is_autologin_ya=true&yredirect=true')
                   print('DZEN response',stage,e.code,kind,'same_path',same,'known_public_flags',recognized)
                   print("DZEN shape",'same_site_path',back._replace(query='').geturl()==url.split('?')[0],'same_query',back.query==u.query,'recognized_outer',set(parse_qs(target.query))=={'uuid','retpath'},'stage_count',len(parse_qs(back.query)), 'public_boolean_flags', [k for k,v in parse_qs(back.query).items() if re.fullmatch(r'(?:is_autologin_[a-z]{1,8}|yredirect|[a-z_]{1,22})',k) and v in (['true'],['false'])])
-                  q=parse_qs(back.query)
-                  print('DZEN public response fields', [k for k in q if re.fullmatch('[a-z_]{1,28}',k)],'flags',[(k,len(q[k]),all(v in ('true','false') for v in q[k])) for k in ['is_autologin_ya','is_autologin_vk','yredirect'] if k in q], 'anonymous_preferences',len(e.headers.getlist("Set-Cookie")),'preferences', [s.split('=',1)[0] for s in e.headers.getlist("Set-Cookie") if s.split('=',1)[0] in {'zen_sso_checked','zen_sso_checked_v2','zen_vk_sso_checked','zen_sso_checked_ya','zen_sso_checked_vk','zen_session','zen_yandex_sso_checked','yandexuid','Session_id'}])
                   raise
               body=result[0]
               print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
@@ -51,6 +52,7 @@ jobs:
               page=BeautifulSoup(body,'html.parser')
               if stage!='policy':
                   canonical=page.select_one('link[rel=canonical][href]')
+                  print("DZEN card counts",sum('/video/watch/' in url for url in dzen.candidates(page)),sum('/a/' in url for url in dzen.candidates(page)),sum('/b/' in url for url in dzen.candidates(page)))
                   print('DZEN page',stage,'exact',bool(canonical and canonical['href'].rstrip('/')==url.split('?')[0]),'links',len(list(dzen.candidates(page))),'article',len(page.select('article')),'password',bool(page.select_one('input[type=password]')))
                   for m in re.finditer(r'(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',body.decode('utf-8','replace')):
                       try:
@@ -62,8 +64,11 @@ jobs:
                           channel=export.get('channel',{}).get('source',{})
                           entries=export.get('feedData',{}).get('items',[])
                           print('DZEN channel',names(channel),'items',len(entries),names(next(iter(entries),{})))
+                          if entries:
+                              for k in ['source','publication','card','data','content','video','article']:
+                                  if k in entries[0]: print("DZEN item part",k,names(entries[0][k]))
                           for part in ('videoMetaResponse','articleResponse','publication','article','postResponse'):
-                              if part in data: print('DZEN detail',part,names(data[part]))
+                              if isinstance(data.get(part),dict): print('DZEN detail',part,names(data[part]),'source',names(data[part].get('source')))
                       except Exception:
                           print('DZEN alternate markup')
                       break
