@@ -49,6 +49,14 @@ jobs:
                   resolved=urlsplit(urljoin(url,target.geturl()))
                   site=next((domain for domain in ('vk.com','vk.ru','yandex.ru','dzen.ru','dzeninfra.ru','vkid.ru','yandex.com') if resolved.hostname==domain or resolved.hostname and resolved.hostname.endswith('.'+domain)),'other')
                   print('DZEN redirect kind',site, 'known',resolved.hostname if resolved.hostname in ('login.vk.com','id.vk.ru','id.vk.com','sso.dzen.ru','passport.yandex.ru','dzen.ru','www.dzen.ru','sso.passport.yandex.ru','sso.dzeninfra.ru') else 'unknown', 'same_path',resolved.path==u.path,'public',resolved.scheme=='https', 'root',resolved.path=='/', 'visit_gate', any(s in resolved.path for s in ['auth','login','sso','check','captcha']), 'parameters', [k for k in parse_qs(resolved.query) if re.fullmatch('[a-z_]{1,27}',k)][:12])
+                  if stage!='policy' and resolved.netloc=='login.vk.com' and e.code==302:
+                      query=parse_qs(resolved.query)
+                      opt=query.get('act')==['autologin']
+                      back=urlsplit(query.get('redirect_uri',[''])[0])
+                      public=parse_qs(back.query).get('redirectUrl',[])==[url]
+                      prefs=dzen.guest_preferences(e)
+                      changed=bool(prefs and prefs!=headers.get('Cookie'))
+                      print('DZEN optional offer',opt,'publisher',back.netloc=='dzen.ru','same public path',public,'pair',bool(prefs),'updated',changed, 'issued',[c.split('=')[0] for c in e.headers.getlist('Set-Cookie') if c.split('=')[0] in ('zen_sso_checked','zen_vk_sso_checked')])
                   raise
               body=result[0]
               print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
@@ -80,5 +88,14 @@ jobs:
           http_pool.request=observed
           items, status, _ = dzen.collect(source,1)
           print('DZEN outcome',status,'confirmed',len(items))
+          if not items and status in ('login_required','redirect_unverified'):
+              import time
+              time.sleep(2)
+              try:
+                  detail=dzen.reader(source['url'])('https://dzen.ru/video/watch/6b0c9d6929cb6b4e3044e4f3')
+                  print('DZEN direct public video verified',bool(dzen.verified_article(source,source['url'],'https://dzen.ru/video/watch/6b0c9d6929cb6b4e3044e4f3',detail)))
+              except Exception as err:
+                  from run import error_code
+                  print('DZEN direct video status',error_code(err))
           assert all(i['source_id']==source['id'] and i['published_at'] and i['post_url'].startswith('https://dzen.ru/') for i in items)
           PY
