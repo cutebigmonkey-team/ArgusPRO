@@ -466,6 +466,25 @@ test('open feed polls the live journal independently of its unchanged index and 
   assert.match(home,/pagination=cursor&limit=50&origin=all/);
 });
 
+test('a slow archive replay keeps polling the visible platform without overlapping or publishing late rows',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const poll=workspace.slice(workspace.indexOf('let liveWindow='),workspace.indexOf('function demandHistory()'));
+  const reads=[],renders=[];
+  let time=0,release,visible=true;
+  const context={generation:7,initialFeedPending:true,startupFeedBlocked:false,archiveDemanded:true,
+    onFeedRoute:()=>visible,Date:{now:()=>time},refreshStartupView:()=>renders.push(session.state()),
+    drive:{readRecentTail:previous=>{reads.push(previous);return new Promise(resolve=>{release=resolve;});}}};
+  const session=runInNewContext(poll+'\n({tick:()=>requestBoundedTail(generation),settle:()=>startupTailFlight,state:()=>liveWindow})',context);
+  const first={entries:[{row:{platform:'yandex',id:'article'}}]};
+  session.tick();time=61000;session.tick();assert.deepEqual(reads,[null]);
+  release(first);await session.settle();assert.deepEqual(renders,[first]);
+  time+=59000;session.tick();assert.equal(reads.length,1);
+  time+=1000;visible=false;session.tick();assert.equal(reads.length,1);
+  visible=true;session.tick();assert.deepEqual(reads,[null,first]);
+  context.initialFeedPending=false;release({entries:[]});await session.settle();
+  assert.deepEqual(renders,[first]);assert.equal(session.state(),first);
+});
+
 test('stalled full replay returns a compact partial draft and a later retry can complete',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const compact={items:[{id:'compact',identity_aliases:['feed-id']}]}, full={items:[...compact.items,{id:'another'}]};

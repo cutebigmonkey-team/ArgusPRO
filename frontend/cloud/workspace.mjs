@@ -735,16 +735,20 @@ async function restoreCachedFeed(current) {
 }
 let liveWindow=null,nextTailRead=0,startupTailFlight=null;
 function requestBoundedTail(current) {
-  if(startupTailFlight||Date.now()<nextTailRead||(archiveDemanded&&!startupFeedBlocked)||!onFeedRoute())return;
+  // Selecting a sparse platform can start a long archive replay. Its head
+  // is fixed at startup, so keep polling verified live pages independently.
+  // Preview rows stay outside the archive, unread marks and reports.
+  if(startupTailFlight||Date.now()<nextTailRead||!onFeedRoute())return;
+  const duringReplay=archiveDemanded&&initialFeedPending&&!startupFeedBlocked;
   const flight=drive.readRecentTail(liveWindow).then(result=>{
     if(current!==generation||!(initialFeedPending||startupFeedBlocked)||!onFeedRoute())return;
-    nextTailRead=Date.now()+30000;
+    nextTailRead=Date.now()+(duringReplay?60000:30000);
     if(!result||result===liveWindow)return;
     liveWindow=result;
     refreshStartupView();
   }).catch(error=>{
     if(current!==generation)return;
-    nextTailRead=Date.now()+12000;
+    nextTailRead=Date.now()+(duringReplay?60000:12000);
     if(error?.status===401)ArgusCloud.logout(error.message);
   }).finally(()=>{if(startupTailFlight===flight)startupTailFlight=null;});
   startupTailFlight=flight;
