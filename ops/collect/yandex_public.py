@@ -70,8 +70,39 @@ def guest_preferences(error):
         return '; '.join(f'{k}={v}' for k,v in sorted(found.items()))
 
 
+def updated_guest(url, previous, error):
+    """Decline the optional account offer. Only read the same Dzen document.
+
+    No requests to VK or authentication endpoints. Dzen must explicitly
+    name the same public page and issue a new pair of guest preferences.
+    """
+    location=error.headers.get('Location','')
+    if (not previous or not url.startswith('https://dzen.ru/') or '?' not in url
+            or error.code!=302 or len(location)>2048 or any(ord(c)<=32 for c in location)):
+        return None
+    try:
+        offer=urlsplit(location)
+        if (offer.scheme!='https' or offer.netloc!='login.vk.com' or offer.path!='/' or offer.fragment):
+            return None
+        query=parse_qs(offer.query,strict_parsing=True,keep_blank_values=True,max_num_fields=6)
+        if (set(query)!={'act','redirect_uri','state','uuid','app_id','flow_source'}
+                or query['act']!=['autologin']):
+            return None
+        bridge=urlsplit(query['redirect_uri'][0])
+        if (bridge.scheme!='https' or bridge.netloc!='dzen.ru' or bridge.fragment
+                or bridge.path!='/api/auth/web/autologin-vk'):
+            return None
+        dest=parse_qs(bridge.query,strict_parsing=True,keep_blank_values=True,max_num_fields=1)
+        if dest!={'redirectUrl':[url]}:
+            return None
+    except ValueError:
+        return None
+    new=guest_preferences(error)
+    return new if new!=previous else None
+
+
 def redirect_target(url, error):
-    """Follow only an equivalent public permalink. Never log Location or pass cookies."""
+    """Accept only the exact public permalink. Never log Location."""
     if error.code not in (301,302,303,307,308):
         raise error
     location=(error.headers or {}).get('Location') or (error.headers or {}).get('location') or ''
@@ -83,7 +114,7 @@ def redirect_target(url, error):
         raise ValueError('redirect_unverified') from None
     if target.netloc=='sso.passport.yandex.ru' and error.code==302:
         return public_return(url,target)
-    if target.netloc.lower() in ('sso.dzen.ru','passport.yandex.ru','id.vk.com','sso.passport.yandex.ru'):
+    if target.netloc.lower() in ('sso.dzen.ru','passport.yandex.ru','id.vk.com','login.vk.com','sso.passport.yandex.ru'):
         raise ValueError('login_required')
     if target.scheme!='https' or target.netloc!='dzen.ru':
         raise ValueError('redirect_unverified')
@@ -150,13 +181,24 @@ def reader(home):
             html = paced(url)
         except HTTPError as error:
             target=redirect_target(url,error)
+            guest=guest_preferences(error) if '?' in target else None
             try:
-                html=paced(target,guest_preferences(error) if '?' in target else None)
+                html=paced(target,guest)
             except HTTPError as second:
-                if second.code in (301,302,303,307,308):
+                updated=updated_guest(target,guest,second)
+                if updated:
+                    try:
+                        html=paced(target,updated)
+                    except HTTPError as final:
+                        if final.code in (301,302,303,307,308):
+                            redirect_target(target,final)
+                            raise ValueError('redirect_unverified') from None
+                        raise
+                elif second.code in (301,302,303,307,308):
                     redirect_target(target,second)
                     raise ValueError('redirect_unverified') from None
-                raise
+                else:
+                    raise
         failure = page_error(url,html)
         if failure:
             raise ValueError(failure)
