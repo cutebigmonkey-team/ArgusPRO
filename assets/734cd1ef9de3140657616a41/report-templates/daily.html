@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Щоденна аналітична довідка ДСНС</title>
+<style>
+* { box-sizing:border-box; margin:0; padding:0 }
+:root { --ink:#061f47; --blue:#155aa8; --muted:#48617c; --rule:#cfdeed; --tint:#eff5fc; --gold:#ff9c1d; --pad:5.7%; }
+[hidden] { display:none!important }
+body { background:#e9eff6; color:#243d5a; font:15px/1.42 Inter,Arial,sans-serif }
+.page { width:min(890px,100%); margin:0 auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.sheet { padding:3.5% var(--pad) 2.5%; background:white; box-shadow:0 2px 12px #10294c15; container-type:inline-size }
+.sheet+.sheet { margin-top:20px }
+.cover { margin:-2.1% -6.44% 0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
+.doc-date,.totals { display:contents }
+.doc-header { grid-column:1/-1; position:relative; isolation:isolate; min-height:36cqi; padding:1% var(--pad) 3%; display:flex; flex-direction:column; justify-content:space-between; gap:1.7cqi }
+.doc-art { position:absolute; right:0; bottom:0; width:96.7%; height:auto; z-index:-1; clip-path:polygon(60% 0,100% 0,100% 100%,35% 100%,35% 48%,60% 48%) }
+.brand,.running { display:flex; align-items:center; gap:1.55cqi; color:var(--ink) }
+.doc-logo,.running img { width:5.5cqi; height:5.5cqi; flex:none }
+.doc-org,.running { font-size:1.78cqi; line-height:1.28 }
+.doc-org { max-width:34cqi }
+.doc-org::first-line { font-weight:700 }
+.doc-title { color:var(--ink); font-size:5.95cqi; line-height:1.04; letter-spacing:-.04em; width:62cqi; font-weight:800 }
+.doc-day { font-size:2.64cqi; font-weight:bold; line-height:1.12; color:var(--ink); margin-bottom:1cqi }
+.period { color:var(--muted); font-size:1.7cqi; max-width:39cqi }
+.stat { display:flex; gap:.42em; flex-direction:column-reverse; justify-content:center; text-align:center; color:#e4eefb; background:var(--ink); padding:2.1cqi 4px; line-height:1.25; font-size:clamp(12px,1.8cqi,16px); position:relative }
+.stat:before { content:""; position:absolute; left:0; height:57%; width:1px; background:#506582; top:21% }
+.stat:first-child:before { height:100%; top:0; width:4px; background:var(--gold) }
+.stat strong { color:white; font-size:4.4cqi; letter-spacing:-.03em; line-height:1.08 }
+.stat strong.word { font-size:2.25cqi; line-height:1.25 }
+.stat strong:not(.word) { white-space:nowrap }
+.stat .separator,.section-no { display:none }
+h2,h3,strong { color:var(--ink) }
+h2,h3 { line-height:1.14; letter-spacing:-.025em; break-after:avoid }
+h2 { font-size:clamp(23px,4.6cqi,36px); margin:4cqi 0 2cqi }
+h3 { font-size:clamp(18px,2.92cqi,23px); margin:3.1cqi 0 1.45cqi }
+.running { justify-content:space-between; border-bottom:1px solid var(--rule); padding-bottom:2.35cqi; font-size:max(12px,1.7cqi) }
+.running b { flex:1; max-width:36cqi; margin-right:auto }
+.running span { color:var(--blue); text-align:right; font-weight:700 }
+.running time { display:block; font-weight:400; color:var(--muted); margin-top:3px }
+.note,.limit { color:var(--muted); font-size:.88em; line-height:1.36 }
+.limit { padding:9px 0; border-top:1px solid var(--rule) }
+.lead,.recommendation { margin:3.55cqi 0 2cqi; padding-left:1.8cqi; border-left:4px solid var(--gold) }
+.lead h2 { font-size:clamp(19px,2.86cqi,23px); margin:0 0 .66cqi }
+.lead .daily-topics { color:#233d5d }
+.origin-note:empty,.page-note:empty,.tone-plots:empty,.pn-col:empty,.risks:empty { display:none }
+a { color:var(--blue); font-weight:600; text-decoration:none }
+a:hover,a:focus { text-decoration:underline }
+a.source:after { content:" ↗"; font-size:.85em }
+.source { display:inline; font-size:.9em }
+.split { display:grid; grid-template-columns:minmax(0,31fr) minmax(0,69fr); gap:4cqi }
+.split.single { display:block }
+.topic-list { list-style:none }
+.topic-list li { padding:1.25cqi 0; border-top:1px solid var(--rule); break-inside:avoid }
+.topic-name { display:flex; justify-content:space-between; gap:5px; align-items:baseline; font-size:.95em; color:var(--ink) }
+.track,.tone-track,.meter { display:block; background:#e5edf6; height:6px; margin-top:.9cqi }
+.track i,.tone-bar,.meter i { display:block; height:100%; background:var(--blue) }
+.topic-list li:first-child i { background:var(--gold) }
+.post-card { display:grid; grid-template-columns:2.65cqi minmax(0,1fr); column-gap:1.35cqi; font-size:.95em; line-height:1.34; border-top:1px solid var(--rule); padding:1.06cqi 0; break-inside:avoid }
+.events { counter-reset:event }
+.post-card:before { counter-increment:event; content:counter(event,decimal-leading-zero); color:var(--blue); font-weight:bold; grid-row:1/4; font-size:.92em }
+.post-card>* { grid-column:2 }
+.post-title { margin-bottom:.16em }
+.post-footer { margin-top:.23em }
+.speaker-details,.technologies,.deliveries,.responses,.foreign .civil-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.55cqi 3cqi; list-style:none }
+:is(.speaker-details,.technologies,.deliveries,.civil-list,.responses)>:only-child { grid-column:1/-1 }
+.spk-card,.institution,.inno-card,.partner-card,.foreign li,.pn-card,.crisis-card { break-inside:avoid; border-top:1px solid var(--rule); padding:1.3cqi 0 .55cqi; font-size:.93em; line-height:1.38 }
+.spk-person { display:flex; align-items:center; gap:.9cqi; flex-wrap:wrap; margin-bottom:.7cqi }
+.spk-person[data-initials]:before { content:attr(data-initials); color:var(--blue); background:#eaf3fb; border-radius:50%; font-size:.83em; font-weight:bold; display:grid; place-items:center; width:2.35em; height:2.35em }
+.spk-name { font-size:1.09em }
+.spk-pos,.spk-count { color:var(--muted); font-size:.86em }
+.spk-count { margin-left:auto }
+.speaker-comment .source:first-of-type,.institution .source,.partner-card .source,.inno-card .source,.foreign .source { display:block; margin-top:.38em }
+.inno-summary { font-size:1.06em; margin:2cqi 0 }
+.inno-summary:empty {display:none}
+.technologies .inno-card:first-child { grid-column:1/-1; border:0; border-left:4px solid var(--gold); background:var(--ink); color:#edf5ff; padding:2.4cqi 3cqi; font-size:1em }
+.inno-card:first-child .inno-title { display:block; color:white; font-size:1.24em; line-height:1.25; margin-bottom:.55em }
+.inno-card:first-child .inno-country { display:block; color:#ffb347; margin-bottom:.44em; font-size:.94em }
+.inno-card:first-child .source {color:#aed9ff}
+.inno-dsns,.factcheck { display:block; margin-top:.45em }
+.foreign>p { color:var(--muted); font-size:.92em; margin-bottom:.9cqi }
+.foreign li.notice { background:var(--tint); padding:1.6cqi }
+.platform-intro { margin:0 0 2.2cqi }
+table { border-collapse:collapse; width:100%; table-layout:fixed; margin:0 0 1cqi; line-height:1.28; font-size:.9em }
+th,td { padding:.83cqi 1.12cqi; border-bottom:1px solid var(--rule); text-align:right }
+th:first-child,td:first-child { text-align:left; width:25% }
+th:nth-child(2) { width:12% }
+th:nth-child(3) { width:16% }
+th:nth-child(4) { width:16% }
+th:nth-child(5) { width:14% }
+thead th { background:var(--ink); color:white; font-size:.92em; padding-block:1.12cqi }
+tbody tr:first-child,tfoot { background:var(--tint); font-weight:700 }
+.sm-total,.sm-grand-total { color:var(--ink); font-weight:700 }
+.sm-recent { text-align:center; font-size:.91em }
+.sm-recent .latest-post { font-weight:500 }
+.meter { width:42%; float:right; margin-top:.47em; height:.35em }
+.sm-missing { color:var(--muted); font-weight:400; font-size:.9em }
+.sm-period { text-align:center; font-weight:400; font-size:.9em }
+.sm-info,.reach { margin-bottom:1cqi }
+.tone-plots { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:3cqi; margin:1.9cqi 0; padding-block:1.9cqi; border-block:1px solid var(--rule); break-inside:avoid }
+.tone-plot { min-width:0 }
+.tone-caption { color:var(--muted); display:block; margin:.5cqi 0 1.15cqi; font-size:.89em }
+.tone-row { display:grid; grid-template-columns:7em 1fr 3.3em 4.5em; font-size:.9em; align-items:center; gap:4px; line-height:1.8 }
+.tone-track { margin:0; height:.61em }
+.tone-count,.tone-share { white-space:nowrap; text-align:right }
+.tone-count { font-weight:bold; color:var(--ink) }
+.tone-positive .tone-bar {background:#148373}
+.tone-negative .tone-bar {background:#cc584b}
+.tone-remaining .tone-bar {background:#8198b1}
+.tone-ring { width:11cqi; height:11cqi; min-width:68px; min-height:68px; border-radius:50%; display:grid; place-items:center; float:left; margin-right:1.7cqi }
+.tone-ring span { height:77%; width:77%; background:white; border-radius:100%; display:grid; place-items:center; font-weight:bold; color:var(--ink); font-size:.9em }
+.tone-general .tone-track { width:.62em; height:.62em; border-radius:100%; overflow:hidden; background:transparent }
+.tone-general .tone-bar { min-width:100%; background:var(--blue) }
+.tone-general .tone-positive .tone-bar {background:#148373}
+.tone-general .tone-negative .tone-bar {background:#cc584b}
+.tone-general .tone-row { grid-template-columns:.7em minmax(0,1fr) 3.2em 4.2em; font-size:.87em; line-height:1.87 }
+.tone-general .tone-label { grid-row:1; grid-column:2 }
+.tone-note,.tone-coverage,.pn-empty,.pn-priority { font-size:.94em; margin:1cqi 0 }
+.tone-coverage { background:var(--tint); padding:1.8cqi; border-left:3px solid var(--gold) }
+.pn-empty.pending:not(:has([contenteditable="plaintext-only"],[data-review="false"])) { display:none }
+.recommendation strong { display:block; margin-bottom:.4em }
+footer { margin-top:3.7cqi; border-top:1px solid #adc3db; padding-top:1.6cqi; color:var(--muted); font-size:.83em; display:flex; align-items:center; gap:1.7cqi; break-inside:avoid }
+footer b { color:var(--ink); padding-right:1.7cqi; border-right:3px solid var(--gold); letter-spacing:.13em }
+footer time { margin-left:auto }
+@media screen and (max-width:720px) {
+  :root { --pad:4% }
+  body { font-size:14px; background:white }
+  .sheet { box-shadow:none; padding-top:16px }
+  .sheet+.sheet { border-top:9px solid #e5eef7; margin-top:8px }
+  .cover { margin:0 -4.34% }
+  .doc-header { min-height:40cqi; padding-bottom:2cqi }
+  .doc-org { font-size:max(9px,1.85cqi); max-width:47cqi }
+  .doc-logo,.running img { width:max(25px,6cqi); height:max(25px,6cqi) }
+  .doc-title { font-size:5.7cqi }
+  .doc-day { font-size:max(13px,2.6cqi) }
+  .period { font-size:11px; max-width:36cqi }
+  .stat { font-size:11px; padding:10px 4px }
+  .stat strong { font-size:clamp(18px,4.2cqi,26px) }
+  .stat strong.word { font-size:12px }
+  .split,.speaker-details,.technologies,.deliveries,.responses,.foreign .civil-list { grid-template-columns:1fr; gap:4px }
+  .split { display:block }
+  .topic-list li,.post-card,.spk-card,.institution,.partner-card,.inno-card { padding:10px 0 }
+  .topic-list li { display:grid; grid-template-columns:1.5fr 1fr; gap:12px; align-items:center }
+  .track {margin:0}
+  .post-card { grid-template-columns:20px minmax(0,1fr) }
+  .meter { display:none }
+  h3 { margin-top:19px; margin-bottom:9px }
+  .running b { font-size:11px; max-width:48% }
+  .running span { font-size:11px; max-width:36% }
+  .tone-plots { grid-template-columns:1fr; gap:14px; padding-block:12px }
+  .tone-ring { margin-right:12px }
+}
+@media screen and (max-width:560px) {
+  .cover { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .stat { font-size:12px; padding:8px 4px }
+  .stat:nth-child(3),.media-mentions { border-top:1px solid #465e80 }
+  .stat:nth-child(3):before { display:none }
+  .doc-header { min-height:47cqi }
+  .doc-art { width:109%; }
+  .period { max-width:30cqi }
+  .sm-platforms,.sm-platforms tbody,.sm-platforms tfoot { display:block }
+  .sm-platforms thead { position:absolute; clip-path:inset(100%); height:1px; width:100%; left:0; overflow:hidden }
+  .sm-platforms tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:9px 4px; border-bottom:1px solid var(--rule) }
+  .sm-platforms :is(td,th) { display:block; width:auto; border:0; padding:3px; font-size:13px; text-align:left }
+  .sm-platforms .sm-total,.sm-platforms .sm-grand-total { text-align:center }
+  .sm-platforms .sm-recent { text-align:right; font-size:11.5px }
+  .sm-platforms .sm-period { text-align:right; font-size:11.5px }
+  .sm-metrics:before { content:attr(data-label); display:block; font-size:11.5px; color:var(--muted); font-weight:400 }
+}
+@page { size:A4; margin:8mm 10mm 12mm;
+  @bottom-left { content:"ARGUS   /   Щоденна аналітична довідка"; font:8pt Arial; color:#48617c }
+  @bottom-right { content:counter(page) " / " counter(pages); font:bold 8pt Arial; color:#061f47 } }
+@media print {
+  * { print-color-adjust:exact; -webkit-print-color-adjust:exact }
+  body { background:white; font-size:9.55pt; line-height:1.3 }
+  .page {width:100%}
+  .sheet { padding:0; box-shadow:none }
+  .sheet+.sheet { margin:0; break-before:page }
+  .cover { margin:0 }
+  .doc-header { min-height:33cqi; padding:0 0 2cqi }
+  .doc-art { width:100% }
+  .doc-title { font-size:5.65cqi }
+  .stat { padding:1.6cqi 2px; font-size:1.7cqi }
+  .stat strong { font-size:4cqi }
+  .lead,.recommendation { margin:2.5cqi 0 1.5cqi }
+  h2 { margin:2.2cqi 0 1.5cqi }
+  h3 { margin:2.3cqi 0 1.3cqi }
+  .post-card { padding:.85cqi 0; font-size:.93em }
+  .topic-list li { padding:1cqi 0 }
+  .spk-card,.institution,.inno-card,.partner-card,.foreign li,.pn-card,.crisis-card { font-size:.94em; padding:.9cqi 0 }
+  th,td { padding:.66cqi .8cqi }
+  tr,.doc-header,p,.running,.tone-plot { break-inside:avoid }
+  .tone-plots { grid-template-columns:1fr 1fr; gap:3.2cqi }
+  .tone-plots:has(figure:only-child) {grid-template-columns:1fr}
+  .tone-row { font-size:8.5pt }
+  .tone-general .tone-row { font-size:8.4pt }
+  footer { display:none }
+  .sheet:first-child { font-size:9pt }
+  .sheet:first-child h3 { font-size:13.5pt; margin:1.7cqi 0 1.1cqi }
+  .doc-header { min-height:29cqi; gap:1cqi; padding-bottom:1.2cqi }
+  .doc-art { width:87% }
+  .doc-day { margin-bottom:.6cqi; font-weight:bold }
+  .lead h2 { font-size:14pt }
+  .lead { margin:2cqi 0 1.4cqi }
+  .post-card { display:block; padding:.62cqi 0; line-height:1.26; font-size:1em }
+  .post-card:before { margin-right:.7em }
+  .post-footer { margin-left:.6em }
+  .speaker-details { gap:.75cqi 2cqi }
+  .spk-person { gap:.55cqi; margin-bottom:.4cqi }
+  .spk-person[data-initials]:before { width:1.7em; height:1.7em }
+  .spk-card { line-height:1.26; padding:.65cqi 0 }
+  .speaker-comment .source:first-of-type { display:inline }
+  .spk-count { display:none }
+  .sheet:last-child { font-size:9.2pt }
+  .recommendation { margin:1.5cqi 0 0; break-inside:avoid }
+  .pn-card,.crisis-card { line-height:1.3 }
+  .tone-plots { padding-block:1.2cqi }
+  [contenteditable] { outline:0!important }
+}
+</style>
+</head>
+<body>
+<main class="page">
+<section class="sheet">
+  <div class="cover">
+    <div class="doc-date"><header class="doc-header">
+      <img class="doc-art" alt="" width="2172" height="724">
+      <div class="brand"><img class="doc-logo" alt="ДСНС"><div class="doc-org">Державний центр управління в надзвичайних ситуаціях</div></div>
+      <h1 class="doc-title">Щоденна аналітична довідка</h1>
+      <div><div class="doc-day"></div><div class="period"></div></div>
+    </header>
+    <div class="totals"></div></div>
+    <div class="stat media-mentions"><span>Згадок ДСНС у ЗМІ</span><strong class="card-val"></strong></div>
+  </div>
+  <div class="lead"><h2 class="section-title">Медійна присутність ДСНС</h2><p class="daily-topics"></p></div>
+  <div class="split">
+    <div class="topics"><h3>Теми дня</h3><ul class="topic-list"></ul><p class="note topic-note"></p></div>
+    <div class="stories"><h3 class="top5-label">П’ять подій у висвітленні ДСНС</h3><div class="events"></div></div>
+  </div>
+  <p class="note origin-note"></p>
+  <h3 class="speaker-heading">Ключові спікери</h3>
+  <div class="speaker-details"></div>
+  <p class="note page-note"></p>
+</section>
+<section class="sheet">
+  <h2 class="section-title">Технології та допомога партнерів</h2>
+  <p class="inno-summary"></p>
+  <h3>Рятувальні технології</h3>
+  <div class="technologies"></div>
+  <h3>Допомога рятувальникам</h3>
+  <div class="deliveries"></div>
+  <h3>Медіа та інформаційні ризики</h3>
+  <div class="foreign"></div>
+</section>
+<section class="sheet">
+  <h2 class="section-title">Платформи та тональність</h2>
+  <p class="platform-intro"></p>
+  <table class="sm-platforms" aria-label="Публікації за платформами">
+    <thead><tr><th scope="col">Платформа</th><th scope="col">Дописи</th><th scope="col">Останній допис</th><th scope="col">Взаємодії</th><th scope="col">Коментарі</th><th scope="col">Перегляди</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="sm-info note"></p>
+  <p class="reach note"></p>
+  <div class="tone-block">
+    <h3>Тон публікацій і ставлення до ДСНС</h3>
+    <div class="tone-plots"></div>
+    <p class="tone-note"></p>
+    <p class="tone-coverage"></p>
+    <p class="pn-empty"></p>
+  </div>
+  <h3>Репутаційні ризики та відгуки</h3>
+  <p class="pn-priority"></p>
+  <div class="responses"><div class="pn-col"></div><div class="pn-col"></div></div>
+  <div class="risks"></div>
+  <div class="recommendation"><strong>Рекомендація</strong><p></p></div>
+</section>
+</main>
+</body>
+</html>
