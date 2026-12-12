@@ -83,13 +83,15 @@ def dzen_layout_retry(source, health):
     """Recognize only an old, deterministic parser backoff in a verified cursor."""
     # A pre-upgrade redirect had no destination classification. Recheck
     # once with the new reader. Its login / challenge status then owns the hold.
-    if (health.get('collector_status') not in DZEN_PARSE_FAILURES | {'http_302'} or
+    if (health.get('collector_status') not in DZEN_PARSE_FAILURES | {'http_302','redirect_unverified'} or
             health.get('host_cooldown_until') or health.get('retry_after') or
             any(k in source for k in ('control_retry_delay','control_retry_limit','control_interval'))):
         return None
     when=health.get('last_checked_at')
     runs=health.get('consecutive_errors')
     attempt=health.get('engines',{}).get('yandex_public',{})
+    if health['collector_status']=='redirect_unverified' and attempt.get('last_error_type'):
+        return None  # The new reader has already evaluated this redirect.
     if (not when or type(runs) is not int or runs<1 or attempt.get('last_checked_at')!=when or
             attempt.get('last_status')!=health['collector_status']):
         return None
