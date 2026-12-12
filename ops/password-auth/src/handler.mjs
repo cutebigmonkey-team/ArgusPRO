@@ -162,7 +162,7 @@ export function createHandler({store, drive, sessionSecret, allowedOrigins, boot
         if (rateLimited(clientKey(request))) return json({error: 'Забагато спроб. Спробуйте за хвилину.'}, 429, headers);
         const body = await readJson(request);
         const identity = await store.authenticate(body.username, body.password);
-        if (!identity) return json({error: 'Невірний логін або пароль.'}, 401, headers);
+        if (!identity) return json({error: 'Неправильна електронна адреса або пароль.'}, 401, headers);
         const session = await createSession(identity);
         return json({
           authenticated: true,

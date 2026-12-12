@@ -1,5 +1,6 @@
 /** Durable auth store for Cloudflare D1. Passwords are hash+salt only. */
 import {hashPassword, normalizeUsername, validatePassword, TEMP_SECONDS} from './crypto.mjs';
+import {createMailboxDirectory} from './account-email.mjs';
 
 export const ACCOUNT = 'franchuk';
 
@@ -20,8 +21,9 @@ function mapUser(row) {
 }
 
 export class D1AuthStore {
-  constructor(db) {
+  constructor(db, {ownerEmail, ownerDigest} = {}) {
     this.db = db;
+    this.directory = createMailboxDirectory({db, ownerEmail, ownerDigest});
   }
 
   async load() {
@@ -81,9 +83,15 @@ export class D1AuthStore {
   }
 
   async authenticate(name, password) {
-    let username = '';
-    try { username = normalizeUsername(name); } catch { username = ''; }
-    const row = await this.db.prepare('select * from auth_users where username = ?').bind(username).first();
+    let row;
+    if (typeof name === 'string' && name.includes('@')) {
+      row = await this.directory.find(name);
+    } else {
+      // Preserve existing aliases and the canonical IDs used by active sessions.
+      let username = '';
+      try { username = normalizeUsername(name); } catch { username = ''; }
+      row = await this.db.prepare('select * from auth_users where username = ?').bind(username).first();
+    }
     const salt = row?.salt ? Buffer.from(row.salt, 'base64') : Buffer.alloc(16);
     const expected = row?.hash ? Buffer.from(row.hash, 'base64') : Buffer.alloc(32);
     const {verifyPassword} = await import('./crypto.mjs');

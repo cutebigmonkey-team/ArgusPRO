@@ -1083,7 +1083,7 @@ passwordPanel.addEventListener('submit', async event => {
   const current = generation;
   syncLoginButtons();
   passwordError.textContent = '';
-  startLoginWait('password', 'Вхід за логіном', drive.AUTH_TIMEOUT_MS);
+  startLoginWait('password', 'Вхід за електронною адресою', drive.AUTH_TIMEOUT_MS);
   try {
     const username = document.getElementById('login-username').value;
     const result = await drive.passwordSignIn(
@@ -1479,7 +1479,7 @@ startLoginWait('boot', 'Підключення входу', drive.GSI_TIMEOUT_MS
 syncLoginButtons();
 drive.prepareSignIn().then(() => {stopLoginWait('boot'); syncLoginButtons();}).catch(e => {
   stopLoginWait('boot');
-  if(canUsePassword()) error.textContent = e.message + ' Можна увійти за логіном.';
+  if(canUsePassword()) error.textContent = e.message + ' Можна увійти за електронною адресою та паролем.';
   else error.textContent = e.message;
   syncLoginButtons();
 });

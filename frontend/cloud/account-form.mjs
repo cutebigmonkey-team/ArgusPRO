@@ -57,7 +57,6 @@ export function mountAccountForm(document, send) {
       body.code = byId('account-code').value;
       body.password = byId('account-password').value;
       if (purpose === 'register') {
-        body.username = byId('account-username').value;
         body.organization = byId('account-organization').value;
       }
     }
@@ -65,7 +64,7 @@ export function mountAccountForm(document, send) {
     email.readOnly = true;
     status.textContent = requesting ? 'Надсилаємо запит…' : 'Перевіряємо код…';
     try {
-      const result = await send(purpose, requesting ? 'request' : 'confirm', body);
+      await send(purpose, requesting ? 'request' : 'confirm', body);
       if (current !== revision) return;
       if (requesting) {
         status.textContent = purpose === 'register' ? 'Якщо ця адреса ще не зареєстрована, на неї надійде код. Він діє 15 хвилин.' :
@@ -74,9 +73,9 @@ export function mountAccountForm(document, send) {
       } else {
         close();
         methods.hidden = false;
-        byId('login-username').value = result.username;
+        byId('login-username').value = address;
         byId('password-availability').textContent = purpose === 'register' ?
-          'Обліковий запис створено. Увійдіть зі своїм паролем.' : 'Пароль змінено. Увійдіть із новим паролем.';
+          'Обліковий запис створено. Увійдіть за електронною адресою та паролем.' : 'Пароль змінено. Увійдіть із новим паролем.';
         byId('login-password-input').value = '';
         byId('login-password-input').focus();
       }

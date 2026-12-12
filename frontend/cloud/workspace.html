@@ -37,8 +37,8 @@
       <h2>Вхід до робочого простору</h2>
       <form id="login-password" method="post">
         <fieldset id="password-fields" aria-describedby="password-availability password-login-error">
-          <label for="login-username">Логін</label>
-          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="Введіть логін" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" required></div>
+          <label for="login-username">Електронна пошта</label>
+          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="name@dsns.gov.ua" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
           <label for="login-password-input">Пароль</label>
           <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
           <button id="signin-password" disabled type="submit" class="login-submit">Увійти <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
@@ -71,8 +71,6 @@
           <fieldset id="account-registration" hidden disabled>
             <label for="account-organization">Організація ДСНС</label>
             <div class="login-input-wrap"><input id="account-organization" name="organization" autocomplete="organization" maxlength="160" required></div>
-            <label for="account-username">Логін</label>
-            <div class="login-input-wrap"><input id="account-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="64" required></div>
           </fieldset>
           <label for="account-password">Новий пароль (16–128 символів)</label>
           <div class="login-input-wrap"><input id="account-password" name="password" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="account-password">Показати</button></div>
