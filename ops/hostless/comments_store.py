@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from drive_store import encoded
 from comment_schedule import delay, retry_seconds
-from comment_priority import topic_priority, page_priority
+from comment_priority import topic_priority, page_priority, staff_statement
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
 PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit',
@@ -105,6 +105,7 @@ def normalize(post,row,now):
         collected_at=iso(now),likes=row.get('likes') if type(row.get('likes')) is int else None,
         reply_count=row.get('reply_count') if type(row.get('reply_count')) is int else None,
         sentiment='unknown',collection_status='partial')
+    if post.get('staff_statement') is True:value['staff_statement']=True
     if provider:value['collection_provider']=provider
     if media:value['media']=media
     return value
@@ -259,6 +260,9 @@ class Comments:
                         context=' '.join(str(post.get(k) or '') for k in ('source_name','origin'))
                         body=' '.join(str(post.get(k) or '') for k in ('title','text'))
                         rank=topic_priority(body,context)
+                        if staff_statement(body):
+                            value['staff_statement']=True
+                            rank=max(rank,1)
                         if rank:value['dsns_post_priority']=rank
                         for field in ('public_comments','instagram_comments'):
                             if value.get(field):

@@ -19,6 +19,15 @@ class DurableSchedule(unittest.TestCase):
         self.post=dict(id='live',platform='telegram',source_id='s',url='https://t.me/channel/1',published_at=iso(self.now))
         self.c.sync([self.post])
 
+    def test_staff_statement_before_excerpt(self):
+        from comments_store import normalize
+        self.c.sync([dict(self.post,id="speech",text="а"*650+" Рятувальник ДСНС пояснив рішення")])
+        post=json.loads(self.job("speech")["post"])
+        self.assertEqual(post["dsns_post_priority"],1)
+        reply=normalize(post,dict(id="a",text="Дякую!"),self.now)
+        self.assertTrue(reply["staff_statement"])
+        self.assertEqual(len(reply["post_text"]),600)
+
     def job(self,id='live'):
         return self.db.execute('SELECT * FROM comment_jobs WHERE id=?',(id,)).fetchone()
 
