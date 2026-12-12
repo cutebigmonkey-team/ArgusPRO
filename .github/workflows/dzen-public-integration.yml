@@ -33,12 +33,15 @@ jobs:
               assert u.scheme=='https' and u.netloc=='dzen.ru' and set(headers)<={'User-Agent','Accept','Accept-Encoding','Cookie'}
               if 'Cookie' in headers:
                   assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
-              return live(url,headers,timeout)
+              response=None
+              result=live(url,headers,timeout)
+              return result
           http_pool.request=observed
           verified=0
           registry=json.loads(Path("public-news-publishers.json").read_bytes())
-          subset={'id/6284b4ae87757c1460114d32','anna-news.info','tsargrad.tv','istorik115','gtrkgorny','news.ru'}
+          subset={'malkevich_media','anna-news.info','tsargrad.tv','gtrkgorny','news.ru'}
           from run import error_code
+          registry=[dict(platform='yandex', name='Media', id='public-candidate', origin='general',url='https://dzen.ru/malkevich_media')]+registry
           for source in registry:
               home=source['url']
               if source['platform']!='yandex' or home.split('dzen.ru/')[-1] not in subset:continue
@@ -69,6 +72,12 @@ jobs:
                           doc=meta['publishersResponse']['data']['data']
                           pub=doc['publication']
                           content=pub.get('content') or {}
+                          contentState=(content.get('articleContent') or {}).get('contentState')
+                          text=json.loads(contentState).get('draftJsState',{}).get('blocks',[]) if contentState else []
+                          import datetime
+                          sec=int(pub['publishTime'])/1000-int(card['publicationDate'])
+                          directives=','.join([node.get('content','') for node in page.select('meta[name="robots" i],meta[name="yandex" i]')]).lower()
+                          print("DZEN flags", [k for k in ['noindex','noarchive','nosnippet','noai','nofollow','none'] if k in directives], "delta",round(sec,3), "text",sum(len(b.get('text','')) for b in text), "detail hidden", bool(pub.get('isBanned') or pub.get('darkPost') or pub.get('premiumTariffs') or doc['publisher'].get('isBanned') or doc.get('isModerationMode')))
                           print("DZEN article", "article/micro/indexed/brief",bool(doc.get('isArticle')),bool(doc.get('isMicroPost')),bool(doc.get('isIndexable')),bool(doc.get("isBrief")), "IDs",pub.get('id')==card.get('id'),pub.get('itemId')==card.get('itemId'),doc['publisher']['id']==pub['publisherId']==card['source']['id'],"time",dzen.public_date(pub.get('publishTime'))==dzen.public_date(card.get('publicationDate')),'paid',bool(pub.get('premiumTariffs')), 'fields',[k for k in content if re.fullmatch('[a-zA-Z]{2,33}',k)])
                       if 'videoMetaResponse' in meta:
                           vid=meta['videoMetaResponse']
