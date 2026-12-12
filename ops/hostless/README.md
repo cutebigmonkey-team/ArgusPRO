@@ -83,16 +83,21 @@ Rollback: stop Hostless first, confirm it stopped, then restore old writers.
 Leave the durable pending package for replay; do not discard the state database.
 
 
-### Optional native public comment cadence
+### Native public comment cadence
 
-Set `ARGUS_PUBLIC_COMMENT_POLLING=1` on the existing continuous Hostless worker to
-let its supervisor check for already-due native public comment jobs every 15
-seconds, separate from fenced Drive maintenance. The fast path is off by default
-and uses the same one child, 15-second launch throttle, existing per-post due times
-and upstream Retry-After. It considers only Telegram, YouTube, RSS, WordPress and
-Reddit, passes no provider/official credentials, and does not increase Apify or
-Oracle attempts. It pauses during Drive maintenance, recovery, shutdown, or
-memory/database pressure. Archive publication remains on its normal cadence.
+The supervisor checks already-due public Threads, Telegram, YouTube, RSS and
+WordPress discussions every 15 seconds by default. Set ARGUS_PUBLIC_COMMENT_POLLING=0
+to disable extra turns. An explicit value of 1 keeps the existing Reddit opt-in.
+There is one shared child. The fast path passes no provider credentials and pauses
+before and during maintenance, during recovery or shutdown and under memory or
+database pressure. Publication remains on the regular Drive schedule. Provider
+budgets, access restrictions and upstream Retry-After still apply.
+
+Priority turns favor leadership and service discussions, breaking ties in favor
+of Threads. They alternate with regular turns. Matching replies can promote an
+otherwise unrelated discussion. New page descriptors include a dsns_priority
+map of platform to highest matching reply tier (1 for service, 2 for leadership).
+It is a loading hint only. Archived pages and their digests remain unchanged.
 
 `comments_started` with `poll_mode: public_supervisor` confirms a fast-path launch
 only. Compare `comments_checked` with the verified private comments catalog/page

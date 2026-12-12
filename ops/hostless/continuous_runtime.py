@@ -454,7 +454,7 @@ def run(w):
         w.emit('runtime_recovery_completed')
         next_metrics=0
         last_cycle_end=int(time.time())//300*300
-        public_comment_polling=os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')=='1'
+        public_comment_polling=os.getenv('ARGUS_PUBLIC_COMMENT_POLLING','1')=='1'
         def can_poll_public_comments():
             memory=__import__('memory')
             if getattr(feed,'invalid',False) or memory.pressure_level()[0]!='ok' or not memory.can_admit(kind='light'):
@@ -476,7 +476,9 @@ def run(w):
                     schedule.sync(shared['catalog'],shared['state'],
                                   {r['platform'] for r in shared['registry']['collectors'] if r['enabled']})
                     shared['refresh']=False
-                if public_comment_polling:
+                # A fast poll shares the child and a 15s launch throttle with
+                # maintenance. Leave that interval free for all other platforms.
+                if public_comment_polling and loop.next_maintenance-loop.clock()>15:
                     comments.poll_public(can_poll_public_comments,maintenance_active=loop.kind=='maintenance',
                                          stopping=loop.stopping)
                 now=time.monotonic()
