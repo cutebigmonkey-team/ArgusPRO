@@ -7,7 +7,7 @@ permissions:
 jobs:
   public-reader:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check beautifulsoup4==4.14.3 protego==0.7.0 feedparser==6.0.12 urllib3==2.8.0
-      - name: Validate coverage of the registered public channels once without writing to the archive
+      - name: Check one registered public channel without writing to the archive
         working-directory: ops/collect
         run: |
           python - <<'PY'
@@ -28,63 +28,28 @@ jobs:
           import time,depth
           from urllib.parse import urlsplit
           live = http_pool.request
-          def observed(url,headers,timeout):
+          def observed(url,headers,timeout,*,response_headers=None):
               u=urlsplit(url)
               assert u.scheme=='https' and u.netloc=='dzen.ru' and set(headers)<={'User-Agent','Accept','Accept-Encoding','Cookie'}
               if 'Cookie' in headers:
                   assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
-              response=None
-              result=live(url,headers,timeout)
-              return result
+              return live(url,headers,timeout,response_headers=response_headers)
           http_pool.request=observed
           verified=0
           registry=json.loads(Path("public-news-publishers.json").read_bytes())
-          subset={'malkevich_media','anna-news.info','tsargrad.tv','gtrkgorny','news.ru'}
-          from run import error_code
-          registry=[dict(platform='yandex', name='Media', id='public-candidate', origin='general',url='https://dzen.ru/malkevich_media')]+registry
-          for source in registry:
-              home=source['url']
-              if source['platform']!='yandex' or home.split('dzen.ru/')[-1] not in subset:continue
-              print("DZEN source",home)
-              try:
-                  depth.source_deadline.set(time.monotonic()+50)
-                  get=dzen.reader(home)
-                  profile=get(home)
-                  data=dzen.public_data(profile)
-                  export=data.get('exportResponse') or {}
-                  owner=(export.get('channel') or {}).get('source') or {}
-                  cards=list(dzen.public_cards(export))
-                  evidence={}
-                  links=list(dzen.channel_links(home,data,evidence))
-                  groups={}
-                  for card in cards:
-                      link=dzen.public_link(card['link'])
-                      kind=next((s for s in ('/video/watch/','/shorts/','/a/','/b/','/media/','/story/') if s in link),'other')
-                      groups[kind]=groups.get(kind,0)+1
-                  print("DZEN cards",len(cards),len(links),groups,"page owner",dzen.public_link(owner.get('feed_link'))==home,'id',home.endswith('/'+str(owner.get('publisher_id'))),'alias',sum(1 for c in cards if c.get('source',{}).get('id')==owner.get('publisher_id')))
-                  for url in links[:2]:
-                      card=evidence[url]
-                      page=get(url)
-                      meta=dzen.public_data(page)
-                      canonical=page.select_one('link[rel=canonical][href]')
-                      print("DZEN link",url.split('/')[3],"canonical",bool(canonical and canonical['href'].rstrip('/')==url),"verified",bool(dzen.verified_article(source,home,url,page,card)),"article",'publishersResponse' in meta,"video",'videoMetaResponse' in meta)
-                      if 'publishersResponse' in meta:
-                          doc=meta['publishersResponse']['data']['data']
-                          pub=doc['publication']
-                          content=pub.get('content') or {}
-                          contentState=(content.get('articleContent') or {}).get('contentState')
-                          text=json.loads(contentState).get('draftJsState',{}).get('blocks',[]) if contentState else []
-                          import datetime
-                          sec=int(pub['publishTime'])/1000-int(card['publicationDate'])
-                          directives=','.join([node.get('content','') for node in page.select('meta[name="robots" i],meta[name="yandex" i]')]).lower()
-                          print("DZEN flags", [k for k in ['noindex','noarchive','nosnippet','noai','nofollow','none'] if k in directives], "delta",round(sec,3), "text",sum(len(b.get('text','')) for b in text), "detail hidden", bool(pub.get('isBanned') or pub.get('darkPost') or pub.get('premiumTariffs') or doc['publisher'].get('isBanned') or doc.get('isModerationMode')))
-                          print("DZEN article", "article/micro/indexed/brief",bool(doc.get('isArticle')),bool(doc.get('isMicroPost')),bool(doc.get('isIndexable')),bool(doc.get("isBrief")), "IDs",pub.get('id')==card.get('id'),pub.get('itemId')==card.get('itemId'),doc['publisher']['id']==pub['publisherId']==card['source']['id'],"time",dzen.public_date(pub.get('publishTime'))==dzen.public_date(card.get('publicationDate')),'paid',bool(pub.get('premiumTariffs')), 'fields',[k for k in content if re.fullmatch('[a-zA-Z]{2,33}',k)])
-                      if 'videoMetaResponse' in meta:
-                          vid=meta['videoMetaResponse']
-                          print("DZEN video", "paid",bool(vid.get('video',{}).get('isPremium')),bool((vid.get('premium') or {}).get('tariffs')),"description",bool(vid.get('description')), "channel",dzen.public_link(vid['source'].get('feedLink'))==home,"id",url.endswith('/'+str(vid.get('publicationObjectId'))),"title",bool(vid.get('title')),"public-date",bool(dzen.public_date(vid.get('publicationDate'))))
-              except Exception as err:
-                  status=error_code(err)
-                  print("DZEN result",status)
-                  if status not in ('timeout','unverified_markup','http_404','network_error'):break
-              time.sleep(3)
+          for home in ('https://dzen.ru/anna-news.info','https://dzen.ru/tsargrad.tv','https://dzen.ru/news.ru','https://dzen.ru/gtrkgorny','https://dzen.ru/malkevich_media','https://dzen.ru/ukraina.ru'):
+              source=next(r for r in registry if r['url']==home and r['platform']=='yandex')
+              started=time.monotonic()
+              depth.source_deadline.set(started+45)
+              rows,status,_=dzen.collect(source,1)
+              print("DZEN",home,status,len(rows),round(time.monotonic()-started,1))
+              for row in rows:
+                  assert row['source_id']==source['id'] and row['source_url']==home
+                  assert row['published_at'] and row['text'].strip() and re.fullmatch('https://dzen[.]ru/(a/|b/|video/watch/)[A-Za-z0-9_-]+',row['post_url'])
+                  assert not any(k in json.dumps(row) for k in ['zen_sso_checked=','zen_vk_sso_checked=','is_autologin_ya='])
+                  print("DZEN original",row['published_at'],'characters',len(row['text']),'truncated',row['text_may_be_truncated'])
+                  verified+=1
+              if status in {'login_required','http_429','http_403','robots_denied','challenge_required'}:break
+              time.sleep(2)
+          assert verified>0
           PY

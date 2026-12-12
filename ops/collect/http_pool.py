@@ -23,6 +23,8 @@ def request(url,headers,timeout,*,response_headers=None):
         if metrics is not None:metrics['bytes']+=len(body)
         if response_headers is not None:
             response_headers.update({k.lower():v for k,v in response.headers.items() if k.lower() in ('etag','last-modified')})
+            if 'x-robots-tag' in response_headers:
+                response_headers['x-robots-tag']=response.headers.get('X-Robots-Tag','')
         if len(body)>MAX_BODY:raise ValueError('response_too_large')
         if response.status>=300:
             raise urllib.error.HTTPError(url,response.status,'HTTP response',response.headers,io.BytesIO(body[:65536]))
