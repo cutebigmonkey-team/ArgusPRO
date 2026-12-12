@@ -117,6 +117,26 @@ jobs:
                               info('doc.'+k,obj)
                               if obj.get('blocks'):
                                   info('doc.block',obj['blocks'][0])
+                      body=(pub.get('content') or {}).get('articleContent')
+                      teaser=(pub.get('content') or {}).get('preview')
+                      info('ARTICLE_BODY',body)
+                      info('PREVIEW',teaser)
+                      if isinstance(body,dict):
+                          for k in names(body):
+                              val=body[k]
+                              print('DZEN article item',k,form(val))
+                              if isinstance(val,str) and val.startswith(('{','[')):
+                                  try:val=json.loads(val)
+                                  except:continue
+                              if isinstance(val,dict) and 'blocks' in val:val=val['blocks']
+                              if isinstance(val,list) and val:
+                                  info('BLOCK',val[0])
+                                  print('DZEN text blocks',sum(1 for row in val if isinstance(row,dict) and isinstance(row.get('text'),str) and row.get('text').strip()))
+                      print('DZEN publisher match',author.get('nickname')==home.split('/')[-1],author.get('id')==owner_id, pub.get('publisherId')==owner_id)
+                      print('DZEN publication match',[(k,m) for k in ('id','itemId','publisherItemId') for m in ('id','itemId') if pub.get(k) and pub[k]==card_reference.get(m)], 'times match',pub.get('publishTime')//1000==int(card_reference.get('publicationDate')),pub.get('publishTime')==int(card_reference.get('publicationDate')))
+                      marks(doc['accessData'],names(doc['accessData']))
+                      marks(pub,['isBanned','darkPost'])
+                      marks(author,['isBanned','isPremium'])
                   v=data.get('videoMetaResponse')
                   if v:
                       marks(v,('publicationDate','premium','description','title','publisherId','publicationObjectId','hasDescription','creationTime','isDmcaMusicCopyright'))
@@ -129,7 +149,7 @@ jobs:
           http_pool.request=observed
           import time,depth
           from run import error_code
-          for page_name in ('https://dzen.ru/drobnitski_channel','https://dzen.ru/ukraina.ru'):
+          for page_name in ('https://dzen.ru/ukraina.ru',):
               home=page_name
               source=next(r for r in json.loads(Path("public-news-publishers.json").read_bytes()) if r['url']==home and r['platform']=='yandex')
               depth.source_deadline.set(time.monotonic()+64)
@@ -140,6 +160,9 @@ jobs:
                   print('DZEN publisher confirmed links',len(links))
                   candidate=next((u for u in links if ('/video/watch/' if 'drobnitski' in home else '/a/') in u),None)
                   if candidate:
+                      channel_data=dzen.public_data(feed)['exportResponse']
+                      owner_id=channel_data['channel']['source']['publisher_id']
+                      card_reference=next(i for i in dzen.public_cards(channel_data) if dzen.public_link(i['link'])==candidate)
                       page=get(candidate)
                       item=dzen.verified_article(source,home,candidate,page)
                       print('DZEN result verified',bool(item),'public timestamp',bool(item and item.get('published_at')),'author',bool(item and item['source_url']==home),'post',item['post_url'] if item else '-',item['published_at'] if item else '-')
