@@ -225,7 +225,7 @@ def timestamp(value):
 def article(source, url, title, body, stamp):
     from run import post
     key = 'yandex:' + sha256(url.encode()).hexdigest()
-    text = '\n\n'.join(dict.fromkeys([title.strip(),body.strip()]))
+    text = '\n\n'.join(dict.fromkeys(v for v in (title.strip(),body.strip()) if v))
     item = post(source,key,url,text,stamp)
     item.update(capture_mode='dzen_public',
                 text_may_be_truncated=len(item['text']) < len(text) or text.endswith(('…','...')))
@@ -389,7 +389,10 @@ def article_blocks(source,url,response,card):
     if (not isinstance(pub,dict) or not isinstance(author,dict)
             or author.get('isBanned') or pub.get('isBanned') or pub.get('darkPost')
             or pub.get('premiumTariffs')!=[] or pub.get('publisherId')!=author.get('id')
-            or pub.get('publisherId')!=card['source']['id'] or public_link(card.get('link'))!=url):
+            or not isinstance(card.get('source'),dict) or not card['source'].get('id')
+            or pub.get('publisherId')!=card['source']['id'] or public_link(card.get('link'))!=url
+            or not pub.get('id') or pub['id']!=card.get('id')
+            or not pub.get('itemId') or pub['itemId']!=card.get('itemId')):
         return None
     stamp=public_date(pub.get('publishTime'))
     if not stamp or stamp!=public_date(card.get('publicationDate')):
@@ -406,6 +409,8 @@ def article_blocks(source,url,response,card):
             state=json.loads(state)
         except (ValueError,RecursionError):
             return None
+    if isinstance(state,dict) and 'draftJsState' in state:
+        state=state['draftJsState']
     blocks=state.get('blocks') if isinstance(state,dict) else None
     if not isinstance(blocks,list) or len(blocks)>5000:
         return None
@@ -421,7 +426,7 @@ def article_blocks(source,url,response,card):
         return None
     if lines[0]==title.strip():
         title=''
-    return article(source,url,title or lines[0],'\n\n'.join(lines if title else lines[1:]),stamp)
+    return article(source,url,title,'\n\n'.join(lines),stamp)
 
 
 def verified_article(source,home,url,detail,card=None):
