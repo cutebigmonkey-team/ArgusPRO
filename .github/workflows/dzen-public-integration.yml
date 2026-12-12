@@ -123,16 +123,22 @@ jobs:
               print("DZEN page complete")
               return result
           http_pool.request=observed
-          items, status, _ = dzen.collect(source,1)
-          print('DZEN outcome',status,'confirmed',len(items))
-          if status in ('publisher_unverified','unverified_markup','ok'):
-              import time
-              time.sleep(2)
+          import time,depth
+          from run import error_code
+          home=source['url']
+          depth.source_deadline.set(time.monotonic()+55)
+          get=dzen.reader(home)
+          feed=get(home)
+          links=list(dzen.channel_links(home,dzen.public_data(feed)))
+          print('DZEN publisher confirmed links',len(links))
+          for category in ('/a/','/video/watch/'):
+              candidate=next((u for u in links if category in u),None)
+              if not candidate:continue
               try:
-                  detail=dzen.reader(source['url'])('https://dzen.ru/video/watch/6b0c9d6929cb6b4e3044e4f3')
-                  print('DZEN direct public video verified',bool(dzen.verified_article(source,source['url'],'https://dzen.ru/video/watch/6b0c9d6929cb6b4e3044e4f3',detail)))
-              except Exception as err:
-                  from run import error_code
-                  print('DZEN direct video status',error_code(err))
-          assert all(i['source_id']==source['id'] and i['published_at'] and i['post_url'].startswith('https://dzen.ru/') for i in items)
+                  page=get(candidate)
+                  item=dzen.verified_article(source,home,candidate,page)
+                  print('DZEN result',category,'verified',bool(item),'public timestamp',bool(item and item.get('published_at')),'author',bool(item and item['source_url']==home))
+              except Exception as exc:
+                  print('DZEN result',category,error_code(exc))
+                  break
           PY

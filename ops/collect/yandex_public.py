@@ -1,6 +1,7 @@
 """Public Dzen publisher feeds, without scripts or sessions."""
 from datetime import datetime, timezone
 from hashlib import sha256
+from itertools import chain
 import json
 import re
 import time
@@ -256,6 +257,85 @@ def ref_url(value):
     return value if isinstance(value,str) else ''
 
 
+def public_data(soup):
+    """Inspect the publisher's server-rendered JSON as data. Never run JS."""
+    for node in soup.find_all('script',src=False,limit=100):
+        raw=node.string or ''
+        if len(raw)>4*1024**2 or '"ssrData"' not in raw:
+            continue
+        for match in re.finditer(r'\b(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',raw):
+            try:
+                obj,end=json.JSONDecoder().raw_decode(raw,match.start(1))
+            except (ValueError,RecursionError):
+                continue
+            if (isinstance(obj,dict) and isinstance(obj.get('ssrData'),dict)
+                    and raw[end:].lstrip().startswith(')')):
+                return obj['ssrData']
+    return {}
+
+
+def public_link(value):
+    if not isinstance(value,str) or len(value)>2048 or any(ord(c)<=32 for c in value):
+        return None
+    if value.startswith('/') and not value.startswith('//'):
+        value='https://dzen.ru'+value
+    if not value.startswith('https://dzen.ru/'):
+        return None
+    return value.split('?',1)[0].split('#',1)[0].rstrip('/')
+
+
+def public_date(value):
+    if isinstance(value,str) and re.fullmatch('[0-9]{10}|[0-9]{13}',value):
+        value=int(value)
+    if type(value) is int and 1_000_000_000_000<=value<10_000_000_000_000:
+        value=value//1000
+    if type(value) is int and 1_000_000_000<=value<10_000_000_000:
+        value=datetime.fromtimestamp(value,timezone.utc).isoformat()
+    return timestamp(value)
+
+
+def public_cards(export):
+    feed=export.get('feedData') or {}
+    if not isinstance(feed,dict) or not isinstance(feed.get('items'),list):
+        return
+    count=0
+    for block in feed['items'][:80]:
+        if not isinstance(block,dict):
+            continue
+        entries=block.get('items')
+        for card in entries[:80] if isinstance(entries,list) else [block]:
+            if isinstance(card,dict) and public_link(card.get('link')):
+                yield card
+                count+=1
+                if count>=200:
+                    return
+
+
+def channel_links(home, data):
+    export=data.get('exportResponse')
+    if not isinstance(export,dict):
+        return
+    channel=export.get('channel')
+    owner=channel.get('source') if isinstance(channel,dict) else None
+    if not isinstance(owner,dict) or public_link(owner.get('feed_link'))!=home:
+        return
+    publisher_id=owner.get('publisher_id')
+    if not isinstance(publisher_id,str) or not re.fullmatch('[0-9a-f]{24}',publisher_id):
+        return
+    matches={}
+    for item in public_cards(export):
+        author=item.get('source')
+        if (not isinstance(author,dict) or public_link(author.get('link'))!=home
+                or author.get('id')!=publisher_id or item.get('isPremium') is not False
+                or any(item.get(k) for k in ('isPromoPublication','isNativeAds','isArchive'))):
+            continue
+        link=public_link(item['link'])
+        if not re.fullmatch(r'https://dzen\.ru/(?:(?:a|b)/[A-Za-z0-9_-]{6,220}|video/watch/[a-f0-9]{24})',link):
+            continue
+        matches[link]=public_date(item.get('publicationDate')) or ''
+    yield from sorted(matches,key=matches.get,reverse=True)
+
+
 def candidates(soup):
     for link in soup.select('main a[href],article a[href]', limit=200):
         yield link['href']
@@ -270,12 +350,31 @@ def candidates(soup):
         yield link['href']
 
 
+def video_caption(source,home,url,meta):
+    author=meta.get('source')
+    video=meta.get('video')
+    if (not isinstance(author,dict) or not isinstance(video,dict) or video.get('isPremium')
+            or author.get('isBanned') or meta.get('isDmcaMusicCopyright')
+            or public_link(meta.get('link'))!=url or meta.get('publicationObjectId')!=url.rsplit('/',1)[1]
+            or public_link(author.get('feedLink'))!=home):
+        return None
+    stamp=public_date(meta.get('publicationDate'))
+    title,body=meta.get('title'),meta.get('description')
+    if (not stamp or not isinstance(body,str) or not body.strip() or not isinstance(title,str)
+            or not title.strip()):
+        return None
+    return article(source,url,title,body,stamp)
+
+
 def verified_article(source,home,url,detail):
     target = detail.select_one('link[rel=canonical][href]')
     if not target or target['href'].rstrip('/') != url:
         return None
     rubric = home.startswith('https://dzen.ru/news/rubric/')
     video = '/video/watch/' in url
+    data=public_data(detail)
+    if video and isinstance(data.get('videoMetaResponse'),dict):
+        return video_caption(source,home,url,data['videoMetaResponse'])
     for obj in structured(detail):
         if video and obj.get('@type') != 'VideoObject':
             continue
@@ -315,8 +414,9 @@ def dzen(source, home, soup, get):
     if not canonical or publisher_url(canonical['href']) != home:
         raise ValueError('publisher_unverified')
     seen = set()
-    for href in candidates(soup):
-        if not href or len(href)>2048:
+    supplied=channel_links(home,public_data(soup))
+    for href in chain(supplied,candidates(soup)):
+        if not isinstance(href,str) or not href or len(href)>2048:
             continue
         try:
             url = urljoin(home,href).split('?')[0].split('#')[0].rstrip('/')
