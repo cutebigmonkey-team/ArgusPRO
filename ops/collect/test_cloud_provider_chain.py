@@ -217,6 +217,30 @@ class CloudProviderChainTests(unittest.TestCase):
         run_actor.assert_not_called()
         self.assertEqual(attempt['status'], 'skipped_platform_policy')
 
+    def test_budget_pause_routes_to_free_provider_without_paid_lookup(self):
+        env={**self.base_env,'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'vk',
+             'ARGUS_APIFY_BUDGET_PAUSE':'vk','ARGUS_APIFY_TOKEN':'fixture'}
+        src={'platform':'vk','id':'v','url':'https://vk.com/club123'}
+        providers=[('apify','https://api.apify.com/v2','fixture'),
+                   ('crawlee_cloud','https://example.invalid/v2','fixture')]
+        proof={'canonical_key':'vk:-123_456','post_url':'https://vk.com/wall-123_456'}
+        async def free(name,base,token,sources,limit,**kwargs):
+            self.assertEqual(name,'crawlee_cloud')
+            return {'v':[proof]},dict(tool=name,provider=name,platform='vk',posts=1,status='ok')
+        with patch.dict(os.environ,env), patch.object(chain,'provider_order',return_value=providers), \
+                patch.object(chain,'try_provider',side_effect=free) as route, \
+                patch.object(chain,'_monthly_usage_usd') as usage,patch.object(chain,'_apify_reserve') as reserve:
+            rows,status,attempts=asyncio.run(chain.collect_batch([src],3))
+            self.assertEqual((status,rows['v']),('ok',[proof]))
+            self.assertEqual([a['status'] for a in attempts],['provider_budget_hold','ok'])
+            self.assertEqual(route.await_count,1)
+            usage.assert_not_called()
+            reserve.assert_not_called()
+            # A second alias pointing to the same paid endpoint is not free.
+            providers[-1]=('crawlee_cloud','https://api.apify.com/v2','fixture')
+            rows,status,_=asyncio.run(chain.collect_batch([src],3))
+            self.assertEqual((rows['v'],status,route.await_count),([],'provider_budget_hold',1))
+
     def test_apify_budget_blocks_secondary_provider(self):
         source = {'platform': 'ok', 'id': 'ok1', 'url': 'https://ok.ru/group/1/topic/2'}
         env = {

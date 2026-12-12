@@ -179,6 +179,26 @@ class DurableSchedule(unittest.TestCase):
                 fetch.assert_not_called()
                 reserve.assert_not_called()
 
+    def test_dedicated_profile_slot_cannot_submit_again_when_ticket_expires(self):
+        from unittest.mock import patch
+        import brightdata_live
+        key='independent-example-key'
+        sources=[dict(source(i,'x'),url='https://x.com/desk'+str(i)) for i in range(3)]
+        self.queue.sync({'sources':sources},{},{'x'})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(brightdata_live,'PENDING',Path(tmp)/'jobs'), \
+             patch.dict('os.environ',{'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_CLOUD_PROVIDERS':'1',
+                                       'ARGUS_BRIGHTDATA_KEY':key},clear=True):
+            brightdata_live._save_ticket(sources[-1],key,'sd_fixture1234')
+            lease,=self.queue.claim(1000,limit=1,classes={'regular'},platforms={'x'},pace=True,public_profile=True)
+            self.assertEqual(lease['id'],'2')
+            self.assertTrue(lease.get('_snapshot_only'))
+            brightdata_live._save_ticket(sources[-1],key,None)
+            with patch.object(brightdata_live,'reserve') as reserve, patch.object(brightdata_live,'fetch') as fetch:
+                self.assertEqual(brightdata_live.read(lease,key,brightdata_live.time.monotonic()+45),
+                                 ([], 'snapshot_unavailable'))
+                fetch.assert_not_called()
+                reserve.assert_not_called()
+
     def test_primary_actor_latency_charged_once_per_eligible_live_batch(self):
         from unittest.mock import patch
         flags={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',

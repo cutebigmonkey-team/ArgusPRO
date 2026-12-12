@@ -55,6 +55,46 @@ class LivePrimaryBatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(row['record']['source_id']==row['token'] for row in rows))
         return {row['token']:row for row in rows}
 
+    async def test_unfinished_profile_job_cannot_fall_through_to_another_reader(self):
+        import brightdata_live as profiles
+        source=dict(id='desk',platform='instagram',url='https://www.instagram.com/newsdesk',_lease_token='desk')
+        for status in ('timeout','network_error','http_429','http_503'):
+            with patch.dict(os.environ,{'ARGUS_CLOUD_PLATFORMS':'instagram','ARGUS_BRIGHTDATA_KEY':'fixture'}), \
+                 patch.object(profiles,'read',return_value=([],status)), \
+                 patch.object(profiles,'pending',return_value='sd_examplefixture'), \
+                 patch.object(run,'collect_source',return_value=([],'robots_denied',[])) as fallback:
+                row=(await self.poll([source]))['desk']['record']
+                fallback.assert_not_awaited()
+                self.assertEqual(row['status'],status)
+                self.assertEqual([a['tool'] for a in row['attempts']],['brightdata'])
+                self.reserve.assert_not_called()
+
+    async def test_ordinary_profile_failure_without_a_ticket_preserves_existing_reader(self):
+        import brightdata_live as profiles
+        source=dict(id='desk',platform='x',url='https://x.com/newsdesk',_lease_token='desk')
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PLATFORMS':'x','ARGUS_BRIGHTDATA_KEY':'fixture'}), \
+             patch.object(profiles,'read',return_value=([],'timeout')), \
+             patch.object(profiles,'pending',return_value=None), \
+             patch.object(run,'collect_source',return_value=([],'robots_denied',[])) as fallback:
+            row=(await self.poll([source]))['desk']['record']
+            fallback.assert_awaited_once()
+            self.assertEqual(row['status'],'robots_denied')
+
+    async def test_profile_rate_limit_reaches_the_source_receipt_without_another_provider(self):
+        from urllib.error import HTTPError
+        import brightdata_live as profiles
+        source=dict(id='desk',platform='x',url='https://x.com/newsdesk',_lease_token='desk')
+        error=HTTPError(profiles.CREDITS_URL,429,'slow down',{'Retry-After':'7200'},None)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PLATFORMS':'x','ARGUS_BRIGHTDATA_KEY':'fixture-example-key-1234'}), \
+             patch.object(profiles,'PENDING',self.root/'jobs'),patch.object(profiles,'reserve',return_value=True), \
+             patch.object(profiles,'fetch',side_effect=error) as fetch,patch.object(run,'collect_source') as fallback:
+            row=(await self.poll([source]))['desk']['record']
+            self.assertEqual(row['status'],'http_429')
+            self.assertGreater(row['retry_after'],row['checked_at'])
+            fetch.assert_called_once()
+            fallback.assert_not_awaited()
+            self.reserve.assert_not_called()
+
     async def test_facebook_groups_are_bounded_and_missing_peer_uses_only_native_fallback(self):
         self.actor.side_effect = [[{'url':self.fb[1]['url']+'/posts/222','text':'example','timestamp':run.now()}],[]]
         rows = await self.poll(self.fb)

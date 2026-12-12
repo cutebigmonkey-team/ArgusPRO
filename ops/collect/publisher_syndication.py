@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
@@ -23,6 +23,43 @@ def _https(value, hosts):
         return parts
 
 
+def _facebook_profile(target):
+    if not target or target.fragment:
+        return None
+    if target.path == '/profile.php':
+        match = re.fullmatch(r'id=([1-9][0-9]{2,29})', target.query)
+        return match[1] if match else None
+    match = re.fullmatch(r'/([a-zA-Z0-9.]{3,80})/?', target.path)
+    return match[1].lower() if match and not target.query and match[1].lower() != 'profile.php' else None
+
+
+def _facebook_post(raw):
+    from social_links import identity
+    link = _https(raw, _HOSTS['facebook'])
+    if not link or link.fragment:
+        return None
+    key = identity(raw)
+    if not key or key['platform'] != 'facebook':
+        return None
+    sid = key['canonical_key'].split(':')[1]
+    if not re.fullmatch(r'[0-9]{6,22}|pfbid[a-zA-Z0-9]{8,160}', sid):
+        return None
+    match = re.fullmatch(r'/([A-Za-z0-9.]{3,80})/posts/([a-zA-Z0-9]+)/?', link.path)
+    if match and match[2] == sid and match[1].lower() != 'profile.php':
+        query = parse_qs(link.query, keep_blank_values=True, max_num_fields=24)
+        if any(k.lower() in {'id','story_fbid','fbid','comment_id','reply_comment_id'} for k in query):
+            return None
+        return match[1].lower(), sid, key['url']
+    if link.path in ('/story.php','/permalink.php'):
+        # Keep both owner and story bound across all three links. Ambiguous
+        # query fields, comments, redirects and extra parameters are not posts.
+        fields = sorted(link.query.split('&'))
+        if len(fields) == 2 and fields[1] == 'story_fbid=' + sid:
+            owner = re.fullmatch(r'id=([1-9][0-9]{2,29})', fields[0])
+            if owner:
+                return owner[1], sid, key['url']
+
+
 def _profiles(sources):
     result = {}
     if isinstance(sources, dict):
@@ -35,10 +72,14 @@ def _profiles(sources):
             continue
         target = _https(row.get('url'), _HOSTS[platform])
         pattern = r'/([a-zA-Z0-9_]{1,15})/?' if platform == 'x' else r'/([a-zA-Z0-9_.]{1,30})/?'
-        if platform=='facebook':pattern=r'/([a-zA-Z0-9.]{3,80})/?'
-        if not target or target.query or target.fragment or not (name := re.fullmatch(pattern, target.path)):
+        if platform == 'facebook':
+            name = _facebook_profile(target)
+        else:
+            match = target and re.fullmatch(pattern, target.path)
+            name = match[1].lower() if match and not target.query and not target.fragment else None
+        if not name:
             continue
-        key = platform, name[1].lower()
+        key = platform, name
         if key in result and result[key] != row:
             result[key] = None  # An ambiguous source must not acquire another origin.
         else:
@@ -59,6 +100,10 @@ def _permalink_day(value):
                 return datetime(int(match[3]),months.split().index(match[2])+1,int(match[1])).date()
 
 
+def _tweet_timestamp(sid):
+    return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=(int(sid) >> 22) + 1288834974657)
+
+
 def _tweet(block):
     paragraphs = block.find_all('p', recursive=False)
     links = block.find_all('a', href=True, recursive=False)
@@ -75,43 +120,55 @@ def _tweet(block):
         return None
     # The status snowflake records UTC creation time. Require the visible
     # date in the embedded permalink to agree. Never use the article time.
-    stamp = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=(int(sid) >> 22) + 1288834974657)
+    stamp = _tweet_timestamp(sid)
     if _permalink_day(link.get_text(' ',strip=True)) != stamp.date():
         return None
     return 'x', name, sid, f'https://x.com/{name}/status/{sid}', paragraphs[0].get_text(' ', strip=True), stamp
 
 
+def _facebook_day(link):
+    # Standard XFBML fallbacks sometimes contain only a localized calendar
+    # day as the text of the post link. Never infer a midnight or timezone.
+    if link.find(True):
+        return None
+    label = ' '.join(link.get_text().split())
+    weekday, comma, remainder = label.partition(', ')
+    normalized = weekday.replace('’', "'").lower()
+    for names in (('monday','tuesday','wednesday','thursday','friday','saturday','sunday'),
+                  ('понеділок','вівторок','середа','четвер',"п'ятниця",'субота','неділя'),
+                  ('понедельник','вторник','среда','четверг','пятница','суббота','воскресенье')):
+        if comma and normalized in names:
+            day = _permalink_day(remainder)
+            return day if day and names[day.weekday()] == normalized else None
+    return _permalink_day(label)
+
+
 def _facebook(block):
     """Match wrapper, citation, account and dated post link independently."""
-    from social_links import identity
     wrapper=block.find_parent('div',class_='fb-post')
     if not wrapper:return None
     hosts=_HOSTS['facebook']
-    permalink=_https(block.get('cite'),hosts)
-    if not permalink:return None
-    match=re.fullmatch(r'/([a-zA-Z0-9.]{3,80})/posts/([0-9]{6,22}|pfbid[a-zA-Z0-9]{8,160})/?',permalink.path)
-    if not match:return None
-    name,sid=match[1].lower(),match[2]
-    original=identity(permalink.geturl())
-    if (not original or not _https(wrapper.get('data-href'),hosts) or
-            identity(wrapper['data-href'])!=original):return None
+    original = _facebook_post(block.get('cite'))
+    if not original or _facebook_post(wrapper.get('data-href')) != original:return None
+    name,sid,url=original
     links=block.find_all('a',href=True,recursive=False)
     if len(links)!=2:return None
     profile=_https(links[0]['href'],hosts)
-    if (not profile or profile.path.rstrip('/').lower()!='/'+name or
-            not _https(links[1]['href'],hosts) or identity(links[1]['href'])!=original):
+    if _facebook_profile(profile)!=name or _facebook_post(links[1]['href'])!=original:
         return None
     times=links[1].select('time[datetime],abbr[data-utime]')
-    if len(times)!=1:return None
-    t=times[0]
-    if t.name=='time':
-        stamp=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
+    if not times:
+        stamp=_facebook_day(links[1])
+        if not stamp:return None
+    elif len(times)!=1:return None
+    elif times[0].name=='time':
+        stamp=datetime.fromisoformat(times[0]['datetime'].replace('Z','+00:00'))
         if stamp.utcoffset() is None:return None
     else:
-        if not re.fullmatch('[0-9]{10}',t['data-utime']):return None
-        stamp=datetime.fromtimestamp(int(t['data-utime']),timezone.utc)
+        if not re.fullmatch('[0-9]{10}',times[0]['data-utime']):return None
+        stamp=datetime.fromtimestamp(int(times[0]['data-utime']),timezone.utc)
     text='\n'.join(p.get_text(' ',strip=True) for p in block.find_all('p',recursive=False))
-    return 'facebook',name,sid,original['url'],text,stamp
+    return 'facebook',name,sid,url,text,stamp
 
 
 def _instagram(block):
@@ -140,13 +197,30 @@ def _instagram(block):
     profiles = author.select('a[href]')
     if len(profiles) != 1 or not (profile := _https(profiles[0]['href'], _HOSTS['instagram'])):
         return None
+
+    def same_post(href):
+        # identity() intentionally omits owner prefixes, so validate them
+        # independently on the wrapper, byline and caption URL.
+        target = _https(href, _HOSTS['instagram'])
+        if not target or identity(href) != original:
+            return False
+        parts = target.path.strip('/').split('/')
+        return len(parts) == 2 or (len(parts) == 3 and parts[0].lower() == name)
+
     if profile.path.rstrip('/').lower() != '/' + name:
-        return None
+        # Some native blocks link the entire attributed byline to the
+        # original post instead of linking a separate profile.
+        label = profiles[0].get_text(' ', strip=True).lower()
+        if not (same_post(profiles[0]['href']) and label.endswith('(@'+name+')')
+                and label.startswith(('a post shared by ', 'допис, поширений ', 'публикация от '))):
+            return None
     # Newer embeds often supply only a "View post" link and a byline.
     # The actual caption must be linked to the same, case-sensitive post.
     captions = [a.get_text(' ', strip=True) for a in block.select('p > a[href]')
-                if a.parent is not author and _https(a['href'], _HOSTS['instagram']) and identity(a['href']) == original]
-    if len(captions) != 1 or re.search(r'(?:view|переглянути|посмотреть).*instagram', captions[0], re.I):
+                if a.parent is not author and same_post(a['href'])]
+    captions = [text for text in captions if text and not re.search(
+        r'(?:view|переглянути|посмотреть).*instagram|^(?:a post shared by|допис, поширений|публикация от) .*\(@', text, re.I)]
+    if len(captions) != 1:
         return None
     return 'instagram', name, original['canonical_key'].split(':')[1], original['url'], captions[0], stamp
 
@@ -170,18 +244,20 @@ def _social_metadata(node):
         owner=_https(author.get('url'),hosts)
         link=_https(raw,hosts)
         if not owner or not link:continue
+        if platform=='facebook':
+            original=_facebook_post(raw)
+            if not original or _facebook_profile(owner)!=original[0]:return None
+            return (platform, *original, text.strip(), stamp)
         if owner.query or owner.fragment or link.query or link.fragment:return None
         if not re.fullmatch(r'/[A-Za-z0-9_.]{1,80}/?',owner.path):return None
         handle=owner.path.strip('/').lower()
         if platform=='x':
             match=re.fullmatch(r'/([a-zA-Z0-9_]{1,15})/status/([1-9][0-9]{16,18})/?',link.path)
             if not match or match[1].lower()!=handle:return None
-            seconds=((int(match[2])>>22)+1288834974657)/1000
-            if abs(seconds-stamp.timestamp())>1:return None
-            return platform,handle,match[2],f'https://x.com/{handle}/status/{match[2]}',text.strip(),stamp
-        pattern=(r'/([A-Za-z0-9_.]{1,30})/(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?' if platform=='instagram'
-                 else r'/([A-Za-z0-9.]{3,80})/posts/(?:[0-9]{6,22}|pfbid[A-Za-z0-9]{8,160})/?')
-        match=re.fullmatch(pattern,link.path)
+            exact=_tweet_timestamp(match[2])
+            if stamp!=exact and stamp!=exact.replace(microsecond=0):return None
+            return platform,handle,match[2],f'https://x.com/{handle}/status/{match[2]}',text.strip(),exact
+        match=re.fullmatch(r'/([A-Za-z0-9_.]{1,30})/(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?',link.path)
         key=identity(raw)
         if not match or match[1].lower()!=handle or not key or key['platform']!=platform:return None
         return platform,handle,key['canonical_key'].split(':')[1],key['url'],text.strip(),stamp
@@ -219,7 +295,7 @@ def extract(body, page_url, sources):
     if not profiles:
         return []
     soup = BeautifulSoup(body, 'html.parser')
-    result, conflicts = {}, set()
+    result, conflicts, days = {}, set(), {}
     now = datetime.now(timezone.utc)
     # Comments and discussion widgets can quote a genuine account without
     # being part of the publisher's article.
@@ -244,15 +320,27 @@ def extract(body, page_url, sources):
                 continue
             platform, name, sid, url, text, stamp = value
             source = profiles.get((platform, name))
-            if not source or not text or len(text) > 100000 or stamp > now or stamp.year < 2010:
+            precise = isinstance(stamp, datetime)
+            day = stamp.date() if precise else stamp
+            if (not source or not text or len(text) > 100000 or stamp.year < 2010
+                    or (stamp > now if precise else day > now.date())):
                 continue
             key = platform + ':' + sid
-            row = post(source, key, url, text, stamp.isoformat())
+            row = post(source, key, url, text, stamp.isoformat() if precise else None)
+            if not precise:
+                row['facebook_date_source'] = 'publisher_embed_day:' + day.isoformat()
             row.update(capture_mode=f'publisher_{platform}_embed', text_may_be_truncated=True,
                        publisher_embed_url=page._replace(query='', fragment='').geturl())
-            if key in result and any(result[key][k] != row[k] for k in ('source_id', 'published_at', 'text')):
-                conflicts.add(key)
+            if key in result:
+                old = result[key]
+                same_time = (old['published_at'] == row['published_at']
+                             if old['published_at'] and precise else days[key] == day)
+                if old['source_id'] != row['source_id'] or old['text'] != row['text'] or not same_time:
+                    conflicts.add(key)
+                if not precise:
+                    continue
             result[key] = row
+            days[key] = day
         except (TypeError, ValueError, OverflowError, OSError):
             continue
     return [item for key, item in result.items() if key not in conflicts]

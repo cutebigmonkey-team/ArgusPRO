@@ -430,6 +430,8 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
     prior = []
     cloud = None
     pinned_tiktok = False
+    if source.get('platform') in os.getenv('ARGUS_APIFY_BUDGET_PAUSE','').split(','):
+        actor_token=None
     skip_browser = _skip_local_browser(source.get('platform'), crawlee_token, actor_token)
     if skip_browser:
         browser = None
@@ -536,14 +538,31 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             elif not (outcome in cloud[1] or outcome.startswith('robots_') or outcome in ('no_new_posts', 'stale_feed_only')):
                 outcome = 'partial_results'
             return merge_profile_rows(items, reserve), outcome, attempts + receipt
-    if (pinned_tiktok and cloud[2] == 'fallback' and status == 'ok' and items
+    tiktok_fallback = platform == 'tiktok' and cloud and cloud[2] == 'fallback'
+    if tiktok_fallback:
+        # An empty final attempt must not obscure an earlier publisher hold,
+        # even when paid Clockworks collection is disabled.
+        from source_health import LIMITED
+        stops = cloud[1] | LIMITED | {PROVIDER_AUTH_REJECTED, 'forbidden', 'auth_required',
+                                      'private_account', 'private_profile', 'access_restricted', 'source_cooldown'}
+        outcomes = [status, *(a.get('status') or '' for a in attempts)]
+        if (source.get('enabled', True) is not True or source.get('is_private')
+                or any(s in stops or s.startswith('robots_') for s in outcomes)
+                or any(a.get('retry_after') for a in attempts)):
+            return items, status, attempts
+    if (tiktok_fallback and status == 'ok' and items
             and _clockworks_tiktok_address(source['url'])
             and all(row.get('capture_mode') == 'public_creator_embed' for row in items)
-            and any(a.get('tool') == 'public_embed' and a.get('status') == 'ok' for a in attempts)
-            and not any(a.get('status') in ('rate_limited','forbidden','auth_required') for a in attempts)):
+            and any(a.get('tool') == 'public_embed' for a in attempts)
+            and all(a.get('status') == 'ok' and not a.get('errors') for a in attempts)):
         import depth
+        from cloud_provider_chain import _free_reserve, crawlee_base
+        # Public detail verification is independent of paid Clockworks opt-in.
+        # Keep this probe on the configured free reader, including in batches.
+        free_reader = (bool((crawlee_token or os.getenv('ARGUS_CRAWLEE_CLOUD_TOKEN') or '').strip())
+                       and _free_reserve(crawlee_base()))
         deadline = depth.source_deadline.get()
-        if (depth.bounded_poll.get() and depth.mode.get() == 'live' and deadline is not None
+        if ((free_reader or pinned_tiktok) and depth.live_polling() and deadline is not None
                 and candidate_audit.publication_window.get() is None):
             stamp = dt.datetime.now(dt.timezone.utc)
             head = tiktok_head or {}
@@ -553,7 +572,7 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             if evidence in ('stale_or_known','date_unconfirmed'):
                 attempts.append({'tool':'tiktok_embed_evidence','status':evidence,'posts':0})
                 seconds = deadline - time.monotonic() - 5
-                if seconds <= 0:
+                if not free_reader or seconds <= 0:
                     return items, 'partial_results', attempts
                 try:
                     async with asyncio.timeout(seconds):
@@ -1058,6 +1077,8 @@ async def run(args):
             # An independent public profile poll, selected before native readers.
             # Never replay access errors, history, prepared results or paid actors.
             profile_rows, profile_attempt = [], None
+            profile_pending=False
+            profile_status=None
             if (profile_key and can_request and not (prepared or use_x_api or primary_result)
                     and source['platform'] in ('instagram','x') and source['id'] not in free_reads
                     and depth.live_polling() and since is None and source_valid(source)
@@ -1065,16 +1086,22 @@ async def run(args):
                     and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless'):
                 from cloud_provider_chain import applies
                 if applies(source):
-                    from brightdata_live import read as read_profile
+                    from brightdata_live import pending as pending_profile, read as read_profile
                     profile_rows, profile_status = await asyncio.to_thread(
                         read_profile, source, profile_key, depth.source_deadline.get(),
                         progress.get('social_archive_head'))
                     profile_attempt = {'tool':'brightdata','status':profile_status,
                                        'batch_size':1,'posts':len(profile_rows)}
-            if profile_rows or (profile_attempt and profile_attempt['status']=='provider_pending') or source.get('_snapshot_only'):
+                    profile_pending=(profile_status=='provider_pending' or
+                                     (not profile_rows and bool(pending_profile(source,profile_key))))
+            if (profile_rows or profile_pending or source.get('_snapshot_only')
+                    or profile_status in ('http_429','http_503')):
                 # An in-flight profile is neither a successful empty check nor
-                # a reason to launch a second provider after its deadline.
+                # a reason to launch a second provider after its deadline. A
+                # transport failure may leave a valid ticket for a later GET.
                 items,status,attempts=profile_rows,'ok' if profile_rows else 'partial_results',[]
+                if profile_status in ('http_429','http_503','timeout','network_error'):
+                    status=profile_status
                 can_request=False
             elif prepared and not can_request:
                 items,status,attempts=response
@@ -1201,7 +1228,8 @@ async def run(args):
                             if adapters:
                                 from source_adapters import WALL, enrich_detail, enrich_media
                                 if not any(a['status'] in WALL for a in attempts):
-                                    await enrich_detail(source,items,attempts,actor_token)
+                                    paused=source['platform'] in os.getenv('ARGUS_APIFY_BUDGET_PAUSE','').split(',')
+                                    await enrich_detail(source,items,attempts,None if paused else actor_token)
                                 if args.media_fallback and os.getenv('ARGUS_COBALT_READY')=='1' and not any(a['status'] in WALL for a in attempts):
                                     await enrich_media(items,attempts)
                     except Exception as error:

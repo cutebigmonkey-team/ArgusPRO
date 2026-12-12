@@ -622,6 +622,64 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual(len(loop.jobs['telegram-0'].sources),1)
         self.assertEqual(len(loop.jobs),1)
 
+    def test_overdue_feeds_keep_slots_when_both_regular_lanes_target_tiktok(self):
+        # Phase 2 offers both priority-social and other. With cloud providers
+        # configured they can otherwise use all six reservations for TikTok,
+        # even though run_workers reads those sources serially in each child.
+        names=['telegram']*12+['max','youtube','rutube']*3+['tiktok']*12+['vk']*12
+        rows=[dict(id=str(i),platform=p,url='https://fixture.example/'+str(i)) for i,p in enumerate(names)]
+        self.schedule.sync({'sources':rows},{},set(names))
+        self.schedule.execute('UPDATE runtime_schedule SET next_check_at=100')
+        self.db.commit()
+        loop=self.loop()
+        loop.start=lambda rows,**opts:Job(rows,ready=False)
+        env={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'tiktok,vk',
+             'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://fixture.example','ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture'}
+        with (patch.dict(os.environ,env,clear=True),patch('continuous.time.time',return_value=2040),
+              patch('memory.pressure_level',return_value=('warn',{}))):
+            for first,second in [('other','priority-social'),('priority-social','other')]:
+                with self.subTest(first=first):
+                    loop._served={first:1,second:2,'telegram':3,'fast':4,'browser':5}
+                    loop.tick()
+                    tiktok=[job for job in loop.jobs.values() if any(r['platform']=='tiktok' for r in job.sources)]
+                    held=[s for job in loop.jobs.values() for s in job.sources]
+                    started=set(loop.jobs)
+                    self.schedule.release_sources(held)
+                    loop.jobs.clear()
+                    self.schedule.execute('DELETE FROM runtime_reader_pacing')
+                    self.db.commit()
+                    self.assertEqual(len(tiktok),1)
+                    self.assertLessEqual(len(tiktok[0].sources),2)
+                    self.assertTrue({'telegram-0','fast-0','cloud-browser'}<=started)
+                    self.assertLessEqual(len(held)*MAX_RESULT,MAX_SPOOL)
+                    self.assertEqual(len({s['_lease_token'] for s in held}),len(held))
+
+    def test_tiktok_work_keeps_x_eligible_and_recovers_normal_limits_after_backlog(self):
+        names=['telegram']*8+['tiktok']*12+['x']*6
+        rows=[dict(id=str(i),platform=p,url='https://fixture.example/'+str(i)) for i,p in enumerate(names)]
+        self.schedule.sync({'sources':rows},{},set(names))
+        self.schedule.execute('UPDATE runtime_schedule SET next_check_at=100')
+        self.db.commit()
+        loop=self.loop()
+        loop.start=lambda rows,**opts:Job(rows,ready=False)
+        loop._served={'telegram':4,'fast':3,'other':2,'priority-social':1}
+        env={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'tiktok,x',
+             'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://fixture.example','ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture'}
+        with (patch.dict(os.environ,env,clear=True),patch('continuous.time.time',return_value=2040),
+              patch('memory.pressure_level',return_value=('warn',{}))):
+            loop.tick()
+            self.assertEqual([r['platform'] for r in loop.jobs['priority-social'].sources],['tiktok'])
+            self.assertEqual([r['platform'] for r in loop.jobs['other'].sources],['x','x'])
+            self.assertIn('telegram-0',loop.jobs)
+            self.schedule.release_sources([s for job in loop.jobs.values() for s in job.sources])
+            loop.jobs.clear()
+            self.schedule.execute("UPDATE runtime_schedule SET next_check_at=5000 WHERE json_extract(source,'$.platform')!='tiktok'")
+            self.db.commit()
+            loop._served={'telegram':4,'fast':3,'other':1,'priority-social':2}
+            loop._coverage_minute=None
+            loop.tick()
+            self.assertEqual(len(loop.jobs['other'].sources),MAX_SPOOL//MAX_RESULT)
+
     def test_spool_pressure_caps_new_telegram_lanes_before_leases(self):
         sources=[{'id':name,'url':'https://fixture.example/'+name,'platform':platform}
                  for name,platform in [('tg-one','telegram'),('tg-two','telegram'),('slow','rss')]]

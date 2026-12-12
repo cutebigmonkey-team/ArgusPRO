@@ -22,6 +22,82 @@ PHOTO = f"""<blockquote class="instagram-media" data-instgrm-permalink="https://
 
 
 class PublisherSyndication(unittest.TestCase):
+    def test_facebook_numeric_profile_and_plain_dated_permalink(self):
+        owner='100009876543211'
+        profile='https://www.facebook.com/profile.php?id='+owner
+        url='https://www.facebook.com/permalink.php?story_fbid=123456789&amp;id='+owner
+        fb=dict(X,platform='facebook',url=profile,id='fb-numeric',origin='dsns')
+        label='Monday, May 2, 2022'
+        block=f'''<div class="fb-post" data-href="{url}"><blockquote class="fb-xfbml-parse-ignore" cite="{url}">
+          <p>Слова автора</p> Posted by <a href="{profile}">Desk</a>
+          on&nbsp;<a href="{url}">{label}</a></blockquote></div>'''
+        with patch('socket.getaddrinfo',side_effect=AssertionError('network')):
+            for value in [label,'2 травня 2022 р.','понеділок, 2 травня 2022 р.','2 мая 2022 г.']:
+                row,=extract(block.replace(label,value),PAGE,[fb])
+                self.assertEqual((row['source_id'],row['origin'],row['canonical_key'],row['text']),
+                                 ('fb-numeric','dsns','facebook:123456789','Слова автора'))
+                self.assertIsNone(row['published_at'])
+                self.assertEqual(row['facebook_date_source'],'publisher_embed_day:2022-05-02')
+                self.assertNotIn('social_observation',row)
+        for bad in (block.replace(owner,'100009876543212',1),block.replace(profile,profile+'0'),
+                    block.replace(url,url+'&amp;id='+owner),block.replace(url,url+'&amp;comment_id=123'),
+                    block.replace(label,'Tuesday, May 2, 2022'),block.replace(label,'tomorrow'),
+                    block.replace(label,'02.05.2099'),block.replace(label,'31.02.2022'),
+                    block.replace(label,'<time>May 2, 2022</time>')):
+            self.assertFalse(extract(bad,PAGE,[fb]))
+        for wrong in (dict(fb,is_private=True),dict(fb,url=profile+'&id='+owner),dict(fb,url=profile+'1')):
+            self.assertFalse(extract(block,PAGE,[wrong]))
+        alias=dict(fb,id='different',url='https://www.facebook.com/'+owner)
+        self.assertFalse(extract(block,PAGE,[fb,alias]))
+        named=block.replace(url,'https://www.facebook.com/'+owner+'/posts/123456789')
+        self.assertEqual(extract(named,PAGE,[fb])[0]['source_id'],'fb-numeric')
+        self.assertFalse(extract(named.replace('/posts/123456789','/posts/123456789?id=1234567'),PAGE,[fb]))
+        timed=block.replace(label,'<time datetime="2022-05-02T15:15:00+03:00">Date</time>')
+        for both in (block+timed,timed+block):
+            exact,=extract(both,PAGE,[fb])
+            self.assertEqual(exact['published_at'],'2022-05-02T12:15:00+00:00')
+            self.assertNotIn('facebook_date_source',exact)
+        self.assertFalse(extract(block+timed.replace('05-02','05-04'),PAGE,[fb]))
+
+    def test_facebook_graph_owner_and_story_are_not_interchangeable(self):
+        owner='100009876543211'
+        profile='https://www.facebook.com/profile.php?id='+owner
+        fb=dict(X,platform='facebook',url=profile,id='fb-numeric',origin='dsns')
+        node={'@context':'https://schema.org','@type':'SocialMediaPosting',
+              'url':'https://www.facebook.com/story.php?id='+owner+'&story_fbid=pfbidAbCdEFgH123',
+              'author':{'@type':'Organization','url':profile},'text':'Авторський текст',
+              'datePublished':'2022-05-02T09:15:00+03:00'}
+        script='<script type="application/ld+json">'+json.dumps(node)+'</script>'
+        row,=extract(script,PAGE,[fb])
+        self.assertEqual((row['canonical_key'],row['source_id']),('facebook:pfbidAbCdEFgH123','fb-numeric'))
+        self.assertFalse(extract(script.replace(owner,owner+'0',1),PAGE,[fb]))
+
+    def test_linked_instagram_byline_still_requires_a_separate_caption(self):
+        post='https://www.instagram.com/p/AbCDef1/'
+        before='Допис, поширений <a href="https://www.instagram.com/News.Desk/">Desk</a> (@news.desk)'
+        byline=f'<a href="{post}?utm_source=ig_embed">A post shared by Desk (@news.desk)</a>'
+        html=PHOTO.replace(before,byline)
+        row,=extract(html,PAGE,[IG])
+        self.assertEqual((row['text'],row['canonical_key'],row['published_at']),
+                         ('Відкритий підпис','instagram:AbCDef1','2022-05-02T03:00:00+00:00'))
+        for malformed in (html.replace(CAPTION,''),html.replace(CAPTION,CAPTION*2),
+                          html.replace(byline,byline.replace('AbCDef1','AbCDef2')),
+                          html.replace(byline,byline.replace('A post shared by','Reply to')),
+                          html.replace(byline,byline.replace('/p/','/other/p/')),
+                          html.replace(CAPTION,CAPTION.replace('/p/','/other/p/'))):
+            self.assertFalse(extract(malformed,PAGE,[IG]))
+
+    def test_x_metadata_rounded_to_the_second_does_not_discard_precise_post(self):
+        sid=str(1520982411310006272+(123<<22))
+        tweet=TWEET.replace('1520982411310006272',sid)
+        node={'@context':'https://schema.org','@type':'SocialMediaPosting',
+              'url':X['url']+'/status/'+sid,'text':'Текст поста',
+              'author':{'@type':'Organization','url':X['url']},'datePublished':'2022-05-02T04:24:00Z'}
+        script='<script type="application/ld+json">'+json.dumps(node)+'</script>'
+        row,=extract(tweet+script,PAGE,[X])
+        self.assertEqual(row['published_at'],'2022-05-02T04:24:00.123000+00:00')
+        self.assertFalse(extract(script.replace('04:24:00','04:24:01'),PAGE,[X]))
+
     def test_local_dates_must_match_the_status(self):
         for label in ('2 травня 2022 р.', '2 мая 2022 г.', '02.05.2022', '2 May 2022', '2022-05-02'):
             self.assertEqual(extract(TWEET.replace('May 2, 2022',label), PAGE,[X])[0]['published_at'],
