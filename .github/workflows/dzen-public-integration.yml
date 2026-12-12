@@ -35,7 +35,11 @@ jobs:
                   assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
                   print('DZEN same publisher one-shot markers')
               stage = 'policy' if u.path=='/robots.txt' else 'channel' if u.path=='/drobnitski_channel' else 'detail'
-              result=live(url,headers,timeout)
+              begin=time.monotonic()
+              try:
+                  result=live(url,headers,timeout)
+              finally:
+                  print("DZEN visit",stage,round(time.monotonic()-begin,1))
               if stage=='policy':
                   return result
               from bs4 import BeautifulSoup
@@ -125,20 +129,23 @@ jobs:
           http_pool.request=observed
           import time,depth
           from run import error_code
-          home=source['url']
-          depth.source_deadline.set(time.monotonic()+55)
-          get=dzen.reader(home)
-          feed=get(home)
-          links=list(dzen.channel_links(home,dzen.public_data(feed)))
-          print('DZEN publisher confirmed links',len(links))
-          for category in ('/a/','/video/watch/'):
-              candidate=next((u for u in links if category in u),None)
-              if not candidate:continue
+          for page_name in ('https://dzen.ru/drobnitski_channel','https://dzen.ru/ukraina.ru'):
+              home=page_name
+              source=next(r for r in json.loads(Path("public-news-publishers.json").read_bytes()) if r['url']==home and r['platform']=='yandex')
+              depth.source_deadline.set(time.monotonic()+64)
               try:
-                  page=get(candidate)
-                  item=dzen.verified_article(source,home,candidate,page)
-                  print('DZEN result',category,'verified',bool(item),'public timestamp',bool(item and item.get('published_at')),'author',bool(item and item['source_url']==home))
+                  get=dzen.reader(home)
+                  feed=get(home)
+                  links=list(dzen.channel_links(home,dzen.public_data(feed)))
+                  print('DZEN publisher confirmed links',len(links))
+                  candidate=next((u for u in links if ('/video/watch/' if 'drobnitski' in home else '/a/') in u),None)
+                  if candidate:
+                      page=get(candidate)
+                      item=dzen.verified_article(source,home,candidate,page)
+                      print('DZEN result verified',bool(item),'public timestamp',bool(item and item.get('published_at')),'author',bool(item and item['source_url']==home),'post',item['post_url'] if item else '-',item['published_at'] if item else '-')
               except Exception as exc:
-                  print('DZEN result',category,error_code(exc))
-                  break
+                  status=error_code(exc)
+                  print('DZEN result',status)
+                  if status not in ('timeout','http_404','unverified_markup'):break
+              time.sleep(3)
           PY
