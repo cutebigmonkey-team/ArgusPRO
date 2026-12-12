@@ -36,7 +36,59 @@ class Syndication(unittest.TestCase):
                 rows,actual,_,state=feed.collect(source,{},25)
             self.assertEqual((rows,actual,state),([],status,None))
 
+class PublicFeedContinuations(unittest.TestCase):
+    def test_missing_backfill_does_not_block_live_handling_or_lose_following_pages(self):
+        from urllib.error import HTTPError
+        from feed_history import collect
+        src=dict(DESK,id='public',name='Desk',references=[{'kind':'discovered_public_feed'}])
+        next_pages=[INDEX+'?p='+str(i) for i in range(2,5)]
+        previous={'url':INDEX,'pending':next_pages}
+        body=b'<rss version="2.0"><channel><title>Desk</title></channel></rss>'
+        for code in (404,410,403,429):
+            error=HTTPError(next_pages[0],code,'unavailable',{},None)
+            with patch('crawl_common.CrawlState.robots_allowed'), patch('crawl_common.CrawlState.read',
+                    side_effect=[(body,INDEX),error,(body,next_pages[1])]) as read:
+                _,status,attempts,state=collect(src,previous,max_pages=3)
+            if code in (403,429):
+                self.assertEqual((read.call_count,status,state['pending']),(2,'http_'+str(code),next_pages))
+            else:
+                self.assertEqual((read.call_count,status),(3,'no_new_posts'))
+                self.assertEqual(state['pending'],next_pages[2:]+(next_pages[:1] if code==404 else []))
+                self.assertEqual(attempts[0]['gone_pages'],int(code==410))
+        with patch('crawl_common.CrawlState.robots_allowed'), patch('crawl_common.CrawlState.read',
+                side_effect=HTTPError(INDEX,404,'unavailable',{},None)):
+            _,status,_,state=collect(src,previous)
+            self.assertEqual((status,state),('http_404',None))
+
+
 class DeskTests(unittest.TestCase):
+    def test_desk_validators_only_after_last_unread_article(self):
+        ident='syndication-up-en'
+        home=feed.INDEXES[ident]
+        desk=feed.attach([dict(DESK,id=ident,url=home)],{'sources':[X]},{'x'})[0]
+        articles=[home+'2026/12/12/'+str(8054056+i)+'/' for i in range(8)]
+        html=''.join(f'<a href="{url}">Story</a>' for url in articles+[articles[0].replace('/eng/','/')])
+        fetched=[]
+        def read(reader,url):
+            if url==home:
+                if url in reader.conditional:
+                    self.assertEqual(reader.conditional[url],{'If-None-Match':'"abc"'})
+                    reader.not_modified.add(url)
+                    return b'',url
+                reader.response_headers[url]={'etag':'"abc"','last-modified':'bad\nheader'}
+                return html.encode(),url
+            fetched.append(url)
+            return TWEET.encode(),url
+        with patch('crawl_common.CrawlState.read',autospec=True,side_effect=read):
+            posts,_,_,state=feed.collect(desk,{},25)
+            self.assertEqual((len(posts),len(fetched)),(1,6))
+            self.assertNotIn('desk_validators',state)
+            _,_,_,state=feed.collect(desk,state,25)
+            self.assertEqual(state['desk_validators'],{'etag':'"abc"'})
+            rows,status,attempts,_=feed.collect(desk,state,25)
+            self.assertEqual((rows,status,attempts[0]['not_modified']),([],'no_new_posts',True))
+            self.assertCountEqual(fetched,articles)
+
     def test_article_links_are_bound_to_the_desk_and_resume_once(self):
         for ident,slug in [('ki','a-verified-story-about-news/'),('24tv','report-from-today_n1234567'),
                            ('tsn','news/example-dsns-story-1234567.html')]:

@@ -1,4 +1,5 @@
 """Offline validation of newsroom embeds. No external content or credentials."""
+import json
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +22,38 @@ PHOTO = f"""<blockquote class="instagram-media" data-instgrm-permalink="https://
 
 
 class PublisherSyndication(unittest.TestCase):
+    def test_local_dates_must_match_the_status(self):
+        for label in ('2 травня 2022 р.', '2 мая 2022 г.', '02.05.2022', '2 May 2022', '2022-05-02'):
+            self.assertEqual(extract(TWEET.replace('May 2, 2022',label), PAGE,[X])[0]['published_at'],
+                             '2022-05-02T04:24:00+00:00')
+        for label in ('2 травня 2023', '3 мая 2022', '01.05.2022', '13 May 2022', '2022-05-20'):
+            self.assertEqual(extract(TWEET.replace('May 2, 2022',label),PAGE,[X]),[])
+
+    def test_structured_embeds_require_owner_time_body_and_public_context(self):
+        def markup(*nodes, **attributes):
+            doc={'@context':'https://schema.org','@type':'NewsArticle','@graph':nodes,**attributes}
+            return '<script type="application/ld+json">'+json.dumps(doc)+'</script>'
+        def node(profile, path):
+            return {'@type':'SocialMediaPosting','datePublished':'2022-05-02T04:24:00Z',
+                    'author':{'url':profile['url'],'@type':'Organization'},
+                    'url':profile['url']+path, 'text':'Слова автора'}
+        fb=dict(X,id='fb',platform='facebook',url='https://www.facebook.com/newsdesk')
+        items=[node(X,'/status/1520982411310006272'),node(IG,'/p/AbCDef1/'),node(fb,'/posts/123456789')]
+        profiles=[X,IG,fb]
+        with patch('socket.getaddrinfo',side_effect=AssertionError('network')):
+            rows=extract(markup(None,{},dict(items[0],datePublished='T'),*items),PAGE,profiles)
+        self.assertEqual([row['canonical_key'] for row in rows],
+                         ['x:1520982411310006272','instagram:AbCDef1','facebook:123456789'])
+        for entry in items:
+            for bad in [dict(author=IG if entry is items[0] else X),dict(datePublished='2022-05-02T04:24:00'),
+                        dict(isPrivate=True),dict(isAccessibleForFree=False),dict(text=''),dict(url=PAGE),
+                        dict(url=entry['url'].replace('/news','/others')),{'@type':'NewsArticle'}]:
+                self.assertEqual(extract(markup(dict(entry,**bad)),PAGE,profiles),[])
+            self.assertEqual(extract(markup(entry,dict(entry,text='conflict')),PAGE,profiles),[])
+        self.assertEqual(extract(markup(*items,isAccessibleForFree=False),PAGE,profiles),[])
+        self.assertEqual(extract(markup(dict(items[0],datePublished='2022-05-02T05:24:00Z')),PAGE,profiles),[])
+        self.assertEqual(extract('<div class="comments">'+markup(*items)+'</div>',PAGE,profiles),[])
+
     def test_registered_authors_and_precise_times_with_no_network_or_article_text(self):
         data = '<time datetime="2025-01-01T00:00:00Z"></time><p>Новина</p>' + TWEET + PHOTO
         with patch('socket.getaddrinfo', side_effect=AssertionError('network')):

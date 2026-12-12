@@ -626,6 +626,41 @@ class DurableSchedule(unittest.TestCase):
         self.queue.claim(1002,limit=32)
         with self.assertRaisesRegex(ValueError,'expired_source_lease'):self.queue.stage(payload(old),1003)
 
+    def test_batched_ack_validates_all_leases_and_rolls_back_earlier_chunks(self):
+        self.queue.sync({'sources':[source(i) for i in range(40)]},{},{'rss'})
+        items=[]
+        for i in range(40):
+            owner=self.queue.claim(1000,limit=1)[0]
+            receipt=payload(owner)
+            self.queue.stage(receipt,1001)
+            items.append(receipt)
+        broken=items[:-1]+[dict(items[-1],token='wrong')]
+        for invalid in (broken,items+[items[0]]):
+            with self.assertRaisesRegex(ValueError,'ack_lease_mismatch'):
+                acknowledge(self.queue,invalid)
+            self.assertEqual(self.db.execute('SELECT COUNT(*) FROM runtime_results').fetchone()[0],40)
+            self.assertEqual(self.db.execute('SELECT MAX(last_completed_at) FROM runtime_schedule').fetchone()[0],0)
+        calls=[]
+        self.db.set_trace_callback(calls.append)
+        acknowledge(self.queue,items)
+        self.db.set_trace_callback(None)
+        self.assertEqual(sum('JOIN runtime_results r' in sql for sql in calls),2)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM runtime_results').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM runtime_check_events').fetchone()[0],40)
+        self.assertEqual(self.db.execute('SELECT MIN(last_completed_at) FROM runtime_schedule').fetchone()[0],1000)
+
+    def test_insertions_are_bounded_idempotent_and_atomic(self):
+        rows={'x':{'id'+str(i):iso(1000) for i in range(257)},'rss':{'extra':iso(1000),'skip':None}}
+        with self.assertRaises(RuntimeError):
+            with self.queue.transaction():
+                self.queue.record_insertions(rows)
+                raise RuntimeError('simulated abort')
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM runtime_inserted_posts').fetchone()[0],0)
+        for _ in range(2):
+            with self.queue.transaction():self.queue.record_insertions(rows)
+        self.assertEqual(dict(self.db.execute('SELECT platform,COUNT(*) FROM runtime_inserted_posts GROUP BY platform')),
+                         {'x':257,'rss':1})
+
     def test_failed_delivery_does_not_advance_health_or_duplicate_result(self):
         s=self.queue.claim(1000,limit=1)[0];p=payload(s)
         self.queue.stage(p,1001);self.queue.stage(p,1002)
@@ -775,6 +810,26 @@ if __name__=='__main__':unittest.main()
 
 
 class ProviderDelayTests(unittest.TestCase):
+    def test_transient_outages_on_recently_verified_feeds(self):
+        from source_health import update
+        for platform in ('rss','mailru','telegram','youtube','yandex'):
+            record=payload({**source(1,platform),'_lease_token':'unused'},100000,'timeout')['record']
+            health={'last_success_at':iso(99999),'url':record['url']}
+            now=100000
+            for delay in (300,600,1200,1800,1800):
+                health=update(health,dict(record,checked_at=iso(now)),target_seconds=300)
+                now+=delay
+                self.assertEqual(health['next_check_at'],iso(now))
+                self.assertEqual(health['last_success_at'],iso(99999))
+            for old in ({},{'last_success_at':iso(1),'url':record['url']}):
+                self.assertGreaterEqual(update(old,record,target_seconds=300)['next_check_at'],iso(101800))
+            health={'last_success_at':iso(99999),'url':record['url']}
+            for wall in ('http_429','robots_denied','http_403'):
+                blocked=dict(record,attempts=[{'tool':'public','status':wall}])
+                self.assertGreaterEqual(update(health,blocked,target_seconds=300)['next_check_at'],iso(101800))
+            busy=dict(record,status='http_503',retry_after=iso(107200))
+            self.assertEqual(update(health,busy,target_seconds=300)['next_check_at'],iso(107200))
+
     def test_budget_does_not_park_free_readers_or_override_publisher_limits(self):
         from source_health import update,PROVIDER_DEFERRED
         for status in PROVIDER_DEFERRED:

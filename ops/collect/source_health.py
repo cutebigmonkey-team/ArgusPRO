@@ -135,7 +135,8 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
                     else min(interval, (target_seconds-headroom_seconds) / 60))
     if failures:
         interval = min(7*24*60, max(15, base) * 2**min(failures,10))
-    if status in ('timeout','network_error','dns_error','http_502','http_503','http_504'):
+    transient_network = status in ('timeout','network_error','dns_error','http_502','http_503','http_504')
+    if transient_network:
         interval = min(interval, 60)
     if platform == 'x' and status in {'connection_reset','http_500','stale_feed_only','x_incomplete_response'}:
         interval = min(interval, 60)
@@ -151,6 +152,16 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         # Stable for replay of one observation; spread retries across the host.
         fraction=int.from_bytes(hashlib.sha256((record['url']+when).encode()).digest()[:2],'big') / 65535
         interval=min(7*24*60,interval*(1+0.1*fraction))
+    # Recover recent healthy publishers on the next tick after a transient
+    # outage. Back off on repeats, preserving server and access holds.
+    if (target_seconds and platform in ('rss','mailru','telegram','youtube','yandex')
+            and (transient_network or status=='connection_reset') and failures
+            and previous.get('last_success_at') and not record.get('retry_after')
+            and timedelta(0)<=checked-instant(previous['last_success_at'])<=timedelta(days=1)
+            and not any(a.get('status') in LIMITED | BLOCKED | {'deferred_rate_limit','auth_required','private_account'}
+                        or str(a.get('status','')).startswith('robots_') for a in record['attempts'])):
+        target=target_seconds/60
+        interval=min(interval,max(target,min(30,target*2**min(3,failures-1))))
     if status=='partial_results' and record.get('remaining_ranges'):
         # A retained continuation is unfinished collection, not source silence.
         # Server retry deadlines below remain authoritative.

@@ -46,7 +46,12 @@ def ledger_status(row):
     return status
 
 
-def record(sql,row,token,checked):
+CHECK_UPSERT = '''INSERT INTO runtime_check_events VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id,token)
+        DO UPDATE SET status=excluded.status,completed=excluded.completed,verified=excluded.verified,
+        inserted=excluded.inserted,duplicates=excluded.duplicates,rejected=excluded.rejected,seconds=excluded.seconds'''
+
+
+def check_values(row,token,checked):
     if row.get('status') in SKIPPED:return
     status=ledger_status(row)
     delivery=row.get('delivery') or {}
@@ -54,11 +59,14 @@ def record(sql,row,token,checked):
     inserted=delivery.get('inserted_ids')
     duplicate=delivery.get('previously_saved_ids')
     rejected=len(row['rejections']) if isinstance(row.get('rejections'),list) else None
-    sql('''INSERT INTO runtime_check_events VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id,token)
-        DO UPDATE SET status=excluded.status,completed=excluded.completed,verified=excluded.verified,
-        inserted=excluded.inserted,duplicates=excluded.duplicates,rejected=excluded.rejected,seconds=excluded.seconds''',
-        (row['source_id'],token,row['platform'],checked,status,int(status in EMPTY|{'ok'}),
-         int(bool(verified)),inserted,duplicate,rejected,row.get('seconds')))
+    return (row['source_id'],token,row['platform'],checked,status,int(status in EMPTY|{'ok'}),
+         int(bool(verified)),inserted,duplicate,rejected,row.get('seconds'))
+
+
+def record(sql,row,token,checked):
+    values=check_values(row,token,checked)
+    if values is not None:sql(CHECK_UPSERT,values)
+
 
 
 def roster_at_end(history,start,end):

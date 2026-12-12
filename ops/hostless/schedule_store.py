@@ -734,15 +734,45 @@ class ScheduleStore:
     def spool_bytes(self):
         return self.execute('SELECT COALESCE(SUM(bytes),0) AS n FROM runtime_results').fetchone()['n']
 
+    def record_insertions(self, platforms):
+        """Bound parameters and account for every durable ID once, inside ACK."""
+        chunk=[]
+        def insert():
+            values=','.join('(?,?,?)' for _ in chunk)
+            self.execute('INSERT INTO runtime_inserted_posts VALUES '+values+
+                         ' ON CONFLICT(id) DO NOTHING',tuple(v for row in chunk for v in row))
+            chunk.clear()
+        for platform,rows in platforms.items():
+            for sid,archived_at in rows.items():
+                if not archived_at:continue
+                chunk.append((sid,platform,stamp(archived_at)))
+                if len(chunk)==128:insert()
+        if chunk:insert()
+
     def acknowledge(self, report):
-        # Invoked in the same transaction as removing runtime_pending, only
-        # after the existing Drive writer has verified posts AND cursors.
-        for record in report['sources']:
-            sid=record['source_id']; token=report.get('lease_tokens',{}).get(sid)
-            if not token:continue  # backwards-compatible recovery of old batches
-            old=self.execute('SELECT source,health,last_completed_at,latency FROM runtime_schedule WHERE id=?',(sid,)).fetchone()
-            result=self.execute('SELECT token FROM runtime_results WHERE source_id=?',(sid,)).fetchone()
-            if not old or not result or result['token']!=token:raise ValueError('ack_lease_mismatch')
+        # Keep the caller's single transaction and verified Drive readback.
+        # Only read compact scheduler state, never retrieve the result bodies.
+        tokens=report.get('lease_tokens',{})
+        rows=[r for r in report['sources'] if tokens.get(r['source_id'])]
+        if len({r['source_id'] for r in rows})!=len(rows):
+            raise ValueError('ack_lease_mismatch')
+        for start in range(0,len(rows),32):
+            self._acknowledge_chunk(rows[start:start+32],tokens)
+
+    def _acknowledge_chunk(self,rows,tokens):
+        from check_metrics import check_values,CHECK_UPSERT
+        ids=tuple(r['source_id'] for r in rows)
+        lock='' if self.sqlite else ' FOR UPDATE OF s,r'
+        placeholders=','.join('?' for _ in ids)
+        held={r['id']:r for r in self.execute(f"""
+            SELECT s.id,s.source,s.health,s.last_completed_at,s.latency,r.token
+            FROM runtime_schedule s JOIN runtime_results r ON r.source_id=s.id
+            WHERE s.id IN ({placeholders}) ORDER BY s.id{lock}""",ids).fetchall()}
+        if len(held)!=len(ids) or any(held[sid]['token']!=tokens[sid] for sid in ids):
+            raise ValueError('ack_lease_mismatch')
+        updates=[];events=[];cycles=set()
+        for record in rows:
+            sid=record['source_id'];token=tokens[sid];old=held[sid]
             health=json.loads(old['health'])
             changed=json.loads(old['source'])['url']!=record['url']
             if changed:health={}
@@ -761,13 +791,27 @@ class ScheduleStore:
                         delay=max(delay,3600)
                     health['next_check_at']=iso(max(stamp(health['next_check_at']),stamp(record['checked_at'])+delay))
             completed=0 if changed else stamp(record.get('checked_at')) or old['last_completed_at']
-            self.execute('''UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
-                lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?''',
-                (json.dumps(health),stamp(health.get('next_check_at')),completed,
-                 .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
-            self.execute('DELETE FROM runtime_results WHERE source_id=? AND token=?',(sid,token))
-            self.record_check(record,token,completed)
-            self.execute('DELETE FROM runtime_dead_letters WHERE source_id=?',(sid,))
+            updates.append((json.dumps(health),stamp(health.get('next_check_at')),completed,
+                .7*old['latency']+.3*max(0,record.get('seconds',0)),health.get('consecutive_errors',0),sid))
+            values=check_values(record,token,completed)
+            if values is not None:
+                events.append(values)
+                if completed>0:cycles.add(math.ceil(completed/300)*300)
+        # psycopg 3 pipelines executemany. The checked rows remain locked until
+        # pending deletion commits. A mismatched receipt rolls back the batch.
+        cursor=self.db.cursor()
+        try:
+            changes="""UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,
+                lease_until=0,lease_token=NULL,latency=?,failures=? WHERE id=?"""
+            for sql,values in ((changes,updates),(CHECK_UPSERT,events)):
+                if values:cursor.executemany(sql if self.sqlite else sql.replace('?','%s'),values)
+        finally:cursor.close()
+        pairs=','.join('(?,?)' for _ in ids)
+        args=tuple(v for sid in ids for v in (sid,tokens[sid]))
+        removed=self.execute(f'DELETE FROM runtime_results WHERE (source_id,token) IN ({pairs})',args)
+        if removed.rowcount!=len(ids):raise ValueError('ack_lease_mismatch')
+        self.execute(f'DELETE FROM runtime_dead_letters WHERE source_id IN ({placeholders})',ids)
+        self.changed_cycles.update(cycles)
 
     def control_sources(self):
         # Control needs timestamps and settings, never the full per-reader

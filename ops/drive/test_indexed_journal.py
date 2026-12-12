@@ -261,7 +261,20 @@ class IndexedJournalTests(unittest.TestCase):
         report['archive_attempt_at']='2020-01-01T00:00:00+00:00'
         self.feed.deliver(package,report)
         self.assertEqual(report['platform_insertions']['rss']['rss:item1'],report['archive_verified_at'])
+        self.assertEqual(sum(report['platform_insert_age']['rss'].values()),1)
         self.assertNotEqual(report['archive_verified_at'],report['archive_attempt_at'])
+
+    def test_insertion_age_uses_only_precise_nonfuture_publication_times(self):
+        from publish import insertion_age
+        from datetime import datetime,timedelta,timezone
+        now=datetime.now(timezone.utc)
+        for lag,bucket in [(-1,'future'),(300,'within_5m'),(301,'over_5m_to_30m'),
+                           (1800,'over_5m_to_30m'),(3600,'over_30m_to_1h'),(3601,'over_1h')]:
+            row={'published_at':(now-timedelta(seconds=lag)).isoformat()}
+            self.assertEqual(insertion_age(row,now),bucket)
+            self.assertEqual(insertion_age(dict(row,published_at_is_estimated=True),now),'undated')
+        for raw in (None,'today','2026-12-12T12:12:00','2026-12-12'):
+            self.assertEqual(insertion_age({'published_at':raw,'observed_at':now.isoformat()},now),'undated')
 
     def test_page_failure_never_advances_cursor(self):
         package=self.package(1);self.store.fail='live-'
