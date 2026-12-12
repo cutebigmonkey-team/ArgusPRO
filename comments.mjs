@@ -1,7 +1,7 @@
 import {safeUrl} from './workspace-data.mjs';
 import {hasDirectMention} from './dsns-mentions.mjs';
 
-// The post may disambiguate a surname, but can never mark an unrelated reply.
+// Direct mentions and discussion context are independent.
 const normalized=value=>String(value||'').normalize('NFC').toLowerCase()
   .replace(/[\u00ad\u200b-\u200d\ufeff]/gu,'').replace(/\s+/gu,' ');
 const bounded=source=>new RegExp('(?<![\\p{L}\\p{N}_])(?:'+source+')(?![\\p{L}\\p{N}_])','u');
@@ -39,7 +39,29 @@ function topic(row){
   return scores.get(row);
 }
 function rank(level,platform){return level?level+(platform==='threads'?2:0):0;}
-const priority=row=>rank(topic(row),row.platform);
+const staffRole="(?:працівни|співробітни|рятувальни|пожежни|речни|представни|інспектор|психолог|прес-?офіцер|прес-секретар|офіцер|фахів|парамедик|піротехнік|воді[йя]|сапер|фельдшер|начальни|очільни|голова|керівни|диспетчер|сотрудни|спасател|пожарн|представител|пресс-секретар)[а-яіїєёґ]{0,9}";
+const speechVerb="(?:сказа|кажуть|каже|говори|розпові|розказа|поясни|заяви|вислови|прокоментува|зазначи|наголоси|повідоми|зверну|поділи|написа|відпові|розповіда|поясню|заявля|коменту|рассказа|объясни|отмети|сообщи|прокомментирова)[а-яіїєёґ]{0,8}";
+const speechNoun="(?:інтерв[’‘ʼ'`]?ю|интервью|брифінг|брифинг|словами|слова|коментар|висловлювання|вислів|заява|звернення|виступ|цитата|комментарий|заявление)";
+const speaker='(?:'+bounded(staffRole).source+'(?: (?:гу|управління|служби|підрозділу|частини|загону)){0,3} '+
+  bounded(agency).source+'|'+bounded('дснсів[а-яіїє]{1,5}').source+')';
+const gap='[^.!?;:]{0,48}';
+const staffSpeech=new RegExp([
+  speaker+gap+bounded(speechVerb).source,
+  speaker+'[^.!?;:]{0,35}: *[«“"„]',
+  bounded(speechVerb+'|'+speechNoun).source+gap+speaker,
+  bounded(agency).source+' *: *'+bounded(staffRole).source+gap+bounded(speechVerb).source
+].join('|'),'u');
+const reactions=new WeakMap();
+export function isStaffReaction(row){
+  if(row.platform==='reddit')return false;
+  if(!reactions.has(row)){
+    const post=normalized(row.post_text);
+    reactions.set(row,row.staff_statement===true||(service(post)&&staffSpeech.test(plain(post))));
+  }
+  return reactions.get(row);
+}
+const relevance=row=>topic(row)||(isStaffReaction(row)?1:0);
+const priority=row=>rank(relevance(row),row.platform);
 
 
 const names={threads:'Threads',telegram:'Telegram',youtube:'YouTube',facebook:'Facebook',instagram:'Instagram',reddit:'Reddit',rss:'Сайти',wordpress:'WordPress',x:'X',tiktok:'TikTok',vk:'VK',ok:'OK',max:'MAX',rutube:'RuTube',yandex:'Yandex',disqus:'Disqus'};
@@ -53,7 +75,7 @@ function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className
 function link(label,url){const n=el('a','comment-link',label);const valid=safeUrl(url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
 export function matches(row,f){
   const stamp=publicationTime(row),date=Number.isFinite(stamp)?kyivDate.format(stamp):'';
-  return (!f.topic||topic(row)>=Number(f.topic))&&(!f.platform||row.platform===f.platform)&&(!f.source||row.source_id===f.source)&&(!f.post||row.post_id===f.post)&&
+  return (!f.topic||(f.topic==='staff'?isStaffReaction(row):relevance(row)>=Number(f.topic)))&&(!f.platform||row.platform===f.platform)&&(!f.source||row.source_id===f.source)&&(!f.post||row.post_id===f.post)&&
     (!f.from||date>=f.from)&&(!f.to||date<=f.to)&&(!f.sentiment||row.sentiment===f.sentiment)&&
     (!f.query||fold([row.text,row.author,row.post_text,row.source_name].join(' ')).includes(fold(f.query)));
 }
@@ -62,7 +84,7 @@ function pageRank(page,f){
   for(const platform of page.platforms){
     if(f.platform&&f.platform!==platform)continue;
     const level=page.dsns_priority?.[platform];
-    if((level===1||level===2)&&level>=Number(f.topic||1))score=Math.max(score,rank(level,platform));
+    if((level===1||level===2)&&level>=(f.topic==='staff'?1:Number(f.topic||1)))score=Math.max(score,rank(level,platform));
   }
   return score;
 }
@@ -124,7 +146,7 @@ export function threadOrder(rows){
   // children even when a nested mention is the reason a branch comes first.
   const levels=new Map();
   for(const row of rows){
-    const level=topic(row);
+    const level=relevance(row);
     let current=row;
     while(current&&level>(levels.get(current.id)||0)){
       levels.set(current.id,level);
@@ -175,6 +197,10 @@ export function createComments(drive){
       node.className+=level===2?' comment-row--leadership':' comment-row--dsns';
       meta.append(el('span','comment-topic-badge',level===2?'Керівництво ДСНС':'Згадка ДСНС'));
     }
+    if(isStaffReaction(row)){
+      node.className+=' comment-row--staff';
+      meta.append(el('span','comment-topic-badge','Реакція на слова працівника ДСНС'));
+    }
     meta.append(el('strong','',row.author||'Автор не вказаний'));
     const published=Number.isFinite(time(row.published_at)),stamp=published?row.published_at:row.collected_at;
     if(Number.isFinite(time(stamp)))meta.append(el('time','',(published?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: ')+new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
@@ -223,14 +249,16 @@ export function createComments(drive){
   }
   function paintResults(){
     const groups=draw();
-    let mentioned=0,leaders=0;
+    let mentioned=0,leaders=0,staff=0;
     for(const row of selectedRows.values()){
       const level=topic(row);
-      if(level)mentioned++;
+      if(relevance(row))mentioned++;
+      if(isStaffReaction(row))staff++;
       if(level===2)leaders++;
     }
     summary.textContent='Завантажено коментарів: '+shown+' · Дописів: '+groups+
       (mentioned?' · Про ДСНС: '+mentioned+(leaders?' (про керівництво: '+leaders+')':''):'')+
+      (staff?' · Реакцій на висловлювання: '+staff:'')+
       (offset<pages.length?' · Є ще коментарі':'')+(shown>=1500?' · Вікно: до 1500 коментарів':'');
     more.hidden=offset>=pages.length&&!pageFailed;
     if(!shown&&!more.hidden)summary.textContent='У перевірених сторінках збігів немає. В архіві є ще сторінки.';
@@ -312,7 +340,7 @@ export function createComments(drive){
     const reset=el('button','comments-load-more','Скинути фільтри');reset.onclick=()=>{filters={};render();};controls.append(reset);section.append(controls);
     const topics=el('div','comment-topics');
     topics.setAttribute('role','group');topics.setAttribute('aria-label','Згадки в коментарях');
-    for(const [value,label] of [['','Усі коментарі'],['1','ДСНС і керівництво'],['2','Керівництво ДСНС']]){
+    for(const [value,label] of [['','Усі коментарі'],['1','ДСНС і керівництво'],['2','Керівництво ДСНС'],['staff','Реакції на слова працівників ДСНС']]){
       const button=el('button','comment-topic-filter',label);
       button.type='button';button.dataset.topic=value;
       button.setAttribute('aria-pressed',String((filters.topic||'')===value));
