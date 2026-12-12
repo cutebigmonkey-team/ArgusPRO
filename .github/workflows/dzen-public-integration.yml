@@ -1,0 +1,52 @@
+name: Dzen public integration check
+on:
+  push:
+    branches: ['codex/dzen-public-integration-20261212']
+permissions:
+  contents: read
+jobs:
+  public-reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check beautifulsoup4==4.14.3 protego==0.7.0 feedparser==6.0.12 urllib3==2.8.0
+      - name: Check one registered public channel without writing to the archive
+        working-directory: ops/collect
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from urllib.parse import urlsplit, parse_qs
+          from urllib.error import HTTPError
+          import json
+          import http_pool, yandex_public as dzen
+          source = next(r for r in json.loads(Path("public-news-publishers.json").read_bytes())
+                        if r['url']=='https://dzen.ru/drobnitski_channel' and r['platform']=='yandex')
+          live = http_pool.request
+          def observed(url, headers, timeout):
+              u = urlsplit(url)
+              assert u.netloc=='dzen.ru' and u.scheme=='https' and set(headers)=={'User-Agent','Accept'}
+              stage = 'policy' if u.path=='/robots.txt' else 'channel' if u.path=='/drobnitski_channel' else 'detail'
+              try:
+                  result = live(url,headers,timeout)
+              except HTTPError as e:
+                  target=urlsplit(e.headers.get('Location',''))
+                  kind = 'local' if target.netloc=='dzen.ru' else 'visitor' if (target.netloc,target.path)==('sso.passport.yandex.ru','/push') else 'login' if target.netloc in ('id.vk.com','sso.dzen.ru','passport.yandex.ru') else 'unknown'
+                  back = urlsplit(parse_qs(target.query).get('retpath',[''])[0])
+                  same = back._replace(query='').geturl()==url
+                  recognized = back.query in ('is_autologin_ya=true','yredirect=true&is_autologin_ya=true','is_autologin_ya=true&yredirect=true')
+                  print('DZEN response',stage,e.code,kind,'same_path',same,'known_public_flags',recognized)
+                  raise
+              body=result[0]
+              print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
+              return result
+          http_pool.request=observed
+          items, status, _ = dzen.collect(source,1)
+          print('DZEN outcome',status,'confirmed',len(items))
+          assert all(i['source_id']==source['id'] and i['published_at'] and i['post_url'].startswith('https://dzen.ru/') for i in items)
+          PY
