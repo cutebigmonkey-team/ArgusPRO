@@ -78,14 +78,15 @@ test('MAX is selectable before source sync and receives real archive rows only o
   assert.deepEqual(get(live,path.replace('platform=max','platform=rutube')).posts,[]);
 });
 
-test('Yandex validates company news, public Dzen channels, ID and rubric feeds before saving',async()=>{
+test('Yandex accepts Dzen publishers, IDs and rubrics, and rejects company news',async()=>{
   globalThis.window??={};
   const {sourceAddress}=await import('./drive.mjs');
-  for(const key of ['yandex.ru/company/news','dzen.ru/city-news.1','dzen.ru/id/0123456789abcdef01234567',
+  for(const key of ['dzen.ru/city-news.1','dzen.ru/id/0123456789abcdef01234567',
                      'dzen.ru/news/rubric/science']){
     assert.deepEqual(sourceAddress('https://www.'+key+'/?yclid=123'),{platform:'yandex',url:'https://'+key,key});
   }
-  for(const address of ['https://yandex.ru/','https://yandex.ru/company/news/a','https://dzen.ru/search',
+  for(const address of ['https://yandex.ru/','https://yandex.ru/company/news','https://www.yandex.ru/company/news/?yclid=123',
+      'https://yandex.ru/company/news/a','https://dzen.ru/search',
       'https://dzen.ru/PROFILE','https://dzen.ru/login','https://dzen.ru/id/0123','https://dzen.ru/news/rubric/',
       'https://dzen.ru/news/story/record','https://zen.yandex.ru/media/channel/article','https://dzen.ru/a/post',
       'https://example@dzen.ru/desk','http://dzen.ru/desk','https://dzen.ru/desk#invite','https://dzen.ru/desk?ref=private',
@@ -104,9 +105,9 @@ test('Yandex starts empty, then verified posts reach All posts, a separate sourc
   const path='/api/posts?pagination=cursor&origin=all&limit=50';
   assert.deepEqual(get(preview,path+'&platform=yandex').posts,[]);
   assert.deepEqual(get(preview,'/api/sources').sources,[]);
-  const channel={id:'press',name:'Публікації компанії',url:'https://yandex.ru/company/news',platform:'yandex',origin:'general'};
-  const yandex={id:'yandex:company/news/item',platform:'yandex',origin:'general',source_id:channel.id,files:[],
-    text:'Оновлення сервісу',published_at:'2026-12-10T09:40:00Z',url:channel.url+'/item'};
+  const channel={id:'press',name:'Дзен · Редакція',url:'https://dzen.ru/press',platform:'yandex',origin:'general'};
+  const yandex={id:'yandex:publisher-item',platform:'yandex',origin:'general',source_id:channel.id,files:[],
+    text:'Оновлення редакції',published_at:'2026-12-10T09:40:00Z',url:'https://dzen.ru/a/press-item'};
   const rss={...yandex,id:'rss:other',source_id:'another',url:'https://example.com/post',platform:'rss',published_at:'2026-12-10T09:41:00Z'};
   const items=[yandex,rss];
   const api=createWorkspaceData({items:[...items,yandex]},null,[channel]);
@@ -118,4 +119,28 @@ test('Yandex starts empty, then verified posts reach All posts, a separate sourc
   assert.deepEqual(get(api,'/api/analytics/summary?platform=yandex').platformBreakdown,[{platform:'yandex',count:1}]);
   assert.equal(platformLabel('yandex'),'Yandex');
   assert.equal(summarize(filterItems(items,'ОНОВЛЕННЯ','yandex')).posts,1);
+});
+
+test('old newsroom rows and source are excluded without changing archived data or other publishers',()=>{
+  const base={platform:'yandex',origin:'general',files:[],text:'Yandex https://yandex.ru/company/news',
+    published_at:'2026-12-10T09:40:00Z'};
+  const retired={platform:'yandex',id:'public-yandex-a9a0c9a1cb73333c21',url:'https://yandex.ru/company/news'};
+  const items=[
+    {...base,id:'mode',capture_mode:'yandex_newsroom'},
+    {...base,id:'source',source_id:retired.id},
+    {...base,id:'address',source_url:retired.url},
+    {...base,id:'post',post_url:retired.url+'/story'},
+    {...base,id:'url',url:'https://www.yandex.ru/company/news/old?utm_source=test'},
+    {...base,id:'dzen',url:'https://dzen.ru/a/abc123',capture_mode:'dzen_public',source_id:'other'},
+    {...base,id:'rss',url:retired.url,platform:'rss'},
+  ];
+  const saved=structuredClone(items);
+  const api=createWorkspaceData({items},null,[retired]);
+  const get=path=>JSON.parse(api(path)).body;
+  assert.deepEqual(get('/api/posts?origin=general').posts.map(p=>p.id),['dzen','rss']);
+  assert.deepEqual(get('/api/posts?origin=all&platform=yandex&pagination=cursor').posts.map(p=>p.id),['dzen']);
+  assert.equal(get('/api/analytics/summary?platform=yandex').totalPosts,1);
+  assert.deepEqual(get('/api/sources').sources.filter(s=>s.platform==='yandex').map(s=>s.id),['yandex:other']);
+  assert.deepEqual(filterItems(items,'','yandex').map(p=>p.id),['dzen']);
+  assert.deepEqual(items,saved);
 });

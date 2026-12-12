@@ -1,3 +1,4 @@
+import {isYandexNewsroom} from './catalog.mjs';
 import {mountAccountForm} from './account-form.mjs';
 import * as drive from './drive.mjs';
 import {clearArchiveCache, bindArchiveScope} from './archive-cache.mjs';
@@ -182,7 +183,7 @@ const unreadMax=5000, unreadAge=24*60*60*1000;
 function createUnreadState(store,now=()=>Date.now()) {
   let scope='', marks=new Set(), candidates=new Set(), arrivals=new Map(), selected=new Set(), last=[];
   const valid=id=>typeof id==='string' && id.length>0 && id.length<=512;
-  const eligible=p=>!p.sample&&valid(p.id)&&(p.origin==='general'||isOfficialSocialPost(p));
+  const eligible=p=>!p.sample&&valid(p.id)&&(p.platform!=='yandex'||!isYandexNewsroom(p))&&(p.origin==='general'||isOfficialSocialPost(p));
   const unread=id=>candidates.has(id) && !marks.has(id);
   const key=()=>scope?'argus-read-v1:'+scope:'';
   const save=()=>{
@@ -622,7 +623,7 @@ function refreshStartupView(){
   const items=mergeLiveFeedRows([...new Map(base.map(row=>[row.id,row])).values()],startupFeedHead,liveWindow);
   startupFeedResponse=createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
   if(!archiveDemanded)feedUnread.observe(items);
-  startupFeedCounts={general:items.filter(p=>!p.sample).length,dsns:items.filter(p=>!p.sample&&p.origin==='dsns').length};
+  startupFeedCounts={general:items.filter(p=>!p.sample&&(p.platform!=='yandex'||!isYandexNewsroom(p))).length,dsns:items.filter(p=>!p.sample&&p.origin==='dsns').length};
   if(onFeedRoute()&&booted){
     if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
     else redraw();

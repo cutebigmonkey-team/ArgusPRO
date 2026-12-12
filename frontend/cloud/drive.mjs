@@ -2,7 +2,7 @@ import {projectedRow,validateViewPointer,decodeAnalyticsView,decodeAnalyticsPart
 import {parseJson} from './json-parse.mjs';
 import {createJournal,readRecentJournalPreview,readLiveFeedWindow,hasPlatformFeed} from './journal.mjs';
 import {validatePreferences,defaults,passwordPreferenceKey,readDevicePreferences,writeDevicePreferences} from './preferences.mjs';
-import {fileId,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
+import {fileId,isYandexNewsroom,validateCatalog,readSnapshot,validateSnapshot} from './catalog.mjs';
 import {analysisForArchive,rowChecksum} from './analysis.mjs';
 const MAX_INDEX=20*1024*1024, MAX_MEDIA=100*1024*1024;
 const ASSESSMENT_METRICS=new Set(['engagement','likes','views','comments_count','shares',
@@ -591,7 +591,10 @@ export async function verifyPlatformFeed(platform,envelope,now=Date.now()) {
       ids.add(id);items.push(post);prior=micros;priorId=id;
     }
   }
-  return includeFeedSupplements(envelope,{items,...meta},now,platform);
+  // Validate the entire payload before filtering. A newsroom-only index
+  // must still request the archive through the existing empty-feed path.
+  const feed=await includeFeedSupplements(envelope,{items,...meta},now,platform);
+  return platform==='yandex'?{...feed,items:feed.items.filter(row=>!isYandexNewsroom(row))}:feed;
 }
 function utf8IdOrder(left,right) {
   if(!/[\uD800-\uDFFF]/.test(left+right))return left<right?-1:left>right?1:0;
@@ -768,14 +771,14 @@ const DZEN_RESERVED=new Set(['news','video','shorts','search','feed','profile','
 function yandexAddress(u,host) {
   const path=u.pathname.replace(/\/$/,'').toLowerCase();
   const dzen=host==='dzen.ru'||host==='zen.yandex.ru';
-  const allowed=dzen
-    ? (/^\/[a-z0-9_][a-z0-9_.-]{1,79}$/.test(path)&&!DZEN_RESERVED.has(path.slice(1)))||
+  const allowed=dzen && (
+    (/^\/[a-z0-9_][a-z0-9_.-]{1,79}$/.test(path)&&!DZEN_RESERVED.has(path.slice(1)))||
       /^\/news\/rubric\/[a-z0-9_-]{2,50}$/.test(path)||/^\/id\/[a-f0-9]{24}$/.test(path)
-    : host==='yandex.ru'&&path==='/company/news';
+  );
   if(!allowed||u.protocol!=='https:'||u.hash||
       [...u.searchParams.keys()].some(k=>!/^(utm_|fbclid$|gclid$|yclid$)/i.test(k)))
-    throw new Error('Вкажіть https://yandex.ru/company/news, відкритий канал або рубрику новин Дзена без параметрів доступу.');
-  const key=(dzen?'dzen.ru':'yandex.ru')+path;
+    throw new Error('Вкажіть адресу відкритого каналу або рубрики новин Дзена без параметрів доступу.');
+  const key='dzen.ru'+path;
   return {platform:'yandex',url:'https://'+key,key};
 }
 export function sourceAddress(value) {

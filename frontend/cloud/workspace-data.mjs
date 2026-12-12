@@ -4,7 +4,7 @@ import {assessment,enrichSummary} from './analysis.mjs';
 import {projectedRow} from './analytics-view.mjs';
 import {analyticsPostTone} from './post-tone.mjs';
 import {createDsnsUnitIndex} from './dsns-units.mjs';
-import {captureLabel,platformLabel} from './catalog.mjs';
+import {captureLabel,isYandexNewsroom,platformLabel} from './catalog.mjs';
 import {publicationTime,publicationDay,withinPublicationRange,continuousDays} from './analytics-date.mjs';
 import {aggregateGeoPosts, resolvePlace, isSensitiveText} from './maps-geo.mjs';
 export const safeUrl = value => {
@@ -274,7 +274,7 @@ export function uniqueArchivePosts(items,onIdentity) {
     return parent;
   };
   for(const row of items){
-    if(row.sample || !valid(row.id) || !Array.isArray(row.identity_aliases))continue;
+    if(row.sample || !valid(row.id) || !Array.isArray(row.identity_aliases) || isYandexNewsroom(row))continue;
     const group=root(key(row,row.id));
     for(const alias of row.identity_aliases){
       if(!valid(alias))continue;
@@ -283,7 +283,7 @@ export function uniqueArchivePosts(items,onIdentity) {
     }
   }
   for(const row of items){
-    if(row.sample || !valid(row.id))continue;
+    if(row.sample || !valid(row.id) || isYandexNewsroom(row))continue;
     const id=root(key(row,row.id)), prior=selected.get(id);
     // Prefer newer observations. Break ties in archive order.
     if(prior && Date.parse(prior.observed_at)>Date.parse(row.observed_at))continue;
@@ -329,6 +329,7 @@ export function createWorkspaceData(snapshot, analysis = null, registered = [], 
   const regions = [...new Set(posts.map(p => p.region).filter(Boolean))].sort().map(name => ({name}));
   const sourceMap = new Map();
   if(!compact)for(const r of registered) {
+    if(isYandexNewsroom(r))continue;
     const id=r.platform+':'+r.id;
     sourceMap.set(id,{id,name:r.name,url:r.url,platform:r.platform,region:r.region || '',origin:r.origin,
       status:r.enabled===false?'inactive':'active',postCountTotal:0,postCount24h:0,lastPostAt:''});

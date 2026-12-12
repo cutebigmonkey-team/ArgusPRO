@@ -1,3 +1,4 @@
+import {isYandexNewsroom} from './catalog.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -143,7 +144,7 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
   const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
   let historyReads=0;
   const context={
-    URL,URLSearchParams,location:{hash:'#/feed'},generation:1,initialFeedPending:true,startupFeedBlocked:false,
+    isYandexNewsroom,URL,URLSearchParams,location:{hash:'#/feed'},generation:1,initialFeedPending:true,startupFeedBlocked:false,
     archiveDemanded:false,booted:false,onFeedRoute:()=>true,scheduleChrome(){},
     demandHistory(){context.archiveDemanded=true;historyReads++;},feedUnread:{observe(){}},
     drive:{hasPlatformFeed:drive.hasPlatformFeed,readPlatformFeed:async platform=>{
@@ -166,6 +167,7 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
   return {
     load:platform=>api.platformPreview.request(platform),
     historyReads:()=>historyReads,
+    visibleCount:()=>context.startupFeedCounts.general,
     page(platform='',origin='all',cursor=''){
       context.location.hash=origin==='dsns'?'#/dsns':'#/feed';
       const path='/api/posts?pagination=cursor&limit=50&origin='+origin+
@@ -304,4 +306,33 @@ test('unclassified originals retain their origin in the general feed and stay ou
   await assert.rejects(read(envelope([old,old])));
   await assert.rejects(read(envelope([{...old,origin:'dsns'}])));
   await assert.rejects(read(envelope([{...old,platform:'youtube'}])));
+});
+
+test('a verified newsroom-only Yandex page requests archive history and keeps Dzen preview posts',async()=>{
+  const company=row('company','yandex',1000,{url:'https://yandex.ru/company/news/test'});
+  const channel=row('channel','yandex',2000,{url:'https://dzen.ru/a/abc123'});
+  const index=await drive.verifyRecentFeed(create({general:[company,channel],dsns:[]}),now);
+  const lane=await drive.verifyPlatformFeed('yandex',create({general:[company],dsns:[]}),now);
+  assert.deepEqual(lane.items,[]);
+  const api=previewRoute(index,new Map([['yandex',lane]]));
+  assert.deepEqual(api.page().posts.map(p=>p.id),['channel']);
+  assert.equal(api.visibleCount(),1);
+  api.page('yandex');
+  await api.load('yandex');
+  assert.deepEqual(api.page('yandex').posts.map(p=>p.id),['channel']);
+  await Promise.resolve();
+  assert.equal(api.historyReads(),1);
+  await assert.rejects(drive.verifyPlatformFeed('yandex',create({general:[company,company],dsns:[]}),now));
+});
+
+test('retired releases do not add to unread counts on archive refresh',()=>{
+  const source=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
+  const create=runInNewContext(source.slice(source.indexOf('const unreadMax='),source.indexOf('const feedUnread='))+'\ncreateUnreadState',
+    {isYandexNewsroom,isOfficialSocialPost});
+  const state=create(()=>null,()=>now);
+  const items=[row('press','yandex',1000,{capture_mode:'yandex_newsroom'}),row('publisher','yandex')];
+  state.observe(items,items);
+  assert.equal(state.count(),1);
+  assert.equal(state.unread('publisher'),true);
+  assert.equal(state.unread('press'),false);
 });
