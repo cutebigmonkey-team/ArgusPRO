@@ -506,6 +506,24 @@ export async function verifyRecentFeed(envelope,now=Date.now()) {
       if(date<=now)rows.push(post);
     }
   }
+  // This optional, checksummed group is separate from the exact chronological
+  // prefix. Old envelopes still work, and a preview never completes history.
+  if(payload.priority!==undefined){
+    const extra=payload.priority,counts=new Map();
+    if(!Array.isArray(extra)||extra.length>20)throw new Error('Невірний перелік пріоритетних дописів.');
+    validateSnapshot({items:extra,packages:[]});
+    for(const post of extra){
+      const handle=/^https:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?(lachentyt|ssternenko)\/\d+\/?$/i.exec(post.url)?.[1].toLowerCase();
+      const date=precisePostTime(post.published_at);
+      const count=(counts.get(handle)||0)+1;
+      if(!handle||count>10||!post.id||ids.has(post.id)||post.origin!=='general'||post.platform!=='telegram'||
+         post.sample||post.published_at_is_estimated||post.source_match==='search_query_only'||post.capture_mode==='search_preview'||
+         ![null,'source','exact'].includes(post.published_at_precision??null)||!Number.isFinite(date)||date>now+60000)
+        throw new Error('Невірний запис пріоритетного каналу.');
+      counts.set(handle,count);ids.add(post.id);
+      if(date<=now)rows.push({...post,priorityPreview:true});
+    }
+  }
   return includeFeedSupplements(envelope,{items:rows,...meta},now);
 }
 const MAX_HOT_FEED=4*1024*1024;
