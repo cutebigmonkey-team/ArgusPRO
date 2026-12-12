@@ -27,6 +27,26 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_editorial_indexes_share_rss_turns_across_restarts(self):
+        from syndication_feed import INDEXES
+        desks=[dict(source(k),url=url) for k,url in list(INDEXES.items())[:2]]
+        feeds=[source('news'+str(i)) for i in range(5)]
+        self.queue.sync({'sources':feeds+desks},{},{'rss'})
+        picks=[]
+        for n in range(5):
+            saved=ScheduleStore(self.db,sqlite=True)
+            picks.append(saved.claim(1000+n,limit=1)[0]['id'])
+            self.db.commit()
+        self.assertEqual([k in INDEXES for k in picks],[True,False,False,False,True])
+        self.assertEqual(len(set(picks)),5)
+
+    def test_editorial_index_waits_for_due_time(self):
+        from syndication_feed import INDEXES
+        k,url=next(iter(INDEXES.items()))
+        self.queue.sync({'sources':[source('news'),dict(source(k),url=url)]},
+                {'incremental_polling':{k:{'url':url,'next_check_at':iso(1100)}}},{'rss'})
+        self.assertEqual(self.queue.claim(1000,limit=1)[0]['id'],'news')
+
     def test_priority_telegram_channels_match_only_general_publisher_addresses(self):
         from source_origin import profile_rank
         row={'platform':'telegram','origin':'general','name':'Лачен тут'}

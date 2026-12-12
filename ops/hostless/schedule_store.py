@@ -424,6 +424,21 @@ class ScheduleStore:
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or focus or live or candidates)[0]
+            if platform=='rss' and not requested and allowed_sources is None:
+                # Share the first RSS slot between editorial indexes and feeds.
+                # Look at recent reservations including in-flight work. An index
+                # that found no embeds must not monopolise or lose every turn.
+                from syndication_feed import INDEXES, belongs
+                desks=[r for r in candidates if belongs(sources[r['id']])]
+                feeds=[r for r in candidates if r['id'] not in INDEXES]
+                if desks and feeds:
+                    recent=self.execute(f"""SELECT id FROM runtime_schedule WHERE enabled=1
+                        AND {platform_sql}=? AND last_reserved_at>0
+                        ORDER BY last_reserved_at DESC,id LIMIT 3""",('rss',)).fetchall()
+                    if not any(r['id'] in INDEXES for r in recent):
+                        picked=desks[0]
+                    elif picked['id'] in INDEXES:
+                        picked=feeds[0]
             if public_profile and not requested:
                 # Prefer established public newsrooms for a scarce provider slot.
                 # Native rotation and all eligibility and circuit gates are unchanged.

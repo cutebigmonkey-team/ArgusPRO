@@ -51,11 +51,11 @@ class Reader:
 
     def value(self):
         self.peek()
-        # Discard previous values before growing a token across chunk boundaries.
-        self.buffer=self.buffer[self.position:];self.position=0
+        # raw_decode accepts an offset. Only discard the consumed prefix in
+        # more(), when a token actually crosses the input chunk boundary.
         while True:
             try:
-                value,end=self.decoder.raw_decode(self.buffer)
+                value,end=self.decoder.raw_decode(self.buffer,self.position)
                 if not self.eof and (end==len(self.buffer) or self.buffer[end] not in ' \r\n\t,]}:'):
                     self.more();continue
                 self.position=end

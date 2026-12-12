@@ -66,6 +66,45 @@ class VerifiedReplay:
         from drive_store import MAX_JSON
         if not 0<len(raw)<=MAX_JSON:raise ValueError('verified_replay_invalid_page')
         self._store(zlib.compress(raw,1),len(raw))
+    def append_verified(self,page,wire,mask):
+        """Compress obsolete bodies out of local scratch only, after verification.
+
+        Newest-to-oldest discovery has proved a later full row with the same
+        exact ID exists. Retain the entire alias input for chronological replay.
+        Unknown identity formats fall back to the complete row.
+        """
+        if not mask or not any(mask):
+            return self.append_wire(wire)
+        from url_identity import identity_keys
+        from drive_store import MAX_JSON
+        if len(mask)!=(len(page['items'])+7)//8:
+            raise ValueError('verified_replay_scratch_corruption')
+        encoder=json.JSONEncoder(ensure_ascii=False,separators=(',',':'),allow_nan=False)
+        compressed=zlib.compressobj(1)
+        output=io.BytesIO()
+        size=0
+        def write(raw):
+            nonlocal size
+            size+=len(raw)
+            output.write(compressed.compress(raw))
+        # Copy receipts and other metadata unchanged, one page at a time.
+        header={k:v for k,v in page.items() if k!='items'}
+        write(encoder.encode(header).encode('utf-8')[:-1])
+        write(b',"items":[' if header else b'"items":[')
+        for i,row in enumerate(page['items']):
+            if i:write(b',')
+            if mask[i//8] & (1<<(i%8)):
+                fields=('id','platform','canonical_key','facebook_story_id',
+                        'identity_aliases','post_url','url')
+                small={k:row[k] for k in fields if k in row}
+                if identity_keys(small)==identity_keys(row):
+                    row=small
+            write(encoder.encode(row).encode('utf-8'))
+        write(b']}')
+        output.write(compressed.flush())
+        if size>MAX_JSON:
+            return self.append_wire(wire)
+        self._store(output.getvalue(),size)
     def _store(self,raw,wire_size):
         if len(self.entries)>=self.max_pages or self.size+len(raw)>self.max_bytes:
             raise ValueError('verified_replay_capacity_exceeded')

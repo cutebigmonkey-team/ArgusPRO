@@ -104,7 +104,7 @@ def _bootstrap_stage(w,store,lock,journal,guard,registry):
             pg_sample[:]=[now,inventory(db)['admit_collectors']]
         return pg_sample[1] is True
 
-    return BootstrapStage(schedule=schedule,guard=guard,allowed=allowed,start=start,ready=ready,
+    return BootstrapStage(schedule=schedule,guard=guard,allowed=allowed,start=start,ready=ready,repeat=True,
                           verify_cursor=cursor.verify,emit=w.emit,stopped=w.STOP_REQUESTED.is_set)
 
 

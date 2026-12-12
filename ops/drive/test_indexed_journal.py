@@ -34,6 +34,22 @@ class IndexedJournalTests(unittest.TestCase):
             'checked_at':'2026-11-13T10:00:02Z','seconds':1,'attempts':[]}
         return package
 
+    def test_bounded_analytics_keeps_new_items_behind_the_scan_and_edits(self):
+        from analytics_snapshot import AnalyticsIndex
+        feed=self.feed
+        original=next(feed.index.rows())
+        with patch.object(feed.index,'count',return_value=10000):
+            self.assertFalse(feed._advance_analytics(seconds=0))
+            self.assertIsNone(feed._analytics)
+            edited={**original,'views':47}
+            added={**original,'id':'a:late','views':12}
+            with feed.index.db:
+                for row in (edited,added):feed.index.put(row)
+            feed._update_analytics([edited,added])
+            self.assertTrue(feed._advance_analytics())
+            self.assertIsNone(feed._analytics_build)
+            self.assertEqual(feed.analytics.summaries(),AnalyticsIndex(feed.index.rows()).summaries())
+
     def test_channel_posts_and_live_max_receipt_survive_readback_and_restart(self):
         sources=[
             {'id':'web-abcdefghij','platform':'max','url':'https://max.ru/Desk',

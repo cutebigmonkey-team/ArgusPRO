@@ -346,3 +346,28 @@ class MailNativeFixture(MultiNativeFixture):
             'record':{**self.payload(claim)['record'], 'attempts':attempts, 'checked_at':update['updated_at'],
                       'canonical_keys':[posts[0]['canonical_key']]}, 'state_update':update},
              claim,self.allowed('mailru').cursors[claim['id']]))
+
+class RestartTurns(unittest.TestCase):
+    def test_repeat_is_paced_unique_and_never_acknowledges(self):
+        db=sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        store=ScheduleStore(db,sqlite=True)
+        db.execute('CREATE TABLE runtime_pending (slot int)')
+        rows=[dict(id='site'+str(i),platform='rss',url='https://site%d.example/feed'%i) for i in range(3)]
+        store.sync({'sources':rows},{},{'rss'})
+        start=Mock(side_effect=lambda claims:FakeChild(claims[0]))
+        at=[0]
+        stage=BootstrapStage(schedule=store,guard=Mock(),allowed={s['id']:s for s in rows},
+            start=start,ready=lambda:True,verify_cursor=Mock(),emit=Mock(),stopped=lambda:False,
+            repeat=True,clock=lambda:at[0])
+        stage.pump();stage.close()
+        at[0]=59;stage.pump()
+        self.assertEqual(start.call_count,1)
+        at[0]=61;stage.pump();stage.close()
+        self.assertEqual(len(stage.attempted),2)
+        db.execute('INSERT INTO runtime_pending VALUES (1)');db.commit()
+        at[0]=122;stage.pump()
+        self.assertEqual(start.call_count,2)
+        self.assertEqual(len(store.pending()),2)
+        self.assertEqual(db.execute('SELECT max(last_completed_at) FROM runtime_schedule').fetchone()[0],0)

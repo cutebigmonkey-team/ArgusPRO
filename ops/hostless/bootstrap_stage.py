@@ -1,4 +1,4 @@
-"""One optional native anonymous check while the archive index rebuilds."""
+"""Stage bounded native public checks while the archive index rebuilds."""
 from datetime import datetime, timedelta
 from hashlib import sha256
 import os
@@ -272,13 +272,16 @@ class _StageOnly:
 
 class BootstrapStage:
     def __init__(self, *, schedule, guard, allowed, start, ready, verify_cursor, emit,
-                 stopped, clock=time.monotonic, wall_clock=time.time):
+                 stopped, clock=time.monotonic, wall_clock=time.time, repeat=False):
         self.schedule, self.guard, self.allowed = schedule, guard, allowed
         self.start, self.ready, self.verify_cursor, self.emit = start, ready, verify_cursor, emit
         self.stopped, self.clock, self.wall_clock = stopped, clock, wall_clock
         self.sink = _StageOnly(schedule, guard=guard, verify_cursor=verify_cursor)
         self.child, self.claims, self.started = None, [], None
         self.considered = False
+        self.repeat = repeat
+        self.next_turn = 0
+        self.attempted = set()
 
     def pump(self):
         if self.child is not None:
@@ -287,21 +290,34 @@ class BootstrapStage:
             elif self.child.poll(self.sink):
                 self.close()
             return
-        if self.considered or self.stopped() or not self.allowed:
+        if (self.considered and not self.repeat) or self.stopped() or not self.allowed:
             return
+        if self.repeat:
+            now = self.clock()
+            if now < self.next_turn or len(self.attempted)>=60:
+                return
+            self.next_turn = now+60
         self.considered = True
         if not self.ready():
             return
         self.guard()
-        self.verify_cursor()
         # Do not pre-empt recovery of a previously staged package.
         if self.schedule.execute('SELECT 1 FROM runtime_pending WHERE slot=1').fetchone():
             return
-        self.claims = self.schedule.claim(self.wall_clock(), limit=1, platforms={x['platform'] for x in self.allowed.values()},
-                                          allowed_sources=self.allowed)
+        if self.repeat:
+            from schedule_store import MAX_SPOOL, MAX_RESULT
+            if self.schedule.spool_bytes()+MAX_RESULT>MAX_SPOOL//2:
+                return
+        remaining={k:v for k,v in self.allowed.items() if k not in self.attempted}
+        if not remaining:return
+        self.verify_cursor()
+        self.claims = self.schedule.claim(self.wall_clock(), limit=1, platforms={x['platform'] for x in remaining.values()},
+                                          allowed_sources=remaining,pace=True)
         if self.claims:
             try:
                 self.sink.claim = self.claims[0]
+                self.sink.staged = 0
+                self.attempted.add(self.claims[0]['id'])
                 self.sink.cursor = getattr(self.allowed,'cursors',{}).get(self.claims[0]['id'])
                 self.started = self.clock()
                 self.child = self.start(self.claims)

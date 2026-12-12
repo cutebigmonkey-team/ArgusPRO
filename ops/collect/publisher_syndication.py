@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Comment
 
 PUBLISHERS = frozenset({'ukrinform.net', 'ukrinform.ua', 'kyivindependent.com', 'tsn.ua', '24tv.ua'})
-_HOSTS = {'x': {'x.com', 'twitter.com'}, 'instagram': {'instagram.com'}}
+_HOSTS = {'x': {'x.com', 'twitter.com'}, 'instagram': {'instagram.com'}, 'facebook': {'facebook.com'}}
 _MAX_BYTES = 2 * 1024**2
 
 
@@ -29,10 +29,11 @@ def _profiles(sources):
         if not isinstance(row, dict) or not row.get('id') or row.get('enabled', True) is not True or row.get('is_private'):
             continue
         platform = row.get('platform')
-        if platform not in ('x', 'instagram'):
+        if platform not in _HOSTS:
             continue
         target = _https(row.get('url'), _HOSTS[platform])
         pattern = r'/([a-zA-Z0-9_]{1,15})/?' if platform == 'x' else r'/([a-zA-Z0-9_.]{1,30})/?'
+        if platform=='facebook':pattern=r'/([a-zA-Z0-9.]{3,80})/?'
         if not target or target.query or target.fragment or not (name := re.fullmatch(pattern, target.path)):
             continue
         key = platform, name[1].lower()
@@ -60,16 +61,59 @@ def _tweet(block):
     # The status snowflake records UTC creation time. Require the visible
     # date in the embedded permalink to agree. Never use the article time.
     stamp = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=(int(sid) >> 22) + 1288834974657)
-    if datetime.strptime(link.get_text(' ', strip=True), '%B %d, %Y').date() != stamp.date():
+    visible=link.get_text(' ',strip=True)
+    for fmt in ('%B %d, %Y','%b %d, %Y','%d %B %Y','%Y-%m-%d'):
+        try:
+            day=datetime.strptime(visible,fmt).date()
+            break
+        except ValueError:
+            continue
+    else:
+        return None
+    if day != stamp.date():
         return None
     return 'x', name, sid, f'https://x.com/{name}/status/{sid}', paragraphs[0].get_text(' ', strip=True), stamp
+
+
+def _facebook(block):
+    """Match wrapper, citation, account and dated post link independently."""
+    from social_links import identity
+    wrapper=block.find_parent('div',class_='fb-post')
+    if not wrapper:return None
+    hosts=_HOSTS['facebook']
+    permalink=_https(block.get('cite'),hosts)
+    if not permalink:return None
+    match=re.fullmatch(r'/([a-zA-Z0-9.]{3,80})/posts/([0-9]{6,22}|pfbid[a-zA-Z0-9]{8,160})/?',permalink.path)
+    if not match:return None
+    name,sid=match[1].lower(),match[2]
+    original=identity(permalink.geturl())
+    if (not original or not _https(wrapper.get('data-href'),hosts) or
+            identity(wrapper['data-href'])!=original):return None
+    links=block.find_all('a',href=True,recursive=False)
+    if len(links)!=2:return None
+    profile=_https(links[0]['href'],hosts)
+    if (not profile or profile.path.rstrip('/').lower()!='/'+name or
+            not _https(links[1]['href'],hosts) or identity(links[1]['href'])!=original):
+        return None
+    times=links[1].select('time[datetime],abbr[data-utime]')
+    if len(times)!=1:return None
+    t=times[0]
+    if t.name=='time':
+        stamp=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
+        if stamp.utcoffset() is None:return None
+    else:
+        if not re.fullmatch('[0-9]{10}',t['data-utime']):return None
+        stamp=datetime.fromtimestamp(int(t['data-utime']),timezone.utc)
+    text='\n'.join(p.get_text(' ',strip=True) for p in block.find_all('p',recursive=False))
+    return 'facebook',name,sid,original['url'],text,stamp
 
 
 def _instagram(block):
     from social_links import identity
     raw = block.get('data-instgrm-permalink')
     target = _https(raw, _HOSTS['instagram'])
-    if not target or not re.fullmatch(r'/(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?', target.path):
+    match=target and re.fullmatch(r'/(?:([a-zA-Z0-9_.]{1,30})/)?(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?', target.path)
+    if not match:
         return None
     original = identity(raw)
     times = block.select('time[datetime]')
@@ -85,6 +129,8 @@ def _instagram(block):
     if len(names) != 1:
         return None
     name = names[0]
+    if match[1] and match[1].lower()!=name:
+        return None
     profiles = author.select('a[href]')
     if len(profiles) != 1 or not (profile := _https(profiles[0]['href'], _HOSTS['instagram'])):
         return None
@@ -107,7 +153,7 @@ def extract(body, page_url, sources):
         return []
     if isinstance(body, bytes):
         body = body.decode('utf-8', errors='replace')
-    if 'twitter-tweet' not in body and 'instagram-media' not in body:
+    if not any(marker in body for marker in ('twitter-tweet','instagram-media','fb-post')):
         return []
     profiles = _profiles(sources)
     if not profiles:
@@ -119,12 +165,15 @@ def extract(body, page_url, sources):
     # being part of the publisher's article.
     for area in soup.select('[aria-hidden=true], .comments, #comments, [itemprop=comment], .comment-body'):
         area.decompose()
-    for block in soup.select('blockquote.twitter-tweet, blockquote.instagram-media', limit=40):
+    for block in soup.select('blockquote.twitter-tweet, blockquote.instagram-media, div.fb-post blockquote.fb-xfbml-parse-ignore', limit=40):
         if (block.find_parent(['blockquote', 'template', 'noscript', 'aside', 'footer', 'nav'])
                 or block.find('blockquote') or block.has_attr('hidden') or block.find_parent(hidden=True)):
             continue
         try:
-            value = _tweet(block) if 'twitter-tweet' in block['class'] else _instagram(block)
+            readers=[fn for marker,fn in (('twitter-tweet',_tweet),('instagram-media',_instagram),
+                     ('fb-xfbml-parse-ignore',_facebook)) if marker in block['class']]
+            if len(readers)!=1:continue
+            value = readers[0](block)
             if not value:
                 continue
             platform, name, sid, url, text, stamp = value

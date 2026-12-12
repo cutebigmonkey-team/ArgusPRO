@@ -82,3 +82,27 @@ class ColdRevisions(TestCase):
         store.files[name]+=b' '
         with self.assertRaisesRegex(ValueError,'feed_page_checksum'):
             IndexedFeedJournal(store,restore_cursors=False)
+
+    def test_compact_scratch_retains_receipts_and_identity_evidence(self):
+        from url_identity import identity_keys
+        import random
+        rng=random.Random(70)
+        stale={'id':'facebook:1000','platform':'facebook','facebook_story_id':'99',
+               'identity_aliases':['facebook:12'],'canonical_key':'facebook:87',
+               'text':rng.randbytes(100000).hex()}
+        rss={'id':'rss:1','platform':'rss','post_url':'https://desk.example/item',
+             'identity_aliases':['rss:'+'a'*64],'text':'removed'}
+        current={**stale,'text':'Свіжий текст'}
+        page={'items':[stale,rss,current],'new_keys':['rss:1'],'package_id':'receipt','updated_at':'test'}
+        wire=encoded(page)
+        with VerifiedReplay(max_bytes=2048) as buf:
+            buf.append_verified(page,wire,bytearray([3]))
+            restored,=list(buf)
+            self.assertEqual(restored['items'][-1],current)
+            self.assertEqual([identity_keys(r) for r in restored['items']],[identity_keys(r) for r in page['items']])
+            self.assertNotIn('text',restored['items'][0])
+            self.assertEqual(restored['new_keys'],page['new_keys'])
+            self.assertEqual(restored['package_id'],'receipt')
+            self.assertGreater(len(wire),100*buf.size)
+            with self.assertRaisesRegex(ValueError,'scratch_corruption'):
+                buf.append_verified(page,wire,bytearray([3,2]))

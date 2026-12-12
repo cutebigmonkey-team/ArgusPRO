@@ -3779,5 +3779,53 @@
         "checked_on": "2026-12-11"
       }
     ]
+  },
+  {
+    "id": "syndication-ki",
+    "name": "The Kyiv Independent · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://kyivindependent.com/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://kyivindependent.com/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-24tv",
+    "name": "24 Канал · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://24tv.ua/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://24tv.ua/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-tsn",
+    "name": "ТСН · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://tsn.ua/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://tsn.ua/",
+        "checked_on": "2026-12-12"
+      }
+    ]
   }
 ]
