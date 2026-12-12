@@ -83,3 +83,16 @@ test('late cookie resume after document disposal or explicit logout is rejected'
     assert.equal(revocations,revoke?1:0);
   }
 });
+
+test('password profiles show the mailbox without changing the preferences identity',async()=>{
+  const email='fixture@dsns.gov.ua';
+  const drive=await boot(async()=>response({email}));
+  await drive.resumePasswordSession();
+  const user=await drive.readIdentity();
+  assert.equal(user.emailAddress,email);
+  assert.equal(user.displayName,'Franchuk');
+  const {profileDisplayName}=await import('./preferences.mjs');
+  assert.equal(profileDisplayName(user,{},'ARGUS'),email);
+  assert.equal(profileDisplayName({...user,provider:'google'}, {}, 'ARGUS'),'Franchuk');
+  assert.equal(profileDisplayName(user,{name:'Chosen name'},'ARGUS'),'Chosen name');
+});

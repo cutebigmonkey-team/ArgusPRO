@@ -111,3 +111,20 @@ test('standalone Notifications route renders existing settings and does not auto
   assert.ok(by(e=>e.getAttribute('aria-label')==='Звуковий сигнал'));
   assert.equal(subscriptions,0,'merely opening the tab must not subscribe or request permission');
 });
+
+test('password profile shows a single full email label instead of the legacy name',async t=>{
+  const email='mailbox.example@dsns.gov.ua';
+  const {control,main}=await mountFixture(t,{readIdentity:async()=>({
+    provider:'password',displayName:'Franchuk',emailAddress:email,role:'reader',
+  })},'profile');
+  const name=new Element('div'),role=new Element('div');
+  document.querySelector=selector=>({'.sidebar__user-name':name,'.sidebar__user-role':role})[selector]||null;
+  control.apply();
+  assert.equal(name.textContent,email);
+  assert.equal(name.title,email);
+  assert.equal(role.textContent,'');
+  assert.ok(name.classList.contains('sidebar__user-name--mailbox'));
+  const summary=all(main).find(node=>node.tagName==='p'&&node.textContent.includes(email));
+  assert.equal(summary.textContent.split(email).length,2);
+  assert.doesNotMatch(summary.textContent,/Franchuk/);
+});
