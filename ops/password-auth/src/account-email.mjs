@@ -17,11 +17,26 @@ function mailbox(value) {
   return email.split('@')[0].length <= 64 && emailPattern.test(email) ? email : '';
 }
 
-export function createAccountEmail({db, apiKey, from, ownerEmail, ownerDigest, transport = fetch,
-  now = () => Math.floor(Date.now() / 1000)}) {
+// Login and recovery must resolve a mailbox to the same stable account.
+// The reserved address only applies before the owner's first verified binding.
+export function createMailboxDirectory({db, ownerEmail, ownerDigest}) {
   const configuredOwner = mailbox(ownerEmail);
   const ownerHash = configuredOwner ? sha256Hex(configuredOwner) : ownerDigest;
   const isOwner = email => sha256Hex(email) === ownerHash;
+  async function find(address) {
+    const email = mailbox(address);
+    if (!email) return null;
+    return db.prepare(`select * from auth_users
+      where verified_email=? or (username='franchuk' and verified_email is null and ?=1)
+      order by verified_email is null limit 1`).bind(email, Number(isOwner(email))).first();
+  }
+  return {find, isOwner};
+}
+
+export function createAccountEmail({db, apiKey, from, ownerEmail, ownerDigest, transport = fetch,
+  now = () => Math.floor(Date.now() / 1000)}) {
+  const directory = createMailboxDirectory({db, ownerEmail, ownerDigest});
+  const {isOwner} = directory;
   const stmt = (query, ...values) => db.prepare(query).bind(...values);
 
   async function rateAllowed(ip, action, at) {
@@ -40,9 +55,7 @@ export function createAccountEmail({db, apiKey, from, ownerEmail, ownerDigest, t
 
   async function requestCode(purpose, email, at) {
     if (!apiKey || !from) return fail(503, mailUnavailable);
-    const user = await stmt(`select username,version,enabled from auth_users
-      where verified_email=? or (username='franchuk' and verified_email is null and ?=1)`,
-      email, Number(isOwner(email))).first();
+    const user = await directory.find(email);
     if (purpose === 'reset' ? !user?.enabled : (user || isOwner(email))) return accepted;
 
     const code = randomBytes(10).toString('hex').toUpperCase();
@@ -84,7 +97,12 @@ export function createAccountEmail({db, apiKey, from, ownerEmail, ownerDigest, t
 
     let name, organization;
     if (purpose === 'register') {
-      try { name = normalizeUsername(body.username); } catch { return fail(400, 'Логін має містити 3–64 латинські літери, цифри або знаки . _ -.'); }
+      // Cached clients can still send a legacy username. New clients only need the mailbox.
+      if (body.username === undefined || mailbox(body.username) === email) {
+        name = 'reader-' + randomBytes(16).toString('hex');
+      } else {
+        try { name = normalizeUsername(body.username); } catch { return fail(400, 'Оновіть сторінку й повторіть реєстрацію.'); }
+      }
       organization = typeof body.organization === 'string' ? body.organization.trim() : '';
       if (!organization || organization.length > 160) return fail(400, 'Вкажіть вашу організацію ДСНС.');
       if (isOwner(email)) return fail(409, 'Для цієї адреси скористайтеся відновленням пароля.');
@@ -94,26 +112,26 @@ export function createAccountEmail({db, apiKey, from, ownerEmail, ownerDigest, t
     // Recheck proof and account version in the actual write, inside one D1 transaction.
     const update = purpose === 'register'
       ? stmt(`insert or ignore into auth_users(username,display,verified_email,organization,salt,hash,created_at)
-          select ?,?,?,?,?,?,? ` + live, name, name, email, organization, ...credentials, at, ...proof)
+          select ?,?,?,?,?,?,? ` + live, name, email, email, organization, ...credentials, at, ...proof)
       : stmt(`update auth_users set salt=?, hash=?, verified_email=?, version=version+1, must_change=0, temp_expires=null
           where enabled=1 and username=? and version=? and
           (verified_email=? or (username='franchuk' and verified_email is null and ?=1))
           and exists (select 1 ` + live + ')', ...credentials, email, challenge.username, challenge.version,
           email, Number(isOwner(email)), ...proof);
-    // With a taken username the verified applicant may choose another one using the same code.
+    // Consume the proof only if this write installed the new credentials.
     const consume = stmt(`delete from auth_email_codes where digest=? and exists
       (select 1 from auth_users where verified_email=? and username=? and salt=?)`,
       digest, email, purpose === 'register' ? name : challenge.username, credentials[0]);
     const [result] = await db.batch([update, consume]);
     if (!result.meta.changes) return purpose === 'register'
-      ? fail(409, 'Логін або адреса вже використовуються. Виберіть інший логін або відновіть пароль.')
+      ? fail(409, 'Не вдалося створити обліковий запис. Якщо ви вже зареєстровані, відновіть пароль.')
       : fail(400, invalidCode);
-    return {status: 200, data: {ok: true, username: purpose === 'register' ? name : challenge.username}};
+    return {status: 200, data: {ok: true, username: email}};
   }
 
   return async ({purpose, action, body, ip}) => {
     const email = mailbox(body?.email);
-    if (!email) return fail(400, 'Вкажіть службову адресу @dsns.gov.ua.');
+    if (!email) return fail(400, 'Вкажіть адресу з доменом @dsns.gov.ua.');
     const at = now();
     if (!await rateAllowed(ip, action, at)) return fail(429, 'Забагато спроб. Спробуйте через 15 хвилин.');
     return action === 'request' ? requestCode(purpose, email, at) : confirm(purpose, email, body, at);

@@ -25,7 +25,7 @@ async function fixture() {
       catch(error){conn.exec('ROLLBACK');throw error;}
     },
   };
-  const store=await new D1AuthStore(db).load();
+  const store=await new D1AuthStore(db,{ownerDigest:sha256Hex(owner)}).load();
   const mail=[], f={at:100000,fail:false};
   const accountEmail=createAccountEmail({db,from:'test@example.test',apiKey:'fixture',ownerDigest:sha256Hex(owner),
     now:()=>f.at,transport:async(url,options)=>{
@@ -43,7 +43,7 @@ async function fixture() {
     }));
     return {status:r.status,...await r.json()};
   };
-  return Object.assign(f,{call,conn,mail});
+  return Object.assign(f,{call,conn,mail,store});
 }
 
 test('verified DSNS signup creates a reader only after proof and organization, and codes are single use',async()=>{
@@ -68,6 +68,8 @@ test('verified DSNS signup creates a reader only after proof and organization, a
   const profile=f.conn.prepare('select role,verified_email,organization from auth_users where username=?').get(setup.username);
   assert.deepEqual({...profile},{role:'reader',verified_email:email,organization:setup.organization});
   assert.equal((await f.call('login',setup)).status,200);
+  const byAddress=await f.call('login',{username:email,password:setup.password});
+  assert.equal(byAddress.account_id,setup.username);
   assert.equal((await f.call('register/confirm',reg)).status,400);
 });
 
@@ -78,7 +80,7 @@ test('only the bound owner mailbox can reset Franchuk, old passwords and session
   await f.call('reset/request',{email:owner});
   const confirm={email:owner,code:f.mail[0].code,password:setup.password};
   assert.equal((await f.call('reset/confirm',{...confirm,email})).status,400);
-  assert.equal((await f.call('reset/confirm',confirm)).username,'franchuk');
+  assert.equal((await f.call('reset/confirm',confirm)).username,owner);
   const identity=await f.call('login',{username:'Franchuk',password:setup.password});
   assert.equal(identity.status,200);
   assert.equal((await f.call('reset/confirm',confirm)).status,400);
@@ -112,4 +114,43 @@ test('send attempts share a durable per-client limit across requests',async()=>{
   assert.equal((await f.call('register/request',{email})).status,429);
   f.at+=901;
   assert.equal((await f.call('register/request',{email})).status,202);
+});
+
+test('signup needs no separate username and email sign-in keeps a stable account ID',async()=>{
+  const f=await fixture();
+  const address='a'.repeat(64)+'@dsns.gov.ua';
+  await f.call('register/request',{email:address});
+  const {organization,password}=setup;
+  const confirmed=await f.call('register/confirm',{email:address,code:f.mail[0].code,organization,password});
+  assert.equal(confirmed.status,200);
+  assert.equal(confirmed.username,address);
+  const id=f.conn.prepare('select username from auth_users where verified_email=?').get(address).username;
+  assert.notEqual(id,address);
+  const identity=await f.call('login',{username:' '+address.toUpperCase()+' ',password});
+  assert.equal(identity.status,200);
+  assert.equal(identity.account_id,id);
+  assert.equal(identity.role,'reader');
+  assert.equal((await f.call('login',{username:address,password:'bad'})).status,401);
+  assert.equal((await f.call('login',{username:email,password})).status,401);
+  const headers={Authorization:'Bearer '+identity.session_token};
+  const changed=await f.call('change-password',{current_password:password,new_password:'fresh-fixture-password'},{headers});
+  assert.equal(changed.status,200);
+  assert.equal((await f.call('login',{username:address,password:'fresh-fixture-password'})).account_id,id);
+  f.conn.prepare('update auth_users set enabled=0 where username=?').run(id);
+  assert.equal((await f.call('login',{username:address,password:'fresh-fixture-password'})).status,401);
+});
+
+test('reserved owner email works before recovery and never overrides an existing binding',async()=>{
+  const f=await fixture();
+  await f.store.setTempPassword('franchuk',setup.password);
+  const login=username=>f.call('login',{username,password:setup.password});
+  const temporary=await login(owner.toUpperCase());
+  assert.equal(temporary.account_id,'franchuk');
+  assert.equal(temporary.must_change_password,true);
+  assert.equal((await login('franchuk@dsns.gov.ua')).status,401);
+  assert.equal((await login('owner@dsns.gov.ua.invalid')).status,401);
+  assert.equal((await login('Franchuk')).account_id,temporary.account_id);
+  f.conn.prepare("update auth_users set verified_email=? where username='franchuk'").run(email);
+  assert.equal((await login(owner)).status,401);
+  assert.equal((await login(email)).account_id,'franchuk');
 });

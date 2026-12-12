@@ -34,11 +34,12 @@ export default {
     });
     if (!env.AUTH_DB || !/^[A-Za-z0-9_-]{10,200}$/.test(env.ARGUS_DRIVE_FOLDER_ID || '')
         || !/^\S{32,}$/.test(env.ARGUS_SESSION_SECRET || '')) return unavailable();
+    const owner = {ownerEmail: env.ARGUS_OWNER_RECOVERY_EMAIL, ownerDigest: env.ARGUS_OWNER_RECOVERY_EMAIL_SHA256};
     let store, oauth;
     try {
       oauth = JSON.parse(env.ARGUS_DRIVE_OAUTH || '');
       if (!['client_id','client_secret','refresh_token'].every(key => typeof oauth?.[key] === 'string' && oauth[key])) return unavailable();
-      store = await new D1AuthStore(env.AUTH_DB).load();
+      store = await new D1AuthStore(env.AUTH_DB, owner).load();
     } catch {
       return unavailable();
     }
@@ -49,8 +50,7 @@ export default {
       sessionSecret: env.ARGUS_SESSION_SECRET,
       emailConfigured: Boolean(env.RESEND_API_KEY && (env.RESEND_FROM || env.RESEND_FROM_EMAIL)),
       accountEmail: createAccountEmail({db: env.AUTH_DB, apiKey: env.RESEND_API_KEY,
-        from: env.RESEND_FROM || env.RESEND_FROM_EMAIL, ownerEmail: env.ARGUS_OWNER_RECOVERY_EMAIL,
-        ownerDigest: env.ARGUS_OWNER_RECOVERY_EMAIL_SHA256}),
+        from: env.RESEND_FROM || env.RESEND_FROM_EMAIL, ...owner}),
       allowedOrigins,
       claude:(messages,signal)=>askClaude(env,messages,signal),
       push: createPushApi({store:new D1PushStore(env.AUTH_DB),sender:canaryPushSender(env)}),

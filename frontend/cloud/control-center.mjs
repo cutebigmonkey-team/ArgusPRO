@@ -115,7 +115,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       const password=identity.provider==='password';
       const display=profileDisplayName(identity,p,t('Обліковий запис ARGUS','ARGUS account'));
       grid.append(el('p',[display,identity.emailAddress,
-        password?t('Вхід за логіном і паролем','Username and password'):t('Вхід через Google','Google sign-in')].filter(Boolean).join(' · ')));
+        password?t('Вхід за електронною адресою та паролем','Email and password'):t('Вхід через Google','Google sign-in')].filter(Boolean).join(' · ')));
       fields.name=field(grid,t('Ім’я в ARGUS','ARGUS display name'),p.name);fields.name.maxLength=100;
       fields.name.placeholder=identity.displayName||'';
       const image=el('img','','control-avatar');image.alt=t('Аватар','Avatar');image.referrerPolicy='no-referrer';
@@ -192,7 +192,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       if(!background.isConnected)return;
       const texts={
         checking:t('Перевіряю цей пристрій…','Checking this device…'),
-        account:t('Фонові сповіщення підключаються через вхід за логіном і паролем.','Background notifications require username and password sign-in.'),
+        account:t('Фонові сповіщення підключаються через вхід за електронною адресою та паролем.','Background notifications require email and password sign-in.'),
         install:t('На iPhone/iPad з iOS/iPadOS 16.4+: додайте ARGUS на Початковий екран і відкрийте з іконки.','On iOS/iPadOS 16.4+, add ARGUS to the Home Screen and open its icon.'),
         unsupported:t('Цей браузер не підтримує фонові Web Push сповіщення.','This browser does not support background Web Push.'),
         worker:t('Модуль сповіщень ще готується. Оновіть сторінку або перевірте знову.','Notification support is still loading. Reload or check again.'),
