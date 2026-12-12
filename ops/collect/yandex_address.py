@@ -1,7 +1,8 @@
-"""Recognise the Yandex newsroom and the successor to Yandex.News/Zen."""
+"""Canonical Dzen addresses. Keep the retired newsroom identifiable for old archives."""
 import re
 from urllib.parse import parse_qsl, urlsplit
 
+RETIRED_ID = "public-yandex-a9a0c9a1cb73333c21"
 NEWS = "https://yandex.ru/company/news"
 RESERVED = frozenset("news video shorts search feed profile login id settings help media authors".split())
 
@@ -24,3 +25,8 @@ def address(value):
             re.fullmatch(r'/(?:id/[a-f0-9]{24}|news/rubric/[a-z0-9_-]{2,50})', path) or
             (re.fullmatch(r'/[a-z0-9_][a-z0-9_.-]{1,79}', path) and path[1:] not in RESERVED)):
         return "https://dzen.ru" + path
+
+
+def publisher_url(value):
+    home = address(value)
+    return home if home != NEWS else None

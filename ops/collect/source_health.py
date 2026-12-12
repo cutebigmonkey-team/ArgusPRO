@@ -10,6 +10,7 @@ SKIPPED = {'disabled_by_registry', 'deferred_rate_limit', 'not_due', 'deferred_b
 LIMITED = {'http_429', 'rate_limited', 'gateway_rate_limited'}
 BLOCKED = {'login_required', 'http_401', 'http_403', 'challenge_required', 'robots_denied'}
 EMPTY = {'no_public_posts', 'no_new_posts'}
+DZEN_PARSE_FAILURES = {'unverified_markup','publisher_unverified','parsing_error','extraction_failed'}
 SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok','max','rutube'}
 # These are provider admission failures. A public reader retains its normal
 # poll interval. Paid requests still require a separate budget reservation.
@@ -162,6 +163,11 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
     # A failed or incomplete anonymous read should not park an otherwise
     # eligible social source for days. Access restrictions and explicit
     # provider/owner deadlines still gate the next request.
+    if platform=='yandex' and target_seconds is not None and status in DZEN_PARSE_FAILURES:
+        # A changed public layout is retryable. Never shorten a server hold.
+        if not any(a.get('status') in LIMITED | BLOCKED or str(a.get('status','')).startswith('robots_')
+                   for a in record['attempts']):
+            interval=min(interval,target_seconds/60)
     if target_seconds is not None and (platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL:
         interval=min(interval,target_seconds/60)
     if target_seconds is not None and platform in SOCIAL and status in PROVIDER_DEFERRED:

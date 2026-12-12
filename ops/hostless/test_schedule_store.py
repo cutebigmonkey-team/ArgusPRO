@@ -391,7 +391,50 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual(self.queue.claim(1003),[])
         self.assertEqual(len(self.queue.claim(1100)),1)
 
-    def test_yandex_prefers_newsroom_then_rotates_hosts_and_channels_after_restart(self):
+    def test_dzen_layout_repair_only_resumes_matching_parser_backoff(self):
+        from source_health import update
+        channel=dict(source('zen','yandex'),url='https://dzen.ru/desk')
+        record=payload({**channel,'_lease_token':'x'},1000,'unverified_markup')['record']
+        record['attempts']=[{'tool':'yandex_public','status':'unverified_markup'}]
+        prior=update({},record)
+        self.assertGreater(prior['next_check_at'],iso(2700))
+        for overrides,extra in [({}, {'next_check_at':iso(8900)}),({}, {'host_cooldown_until':iso(9900)}),
+                                ({'control_retry_delay':5000},{}),({'control_interval':3600},{}),
+                                ({}, {'collector_status':'login_required'})]:
+            self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+            self.queue.sync({'sources':[{**channel,**overrides}]},
+                {'incremental_polling':{'zen':{**prior,**extra}}},{'yandex'})
+            self.assertFalse(self.queue.claim(1300))
+        self.queue.execute('DELETE FROM runtime_schedule');self.db.commit()
+        self.queue.sync({'sources':[channel]},{'incremental_polling':{'zen':prior}},{'yandex'})
+        self.assertFalse(self.queue.claim(1299))
+        leased=self.queue.claim(1300)
+        self.assertEqual([r['id'] for r in leased],['zen'])
+        item=payload(leased[0],1301,'publisher_unverified')
+        self.queue.stage(item,1301);acknowledge(self.queue,[item])
+        self.assertFalse(self.queue.claim(1600))
+        self.assertTrue(self.queue.claim(1601))
+        for status in ('login_required','robots_denied','http_429','http_403','challenge_required'):
+            later=update({},dict(record,status=status),target_seconds=300)
+            self.assertGreater(later['next_check_at'],iso(1500))
+        self.assertEqual(update({},dict(record,retry_after=iso(8900)),target_seconds=300)['next_check_at'],iso(8900))
+
+    def test_old_unclassified_302_gets_one_attempt_and_login_stays_held(self):
+        from source_health import update
+        desk=dict(source('desk','yandex'),url='https://dzen.ru/desk')
+        old=payload({**desk,'_lease_token':'a'},1000,'http_302')['record']
+        old['attempts']=[{'tool':'yandex_public','status':'http_302'}]
+        state={'incremental_polling':{'desk':update({},old)}}
+        self.queue.sync({'sources':[desk]},state,{'yandex'})
+        checked=self.queue.claim(1300)
+        self.assertEqual(len(checked),1)
+        result=payload(checked[0],1301,'login_required')
+        self.queue.stage(result,1301)
+        acknowledge(self.queue,[result])
+        self.queue.sync({'sources':[desk]},state,{'yandex'})
+        self.assertFalse(self.queue.claim(2000))
+
+    def test_yandex_skips_retired_newsroom_and_rotates_channels_after_restart(self):
         rows=[dict(source(k,'yandex'),url=url) for k,url in (
             ('a','https://dzen.ru/desk'),('b','https://zen.yandex.ru/other'),
             ('z','https://yandex.ru/company/news'))]
@@ -402,7 +445,7 @@ class DurableSchedule(unittest.TestCase):
             leased=queue.claim(now,classes={'fast'},pace=True,limit=1)
             seen.extend(r['id'] for r in leased)
             queue.release_sources(leased)
-        self.assertEqual(seen,['z','a','z','b'])
+        self.assertEqual(seen,['a','b','a','b'])
 
     def test_yandex_request_wins_but_host_pacing_and_legacy_deadlines_remain(self):
         requested=dict(source('a','yandex'),url='https://zen.yandex.ru/desk',collection_requested_at=iso(800))
@@ -415,7 +458,7 @@ class DurableSchedule(unittest.TestCase):
         self.assertFalse(self.queue.claim(999,pace=False))
         self.assertFalse(self.queue.claim(1000,pace=True))
         selected=self.queue.claim(1000.5,pace=True)
-        self.assertEqual([r['id'] for r in selected],['a','z'])
+        self.assertEqual([r['id'] for r in selected],['a'])
         self.assertFalse(self.queue.claim(1001,pace=True))
         self.assertEqual([r['id'] for r in self.queue.claim(1001.5,pace=True)],['b'])
 
@@ -427,7 +470,7 @@ class DurableSchedule(unittest.TestCase):
         for i in range(3):
             self.queue.observe_circuit(zen,{'status':'timeout'},1000+i)
         first=self.queue.claim(1004)
-        self.assertEqual([r['id'] for r in first],['z'])
+        self.assertFalse(first)
         self.queue.release_sources(first)
         self.queue.observe_circuit(news,{'status':'http_429','retry_after':iso(1800)},1010)
         self.assertFalse(self.queue.claim(1011))
@@ -435,7 +478,8 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual([r['id'] for r in probe],['a'])
         self.queue.observe_circuit(other,{'status':'http_503','retry_after':iso(2300)},1030)
         self.assertFalse(self.queue.claim(1799))
-        self.assertEqual([r['id'] for r in self.queue.claim(1800)],['z'])
+        self.assertFalse(self.queue.claim(1800))
+        self.assertTrue(self.queue.claim(2300))
 
     def test_held_dzen_does_not_waste_the_yandex_turn_in_a_mixed_lane(self):
         news=dict(source('z','yandex'),url='https://yandex.ru/company/news')
@@ -444,7 +488,7 @@ class DurableSchedule(unittest.TestCase):
         self.queue.execute("UPDATE runtime_schedule SET last_reserved_at=990 WHERE id='rss'")
         self.queue.observe_circuit(zen,{'status':'http_429','retry_after':iso(1800)},995)
         selected=self.queue.claim(1000,classes={'fast'},limit=1,pace=True)
-        self.assertEqual([r['id'] for r in selected],['z'])
+        self.assertEqual([r['id'] for r in selected],['rss'])
 
     def test_bad_normalization_never_poison_other_durable_results(self):
         good,bad=self.queue.claim(1000,limit=2)

@@ -297,8 +297,8 @@ def source_valid(source):
         for key,_ in urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)):return False
     host=urllib.parse.urlsplit(url).hostname
     if platform=='yandex':
-        from yandex_address import address
-        return address(url) is not None
+        from yandex_address import publisher_url
+        return publisher_url(url) is not None
     if platform=='instagram' and urllib.parse.urlsplit(url).path.strip('/').split('/')[0] in ('accounts','explore','direct'):return False
     return platform=='rss' or (platform=='mailru' and (host=='mail.ru' or host.endswith('.mail.ru'))) or host in HOSTS.get(platform,())
 

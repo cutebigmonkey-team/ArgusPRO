@@ -3445,22 +3445,292 @@
     ]
   },
   {
-    "id": "public-yandex-a9a0c9a1cb73333c21",
-    "name": "Yandex — новини компанії",
+    "id": "public-yandex-ea2c338b28d6706327",
+    "name": "Дзен · Сладков+",
     "platform": "yandex",
-    "url": "https://yandex.ru/company/news",
+    "url": "https://dzen.ru/id/6284b4ae87757c1460114d32",
     "origin": "general",
     "enabled": true,
-    "category": "newsroom",
+    "category": "war_correspondent",
     "references": [
       {
         "kind": "verified_public_profile",
-        "url": "https://yandex.ru/company/news",
-        "checked_on": "2026-12-11",
-        "sample_permalink": "https://yandex.ru/company/news/11-12-2026-03"
+        "url": "https://rutube.ru/video/1f3498a7b0a559ce8c1280cb0a26ab10/",
+        "checked_on": "2026-12-12"
       }
-    ],
-    "priority": 1
+    ]
+  },
+  {
+    "id": "public-yandex-582a47a5fc95fe4ef5",
+    "name": "Дзен · Военкор Марат Хайруллин",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/618e7231a9f3bf3d07208985",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/voenkorkhayrullin?after=6058",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-88f837d9ca987600e9",
+    "name": "Дзен · Дмитрий Зименкин",
+    "platform": "yandex",
+    "url": "https://dzen.ru/dzimenkin",
+    "origin": "general",
+    "enabled": true,
+    "category": "war_correspondent",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/zimenkin?before=777",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-c9136a2732f145dd26",
+    "name": "Дзен · Соловьёв LIVE",
+    "platform": "yandex",
+    "url": "https://dzen.ru/soloviev",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://live.vkvideo.ru/solovievlive/about",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-28f5853d2f529aac9f",
+    "name": "Дзен · Аббас Джума",
+    "platform": "yandex",
+    "url": "https://dzen.ru/id/6519cdf26d3e1f56ca46549c",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/Abbasdjuma?before=24686",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-25ad9cc20a976d1fa5",
+    "name": "Дзен · Сергей Карнаухов",
+    "platform": "yandex",
+    "url": "https://dzen.ru/skarnauhov",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/sskarnaukhov?after=92565",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-1c7352accf98a2af6d",
+    "name": "Дзен · Дмитрий Дробницкий",
+    "platform": "yandex",
+    "url": "https://dzen.ru/drobnitski_channel",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/DDrobnitski?before=7575",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-32d834c57a7d16e73b",
+    "name": "Дзен · Евгений Спицын",
+    "platform": "yandex",
+    "url": "https://dzen.ru/istorik115",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/SpicynEY?before=746",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-bd2f30c95af60b29bc",
+    "name": "Дзен · Малькевич LIVE",
+    "platform": "yandex",
+    "url": "https://dzen.ru/malkevichlive",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/f55b0debcbb8e2b15cf9f8aad3e6877f/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-795a825590f3975011",
+    "name": "Дзен · Заголовки новостей",
+    "platform": "yandex",
+    "url": "https://dzen.ru/zagnews",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/channel/26269476/shorts/page-2/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-ba34235f61b6190165",
+    "name": "Дзен · Первый Республиканский канал",
+    "platform": "yandex",
+    "url": "https://dzen.ru/1resptv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/resptv",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-2bd092232ed2fff4af",
+    "name": "Дзен · Вести Эл Алтай",
+    "platform": "yandex",
+    "url": "https://dzen.ru/gtrkgorny",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/elaltay",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-dd5ead6040906de8a2",
+    "name": "Дзен · РИА Новости Крым",
+    "platform": "yandex",
+    "url": "https://dzen.ru/crimea.ria.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/dbe53a20e7d1497e875b5877ae94dbc1/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-31c3ad2f9ae9222d0f",
+    "name": "Дзен · Украина.ру",
+    "platform": "yandex",
+    "url": "https://dzen.ru/ukraina.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/3033a7dac3009507aa3f5e899ca0dc18/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-774adcddad4599b6b9",
+    "name": "Дзен · РБК",
+    "platform": "yandex",
+    "url": "https://dzen.ru/rbc.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.rbc.ru/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-74758ca3f6f1f38436",
+    "name": "Дзен · NEWS.ru",
+    "platform": "yandex",
+    "url": "https://dzen.ru/news.ru",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/nwsru?before=99962",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-e8b5c6c5dfdd851bc6",
+    "name": "Дзен · Консерватор",
+    "platform": "yandex",
+    "url": "https://dzen.ru/conservator_tv",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/7e5b74375af385b65218a4f2b34f9ae8/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "public-yandex-b5d2bf0b965d8b389d",
+    "name": "Дзен · Радио АВРОРА",
+    "platform": "yandex",
+    "url": "https://dzen.ru/aurora_network",
+    "origin": "general",
+    "enabled": true,
+    "category": "media",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://rutube.ru/video/31fdfc87ea23b927f579ebd7e0d8171c/",
+        "checked_on": "2026-12-12"
+      }
+    ]
   },
   {
     "id": "syndication-ukrinform-ua",
