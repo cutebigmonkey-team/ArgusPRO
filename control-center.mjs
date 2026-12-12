@@ -349,7 +349,9 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     const status=el('p',t('Завантаження…','Loading…'),'control-status');status.setAttribute('role','status');card.append(status);
     try {
       const [monitor,state]=await Promise.all([drive.readMonitor(),section==='collectors'&&identity.role==='owner'?drive.readControlState():null]);if(current!==pageEpoch)return;
-      const snapshot=getSnapshot(),runtime=monitor?.runtime||monitor?.live?.runtime;
+      const snapshot=getSnapshot();
+      const runtime=[monitor?.runtime,monitor?.live?.runtime].filter(Boolean)
+        .sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0))[0];
       status.textContent=monitor?t('Звіт зі сховища завантажено.','Storage report loaded.'):t('Актуального звіту зі сховища немає.','No current storage report is available.');
       if(section==='archive') {
         card.append(el('p',t('Записів у поточному архіві: ','Records in current archive: ')+(snapshot?.items?.length??'—')),
@@ -357,13 +359,43 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
           el('p',t('Цей розділ лише показує стан архіву й не видаляє дані.','This page only shows archive status; it does not delete data.')),
           standaloneLink(t('Відкрити архів','Open archive'),'./archive/'));
       } else if(section==='collectors') {
-        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','max','rutube','yandex','reddit','gdelt'];
-        const rows=state?.sources||monitor?.sources||Object.values(monitor?.live?.sources||{});
+        const platforms=['telegram','rss','facebook','instagram','x','threads','tiktok','youtube','vk','ok','mailru','max','rutube','yandex','reddit','gdelt'];
+        const rows=Object.values(state?.sources||monitor?.sources||monitor?.live?.sources||{}).filter(Boolean);
+        const queues=runtime?.platform_queues||{},coverage=monitor?.coverage?.platforms||{};
+        const names=new Set([...platforms,...Object.keys(queues),...Object.keys(coverage),
+          ...Object.keys(runtime?.windows?.['5m']?.platforms||{}),...Object.keys(runtime?.windows?.['1h']?.platforms||{}),
+          ...rows.map(r=>r.platform).filter(Boolean)]);
+        const count=value=>Number.isSafeInteger(value)&&value>=0?String(value):'—';
+        // Incomplete measurement windows are not totals. In particular, never
+        // replace a missing worker count with a zero from the archive summary.
+        const metric=(platform,period,read,legacy)=>{
+          if(!runtime?.windows&&!runtime?.window_complete)return count(legacy);
+          const window=runtime.windows?.[period],data=window?.platforms?.[platform];
+          if(!data||data.complete_window===false||runtime.window_complete?.[period]===false||
+             (window.complete_window??runtime.window_complete?.[period])!==true)return '—';
+          return count(read(data));
+        };
+        const at=runtime?.at||monitor?.updated_at;
+        card.append(el('p',t('Час звіту: ','Report time: ')+(at?formatDate(at,preferences):'—')),
+          el('p',t('«—» означає, що даних немає або період спостережень ще не завершено.',
+            '«—» means data is unavailable or the observation window is incomplete.')));
         const table=el('table'),head=el('tr');for(const label of [t('Платформа','Platform'),t('Джерел у звіті','Sources in report'),t('Останній стан','Latest status')])head.append(el('th',label));table.append(head);
-        for(const platform of [...new Set([...platforms,...rows.map(r=>r.platform).filter(Boolean)])]) {
-          const matches=rows.filter(r=>r.platform===platform),summary=monitor?.coverage?.platforms?.[platform],tr=el('tr');tr.append(el('td',platformLabel(platform)),el('td',String(summary?.registered??matches.length)),el('td',summary?t('Успішно за 5 хв: ','Successful in 5 min: ')+summary.successful_sources_5m+' · '+t('Додано в архів за годину: ','Archived in 1 hour: ')+(summary.new_posts_1h??'—'):[...new Set(matches.map(r=>r.status||r.collector_status).filter(Boolean))].join(', ')||t('Немає даних у звіті','No data in report')));table.append(tr);
+        for(const platform of names) {
+          const matches=rows.filter(r=>r.platform===platform),summary=coverage[platform],queue=queues[platform];
+          const registered=count(queue?.registered??summary?.registered??(matches.length||null));
+          const completed=metric(platform,'5m',data=>data.observed?.distinct_completed_sources,summary?.successful_sources_5m);
+          const archived=metric(platform,'1h',data=>data.unique_durable_insertions_observed,summary?.new_posts_1h);
+          const status=queue||summary||completed!=='—'||archived!=='—'
+            ? [t('Активних: ','Active: ')+count(queue?.active??summary?.active),
+               t('Джерел перевірено за 5 хв: ','Sources checked in 5 min: ')+completed,
+               t('Прострочено на 5 хв або більше: ','Overdue by 5 min or more: ')+count(queue?.overdue_5m),
+               t('Додано в архів за годину: ','Archived in 1 hour: ')+archived].join(' · ')
+            : [...new Set(matches.map(r=>r.status||r.collector_status).filter(Boolean))].join(', ')||t('Немає даних у звіті','No data in report');
+          const tr=el('tr');tr.append(el('td',platformLabel(platform)),el('td',registered),el('td',status));table.append(tr);
         }
-        const wrap=el('div','','control-table');wrap.append(table);card.append(wrap,standaloneLink(t('Повний моніторинг','Full monitoring'),'./monitor/'));
+        const wrap=el('div','','control-table');wrap.append(table);
+        card.append(wrap,button(t('Оновити звіт','Refresh report'),()=>{main.replaceChildren();void overview(main,section,++pageEpoch);}),
+          standaloneLink(t('Повний моніторинг','Full monitoring'),'./monitor/'));
       } else {
         const facts=el('dl','','control-facts');
         const time=value=>value?formatDate(value,preferences):'—';

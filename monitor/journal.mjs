@@ -1,4 +1,4 @@
-import {captureLabel,fileId,validateSnapshot} from './catalog.mjs';
+import {captureLabel,fileId,isYandexNewsroom,validateSnapshot} from './catalog.mjs';
 
 // Keep the newest metadata, but don't let a card overwrite its matching body.
 // Some original records (e.g. Telegram) have no explicit completeness flag.
@@ -27,6 +27,31 @@ function mergeRows(newer,older,id) {
   if(older?.capture_mode==='search_preview' && !('capture_mode' in row))delete merged.capture_mode;
   if(older?.processing_status==='metadata_only' && !('processing_status' in row))delete merged.processing_status;
   return merged;
+}
+
+// Keep references, not copies, to the newest checked revisions. Limit each
+// origin separately so a busy public account cannot crowd out official records.
+// Reading a filter must not require scanning all the checked pages again.
+function platformPreview() {
+  const platforms=new Map();
+  function eligible(row) {
+    if(!['facebook','instagram','vk','x','yandex'].includes(row.platform)||
+       !['general','dsns','unknown'].includes(row.origin)||row.sample||
+       row.capture_mode==='search_preview'||row.source_match==='search_query_only'||
+       row.published_at_is_estimated||row.published_at_precision==='estimated'||isYandexNewsroom(row))return false;
+    const time=Date.parse(row.published_at||row.discovered_at);
+    return Number.isFinite(time)&&time<=Date.now();
+  }
+  function add(entry){
+    const row=entry.row;
+    if(!eligible(row))return;
+    if(!platforms.has(row.platform))platforms.set(row.platform,new Map());
+    const groups=platforms.get(row.platform);
+    if(!groups.has(row.origin))groups.set(row.origin,[]);
+    const entries=groups.get(row.origin);
+    if(entries.length<150)entries.push(entry);
+  }
+  return {add,eligible,platforms,rows:platform=>[...(platforms.get(platform)?.values()||[])].flat().map(entry=>entry.row)};
 }
 
 // Immutable pages are linked backwards. Advance the local cursor only when every
@@ -61,6 +86,7 @@ export function createJournal() {
       const resume=compatible && matches(head) ? pending : null;
       let prior=compatible && head.last>pending.head.last ? pending : null;
       let latestById=resume?.latestById ?? new Map();
+      const selected=resume?.selected??platformPreview();
       let pages=resume?.pages ?? 0, nextUpdated=resume?.nextUpdated;
       let cursor=resume?.cursor ?? head, expected=cursor.last;
       const total=head.last-last;
@@ -76,7 +102,20 @@ export function createJournal() {
       // to use the corresponding compact base without importing a newer
       // feed. On incremental replay use the previous verified result.
       const anchor=result && previousBase===base?result:base;
-      const preview={last:head.last,sha:head.sha,baseRows:()=>anchor.items,*rows(){
+      const preview={last:head.last,sha:head.sha,baseRows:()=>anchor.items,platformRows:selected.rows,
+        applyPlatform(platform,items){
+          const revisions=selected.rows(platform);
+          // Even outside the bounded prefix, a verified move or withdrawal
+          // must remove an ID from any older page already on screen.
+          const keep=items.filter(item=>{
+            const latest=lookup(item.id);
+            if(!latest)return true;
+            if(latest.platform!==platform||!selected.eligible(latest))return false;
+            revisions.push(latest);
+            return true;
+          });
+          return startupPlatformRows(revisions,keep,platform);
+        },*rows(){
         for(const {row} of ordered())yield row;
       },*publisherUpdates(){
         // Only the last checked version per ID. The channel view orders its
@@ -104,6 +143,10 @@ export function createJournal() {
               prior.latestById.set(id,entry);
             }
             latestById=prior.latestById;
+            // A newer page may have moved a previously visible ID to another
+            // platform. Only carry over entries still current in the linked map.
+            for(const groups of prior.selected.platforms.values())for(const entries of groups.values())
+              for(const entry of entries)if(latestById.get(entry.row.id)===entry)selected.add(entry);
             pages+=prior.pages;
             cursor=prior.cursor;
             const skipped=expected-cursor.last;
@@ -122,7 +165,7 @@ export function createJournal() {
             // One session-only continuation, using the existing deduplicated
             // rows. The failing page still needs its normal integrity checks.
             if(prior)interrupted=prior;
-            else if(pages)interrupted={base,last,digest,head:{...head},cursor:{...cursor},latestById,pages,nextUpdated};
+            else if(pages)interrupted={base,last,digest,head:{...head},cursor:{...cursor},latestById,selected,pages,nextUpdated};
           }
           throw error;
         }
@@ -138,7 +181,11 @@ export function createJournal() {
             entry.first=first;
             entry.row=retainText(entry.row,row);
           }
-          else latestById.set(row.id,{row,first});
+          else {
+            const latest={row,first};
+            latestById.set(row.id,latest);
+            selected.add(latest);
+          }
         }
         pages++;
         expected=cursor.first-1; cursor=page.previous;

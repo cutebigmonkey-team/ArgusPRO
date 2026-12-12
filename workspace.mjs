@@ -20,7 +20,7 @@ import {createKeywords} from './keywords.mjs';
 import {createComments} from './comments.mjs';
 import {createPlatformPreviewCache,createRecentFeedRetry,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows} from './journal.mjs';
 
-const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
+const control=createControlCenter(drive,{onChange:()=>{if(activeSnapshot)update(activeSnapshot,currentAnalysis,analysisWarning);},getSnapshot:()=>initialFeedPending||startupFeedBlocked?null:activeSnapshot,logout:()=>ArgusCloud.logout('',{revoke:true})});
 const mountControl=control.mount.bind(control);
 control.mount=(main,section)=>{void ensureStyles('./control-center.css');return mountControl(main,section);};
 const comments=createComments(drive);
@@ -121,7 +121,8 @@ let pendingCount=0, lastDetails=0, analysisPending=false, feedRenderPending=fals
 const onPostsRoute=()=>['#/','#/feed'].includes(location.hash);
 const onFeedRoute=()=>onPostsRoute() || location.hash==='#/dsns';
 const onAnalytics=()=>location.hash==='#/analytics';
-const deferArchiveHere=()=>onFeedRoute() || location.hash==='#/comments' || onAnalytics();
+const deferArchiveHere=()=>onFeedRoute() || onAnalytics() ||
+  ['#/comments','#/settings','#/personalization','#/profile','#/help'].includes(location.hash);
 let analyticsDraw=0,warmedSnapshot=null,tonePending=null,usingArchiveTone=false;
 let analyticsRecovery=null;
 const analyticsReader=createAnalyticsReader({
@@ -350,7 +351,8 @@ window.ArgusCloud = {
       const result=startupPublisherPosts(path)||startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
       if(!archiveDemanded) {
         const q=new URLSearchParams(path.split('?')[1]);
-        const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
+        const preview=(q.get('cursor')||startupSelectedPlatform)&&result?JSON.parse(result).body:null;
+        startupSelectedHasMore=Boolean(startupSelectedPlatform&&preview?.nextCursor);
         if(q.get('unit')||q.get('search')||q.get('keyword')||q.get('from')||q.get('to')||
           q.get('cursor')&&!preview?.nextCursor) demandHistory();
       }
@@ -505,7 +507,7 @@ function clearStartupFeed() {
   startupFeedResponse=null;startupFeedCounts=null;startupFeedItems=null;startupFeedSource='';startupFeedHead=null;
   startupJournalPlatforms=null;startupScopedResponses.clear();
   startupHot=null;startupHotAttempt=null;liveWindow=null;nextTailRead=0;startupTailFlight=null;
-  startupSelectedPlatform='';platformPreview.reset();platformResponses.clear();
+  startupSelectedPlatform='';startupSelectedHasMore=false;platformPreview.reset();platformResponses.clear();
 }
 function startupResponse(items,head=startupFeedHead,tail=liveWindow) {
   items=mergeLiveFeedRows(items,head,tail);
@@ -543,7 +545,8 @@ function startupPublisherPosts(path) {
 }
 const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
 const platformResponses=new Map();
-let startupSelectedPlatform='';
+let startupSelectedPlatform='',startupSelectedHasMore=false;
+const sparsePlatforms=new Set(['facebook','instagram','vk','x','yandex']);
 function requestSelectedPlatform(current,platform) {
   if(!drive.hasPlatformFeed(platform))return;
   const pending=platformPreview.request(platform,()=>{
@@ -554,10 +557,10 @@ function requestSelectedPlatform(current,platform) {
   });
   // If the first page has no cursor, scrolling cannot request history. Give the
   // verified lane first chance, then recover a missing, empty or stale short index.
-  if(!['facebook','instagram','vk','x','yandex'].includes(platform)||archiveDemanded)return;
+  if(!sparsePlatforms.has(platform)||archiveDemanded)return;
   void Promise.resolve(pending).then(()=>{
     if(current!==generation||!initialFeedPending||archiveDemanded||platform!==startupSelectedPlatform||
-       !onFeedRoute()||location.hash==='#/dsns')return;
+       !onFeedRoute()||location.hash==='#/dsns'||startupSelectedHasMore)return;
     const lane=platformPreview.peek(platform);
     if(!lane?.items.length || (lane.items.length<=50 && (lane.head?.last??0)<(startupFeedHead?.last??0)))
       demandHistory();
@@ -577,26 +580,40 @@ function startupSelectedPlatformPosts(path) {
   startupSelectedPlatform=drive.hasPlatformFeed(platform)?platform:'';
   if(!startupSelectedPlatform||!['general','dsns','all'].includes(origin))return null;
   requestSelectedPlatform(generation,platform);
-  const lane=platformPreview.peek(platform);
-  // A platform projection can lag behind the authoritative journal.
-  if(!lane)return null;
+  const projected=platformPreview.peek(platform);
+  // A quiet feed may be absent from all compact indexes. Use only checked
+  // journal revisions, never the unverified remainder or the older base.
+  const replay=sparsePlatforms.has(platform)?feedLoad?.preview:null;
+  const preview=replay&&![startupFeedHead,projected?.head,liveWindow?.head].some(
+    ref=>ref?.last===replay.last&&ref.sha!==replay.sha)?replay:null;
+  const pages=preview?feedLoad.pages:0;
   const cached=platformResponses.get(platform);
-  if(cached?.lane===lane&&cached?.base===startupFeedResponse)return cached.response(path);
+  if(cached&&cached.lane===projected&&cached.base===startupFeedResponse&&
+     cached.preview===preview&&cached.pages===pages)return cached.response(path);
+  const extra=preview?.platformRows?.(platform)||[];
+  if(!projected&&!extra.length&&!(preview?.last>(startupFeedHead?.last||0)))return null;
+  const lane=projected||{items:[],head:null};
   let items=lane.items, head=lane.head, tail=liveWindow;
-  const ahead=(startupFeedHead?.last??0)>(head?.last??0);
-  if(ahead||hotHeadKey(startupFeedHead)===hotHeadKey(head)){
-    // A quiet lane can span several index updates. Apply edits to its older
-    // originals, overlay the verified index, then apply only newer events.
-    if(ahead&&tail){
-      const through=startupFeedHead.last;
-      items=mergeLiveFeedRows(items,head,{...tail,entries:tail.entries.filter(e=>e.sequence<=through)});
-      tail={...tail,entries:tail.entries.filter(e=>e.sequence>through)};
+  // Apply each source in journal order. At matching revisions the compact
+  // writer takes precedence. Events newer than every index are applied last.
+  function advance(next,merge){
+    if(tail){
+      items=mergeLiveFeedRows(items,head,{...tail,entries:tail.entries.filter(e=>e.sequence<=next.last)});
+      tail={...tail,entries:tail.entries.filter(e=>e.sequence>next.last)};
     }
-    items=startupPlatformRows(currentPlatformIndex(platform),items,platform);
-    head=startupFeedHead;
+    items=merge(items);
+    head=next;
   }
+  if(preview&&preview.last<=(head?.last||0))items=startupPlatformRows(items,extra,platform);
+  else if(preview&&preview.last<=(startupFeedHead?.last||0))
+    advance(preview,rows=>preview.applyPlatform(platform,rows));
+  const ahead=(startupFeedHead?.last??0)>(head?.last??0);
+  if(startupFeedHead&&(ahead||hotHeadKey(startupFeedHead)===hotHeadKey(head)))
+    advance(startupFeedHead,rows=>startupPlatformRows(currentPlatformIndex(platform),rows,platform));
+  if(preview&&preview.last>(head?.last||0))
+    advance(preview,rows=>preview.applyPlatform(platform,rows));
   const scoped=startupResponse(items,head,tail);
-  platformResponses.set(platform,{lane,base:startupFeedResponse,response:scoped});
+  platformResponses.set(platform,{lane:projected,base:startupFeedResponse,preview,pages,response:scoped});
   return scoped(path);
 }
 function startupPlatformPosts(path) {
@@ -883,13 +900,19 @@ function startFeedLoad(current,initial=false) {
       load.offset??=value.verified;
       load.offset+=value.skipped||0;
       Object.assign(load,value);scheduleChrome();
-      if(load.publisherSearch&&onFeedRoute()&&booted&&(!load.nextPublisherDraw||Date.now()>=load.nextPublisherDraw)){
+      if((load.publisherSearch||sparsePlatforms.has(startupSelectedPlatform))&&
+          onFeedRoute()&&booted&&(!load.nextPublisherDraw||Date.now()>=load.nextPublisherDraw)){
         load.nextPublisherDraw=Date.now()+15000;
         if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
         else redraw();
       }
     },
-    finish(){delete load.lookup;delete load.preview;if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
+    finish(){
+      if(load.preview)for(const [platform,cached] of platformResponses)
+        if(cached.preview===load.preview)platformResponses.delete(platform);
+      delete load.lookup;delete load.preview;
+      if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}
+    },
   };
 }
 // A verified projection can finish reading TypeSafe before or after the
