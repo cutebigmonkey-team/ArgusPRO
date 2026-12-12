@@ -310,6 +310,26 @@ def monitor(store, results, state):
         'state':state,'stages':stages,'run_id':os.environ.get('GITHUB_RUN_ID',''),
         'repository':'cutebigmonkey-team/ArgusPRO'},mutable=True)
 
+def insertion_age(row, verified_at):
+    """Bucket only reliable source dates. Discovery is not publication."""
+    if (row.get('published_at_is_estimated') or row.get('publication_timezone_unknown')
+            or row.get('published_at_precision') not in (None,'source','exact')):
+        return 'undated'
+    raw=row.get('published_at')
+    if not isinstance(raw,str) or 'T' not in raw:return 'undated'
+    try:
+        stamp=dt.datetime.fromisoformat(raw.replace('Z','+00:00'))
+        if stamp.utcoffset() is None:return 'undated'
+        seconds=(verified_at-stamp).total_seconds()
+    except (ValueError,OverflowError):
+        return 'undated'
+    if seconds<0:return 'future'
+    if seconds<=300:return 'within_5m'
+    if seconds<=1800:return 'over_5m_to_30m'
+    if seconds<=3600:return 'over_30m_to_1h'
+    return 'over_1h'
+
+
 def confirm_collection(snapshot, result, report):
     if result['new_keys'] is None:
         raise ValueError('archive_delta_unavailable')
@@ -320,11 +340,15 @@ def confirm_collection(snapshot, result, report):
     verified_at = dt.datetime.now(dt.timezone.utc)
     report['archive_verified_at']=verified_at.isoformat()
     report['platform_insertions']={}
+    report['platform_insert_age']={}
     for sid in inserted:
         item=index[sid]
         # A retry may start hours after normalization. Only readback attests
         # durable visibility; first_archived_at is legacy import-attempt metadata.
         report['platform_insertions'].setdefault(item['platform'],{})[sid]=verified_at.isoformat()
+        counts=report['platform_insert_age'].setdefault(item['platform'],{})
+        bucket=insertion_age(item,verified_at)
+        counts[bucket]=counts.get(bucket,0)+1
     for row in report['sources']:
         row['new_keys'] = [k for k in row['canonical_keys'] if aliases[k] in inserted]
         saved_ids = {aliases[k] for k in row['canonical_keys']}

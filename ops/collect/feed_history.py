@@ -190,6 +190,8 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     crawl = CrawlState(source, max_posts, max_pages)
     deadline=time.monotonic()+seconds
     pending = list(previous.get('pending', []))
+    deferred = []
+    gone = 0
     visited = set()
     items = {}
     pages = []
@@ -294,7 +296,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 if crawl.allowed(link) and link not in visited and link not in queued:
                     pending.append(link)
                     queued.add(link)
-            if len(pending) > 2048:
+            if len(pending)+len(deferred) > 2048:
                 # Keep the last committed frontier and retry. Never truncate unseen work.
                 return list(items.values()), 'feed_continuation_overflow', [
                     {'tool':'public_feed_history','status':'feed_continuation_overflow','posts':len(items)}], None
@@ -303,8 +305,20 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 if index: pending.append(url)
                 break
         except Exception as error:
-            status = error_code(error)
+            code = error_code(error)
+            # A missing continuation is not a failure of the live feed.
+            # Retain a 404 for another pass, retire only an explicit Gone.
+            if (index and code in ('http_404','http_410') and not crawl.stopped
+                    and not (getattr(error,'headers',None) or {}).get('Retry-After')
+                    and pending and pending[0]==url):
+                pending.pop(0)
+                visited.add(url)
+                if code=='http_404':deferred.append(url)
+                else:gone+=1
+                continue
+            status = code
             break
+    pending.extend(deferred)
     if status == 'ok' and not items:
         status = 'no_new_posts'
     checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
@@ -315,4 +329,6 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                'raw_rows':crawl.exclusions['raw_input'],'publisher_sample':samples,
                'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},
                'remaining_pages':len(pending)}
+    if deferred or gone:
+        attempt.update(deferred_missing_pages=len(deferred),gone_pages=gone)
     return list(items.values()), status, [attempt], checkpoint

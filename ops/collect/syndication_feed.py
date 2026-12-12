@@ -10,11 +10,16 @@ INDEXES = {'syndication-ukrinform-'+tld: 'https://www.ukrinform.'+tld+'/sitemap/
 
 
 DESKS = {
+    'www.pravda.com.ua': r'/(?:eng/)?news/20[0-9]{2}/[01][0-9]/[0-3][0-9]/[0-9]{6,9}/',
+    'www.unian.ua': r'/(?:[a-z0-9_-]+/){1,3}[a-z0-9-]{10,360}-[0-9]{6,9}\.html',
     'kyivindependent.com': r'/[a-z0-9-]{18,280}/',
     '24tv.ua': r'/[a-z0-9_-]{10,350}_n[0-9]{6,9}/?',
     'tsn.ua': r'/(?:[a-z0-9-]+/){1,3}[a-z0-9-]{8,320}-[0-9]{6,9}\.html',
 }
 INDEXES.update({'syndication-ki':'https://kyivindependent.com/',
+                'syndication-up-en':'https://www.pravda.com.ua/eng/news/',
+                'syndication-up-ua':'https://www.pravda.com.ua/news/',
+                'syndication-unian':'https://www.unian.ua/',
                 'syndication-24tv':'https://24tv.ua/', 'syndication-tsn':'https://tsn.ua/'})
 
 
@@ -33,8 +38,9 @@ def desk_targets(body, home, previous):
         except ValueError:continue
         if (page.scheme!='https' or page.netloc!=host or page.query or page.fragment or
                 not re.fullmatch(DESKS[host],page.path)):continue
+        if host=='www.pravda.com.ua' and not page.path.startswith(urlsplit(home).path):continue
         url=page.geturl()
-        signal=re.search(r'instagram|facebook|twitter|threads|tiktok|socmerez|інстаграм|фейсбук|твіт|соцмереж|zelensk|dsns',
+        signal=re.search(r'instagram|facebook|twitter|threads|tiktok|socmerez|інстаграм|фейсбук|твіт|соцмереж|zelensk|dsns|зеленськ|дснс|\bon X\b',
                          page.path+' '+link.get_text(' ',strip=True),re.I)
         hits[url]=hits.get(url,False) or bool(signal)
     if not hits:raise ValueError('unverified_markup')
@@ -60,6 +66,12 @@ def attach(sources, catalog, enabled):
 
 def digest(url):
     return sha256(url.encode()).hexdigest()[:24]
+
+
+def validators(raw):
+    if not isinstance(raw,dict):return {}
+    return {name:value for name,value in raw.items() if name in ('etag','last-modified')
+            and isinstance(value,str) and re.fullmatch(r'[ -~]{1,512}',value)}
 
 
 def targets(body, home, previous, now):
@@ -109,17 +121,26 @@ def collect(source, previous, seconds):
         return [],'not_configured',[],None
     home=source['url']
     reader=CrawlState({'platform':'rss','url':home},100,7)
+    if previous.get('url')==home:
+        prior=validators(previous.get('desk_validators'))
+        if prior:reader.conditional[home]={('If-None-Match' if k=='etag' else 'If-Modified-Since'):v
+                                           for k,v in prior.items()}
     stop=time.monotonic()+min(22,seconds)
     seen=previous.get('embed_pages',[]) if previous.get('url')==home else []
     seen=[key for key in seen if isinstance(key,str) and re.fullmatch('[a-f0-9]{24}',key)][-512:]
     items={}
     checked=0
     status='no_new_posts'
+    complete=False
     try:
         body,final=reader.read(home)
         if final!=home:
             raise ValueError('unexpected_destination')
-        for url in targets(body,home,seen,datetime.now(timezone.utc))[:6]:
+        if home in reader.not_modified:
+            return [],status,[{'tool':'publisher_syndication','posts':0,'status':status,
+                               'articles_checked':0,'not_modified':True}],None
+        queue=targets(body,home,seen,datetime.now(timezone.utc))
+        for url in queue[:6]:
             if time.monotonic()+4>=stop:
                 if not checked:status='partial_results'
                 break
@@ -138,9 +159,13 @@ def collect(source, previous, seconds):
             checked+=1
             seen.append(digest(url))
             if len(items)>=16:break
+        complete=checked==len(queue)
         if items:status='ok'
     except Exception as error:
         status=error_code(error)
     state={'url':home,'updated_at':now(),'embed_pages':seen[-512:]} if checked else None
+    # A 304 must never hide unvisited articles on a partially consumed page.
+    if complete and (tags:=validators(reader.response_headers.get(home))):
+        state={'url':home,'updated_at':now(),'embed_pages':seen[-512:],'desk_validators':tags}
     attempt={'tool':'publisher_syndication','posts':len(items),'status':status,'articles_checked':checked}
     return list(items.values()),status,[attempt],state

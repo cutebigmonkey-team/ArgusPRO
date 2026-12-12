@@ -1,11 +1,13 @@
 """Read native, attributed embeds from already fetched newsroom articles only."""
 from datetime import datetime, timedelta, timezone
+import json
 import re
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
-PUBLISHERS = frozenset({'ukrinform.net', 'ukrinform.ua', 'kyivindependent.com', 'tsn.ua', '24tv.ua'})
+PUBLISHERS = frozenset({'ukrinform.net', 'ukrinform.ua', 'kyivindependent.com', 'tsn.ua', '24tv.ua',
+                        'pravda.com.ua','unian.ua'})
 _HOSTS = {'x': {'x.com', 'twitter.com'}, 'instagram': {'instagram.com'}, 'facebook': {'facebook.com'}}
 _MAX_BYTES = 2 * 1024**2
 
@@ -44,6 +46,19 @@ def _profiles(sources):
     return result
 
 
+def _permalink_day(value):
+    visible=' '.join(value.split())
+    for fmt in ('%B %d, %Y','%b %d, %Y','%d %B %Y','%Y-%m-%d','%d.%m.%Y'):
+        try:return datetime.strptime(visible,fmt).date()
+        except ValueError:continue
+    match=re.fullmatch(r'(\d{1,2}) ([а-яіїє]+) (\d{4})(?: р\.| року| г\.)?',visible.lower())
+    if match:
+        for months in ('січня лютого березня квітня травня червня липня серпня вересня жовтня листопада грудня',
+                       'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'):
+            if match[2] in months.split():
+                return datetime(int(match[3]),months.split().index(match[2])+1,int(match[1])).date()
+
+
 def _tweet(block):
     paragraphs = block.find_all('p', recursive=False)
     links = block.find_all('a', href=True, recursive=False)
@@ -61,16 +76,7 @@ def _tweet(block):
     # The status snowflake records UTC creation time. Require the visible
     # date in the embedded permalink to agree. Never use the article time.
     stamp = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=(int(sid) >> 22) + 1288834974657)
-    visible=link.get_text(' ',strip=True)
-    for fmt in ('%B %d, %Y','%b %d, %Y','%d %B %Y','%Y-%m-%d'):
-        try:
-            day=datetime.strptime(visible,fmt).date()
-            break
-        except ValueError:
-            continue
-    else:
-        return None
-    if day != stamp.date():
+    if _permalink_day(link.get_text(' ',strip=True)) != stamp.date():
         return None
     return 'x', name, sid, f'https://x.com/{name}/status/{sid}', paragraphs[0].get_text(' ', strip=True), stamp
 
@@ -145,6 +151,60 @@ def _instagram(block):
     return 'instagram', name, original['canonical_key'].split(':')[1], original['url'], captions[0], stamp
 
 
+def _social_metadata(node):
+    """Accept only the original post object with its own date, text and owner."""
+    from social_links import identity
+    if (node.get('@type')!='SocialMediaPosting' or node.get('isAccessibleForFree',True) is not True
+            or node.get('isPrivate')):
+        return None
+    author=node.get('author')
+    raw=node.get('url')
+    if not isinstance(author,dict) or author.get('@type') not in ('Person','Organization'):return None
+    text=node.get('articleBody') or node.get('text')
+    if not isinstance(text,str) or not text.strip() or '\x00' in text or re.search(r'[\ud800-\udfff]',text):return None
+    date=node.get('datePublished')
+    if not isinstance(date,str) or 'T' not in date:return None
+    stamp=datetime.fromisoformat(date.replace('Z','+00:00'))
+    if stamp.utcoffset() is None:return None
+    for platform,hosts in _HOSTS.items():
+        owner=_https(author.get('url'),hosts)
+        link=_https(raw,hosts)
+        if not owner or not link:continue
+        if owner.query or owner.fragment or link.query or link.fragment:return None
+        if not re.fullmatch(r'/[A-Za-z0-9_.]{1,80}/?',owner.path):return None
+        handle=owner.path.strip('/').lower()
+        if platform=='x':
+            match=re.fullmatch(r'/([a-zA-Z0-9_]{1,15})/status/([1-9][0-9]{16,18})/?',link.path)
+            if not match or match[1].lower()!=handle:return None
+            seconds=((int(match[2])>>22)+1288834974657)/1000
+            if abs(seconds-stamp.timestamp())>1:return None
+            return platform,handle,match[2],f'https://x.com/{handle}/status/{match[2]}',text.strip(),stamp
+        pattern=(r'/([A-Za-z0-9_.]{1,30})/(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?' if platform=='instagram'
+                 else r'/([A-Za-z0-9.]{3,80})/posts/(?:[0-9]{6,22}|pfbid[A-Za-z0-9]{8,160})/?')
+        match=re.fullmatch(pattern,link.path)
+        key=identity(raw)
+        if not match or match[1].lower()!=handle or not key or key['platform']!=platform:return None
+        return platform,handle,key['canonical_key'].split(':')[1],key['url'],text.strip(),stamp
+
+
+def _metadata(soup):
+    for script in soup.select('script[type="application/ld+json"]:not([src])',limit=20):
+        raw=script.string
+        if (not raw or len(raw)>262144 or 'SocialMediaPosting' not in raw or script.has_attr('hidden')
+                or script.find_parent(['template','blockquote','aside','nav','footer','noscript'])
+                or script.find_parent(hidden=True)):continue
+        try:data=json.loads(raw)
+        except (ValueError,RecursionError):continue
+        for root in (data if isinstance(data,list) else [data])[:24]:
+            if not isinstance(root,dict) or root.get('@context') not in ('https://schema.org','https://schema.org/'):continue
+            if root.get('isAccessibleForFree',True) is not True or root.get('isPrivate'):continue
+            yield root
+            for relation in ('@graph','hasPart','sharedContent'):
+                nested=root.get(relation)
+                for child in (nested if isinstance(nested,list) else [nested])[:32]:
+                    if isinstance(child,dict) and '@context' not in child:yield child
+
+
 def extract(body, page_url, sources):
     """Return observations for enabled profiles. No requests, cursor changes or guessed text."""
     from run import post
@@ -153,7 +213,7 @@ def extract(body, page_url, sources):
         return []
     if isinstance(body, bytes):
         body = body.decode('utf-8', errors='replace')
-    if not any(marker in body for marker in ('twitter-tweet','instagram-media','fb-post')):
+    if not any(marker in body for marker in ('twitter-tweet','instagram-media','fb-post','SocialMediaPosting')):
         return []
     profiles = _profiles(sources)
     if not profiles:
@@ -165,6 +225,7 @@ def extract(body, page_url, sources):
     # being part of the publisher's article.
     for area in soup.select('[aria-hidden=true], .comments, #comments, [itemprop=comment], .comment-body'):
         area.decompose()
+    candidates=[]
     for block in soup.select('blockquote.twitter-tweet, blockquote.instagram-media, div.fb-post blockquote.fb-xfbml-parse-ignore', limit=40):
         if (block.find_parent(['blockquote', 'template', 'noscript', 'aside', 'footer', 'nav'])
                 or block.find('blockquote') or block.has_attr('hidden') or block.find_parent(hidden=True)):
@@ -172,8 +233,13 @@ def extract(body, page_url, sources):
         try:
             readers=[fn for marker,fn in (('twitter-tweet',_tweet),('instagram-media',_instagram),
                      ('fb-xfbml-parse-ignore',_facebook)) if marker in block['class']]
-            if len(readers)!=1:continue
-            value = readers[0](block)
+            if len(readers)==1:candidates.append((readers[0],block))
+        except (TypeError,ValueError,KeyError):
+            continue
+    candidates.extend((_social_metadata,node) for node in _metadata(soup))
+    for reader,node in candidates:
+        try:
+            value = reader(node)
             if not value:
                 continue
             platform, name, sid, url, text, stamp = value
@@ -187,6 +253,6 @@ def extract(body, page_url, sources):
             if key in result and any(result[key][k] != row[k] for k in ('source_id', 'published_at', 'text')):
                 conflicts.add(key)
             result[key] = row
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, OSError):
             continue
     return [item for key, item in result.items() if key not in conflicts]

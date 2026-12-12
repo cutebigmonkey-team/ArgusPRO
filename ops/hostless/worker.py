@@ -328,11 +328,7 @@ class Pending:
         with self.db.transaction():
             if self.schedule:
                 self.schedule.acknowledge(report)
-                from schedule_store import stamp
-                for platform,rows in report.get('platform_insertions',{}).items():
-                    for sid,archived_at in rows.items():
-                        if archived_at:self.schedule.execute('''INSERT INTO runtime_inserted_posts VALUES(?,?,?)
-                            ON CONFLICT(id) DO NOTHING''',(sid,platform,stamp(archived_at)))
+                self.schedule.record_insertions(report.get('platform_insertions',{}))
             deleted=self.db.execute('DELETE FROM runtime_pending WHERE slot=1 AND digest=%s',(item['digest'],))
             if deleted.rowcount!=1:raise ValueError('pending_ack_conflict')
         self.last_delivery=datetime.now(timezone.utc).isoformat()
@@ -342,9 +338,12 @@ class Pending:
              new_posts=report.get('new_to_archive'),
              verified_posts=sum(r.get('archived_posts',0) for r in report['sources']),
              statuses=dict(Counter(r['status'] for r in report['sources'])))
-        for platform in sorted({row['platform'] for row in report['sources']}):
+        # A newsroom check can deliver another platform's original post.
+        platforms={row['platform'] for row in report['sources']} | set(report.get('platform_insertions',{}))
+        for platform in sorted(platforms):
             rows=[row for row in report['sources'] if row['platform']==platform]
             emit('platform_verified',platform=platform,selected=len(rows),
+                 new_by_publication_age=report.get('platform_insert_age',{}).get(platform,{}),
                  new_posts=len(report['platform_insertions'].get(platform,{})) if 'platform_insertions' in report else None,
                  verified_posts=sum(row.get('archived_posts',0) for row in rows),
                  statuses=dict(Counter(row['status'] for row in rows)))

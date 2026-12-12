@@ -3827,5 +3827,53 @@
         "checked_on": "2026-12-12"
       }
     ]
+  },
+  {
+    "id": "syndication-up-en",
+    "name": "Українська правда (EN) · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://www.pravda.com.ua/eng/news/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.pravda.com.ua/eng/news/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-up-ua",
+    "name": "Українська правда · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://www.pravda.com.ua/news/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.pravda.com.ua/news/",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
+    "id": "syndication-unian",
+    "name": "УНІАН · вбудовані публікації",
+    "platform": "rss",
+    "url": "https://www.unian.ua/",
+    "origin": "general",
+    "enabled": true,
+    "category": "syndication",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://www.unian.ua/",
+        "checked_on": "2026-12-12"
+      }
+    ]
   }
 ]
