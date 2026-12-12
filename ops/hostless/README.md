@@ -85,13 +85,20 @@ Leave the durable pending package for replay; do not discard the state database.
 
 ### Native public comment cadence
 
-The supervisor checks already-due public Threads, Telegram, YouTube, RSS and
-WordPress discussions every 15 seconds by default. Set ARGUS_PUBLIC_COMMENT_POLLING=0
-to disable extra turns. An explicit value of 1 keeps the existing Reddit opt-in.
-There is one shared child. The fast path passes no provider credentials and pauses
-before and during maintenance, during recovery or shutdown and under memory or
-database pressure. Publication remains on the regular Drive schedule. Provider
-budgets, access restrictions and upstream Retry-After still apply.
+The supervisor considers one already-due anonymous discussion at most once
+per 15 seconds. A three-turn rotation reserves a Threads opportunity, a general
+public turn (Threads, Telegram, YouTube, RSS or WordPress), and a social turn
+(Facebook, Instagram, TikTok, X, VK, OK, MAX or Mail.ru). Empty reserved turns
+fall back to general public work. Social continuations and provider retries
+stay on the ordinary path. Set ARGUS_PUBLIC_COMMENT_POLLING=0 to disable extra
+turns. An explicit value of 1 keeps the existing Reddit opt-in.
+
+There is one shared child. The fast path passes no provider credentials and
+pauses before and during comment synchronization and publication, during
+recovery or shutdown and under memory or database pressure. Only the separate
+feed projection phase opens a window within maintenance. The supervisor keeps
+the existing SQL lock and never publishes to Drive. Provider budgets, access
+restrictions and upstream Retry-After still apply.
 
 Priority turns favor leadership and service discussions, breaking ties in favor
 of Threads. They alternate with regular turns. Matching replies can promote an

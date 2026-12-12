@@ -311,7 +311,7 @@ def run(w):
                 except Exception as error:
                     guard();w.emit('comments_cycle_failed',error_type=error_type(error))
                 try:
-                    with _timed_pipeline(w.emit,'feed_derived_maintenance'):
+                    with _timed_pipeline(w.emit,'feed_derived_maintenance'), comments.feed_work():
                         feed.maintenance(last_report,runtime=shared.get('runtime'))
                 except ValueError as error:
                     # Known archive compaction/checkpoint codes must not park the
@@ -476,9 +476,11 @@ def run(w):
                     schedule.sync(shared['catalog'],shared['state'],
                                   {r['platform'] for r in shared['registry']['collectors'] if r['enabled']})
                     shared['refresh']=False
-                # A fast poll shares the child and a 15s launch throttle with
-                # maintenance. Leave that interval free for all other platforms.
-                if public_comment_polling and loop.next_maintenance-loop.clock()>15:
+                # Only the supervisor under the shared SQL lock can start
+                # a native child. During maintenance it may do so solely after
+                # comment publication, while the writer builds feed projections.
+                # Leave 15 seconds clear before a new regular maintenance pass.
+                if public_comment_polling and (comments.feed_only.is_set() or loop.next_maintenance-loop.clock()>15):
                     comments.poll_public(can_poll_public_comments,maintenance_active=loop.kind=='maintenance',
                                          stopping=loop.stopping)
                 now=time.monotonic()
