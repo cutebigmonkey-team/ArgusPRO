@@ -67,6 +67,20 @@ def pages():
 
 
 class DzenPublicReturnTests(unittest.TestCase):
+    def test_response_header_and_page_can_each_forbid_archiving(self):
+        for field in ('header','meta'):
+            def request(url,headers,timeout,*,response_headers):
+                if url==ROBOTS:
+                    return ALLOW,url
+                if field=='header':
+                    response_headers['x-robots-tag']='noindex, noarchive'
+                    return pages()[0],url
+                return b'<meta name="ROBOTS" content="noarchive">'+pages()[0],url
+            with self.subTest(field=field),patch('run.safe_url'),patch('time.sleep'),\
+                    patch('http_pool.request',side_effect=request) as network:
+                self.assertEqual(collect(SOURCE,1)[:2],([], 'robots_denied'))
+                self.assertEqual(network.call_count,2)
+
     def read(self, steps, *, guest_request=None, refresh_request=None):
         """Check calls outside the collector, which maps exceptions to statuses."""
         with patch('run.safe_url') as safety, patch('time.sleep'), \
@@ -86,7 +100,7 @@ class DzenPublicReturnTests(unittest.TestCase):
             if index == refresh_request:
                 expected['Cookie'] = '; '.join(REFRESHED)
             self.assertEqual(headers, expected)
-            self.assertFalse(call.kwargs)
+            self.assertEqual(call.kwargs, {'response_headers': {'x-robots-tag':''}})
             self.assertGreater(timeout, 0)
         output = json.dumps(result) + stdout.getvalue() + stderr.getvalue() + repr(safety.call_args_list)
         for marker in ('zen_sso_checked', 'zen_vk_sso_checked', 'test-visitor-'):

@@ -28,7 +28,7 @@ def story(**kwargs):
             'datePublished':STAMP,'mainEntityOfPage':{'@id':ARTICLE},**kwargs}
 
 
-def fixture(url, *args):
+def fixture(url, *args, response_headers=None):
     if url.endswith('robots.txt'):
         return b'User-agent: *\nDisallow: /private/',url
     if url==HOME:
@@ -89,7 +89,7 @@ class PublicNewsTests(unittest.TestCase):
         self.assertEqual(item['source_id'],'desk')
 
     def test_public_same_page_redirect_rechecks_policy_and_discards_cookies(self):
-        def reply(url, headers, seconds):
+        def reply(url, headers, seconds, *, response_headers=None):
             self.assertNotIn('Cookie',headers)
             if url==HOME:
                 raise HTTPError(url,302,'redirect',{'Location':'/desk/','Set-Cookie':'ignore=1'},None)

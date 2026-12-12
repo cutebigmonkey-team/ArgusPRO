@@ -3589,6 +3589,22 @@
     ]
   },
   {
+    "id": "public-yandex-481cc7deabe7e8a5bd",
+    "name": "Дзен · Media Малькевич",
+    "platform": "yandex",
+    "url": "https://dzen.ru/malkevich_media",
+    "origin": "general",
+    "enabled": true,
+    "category": "commentary",
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://t.me/s/alexandr_malkevich/25492",
+        "checked_on": "2026-12-12"
+      }
+    ]
+  },
+  {
     "id": "public-yandex-795a825590f3975011",
     "name": "Дзен · Заголовки новостей",
     "platform": "yandex",
