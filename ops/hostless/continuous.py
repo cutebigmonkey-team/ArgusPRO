@@ -197,6 +197,8 @@ class Loop:
         self._admission_turn=0;self._served={};self._idle_regular_after=0
         self._profile_next={}
         self._history_turn={}
+        self._overdue={}
+        self._telegram_ready=0
         self._last_browser_lane=None
         self.failures=0;self.retry_at=0;self.next_maintenance=clock()+limits.maintenance_seconds
         self.stopping=False;self.stopped_at=None
@@ -229,6 +231,8 @@ class Loop:
                           platforms=sorted({s['platform'] for s in job.sources}),
                           selected=len(job.sources))
                 job.close();del self.jobs[lane]
+                if lane.startswith('telegram-') and len(job.sources)>1:
+                    self._telegram_ready=self.clock()+1
                 if code:self.emit('collector_batch_interrupted',exit_code=code,lane=lane)
         if self.future is not None and self.future.done():
             kind=self.kind
@@ -341,7 +345,7 @@ class Loop:
             # When no dedicated Telegram slot is available, share it through
             # the scheduler's normal per-platform fairness/pacing, not a new
             # process. A surviving dedicated Telegram job retains its turn.
-            fast_excluded={'telegram'} if telegram_n or any(
+            fast_excluded={'telegram'} if telegram_n or now<self._telegram_ready or any(
                 lane.startswith('telegram-') for lane in self.jobs) else ()
             # Reuse a light interpreter for two paced checks with separate
             # result files. Avoid enlarging batches when memory or spool is hot.
@@ -404,8 +408,11 @@ class Loop:
             if int(now)//60 != getattr(self,'_coverage_minute',None):
                 self._coverage_minute=int(now)//60
                 try:
-                    self.emit('schedule_coverage',**self.schedule.metrics(time.time()))
+                    coverage=self.schedule.metrics(time.time())
+                    self._overdue={k:v['overdue_5m'] for k,v in coverage['platform_queues'].items()}
+                    self.emit('schedule_coverage',**coverage)
                 except Exception as error:
+                    self._overdue={}
                     self.emit('schedule_coverage_failed',error_type=type(error).__name__)
             # Least-recently started group gets the next scarce slot. Stable
             # ties retain policy order, including the existing regular lane
@@ -416,6 +423,23 @@ class Loop:
                 lane,classes,limit,platforms,excluded=spec
                 job_slot='cloud-browser' if lane=='browser-native-http' else lane
                 if job_slot in self.jobs:continue
+                # Amortize cold interpreter starts during measured backlogs.
+                # A grouped Telegram lane owns all its paced starts. Never run
+                # a peer child beside it, even across memory transitions.
+                group=admission_group(lane)
+                boost=(mem_level=='ok' and not spool_hot and self._history_turn.get(group,0)%4!=3)
+                telegram_batch=False
+                if group=='telegram':
+                    peers=[j for k,j in self.jobs.items() if k.startswith('telegram-')]
+                    if now<self._telegram_ready or any(len(j.sources)>1 for j in peers):continue
+                    if boost and self._overdue.get('telegram',0)>=6:
+                        if peers or any(any(s.get('platform')=='telegram' for s in j.sources)
+                                        for k,j in self.jobs.items() if k.startswith('fast-')):continue
+                        telegram_batch=True
+                        limit=3
+                elif group=='fast' and boost and sum(self._overdue.get(p,0)>0 for p in
+                        ('youtube','max','rutube','yandex','mailru','rss'))>=3:
+                    limit=3
                 kind='browser' if ('browser' in classes and lane.startswith('browser-') and lane!='browser-native-http') else 'light'
                 try:
                     admitted=self.can_admit(kind)
@@ -447,7 +471,8 @@ class Loop:
                 profile_job=bool(sources)
                 if not sources:
                     sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
-                                                platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace)
+                                                platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace,
+                                                **({'telegram_batch':True} if telegram_batch else {}))
                 if sources:
                     from catchup import catchup_for_lane
                     if len(sources)==1 and sources[0].get('_snapshot_only') and sources[0]['platform'] in allow:
@@ -464,12 +489,12 @@ class Loop:
                     # Pair distinct fast sources only. The per-host pacing
                     # check and per-source deadlines still apply in run.py.
                     paired=(lane.startswith('fast-') and not catchup and not spool_hot
-                            and len(sources)==2
-                            and len({s['platform'] for s in sources})==2
+                            and 2<=len(sources)<=3
+                            and len({s['platform'] for s in sources})==len(sources)
                             and all(s['platform'] in {'youtube','rss','mailru','max','rutube','yandex'}
                                     for s in sources))
                     concurrency=2 if mem_level=='ok' and (paired or (
-                        platforms=={'telegram'} and len(sources)>1)) else 1
+                        platforms=={'telegram'} and len(sources)>1 and self.limits.telegram_sources>=2)) else 1
                     try:
                         # Selective cloud must not strand a due native X/TikTok
                         # source; the existing paced idle slot stays HTTP-only.

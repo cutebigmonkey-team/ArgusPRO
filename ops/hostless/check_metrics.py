@@ -176,6 +176,16 @@ def _summarize(sql,now,*,include_sources,prune):
             platforms[platform]={'observed':row,'complete_window':complete,
                 'unique_durable_insertions_observed':inserted.get(platform,0),
                 'api_visible':None,'client_rendered':None,'missing_publications':None}
+        # Cross-platform discovery (or a delayed ACK) can insert a social
+        # post in a window without any direct checks of that platform.
+        for platform in inserted.keys()-platforms.keys():
+            observed={name:0 for name in ('attempted','completed','distinct_attempted_sources',
+                'distinct_completed_sources','distinct_verified_sources','distinct_failed_sources',
+                'content_verified','inserted','duplicates','rejected','timeouts','rate_limits',
+                'access_restrictions','parser_errors')}
+            platforms[platform]={'observed':observed,'complete_window':complete,
+                'unique_durable_insertions_observed':inserted[platform],
+                'api_visible':None,'client_rendered':None,'missing_publications':None}
         result[label]={'since':since,'complete_window':complete,'platforms':platforms,
                        'sources':[],'source_detail_included':include_sources,
                        'scope':'durably staged checks; insertion counts require archive acknowledgement; incomplete windows are not totals'}

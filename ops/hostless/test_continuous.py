@@ -583,6 +583,45 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual({s['platform'] for s in selected},{'max','rutube'})
         self.assertEqual(len({s['_lease_token'] for s in selected}),2)
 
+    def test_backlog_reuses_processes_with_paced_ownership_and_separate_leases(self):
+        names=['telegram']*12+['max','youtube','rutube']*3
+        rows=[dict(id=str(i),platform=p,url='https://fixture.example/'+str(i)) for i,p in enumerate(names)]
+        self.schedule.sync({'sources':rows},{},set(names))
+        self.schedule.execute('UPDATE runtime_schedule SET next_check_at=100')
+        self.db.commit()
+        loop=self.loop()
+        starts=[]
+        def start(rows,**opts):
+            starts.append((opts['lane'],opts['concurrency'],len(rows)))
+            return Job(rows,ready=False)
+        loop.start=start
+        with (patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}),
+              patch('memory.pressure_level',return_value=('ok',{})),
+              patch('continuous.time.time',return_value=2000) as wall):
+            loop.tick()
+            self.assertCountEqual(starts,[('telegram-0',2,3),('fast-0',2,3)])
+            tokens={s['_lease_token'] for job in loop.jobs.values() for s in job.sources}
+            self.assertEqual(len(tokens),6)
+            # Free all non-Telegram reservations. The second Telegram slot
+            # must stay idle even though there is available spool capacity.
+            self.schedule.release_sources(loop.jobs['fast-0'].sources)
+            wall.return_value+=10
+            loop.tick()
+            self.assertEqual(len(starts),2)
+            self.assertEqual(len(loop.jobs),2)
+
+    def test_backlog_never_groups_telegram_when_memory_is_tight(self):
+        rows=[dict(id=str(i),platform='telegram',url='https://t.me/sample'+str(i)) for i in range(9)]
+        self.schedule.sync({'sources':rows},{},{'telegram'})
+        self.schedule.execute('UPDATE runtime_schedule SET next_check_at=100')
+        self.db.commit()
+        loop=self.loop()
+        loop.start=lambda sources,**opts:Job(sources,ready=False)
+        with patch('memory.pressure_level',return_value=('warn',{})):
+            loop.tick()
+        self.assertEqual(len(loop.jobs['telegram-0'].sources),1)
+        self.assertEqual(len(loop.jobs),1)
+
     def test_spool_pressure_caps_new_telegram_lanes_before_leases(self):
         sources=[{'id':name,'url':'https://fixture.example/'+name,'platform':platform}
                  for name,platform in [('tg-one','telegram'),('tg-two','telegram'),('slow','rss')]]
