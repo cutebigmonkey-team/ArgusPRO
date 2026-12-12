@@ -30,3 +30,12 @@ class CommentPriority(unittest.TestCase):
                 dict(platform='vk', text='звіт ГСЧС'), dict(platform='youtube', text='Так!', post_text='ДСНС')]
         self.assertEqual(page_priority(rows), {'threads': 2, 'vk': 1})
         self.assertEqual(page_priority([]), {})
+
+    def test_statement_context_only_promotes_the_discussion(self):
+        for post in ('Речниця ГУ ДСНС пояснила причину','Інтерв’ю з рятувальником ДСНС',
+                     '«Дякую», — розповів працівник ДСНС','Сотрудник ГСЧС рассказал о смене'):
+            row = dict(platform='threads', text='Дякую!', post_text=post)
+            self.assertEqual(page_priority([row]), {'threads': 1}, post)
+            self.assertEqual(topic_priority(row['text'],post),0)
+        for post in ('Працівники ДСНС врятували кота','Мер сказав про ДСНС','Працівник поліції подякував ДСНС'):
+            self.assertEqual(page_priority([dict(platform='threads',text='Так',post_text=post)]),{})

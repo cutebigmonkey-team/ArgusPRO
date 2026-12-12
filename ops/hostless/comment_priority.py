@@ -46,6 +46,24 @@ def _clean(value):
     return ' '.join(_URL.sub(lambda m: ' dsns ' if _OFFICIAL.match(m[0]) else ' ', value).split())
 
 
+_STAFF = '(?:працівни|співробітни|рятувальни|пожежни|речни|представни|інспектор|психолог|прес-?офіцер|прес-секретар|офіцер|фахів|парамедик|піротехнік|воді[йя]|сапер|фельдшер|начальни|очільни|голова|керівни|диспетчер|сотрудни|спасател|пожарн|представител|пресс-секретар)[а-яіїєёґ]{0,9}'
+_VERB = '(?:сказа|кажуть|каже|говори|розпові|розказа|поясни|заяви|вислови|прокоментува|зазначи|наголоси|повідоми|зверну|поділи|написа|відпові|розповіда|поясню|заявля|коменту|рассказа|объясни|отмети|сообщи|прокомментирова)[а-яіїєёґ]{0,8}'
+_STATEMENT = "(?:інтерв[’‘ʼ'`]?ю|интервью|брифінг|брифинг|словами|слова|коментар|висловлювання|вислів|заява|звернення|виступ|цитата|комментарий|заявление)"
+_SPEAKER = (rf'\b(?:{_STAFF}(?: (?:гу|управління|служби|підрозділу|частини|загону)){{0,3}} '
+            rf'{_SERVICE}|дснсів[а-яіїє]{{1,5}})\b')
+_GAP = r'[^.!?;:]{0,48}'
+_STAFF_SPEECH = re.compile(
+    rf'{_SPEAKER}{_GAP}\b{_VERB}\b|'
+    rf'{_SPEAKER}[^.!?;:]{{0,35}}: *[«“"„]|'
+    rf'\b(?:{_VERB}|{_STATEMENT})\b{_GAP}{_SPEAKER}|'
+    rf'\b{_SERVICE} *: *{_STAFF}\b{_GAP}\b{_VERB}\b')
+
+
+def staff_statement(text):
+    body = _clean(text)
+    return bool(_AGENCY.search(body) and _STAFF_SPEECH.search(body))
+
+
 def topic_priority(text, context=''):
     """2 for leadership, 1 for direct mentions of the service, 0 otherwise."""
     body = _clean(text)
@@ -63,6 +81,8 @@ def page_priority(rows):
     for row in rows:
         platform = row.get('platform')
         level = topic_priority(row.get('text'), row.get('post_text'))
+        if platform != 'reddit' and (row.get('staff_statement') or staff_statement(row.get('post_text'))):
+            level = max(level, 1)
         if platform and level > result.get(platform, 0):
             result[platform] = level
     return result
