@@ -35,61 +35,53 @@ jobs:
                   assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
                   print('DZEN same publisher one-shot markers')
               stage = 'policy' if u.path=='/robots.txt' else 'channel' if u.path=='/drobnitski_channel' else 'detail'
-              try:
-                  result = live(url,headers,timeout)
-              except HTTPError as e:
-                  target=urlsplit(e.headers.get('Location',''))
-                  kind = 'local' if target.netloc=='dzen.ru' else 'visitor' if (target.netloc,target.path)==('sso.passport.yandex.ru','/push') else 'login' if target.netloc in ('id.vk.com','sso.dzen.ru','passport.yandex.ru') else 'unknown'
-                  back = urlsplit(parse_qs(target.query).get('retpath',[''])[0])
-                  same = back._replace(query='').geturl()==url
-                  recognized = back.query in ('is_autologin_ya=true','yredirect=true&is_autologin_ya=true','is_autologin_ya=true&yredirect=true')
-                  print('DZEN response',stage,e.code,kind,'same_path',same,'known_public_flags',recognized)
-                  print("DZEN shape",'same_site_path',back._replace(query='').geturl()==url.split('?')[0],'same_query',back.query==u.query,'recognized_outer',set(parse_qs(target.query))=={'uuid','retpath'},'stage_count',len(parse_qs(back.query)), 'public_boolean_flags', [k for k,v in parse_qs(back.query).items() if re.fullmatch(r'(?:is_autologin_[a-z]{1,8}|yredirect|[a-z_]{1,22})',k) and v in (['true'],['false'])])
-                  from urllib.parse import urljoin
-                  resolved=urlsplit(urljoin(url,target.geturl()))
-                  site=next((domain for domain in ('vk.com','vk.ru','yandex.ru','dzen.ru','dzeninfra.ru','vkid.ru','yandex.com') if resolved.hostname==domain or resolved.hostname and resolved.hostname.endswith('.'+domain)),'other')
-                  print('DZEN redirect kind',site, 'known',resolved.hostname if resolved.hostname in ('login.vk.com','id.vk.ru','id.vk.com','sso.dzen.ru','passport.yandex.ru','dzen.ru','www.dzen.ru','sso.passport.yandex.ru','sso.dzeninfra.ru') else 'unknown', 'same_path',resolved.path==u.path,'public',resolved.scheme=='https', 'root',resolved.path=='/', 'visit_gate', any(s in resolved.path for s in ['auth','login','sso','check','captcha']), 'parameters', [k for k in parse_qs(resolved.query) if re.fullmatch('[a-z_]{1,27}',k)][:12])
-                  if stage!='policy' and resolved.netloc=='login.vk.com' and e.code==302:
-                      query=parse_qs(resolved.query)
-                      opt=query.get('act')==['autologin']
-                      back=urlsplit(query.get('redirect_uri',[''])[0])
-                      public=parse_qs(back.query).get('redirectUrl',[])==[url]
-                      prefs=dzen.guest_preferences(e)
-                      changed=bool(prefs and prefs!=headers.get('Cookie'))
-                      print('DZEN endpoint contract', resolved.path=='/',resolved.scheme,len(target.geturl())<2049,not resolved.fragment,back.path in ('/api/auth/web/autologin-vk','/api/auth/web/autologin-vk/'),back.scheme,not back.fragment, [k for k in parse_qs(back.query,keep_blank_values=True) if re.fullmatch('[a-zA-Z_]{1,34}',k)][:9], 'handler',back.path if re.fullmatch('/(?:api/)?auth/[a-zA-Z-]{1,12}/[a-zA-Z-]{1,28}/?',back.path) else 'other','params',len(parse_qs(resolved.query,keep_blank_values=True)))
-                      print('DZEN optional offer',opt,'publisher',back.netloc=='dzen.ru','same public path',public,'pair',bool(prefs),'updated',changed, 'issued',[c.split('=')[0] for c in e.headers.getlist('Set-Cookie') if c.split('=')[0] in ('zen_sso_checked','zen_vk_sso_checked')])
-                  raise
-              body=result[0]
-              print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
+              result=live(url,headers,timeout)
+              if stage=='policy':
+                  return result
               from bs4 import BeautifulSoup
-              page=BeautifulSoup(body,'html.parser')
-              if stage!='policy':
-                  canonical=page.select_one('link[rel=canonical][href]')
-                  print("DZEN card counts",sum('/video/watch/' in url for url in dzen.candidates(page)),sum('/a/' in url for url in dzen.candidates(page)),sum('/b/' in url for url in dzen.candidates(page)))
-                  print('DZEN page',stage,'exact',bool(canonical and canonical['href'].rstrip('/')==url.split('?')[0]),'links',len(list(dzen.candidates(page))),'article',len(page.select('article')),'password',bool(page.select_one('input[type=password]')))
-                  for m in re.finditer(r'(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',body.decode('utf-8','replace')):
-                      try:
-                          data=json.JSONDecoder().raw_decode(body.decode('utf-8','replace'),m.start(1))[0].get('ssrData',{})
-                          def names(obj):
-                              return [k for k in obj if re.fullmatch('[a-zA-Z]{1,32}',k)][:60] if isinstance(obj,dict) else []
-                          print('DZEN contract',names(data))
-                          export=data.get('exportResponse',{})
-                          channel=export.get('channel',{}).get('source',{})
-                          entries=export.get('feedData',{}).get('items',[])
-                          print('DZEN channel',names(channel),'items',len(entries),names(next(iter(entries),{})))
-                          if entries:
-                              for k in ['source','publication','card','data','content','video','article']:
-                                  if k in entries[0]: print("DZEN item part",k,names(entries[0][k]))
-                          for part in ('videoMetaResponse','articleResponse','publication','article','postResponse'):
-                              if isinstance(data.get(part),dict): print('DZEN detail',part,names(data[part]),'source',names(data[part].get('source')))
-                      except Exception:
-                          print('DZEN alternate markup')
-                      break
+              html=result[0].decode('utf-8','replace')
+              page=BeautifulSoup(html,'html.parser')
+              def names(obj):
+                  return [k for k in obj if re.fullmatch('[a-zA-Z_]{1,38}',k)] if isinstance(obj,dict) else []
+              def info(key, obj):
+                  if isinstance(obj,dict):
+                      print('DZEN',key,','.join(names(obj))[:750])
+                  else: print('DZEN',key,type(obj).__name__)
+              def props(key, obj):
+                  if not isinstance(obj,dict):return
+                  for k in ('source','publication','article','video','item','metadata','data','author','content','post','channel','owner','document','body','articleContent','publicationContent'):
+                      if k in obj: info(key+'.'+k,obj[k])
+              print('DZEN PAGE',stage,'video', '/video/watch/' in url,'article','/a/' in url, 'schema',len(list(dzen.structured(page))))
+              for node in list(dzen.structured(page))[:3]:
+                  info('schema',node)
+                  props('schema',node)
+              for match in re.finditer(r'(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',html):
+                  try:
+                      data=json.JSONDecoder().raw_decode(html,match.start(1))[0]
+                  except Exception:
+                      print('DZEN undecodable')
+                      continue
+                  if 'ssrData' not in data:
+                      continue
+                  data=data['ssrData']
+                  info("ssrData",data)
+                  for k in names(data):
+                      if re.search('article|publication|videoMeta|export|channel|itemResponse|postResponse|document|longread',k,re.I):
+                          info(k,data[k])
+                          props(k,data[k])
+                  export=data.get('exportResponse') or {}
+                  info("owner",export.get("channel",{}).get("source"))
+                  entries=(export.get('feedData') or {}).get('items',[])
+                  if entries:
+                      info('card',entries[0])
+                      props('card',entries[0])
+                      print('DZEN feed',len(entries),'links',sum(bool(i.get('link')) for i in entries))
+              print("DZEN page complete")
               return result
           http_pool.request=observed
           items, status, _ = dzen.collect(source,1)
           print('DZEN outcome',status,'confirmed',len(items))
-          if not items and status in ('publisher_unverified','unverified_markup'):
+          if status in ('publisher_unverified','unverified_markup','ok'):
               import time
               time.sleep(2)
               try:
