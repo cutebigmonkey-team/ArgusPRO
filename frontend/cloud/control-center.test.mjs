@@ -70,6 +70,48 @@ test('settings desktop sections and mobile picker stay in sync and retain all ei
   assert.equal(adminReads,0);
 });
 
+test('collectors show fresh worker windows, measured zero, incomplete windows and absent platforms separately',async t=>{
+  const runtime={at:'2026-12-12T18:00:00Z',
+    platform_queues:{facebook:{registered:12,active:10,overdue_5m:3},x:{registered:0,active:0,overdue_5m:0}},
+    windows:{
+      '5m':{complete_window:true,platforms:{facebook:{observed:{distinct_completed_sources:7}},x:{observed:{distinct_completed_sources:0}}}},
+      '1h':{complete_window:false,platforms:{facebook:{unique_durable_insertions_observed:41},x:{unique_durable_insertions_observed:0}}}
+    }};
+  const {by}=await mountFixture(t,{readMonitor:async()=>({
+    runtime:{at:'2026-12-12T17:30:00Z'},live:{runtime},
+    coverage:{platforms:{facebook:{registered:1,new_posts_1h:89,successful_sources_5m:1}}}
+  })});
+  const rows=()=>Object.fromEntries(by(e=>e.tagName==='table').children.slice(1)
+    .map(row=>[row.children[0].textContent,row.children.slice(1).map(td=>td.textContent)]));
+  by(e=>e.dataset.section==='collectors').onclick();
+  await new Promise(setImmediate);
+  const first=rows();
+  assert.equal(first.Facebook[0],'12');
+  assert.match(first.Facebook[1],/Активних: 10 .*за 5 хв: 7 .*або більше: 3 .*годину: —/);
+  assert.deepEqual(first.Instagram,['—','Немає даних у звіті']);
+  assert.deepEqual(first['Mail.ru'],['—','Немає даних у звіті']);
+  assert.equal(first.X[0],'0');
+  assert.match(first.X[1],/за 5 хв: 0 .*годину: —/);
+  runtime.windows['1h'].complete_window=true;
+  by(e=>e.textContent==='Оновити звіт').onclick();
+  await new Promise(setImmediate);
+  const refreshed=rows();
+  assert.match(refreshed.Facebook[1],/годину: 41/);
+  assert.match(refreshed.X[1],/годину: 0/);
+});
+
+test('collectors retain older reports without inventing counts for missing fields',async t=>{
+  const {by}=await mountFixture(t,{readMonitor:async()=>({
+    coverage:{platforms:{instagram:{registered:4,new_posts_1h:0}}},sources:{record:{platform:'facebook',status:'timeout'}}
+  })});
+  by(e=>e.dataset.section==='collectors').onclick();
+  await new Promise(setImmediate);
+  const cells=name=>by(e=>e.tagName==='tr'&&e.children[0].textContent===name).children.map(td=>td.textContent);
+  assert.match(cells('Instagram')[2],/за 5 хв: — .*годину: 0/);
+  assert.deepEqual(cells('Facebook'),['Facebook','1','timeout']);
+  assert.deepEqual(cells('X'),['X','—','Немає даних у звіті']);
+});
+
 test('a native settings form preserves preferences and applies theme',async t=>{
   const {by,saved,control}=await mountFixture(t);
   const theme=by(e=>e.getAttribute('aria-label')==='Тема');

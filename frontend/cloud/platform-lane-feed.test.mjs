@@ -203,6 +203,81 @@ test('a selected sparse feed recovers missing history once, without forcing a re
   }
 });
 
+test('a complete first page from the index defers the full replay until its final cursor',async()=>{
+  const posts=Array.from({length:55},(_,i)=>row('quiet-'+i,'facebook',1000+i));
+  const index=await drive.verifyRecentFeed(create({general:posts,dsns:[]}),now);
+  const api=previewRoute(index,new Map());
+  const first=api.page('facebook');
+  assert.equal(first.posts.length,50);
+  assert.ok(first.nextCursor);
+  await api.load('facebook');await new Promise(setImmediate);
+  assert.equal(api.historyReads(),0);
+  const last=api.page('facebook','all',first.nextCursor);
+  assert.equal(last.posts.length,5);
+  assert.equal(last.nextCursor,null);
+  assert.equal(api.historyReads(),1);
+});
+
+test('sparse filters render checked pages during replay without promoting stale base rows or changing All posts',async()=>{
+  const recent=row('latest','telegram'),anchor=head(899990);
+  const base={items:[row('not-yet-verified','instagram')],packages:[],live_checkpoint:anchor};
+  const next={...head(899991),first:899991};
+  const latest={...head(900000),first:899992};
+  const index=await drive.verifyRecentFeed(create({general:[recent],dsns:[]},latest),now);
+  const feedLoad={};
+  const api=previewRoute(index,new Map(),{feedLoad,activeSnapshot:base});
+  const ids=(p,origin='general',search='')=>api.page(p,origin,'',search).posts.map(r=>r.id);
+  const checked=[row('visible-ig','instagram'),row('visible-fb','facebook'),row('visible-x','x'),
+    row('official','facebook',3000,{origin:'dsns'}),row('public','facebook',4000,{origin:'unknown'}),
+    row('moved','facebook'),row('moved','rss'),row('sample','instagram',2000,{sample:true}),
+    row('snippet','x',2000,{capture_mode:'search_preview'})];
+  await createJournal()(base,latest,async cursor=>{
+    if(cursor.last===latest.last)return {items:checked,previous:next,updated_at:stamp(0)};
+    assert.deepEqual(ids('instagram'),['visible-ig']);
+    assert.deepEqual(ids('facebook'),['visible-fb','public']);
+    assert.deepEqual(ids('facebook','dsns'),['official']);
+    assert.deepEqual(ids('facebook','general','visible'),['visible-fb']);
+    assert.deepEqual(ids('x'),['visible-x']);
+    assert.deepEqual(ids(''),['latest']);
+    assert.equal(api.visibleCount(),1);
+    return {items:[row('older','instagram',5000)],previous:anchor,updated_at:stamp(1000)};
+  },(progress,lookup,preview)=>Object.assign(feedLoad,progress,{lookup,preview}));
+  assert.deepEqual(ids('instagram'),['visible-ig','older']);
+  feedLoad.preview={...feedLoad.preview,sha:'b'.repeat(64)};
+  assert.deepEqual(ids('instagram'),[]);
+});
+
+test('a resumed replay keeps bounded originals, rejects moved IDs and respects newer live revisions',async()=>{
+  const journal=createJournal(),base={items:[],packages:[],live_checkpoint:head(300)};
+  const gap={...head(301),first:301},first={...head(456),first:302},second={...head(458),first:457};
+  const posts=Array.from({length:152},(_,i)=>row('entry-'+i,'x',5000-i));
+  posts.push(row('official','x',2300,{origin:'dsns'}),row('moved','x'),row('changed','x'));
+  const feedLoad={};
+  const progress=(value,lookup,preview)=>Object.assign(feedLoad,value,{lookup,preview});
+  await assert.rejects(journal(base,first,async ref=>{
+    if(ref.last===first.last)return {items:posts,previous:gap,updated_at:stamp(0)};
+    throw Object.assign(new Error('retry'),{status:503});
+  },progress));
+  assert.equal(feedLoad.preview.platformRows('x').length,151);
+  const index=await drive.verifyRecentFeed(create({general:[row('changed','x'),row('moved','x')],dsns:[]},first),now);
+  const liveWindow={head:head(459),entries:[{sequence:459,row:row('changed','x',1000,{text:'live'})}]};
+  await journal(base,second,async ref=>{
+    if(ref.last===second.last)return {items:[row('changed','x',1000,{text:'update'}),row('moved','rss')],previous:first,updated_at:stamp(0)};
+    assert.equal(ref.last,gap.last);
+    const ids=feedLoad.preview.platformRows('x').map(p=>p.id);
+    assert.ok(ids.includes('official'));
+    assert.ok(!ids.includes('moved'));
+    assert.ok(ids.length<=151);
+    const api=previewRoute(index,new Map(),{feedLoad,liveWindow});
+    const page=api.page('x');
+    assert.ok(page.nextCursor);
+    assert.equal(page.posts.find(p=>p.id==='changed').text,'live');
+    assert.ok(page.posts.every(p=>p.id!=='moved'));
+    assert.equal(api.page('x','all',page.nextCursor).posts.length,50);
+    return {items:[row('older','x',8000)],previous:base.live_checkpoint,updated_at:stamp(3000)};
+  },progress);
+});
+
 test('an empty or lagging platform preview cannot hide a visible All posts result',async()=>{
   for(const platform of ['facebook','instagram','threads','tiktok','youtube','x','vk','ok','mailru','max','rutube','yandex']){
     const fresh=row('fresh',platform);
