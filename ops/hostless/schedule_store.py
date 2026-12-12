@@ -301,7 +301,12 @@ class ScheduleStore:
         suffix='' if self.sqlite else '::text'
         return function+'('+','.join(values)+')'+suffix
 
-    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False):
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False,telegram_batch=False):
+        # Only the exclusive Telegram child can space additional starts inside
+        # its own Admission gate. Other callers retain cross-process spacing.
+        if telegram_batch and not (pace and classes=={'fast'} and platforms=={'telegram'}
+                                   and 1<=limit<=3 and allowed_sources is None and not public_profile):
+            raise ValueError('invalid_telegram_batch')
         # Reserve the worst-case result size BEFORE starting a source. A Drive
         # outage cannot overfill SQL while an admitted child finishes its work.
         reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
@@ -504,7 +509,9 @@ class ScheduleStore:
                     'SELECT reserved_at,finished_at FROM runtime_reader_pacing WHERE group_key=?',(group_key,)).fetchone()
             last=reader_pacing.get(group_key) if spacing else None
             # Instagram finished spacing kept short so 628 due sources rotate.
-            if last and ((pace and now<last['reserved_at']+spacing) or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
+            within_batch=telegram_batch and platform=='telegram' and group_key in probed
+            if last and ((pace and not within_batch and now<last['reserved_at']+spacing)
+                         or (source['platform']=='instagram' and now<last['finished_at']+2)):continue
             circuit=circuits.get(group_key)
             if circuit and (circuit['until_at']>now or (circuit['failures']>=3 and group_key in probed)):continue
             browser=source['platform'] in {'facebook','threads','vk','ok','whatsapp'}

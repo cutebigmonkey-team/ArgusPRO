@@ -453,6 +453,11 @@ def run(w):
             raise
         w.emit('runtime_recovery_completed')
         next_metrics=0
+        # An operator-provided SHA can outlive a release. Include an independent
+        # digest of the running image once per process, never on the hot path.
+        runtime_digest=w.runtime_fingerprint()
+        from utilization import Utilization
+        utilization=Utilization()
         last_cycle_end=int(time.time())//300*300
         public_comment_polling=os.getenv('ARGUS_PUBLIC_COMMENT_POLLING','1')=='1'
         def can_poll_public_comments():
@@ -514,12 +519,13 @@ def run(w):
                             w.emit('site_source_cycle_unavailable',error_type=type(error).__name__)
                             break
                     control.site_cycles=[retained[end] for end in sorted(retained)]
-                    metrics={**schedule.metrics(time.time()),**w.measurement(),
+                    metrics={**schedule.metrics(time.time()),**w.measurement(),**utilization.sample(),
                         'pending_delivery_packages':schedule.execute('SELECT COUNT(*) AS n FROM runtime_pending').fetchone()['n'],
                         'pending_delivery_package_age_seconds':package_age,
                         'comments_synchronization_status':comments.status,
                         'at':w.datetime.now(w.timezone.utc).isoformat(),
                         'worker_started_at':w.STARTED_AT,'deployment_sha':w.release_sha(),
+                        'runtime_sha256':runtime_digest,
                         'last_successful_delivery':pending.last_delivery,
                         'archive_write_failures_this_session':pending.write_failures,
                         'delivery_active':loop.kind=='delivery','collector_processes':len(loop.jobs),

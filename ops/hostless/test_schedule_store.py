@@ -649,6 +649,31 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM runtime_check_events').fetchone()[0],40)
         self.assertEqual(self.db.execute('SELECT MIN(last_completed_at) FROM runtime_schedule').fetchone()[0],1000)
 
+    def test_telegram_bundles_keep_the_first_gate_and_independent_leases(self):
+        self.queue.sync({'sources':[source(i,'telegram') for i in range(10)]},{},{'telegram'})
+        opts=dict(limit=3,platforms={'telegram'},classes={'fast'},pace=True,telegram_batch=True)
+        with self.assertRaisesRegex(ValueError,'invalid_telegram_batch'):
+            self.queue.claim(1000,**{**opts,'pace':False})
+        with self.assertRaisesRegex(ValueError,'invalid_telegram_batch'):
+            self.queue.claim(1000,**{**opts,'platforms':{'telegram','youtube'}})
+        batch=self.queue.claim(1000,**opts)
+        self.assertEqual(len({s['_lease_token'] for s in batch}),3)
+        self.assertEqual(self.queue.claim(1000.9,**opts),[])
+        self.assertEqual(len(self.queue.claim(1001,**{**opts,'telegram_batch':False})),1)
+
+    def test_cross_platform_insertions_without_direct_checks(self):
+        import time
+        from check_metrics import summarize
+        when=time.time()+10
+        with self.queue.transaction():
+            self.queue.record_insertions({'x':{'post':iso(when-1)}})
+            report=summarize(self.queue.execute,when)
+        for window in report.values():
+            row=window['platforms']['x']
+            self.assertEqual(row['observed']['attempted'],0)
+            self.assertEqual(row['observed']['completed'],0)
+            self.assertEqual(row['unique_durable_insertions_observed'],1)
+
     def test_insertions_are_bounded_idempotent_and_atomic(self):
         rows={'x':{'id'+str(i):iso(1000) for i in range(257)},'rss':{'extra':iso(1000),'skip':None}}
         with self.assertRaises(RuntimeError):
