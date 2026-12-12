@@ -495,6 +495,30 @@ class DurableSchedule(unittest.TestCase):
         self.queue.sync({'sources':[desk]},state,{'yandex'})
         self.assertFalse(self.queue.claim(2000))
 
+    def test_dzen_visitor_fix_retries_only_legacy_unclassified_transitions(self):
+        from source_health import update
+        from schedule_store import dzen_layout_retry
+        desk=dict(source('desk','yandex'),url='https://dzen.ru/desk')
+        old=payload({**desk,'_lease_token':'a'},1000,'redirect_unverified')['record']
+        old['attempts']=[{'tool':'yandex_public','status':'redirect_unverified'}]
+        prior=update({},old)
+        self.assertIsNotNone(dzen_layout_retry(desk,prior))
+        for extra in ({'host_cooldown_until':iso(9000)}, {'retry_after':iso(9000)},
+                      {'next_check_at':iso(9000)}, {'collector_status':'login_required'}):
+            self.assertIsNone(dzen_layout_retry(desk,dict(prior,**extra)))
+        self.queue.sync({'sources':[desk]},{'incremental_polling':{'desk':prior}},{'yandex'})
+        self.assertFalse(self.queue.claim(1299))
+        checked=self.queue.claim(1300)
+        self.assertEqual(len(checked),1)
+        result=payload(checked[0],1301,'redirect_unverified')
+        result['record']['attempts']=[dict(old['attempts'][0],error_type='DzenUnverifiedDestination')]
+        self.queue.stage(result,1301)
+        acknowledge(self.queue,[result])
+        current=update(prior,result['record'],target_seconds=300)
+        self.assertIsNone(dzen_layout_retry(desk,current))
+        self.queue.sync({'sources':[desk]},{'incremental_polling':{'desk':current}},{'yandex'})
+        self.assertFalse(self.queue.claim(1601))
+
     def test_yandex_skips_retired_newsroom_and_rotates_channels_after_restart(self):
         rows=[dict(source(k,'yandex'),url=url) for k,url in (
             ('a','https://dzen.ru/desk'),('b','https://zen.yandex.ru/other'),
