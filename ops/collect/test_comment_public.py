@@ -44,6 +44,27 @@ class PublicCommentsTests(unittest.TestCase):
         self.assertEqual(threads_payloads(post,[root])['status'],'success')
         root['text_post_app_info']['has_unavailable_replies']=True
         self.assertNotEqual(threads_payloads(post,[root])['status'],'success')
+    def test_threads_separate_records_need_explicit_exact_public_parent(self):
+        post={'url':'https://www.threads.com/@author/post/ABC'}
+        root=dict(code='ABC',pk='66',user={'username':'author'})
+        related=dict(code='ABD',pk='67',user={'username':'reader'},caption={'text':'ДСНС'},
+                     text_post_app_info={'reply_to_id':'66_9'})
+        wrong={**related,'pk':'68','text_post_app_info':{'reply_to_id':'999'}}
+        private={**related,'pk':'69','is_private':True}
+        self.assertEqual([r['id'] for r in threads_payloads(post,[root,wrong,private,related])['rows']],['67'])
+        for invalid in ({**root,'pk':'999'},{**root,'user':{'username':'other'}},None):
+            self.assertEqual(threads_payloads(post,[invalid,related])['rows'],[])
+
+    def test_threads_schema_comment_needs_a_distinct_permalink_and_matching_parent(self):
+        post={'url':'https://www.threads.com/@author/post/ABC'}
+        comment={'@type':'Comment','parentItem':{'url':'https://threads.net/@Author/post/ABC/'},
+                 'url':'https://www.threads.com/@reader/post/ABD','text':'Голова ДСНС'}
+        self.assertEqual([r['id'] for r in threads_payloads(post,[comment,comment])['rows']],['67'])
+        for change in ({'parentItem':'https://threads.net/@other/post/ABC'}, {'url':post['url']},
+                       {'url':'https://threads.com.invalid/@reader/post/ABD'}, {'public':False},
+                       {'parentItem':'https://threads.com/@author/post/OTHER'}):
+            self.assertEqual(threads_payloads(post,[{**comment,**change}])['rows'],[])
+
     def test_structured_comments_reject_other_publications_and_keep_nested(self):
         comment={'@type':'Comment','@id':'c1','text':'Top','comment':[{'@type':'Comment','@id':'c2','text':'Reply'}]}
         rows=structured_comments({'url':'https://example.org/news'},[{'url':'https://example.org/news','comment':[comment]},

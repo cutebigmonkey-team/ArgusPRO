@@ -3,7 +3,7 @@ import sqlite3
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 for p in ('hostless','drive','collect','local-storage'):
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/p))
 from comments_store import Comments, iso
@@ -74,6 +74,65 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual(self.c.due(1)[0]['id'],'live')
         self.db.execute("UPDATE comment_lane_turns SET turns=0");self.db.commit()
         self.assertNotEqual(self.c.due(1)[0]['id'],'live')
+
+    def test_threads_and_leadership_before_truncation_without_starving_other_platforms(self):
+        def thread(i,text):
+            return {**self.post,'id':i,'platform':'threads','text':text,
+                    'url':'https://www.threads.com/@source/post/'+i}
+        leader=thread('leader','а'*700+' Голова ДСНС')
+        other=thread('ordinary','Інший допис')
+        self.c.sync([other,thread('service','Робота ДСНС'),leader,
+                     {**self.post,'id':'tg2','text':'Керівництво ДСНС'}])
+        self.assertEqual(self.c.due(1)[0]['id'],'leader')
+        self.assertEqual(len(json.loads(self.job('leader')['post'])['text']),600)
+        # The next fast turn belongs to the least recently checked platform.
+        proc=Mock()
+        with patch.dict('os.environ',{'ARGUS_APIFY_TOKEN':'fixture'},clear=True),patch('comments_store.subprocess.Popen',return_value=proc) as start:
+            self.c.tick(Mock(),public_only=True)
+            self.addCleanup(self.c.running[3].close)
+            self.assertEqual(self.c.running[1]['id'],'leader')
+            self.assertEqual(start.call_args.kwargs['env'],{'ARGUS_ANONYMOUS_ONLY':'1'})
+            self.assertEqual(self.c.due(1,public_only=True)[0]['id'],'tg2')
+        self.c.acknowledge(self.job('leader'),dict(status='rate_limited',retry_after=800))
+        self.assertEqual(self.c.due(platforms={'threads'}),[])
+        self.assertGreaterEqual(self.job('leader')['due'],self.now+800)
+
+    def test_first_mention_in_a_reply_prioritizes_the_discussion_after_restart(self):
+        post={**self.post,'text':'Інші новини','published_at':iso(self.now-8000)}
+        self.c.sync([post])
+        self.c.acknowledge(self.job(),dict(status='partial',rows=[dict(id='c1',text='Андрій Даник')]))
+        self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],2)
+        self.now+=301
+        resumed=Comments(self.db,sqlite=True,clock=lambda:self.now)
+        resumed.sync([{**post,'text':'Оновлений допис'}])
+        self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],2)
+        resumed.acknowledge(self.job(),dict(status='success',rows=[]))
+        self.assertEqual(self.job()['due'],self.now+300)
+        resumed.sync([{**post,'url':'https://t.me/channel/99'}])
+        self.assertNotIn('dsns_reply_priority',json.loads(self.job()['post']))
+
+    def test_threads_soft_miss_and_official_cursor_remain_on_regular_path(self):
+        post={**self.post,'platform':'threads','url':'https://www.threads.com/@source/post/ABC','text':'ДСНС'}
+        self.c.sync([post])
+        self.c.acknowledge(self.job(),dict(status='partial',reason='threads_replies_not_exposed'))
+        self.now+=301
+        self.assertEqual(self.c.due(public_only=True),[])
+        self.assertEqual(self.c.due()[0]['id'],'live')
+        self.c.acknowledge(self.job(),dict(status='partial',cursor={'page':'next'}))
+        self.now+=31
+        self.assertEqual(self.c.due(public_only=True),[])
+        self.assertEqual(json.loads(self.c.due()[0]['cursor']),{'page':'next'})
+
+    def test_embedded_reply_priority_and_stale_jobs(self):
+        stale=self.job()
+        self.c.sync([{**self.post,'public_comments':[dict(id='r',text='Звернення до ДСНС')]}])
+        self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],1)
+        self.assertEqual(self.c.acknowledge(stale,dict(status='success',rows=[
+            dict(id='late',text='Голова ДСНС')])),0)
+        self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],1)
+        self.c.sync([{**self.post,'instagram_comments':[dict(id='r2',text='Андрій Даник')]}])
+        self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],2)
+        self.assertEqual(self.c.metrics()['comments'],2)
 
     def test_source_disabled_during_request_discards_result(self):
         job=self.job()

@@ -22,13 +22,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from drive_store import encoded
 from comment_schedule import delay, retry_seconds
+from comment_priority import topic_priority, page_priority
 
 STATUSES={'success','partial','rate_limited','auth_required','forbidden','unsupported','failed'}
 PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss','wordpress','reddit',
            'x','vk','ok','max','mailru','rutube','whatsapp')
-# Existing native, anonymous readers only. Cloud-eligible social platforms
-# continue using the ordinary maintenance schedule and provider gates.
-PUBLIC_POLL_PLATFORMS=frozenset({'telegram','youtube','rss','wordpress','reddit'})
+# Extra turns use anonymous readers only. A missing public excerpt still
+# needs the ordinary maintenance turn, with its existing provider gates.
+PUBLIC_POLL_PLATFORMS=frozenset({'threads','telegram','youtube','rss','wordpress','reddit'})
 # Bound in-flight comment bodies retained in PostgreSQL before Drive archival.
 MAX_LIVE_COMMENT_BYTES=32*1024**2
 MAX_PUBLISH_COMMENTS=500
@@ -71,6 +72,16 @@ def key(platform,post_id,external):
     return hashlib.sha256(encoded([platform,post_id,str(external)])).hexdigest()
 
 
+def discussion_priority(post):
+    return max(post.get('dsns_post_priority',0),post.get('dsns_reply_priority',0))
+
+
+def reply_priority(rows,context):
+    return max((topic_priority(r['text'],context) for r in rows
+                if isinstance(r,dict) and r.get('id') and isinstance(r.get('text'),str)
+                and r.get('public') is not False and not r.get('isPrivate')),default=0)
+
+
 def normalize(post,row,now):
     external=str(row.get('id') or '')
     text=row.get('text')
@@ -102,6 +113,7 @@ class Comments:
         self.db,self.sqlite,self.clock=db,sqlite,clock
         self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None;self.next_scan=0
         self.deferred_page=None
+        self.priority_turn={True:True,False:True}
         self.sql('''CREATE TABLE IF NOT EXISTS comment_jobs (
             id TEXT PRIMARY KEY, post TEXT NOT NULL, cursor TEXT, status TEXT NOT NULL,
             reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -229,18 +241,32 @@ class Comments:
                 existing={}
                 if ids:
                     marks=','.join('?' for _ in ids)
-                    existing={r['id']:json.loads(r['post']).get('url') for r in
-                        self.sql(f'SELECT id,post FROM comment_jobs WHERE id IN ({marks})',ids).fetchall()}
+                    for r in self.sql(f'SELECT id,post FROM comment_jobs WHERE id IN ({marks})',ids).fetchall():
+                        previous=json.loads(r['post'])
+                        existing[r['id']]=(previous.get('url'),previous.get('dsns_reply_priority',0))
                 pending=[];embedded=[]
                 for post in batch:
                     if post.get('sample') or not post.get('id') or not post.get('url'):continue
                     enabled=int(active is None or post.get('source_id') in active)
                     fields=('id','platform','source_id','source_name','url','text','title','published_at','origin','public_comments','instagram_comments','platform_post_id','conversation_id')
                     value={k:post[k] for k in fields if k in post}
+                    # Match the full text before reducing it to the excerpt used
+                    # for network jobs. Only small integer hints persist.
+                    if post['platform']!='reddit':
+                        context=' '.join(str(post.get(k) or '') for k in ('source_name','origin'))
+                        body=' '.join(str(post.get(k) or '') for k in ('title','text'))
+                        rank=topic_priority(body,context)
+                        if rank:value['dsns_post_priority']=rank
+                        for field in ('public_comments','instagram_comments'):
+                            if value.get(field):
+                                tier=reply_priority(value[field],body)
+                                if tier>value.get('dsns_reply_priority',0):value['dsns_reply_priority']=tier
                     value['text']=str(value.get('text',''))[:600]
                     fingerprint=hashlib.sha256(encoded([value,enabled])).hexdigest()
                     if self.synced.get(post['id'])==fingerprint:continue
-                    previous_url=existing.get(post['id'])
+                    previous_url,previous_tier=existing.get(post['id'],(None,0))
+                    if previous_url==post['url'] and previous_tier>value.get('dsns_reply_priority',0):
+                        value['dsns_reply_priority']=previous_tier
                     if previous_url and previous_url!=post['url']:
                         self.sql("UPDATE comment_jobs SET cursor=NULL,due=?,status='pending',failures=0 WHERE id=?",(now,post['id']))
                         self.sql('DELETE FROM comment_activity WHERE id=?',(post['id'],))
@@ -266,12 +292,17 @@ class Comments:
         while len(self.synced)>4096:self.synced.pop(next(iter(self.synced)))
         return deferred
 
-    def due(self,limit=4,*,platforms=PLATFORMS):
+    def due(self,limit=4,*,platforms=PLATFORMS,public_only=False):
         turns={r['platform']:r['reserved'] for r in self.sql('SELECT * FROM comment_turns').fetchall()}
         platforms=sorted((p for p in PLATFORMS if p in platforms),key=lambda p:turns.get(p,0))
         date="json_extract(j.post,'$.published_at')" if self.sqlite else "j.post::jsonb->>'published_at'"
         platform_expr="json_extract(j.post,'$.platform')" if self.sqlite else "j.post::jsonb->>'platform'"
         lanes={r['platform']:r['turns'] for r in self.sql('SELECT * FROM comment_lane_turns').fetchall()}
+        def rank(field):
+            value=f"json_extract(j.post,'$.{field}')" if self.sqlite else f"j.post::jsonb->>'{field}'"
+            return f'COALESCE(CAST({value} AS INTEGER),0)'
+        highest='MAX' if self.sqlite else 'GREATEST'
+        score=f"{highest}({rank('dsns_post_priority')},{rank('dsns_reply_priority')})"
         found=[]
         for platform in platforms:
             # Reserve turns for new posts, unfinished pages, active discussions,
@@ -279,12 +310,28 @@ class Comments:
             lane=lanes.get(platform,0)%4
             preference=("j.checked=0", "j.cursor IS NOT NULL", "a.last_new>"+str(self.clock()-3600), "1=1")[lane]
             order=(date+' DESC NULLS LAST,j.due,j.id') if lane==0 else 'j.due,j.checked,j.id'
+            # Keep the oldest turn unconditional and a dedicated fresh turn
+            # every second rotation even under continuous high-priority load.
+            if platform!='reddit' and (lane in (1,2) or lanes.get(platform,0)%8==0):
+                order=score+' DESC,'+order
+            extra=''
+            if public_only and platform=='threads':
+                extra="""AND j.cursor IS NULL AND j.reason NOT IN
+                    ('threads_replies_not_exposed','threads_post_not_verified','public_comments_not_exposed')"""
             rows=self.sql(f'''SELECT j.* FROM comment_jobs j LEFT JOIN comment_activity a ON a.id=j.id
                 LEFT JOIN comment_circuits c ON c.platform={platform_expr}
-                WHERE j.enabled=1 AND j.due<=? AND {platform_expr}=? AND (c.until_at IS NULL OR c.until_at<=?)
+                WHERE j.enabled=1 AND j.due<=? AND {platform_expr}=? AND (c.until_at IS NULL OR c.until_at<=?) {extra}
                 ORDER BY CASE WHEN {preference} THEN 0 ELSE 1 END,{order} LIMIT ?''',
                 (self.clock(),platform,self.clock(),limit)).fetchall()
             if rows:found.append(rows)
+        # Alternate with strict platform rotation. The anonymous and regular
+        # workers share one child but reserve fair turns independently.
+        if self.priority_turn[public_only]:
+            def priority(rows):
+                post=json.loads(rows[0]['post'])
+                tier=discussion_priority(post)
+                return tier, bool(tier and post['platform']=='threads')
+            found.sort(key=priority,reverse=True)
         # One turn per platform before additional jobs from the same platform.
         return ([rows[0] for rows in found]+[row for rows in found for row in rows[1:]])[:limit]
 
@@ -320,6 +367,16 @@ class Comments:
                     ('comment_body_capacity_deferred',now+60,post['id']))
                 return (changed,True) if with_deferral else changed
             wait=delay(age,activity,now,status,failures,cursor,answer.get('retry_after'))
+            if post['platform']!='reddit':
+                # Remember verified replies even after Drive replaces their
+                # bodies with stubs. The next ordinary sync preserves this hint.
+                reply=reply_priority(answer.get('rows',[]),post.get('text',''))
+                if reply>post.get('dsns_reply_priority',0):
+                    post['dsns_reply_priority']=reply
+                    self.sql('UPDATE comment_jobs SET post=? WHERE id=?',(encoded(post).decode(),job['id']))
+                if (discussion_priority(post) and status in ('success','partial') and age<86400
+                        and not cursor and not retry_seconds(answer.get('retry_after'))):
+                    wait=min(wait,300)
             if failures:wait+=random.uniform(0,30)
             # Access errors preserve continuation; successful full scans reset it.
             next_cursor=json.dumps(cursor) if cursor else None
@@ -359,7 +416,12 @@ class Comments:
             if self.deferred_page is not None:return
         if self.clock()<self.next_scan:return
         if not public_only:self.next_scan=self.clock()+15
-        jobs=self.due(16,platforms=PUBLIC_POLL_PLATFORMS) if public_only else self.due(16)
+        if public_only:
+            platforms=PUBLIC_POLL_PLATFORMS
+            if os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')!='1':platforms=platforms-{'reddit'}
+            jobs=self.due(1,platforms=platforms,public_only=True)
+        else:
+            jobs=self.due(1)
         for job in jobs:
             post=json.loads(job['post'])
             if public_only and post['platform'] not in PUBLIC_POLL_PLATFORMS:
@@ -391,6 +453,7 @@ class Comments:
                     proc.stdin.write(encoded({'post':post,'cursor':json.loads(job['cursor']) if job['cursor'] else None}))
                     proc.stdin.close();proc.stdin=None
                     self.running=(proc,job,time.monotonic(),output)
+                    self.priority_turn[public_only]=not self.priority_turn[public_only]
                     self.sql('INSERT INTO comment_turns VALUES(?,?) ON CONFLICT(platform) DO UPDATE SET reserved=excluded.reserved',(post['platform'],self.clock()))
                     details={'poll_mode':'public_supervisor'} if public_only else {}
                     emit('comments_started',platform=post['platform'],**details)
@@ -536,6 +599,7 @@ class Comments:
                 self.page_cache[digest]=file
             dates=[r['published_at'] or r['collected_at'] for r in rows]
             new_pages.append(dict(id=file,sha256=digest,size=len(raw),count=len(rows),
+                dsns_priority=page_priority(rows),
                 platforms=sorted({r['platform'] for r in rows}),sources=sorted({r['source_id'] for r in rows}),
                 posts=sorted({r['post_id'] for r in rows}),first=min(dates),last=max(dates)))
             for row in metas:
