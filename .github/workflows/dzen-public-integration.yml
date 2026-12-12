@@ -23,7 +23,7 @@ jobs:
           from pathlib import Path
           from urllib.parse import urlsplit, parse_qs
           from urllib.error import HTTPError
-          import json
+          import json, re
           import http_pool, yandex_public as dzen
           source = next(r for r in json.loads(Path("public-news-publishers.json").read_bytes())
                         if r['url']=='https://dzen.ru/drobnitski_channel' and r['platform']=='yandex')
@@ -41,13 +41,13 @@ jobs:
                   same = back._replace(query='').geturl()==url
                   recognized = back.query in ('is_autologin_ya=true','yredirect=true&is_autologin_ya=true','is_autologin_ya=true&yredirect=true')
                   print('DZEN response',stage,e.code,kind,'same_path',same,'known_public_flags',recognized)
+                  print("DZEN shape",'same_site_path',back._replace(query='').geturl()==url.split('?')[0],'same_query',back.query==u.query,'recognized_outer',set(parse_qs(target.query))=={'uuid','retpath'},'stage_count',len(parse_qs(back.query)), 'public_boolean_flags', [k for k,v in parse_qs(back.query).items() if re.fullmatch(r'(?:is_autologin_[a-z]{1,8}|yredirect|[a-z_]{1,22})',k) and v in (['true'],['false'])])
                   raise
               body=result[0]
               print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
               from bs4 import BeautifulSoup
               page=BeautifulSoup(body,'html.parser')
               if stage!='policy':
-                  import re
                   canonical=page.select_one('link[rel=canonical][href]')
                   print('DZEN page',stage,'exact',bool(canonical and canonical['href'].rstrip('/')==url.split('?')[0]),'links',len(list(dzen.candidates(page))),'article',len(page.select('article')),'password',bool(page.select_one('input[type=password]')))
                   for m in re.finditer(r'(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',body.decode('utf-8','replace')):
