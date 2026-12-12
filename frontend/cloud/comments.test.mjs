@@ -289,3 +289,30 @@ test('real page counts fill a bounded window, highlight replies and combine filt
   assert.equal(main.querySelectorAll('.comment-row--dsns').length,1);
   controller.clear();
 });
+
+test('staff discussions include indirect replies but keep leadership and direct labels independent',()=>{
+  for(const post_text of ['Речниця ГУ ДСНС пояснила причину','Інтерв’ю з рятувальником ДСНС',
+    '«Повернувся», — розповів працівник ДСНС','Сотрудник ГСЧС рассказал о смене',
+    'Психологиня ДСНС: «Не поспішайте»']){
+    const reply={...row,post_text,text:'Дякую!',platform:'threads',parent_id:'old'};
+    assert.equal(matches(reply,{topic:'staff'}),true,post_text);
+    assert.equal(matches(reply,{topic:'1'}),true);
+    assert.equal(matches(reply,{topic:'2'}),false);
+    assert.equal(commentTopic(reply),0);
+    assert.equal(matches({...reply,text:'Голова ДСНС'},{topic:'2'}),true);
+  }
+  for(const post_text of ['Працівники ДСНС врятували кота','Мер сказав про ДСНС',
+    'Працівник поліції подякував ДСНС','Інтерв’ю зі співробітником банку. ДСНС поруч'])
+    assert.equal(matches({...row,post_text},{topic:'staff'}),false,post_text);
+});
+
+test('staff filter and badge use full-post hint beyond the stored excerpt',async t=>{
+  const main=dom(t);
+  const controller=createComments({readCommentsCatalog:async()=>({revision:'1',pages:[descriptor('p0')],sources:{}}),
+    readCommentsPage:async()=>[{...row,staff_statement:true,text:'Дякую!'}, {...row,id:'2',post_id:'other'}]});
+  await controller.mount(main);await settle();
+  main.querySelectorAll('.comment-topic-filter').find(n=>n.dataset.topic==='staff').onclick();await settle();
+  assert.deepEqual(main.querySelectorAll('.comment-row').map(n=>n.id),['comment-1']);
+  assert.equal(main.querySelectorAll('.comment-row--staff').length,1);
+  controller.clear();
+});
