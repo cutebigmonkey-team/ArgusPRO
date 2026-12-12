@@ -572,7 +572,9 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
             if evidence in ('stale_or_known','date_unconfirmed'):
                 attempts.append({'tool':'tiktok_embed_evidence','status':evidence,'posts':0})
                 seconds = deadline - time.monotonic() - 5
-                if not free_reader or seconds <= 0:
+                # Keep the existing pinned route. The free-only batch also
+                # validates the reader URL before making any remote call.
+                if seconds <= 0:
                     return items, 'partial_results', attempts
                 try:
                     async with asyncio.timeout(seconds):
