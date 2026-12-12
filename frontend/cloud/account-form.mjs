@@ -29,7 +29,7 @@ export function mountAccountForm(document, send) {
       opener = button;
       methods.hidden = true;
       panel.hidden = false;
-      byId('account-title').textContent = purpose === 'register' ? 'Реєстрація працівника ДСНС' : 'Відновлення пароля';
+      byId('account-title').textContent = purpose === 'register' ? 'Реєстрація' : 'Відновлення пароля';
       setStage(false);
     });
   }
@@ -47,7 +47,7 @@ export function mountAccountForm(document, send) {
     if (submit.disabled) return;
     const address = email.value.trim().toLowerCase();
     if (!address.endsWith('@dsns.gov.ua')) {
-      status.textContent = 'Вкажіть службову адресу @dsns.gov.ua.';
+      status.textContent = 'Вкажіть адресу з доменом @dsns.gov.ua.';
       email.focus();
       return;
     }
@@ -68,7 +68,7 @@ export function mountAccountForm(document, send) {
       const result = await send(purpose, requesting ? 'request' : 'confirm', body);
       if (current !== revision) return;
       if (requesting) {
-        status.textContent = purpose === 'register' ? 'Для нової службової адреси код надійде на пошту. Він діє 15 хвилин.' :
+        status.textContent = purpose === 'register' ? 'Якщо ця адреса ще не зареєстрована, на неї надійде код. Він діє 15 хвилин.' :
           'Якщо адресу прив’язано до облікового запису, код надійде на пошту. Він діє 15 хвилин.';
         setStage(true);
       } else {
