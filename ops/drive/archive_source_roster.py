@@ -166,16 +166,21 @@ def _key(platform,url):
 
 def site_roster(registered, catalog, groups, polling=None):
     """Return distinct visible IDs, their actual target leases and unresolved reasons."""
+    from yandex_address import NEWS, RETIRED_ID, address
+    def retired(platform, sid, url):
+        return platform=='yandex' and (sid==RETIRED_ID or address(url)==NEWS)
     targets=list(catalog['sources'])
     physical={(r['platform'],r['id']):r for r in targets}
     used={r['id'] for r in targets}
     addresses=defaultdict(set)
     for r in targets:
         addresses[r['platform'],_key(r['platform'],r['url'])].add(r['id'])
-    roster={r['platform']+':'+r['id']:{'platform':r['platform'],'target_ids':[r['id']]} for r in registered}
+    roster={r['platform']+':'+r['id']:{'platform':r['platform'],'target_ids':[r['id']]} for r in registered
+            if not retired(r['platform'],r['id'],r.get('url'))}
     archive=defaultdict(list)
     samples=defaultdict(set)
     for p,sid,label,url,origin,other_origin,owner,sample in groups:
+        if retired(p,sid,url):continue
         if sample:samples[p,sid].add(sample)
         entry=physical.get((p,sid))
         if (entry and owner and url and _key(p,entry['url'])==_key(p,url)

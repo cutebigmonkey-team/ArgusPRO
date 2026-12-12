@@ -17,6 +17,10 @@ def source_row(file):
         if not identity or not re.fullmatch(r'[\w-]{10,200}', file['id']):
             return None
         platform, canonical = identity
+        if platform == 'yandex':
+            from yandex_address import publisher_url
+            if not publisher_url(url):
+                return None
         if platform == 'max':
             from max_address import channel
             if not channel({'platform':platform,'url':url}):

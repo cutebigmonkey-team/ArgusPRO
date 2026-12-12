@@ -11,10 +11,10 @@ import os
 import struct
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from source_health import update, SKIPPED, request_group
+from source_health import DZEN_PARSE_FAILURES, update, SKIPPED, request_group
 
 MAX_RESULT = 8 * 1024**2
 MAX_SPOOL = 48 * 1024**2
@@ -77,6 +77,27 @@ def _primary_batch_size(source):
             and _adapter(platform,actor_id(platform)) is not None):
         return max(1,min(12,batch_size()))
     return 1
+
+
+def dzen_layout_retry(source, health):
+    """Recognize only an old, deterministic parser backoff in a verified cursor."""
+    if (health.get('collector_status') not in DZEN_PARSE_FAILURES or
+            health.get('host_cooldown_until') or health.get('retry_after') or
+            any(k in source for k in ('control_retry_delay','control_retry_limit','control_interval'))):
+        return None
+    when=health.get('last_checked_at')
+    runs=health.get('consecutive_errors')
+    attempt=health.get('engines',{}).get('yandex_public',{})
+    if (not when or type(runs) is not int or runs<1 or attempt.get('last_checked_at')!=when or
+            attempt.get('last_status')!=health['collector_status']):
+        return None
+    # Previous versions used exponential backoff with stable jitter. Leave
+    # any other deadline (including a longer Retry-After) completely intact.
+    checked=datetime.fromisoformat(when.replace('Z','+00:00'))
+    fraction=int.from_bytes(hashlib.sha256((source['url']+when).encode()).digest()[:2],'big')/65535
+    expected=checked+timedelta(minutes=min(7*24*60,15*2**min(runs,10)*(1+0.1*fraction)))
+    if stamp(health.get('next_check_at'))==expected.timestamp():
+        return (checked.timestamp()+300,source['id'],checked.timestamp(),expected.timestamp())
 
 
 def repaired_timeout_retry(row, now):
@@ -154,6 +175,7 @@ class ScheduleStore:
 
     def sync(self, catalog, state, enabled):
         from source_origin import profile_rank
+        from yandex_address import publisher_url
         health = state.get('incremental_polling', {})
         with self.transaction():
             self.execute('UPDATE runtime_schedule SET enabled=0')
@@ -164,13 +186,19 @@ class ScheduleStore:
                 completed_key=self._time_key('last_completed_at')
                 existing={r['id']:r for r in self.execute(f'SELECT id,source,failures,lease_token,{completed_key} AS completed_key FROM runtime_schedule WHERE id IN ('+marks+')',ids).fetchall()}
                 pending={r['source_id'] for r in self.execute('SELECT source_id FROM runtime_results WHERE source_id IN ('+marks+')',ids).fetchall()}
-                inserts=[];updates=[];intervals=[];restored=[]
+                inserts=[];updates=[];intervals=[];restored=[];layout_retries=[]
                 for source in batch:
                     old=existing.get(source['id']);current=health.get(source['id'],{})
                     if current.get('url')!=source['url']:current={}
-                    active=int(source.get('enabled',True) and source['platform'] in enabled)
+                    # Old private catalogs can restore the retired newsroom. Leave
+                    # its archive identity intact without issuing any more leases.
+                    active=int(source.get('enabled',True) and source['platform'] in enabled
+                               and (source['platform']!='yandex' or publisher_url(source['url']) is not None))
                     # Keep explicit operator choices (including zero) and the
                     # exact source JSON used by the integrity check in claim.
+                    if active and source['platform']=='yandex' and source['id'] not in pending:
+                        retry=dzen_layout_retry(source,current)
+                        if retry:layout_retries.append(retry)
                     configured=source['priority'] if 'priority' in source else profile_rank(source)
                     priority=max(-10,min(10,int(configured)))
                     if old is None:
@@ -187,7 +215,10 @@ class ScheduleStore:
                     ('INSERT INTO runtime_schedule(id,source,health,next_check_at,enabled,last_completed_at,priority) VALUES(?,?,?,?,?,?,?)',inserts),
                     ('UPDATE runtime_schedule SET source=?,enabled=?,priority=? WHERE id=?',updates),
                     ('UPDATE runtime_schedule SET next_check_at=? WHERE id=?',intervals),
-                    ('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',restored)]
+                    ('UPDATE runtime_schedule SET health=?,next_check_at=?,last_completed_at=?,last_attempt_at=? WHERE id=?',restored),
+                    ('''UPDATE runtime_schedule SET next_check_at=? WHERE id=? AND enabled=1
+                        AND last_completed_at=? AND next_check_at=? AND lease_token IS NULL
+                        AND id NOT IN (SELECT source_id FROM runtime_results)''',layout_retries)]
                 cursor=self.db.cursor()
                 try:
                     for query,values in operations:
@@ -338,7 +369,7 @@ class ScheduleStore:
         reader_pacing={}
         if any(sources[r['id']]['platform']=='yandex' for r in rows):
             # A held origin cannot take the platform's only place ahead of
-            # other fast readers. Pre-upgrade holds still cover both hosts.
+            # other fast readers. Respect pre-upgrade platform holds.
             reader_pacing.update(dict.fromkeys(('yandex','yandex.ru','dzen.ru')))
             for entry in self.execute("""SELECT group_key,reserved_at,finished_at FROM runtime_reader_pacing
                     WHERE group_key IN ('yandex','yandex.ru','dzen.ru')""").fetchall():
@@ -389,13 +420,6 @@ class ScheduleStore:
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or focus or live or candidates)[0]
-            if platform=='yandex' and not requested:
-                # Start with the newsroom. When both hosts are due, alternate
-                # their first slot using persisted reservations across restarts.
-                news=reader_pacing['yandex.ru']
-                zen=reader_pacing['dzen.ru']
-                host='dzen.ru' if news and (not zen or news['reserved_at']>zen['reserved_at']) else 'yandex.ru'
-                picked=next((r for r in candidates if request_group(sources[r['id']])==host),picked)
             if public_profile and not requested:
                 # Prefer established public newsrooms for a scarce provider slot.
                 # Native rotation and all eligibility and circuit gates are unchanged.

@@ -1,4 +1,4 @@
-"""Public Yandex newsroom and legacy Zen publisher feeds, without scripts or sessions."""
+"""Public Dzen publisher feeds, without scripts or sessions."""
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -10,12 +10,10 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from crawl_common import USER_AGENT, robots_error
 import depth
-from yandex_address import NEWS, address
+from yandex_address import publisher_url
 
 
 def reader(home):
-    # The newsroom disallows '/?' and '/company/*.rss'. Use the same wildcard
-    # parser as Scrapy. urllib.robotparser loses the '?' and blocks every path.
     from protego import Protego
     from browser_public import page_error
     from http_pool import request
@@ -66,20 +64,6 @@ def reader(home):
     return get
 
 
-def page(soup, url):
-    link = soup.select_one('link[rel=canonical][href]')
-    if not link or link['href'] != url:
-        raise ValueError('unexpected_destination')
-    for script in soup.find_all('script'):
-        raw = script.string or ''
-        marker = re.match(r'\s*Client\.default\(\s*', raw)
-        if marker:
-            data,_ = json.JSONDecoder().raw_decode(raw, marker.end())
-            if isinstance(data,dict) and data.get('baseUrl') == url and isinstance(data.get('page'),dict):
-                return data['page']
-    raise ValueError('unverified_markup')
-
-
 def timestamp(value):
     if not isinstance(value, str) or 'T' not in value:
         return None
@@ -92,86 +76,125 @@ def timestamp(value):
     return None
 
 
-def article(source, url, title, body, stamp, media=None):
+def article(source, url, title, body, stamp):
     from run import post
     key = 'yandex:' + sha256(url.encode()).hexdigest()
     text = '\n\n'.join(dict.fromkeys([title.strip(),body.strip()]))
-    images = [media] if isinstance(media,str) and media.startswith('https://avatars.mds.yandex.net/') else []
-    item = post(source,key,url,text,stamp,images)
-    item.update(capture_mode='yandex_newsroom' if url.startswith(NEWS+'/') else 'dzen_public',
+    item = post(source,key,url,text,stamp)
+    item.update(capture_mode='dzen_public',
                 text_may_be_truncated=len(item['text']) < len(text) or text.endswith(('…','...')))
     return item
 
 
-def newsroom(source, soup, get, limit):
-    rows = page(soup, NEWS).get('news',{}).get('list')
-    if not isinstance(rows, list):
-        raise ValueError('unverified_markup')
-    seen = set()
-    for row in rows[:60]:
-        if not isinstance(row,dict) or not re.fullmatch(r'/company/news/[A-Za-z0-9_-]{4,160}',str(row.get('url',''))):
+def structured(soup):
+    """Read public schema.org objects only. Ignore unrelated page state."""
+    for script in soup.select('script[type="application/ld+json"]', limit=12):
+        raw = script.string or ''
+        if len(raw) > 1024 * 1024:
             continue
-        url = 'https://yandex.ru'+row['url']
-        stamp = timestamp(row.get('date'))
-        if not stamp or url in seen:
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
             continue
-        seen.add(url)
-        detail = get(url)
-        obj = page(detail,url).get('article')
-        body = detail.select_one('article.news-article .news-article__text')
-        if (not isinstance(obj,dict) or timestamp(obj.get('date')) != stamp or not body
-                or not isinstance(obj.get('title'),str) or not obj['title'].strip()):
-            continue
-        text = body.get_text('\n',strip=True)
-        if text:
-            yield article(source,url,obj['title'],text,stamp,row.get('previewImage'))
-        if len(seen)>=min(4,limit):
-            break
+        for node in data if isinstance(data,list) else [data]:
+            if isinstance(node,dict):
+                yield node
+                graph = node.get('@graph')
+                if isinstance(graph,list):
+                    yield from (v for v in graph[:200] if isinstance(v,dict))
 
 
-def dzen(source, home, soup, get, limit):
-    # Do not assign recommended posts to the requested channel. A structured
-    # detail must identify that exact author, or the requested news section.
-    canonical = soup.select_one('link[rel=canonical][href]')
-    if not canonical or address(canonical['href']) != home:
-        raise ValueError('publisher_unverified')
+def ref_url(value):
+    if isinstance(value,dict):
+        value = value.get('url') or value.get('@id')
+    return value if isinstance(value,str) else ''
+
+
+def candidates(soup):
+    for link in soup.select('main a[href],article a[href]', limit=200):
+        yield link['href']
+    for node in structured(soup):
+        entries = node.get('itemListElement')
+        if node.get('@type') == 'ItemList' and isinstance(entries,list):
+            for entry in entries[:200]:
+                yield ref_url(entry.get('item',entry) if isinstance(entry,dict) else entry)
+    # Some channel layouts have cards outside a main or article landmark.
+    # Every candidate still requires exact authorship on the detail page.
+    for link in soup.select('a[href]', limit=200):
+        yield link['href']
+
+
+def verified_article(source,home,url,detail):
+    target = detail.select_one('link[rel=canonical][href]')
+    if not target or target['href'].rstrip('/') != url:
+        return None
     rubric = home.startswith('https://dzen.ru/news/rubric/')
+    video = '/video/watch/' in url
+    for obj in structured(detail):
+        if video and obj.get('@type') != 'VideoObject':
+            continue
+        if not video and obj.get('@type') not in ('NewsArticle','Article','BlogPosting','SocialMediaPosting'):
+            continue
+        if obj.get('isAccessibleForFree',True) is not True:
+            continue
+        location = ref_url(obj.get('url') or obj.get('mainEntityOfPage') or obj.get('@id'))
+        if location.rstrip('/') != url:
+            continue
+        if rubric:
+            if publisher_url(obj.get('articleSection')) != home:
+                continue
+        else:
+            authors = obj.get('author')
+            if not isinstance(authors,list):
+                authors = [authors]
+            if not any(publisher_url(ref_url(author)) == home for author in authors):
+                continue
+        stamp = timestamp(obj.get('datePublished') or (obj.get('uploadDate') if video else None))
+        title = obj.get('headline') or obj.get('name') or ''
+        body = obj.get('description') if video else obj.get('articleBody') or obj.get('text')
+        if not video and not body:
+            # Never use recommendations, metadata descriptions or page-wide text.
+            blocks = detail.select('article [itemprop="articleBody"]')
+            if (len(blocks)==1 and len(detail.select('article'))==1
+                    and not blocks[0].find_parent(['aside','nav'])
+                    and not blocks[0].select_one('aside,nav,article,[hidden]')):
+                body = blocks[0].get_text('\n',strip=True)
+        if stamp and isinstance(body,str) and body.strip() and isinstance(title,str):
+            return article(source,url,title or body,body,stamp)
+    return None
+
+
+def dzen(source, home, soup, get):
+    canonical = soup.select_one('link[rel=canonical][href]')
+    if not canonical or publisher_url(canonical['href']) != home:
+        raise ValueError('publisher_unverified')
     seen = set()
-    for link in soup.select('main a[href],article a[href]')[:200]:
-        url = urljoin(home,link['href']).split('?')[0].split('#')[0].rstrip('/')
-        if url in seen or not re.fullmatch(r'https://dzen\.ru/(?:a|b|news/story)/[A-Za-z0-9_-]{6,220}',url):
+    for href in candidates(soup):
+        if not href or len(href)>2048:
+            continue
+        try:
+            url = urljoin(home,href).split('?')[0].split('#')[0].rstrip('/')
+        except ValueError:
+            continue
+        if url in seen or not re.fullmatch(r'https://dzen\.ru/(?:(?:a|b|news/story)/[A-Za-z0-9_-]{6,220}|video/watch/[a-f0-9]{24})',url):
             continue
         seen.add(url)
-        detail = get(url)
-        target = detail.select_one('link[rel=canonical][href]')
-        if target and target['href'].rstrip('/') == url:
-            for script in detail.select('script[type="application/ld+json"]')[:12]:
-                try:
-                    data = json.loads(script.string or '')
-                except (ValueError,RecursionError):
-                    continue
-                for obj in data if isinstance(data,list) else [data]:
-                    if not isinstance(obj,dict) or obj.get('@type') not in ('NewsArticle','Article','BlogPosting'):
-                        continue
-                    if obj.get('isAccessibleForFree',True) is not True or str(obj.get('url','')).rstrip('/') != url:
-                        continue
-                    author = obj.get('author')
-                    if rubric:
-                        if address(obj.get('articleSection')) != home:
-                            continue
-                    elif not isinstance(author,dict) or address(author.get('url')) != home:
-                        continue
-                    stamp = timestamp(obj.get('datePublished'))
-                    title, body = obj.get('headline'), obj.get('articleBody')
-                    if stamp and all(isinstance(v,str) and v.strip() for v in (title,body)):
-                        yield article(source,url,title,body,stamp)
-        if len(seen)>=min(limit,4):
+        try:
+            item = verified_article(source,home,url,get(url))
+        except HTTPError as exc:
+            if exc.code not in (404,410):
+                raise
+            item = None
+        if item:
+            yield item
+        # A removed or recommended card must not consume the result limit.
+        if len(seen)>=4:
             break
 
 
 def collect(source, limit):
     from run import error_code
-    home = address(source.get('url'))
+    home = publisher_url(source.get('url'))
     if not home or source.get('platform') != 'yandex' or limit < 1:
         raise ValueError('invalid_source')
     items = {}
@@ -179,8 +202,7 @@ def collect(source, limit):
     try:
         get = reader(home)
         soup = get(home)
-        results = newsroom(source,soup,get,limit) if home==NEWS else dzen(source,home,soup,get,limit)
-        for item in results:
+        for item in dzen(source,home,soup,get):
             items[item['canonical_key']] = item
             if len(items) >= limit:
                 break

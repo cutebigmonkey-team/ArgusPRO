@@ -14,6 +14,18 @@ from recent_feed import HOT_PLATFORMS
 
 
 class PublicPublisherTests(unittest.TestCase):
+    def test_retired_newsroom_does_not_reappear_in_cycle_expectations(self):
+        from archive_source_roster import site_roster
+        from yandex_address import RETIRED_ID, NEWS
+        desk={'platform':'yandex','id':'desk','url':'https://dzen.ru/desk'}
+        news={**desk,'id':RETIRED_ID,'url':NEWS}
+        rows=[desk,news]
+        groups=[('yandex',RETIRED_ID,'Company','','general','general','',''),
+                ('yandex','alias','Company',NEWS,'general','general','','')]
+        catalog,roster=site_roster(rows,{'sources':rows},groups)
+        self.assertEqual(catalog['sources'],rows)
+        self.assertEqual(set(roster),{'yandex:desk'})
+
     def test_reviewed_profiles_keep_existing_ids_and_require_matching_active_addresses(self):
         from source_origin import reviewed_profiles,profile_rank
         rows=list(reviewed_profiles())
