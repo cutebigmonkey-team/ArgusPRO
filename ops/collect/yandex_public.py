@@ -5,12 +5,38 @@ import json
 import re
 import time
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 from crawl_common import USER_AGENT, robots_error
 import depth
 from yandex_address import publisher_url
+
+
+def public_return(url, target):
+    """Use only a same-document public link explicitly supplied by Dzen.
+
+    The optional visitor handoff and its identifier never leave this function.
+    No requests to identity providers, scripts, credentials or cookie jar.
+    """
+    if (target.scheme!='https' or target.path!='/push' or target.fragment
+            or urlsplit(url).path=='/robots.txt' or urlsplit(url).query):
+        raise ValueError('login_required')
+    try:
+        values=parse_qs(target.query, keep_blank_values=True, strict_parsing=True,
+                        max_num_fields=2, errors='strict')
+    except ValueError:
+        raise ValueError('redirect_unverified') from None
+    if (set(values)!={'uuid','retpath'} or
+            not re.fullmatch(r'[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}',values['uuid'][0])):
+        raise ValueError('redirect_unverified')
+    back=values['retpath'][0]
+    path, sep, flags=back.partition('?')
+    if (not sep or path!=url or not path.startswith('https://dzen.ru/')
+            or flags not in {'is_autologin_ya=true','yredirect=true&is_autologin_ya=true',
+                             'is_autologin_ya=true&yredirect=true'}):
+        raise ValueError('redirect_unverified')
+    return back
 
 
 def redirect_target(url, error):
@@ -24,7 +50,9 @@ def redirect_target(url, error):
         target=urlsplit(urljoin(url,location))
     except ValueError:
         raise ValueError('redirect_unverified') from None
-    if target.netloc.lower() in ('sso.dzen.ru','passport.yandex.ru','id.vk.com'):
+    if target.netloc=='sso.passport.yandex.ru' and error.code==302:
+        return public_return(url,target)
+    if target.netloc.lower() in ('sso.dzen.ru','passport.yandex.ru','id.vk.com','sso.passport.yandex.ru'):
         raise ValueError('login_required')
     if target.scheme!='https' or target.netloc!='dzen.ru':
         raise ValueError('redirect_unverified')
@@ -88,7 +116,13 @@ def reader(home):
             html = paced(url)
         except HTTPError as error:
             target=redirect_target(url,error)
-            html=paced(target)
+            try:
+                html=paced(target)
+            except HTTPError as second:
+                if second.code in (301,302,303,307,308):
+                    redirect_target(target,second)
+                    raise ValueError('redirect_unverified') from None
+                raise
         failure = page_error(url,html)
         if failure:
             raise ValueError(failure)

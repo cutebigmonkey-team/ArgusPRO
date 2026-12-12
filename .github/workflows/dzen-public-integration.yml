@@ -44,6 +44,27 @@ jobs:
                   raise
               body=result[0]
               print('DZEN success',stage,'schema',b'application/ld+json' in body,'feed',b'feedData' in body,'ssr',b'ssrData' in body,'canonical',b'canonical' in body)
+              from bs4 import BeautifulSoup
+              page=BeautifulSoup(body,'html.parser')
+              if stage!='policy':
+                  import re
+                  canonical=page.select_one('link[rel=canonical][href]')
+                  print('DZEN page',stage,'exact',bool(canonical and canonical['href'].rstrip('/')==url.split('?')[0]),'links',len(list(dzen.candidates(page))),'article',len(page.select('article')),'password',bool(page.select_one('input[type=password]')))
+                  for m in re.finditer(r'(?:var|let|const)\s+_params\s*=\s*\(\s*(\{)',body.decode('utf-8','replace')):
+                      try:
+                          data=json.JSONDecoder().raw_decode(body.decode('utf-8','replace'),m.start(1))[0].get('ssrData',{})
+                          def names(obj):
+                              return [k for k in obj if re.fullmatch('[a-zA-Z]{1,32}',k)][:60] if isinstance(obj,dict) else []
+                          print('DZEN contract',names(data))
+                          export=data.get('exportResponse',{})
+                          channel=export.get('channel',{}).get('source',{})
+                          entries=export.get('feedData',{}).get('items',[])
+                          print('DZEN channel',names(channel),'items',len(entries),names(next(iter(entries),{})))
+                          for part in ('videoMetaResponse','articleResponse','publication','article','postResponse'):
+                              if part in data: print('DZEN detail',part,names(data[part]))
+                      except Exception:
+                          print('DZEN alternate markup')
+                      break
               return result
           http_pool.request=observed
           items, status, _ = dzen.collect(source,1)
