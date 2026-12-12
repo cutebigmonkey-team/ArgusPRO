@@ -30,7 +30,7 @@ jobs:
           live = http_pool.request
           def observed(url, headers, timeout):
               u = urlsplit(url)
-              assert u.netloc=='dzen.ru' and u.scheme=='https' and set(headers)<={'User-Agent','Accept','Cookie'}
+              assert u.netloc=='dzen.ru' and u.scheme=='https' and set(headers)<={'User-Agent','Accept','Accept-Encoding','Cookie'}
               if 'Cookie' in headers:
                   assert u.query and {s.split('=')[0] for s in headers['Cookie'].split('; ')}=={'zen_sso_checked','zen_vk_sso_checked'}
                   print('DZEN same publisher one-shot markers')
@@ -149,7 +149,7 @@ jobs:
           http_pool.request=observed
           import time,depth
           from run import error_code
-          for page_name in ('https://dzen.ru/ukraina.ru',):
+          for page_name in ('https://dzen.ru/ukraina.ru','https://dzen.ru/astrahandm'):
               home=page_name
               source=next(r for r in json.loads(Path("public-news-publishers.json").read_bytes()) if r['url']==home and r['platform']=='yandex')
               depth.source_deadline.set(time.monotonic()+64)
@@ -169,6 +169,8 @@ jobs:
               except Exception as exc:
                   status=error_code(exc)
                   print('DZEN result',status)
-                  if status not in ('timeout','http_404','unverified_markup'):break
+                  if status not in ('timeout','network_error','http_404','unverified_markup'):break
+              else:
+                  if candidate:break
               time.sleep(3)
           PY

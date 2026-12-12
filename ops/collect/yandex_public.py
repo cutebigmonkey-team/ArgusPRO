@@ -1,7 +1,6 @@
 """Public Dzen publisher feeds, without scripts or sessions."""
 from datetime import datetime, timezone
 from hashlib import sha256
-from itertools import chain
 import json
 import re
 import time
@@ -137,15 +136,15 @@ def reader(home):
     from http_pool import request
     from run import safe_url
     root = 'https://' + urlsplit(home).netloc
-    until = depth.source_deadline.get() or time.monotonic()+25
+    until = depth.source_deadline.get() or time.monotonic()+60
     def raw(url, guest=None):
         if not url.startswith(root+'/'):
             raise ValueError('unexpected_destination')
         safe_url(url)
-        seconds = min(7, until-time.monotonic()-1)
+        seconds = min(12, until-time.monotonic()-1)
         if seconds < 1:
             raise TimeoutError()
-        headers={'User-Agent':USER_AGENT, 'Accept':'text/html,text/plain'}
+        headers={'User-Agent':USER_AGENT, 'Accept':'text/html,text/plain','Accept-Encoding':'gzip'}
         if guest:
             headers['Cookie']=guest
         data, final = request(url, headers, seconds)
@@ -259,6 +258,7 @@ def ref_url(value):
 
 def public_data(soup):
     """Inspect the publisher's server-rendered JSON as data. Never run JS."""
+    chosen=None
     for node in soup.find_all('script',src=False,limit=100):
         raw=node.string or ''
         if len(raw)>4*1024**2 or '"ssrData"' not in raw:
@@ -270,8 +270,13 @@ def public_data(soup):
                 continue
             if (isinstance(obj,dict) and isinstance(obj.get('ssrData'),dict)
                     and raw[end:].lstrip().startswith(')')):
-                return obj['ssrData']
-    return {}
+                data=obj['ssrData']
+                if not {'exportResponse','publishersResponse','videoMetaResponse'}.intersection(data):
+                    continue
+                if chosen is not None:
+                    raise ValueError('publisher_unverified')
+                chosen=data
+    return chosen or {}
 
 
 def public_link(value):
@@ -353,7 +358,9 @@ def candidates(soup):
 def video_caption(source,home,url,meta):
     author=meta.get('source')
     video=meta.get('video')
-    if (not isinstance(author,dict) or not isinstance(video,dict) or video.get('isPremium')
+    premium=meta.get('premium') or {}
+    if (not isinstance(author,dict) or not isinstance(video,dict) or video.get('isPremium') is not False
+            or not isinstance(premium,dict) or premium.get('tariffs')
             or author.get('isBanned') or meta.get('isDmcaMusicCopyright')
             or public_link(meta.get('link'))!=url or meta.get('publicationObjectId')!=url.rsplit('/',1)[1]
             or public_link(author.get('feedLink'))!=home):
@@ -367,8 +374,8 @@ def video_caption(source,home,url,meta):
 
 
 def verified_article(source,home,url,detail):
-    target = detail.select_one('link[rel=canonical][href]')
-    if not target or target['href'].rstrip('/') != url:
+    targets = detail.select('link[rel=canonical][href]',limit=2)
+    if len(targets)!=1 or targets[0]['href'].rstrip('/') != url:
         return None
     rubric = home.startswith('https://dzen.ru/news/rubric/')
     video = '/video/watch/' in url
@@ -410,12 +417,13 @@ def verified_article(source,home,url,detail):
 
 
 def dzen(source, home, soup, get):
-    canonical = soup.select_one('link[rel=canonical][href]')
-    if not canonical or publisher_url(canonical['href']) != home:
+    canonical = soup.select('link[rel=canonical][href]',limit=2)
+    if len(canonical)!=1 or publisher_url(canonical[0]['href']) != home:
         raise ValueError('publisher_unverified')
     seen = set()
-    supplied=channel_links(home,public_data(soup))
-    for href in chain(supplied,candidates(soup)):
+    data=public_data(soup)
+    supplied=channel_links(home,data) if 'exportResponse' in data else candidates(soup)
+    for href in supplied:
         if not isinstance(href,str) or not href or len(href)>2048:
             continue
         try:
@@ -434,7 +442,7 @@ def dzen(source, home, soup, get):
         if item:
             yield item
         # A removed or recommended card must not consume the result limit.
-        if len(seen)>=4:
+        if len(seen)>=4 or (depth.source_deadline.get() or float('inf'))-time.monotonic()<20:
             break
 
 
