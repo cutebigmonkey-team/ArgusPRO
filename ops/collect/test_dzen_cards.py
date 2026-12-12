@@ -44,7 +44,7 @@ def metadata(**changes):
 
 
 class DzenCardTests(unittest.TestCase):
-    def article_feed(self,changes=None,owner=OWNER,doc_changes=None):
+    def article_feed(self,changes=None,owner=OWNER,doc_changes=None,rules=''):
         entry=card(id='post',itemId='item',link=ARTICLE,title='Heading',text='Short preview…')
         home=page(HOME,channel(entry))
         blocks=[{'type':'unstyled','text':'First paragraph'},
@@ -54,11 +54,30 @@ class DzenCardTests(unittest.TestCase):
                  'preview':{'snippet':'Short preview…'}}
         pub={'publisherId':OWNER,'id':'post','itemId':'item','publishTime':1700000000777,
              'premiumTariffs':[],'content':content,**(changes or {})}
-        doc={'publisher':{'id':owner},'publication':pub,'isArticle':True,
+        doc={'publisher':{'id':owner,'isBanned':False},'publication':pub,'isArticle':True,
              'isIndexable':True,'more':[{'text':'Not the article'}],**(doc_changes or {})}
         detail=page(ARTICLE,{'publishersResponse':{'data':{'data':doc}},
-                             'commentsForRobot':[{'text':'Not a post'}]})
+                             'commentsForRobot':[{'text':'Not a post'}]},
+                    f'<meta name="robots" content="{rules}">')
         return list(dzen(SOURCE,HOME,home,Mock(return_value=detail)))
+
+    def test_visible_guest_document_is_not_a_search_listing(self):
+        pub={'isBanned':False,'darkPost':False}
+        guest={'isOwner':False,'isModerationMode':False,'isIndexable':False,
+               'accessData':{'canWrite':False,'canGrantAccess':False,'hasConfidentialAccess':False}}
+        self.assertEqual(len(self.article_feed(pub,doc_changes=guest,rules='noindex')),1)
+        self.assertFalse(self.article_feed(pub,doc_changes=guest))
+        for changed in ({'isOwner':True},{'accessData':{}},{'isModerationMode':True},
+                        {'accessData':dict(guest['accessData'],hasConfidentialAccess=True)}):
+            self.assertFalse(self.article_feed(pub,doc_changes={**guest,**changed},rules='noindex'))
+        for flags in ('NOARCHIVE','noindex, NoCache','noindex,nosnippet','none','noai'):
+            with self.subTest(flags=flags),self.assertRaisesRegex(ValueError,'robots_denied'):
+                self.article_feed(pub,doc_changes=guest,rules=flags)
+        pub['publishTime']=1700000075000
+        rows=self.article_feed(pub,doc_changes=guest,rules='noindex')
+        self.assertEqual(rows[0]['published_at'],'2023-11-14T22:14:35+00:00')
+        pub['publishTime']=1700000091000
+        self.assertFalse(self.article_feed(pub,doc_changes=guest,rules='noindex'))
 
     def test_original_article_blocks_and_publication_time(self):
         posts=self.article_feed()

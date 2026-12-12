@@ -130,6 +130,13 @@ def redirect_target(url, error):
     return target.geturl()
 
 
+def archive_rules(value):
+    directives=set(re.findall(r'[a-z]+(?:-[a-z]+)*',value.lower()))
+    if directives.intersection({'none','noarchive','nocache','nosnippet','noai','noimageai','noindexifembedded'}):
+        raise ValueError('robots_denied')
+    return 'noindex' in directives
+
+
 def reader(home):
     from protego import Protego
     from browser_public import page_error
@@ -147,7 +154,10 @@ def reader(home):
         headers={'User-Agent':USER_AGENT, 'Accept':'text/html,text/plain','Accept-Encoding':'gzip'}
         if guest:
             headers['Cookie']=guest
-        data, final = request(url, headers, seconds)
+        response_headers={'x-robots-tag':''}
+        data, final = request(url,headers,seconds,response_headers=response_headers)
+        if urlsplit(url).path!='/robots.txt':
+            archive_rules(response_headers['x-robots-tag'])
         if final != url:
             raise ValueError('unexpected_destination')
         return data.decode('utf-8-sig', 'replace')
@@ -206,7 +216,11 @@ def reader(home):
             raise ValueError(failure)
         if 'sso.dzen.ru' in html[:500] or 'type="password"' in html[:65536]:
             raise ValueError('login_required')
-        return BeautifulSoup(html, 'html.parser')
+        soup=BeautifulSoup(html,'html.parser')
+        for tag in soup.select('meta[name][content]'):
+            if tag['name'].lower() in {'robots','arguspro','yandex'}:
+                archive_rules(tag['content'])
+        return soup
     return get
 
 
@@ -375,13 +389,13 @@ def video_caption(source,home,url,meta):
     return article(source,url,title,body,stamp)
 
 
-def article_blocks(source,url,response,card):
+def article_blocks(source,url,response,card,*,noindex=False):
     """Bind the public article to its own channel card, excluding previews and related content."""
     if not isinstance(card,dict) or not isinstance(response,dict) or response.get('isArchive'):
         return None
     envelope=response.get('data')
     doc=envelope.get('data') if isinstance(envelope,dict) else None
-    if (not isinstance(doc,dict) or doc.get('isIndexable') is not True
+    if (not isinstance(doc,dict)
             or doc.get('isModerationMode') or not (doc.get('isArticle') or doc.get('isMicroPost'))):
         return None
     pub=doc.get('publication')
@@ -394,8 +408,24 @@ def article_blocks(source,url,response,card):
             or not pub.get('id') or pub['id']!=card.get('id')
             or not pub.get('itemId') or pub['itemId']!=card.get('itemId')):
         return None
+    access=doc.get('accessData')
+    guest=(isinstance(access,dict) and doc.get('isOwner') is False
+           and doc.get('isModerationMode') is False
+           and all(access.get(k) is False for k in ('hasConfidentialAccess','canGrantAccess','canWrite'))
+           and pub.get('isBanned') is False and pub.get('darkPost') is False
+           and author.get('isBanned') is False and card.get('isPremium') is False
+           and public_link(card['source'].get('link'))==publisher_url(source['url']))
+    # A public channel card can point to a public page excluded from search
+    # results. Require a confirmed guest view and all three identity checks.
+    if doc.get('isIndexable') is not True and not (doc.get('isIndexable') is False and noindex and guest):
+        return None
     stamp=public_date(pub.get('publishTime'))
-    if not stamp or stamp!=public_date(card.get('publicationDate')):
+    listed=public_date(card.get('publicationDate'))
+    if not stamp or not listed:
+        return None
+    # The displayed time can lag the publisher's own timestamp by seconds.
+    # Never replace the publication time with the listing or observation time.
+    if stamp!=listed and (not guest or abs((datetime.fromisoformat(stamp)-datetime.fromisoformat(listed)).total_seconds())>90):
         return None
     content=pub.get('content')
     if not isinstance(content,dict):
@@ -439,7 +469,9 @@ def verified_article(source,home,url,detail,card=None):
     if video and isinstance(data.get('videoMetaResponse'),dict):
         return video_caption(source,home,url,data['videoMetaResponse'])
     if not video and 'publishersResponse' in data:
-        return article_blocks(source,url,data['publishersResponse'],card)
+        directives=','.join(tag['content'] for tag in detail.select('meta[name][content]')
+                            if tag['name'].lower()=='robots')
+        return article_blocks(source,url,data['publishersResponse'],card,noindex=archive_rules(directives))
     for obj in structured(detail):
         if video and obj.get('@type') != 'VideoObject':
             continue
