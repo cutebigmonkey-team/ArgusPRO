@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matches,candidatePages,groupComments,threadOrder,sameCommentPages,createComments} from './comments.mjs';
+import {commentTopic,matches,candidatePages,groupComments,threadOrder,sameCommentPages,createComments} from './comments.mjs';
 const row={id:'1',post_id:'p1',platform:'telegram',source_id:'s',source_name:'Джерело',text:'Пожежа ліквідована',author:'Автор',published_at:'2026-11-04T23:30:00Z',sentiment:'unknown'};
 test('comment filters combine Ukrainian search and Kyiv publication day',()=>{
   assert.equal(matches(row,{query:'ПОЖЕЖА',platform:'telegram',source:'s',from:'2026-11-05',to:'2026-11-05',post:'p1'}),true);
@@ -225,4 +225,67 @@ test('auto pagination only enters from outside, retries stay manual, and a missi
   assert.equal(main.querySelectorAll('.comment-row').length,2);
   catalog=null;await controller.refresh();
   assert.equal(main.querySelectorAll('.comment-row').length,2);
+});
+
+test('reply topics use the reply text, never the author, source, or post alone',()=>{
+  const reply=text=>({...row,text,author:'Андрій Даник',source_name:'ДСНС',post_text:'Звіт ДСНС'});
+  for(const text of ['Дякую!', 'керівництво міста', 'псевдоДСНС', 'примушують', 'ДСНС РФ',
+    'https://example.org/ДСНС', 'Андрій Даников', 'рятувальники'])assert.equal(commentTopic(reply(text)),0,text);
+  for(const text of ['ДСНС!', 'ДСНСники', 'Д\u200bСНС', '#дснс', 'ГСЧС України',
+    'державної служби України з надзвичайних ситуацій','@dsns_ukraine','https://www.threads.com/@dsns_ukraine/post/AbC',
+    'Міський голова подякував ДСНС'])assert.equal(commentTopic(reply(text)),1,text);
+  for(const text of ['Голова ДСНС','керівництву ГУ ДСНС', 'руководство ГСЧС','Андрію Данику','Даник Андрій',
+    'Віталія Миронюка','Володимир Демчук','Олексія Мігріна','Олексій Мигрін','Романа Примуша','Andrii Danyk'])
+    assert.equal(commentTopic({text}),2,text);
+  assert.equal(commentTopic({text:'Даник'}),0);
+  assert.equal(commentTopic(reply('А Даник?')),2);
+  assert.equal(matches(reply('Дякую!'),{topic:'1'}),false);
+  assert.equal(matches(reply('#ДСНС'),{topic:'2'}),false);
+  assert.equal(matches(reply('Голова ДСНС'),{topic:'1',platform:'telegram'}),true);
+  assert.equal(matches(reply('Голова ДСНС'),{topic:'2',platform:'threads'}),false);
+});
+
+test('rank a nested mention ahead of other branches while preserving its parent',()=>{
+  const rows=[{...row,id:'else'}, {...row,id:'c',parent_id:'b',text:'Керівництво ДСНС'},
+    {...row,id:'a'}, {...row,id:'b',parent_id:'a'}, {...row,id:'mention',text:'ДСНС'}];
+  assert.deepEqual(threadOrder(rows).map(({row,depth})=>[row.id,depth]),
+    [['a',0],['b',1],['c',2],['mention',0],['else',0]]);
+  assert.equal(threadOrder([{...rows[1],parent_id:'c'}]).length,1);
+});
+test('an unmarked legacy catalog remains searchable alongside scoped page hints',()=>{
+  const fresh=descriptor('fresh'),old={...descriptor('old'),last:'2026-05-01T10:00:00Z'};
+  const hint={...old,id:'hint',platforms:['telegram','threads'],dsns_priority:{threads:2}};
+  const catalog={pages:[fresh,old,hint]};
+  assert.deepEqual(candidatePages(catalog,{topic:'2'}).map(p=>p.id),['hint','fresh','old']);
+  assert.deepEqual(candidatePages(catalog,{platform:'telegram',topic:'2'}).map(p=>p.id),['fresh','old','hint']);
+  assert.deepEqual(candidatePages(catalog,{topic:'2',from:'2026-11-01'}).map(p=>p.id),['fresh']);
+});
+test('real page counts fill a bounded window, highlight replies and combine filters',async t=>{
+  const main=dom(t),reads=[];
+  const pages=Array.from({length:11},(_,i)=>({...descriptor('p'+i),count:1}));
+  Object.assign(pages[9],{platforms:['threads'],dsns_priority:{threads:1}});
+  Object.assign(pages[7],{platforms:['youtube'],dsns_priority:{youtube:2}});
+  const controller=createComments({readCommentsCatalog:async()=>({revision:'1',pages,sources:{}}),
+    readCommentsPage:async p=>{
+      reads.push(p.id);
+      return [{...row,id:p.id,post_id:p.id,platform:p.platforms[0],post_text:'Звіт ДСНС',
+        text:p.id==='p9'?'Дякую ДСНС!':p.id==='p7'?'Андрій Даник':'Дякую!'}];
+    }});
+  await controller.mount(main);await settle();
+  assert.deepEqual(reads,['p0','p9','p7','p1']);
+  const ids=()=>main.querySelectorAll('.comment-row').map(n=>n.id);
+  assert.deepEqual(ids().slice(0,2),['comment-p9','comment-p7']);
+  assert.equal(main.querySelectorAll('.comment-row--dsns').length,1);
+  assert.equal(main.querySelectorAll('.comment-row--leadership').length,1);
+  assert.deepEqual(main.querySelectorAll('.comment-topic-badge').map(n=>n.textContent),['Згадка ДСНС','Керівництво ДСНС']);
+  const filter=value=>main.querySelectorAll('.comment-topic-filter').find(n=>n.dataset.topic===value);
+  filter('2').onclick();await settle();
+  assert.deepEqual(ids(),['comment-p7']);
+  assert.equal(filter('2').attrs['aria-pressed'],'true');
+  filter('1').onclick();await settle();
+  const platforms=main.descendants().find(n=>n.attrs?.['aria-label']==='Усі платформи');
+  platforms.value='threads';platforms.onchange();await settle();
+  assert.deepEqual(ids(),['comment-p9']);
+  assert.equal(main.querySelectorAll('.comment-row--dsns').length,1);
+  controller.clear();
 });

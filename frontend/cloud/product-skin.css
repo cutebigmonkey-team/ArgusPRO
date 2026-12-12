@@ -352,3 +352,34 @@ html.dark .login-screen.login-skin{
 #account-status{color:var(--login-text);margin-top:12px;line-height:1.5}
 #account-status:empty{display:none}
 @media(max-width:390px){.login-skin__account-help{gap:0 9px}}
+
+/* Reply topics are independent of sentiment. Use a label as well as color. */
+.cloud-comments .comment-topics{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.cloud-comments :is(.comment-row--dsns,[data-topic="1"]){
+  --topic-bg:#e8f4ff;--topic-ink:#12558c;--topic-accent:#2478bf
+}
+.cloud-comments :is(.comment-row--leadership,[data-topic="2"]){
+  --topic-bg:#fff2d8;--topic-ink:#814400;--topic-accent:#bd7007
+}
+html.dark .cloud-comments :is(.comment-row--dsns,[data-topic="1"]){
+  --topic-bg:#122d43;--topic-ink:#9bd5ff;--topic-accent:#59b5ff
+}
+html.dark .cloud-comments :is(.comment-row--leadership,[data-topic="2"]){
+  --topic-bg:#392a18;--topic-ink:#ffce80;--topic-accent:#f5ad47
+}
+#app-root .cloud-comments :is(.comment-row--dsns,.comment-row--leadership){
+  background:var(--topic-bg);border-inline-start:4px solid var(--topic-accent);
+  padding:12px 14px;margin-block:6px;border-radius:8px;color:var(--text-primary)
+}
+#app-root .cloud-comments .comment-topic-badge{
+  color:var(--topic-ink);font-size:12px;font-weight:700;letter-spacing:.01em
+}
+#app-root .cloud-comments .comment-topic-filter{
+  font:inherit;font-size:13px;color:var(--text-secondary);background:var(--graphite-raised);
+  border:1px solid var(--border-default);padding:8px 12px;border-radius:8px;cursor:pointer
+}
+#app-root .cloud-comments .comment-topic-filter:hover{border-color:var(--topic-accent,var(--graphite-focus))}
+#app-root .cloud-comments .comment-topic-filter[aria-pressed="true"]{
+  background:var(--topic-bg,var(--graphite-selected));color:var(--topic-ink,var(--graphite-link));
+  border-color:var(--topic-accent,var(--graphite-focus));font-weight:600
+}
