@@ -55,7 +55,9 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     const display=profileDisplayName(identity,preferences,t('Обліковий запис ARGUS','ARGUS account'));
     if(name&&name.textContent!==display)name.textContent=display;
     if(name&&name.title!==display)name.title=display;
-    const email=identity.emailAddress||'';
+    const showMailbox=identity.provider==='password' && display===identity.emailAddress;
+    if(name)name.classList.toggle('sidebar__user-name--mailbox',showMailbox);
+    const email=showMailbox?'':identity.emailAddress||'';
     if(role&&role.textContent!==email)role.textContent=email;
     if(role&&role.title!==email)role.title=email;
     const src=preferences.avatar||identity.photoLink;
@@ -114,10 +116,10 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     if(profile) {
       const password=identity.provider==='password';
       const display=profileDisplayName(identity,p,t('Обліковий запис ARGUS','ARGUS account'));
-      grid.append(el('p',[display,identity.emailAddress,
+      grid.append(el('p',[display,display===identity.emailAddress?'':identity.emailAddress,
         password?t('Вхід за електронною адресою та паролем','Email and password'):t('Вхід через Google','Google sign-in')].filter(Boolean).join(' · ')));
       fields.name=field(grid,t('Ім’я в ARGUS','ARGUS display name'),p.name);fields.name.maxLength=100;
-      fields.name.placeholder=identity.displayName||'';
+      fields.name.placeholder=profileDisplayName(identity,{},'');
       const image=el('img','','control-avatar');image.alt=t('Аватар','Avatar');image.referrerPolicy='no-referrer';
       const showAvatar=()=>{const src=p.avatar||identity.photoLink;image.hidden=!src;if(src)image.src=src;else image.removeAttribute('src');};
       showAvatar();grid.append(image);

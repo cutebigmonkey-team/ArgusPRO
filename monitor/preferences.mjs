@@ -59,7 +59,8 @@ export function writeDevicePreferences(storage,key,value,version,nextVersion) {
   return {value:validated,version:nextVersion};
 }
 export function profileDisplayName(identity,preferences,fallback) {
-  return String(preferences?.name??'').trim() || String(identity?.displayName??'').trim() ||
+  const email=identity?.provider==='password' ? String(identity.emailAddress??'').trim() : '';
+  return String(preferences?.name??'').trim() || email || String(identity?.displayName??'').trim() ||
     String(identity?.emailAddress??'').trim() || fallback;
 }
 export function formatDate(value,p,dateOnly=false) {

@@ -986,7 +986,9 @@ const personalName='argus-user-settings-v1.json';
 function verifiedPasswordIdentity(session) {
   if(session.authenticated!==true || typeof session.username!=='string' || !session.username.trim())
     throw Object.assign(new Error('Не вдалося підтвердити обліковий запис.'),{status:401});
-  return {provider:'password',displayName:session.username.trim(),role:'reader'};
+  const identity={provider:'password',displayName:session.username.trim(),role:'reader'};
+  if(typeof session.email==='string' && session.email.endsWith('@dsns.gov.ua')) identity.emailAddress=session.email;
+  return identity;
 }
 export async function readIdentity() {
   if(authMode==='password') {
