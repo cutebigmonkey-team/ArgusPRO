@@ -63,9 +63,18 @@ export function validateSnapshot(value, uniqueIds=true) {
   }
   return value;
 }
+// Old verified snapshots may still contain the retired company newsroom.
+// Match source metadata only. A publisher may mention Yandex in its text.
+const newsroomId='public-yandex-a9a0c9a1cb73333c21';
+const newsroomUrl=/^https?:\/\/(?:www\.)?yandex\.ru\/company\/news(?:[/?#]|$)/i;
+export function isYandexNewsroom(row) {
+  return row.platform==='yandex' && (row.capture_mode==='yandex_newsroom' ||
+    row.source_id===newsroomId || row.id===newsroomId ||
+    newsroomUrl.test(row.source_url) || newsroomUrl.test(row.url) || newsroomUrl.test(row.post_url));
+}
 export function filterItems(items, query = '', platform = '', sample = 'all') {
   const search = query.trim().toLocaleLowerCase('uk-UA').slice(0,200);
-  return items.filter(p => (!platform || p.platform === platform) &&
+  return items.filter(p => !isYandexNewsroom(p) && (!platform || p.platform === platform) &&
     (sample === 'all' || Boolean(p.sample) === (sample === 'demo')) &&
     (!search || [p.text,p.platform,p.id].join(' ').toLocaleLowerCase('uk-UA').includes(search)));
 }

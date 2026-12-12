@@ -305,3 +305,19 @@ test('unclassified originals retain their origin in the general feed and stay ou
   await assert.rejects(read(envelope([{...old,origin:'dsns'}])));
   await assert.rejects(read(envelope([{...old,platform:'youtube'}])));
 });
+
+test('a verified newsroom-only Yandex page requests archive history and keeps Dzen preview posts',async()=>{
+  const company=row('company','yandex',1000,{url:'https://yandex.ru/company/news/test'});
+  const channel=row('channel','yandex',2000,{url:'https://dzen.ru/a/abc123'});
+  const index=await drive.verifyRecentFeed(create({general:[company,channel],dsns:[]}),now);
+  const lane=await drive.verifyPlatformFeed('yandex',create({general:[company],dsns:[]}),now);
+  assert.deepEqual(lane.items,[]);
+  const api=previewRoute(index,new Map([['yandex',lane]]));
+  assert.deepEqual(api.page().posts.map(p=>p.id),['channel']);
+  api.page('yandex');
+  await api.load('yandex');
+  assert.deepEqual(api.page('yandex').posts.map(p=>p.id),['channel']);
+  await Promise.resolve();
+  assert.equal(api.historyReads(),1);
+  await assert.rejects(drive.verifyPlatformFeed('yandex',create({general:[company,company],dsns:[]}),now));
+});
