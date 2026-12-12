@@ -74,33 +74,52 @@ jobs:
                   def owner_meta(k,v):
                       if not isinstance(v,dict):return
                       print("DZEN owner proof",k,[key for key in names(v) if addr_matches(v[key],addr)],'id', [key for key in ('id','publisherId','publisher_id') if isinstance(v.get(key),str) and re.fullmatch('[a-f0-9]{24}',v.get(key,''))])
-                  print("DZEN canonical",canonical and addr_matches(canonical.get('href'),url.split('?')[0]))
+                  def form(v):
+                      if isinstance(v,bool) or v is None: return str(v)
+                      if isinstance(v,str) and v.isdigit():return 'numeric-str-'+str(len(v))
+                      if isinstance(v,str) and dzen.timestamp(v):return 'iso'
+                      if isinstance(v,str) and v.startswith(('{','[')):return 'json-string'
+                      if isinstance(v,dict):return ','.join(names(v))[:400]
+                      if isinstance(v,list):return 'list-'+str(len(v))
+                      return type(v).__name__
+                  def marks(obj,fields):
+                      print('DZEN shape',[(f,form(obj[f])) for f in fields if f in obj])
                   export=data.get('exportResponse') or {}
                   channel=export.get('channel') or {}
-                  owner_meta('channel',channel)
-                  owner_meta('channel.source',channel.get('source'))
                   entries=(export.get('feedData') or {}).get('items',[])
                   cards=[j for i in entries for j in (i.get('items') or [i]) if isinstance(j,dict) and j.get('link')]
-                  print("DZEN cards",len(cards),[sum(i.get('link','').find(k)!=-1 for i in cards) for k in ('/a/','/b/','/video/watch/')])
                   for k in ('/a/','/b/','/video/watch/'):
                       card=next((i for i in cards if k in i['link']),None)
-                      if not card: continue
-                      info('entry'+k,card)
-                      owner_meta('entry',card.get('source'))
-                      print('DZEN card match',[i for i in ('publisher_id','publisherId') if card.get(i) and card[i]==channel.get('source',{}).get('publisher_id')],bool(card.get('source',{}).get('id') and card.get('source',{}).get('id')==channel.get('source',{}).get('id')))
-                  for k in ('socialMetaResponse','publishersResponse','videoMetaResponse'):
-                      obj=data.get(k)
-                      if not isinstance(obj,dict):continue
-                      info(k,obj)
-                      print('DZEN permalink',k,[key for key in names(obj) if addr_matches(obj[key],url.split('?')[0])], 'dates', [key for key in names(obj) if isinstance(obj[key],(int,float)) and 1000000000<obj[key]<2000000000000])
-                      owner_meta(k,obj.get('source'))
-                      owner_meta(k+'.publisher',obj.get('publisher'))
-                      for name in ('publication','article','document','content','text','data','author','premium','publisher','publicationContent','articleContent','blocks'):
-                          if obj.get(name):
-                              info(k+'.'+name,obj[name])
-                              if isinstance(obj[name],dict):props(name,obj[name])
-                      if k=='videoMetaResponse':
-                          print('DZEN video schema',obj.get('video',{}).get('isPremium') is False,'id_match',[f for f in ('id','publicationId','publicationObjectId') if urlsplit(url).path.endswith('/'+str(obj.get(f)))],bool(obj.get('description')))
+                      if not card:continue
+                      print("DZEN CARD",k,"match",card['source']['id']==channel['source']['publisher_id'], "same id",[(key,card['link'].split('?')[0].endswith('/'+str(card.get(key)))) for key in ('itemId','id')])
+                      marks(card,('isPromoPublication','isPremium','isNativeAds','isArchive','publicationDate','text'))
+                  doc=(data.get('publishersResponse') or {}).get('data',{}).get('data') or {}
+                  if doc:
+                      pub=doc.get('publication') or {}
+                      author=doc.get('publisher') or {}
+                      info("PUBLICATION",pub)
+                      info("PUBLISHER",author)
+                      owner_meta("publisher",author)
+                      info("accessData",doc.get('accessData'))
+                      marks(doc,('isArticle','isMicroPost','isIndexable','isModerationMode'))
+                      print("DZEN article permalink",[k for k in names(pub) if addr_matches(pub[k],url.split('?')[0])], "publisher_eq",[(k,m) for k in ('publisherId','publisher_id','sourceId') for m in ('id','publisherId') if pub.get(k) and pub.get(k)==author.get(m)])
+                      marks(pub,[k for k in names(pub) if re.search('date|time|text|title|content|article|block|premium|private|publish|free|data|body|lock|pay|status',k,re.I)])
+                      for k in ('content','article','data','body','text'):
+                          obj=pub.get(k)
+                          if isinstance(obj,str) and obj.startswith(('{','[')):
+                              try:obj=json.loads(obj)
+                              except:continue
+                          if isinstance(obj,dict):
+                              info('doc.'+k,obj)
+                              if obj.get('blocks'):
+                                  info('doc.block',obj['blocks'][0])
+                  v=data.get('videoMetaResponse')
+                  if v:
+                      marks(v,('publicationDate','premium','description','title','publisherId','publicationObjectId','hasDescription','creationTime','isDmcaMusicCopyright'))
+                      marks(v.get('video') or {},('isPremium','duration'))
+                      marks(v.get('source') or {},('isBanned','status'))
+                      marks(v.get('premium') or {},('tariffs','userCurrentTariffs'))
+                      print("DZEN schema URL",[(addr_matches(o.get('url'),url.split('?')[0]),form(o.get('uploadDate')),o.get('description')==v.get('description'),o.get('name')==v.get('title')) for o in dzen.structured(page)])
               print("DZEN page complete")
               return result
           http_pool.request=observed
