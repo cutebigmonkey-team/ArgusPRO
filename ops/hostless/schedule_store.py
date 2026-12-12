@@ -362,7 +362,7 @@ class ScheduleStore:
                       if recently_productive(json.loads(row['health']),now,dated_only=scarce_social)]
             requested=[row for row in candidates if collection_requested(row, now)]
             focus=[row for row in candidates if row['priority']>=8] if platform in {
-                'facebook','instagram','x','vk'} else []
+                'facebook','instagram','x','vk','telegram'} else []
             overdue=[row for row in candidates
                      if max(row['last_reserved_at'],row['next_check_at'])<=now-300]
             # When a platform can afford only one reader, alternate an aged

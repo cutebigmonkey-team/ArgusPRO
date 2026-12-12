@@ -117,6 +117,7 @@ def bounded_feed(index, rows, supplements, head, now, limit):
 
     for origin in ORIGINS:
         collect(rows[origin])
+    collect(rows.get('priority', ()))
     for lane in rows.get('byPlatform', {}).values():
         for cards in lane.values():
             collect(cards)
@@ -166,10 +167,26 @@ def candidate(index, head, now):
     supplements=supplemental_cards(index,now)
     rows = {origin:[_card(row) for row in index.latest(origin, epoch_us(now), ITEMS_PER_ORIGIN)]
             for origin in ORIGINS}
+    # Keep the two exact prefixes intact. Older readers ignore this optional
+    # section inside the same checksummed payload. No history scan on refresh.
+    priority=[]
+    priority_ids=getattr(getattr(index,'source_index',None),'priority_ids',None)
+    if priority_ids:
+        for (identity,) in priority_ids(epoch_us(now)):
+            item=index.get(identity)
+            if item and item['id']==identity:
+                priority.append(_card(item))
     # Under the size ceiling keep complete 50-item prefixes (or all available
     # if fewer). Never silently drop a top-ranked item from the first page.
     for cap in (ITEMS_PER_ORIGIN, 100, 50):
         selected = {origin:items[:cap] for origin,items in rows.items()}
+        if priority:
+            shown={row['id'] for row in selected['general']}
+            extra=[row for row in priority if row['id'] not in shown]
+            if extra:
+                result=bounded_feed(index, {**selected,'priority':extra}, supplements, head, now, MAX_BYTES)
+                if result:
+                    return result
         result = bounded_feed(index, selected, supplements, head, now, MAX_BYTES)
         if result:
             return result

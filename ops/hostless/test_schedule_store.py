@@ -27,6 +27,67 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_priority_telegram_channels_match_only_general_publisher_addresses(self):
+        from source_origin import profile_rank
+        row={'platform':'telegram','origin':'general','name':'Лачен тут'}
+        for url in ('https://t.me/lachentyt','https://t.me/s/SSTERNENKO/',
+                    'https://telegram.me/LachenTyt/','https://web.telegram.org/a/#@ssternenko'):
+            self.assertEqual(profile_rank({**row,'url':url}),8)
+            self.assertEqual(profile_rank({**row,'url':url,'origin':'dsns'}),0)
+            self.assertEqual(profile_rank({**row,'url':url,'origin':'unknown'}),0)
+        for url in ('https://t.me/lachentyt2','https://t.me/ssternenko/123',
+                    'https://t.me/sternenko','https://example.org/lachentyt'):
+            self.assertEqual(profile_rank({**row,'url':url}),0)
+
+    def test_existing_telegram_ids_gain_priority_without_resetting_due_times(self):
+        channels=[{'id':'operator-'+handle,'platform':'telegram','url':'https://t.me/'+handle,
+                   'origin':'general','enabled':True} for handle in ('lachentyt','ssternenko')]
+        ordinary=source('ordinary','telegram')
+        rows=[ordinary,*channels]
+        state={'incremental_polling':{s['id']:{'url':s['url'],'next_check_at':iso(990)} for s in channels}}
+        self.queue.sync({'sources':[ordinary,*[{**s,'priority':0} for s in channels]]},state,{'telegram'})
+        self.queue.sync({'sources':rows},{},{'telegram'})
+        self.assertEqual([tuple(r) for r in self.db.execute(
+            'SELECT priority,next_check_at FROM runtime_schedule WHERE id LIKE ?',('operator-%',))],
+            [(8,990),(8,990)])
+        def claim(now):
+            queue=ScheduleStore(self.db,sqlite=True)
+            return [s['id'] for s in queue.claim(now,limit=1,classes={'fast'},platforms={'telegram'},
+                    pace=True,allowed_sources={s['id']:s for s in rows})]
+        self.assertEqual(claim(1000),[channels[0]['id']])
+        self.assertEqual(claim(1000.5),[])
+        self.assertEqual(claim(1001),[ordinary['id']])
+        self.assertEqual(claim(1002),[channels[1]['id']])
+
+    def test_telegram_priority_honors_operator_controls_requests_and_retries(self):
+        channel={'platform':'telegram','url':'https://t.me/lachentyt','origin':'general','id':'first'}
+        peer={**channel,'url':'https://t.me/ssternenko','id':'second'}
+        manual={**source('manual','telegram'),'collection_requested_at':iso(995)}
+        self.queue.sync({'sources':[{**channel,'priority':0},{**peer,'enabled':False}]},{},{'telegram'})
+        self.assertEqual(self.db.execute('SELECT priority FROM runtime_schedule WHERE id=?',('first',)).fetchone()[0],0)
+        self.assertEqual([s['id'] for s in self.queue.claim(1000)],['first'])
+        self.queue.release_abandoned()
+        state={'incremental_polling':{'first':{'url':channel['url'],'last_checked_at':iso(1000),
+                                               'next_check_at':iso(4000)}}}
+        self.queue.sync({'sources':[channel,peer,manual]},state,{'telegram'})
+        self.assertEqual(self.queue.claim(1001,limit=1)[0]['id'],'manual')
+        self.assertEqual(self.queue.claim(1002,limit=1)[0]['id'],'second')
+        self.assertFalse(self.queue.claim(1003,limit=1))
+
+    def test_telegram_site_submission_origin_before_catalog_refresh(self):
+        from source_origin import catalog_origins
+        from unittest.mock import Mock
+        store=Mock()
+        store.read_json.return_value={'sources':[]}
+        row={'id':'web-abcdefghij','platform':'telegram','origin':'general','enabled':True,
+             'url':'https://t.me/ssternenko','references':[{'kind':'site_submission'}]}
+        post={'source_id':row['id'],'source_url':row['url'],'platform':'telegram'}
+        origins=catalog_origins(store,site_sources=[row])
+        self.assertEqual(origins.resolve(post),'general')
+        for patch in ({'enabled':False},{'origin':'dsns'},{'references':[]},{'id':'archived'}):
+            self.assertEqual(catalog_origins(store,site_sources=[{**row,**patch}]).resolve(post),'unknown')
+        store.json.assert_not_called()
+
     def test_reviewed_profiles_rotate_with_waiting_sources_on_all_four_networks(self):
         from source_origin import reviewed_profiles
         profiles=list(reviewed_profiles())
