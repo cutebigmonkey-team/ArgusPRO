@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows} from './journal.mjs';
+import {createJournal,createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows} from './journal.mjs';
 import {createWorkspaceData} from './workspace-data.mjs';
 
 const sha=payload=>createHash('sha256').update(payload).digest('hex');
@@ -139,7 +139,7 @@ test('existing platform route prefers authenticated dedicated page without globa
 
 // Exercise the same synchronous request and preview handlers as the WASM app.
 // Only Drive reads and the surrounding browser shell are stubbed.
-function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
+function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null,feedLoad=null,activeSnapshot=null}={}){
   const workspace=readFileSync(new URL('./workspace.mjs',import.meta.url),'utf8');
   const section=(start,end)=>workspace.slice(workspace.indexOf(start),workspace.indexOf(end,workspace.indexOf(start)));
   let historyReads=0;
@@ -152,7 +152,7 @@ function previewRoute(index,lanes,{hot=null,journal=null,liveWindow=null}={}){
       return lane;
     }},
     createPlatformPreviewCache,isOfficialSocialPost,mergeLiveFeedRows,officialSocialRows,startupPlatformRows,
-    sources:[],control:{preferences:()=>({})},createWorkspaceData,liveWindow,
+    sources:[],control:{preferences:()=>({})},createWorkspaceData,liveWindow,feedLoad,activeSnapshot,
     startupFeedItems:index.items,startupFeedHead:index.head,response:()=>assert.fail('full archive still pending')
   };
   const api=runInNewContext([
@@ -358,4 +358,26 @@ test('retired releases do not add to unread counts on archive refresh',()=>{
   assert.equal(state.count(),1);
   assert.equal(state.unread('publisher'),true);
   assert.equal(state.unread('press'),false);
+});
+
+test('channel lookup can read a verified base and checked journal updates before full archive hydration',async()=>{
+  const original=(id,n)=>row(id,'telegram',n*1000,{source_name:'Лачен пише',url:'https://t.me/lachentyt/'+n});
+  const recent=original('recent',1), archived=original('archived',44), moved=original('moved',33);
+  const index=await drive.verifyRecentFeed(create({general:[recent],dsns:[]}),now);
+  const base={items:[archived,moved,original('recent',66)],packages:[],live_checkpoint:head(300)};
+  const find=(opts={},name='@lachentyt',origin='all')=>previewRoute(index,new Map(),opts)
+    .page('',origin,'',name).posts.map(p=>p.id);
+  assert.deepEqual(find({activeSnapshot:base}),['recent','moved','archived']);
+  assert.deepEqual(find({activeSnapshot:base},''),['recent']);
+  assert.deepEqual(find({activeSnapshot:base},'@lachentyt','dsns'),[]);
+  let preview;
+  await createJournal()(base,{...head(302),first:301},async()=>({
+    items:[{...moved,platform:'rss',url:'https://example.com/changed'},original('journal',3)],
+    previous:base.live_checkpoint,updated_at:stamp(10)
+  }),(_progress,_lookup,value)=>{preview=value;});
+  const feedLoad={preview};
+  assert.deepEqual(find({feedLoad}),['recent','journal','archived']);
+  assert.deepEqual(find({feedLoad},'лачен'),['recent','journal','archived']);
+  assert.deepEqual(find({feedLoad},'@ssternenko'),[]);
+  assert.deepEqual(find({feedLoad:{preview:{...preview,last:300,sha:'f'.repeat(64)}}}),['recent']);
 });

@@ -78,6 +78,10 @@ export function createJournal() {
       const anchor=result && previousBase===base?result:base;
       const preview={last:head.last,sha:head.sha,baseRows:()=>anchor.items,*rows(){
         for(const {row} of ordered())yield row;
+      },*publisherUpdates(){
+        // Only the last checked version per ID. The channel view orders its
+        // own small subset by publication date, so skip a full archive sort.
+        for(const {row} of latestById.values())yield row;
       }};
       const report=(skipped=0)=>onProgress?.({verified:head.last-expected,total,pages,...(skipped?{skipped}:{})},lookup,preview);
       if(Number.isSafeInteger(total)&&total>0)report();

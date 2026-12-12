@@ -347,7 +347,7 @@ window.ArgusCloud = {
     }
     // Keep the archive available to the other tabs; the initial news feed waits for LIVE.
     if(holdStartupPosts(path,location.hash,initialFeedPending||startupFeedBlocked)) {
-      const result=startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
+      const result=startupPublisherPosts(path)||startupSelectedPlatformPosts(path)||startupHotPosts(path)||startupPlatformPosts(path)||startupFeedResponse?.(path);
       if(!archiveDemanded) {
         const q=new URLSearchParams(path.split('?')[1]);
         const preview=q.get('cursor')&&result?JSON.parse(result).body:null;
@@ -510,6 +510,36 @@ function clearStartupFeed() {
 function startupResponse(items,head=startupFeedHead,tail=liveWindow) {
   items=mergeLiveFeedRows(items,head,tail);
   return createWorkspaceData({items,packages:[]},null,sources,null,control.preferences());
+}
+function startupPublisherPosts(path) {
+  const q=new URL(path,'https://argus.invalid').searchParams;
+  const wanted=['all','general'].includes(q.get('origin'))&&[null,'','all','telegram'].includes(q.get('platform'))&&
+    /^(?:@?(?:lachentyt|ssternenko)|лачен(?: пише)?|(?:сергій )?стерненко|sternenko)$/iu.test((q.get('search')||'').trim());
+  if(feedLoad)feedLoad.publisherSearch=wanted;
+  if(!wanted)return null;
+  const preview=feedLoad?.preview, head=startupFeedHead;
+  if(preview&&head&&preview.last===head.last&&preview.sha!==head.sha)return null;
+  const base=preview?.baseRows()||activeSnapshot?.items;
+  if(!base?.length&&!preview)return null;
+  startupSelectedPlatform='';
+  // Only originals in these two channels may extend a startup search. Keep
+  // preview data out of other queries, reports, unread counts and checkpoints.
+  const picked=new Map();
+  const select=row=>{
+    if(row.platform==='telegram'&&row.origin==='general'&&!row.sample&&
+       /^https:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?(?:lachentyt|ssternenko)\/\d+\/?$/i.test(row.url)&&
+       row.source_match!=='search_query_only'&&row.capture_mode!=='search_preview')picked.set(row.id,row);
+    else picked.delete(row.id);
+  };
+  for(const row of base||[])select(row);
+  const indexed=currentPlatformIndex('telegram');
+  const newer=preview&&preview.last>(head?.last??0);
+  if(newer)for(const row of indexed)picked.set(row.id,row);
+  if(preview)for(const row of preview.publisherUpdates()){
+    if(row.platform==='telegram'||picked.has(row.id))select(row);
+  }
+  if(!newer)for(const row of indexed)picked.set(row.id,row);
+  return startupResponse([...picked.values()],newer?preview:head)(path);
 }
 const platformPreview=createPlatformPreviewCache(drive.readPlatformFeed);
 const platformResponses=new Map();
@@ -848,6 +878,11 @@ function startFeedLoad(current,initial=false) {
       load.offset??=value.verified;
       load.offset+=value.skipped||0;
       Object.assign(load,value);scheduleChrome();
+      if(load.publisherSearch&&onFeedRoute()&&booted&&(!load.nextPublisherDraw||Date.now()>=load.nextPublisherDraw)){
+        load.nextPublisherDraw=Date.now()+15000;
+        if(readingOlder()||document.querySelector('.modal-overlay'))feedRenderPending=true;
+        else redraw();
+      }
     },
     finish(){delete load.lookup;delete load.preview;if(current===generation && feedLoad===load){feedLoad=null;scheduleChrome();}},
   };
@@ -1195,7 +1230,9 @@ function syncFeedNotice(app,header) {
   notice.classList.toggle('feed-sync-notice--background',(loading||deferred)&&Boolean(previewCount||hasItems));
   const text=state==='preview'?(en?'Showing the latest verified posts.':'Показано найсвіжіші перевірені публікації.'):loading ?
     (previewCount&&waitingForFirst
-      ? (en?'Showing fresh verified posts. Loading the rest…':'Показано свіжі перевірені публікації. Завантажую решту…')
+      ? feedLoad?.publisherSearch
+        ? (en?'Searching verified posts and archive entries. More are loading…':'Шукаю серед перевірених дописів і записів архіву. Завантажую решту…')
+        : (en?'Showing fresh verified posts. Loading the rest…':'Показано свіжі перевірені публікації. Завантажую решту…')
       : hasItems
         ? (en?'Showing verified posts. Checking for newer posts…':'Показано перевірені пости. Шукаю новіші…')
         : (en?'Loading the latest feed…':'Завантажую актуальну стрічку…')) :
