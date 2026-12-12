@@ -29,7 +29,9 @@ PLATFORMS=('threads','telegram','youtube','facebook','instagram','tiktok','rss',
            'x','vk','ok','max','mailru','rutube','whatsapp')
 # Extra turns use anonymous readers only. A missing public excerpt still
 # needs the ordinary maintenance turn, with its existing provider gates.
-PUBLIC_POLL_PLATFORMS=frozenset({'threads','telegram','youtube','rss','wordpress','reddit'})
+PUBLIC_SOCIAL=frozenset({'facebook','instagram','tiktok','x','vk','ok','max','mailru'})
+PUBLIC_BASE=frozenset({'threads','telegram','youtube','rss','wordpress'})
+PUBLIC_POLL_PLATFORMS=PUBLIC_BASE|PUBLIC_SOCIAL|{'reddit'}
 # Bound in-flight comment bodies retained in PostgreSQL before Drive archival.
 MAX_LIVE_COMMENT_BYTES=32*1024**2
 MAX_PUBLISH_COMMENTS=500
@@ -114,6 +116,7 @@ class Comments:
         self.synced={};self.published=None;self.last_publish=0;self.page_cache={};self.running=None;self.next_scan=0
         self.deferred_page=None
         self.priority_turn={True:True,False:True}
+        self.public_turn=0
         self.sql('''CREATE TABLE IF NOT EXISTS comment_jobs (
             id TEXT PRIMARY KEY, post TEXT NOT NULL, cursor TEXT, status TEXT NOT NULL,
             reason TEXT NOT NULL, due DOUBLE PRECISION NOT NULL, checked DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -315,9 +318,10 @@ class Comments:
             if platform!='reddit' and (lane in (1,2) or lanes.get(platform,0)%8==0):
                 order=score+' DESC,'+order
             extra=''
-            if public_only and platform=='threads':
+            if public_only and (platform=='threads' or platform in PUBLIC_SOCIAL):
                 extra="""AND j.cursor IS NULL AND j.reason NOT IN
-                    ('threads_replies_not_exposed','threads_post_not_verified','public_comments_not_exposed')"""
+                    ('threads_replies_not_exposed','threads_post_not_verified','public_comments_not_exposed',
+                     'mailru_public_comments_not_exposed','discussion_post_mismatch')"""
             rows=self.sql(f'''SELECT j.* FROM comment_jobs j LEFT JOIN comment_activity a ON a.id=j.id
                 LEFT JOIN comment_circuits c ON c.platform={platform_expr}
                 WHERE j.enabled=1 AND j.due<=? AND {platform_expr}=? AND (c.until_at IS NULL OR c.until_at<=?) {extra}
@@ -390,6 +394,20 @@ class Comments:
             self.sql('INSERT INTO comment_lane_turns VALUES(?,1) ON CONFLICT(platform) DO UPDATE SET turns=comment_lane_turns.turns+1',(post['platform'],))
         return (changed,False) if with_deferral else changed
 
+    def public_jobs(self):
+        # Reserve one of three native opportunities for Threads, including
+        # posts without any known mention. An ineligible slot falls back to
+        # normal public work. Advance on misses so an empty lane cannot stall.
+        turn=self.public_turn
+        self.public_turn=(turn+1)%3
+        if turn!=1:
+            pool={'threads'} if turn==0 else PUBLIC_SOCIAL
+            jobs=self.due(1,platforms=pool,public_only=True)
+            if jobs:return jobs
+        pool=PUBLIC_BASE
+        if os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')=='1':pool=pool|{'reddit'}
+        return self.due(1,platforms=pool,public_only=True)
+
     def tick(self,emit,*,public_only=False):
         # A child overlaps the news cycle. Never wait for comment networking here.
         if self.deferred_page is not None:
@@ -416,12 +434,7 @@ class Comments:
             if self.deferred_page is not None:return
         if self.clock()<self.next_scan:return
         if not public_only:self.next_scan=self.clock()+15
-        if public_only:
-            platforms=PUBLIC_POLL_PLATFORMS
-            if os.getenv('ARGUS_PUBLIC_COMMENT_POLLING')!='1':platforms=platforms-{'reddit'}
-            jobs=self.due(1,platforms=platforms,public_only=True)
-        else:
-            jobs=self.due(1)
+        jobs=self.public_jobs() if public_only else self.due(1)
         for job in jobs:
             post=json.loads(job['post'])
             if public_only and post['platform'] not in PUBLIC_POLL_PLATFORMS:

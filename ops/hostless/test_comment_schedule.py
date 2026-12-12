@@ -134,6 +134,31 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual(json.loads(self.job()['post'])['dsns_reply_priority'],2)
         self.assertEqual(self.c.metrics()['comments'],2)
 
+    def test_anonymous_turns_reserve_threads_and_share_other_public_work(self):
+        self.c.sync([{**self.post,'id':'th','platform':'threads','text':'Публічне обговорення'},
+                     {**self.post,'id':'vk','platform':'vk','text':'Голова ДСНС'},
+                     {**self.post,'id':'live','text':'Голова ДСНС'}])
+        self.assertEqual(self.c.public_jobs()[0]['id'],'th')
+        self.assertEqual(self.c.public_jobs()[0]['id'],'live')
+        self.assertEqual(self.c.public_jobs()[0]['id'],'vk')
+        self.c.acknowledge(self.job('th'),dict(status='rate_limited',retry_after=3600))
+        self.assertEqual(self.c.public_jobs()[0]['id'],'live')
+        self.c.acknowledge(self.job('vk'),dict(status='partial',cursor={'offset':4}))
+        self.now+=31
+        self.c.public_turn=2
+        self.assertEqual(self.c.public_jobs()[0]['id'],'live')
+        self.assertEqual(self.c.due(1,platforms={'vk'})[0]['id'],'vk')
+
+    def test_native_social_turn_does_not_forward_credentials_or_consume_auth_cursors(self):
+        self.c.sync([{**self.post,'id':'fb','platform':'facebook','text':'ДСНС'}])
+        self.c.public_turn=2
+        with patch.dict('os.environ',{'ARGUS_APIFY_TOKEN':'fixture','ARGUS_FACEBOOK_COMMENTS_TOKEN':'fixture'},
+                        clear=True),patch('comments_store.subprocess.Popen') as start:
+            self.c.tick(Mock(),public_only=True)
+            self.addCleanup(self.c.running[3].close)
+            self.assertEqual(self.c.running[1]['id'],'fb')
+            self.assertEqual(start.call_args.kwargs['env'],{'ARGUS_ANONYMOUS_ONLY':'1'})
+
     def test_source_disabled_during_request_discards_result(self):
         job=self.job()
         self.c.sync([self.post],[])

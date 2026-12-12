@@ -77,6 +77,34 @@ class CommentMaintenanceTests(unittest.TestCase):
         maintenance.poll_public(gate,maintenance_active=False,stopping=False)
         self.assertEqual(comments.tick.call_count,1)
 
+    def test_long_feed_projection_allows_native_poll_but_comment_writer_does_not(self):
+        maintenance,_,clock=self.fixture()
+        comments=Mock();maintenance.comments=comments;maintenance.status='partial'
+        gate=Mock(return_value=True)
+        def poll(stopping=False):
+            maintenance.poll_public(gate,maintenance_active=True,stopping=stopping)
+        poll()
+        gate.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError,'interrupted'):
+            with maintenance.feed_work():
+                poll();poll()
+                comments.tick.assert_called_once_with(maintenance.emit,public_only=True)
+                clock.return_value+=15
+                poll(stopping=True)
+                gate.return_value=False
+                poll()
+                self.assertEqual(comments.tick.call_count,1)
+                gate.return_value=True
+                clock.return_value+=15
+                poll()
+                self.assertEqual(comments.tick.call_count,2)
+                raise RuntimeError('interrupted')
+        self.assertFalse(maintenance.feed_only.is_set())
+        clock.return_value+=15
+        poll()
+        self.assertEqual(comments.tick.call_count,2)
+        comments.publish.assert_not_called()
+
     def test_empty_delivery_does_not_make_completed_comments_partial(self):
         maintenance,_,_=self.fixture(0)
         with patch('comments_store.Comments',return_value=Mock()):maintenance.step([])
