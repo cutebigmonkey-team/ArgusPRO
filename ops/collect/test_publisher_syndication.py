@@ -183,3 +183,31 @@ class PublisherSyndication(unittest.TestCase):
         self.assertEqual([row['source_id'] for row in rows], ['account-x'])
         rows = extract(TWEET + TWEET.replace('Текст', 'Конфлікт') + PHOTO.replace('/p/', '/reel/'), PAGE, [X, IG])
         self.assertEqual([row['post_url'] for row in rows], ['https://www.instagram.com/reel/AbCDef1/'])
+
+
+class EditorialMarkup(unittest.TestCase):
+    def test_formatting_in_a_separate_x_byline_is_not_part_of_the_post(self):
+        split = TWEET.replace('— Editor', '<p>— Editor').replace('</blockquote>', '</p></blockquote>')
+        observed, = extract(split, PAGE, [X])
+        self.assertEqual((observed['text'], observed['post_url'], observed['published_at']),
+                         ('Текст поста', 'https://x.com/newsdesk/status/1520982411310006272',
+                          '2022-05-02T04:24:00+00:00'))
+        for bad in (split.replace('@NewsDesk', '@Other'), split.replace('May 2', 'May 1'),
+                    split.replace('<p>—', '<p hidden>—'), split.replace('<p>—','<p>Extra</p><p>—'),
+                    split.replace('<p>—','<p>— (@Another)'),
+                    split.replace('<p>—','<p><a href="https://example.org/">Ad</a>—'),
+                    split.replace('<p>—','<a href="https://example.org/">Ad</a><p>—'),
+                    split.replace('— Editor', 'A second paragraph')):
+            self.assertFalse(extract(bad, PAGE, [X]))
+
+    def test_instagram_citation_is_consistent_with_caption_and_profile(self):
+        url = 'https://www.instagram.com/p/AbCDef1/'
+        cited = PHOTO.replace('data-instgrm-permalink=', 'cite=')
+        observed, = extract(cited, PAGE, [IG])
+        self.assertEqual((observed['text'],observed['post_url']),('Відкритий підпис',url))
+        for bad in (cited.replace(CAPTION, ''), cited.replace('News.Desk/', 'Another/'),
+                    cited.replace(url, url.replace('AbCDef1','Other01'), 1),
+                    cited.replace('datetime=', 'data-time='),
+                    PHOTO.replace('data-instgrm-permalink=', 'cite="https://www.instagram.com/p/Other01/" data-instgrm-permalink='),
+                    PHOTO.replace('data-instgrm-permalink=', 'cite="https://www.instagram.com/mismatch/p/AbCDef1/" data-instgrm-permalink=')):
+            self.assertFalse(extract(bad, PAGE, [IG]))

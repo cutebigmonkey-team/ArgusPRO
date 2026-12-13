@@ -116,8 +116,23 @@ def _tweet_timestamp(sid):
 
 def _tweet(block):
     paragraphs = block.find_all('p', recursive=False)
+    byline_node = block
     links = block.find_all('a', href=True, recursive=False)
-    if len(paragraphs) != 1 or len(links) != 1:
+    # Some editors wrap the signature and dated permalink together in
+    # a second paragraph. Do not treat arbitrary extra paragraphs as posts.
+    if len(paragraphs) == 2:
+        if links or block.find_all(True, recursive=False) != paragraphs:
+            return None
+        if any(t.strip() for t in block.find_all(string=True, recursive=False)):
+            return None
+        byline_node = paragraphs[1]
+        links = byline_node.find_all('a', href=True, recursive=False)
+        if (not byline_node.get_text(strip=True).startswith(('—', '–'))
+                or byline_node.find_all(True) != links):
+            return None
+    elif len(paragraphs) != 1:
+        return None
+    if len(links) != 1 or block.select_one('[hidden], [aria-hidden=true]'):
         return None
     link = links[0]
     target = _https(link['href'], _HOSTS['x'])
@@ -125,7 +140,7 @@ def _tweet(block):
         return None
     name, sid = m[1].lower(), m[2]
     # A mention or link inside the tweet text does not identify the author.
-    byline = ' '.join(part for part in block.find_all(string=True, recursive=False) if not isinstance(part, Comment))
+    byline = ' '.join(part for part in byline_node.find_all(string=True, recursive=False) if not isinstance(part, Comment))
     if re.findall(r'\(@([a-z0-9_]{1,15})\)', byline.lower()) != [name]:
         return None
     # The status snowflake records UTC creation time. Require the visible
@@ -183,7 +198,7 @@ def _facebook(block):
 
 def _instagram(block):
     from social_links import identity
-    raw = block.get('data-instgrm-permalink')
+    raw = block.get('data-instgrm-permalink', block.get('cite'))
     target = _https(raw, _HOSTS['instagram'])
     match=target and re.fullmatch(r'/(?:([a-zA-Z0-9_.]{1,30})/)?(?:p|reels?)/[A-Za-z0-9_-]{5,64}/?', target.path)
     if not match:
@@ -217,6 +232,8 @@ def _instagram(block):
         parts = target.path.strip('/').split('/')
         return len(parts) == 2 or (len(parts) == 3 and parts[0].lower() == name)
 
+    if block.has_attr('cite') and not same_post(block['cite']):
+        return None
     if profile.path.rstrip('/').lower() != '/' + name:
         # Some native blocks link the entire attributed byline to the
         # original post instead of linking a separate profile.
