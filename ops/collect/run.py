@@ -597,7 +597,8 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                 # the free reader did not supply a usable publication. Never
                 # try another route on an access, quota or retry signal.
                 benign={'ok','partial_results','no_public_posts','no_new_posts','public_post_markup_not_exposed'}
-                if (not fresh and not cloud_items and cloud_status in benign and cloud_attempts
+                if (os.getenv('ARGUS_TIKTOK_PUBLIC_PROFILE_PROBE')=='1'
+                        and not fresh and not cloud_items and cloud_status in benign and cloud_attempts
                         and all(a.get('status') in benign and not a.get('retry_after') and not a.get('errors')
                                 for a in cloud_attempts)
                         and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless'
@@ -1193,7 +1194,7 @@ async def run(args):
                             return fetch(url,timeout=max(.01,min(12,remaining/2)))
                         return fetch(url)
                     items,status,attempts,update=await asyncio.to_thread(collect_history,source,cursor if cursor.get('url')==source['url'] else None,
-                        parser=native,fetcher=read_page,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
+                        native_reader=native,fetcher=read_page,max_pages=page_budget,max_posts=post_budget,seconds=seconds,live=incremental)
                     if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
                 except Exception as error:
                     status=error_code(error)

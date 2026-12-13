@@ -27,6 +27,24 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_compact_claim_projection_preserves_types_and_excludes_history(self):
+        import os
+        from schedule_store import _CLAIM_HEALTH
+        health={'collector_status':'ok','free_probe_until':1234.5,'url':'https://example.org/',
+                'engines':{'sample':{'runs':10}},'recent_checks':[{'status':'ok'}]*150}
+        expected={k:health.get(k) for k in _CLAIM_HEALTH}
+        self.db.execute('UPDATE runtime_schedule SET health=? WHERE id=?',(json.dumps(health),'1'))
+        row=self.db.execute('SELECT '+self.queue._claim_health_sql()+' FROM runtime_schedule WHERE id=?',('1',)).fetchone()
+        self.assertEqual(json.loads(row[0]),expected)
+        if os.getenv('ARGUS_COMMENTS_TEST_DSN'):
+            import psycopg
+            with psycopg.connect(os.environ['ARGUS_COMMENTS_TEST_DSN']) as conn:
+                store=ScheduleStore(conn,initialize=False)
+                query='SELECT '+store._claim_health_sql()+' FROM (VALUES (%s::text)) AS fixture(health)'
+                for data in (health,{}):
+                    row=conn.execute(query,(json.dumps(data),)).fetchone()
+                    self.assertEqual(json.loads(row[0]),{k:data.get(k) for k in _CLAIM_HEALTH})
+
     def test_repair_local_defer_only_and_aggregate_holds(self):
         from source_health import update
         from schedule_store import social_parser_retry
