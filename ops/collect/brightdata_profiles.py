@@ -159,22 +159,30 @@ def _identity(platform, owner, row):
     return 'x:' + pid, f'https://x.com/{owner}/status/{pid}'
 
 
-def _rows(platform, owner, data):
+def _rows(platform, owner, data, reject):
+    if not data:
+        reject('empty_response')
     for profile in data:
         if not _public(profile):
+            reject('restricted_or_error')
             continue
         if platform != 'x':
             yield profile
             continue
         ref = PROFILE['x'].fullmatch(profile['url']) if isinstance(profile.get('url'), str) else None
         posts = profile.get('posts')
-        if ref and _same(ref[1], owner) and _same(profile.get('id'), owner) and isinstance(posts, list):
-            if len(posts) > 100:
-                raise ValueError('invalid_output')
-            yield from posts
+        if not ref or not _same(ref[1], owner) or not _same(profile.get('id'), owner):
+            reject('profile_mismatch')
+            continue
+        if not isinstance(posts, list) or not posts:
+            reject('profile_without_posts')
+            continue
+        if len(posts) > 100:
+            raise ValueError('invalid_output')
+        yield from posts
 
 
-def normalize(source, data, now, floor, limit=3):
+def normalize(source, data, now, floor, limit=3, *, rejected=None):
     """Keep unique dated posts in [floor, now]. An empty result is inconclusive."""
     from run import post
     platform, owner, limit = _target(source, limit)
@@ -188,20 +196,37 @@ def normalize(source, data, now, floor, limit=3):
     if any(isinstance(item, dict) and item.get('snapshot_id') for item in data):
         raise ValueError('provider_pending')
     items, ambiguous = {}, set()
-    for row in _rows(platform, owner, data):
-        if not _public(row) or row.get('is_pinned') or row.get('isPinned'):
+    def reject(code):
+        if rejected is not None:
+            rejected[code]=rejected.get(code,0)+1
+    for row in _rows(platform, owner, data, reject):
+        if not _public(row):
+            reject('restricted_or_error')
+            continue
+        if row.get('is_pinned') or row.get('isPinned'):
+            reject('pinned')
             continue
         identity = _identity(platform, owner, row)
         stamp = _stamp(row.get('date_posted'))
         text = row.get('content' if platform=='facebook' else 'description')
-        if (not identity or not stamp or stamp > now or (floor is not None and stamp < floor)
-                or not isinstance(text, str) or not text.strip() or len(text) > 100000
+        if not identity:
+            reject('identity_unconfirmed')
+            continue
+        if not stamp or stamp > now:
+            reject('date_unconfirmed')
+            continue
+        if floor is not None and stamp < floor:
+            reject('before_cutoff')
+            continue
+        if (not isinstance(text, str) or not text.strip() or len(text) > 100000
                 or re.search(r'[\x00\ud800-\udfff]', text)):
+            reject('text_unavailable')
             continue
         key, url = identity
         if key in items:
             if stamp != items[key][0] or str(row['post_id']) != items[key][1]['platform_post_id']:
                 ambiguous.add(key)
+                reject('conflicting_identity')
             continue
         item = post(source, key, url, text.strip(), stamp.isoformat())
         # Profile excerpts alone cannot attest a full text for downstream analysis.

@@ -179,7 +179,7 @@ def results(key, ticket, deadline, *, resume=False):
     raise ValueError('provider_pending')
 
 
-def read(source, key, deadline, head=None, *, quota_key=None):
+def read(source, key, deadline, head=None, *, quota_key=None, rejected=None):
     """Only the regular scraper key can submit or retrieve a snapshot."""
     try:
         if not isinstance(key, str) or not re.fullmatch(r'[!-~]{20,256}', key):
@@ -212,7 +212,7 @@ def read(source, key, deadline, head=None, *, quota_key=None):
                 _save_ticket(source,key,ticket['snapshot_id'])
         try:
             data = results(key, ticket, deadline, resume=bool(saved))
-            rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3)
+            rows = normalize(source, data, datetime.now(timezone.utc), floor, limit=3, rejected=rejected)
         except ValueError as error:
             if str(error)!='provider_pending':
                 _save_ticket(source,key,None)

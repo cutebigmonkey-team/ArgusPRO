@@ -1120,14 +1120,18 @@ async def run(args):
                 from cloud_provider_chain import applies
                 if applies(source):
                     from brightdata_live import pending as pending_profile, read as read_profile
+                    profile_rejections={}
                     profile_rows, profile_status = await asyncio.to_thread(
                         read_profile, source, profile_key, depth.source_deadline.get(),
-                        progress.get('social_archive_head'), quota_key=quota_key)
+                        progress.get('social_archive_head'), quota_key=quota_key, rejected=profile_rejections)
                     profile_attempt = {'tool':'brightdata','status':profile_status,
                                        'batch_size':1,'posts':len(profile_rows)}
+                    if profile_rejections:
+                        profile_attempt['row_rejections']=profile_rejections
                     profile_pending=(profile_status=='provider_pending' or
                                      (not profile_rows and bool(pending_profile(source,profile_key))))
             if (profile_rows or profile_pending or source.get('_snapshot_only')
+                    or (profile_attempt and 'restricted_or_error' in profile_rejections)
                     or profile_status in ('http_429','http_503')
                     or (profile_status or '').endswith(('_forbidden','_unauthorized'))):
                 # An in-flight profile is neither a successful empty check nor

@@ -202,6 +202,7 @@ class Loop:
         self.jobs={};self.future=None;self.item=None;self.kind=None
         self._admission_turn=0;self._served={};self._idle_regular_after=0
         self._profile_next={}
+        self._profile_scan_after={}
         self._empty_until={}
         self._history_turn={}
         self._overdue={}
@@ -495,28 +496,39 @@ class Loop:
                 slot=(lane,None if platforms is None else frozenset(platforms),frozenset(excluded),use_pace)
                 if now<self._empty_until.get(slot,0):continue
                 sources=[]
-                if (profile and profile in allow and profile in (claim_platforms or ())
+                ready_profiles=set()
+                if (lane in {'instagram','priority-social','cloud-browser','other'}
                         and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and mem_level in {'ok','warn'}
-                        and not spool_critical
-                        and os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
-                        and now>=self._profile_next.get(profile,0)):
+                        and not spool_critical and os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()):
                     from brightdata_live import INTERVALS
+                    ready_profiles={p for p in INTERVALS if p in allow and p not in excluded
+                                    and (claim_platforms is None or p in claim_platforms)
+                                    and now>=self._profile_next.get(p,0)}
+                if profile in ready_profiles and now>=self._profile_scan_after.get(profile,0):
                     sources=self.schedule.claim(time.time(),limit=1,classes=classes,platforms={profile},
                                                 exclude_platforms=excluded,pace=True,public_profile=True)
-                    if not sources or not sources[0].get('_snapshot_only'):
-                        self._profile_next[profile]=now+(INTERVALS[profile]+5 if sources else 90)
+                    # Throttle redundant SQL scans, never a newly eligible lease.
+                    if not sources:self._profile_scan_after[profile]=now+90
                 profile_job=bool(sources)
                 if not sources:
+                    opts={'telegram_batch':True} if telegram_batch else {}
+                    if ready_profiles:opts['profile_if_first']=ready_profiles
                     sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
                                                 platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace,
-                                                **({'telegram_batch':True} if telegram_batch else {}))
+                                                **opts)
                 if not sources and light_backlog and lane in {'instagram','other','priority-social'}:
                     self._empty_until[slot]=now+3
                 if sources:
                     self._empty_until.pop(slot,None)
                     from catchup import catchup_for_lane
-                    if len(sources)==1 and sources[0].get('_snapshot_only') and sources[0]['platform'] in allow:
-                        profile_job=True
+                    if len(sources)==1:
+                        selected=sources[0]['platform']
+                        if sources[0].pop('_profile_turn',False) and selected in ready_profiles:
+                            profile_job=True
+                        if sources[0].get('_snapshot_only') and selected in allow:
+                            profile_job=True
+                        elif profile_job:
+                            self._profile_next[selected]=now+INTERVALS[selected]+5
                     catchup=not profile_job and catchup_for_lane(classes,memory_level=mem_level)
                     # Recovery should not monopolise the live-only readers.
                     # First visit is live. Keep every fourth turn for history

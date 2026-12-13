@@ -341,7 +341,7 @@ class ScheduleStore:
             values.extend((f"'{key}'",f"json_extract(health,'$.{key}')"))
         return 'json_object('+','.join(values)+')'
 
-    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False,telegram_batch=False):
+    def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False,telegram_batch=False,profile_if_first=()):
         # Only the exclusive Telegram child can space additional starts inside
         # its own Admission gate. Other callers retain cross-process spacing.
         if telegram_batch and not (pace and classes=={'fast'} and platforms=={'telegram'}
@@ -588,6 +588,22 @@ class ScheduleStore:
             pacing={'instagram':3,'telegram':1,'youtube':1,'tiktok':3,'threads':3,
                     'facebook':1,'vk':2,'ok':2,'x':3,'max':1,'rutube':1,'yandex':_YANDEX_SPACING}.get(platform,0)
             hold=json.loads(row['health']).get('free_probe_until') or 0
+            # An ordinary scan may see the first eligible profile seconds after
+            # a dedicated scan found none. Reuse only the winning first lease.
+            # No reordering, second lease, mixed credentials or faster start.
+            profile_turn=False
+            if (not chosen and platform in profile_if_first and row['id'] not in resume
+                    and not public_profile and allowed_sources is None and not telegram_batch
+                    and not source.get('resolve_archived_publisher') and hold<=now
+                    and (not last or now>=last['reserved_at']+spacing)):
+                from brightdata_profiles import prepare
+                from cloud_provider_chain import applies
+                if applies(source):
+                    try:
+                        prepare(source,1)
+                        profile_turn=True
+                    except ValueError:
+                        pass
             free_batch=hold>now and platform in ('facebook','instagram') and not pace
             primary=None
             if free_batch:
@@ -623,6 +639,10 @@ class ScheduleStore:
                      max(now,row['next_check_at']) if repaired_timeout_retry(row,now) else now))
             if result.rowcount:
                 leased={**source,'_lease_token':token}
+                leased.pop('_profile_turn',None)
+                if profile_turn:
+                    leased['_profile_turn']=True
+                    limit=1
                 if free_batch:free_counts[platform]=free_counts.get(platform,0)+1
                 if primary is not None:primary_batches[platform]=primary
                 if row['id'] in resume:

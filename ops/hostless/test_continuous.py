@@ -54,6 +54,35 @@ class Job:
 
 
 class CollectorLaneFairnessTests(unittest.TestCase):
+    def test_newly_due_instagram_is_not_lost_during_empty_scan_delay(self):
+        db=sqlite3.connect(':memory:')
+        db.row_factory=sqlite3.Row
+        self.addCleanup(db.close)
+        schedule=ScheduleStore(db,sqlite=True)
+        src=dict(id='desk',platform='instagram',url='https://instagram.com/desk')
+        schedule.sync({'sources':[src]}, {}, {'instagram'})
+        db.execute('UPDATE runtime_schedule SET next_check_at=1005')
+        clock=[1000]
+        start=Mock(side_effect=lambda sources,**kw: Job(sources,ready=False))
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:clock[0])
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'instagram',
+                                     'ARGUS_BRIGHTDATA_KEY':'fixture'},clear=True), \
+             patch('memory.pressure_level',return_value=('ok',{})),patch('continuous.time.time',side_effect=lambda:clock[0]):
+            loop.tick()
+            start.assert_not_called()
+            self.assertEqual(loop._profile_scan_after['instagram'],1090)
+            self.assertNotIn('instagram',loop._profile_next)
+            clock[0]=1005
+            loop.tick()
+            start.assert_called_once()
+            self.assertEqual(start.call_args.kwargs['lane'],'public-profile')
+            self.assertNotIn('_profile_turn',start.call_args.args[0][0])
+            self.assertGreaterEqual(loop._profile_next['instagram'],2805)
+
     def test_quota_credential_only_reaches_isolated_live_submission(self):
         from continuous import public_feed_env
         from worker import collector_environment

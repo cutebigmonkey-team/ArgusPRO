@@ -22,6 +22,21 @@ FB = dict(user_url=PAGE['url'], post_id='1234567', content='  News  ', num_likes
 
 
 class BrightDataProfiles(unittest.TestCase):
+    def test_rejection_counts_do_not_echo_input_or_turn_empty_results_into_success(self):
+        cases=[(SOURCE_X,dict(X,posts=[]),'profile_without_posts'),
+               (SOURCE_X,dict(X,id='wrong'),'profile_mismatch'),
+               (SOURCE_X,dict(X,posts=[dict(POST,protected=True)]),'restricted_or_error'),
+               (SOURCE,dict(IG,error='sensitive unsuccessful response'),'restricted_or_error'),
+               (SOURCE,dict(IG,date_posted=None),'date_unconfirmed'),
+               (SOURCE,dict(IG,user_posted='other'),'identity_unconfirmed'),
+               (PAGE,dict(FB,content=None),'text_unavailable'),(PAGE,[],'empty_response'),
+               (PAGE,dict(FB,date_posted=(FLOOR-timedelta(seconds=1)).isoformat()),'before_cutoff'),
+               (PAGE,dict(FB,is_pinned=True),'pinned')]
+        for source,raw,code in cases:
+            counts={}
+            self.assertEqual(normalize(source,raw,NOW,FLOOR,rejected=counts),[])
+            self.assertEqual(counts,{code:1})
+
     def test_facebook_posts_belong_to_the_page_and_keep_only_the_post_link(self):
         api, body=prepare(PAGE,1)
         params=parse_qs(urlsplit(api).query)

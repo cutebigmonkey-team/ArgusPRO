@@ -30,6 +30,9 @@ _PROFILE_DENIALS=frozenset(
     f'{phase}_{reason}' for phase in ('quota','submit','progress','download')
     for reason in ('unauthorized','forbidden')
 ) | {'quota_unconfigured'}
+_PROFILE_REASONS=('empty_response','restricted_or_error','profile_mismatch','profile_without_posts',
+                  'pinned','identity_unconfirmed','date_unconfirmed','before_cutoff','text_unavailable',
+                  'conflicting_identity')
 
 
 class BudgetPause:
@@ -88,6 +91,12 @@ class ProviderOutcomes:
             category=_CATEGORIES.get(raw_status,'other')
             if tool=='brightdata' and raw_status in _PROFILE_DENIALS:
                 category=raw_status
+            if tool=='brightdata' and isinstance(attempt.get('row_rejections'),dict):
+                for reason in _PROFILE_REASONS:
+                    count=_size(attempt['row_rejections'].get(reason))
+                    if count:
+                        reasons=row.setdefault('row_rejections',{})
+                        reasons[reason]=reasons.get(reason,0)+count
             row['outcomes'][category]+=1
             # Keep legacy totals unchanged. Only these two receipt codes are safe
             # to emit. A generic denial cannot distinguish daily pacing from quota.
