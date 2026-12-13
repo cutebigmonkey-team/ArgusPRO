@@ -60,7 +60,8 @@ class PrivateDiscovery(unittest.TestCase):
         data=payload(25000,[[v,25000] for v in invalid]+[[ARTICLE,3000],[ARTICLE,25001]])
         data['desks']['not-registered']={'links':[[ARTICLE,25000]]}
         self.assertFalse(any(inbox.validate(data,25000)[1].values()))
-        for at in (26000,24000,True,0):
+        self.assertEqual(inbox.validate(payload(21400),25000)[0],21400)
+        for at in (26000,20500,True,0):
             with self.assertRaises(ValueError):inbox.validate(payload(at),25000)
 
     def test_inbox_cannot_override_catalog_or_backfill(self):

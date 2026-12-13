@@ -9,6 +9,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from syndication_feed import SECONDARY, belongs, supplemental_page
 
 
+# Free interval is hourly. Keep one full interval plus a poll and clock margin.
+FRESH_SECONDS = 75 * 60
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -33,7 +37,7 @@ def read_snapshot(endpoint, project, key):
 
 def validate(payload, now):
     stamp = payload.get('at')
-    if payload.get('version') != 1 or type(stamp) is not int or not 0 <= now-stamp < 900:
+    if payload.get('version') != 1 or type(stamp) is not int or not 0 <= now-stamp < FRESH_SECONDS:
         raise ValueError('stale_snapshot')
     desks = payload['desks']
     if not isinstance(desks,dict):
@@ -101,7 +105,7 @@ class LinkInbox:
             if '_appwrite_pages' in source:
                 source = dict(source)
                 source.pop('_appwrite_pages')
-            if (live and 0 <= now-stamp < 900 and belongs(source)
+            if (live and 0 <= now-stamp < FRESH_SECONDS and belongs(source)
                     and source.get('enabled',True) is True and not source.get('is_private')
                     and source.get('_embed_profiles')):
                 pages = [url for url, at in desks.get(source['id'],{}).items() if 0 <= now-at < 21600]
