@@ -66,7 +66,7 @@ const {chromium} = require('playwright');
       const item = {id:'ig:1',platform:'instagram',origin:'dsns',text:'Початок',
         text_may_be_truncated:true,source_name:'Тестова редакція',published_at:'2026-12-09T08:15:00Z'};
       const full = {...item, text:'Початок\\n<img onerror=alert(1)> ' + 'Дописи '.repeat(600) + 'Завершення',
-        text_may_be_truncated:false,likes:0,url:'https://example.org/one'};
+        text_may_be_truncated:false,likes:0,url:'https://www.instagram.com/p/ExamplePost/?igsh=remove#preview'};
       // A checked journal page may also contain only a teaser. Its presence
       // must not suppress the lookup for a full copy in the archive.
       const state = {authenticated:true,loading:true,snapshot:{items:[]},tail:{entries:[{row:item}]}};
@@ -115,9 +115,10 @@ const {chromium} = require('playwright');
     assert.ok(entire.length>4000);
     await page.evaluate(()=>window.dropCompactPost());
     assert.equal(await detail.locator('.post-reader__text').textContent(),entire);
-    assert.equal(await source.getAttribute('href'),'https://example.org/one');
+    assert.equal(await source.getAttribute('href'),'https://www.instagram.com/p/ExamplePost/');
     assert.equal(await source.getAttribute('target'),'_blank');
     assert.equal(await source.getAttribute('rel'),'noopener noreferrer');
+    assert.equal(await source.getAttribute('referrerpolicy'),'no-referrer');
     assert.equal(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
     await page.keyboard.press('Escape');
     await detail.waitFor({state:'detached',timeout:3000});
@@ -147,7 +148,7 @@ const {chromium} = require('playwright');
     assert.equal(await content.evaluate(el=>el.scrollHeight>el.clientHeight),true);
     await content.evaluate(el=>{el.scrollTop=el.scrollHeight;});
     assert.equal(await content.evaluate(el=>el.querySelector('.post-reader__text').getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),true);
-    assert.equal(await source.getAttribute('href'),'https://example.org/one');
+    assert.equal(await source.getAttribute('href'),'https://www.instagram.com/p/ExamplePost/');
     await detail.getByRole('button',{name:'Закрити'}).tap();
     assert.equal(await detail.count(),0);
     assert.equal(new URL(page.url()).hash,'#/dsns');
