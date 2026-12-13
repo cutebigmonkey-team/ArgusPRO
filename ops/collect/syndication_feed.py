@@ -23,6 +23,19 @@ INDEXES.update({'syndication-ki':'https://kyivindependent.com/',
                 'syndication-24tv':'https://24tv.ua/', 'syndication-tsn':'https://tsn.ua/'})
 
 
+# Supplemental discovery may prioritize at most two existing article slots.
+# Treat all remote values as untrusted, even on a private Appwrite table.
+SECONDARY = {
+    'syndication-24tv': r'https://24tv[.]ua/show24/[a-z0-9_-]{10,350}_n[0-9]{6,9}/?',
+    'syndication-ki': r'https://kyivindependent[.]com/[a-z0-9-]{18,280}/',
+}
+
+
+def supplemental_page(desk, url):
+    return (desk in SECONDARY and isinstance(url,str) and len(url)<=440
+            and bool(re.fullmatch(SECONDARY[desk],url)))
+
+
 def desk_targets(body, home, previous):
     """Only direct editorial permalinks from the registered publisher."""
     from bs4 import BeautifulSoup, SoupStrainer
@@ -141,7 +154,14 @@ def collect(source, previous, seconds):
     stop=time.monotonic()+min(22,seconds)
     seen=previous.get('embed_pages',[]) if previous.get('url')==home else []
     seen=[key for key in seen if isinstance(key,str) and re.fullmatch('[a-f0-9]{24}',key)][-512:]
+    candidates=source.get('_appwrite_pages')
+    extra=[]
+    if (isinstance(candidates,list) and not source.get('is_private') and source.get('enabled',True) is True
+            and any(p in ('instagram','x') and v for (p,_),v in profiles.items())):
+        extra=list(dict.fromkeys(url for url in candidates[:12]
+                                 if supplemental_page(source['id'],url) and digest(url) not in seen))[:2]
     items={}
+    extra_checked=0
     checked=0
     status='no_new_posts'
     complete=False
@@ -149,10 +169,11 @@ def collect(source, previous, seconds):
         body,final=reader.read(home)
         if final!=home:
             raise ValueError('unexpected_destination')
-        if home in reader.not_modified:
+        if home in reader.not_modified and not extra:
             return [],status,[{'tool':'publisher_syndication','posts':0,'status':status,
                                'articles_checked':0,'not_modified':True}],None
-        queue=targets(body,home,seen,datetime.now(timezone.utc))
+        regular=[] if home in reader.not_modified else targets(body,home,seen,datetime.now(timezone.utc))
+        queue=list(dict.fromkeys(extra+regular))
         for url in queue[:6]:
             if time.monotonic()+4>=stop:
                 if not checked:status='partial_results'
@@ -167,7 +188,10 @@ def collect(source, previous, seconds):
                 continue
             if final!=url:
                 raise ValueError('unexpected_destination')
+            if url in extra:extra_checked+=1
             for row in extract(page,final,profiles,indexed=True):
+                if url in extra and url not in regular and row['platform'] not in ('instagram','x'):
+                    continue
                 items.setdefault(row['canonical_key'],row)
             checked+=1
             seen.append(digest(url))
@@ -181,4 +205,5 @@ def collect(source, previous, seconds):
     if complete and (tags:=validators(reader.response_headers.get(home))):
         state={'url':home,'updated_at':now(),'embed_pages':seen[-512:],'desk_validators':tags}
     attempt={'tool':'publisher_syndication','posts':len(items),'status':status,'articles_checked':checked}
+    if extra:attempt['appwrite_articles_checked']=extra_checked
     return list(items.values()),status,[attempt],state

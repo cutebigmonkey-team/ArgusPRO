@@ -267,10 +267,14 @@ def run(w):
             def reader_environment(run_id):
                 return budget_pause.environment(w.collector_environment(run_id))
 
+            from appwrite_discovery import LinkInbox
+            appwrite_inbox=LinkInbox(w.emit)
+
             def start(sources, catchup=False, concurrency=1, lane='collector'):
                 from syndication_feed import attach
                 enabled_now={r['platform'] for r in shared['registry']['collectors'] if r['enabled']}
                 sources=attach(sources,shared['catalog'],enabled_now)
+                sources=appwrite_inbox.attach(sources,enabled_now,catchup)
                 return Child(sources, shared['state'], shared['registry'], reader_environment, w.OPS,
                              emit=child_event, catchup=catchup, concurrency=concurrency, lane=lane)
 
