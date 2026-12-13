@@ -78,13 +78,19 @@ class Limits:
 
 
 def public_feed_env(env, sources, catchup, lane):
-    """Only the scheduled live IG/X collector receives this provider credential."""
+    """Only an isolated, live, single-profile collector may use these credentials."""
     key = os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
     if (key and not catchup and lane=='public-profile' and len(sources)==1
             and env.get('ARGUS_CLOUD_PROVIDERS') == '1'
             and env.get('ARGUS_COLLECTOR_RUNTIME') == 'hostless'
-            and any(s.get('platform') in ('instagram','x') for s in sources)):
-        return {**env, 'ARGUS_BRIGHTDATA_KEY':key}
+            and sources[0].get('platform') in {'instagram','x','facebook'}
+            and sources[0]['platform'] in cloud_platforms()):
+        child = {**env, 'ARGUS_BRIGHTDATA_KEY':key}
+        for name in ('ARGUS_APIFY_TOKEN','ARGUS_SOURCE_ACTOR_TOKEN'):
+            child.pop(name,None)
+        if not sources[0].get('_snapshot_only') and 'ARGUS_BRIGHTDATA_QUOTA_KEY' in os.environ:
+            child['ARGUS_BRIGHTDATA_QUOTA_KEY']=os.environ['ARGUS_BRIGHTDATA_QUOTA_KEY'].strip()
+        return child
     return env
 
 
@@ -481,9 +487,9 @@ class Loop:
                 use_pace=(spec is idle_regular or lane=='browser-native-http' or not (
                     (browser_cloud and 'browser' in classes) or (other_cloud and 'regular' in classes)))
                 claim_platforms=platforms if isinstance(platforms,set) or platforms is None else set(platforms)
-                # A single isolated public profile in an existing regular slot.
+                # A single isolated public profile in an existing slot.
                 # No additional child, no API key in native or mixed batches.
-                profile=('instagram' if lane=='instagram' else 'x' if lane=='priority-social' else None)
+                profile={'instagram':'instagram','priority-social':'x','cloud-browser':'facebook'}.get(lane)
                 # Suppress only the identical empty claim for a few seconds.
                 # Include platform filters, phase and pacing mode in the key.
                 slot=(lane,None if platforms is None else frozenset(platforms),frozenset(excluded),use_pace)
@@ -497,7 +503,8 @@ class Loop:
                     from brightdata_live import INTERVALS
                     sources=self.schedule.claim(time.time(),limit=1,classes=classes,platforms={profile},
                                                 exclude_platforms=excluded,pace=True,public_profile=True)
-                    self._profile_next[profile]=now+(INTERVALS[profile]+5 if sources else 90)
+                    if not sources or not sources[0].get('_snapshot_only'):
+                        self._profile_next[profile]=now+(INTERVALS[profile]+5 if sources else 90)
                 profile_job=bool(sources)
                 if not sources:
                     sources=self.schedule.claim(time.time(),limit=limit,classes=classes,

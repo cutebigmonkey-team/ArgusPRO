@@ -1,4 +1,4 @@
-"""Pure transforms for individually authorized public Instagram and X profiles.
+"""Pure transforms for public Facebook pages, Instagram and X profiles.
 
 Contract: https://docs.brightdata.com/api-reference/scrapers/social-media-apis/
     instagram-posts-discover-by-url and twitter-profiles-collect-by-url.
@@ -11,8 +11,12 @@ from urllib.parse import urlencode
 
 from apify_instagram_pilot import _numeric, _stamp
 
-DATASETS = {'instagram': 'gd_lk5ns7kz21pck8jpis', 'x': 'gd_lwxmeb2u1cniijd7t4'}
+DATASETS = {'instagram': 'gd_lk5ns7kz21pck8jpis', 'x': 'gd_lwxmeb2u1cniijd7t4',
+            'facebook': 'gd_lkaxegm826bjpoo9m5'}
+FB_HOST = r'https://(?:www\.)?facebook\.com/'
+FB_NAME = r'[A-Za-z0-9_.-]{1,80}'
 PROFILE = {
+    'facebook': re.compile(FB_HOST + rf'(?:profile\.php\?id=([1-9][0-9]{{3,21}})|({FB_NAME})/?)'),
     'instagram': re.compile(r'https://(?:www\.)?instagram\.com/([A-Za-z0-9_.]{1,30})/?'),
     'x': re.compile(r'https://(?:www\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?'),
 }
@@ -22,7 +26,8 @@ STOP = ('error', 'errors', 'error_code', 'is_private', 'private', 'isPrivate', '
         'requires_login', 'requiresLogin', 'login_required', 'blocked', 'is_protected', 'protected',
         'isProtected', 'challenge_required', 'is_closed', 'isClosed', 'is_deleted', 'isDeleted')
 METRICS = {'likes': 'likes', 'num_comments': 'comments', 'video_view_count': 'views',
-           'reposts': 'shares', 'replies': 'comments', 'views': 'views'}
+           'reposts': 'shares', 'replies': 'comments', 'views': 'views',
+           'num_likes': 'likes', 'num_shares': 'shares'}
 
 
 def _public(row):
@@ -34,20 +39,27 @@ def _same(value, owner):
     return isinstance(value, str) and value.isascii() and value.lower() == owner
 
 
+def _owner(platform, value):
+    match = PROFILE[platform].fullmatch(value) if isinstance(value, str) else None
+    return next(part.lower() for part in match.groups() if part) if match else ''
+
+
 def _target(source, limit):
     from source_discovery import RESERVED
     if type(limit) is not int or limit < 1:
         raise ValueError('invalid_limit')
     if (not _public(source) or source.get('enabled', True) is not True
             or not isinstance(source.get('id'), str) or not source['id'].strip()
-            or source.get('platform') not in ('instagram', 'x') or not isinstance(source.get('url'), str)):
+            or source.get('platform') not in DATASETS or not isinstance(source.get('url'), str)):
         raise ValueError('invalid_source')
     platform = source['platform']
-    match = PROFILE[platform].fullmatch(source['url'])
-    owner = match[1].lower() if match else ''
+    owner = _owner(platform, source['url'])
     if (not owner or owner in RESERVED or owner in ('direct','tv','api','about','directory','challenge',
                                                     'checkpoint','web','notifications','messages')
-            or owner.startswith('.') or owner.endswith('.') or '..' in owner):
+            or owner.startswith('.') or owner.endswith('.') or '..' in owner
+            or (platform == 'facebook' and (owner.endswith('.php') or owner in {
+                'me','friends','events','marketplace','pages','people','profile','videos',
+                'photo','photos','posts','permalink','business','ads','groups','l.php'}))):
         raise ValueError('invalid_source')
     return platform, owner, min(limit, 3)
 
@@ -56,13 +68,61 @@ def prepare(source, limit=3):
     """Return one API URL and JSON-compatible payload without any credentials."""
     platform, owner, limit = _target(source, limit)
     params = dict(dataset_id=DATASETS[platform], include_errors='true', notify='false')
-    if platform == 'instagram':
+    if platform == 'facebook':
+        path = 'profile.php?id=' + owner if owner.isdigit() else owner
+        body = {'input': [{'url': 'https://www.facebook.com/' + path,
+                           'num_of_posts': limit, 'include_profile_data': False}],
+                'limit_per_input': limit}
+    elif platform == 'instagram':
         params.update(type='discover_new', discover_by='url')
         body = {'input': [{'url': f'https://www.instagram.com/{owner}/', 'num_of_posts': limit}],
                 'limit_per_input': limit}
     else:
         body = {'input': [{'url': f'https://x.com/{owner}', 'max_number_of_posts': 3}]}
     return 'https://api.brightdata.com/datasets/v3/trigger?' + urlencode(params), body
+
+
+def _verified_video(row, pid, video_id):
+    # Facebook can give the video and its containing story different IDs.
+    # Require proof of both from this same record. Never open attachment URLs.
+    media = row.get('attachments')
+    return (str(row.get('shortcode')) == pid and isinstance(media, list) and len(media)==1
+            and _public(media[0]) and media[0].get('type')=='Video'
+            and str(media[0].get('id'))==video_id)
+
+
+def _facebook_identity(owner, row, pid):
+    # The API returns the actual author's user_url and a separate post URL.
+    # Never use the request URL as author proof. Drop tracking and album data.
+    from social_links import identity
+    author = _owner('facebook', row.get('user_url'))
+    if not author or author != owner:
+        return None
+    if owner.isdigit() and str(row.get('profile_id')) != owner:
+        return None
+    if not owner.isdigit() and row.get('profile_handle') and not _same(row['profile_handle'], owner):
+        return None
+    if 'page_url' in row and row['page_url'] and _owner('facebook', row['page_url']) != owner:
+        return None
+    value = row.get('url')
+    if not isinstance(value, str) or len(value) > 512:
+        return None
+    link = re.fullmatch(FB_HOST + rf'({FB_NAME})/(posts|videos)/(pfbid[A-Za-z0-9]{{10,160}}|[1-9][0-9]{{0,21}})/?', value)
+    if link:
+        if not _same(link[1],owner):
+            return None
+        if link[3].isdigit() and link[3]!=pid and not (
+                link[2]=='videos' and _verified_video(row,pid,link[3])):
+            return None
+    else:
+        photo = re.fullmatch(FB_HOST + r'photo(?:\.php|/?)\?fbid=([0-9]+)(?:&set=a\.[0-9]+)?', value)
+        reel = re.fullmatch(FB_HOST + r'reel/([0-9]+)/?', value)
+        if not (photo or reel) or ((photo or reel)[1]!=pid and not (
+                reel and _verified_video(row,pid,reel[1]))):
+            return None
+    ref = identity(value)
+    if ref and ref['platform']=='facebook':
+        return ref['canonical_key'], ref['url']
 
 
 def _identity(platform, owner, row):
@@ -76,13 +136,14 @@ def _identity(platform, owner, row):
         return None
     if row.get('profile_url') is not None:
         link = row['profile_url']
-        profile = PROFILE[platform].fullmatch(link) if isinstance(link, str) else None
-        if not profile or not _same(profile[1], owner):
+        if _owner(platform, link) != owner:
             return None
     value = row.get('post_id')
     if type(value) not in (str, int) or not re.fullmatch(r'[1-9][0-9]{0,21}', str(value)):
         return None
     pid = str(value)
+    if platform == 'facebook':
+        return _facebook_identity(owner, row, pid)
     if platform == 'instagram':
         url = row.get('url')
         ref = IG.fullmatch(url) if isinstance(url, str) else None
@@ -102,7 +163,7 @@ def _rows(platform, owner, data):
     for profile in data:
         if not _public(profile):
             continue
-        if platform == 'instagram':
+        if platform != 'x':
             yield profile
             continue
         ref = PROFILE['x'].fullmatch(profile['url']) if isinstance(profile.get('url'), str) else None
@@ -132,20 +193,22 @@ def normalize(source, data, now, floor, limit=3):
             continue
         identity = _identity(platform, owner, row)
         stamp = _stamp(row.get('date_posted'))
-        text = row.get('description')
+        text = row.get('content' if platform=='facebook' else 'description')
         if (not identity or not stamp or stamp > now or (floor is not None and stamp < floor)
                 or not isinstance(text, str) or not text.strip() or len(text) > 100000
                 or re.search(r'[\x00\ud800-\udfff]', text)):
             continue
         key, url = identity
         if key in items:
-            if stamp != items[key][0]:
+            if stamp != items[key][0] or str(row['post_id']) != items[key][1]['platform_post_id']:
                 ambiguous.add(key)
             continue
         item = post(source, key, url, text.strip(), stamp.isoformat())
         # Profile excerpts alone cannot attest a full text for downstream analysis.
         item.update(platform_post_id=str(row['post_id']), provider='brightdata',
                     tool='brightdata', capture_mode='brightdata_profile', text_may_be_truncated=True)
+        if platform == 'facebook':
+            item['facebook_story_id'] = str(row['post_id'])
         counts = {name: row[field] for field, name in METRICS.items()
                   if type(row.get(field)) is int and 0 <= row[field] <= 10**12}
         if counts:

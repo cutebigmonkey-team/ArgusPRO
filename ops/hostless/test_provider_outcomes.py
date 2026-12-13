@@ -5,6 +5,15 @@ from provider_outcomes import ProviderOutcomes
 
 
 class ProviderOutcomesTests(unittest.TestCase):
+    def test_brightdata_denials_are_phase_scoped_and_redacted(self):
+        rollup=ProviderOutcomes()
+        phases=['quota_forbidden','submit_unauthorized','progress_forbidden','download_forbidden']
+        rollup.observe('facebook',{'platform':'facebook','attempts':[
+            {'tool':'brightdata','status':code,'batch_size':1} for code in phases+['quota_forbidden_private']]})
+        row,=rollup.take()
+        self.assertEqual(row['outcomes'],dict.fromkeys(phases+['other'],1))
+        self.assertNotIn('private',json.dumps(row))
+
     def test_real_denial_only_pauses_its_platform_and_never_self_extends(self):
         from provider_outcomes import BudgetPause
         clock=[100]

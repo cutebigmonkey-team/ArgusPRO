@@ -17,6 +17,7 @@ FREE = dict(is_enabled=True, included_credits=5000, left_credits=100, used_credi
 IG = dict(id='ig', name='24 Канал', platform='instagram', origin='general',
           url='https://www.instagram.com/24tvua')
 X = dict(id='tw', name='Укрінформ', platform='x', origin='general', url='https://x.com/ukrinform')
+FB = dict(id='fb', name='Desk', platform='facebook', origin='general', url='https://www.facebook.com/press')
 AUTH = 'fixture-key-0123456789'
 CREDITS_URL = 'https://api.brightdata.com/trials/free_tier'
 
@@ -44,7 +45,9 @@ class BrightDataGate(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 self.assertEqual(sum(pool.map(lambda _: live.reserve('instagram',start), range(8))),1)
             self.assertTrue(live.reserve('x',start))
-            for platform, delay in (('instagram',1800),('x',3600)):
+            self.assertTrue(live.reserve('facebook',start))
+            self.assertEqual(sum(86400//period for period in live.INTERVALS.values()),120)
+            for platform, delay in (('instagram',1800),('x',3600),('facebook',1800)):
                 self.assertFalse(live.reserve(platform,start-1))
                 self.assertFalse(live.reserve(platform,start+delay-1))
                 self.assertTrue(live.reserve(platform,start+delay))
@@ -147,12 +150,39 @@ class BrightDataRead(unittest.TestCase):
                 rows,status = self.read(source)
                 self.assertEqual((status,[r['canonical_key'] for r in rows]),('ok',[expected]))
                 self.assertEqual(self.fetch.call_count,2)
-                for call,(url,body) in zip(self.fetch.call_args_list,[(CREDITS_URL,None),prepare(source,2)]):
+                for call,(url,body) in zip(self.fetch.call_args_list,[(CREDITS_URL,None),prepare(source,1)]):
                     self.assertEqual(call.args[:3],(AUTH,url,body))
                     self.assertNotIn(AUTH,url)
                     timeout = call.args[3] if len(call.args)>3 else call.kwargs['timeout']
                     self.assertGreater(timeout,0)
                     self.assertLessEqual(timeout,55)
+
+    def test_separate_quota_key_only_reaches_credit_check_and_never_a_snapshot(self):
+        quota='fixture-allowance-only-secret'
+        post=dict(user_url=FB['url'],url=FB['url']+'/posts/985',post_id='985',
+                  content='Hello',date_posted=self.recent)
+        self.fetch.side_effect=[FREE,{'snapshot_id':'sd_123456789'},{'status':'ready'},[post]]
+        with patch.object(live.time,'sleep'):
+            rows,status=live.read(FB, AUTH, time.monotonic()+66, quota_key=quota)
+        self.assertEqual((status,rows[0]['canonical_key']),('ok','facebook:985'))
+        self.assertNotIn(quota,str(rows))
+        self.assertEqual(self.fetch.call_args_list[0].args[:3],(quota,CREDITS_URL,None))
+        self.assertEqual([c.args[0] for c in self.fetch.call_args_list[1:]],[AUTH]*3)
+        self.assertEqual(self.fetch.call_args_list[1].args[2]['limit_per_input'],1)
+
+    def test_fail_closed_on_quota_denial_and_distinguish_scraper_denial(self):
+        self.assertEqual(live.read(FB,AUTH,time.monotonic()+66,quota_key=''),([], 'quota_unconfigured'))
+        self.fetch.assert_not_called()
+        sid='sd_testfixture'
+        for phase,endpoint,replies in (
+            ('quota',CREDITS_URL,[]),('submit',prepare(FB,1)[0],[FREE]),
+            ('progress',live.API+'progress/'+sid,[FREE,{'snapshot_id':sid}]),
+            ('download',live.API+'snapshot/'+sid+'?format=json',[FREE,{'snapshot_id':sid},{'status':'ready'}])):
+            self.fetch.reset_mock()
+            self.fetch.side_effect=[*replies,HTTPError(endpoint,403,AUTH,{},None)]
+            with patch.object(live.time,'sleep'):
+                self.assertEqual(self.read(FB),([],phase+'_forbidden'))
+            self.assertEqual(len(replies)+1,self.fetch.call_count)
 
     def test_collects_one_async_result_without_restarting_or_following_redirects(self):
         sid='sd_examplefixture'

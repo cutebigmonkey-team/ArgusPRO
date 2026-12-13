@@ -949,8 +949,12 @@ async def run(args):
     from x_api import collect as collect_x_api, target as x_target
     x_bearer = os.environ.pop('ARGUS_X_BEARER_TOKEN', None)
     profile_key = os.environ.pop('ARGUS_BRIGHTDATA_KEY', None)
+    quota_key = os.environ.pop('ARGUS_BRIGHTDATA_QUOTA_KEY', None)
     isolate_platform_tokens()
     actor_token = os.environ.pop('ARGUS_SOURCE_ACTOR_TOKEN', None) or os.environ.pop('ARGUS_APIFY_TOKEN', None)
+    if profile_key:
+        # A public-profile slot must never start an extra paid actor.
+        actor_token = None
     crawlee_token = os.environ.pop('ARGUS_CRAWLEE_CLOUD_TOKEN', None)
     tinyfish = TinyFetch()
     if 'ARGUS_TINYFISH_FREE_URLS_PER_RUN' in os.environ:
@@ -1109,7 +1113,7 @@ async def run(args):
             profile_pending=False
             profile_status=None
             if (profile_key and can_request and not (prepared or use_x_api or primary_result)
-                    and source['platform'] in ('instagram','x') and source['id'] not in free_reads
+                    and source['platform'] in ('facebook','instagram','x') and source['id'] not in free_reads
                     and depth.live_polling() and since is None and source_valid(source)
                     and not source.get('resolve_archived_publisher')
                     and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless'):
@@ -1118,13 +1122,14 @@ async def run(args):
                     from brightdata_live import pending as pending_profile, read as read_profile
                     profile_rows, profile_status = await asyncio.to_thread(
                         read_profile, source, profile_key, depth.source_deadline.get(),
-                        progress.get('social_archive_head'))
+                        progress.get('social_archive_head'), quota_key=quota_key)
                     profile_attempt = {'tool':'brightdata','status':profile_status,
                                        'batch_size':1,'posts':len(profile_rows)}
                     profile_pending=(profile_status=='provider_pending' or
                                      (not profile_rows and bool(pending_profile(source,profile_key))))
             if (profile_rows or profile_pending or source.get('_snapshot_only')
-                    or profile_status in ('http_429','http_503')):
+                    or profile_status in ('http_429','http_503')
+                    or (profile_status or '').endswith(('_forbidden','_unauthorized'))):
                 # An in-flight profile is neither a successful empty check nor
                 # a reason to launch a second provider after its deadline. A
                 # transport failure may leave a valid ticket for a later GET.
@@ -1423,7 +1428,7 @@ async def run(args):
                     async with semaphore:
                         sid=source['id']
                         timeout=source_time_budget(args,source['platform'])
-                        if profile_key and depth.live_polling() and source['platform'] in ('instagram','x') and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
+                        if profile_key and depth.live_polling() and source['platform'] in ('facebook','instagram','x') and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless':
                             # One isolated job can outlast the normal page read. The supervisor
                             # still enforces its 210s child deadline and the normal lease.
                             timeout=155
@@ -1592,7 +1597,7 @@ async def run(args):
         for s in ready:
             if s.get('_free_probe_until') and s['platform'] in ('facebook','instagram'):
                 recovering[s['platform']].append(s)
-            elif (depth.live_polling() and s['platform'] in ('facebook','vk')
+            elif (not profile_key and depth.live_polling() and s['platform'] in ('facebook','vk')
                   and not s.get('resolve_archived_publisher')
                   and _skip_local_browser(s['platform'],crawlee_token,actor_token)):
                 from cloud_provider_chain import applies,platform_mode,actor_id

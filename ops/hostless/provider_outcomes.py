@@ -26,6 +26,10 @@ _CATEGORIES={
     'http_500':'transport_error','http_502':'transport_error','http_503':'transport_error',
     'http_504':'transport_error',
 }
+_PROFILE_DENIALS=frozenset(
+    f'{phase}_{reason}' for phase in ('quota','submit','progress','download')
+    for reason in ('unauthorized','forbidden')
+) | {'quota_unconfigured'}
 
 
 class BudgetPause:
@@ -82,6 +86,8 @@ class ProviderOutcomes:
                 'cohort_max_normalized_posts':0,'cohort_max_normalized_embedded_comments':0,
             })
             category=_CATEGORIES.get(raw_status,'other')
+            if tool=='brightdata' and raw_status in _PROFILE_DENIALS:
+                category=raw_status
             row['outcomes'][category]+=1
             # Keep legacy totals unchanged. Only these two receipt codes are safe
             # to emit. A generic denial cannot distinguish daily pacing from quota.

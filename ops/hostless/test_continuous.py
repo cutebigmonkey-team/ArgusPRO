@@ -54,6 +54,53 @@ class Job:
 
 
 class CollectorLaneFairnessTests(unittest.TestCase):
+    def test_quota_credential_only_reaches_isolated_live_submission(self):
+        from continuous import public_feed_env
+        from worker import collector_environment
+        env={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_COLLECTOR_RUNTIME':'hostless',
+             'ARGUS_APIFY_TOKEN':'actor','ARGUS_SOURCE_ACTOR_TOKEN':'actor'}
+        keys={'ARGUS_BRIGHTDATA_KEY':'fixture','ARGUS_BRIGHTDATA_QUOTA_KEY':'only-credits'}
+        with patch.dict(os.environ,{**env,**keys},clear=True):
+            self.assertFalse(set(keys)&set(collector_environment('test')))
+            for platform in ('facebook','instagram','x'):
+                sources=[{'platform':platform}]
+                child=public_feed_env(env,sources,False,'public-profile')
+                self.assertTrue(keys.items()<=child.items())
+                self.assertNotIn('ARGUS_APIFY_TOKEN',child)
+                self.assertNotIn('ARGUS_SOURCE_ACTOR_TOKEN',child)
+                for rows,history,lane in ((sources,True,'public-profile'),(sources*2,False,'public-profile'),
+                                          (sources,False,'collector'),([{'platform':'vk'}],False,'public-profile')):
+                    self.assertIs(public_feed_env(env,rows,history,lane),env)
+                sources[0]['_snapshot_only']=True
+                child=public_feed_env(env,sources,False,'public-profile')
+                self.assertNotIn('ARGUS_BRIGHTDATA_QUOTA_KEY',child)
+                self.assertIn('ARGUS_BRIGHTDATA_KEY',child)
+
+    def test_facebook_uses_one_existing_browser_slot_without_a_second_lease(self):
+        db=sqlite3.connect(':memory:')
+        db.row_factory=sqlite3.Row
+        self.addCleanup(db.close)
+        schedule=ScheduleStore(db,sqlite=True)
+        schedule.sync({'sources':[dict(id='fb',platform='facebook',url='https://facebook.com/desk')]},
+                      {},{'facebook'})
+        start=Mock(side_effect=lambda sources,**kw: Job(sources,ready=False))
+        pending=Mock()
+        pending.prepare.return_value=None
+        loop=Loop(schedule=schedule,pending=pending,start=start,deliver=Mock(),assemble=Mock(),
+                  guard=Mock(),emit=Mock(),clock=lambda:0)
+        self.addCleanup(loop.close)
+        with patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'facebook',
+                        'ARGUS_CRAWLEE_CLOUD_BASE_URL':'https://oracle.example',
+                        'ARGUS_CRAWLEE_CLOUD_TOKEN':'fixture','ARGUS_BRIGHTDATA_KEY':'fixture'}), \
+             patch('memory.pressure_level',return_value=('ok',{})):
+            loop.tick()
+            loop.tick()
+            start.assert_called_once()
+            self.assertEqual(start.call_args.kwargs['lane'],'public-profile')
+            self.assertFalse(start.call_args.kwargs['catchup'])
+            self.assertEqual(list(loop.jobs),['cloud-browser'])
+            self.assertEqual(len(start.call_args.args[0]),1)
+
     def test_existing_fast_slot_prioritizes_live_before_history(self):
         schedule=Mock(spool_bytes=lambda:0)
         schedule.claim.side_effect=lambda *a,**k: ([{'platform':'max'},{'platform':'rutube'}]

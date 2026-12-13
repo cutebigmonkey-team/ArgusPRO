@@ -69,6 +69,35 @@ class LivePrimaryBatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([a['tool'] for a in row['attempts']],['brightdata'])
                 self.reserve.assert_not_called()
 
+    async def test_facebook_profile_uses_the_isolated_reader_before_primary_batches(self):
+        import brightdata_live as profiles
+        source=self.fb[0]
+        post=run.post(source,'facebook:456',source['url']+'/posts/456/','text',run.now())
+        with patch.dict(os.environ,{'ARGUS_BRIGHTDATA_KEY':'fixture',
+                                     'ARGUS_BRIGHTDATA_QUOTA_KEY':'fixture-quota'}), \
+             patch.object(profiles,'read',return_value=([post],'ok')) as read:
+            row=(await self.poll([source]))['first']['record']
+            self.assertEqual(row['canonical_keys'],['facebook:456'])
+            self.assertEqual(read.call_args.kwargs,{'quota_key':'fixture-quota'})
+            self.assertEqual([a['tool'] for a in row['attempts']],['brightdata'])
+            self.assertNotIn('fixture-quota',str(row))
+            self.assertNotIn('ARGUS_BRIGHTDATA_QUOTA_KEY',os.environ)
+        self.actor.assert_not_called()
+        self.reserve.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_billing_denial_is_not_an_empty_success_or_a_paid_fallback(self):
+        import brightdata_live as profiles
+        with patch.dict(os.environ,{'ARGUS_BRIGHTDATA_KEY':'fixture'}), \
+             patch.object(profiles,'read',return_value=([],'quota_forbidden')), \
+             patch.object(run,'collect_source') as other:
+            row=(await self.poll(self.fb[:1]))['first']['record']
+            self.assertEqual(row['status'],'partial_results')
+            self.assertEqual(row['attempts'][0]['status'],'quota_forbidden')
+            self.assertEqual(row['canonical_keys'],[])
+            other.assert_not_called()
+        self.reserve.assert_not_called()
+
     async def test_ordinary_profile_failure_without_a_ticket_preserves_existing_reader(self):
         import brightdata_live as profiles
         source=dict(id='desk',platform='x',url='https://x.com/newsdesk',_lease_token='desk')
