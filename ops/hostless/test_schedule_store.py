@@ -201,6 +201,30 @@ class DurableSchedule(unittest.TestCase):
         self.assertEqual([s['id'] for s in claim(1003)],['1'])
         self.assertFalse(claim(1006))
 
+    def test_freshly_due_single_lease_only_and_no_early_or_unapproved_selection(self):
+        from unittest.mock import patch
+        for platform,domain,kind in [('facebook','facebook.com','browser'),
+                                     ('instagram','instagram.com','regular'),('x','x.com','regular')]:
+            sources=[dict(source(i,platform),url='https://'+domain+'/news'+str(i)) for i in range(3)]
+            self.queue.sync({'sources':sources},{},{platform})
+            self.queue.execute('UPDATE runtime_schedule SET next_check_at=2000')
+            opts=dict(limit=3,platforms={platform},classes={kind},profile_if_first={platform})
+            with patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':platform},clear=True):
+                self.assertFalse(self.queue.claim(1999,**opts))
+                turn,=self.queue.claim(2000,**opts)
+                self.assertTrue(turn.get('_profile_turn'))
+                rest=self.queue.claim(2000,**opts)
+                self.assertTrue(rest)
+                self.assertFalse(any(s.get('_profile_turn') for s in rest))
+                self.assertNotIn(turn['id'],[s['id'] for s in rest])
+                self.queue.release_sources([turn,*rest])
+            with patch.dict('os.environ',{'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_CLOUD_PLATFORMS':'vk'},clear=True):
+                native=self.queue.claim(2100,**opts)
+                self.assertTrue(native)
+                self.assertFalse(any(s.get('_profile_turn') for s in native))
+                self.queue.release_sources(native)
+
+
     def test_durable_profile_budget_does_not_block_a_due_snapshot_read(self):
         from unittest.mock import patch
         import brightdata_live

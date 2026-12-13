@@ -5,6 +5,17 @@ from provider_outcomes import ProviderOutcomes
 
 
 class ProviderOutcomesTests(unittest.TestCase):
+    def test_profile_rejections_emit_only_known_names_and_bounded_counts(self):
+        rollup=ProviderOutcomes()
+        attempt={'tool':'brightdata','status':'partial_results','batch_size':1,
+                 'row_rejections':{'before_cutoff':2,'identity_unconfirmed':3,'secret_url':1,
+                                   'text_unavailable':True,'profile_mismatch':10001}}
+        rollup.observe('instagram',{'platform':'instagram','attempts':[attempt,attempt]})
+        row,=rollup.take()
+        self.assertEqual(row['row_rejections'],{'before_cutoff':4,'identity_unconfirmed':6})
+        self.assertEqual(row['outcomes'],{'inconclusive':2})
+        self.assertNotIn('secret_url',json.dumps(row))
+
     def test_brightdata_denials_are_phase_scoped_and_redacted(self):
         rollup=ProviderOutcomes()
         phases=['quota_forbidden','submit_unauthorized','progress_forbidden','download_forbidden']

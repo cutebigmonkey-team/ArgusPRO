@@ -78,7 +78,7 @@ class LivePrimaryBatchTests(unittest.IsolatedAsyncioTestCase):
              patch.object(profiles,'read',return_value=([post],'ok')) as read:
             row=(await self.poll([source]))['first']['record']
             self.assertEqual(row['canonical_keys'],['facebook:456'])
-            self.assertEqual(read.call_args.kwargs,{'quota_key':'fixture-quota'})
+            self.assertEqual(read.call_args.kwargs,{'quota_key':'fixture-quota','rejected':{}})
             self.assertEqual([a['tool'] for a in row['attempts']],['brightdata'])
             self.assertNotIn('fixture-quota',str(row))
             self.assertNotIn('ARGUS_BRIGHTDATA_QUOTA_KEY',os.environ)
@@ -95,6 +95,19 @@ class LivePrimaryBatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row['status'],'partial_results')
             self.assertEqual(row['attempts'][0]['status'],'quota_forbidden')
             self.assertEqual(row['canonical_keys'],[])
+            other.assert_not_called()
+        self.reserve.assert_not_called()
+
+    async def test_profile_row_restriction_is_counted_without_escalation(self):
+        import brightdata_live as profiles
+        def restricted(*args,**kwargs):
+            kwargs['rejected']['restricted_or_error']=1
+            return [],'partial_results'
+        with patch.dict(os.environ,{'ARGUS_BRIGHTDATA_KEY':'fixture'}), \
+             patch.object(profiles,'read',side_effect=restricted),patch.object(run,'collect_source') as other:
+            row=(await self.poll(self.fb[:1]))['first']['record']
+            self.assertEqual(row['status'],'partial_results')
+            self.assertEqual(row['attempts'][0]['row_rejections'],{'restricted_or_error':1})
             other.assert_not_called()
         self.reserve.assert_not_called()
 
