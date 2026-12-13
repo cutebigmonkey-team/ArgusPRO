@@ -142,7 +142,8 @@ def telegram(source, limit):
 
 def telegram_html(source,limit,body):
     channel=urllib.parse.urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
-    soup=BeautifulSoup(body,'html.parser'); items=[]
+    soup=body if isinstance(body,BeautifulSoup) else BeautifulSoup(body,'html.parser')
+    items=[]
     for node in soup.select('.tgme_widget_message[data-post]'):
         identity=node.get('data-post','')
         if not re.fullmatch(re.escape(channel)+r'/\d+',identity,re.I): continue
@@ -592,6 +593,31 @@ async def collect_source(browser,source,limit,media_fallback=False,*,actor_token
                 if cloud_status in cloud[1] or cloud_status.startswith('robots_'):
                     return list(merged.values()), cloud_status, attempts
                 fresh = _tiktok_embed_evidence(list(merged.values()), head, dt.datetime.now(dt.timezone.utc)) == 'fresh'
+                # One public HTML check when a prior embed was stale and
+                # the free reader did not supply a usable publication. Never
+                # try another route on an access, quota or retry signal.
+                benign={'ok','partial_results','no_public_posts','no_new_posts','public_post_markup_not_exposed'}
+                if (not fresh and not cloud_items and cloud_status in benign and cloud_attempts
+                        and all(a.get('status') in benign and not a.get('retry_after') and not a.get('errors')
+                                for a in cloud_attempts)
+                        and os.getenv('ARGUS_COLLECTOR_RUNTIME')=='hostless'
+                        and os.getenv('ARGUS_ANONYMOUS_ONLY')=='1'
+                        and deadline-time.monotonic()>=15):
+                    from public_embeds import read_tiktok_profile
+                    try:
+                        async with asyncio.timeout(min(16,deadline-time.monotonic()-3)):
+                            additional=await asyncio.to_thread(read_tiktok_profile,source,limit)
+                        attempts.append({'tool':'tiktok_profile_http','status':'ok' if additional else 'partial_results',
+                                         'posts':len(additional)})
+                        for row in additional:
+                            key=row['canonical_key']
+                            merged[key]=merge_observations(merged.get(key),row)
+                        fresh=_tiktok_embed_evidence(list(merged.values()),head,dt.datetime.now(dt.timezone.utc))=='fresh'
+                    except Exception as error:
+                        outcome=error_code(error)
+                        attempts.append({'tool':'tiktok_profile_http','status':outcome,'posts':0})
+                        if outcome in stops or outcome.startswith('robots_') or outcome=='http_503':
+                            return list(merged.values()),outcome,attempts
                 return list(merged.values()), 'ok' if fresh else 'partial_results', attempts
     incomplete_instagram = platform == 'instagram' and not items and status in (
         'partial_results', 'stale_feed_only', 'public_post_markup_not_exposed')
@@ -1154,7 +1180,7 @@ async def run(args):
                 try:
                     if not source_valid(source): raise ValueError('invalid_source')
                     cursor=cursors.get(source['id'],{})
-                    native = (lambda s,body,limit: telegram_html(s,limit,body)) if incremental or backfill else None
+                    native = telegram_html if incremental or backfill else None
                     def read_page(url):
                         if '?' not in url and source['id'] in head_errors:raise ValueError(head_errors[source['id']])
                         if '?' not in url and source['id'] in head_cache:return head_cache[source['id']]
@@ -1185,6 +1211,8 @@ async def run(args):
                 items,status,attempts,update=await asyncio.to_thread(collect_feed,source,cursor if cursor.get('url')==source['url'] else {},
                     window_hours=0 if backfill else hours or 48,max_pages=page_budget,max_posts=post_budget,seconds=seconds)
                 if update: state_updates[source['id']]={**update,'based_on':cursor.get('updated_at')}
+                if any(p.get('platform')!=source['platform'] for p in items):
+                    can_request=False  # Never enrich a newsroom observation through a social provider.
             elif (incremental or backfill) and source['platform']=='youtube':
                 from youtube_history import collect as collect_youtube
                 cursor=cursors.get(source['id'],{})
@@ -1325,7 +1353,8 @@ async def run(args):
                 all_posts[key]=merge_observations(all_posts.get(key),item)
             record={'source_id':str(source.get('id','')),'name':source.get('name',''),'url':source['url'],
                     'platform':source['platform'],'status':status,'posts':len(items),'seconds':round(time.monotonic()-begin,2),'attempts':attempts}
-            latest = max((p for p in items if p.get('published_at') and not p.get('published_at_is_estimated')),
+            latest = max((p for p in items if p.get('platform')==source['platform']
+                          and p.get('published_at') and not p.get('published_at_is_estimated')),
                          key=lambda p: instant(p['published_at']), default=None)
             record['latest_published_at'] = latest['published_at'] if latest else None
             if latest:

@@ -28,6 +28,7 @@ LOCAL_ONLY = frozenset({
     'unsupported', 'invalid_source', 'not_configured', 'actor_not_configured',
     'budget_exhausted', 'usd_budget_exhausted', 'source_interval',
     'usage_unavailable', 'not_applicable', 'skipped', 'deferred_budget',
+    'provider_budget_hold', 'budget_ledger_unavailable', 'skipped_platform_policy',
     'deferred_rate_limit', 'not_due', 'disabled_by_registry',
 })
 

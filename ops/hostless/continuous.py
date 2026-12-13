@@ -196,6 +196,7 @@ class Loop:
         self.jobs={};self.future=None;self.item=None;self.kind=None
         self._admission_turn=0;self._served={};self._idle_regular_after=0
         self._profile_next={}
+        self._empty_until={}
         self._history_turn={}
         self._overdue={}
         self._telegram_ready=0
@@ -421,6 +422,15 @@ class Loop:
             if idle_regular is not None:lanes.append(idle_regular)
             light_backlog=sum(self._overdue.get(p,0) for p in
                 ('telegram','youtube','max','rutube','yandex','mailru','rss'))>=MAX_SPOOL//MAX_RESULT
+            # Stay serial at warning pressure. A second HTTP check in
+            # the same process saves an interpreter startup, never a lease.
+            # Require a full light-reader reserve plus room for two results.
+            used=_measured.get('container_bytes')
+            ceiling=_measured.get('container_limit_bytes')
+            reuse=(mem_level=='warn' and light_backlog and not spool_hot
+                   and isinstance(used,int) and isinstance(ceiling,int) and 0<used<ceiling
+                   and min(ceiling,memory_mod.DEFAULT_BUDGET_BYTES)-used
+                       >=memory_mod.LIGHT_RESERVE_BYTES+2*MAX_RESULT)
             for spec in lanes:
                 lane,classes,limit,platforms,excluded=spec
                 job_slot='cloud-browser' if lane=='browser-native-http' else lane
@@ -434,11 +444,14 @@ class Loop:
                 if group=='telegram':
                     peers=[j for k,j in self.jobs.items() if k.startswith('telegram-')]
                     if now<self._telegram_ready or any(len(j.sources)>1 for j in peers):continue
-                    if boost and self._overdue.get('telegram',0)>=6:
+                    if (boost or reuse) and self._overdue.get('telegram',0)>=6:
                         if peers or any(any(s.get('platform')=='telegram' for s in j.sources)
                                         for k,j in self.jobs.items() if k.startswith('fast-')):continue
                         telegram_batch=True
-                        limit=3
+                        limit=2 if reuse else 3
+                elif group=='fast' and reuse and sum(self._overdue.get(p,0)>0 for p in
+                        ('youtube','max','rutube','yandex','mailru','rss'))>=2:
+                    limit=2
                 elif group=='fast' and boost and sum(self._overdue.get(p,0)>0 for p in
                         ('youtube','max','rutube','yandex','mailru','rss'))>=3:
                     limit=3
@@ -471,6 +484,10 @@ class Loop:
                 # A single isolated public profile in an existing regular slot.
                 # No additional child, no API key in native or mixed batches.
                 profile=('instagram' if lane=='instagram' else 'x' if lane=='priority-social' else None)
+                # Suppress only the identical empty claim for a few seconds.
+                # Include platform filters, phase and pacing mode in the key.
+                slot=(lane,None if platforms is None else frozenset(platforms),frozenset(excluded),use_pace)
+                if now<self._empty_until.get(slot,0):continue
                 sources=[]
                 if (profile and profile in allow and profile in (claim_platforms or ())
                         and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1' and mem_level in {'ok','warn'}
@@ -486,7 +503,10 @@ class Loop:
                     sources=self.schedule.claim(time.time(),limit=limit,classes=classes,
                                                 platforms=claim_platforms,exclude_platforms=excluded,pace=use_pace,
                                                 **({'telegram_batch':True} if telegram_batch else {}))
+                if not sources and light_backlog and lane in {'instagram','other','priority-social'}:
+                    self._empty_until[slot]=now+3
                 if sources:
+                    self._empty_until.pop(slot,None)
                     from catchup import catchup_for_lane
                     if len(sources)==1 and sources[0].get('_snapshot_only') and sources[0]['platform'] in allow:
                         profile_job=True

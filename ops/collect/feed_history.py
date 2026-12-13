@@ -196,6 +196,12 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     items = {}
     pages = []
     samples = []
+    observations={}
+    embeds={}
+    if source.get('_embed_profiles'):
+        from syndication_feed import editorial_feed
+        from publisher_syndication import _profiles,extract
+        if editorial_feed(source):embeds=_profiles(source['_embed_profiles'])
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours) if window_hours else datetime.min.replace(tzinfo=timezone.utc)
     status = 'ok'
     head = source['url']
@@ -281,6 +287,29 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                         if link.get('rel') == 'next' and link.get('href')][:1]
             fresh = [p for p in rows if not p.get('published_at') or instant(p['published_at']) >= cutoff]
             items.update((p['canonical_key'], p) for p in fresh)
+            # Reuse only the signed-off public newsroom response. No social
+            # request or extra lease, no independent profile check credited.
+            if embeds and len(items)<max_posts and time.monotonic()<deadline:
+                pages_to_read=[(body,final)] if not parsed.version else []
+                if parsed.version:
+                    for entry in parsed.entries[:30]:
+                        link=urljoin(final,entry.get('link') or '')
+                        if not entry.get('link') or not crawl.allowed(link):continue
+                        content=entry.get('content')
+                        blocks=[c.get('value') for c in content[:2] if isinstance(c,dict)] if isinstance(content,list) else []
+                        for block in blocks[:2]+[entry.get('summary')]:
+                            if isinstance(block,str) and 0<len(block)<=200000 and '<' in block:
+                                pages_to_read.append((block,link))
+                for raw,link in pages_to_read:
+                    if time.monotonic()>=deadline or len(observations)>=max_posts:break
+                    try:
+                        extra=extract(raw,link,embeds,indexed=True)
+                    except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
+                        continue
+                    for p in extra:
+                        if len(observations)>=max_posts:break
+                        if p.get('published_at') and instant(p['published_at'])<cutoff:continue
+                        observations.setdefault(p['canonical_key'],p)
             from candidate_audit import reject
             for row in rows:
                 if row.get('published_at') and instant(row['published_at'])<cutoff:
@@ -331,4 +360,12 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                'remaining_pages':len(pending)}
     if deferred or gone:
         attempt.update(deferred_missing_pages=len(deferred),gone_pages=gone)
-    return list(items.values()), status, [attempt], checkpoint
+    # Only the feed owns its checkpoint and page budget. Prefer all of its
+    # articles over observations, including on later continuation pages.
+    output=list(items.values())
+    if observations and len(output)<max_posts:
+        extra=list(observations.values())[:max_posts-len(output)]
+        output.extend(extra)
+        return output,status,[attempt,{'tool':'publisher_embed','status':'ok','posts':len(extra),
+                                      'keys':[p['canonical_key'] for p in extra]}],checkpoint
+    return output, status, [attempt], checkpoint

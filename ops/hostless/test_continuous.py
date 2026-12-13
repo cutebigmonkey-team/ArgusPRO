@@ -610,6 +610,27 @@ class ContinuousTests(unittest.TestCase):
             self.assertEqual(len(starts),2)
             self.assertEqual(len(loop.jobs),2)
 
+    def test_warning_groups_only_serial_reads_with_measured_headroom(self):
+        names=['telegram']*12+['max','youtube','rutube']*3
+        rows=[dict(id=str(i),platform=p,url='https://fixture.example/'+str(i)) for i,p in enumerate(names)]
+        self.schedule.sync({'sources':rows},{},set(names))
+        self.schedule.execute('UPDATE runtime_schedule SET next_check_at=100')
+        self.db.commit()
+        loop=self.loop()
+        starts=[]
+        def start(rows,**opts):
+            starts.append((opts['lane'],opts['concurrency'],len(rows)))
+            return Job(rows,ready=False)
+        loop.start=start
+        measured={'container_limit_bytes':768*1024**2,'container_bytes':600*1024**2}
+        with (patch.dict(os.environ,{'ARGUS_CLOUD_PROVIDERS':'0'}),
+              patch('memory.pressure_level',return_value=('warn',measured)),
+              patch('continuous.time.time',return_value=2000)):
+            loop.tick()
+        self.assertCountEqual(starts,[('telegram-0',1,2),('fast-0',1,2)])
+        tokens={s['_lease_token'] for job in loop.jobs.values() for s in job.sources}
+        self.assertEqual(len(tokens),4)
+
     def test_backlog_never_groups_telegram_when_memory_is_tight(self):
         rows=[dict(id=str(i),platform='telegram',url='https://t.me/sample'+str(i)) for i in range(9)]
         self.schedule.sync({'sources':rows},{},{'telegram'})

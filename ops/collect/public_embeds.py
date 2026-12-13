@@ -243,3 +243,77 @@ def collect(source,limit):
         body,_=reader.read(url)
         return parse_x(body,source,limit)
     raise ValueError('unsupported_embed')
+
+
+def tiktok_profile_posts(body, source, limit):
+    """Only public profile videos under the requested account's own list."""
+    from run import post, date
+    from candidate_feeds import tiktok_target
+    from record_quality import latest_publications
+    owner=tiktok_target(source['url'])
+    if not owner or owner[2] or len(body)>4*1024*1024:return []
+    name=owner[1].lower()
+    soup=BeautifulSoup(body,'html.parser')
+    if soup.select_one('input[type=password],form[action*="/login"]'):
+        raise ValueError('login_required')
+    rows={}
+    now=dt.datetime.now(dt.timezone.utc)
+    for node in soup.select('script#__UNIVERSAL_DATA_FOR_REHYDRATION__,script#SIGI_STATE',limit=2):
+        try:
+            data=json.loads(node.string or '')
+            if node['id']=='SIGI_STATE':
+                user=data['UserModule']['users'][name]
+                ids=data['ItemList']['user-post']['list']
+                if not isinstance(ids,list):continue
+                videos=[data['ItemModule'].get(str(k)) for k in ids[:40]]
+            else:
+                scope=data['__DEFAULT_SCOPE__']
+                profile=scope['webapp.user-detail']
+                if profile.get('statusCode',0)!=0:continue
+                user=profile['userInfo']['user']
+                videos=profile.get('itemList') or scope.get('webapp.user-post',{}).get('itemList')
+            if not isinstance(user,dict) or str(user.get('uniqueId','')).lower()!=name:continue
+            if user.get('privateAccount') or user.get('secret'):raise PermissionError
+            if not isinstance(videos,list):continue
+        except PermissionError:
+            raise ValueError('private_account') from None
+        except (TypeError,ValueError,KeyError,AttributeError,RecursionError):
+            continue
+        for video in videos[:40]:
+            if not isinstance(video,dict) or any(video.get(k) for k in ('privateItem','isAd','isPrivate','secret')):continue
+            author=video.get('author')
+            if isinstance(author,dict):
+                if author.get('privateAccount') or (user.get('id') and author.get('id')
+                        and str(user['id'])!=str(author['id'])):continue
+                author=author.get('uniqueId')
+            sid=str(video.get('id',''))
+            if str(author).lower()!=name or not re.fullmatch(r'[1-9][0-9]{15,21}',sid):continue
+            caption=video.get('desc')
+            raw=str(video.get('createTime',''))
+            if not isinstance(caption,str) or not caption.strip() or not re.fullmatch(r'[0-9]{10}',raw):continue
+            stamp=date(raw)
+            if not stamp or dt.datetime.fromisoformat(stamp)>now:continue
+            key='tiktok:'+sid
+            item=post(source,key,'https://www.tiktok.com/@'+owner[1]+'/video/'+sid,caption,stamp)
+            item.update(capture_mode='public_tiktok_profile',text_may_be_truncated=True)
+            rows[key]=item
+    return latest_publications(rows.values(),limit)
+
+
+def read_tiktok_profile(source,limit):
+    """One anonymous publisher page. No credential, external provider or browser."""
+    from candidate_feeds import tiktok_target
+    from candidate_audit import current
+    from crawl_common import CrawlState
+    from run import source_valid
+    target=tiktok_target(source['url'])
+    if (source.get('platform')!='tiktok' or not source_valid(source) or not target or target[2]
+            or source.get('enabled') is False or source.get('is_private')):raise ValueError('invalid_source')
+    url='https://www.tiktok.com/@'+target[1]
+    token=current.set(current.get())
+    try:
+        reader=CrawlState({'platform':'rss','url':url},1,1)
+        body,final=reader.read(url)
+    finally:current.reset(token)
+    if final.rstrip('/')!=url:raise ValueError('unexpected_destination')
+    return tiktok_profile_posts(body,source,limit)

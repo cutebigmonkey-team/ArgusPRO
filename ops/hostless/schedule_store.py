@@ -104,6 +104,38 @@ def dzen_layout_retry(source, health):
         return (checked.timestamp()+300,source['id'],checked.timestamp(),expected.timestamp())
 
 
+def social_parser_retry(source, health):
+    """Repair only an exact legacy local backoff on the same public URL.
+
+    An operator interval, server delay, login wall or unknown provider response
+    is never interpreted as a local scheduling bug.
+    """
+    from source_health import PROVIDER_DEFERRED, TRANSIENT_SOCIAL
+    retryable=PROVIDER_DEFERRED | TRANSIENT_SOCIAL
+    if (source.get('platform') not in LIVE_SOCIAL_PLATFORMS
+            or source.get('resolve_archived_publisher') or source.get('is_private')
+            or any(k in source for k in ('control_interval','control_retry_limit','control_retry_delay'))
+            or health.get('url')!=source.get('url') or health.get('free_probe_until')
+            or health.get('retry_after') or health.get('host_cooldown_until')
+            or health.get('collector_status') not in retryable):
+        return None
+    runs=health.get('consecutive_errors')
+    checked=health.get('last_checked_at')
+    if type(runs) is not int or runs<1 or not checked:return None
+    engines=health.get('engines')
+    if not isinstance(engines,dict) or not all(isinstance(a,dict) for a in engines.values()):return None
+    recent=[a.get('last_status') for a in engines.values() if a.get('last_checked_at')==checked]
+    if not recent or set(recent)-retryable-{'no_public_posts','no_new_posts','not_applicable','skipped'}:
+        return None
+    start=datetime.fromisoformat(checked.replace('Z','+00:00'))
+    if not start.tzinfo:return None
+    fraction=int.from_bytes(hashlib.sha256((source['url']+checked).encode()).digest()[:2],'big')/65535
+    minutes=min(7*24*60,15*2**min(runs,10))
+    deadline=(start+timedelta(minutes=min(7*24*60,minutes*(1+0.1*fraction)))).timestamp()
+    if stamp(health.get('next_check_at'))==deadline:
+        return (start.timestamp()+300,source['id'],start.timestamp(),deadline)
+
+
 def repaired_timeout_retry(row, now):
     """An operator may retry one exact timeout after repairing its cause."""
     try:
@@ -200,8 +232,11 @@ class ScheduleStore:
                                and (source['platform']!='yandex' or publisher_url(source['url']) is not None))
                     # Keep explicit operator choices (including zero) and the
                     # exact source JSON used by the integrity check in claim.
-                    if active and source['platform']=='yandex' and source['id'] not in pending:
-                        retry=dzen_layout_retry(source,current)
+                    if active and source['id'] not in pending:
+                        retry=None
+                        if source['platform']=='yandex':retry=dzen_layout_retry(source,current)
+                        elif source['platform'] in LIVE_SOCIAL_PLATFORMS:
+                            retry=social_parser_retry(source,current)
                         if retry:layout_retries.append(retry)
                     configured=source['priority'] if 'priority' in source else profile_rank(source)
                     priority=max(-10,min(10,int(configured)))
@@ -309,9 +344,11 @@ class ScheduleStore:
             raise ValueError('invalid_telegram_batch')
         # Reserve the worst-case result size BEFORE starting a source. A Drive
         # outage cannot overfill SQL while an admitted child finishes its work.
-        reserved=self.execute('''SELECT COUNT(*) AS n FROM runtime_schedule WHERE lease_until>?
-            AND id NOT IN (SELECT source_id FROM runtime_results)''',(now,)).fetchone()['n']
-        limit=min(limit,max(0,(MAX_SPOOL-self.spool_bytes())//MAX_RESULT-reserved))
+        capacity=self.execute('''SELECT COUNT(*) AS n,
+            (SELECT COALESCE(SUM(bytes),0) FROM runtime_results) AS used_bytes
+            FROM runtime_schedule WHERE lease_until>?
+            AND id NOT IN (SELECT source_id FROM runtime_results)''',(now,)).fetchone()
+        limit=min(limit,max(0,(MAX_SPOOL-capacity['used_bytes'])//MAX_RESULT-capacity['n']))
         if not limit:return []
         platform_sql=self._platform_sql()
         filters=[]
@@ -825,6 +862,36 @@ class ScheduleStore:
         if removed.rowcount!=len(ids):raise ValueError('ack_lease_mismatch')
         self.execute(f'DELETE FROM runtime_dead_letters WHERE source_id IN ({placeholders})',ids)
         self.changed_cycles.update(cycles)
+
+    def social_holds(self,now):
+        """Bounded diagnostic. No source identifiers, URLs or free-form errors."""
+        from source_health import BLOCKED,LIMITED,PROVIDER_DEFERRED,TRANSIENT_SOCIAL
+        kinds=sorted(LIVE_SOCIAL_PLATFORMS)
+        marks=','.join('?' for _ in kinds)
+        status=("json_extract(health,'$.collector_status')" if self.sqlite else
+                "health::jsonb->>'collector_status'")
+        rows=self.execute(f"""SELECT {self._platform_sql()} AS platform,{status} AS outcome,
+            COUNT(*) AS n,MIN(next_check_at) AS earliest
+            FROM runtime_schedule WHERE enabled=1 AND next_check_at>? AND lease_token IS NULL
+            AND {self._platform_sql()} IN ({marks})
+            AND id NOT IN (SELECT source_id FROM runtime_results)
+            GROUP BY 1,2""",(now,*kinds)).fetchall()
+        counts={}
+        for row in rows:
+            reason=row['outcome'] or ''
+            if reason.startswith('robots_'):key='robots'
+            elif reason in BLOCKED or reason in ('auth_required','private_profile','private_account','forbidden','access_restricted'):key='access'
+            elif reason in LIMITED:key='rate'
+            elif reason in PROVIDER_DEFERRED:key='provider'
+            elif reason in TRANSIENT_SOCIAL:key='retry'
+            elif reason in ('ok','no_new_posts','no_public_posts'):key='interval'
+            elif reason in ('http_404','http_410'):key='missing'
+            else:key='other'
+            group=counts.setdefault(row['platform'],{})
+            group[key]=group.get(key,0)+row['n']
+            delay=max(0,math.ceil(row['earliest']-now))
+            group['next_seconds']=min(group.get('next_seconds',delay),delay)
+        return counts
 
     def control_sources(self):
         # Control needs timestamps and settings, never the full per-reader

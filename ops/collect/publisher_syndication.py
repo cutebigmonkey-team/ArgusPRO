@@ -68,15 +68,25 @@ def _profiles(sources):
         if not isinstance(row, dict) or not row.get('id') or row.get('enabled', True) is not True or row.get('is_private'):
             continue
         platform = row.get('platform')
-        if platform not in _HOSTS:
+        if not isinstance(row.get('url'),str) or (platform not in _HOSTS and platform not in ('tiktok','vk')):
             continue
-        target = _https(row.get('url'), _HOSTS[platform])
-        pattern = r'/([a-zA-Z0-9_]{1,15})/?' if platform == 'x' else r'/([a-zA-Z0-9_.]{1,30})/?'
-        if platform == 'facebook':
-            name = _facebook_profile(target)
+        if platform=='vk':
+            from apify_store_vk import target as vk_target
+            from public_surfaces import vk_wall_id
+            seed=vk_target(row.get('url'))
+            name=vk_wall_id(seed) if seed and seed[1]!='post' else None
+        elif platform=='tiktok':
+            from candidate_feeds import tiktok_target
+            ref=tiktok_target(row.get('url',''))
+            name=ref[1].lower() if ref and not ref[2] else None
         else:
-            match = target and re.fullmatch(pattern, target.path)
-            name = match[1].lower() if match and not target.query and not target.fragment else None
+            target = _https(row.get('url'), _HOSTS[platform])
+            pattern = r'/([a-zA-Z0-9_]{1,15})/?' if platform == 'x' else r'/([a-zA-Z0-9_.]{1,30})/?'
+            if platform == 'facebook':
+                name = _facebook_profile(target)
+            else:
+                match = target and re.fullmatch(pattern, target.path)
+                name = match[1].lower() if match and not target.query and not target.fragment else None
         if not name:
             continue
         key = platform, name
@@ -240,6 +250,15 @@ def _social_metadata(node):
     if not isinstance(date,str) or 'T' not in date:return None
     stamp=datetime.fromisoformat(date.replace('Z','+00:00'))
     if stamp.utcoffset() is None:return None
+    if _https(raw,{'vk.com','vk.ru'}):
+        from apify_store_vk import target
+        from public_surfaces import vk_wall_id
+        wall=target(raw)
+        owner=target(author.get('url'))
+        if (wall and wall[1]=='post' and owner and owner[1]!='post'
+                and vk_wall_id(owner)==wall[2]):
+            return 'vk',wall[2],wall[2]+'_'+wall[3],wall[0],text.strip(),stamp
+        return None
     for platform,hosts in _HOSTS.items():
         owner=_https(author.get('url'),hosts)
         link=_https(raw,hosts)
@@ -281,7 +300,7 @@ def _metadata(soup):
                     if isinstance(child,dict) and '@context' not in child:yield child
 
 
-def extract(body, page_url, sources):
+def extract(body, page_url, sources, *, indexed=False):
     """Return observations for enabled profiles. No requests, cursor changes or guessed text."""
     from run import post
     page = _https(page_url, PUBLISHERS)
@@ -289,9 +308,9 @@ def extract(body, page_url, sources):
         return []
     if isinstance(body, bytes):
         body = body.decode('utf-8', errors='replace')
-    if not any(marker in body for marker in ('twitter-tweet','instagram-media','fb-post','SocialMediaPosting')):
+    if not any(marker in body for marker in ('twitter-tweet','instagram-media','fb-post','SocialMediaPosting','tiktok-embed')):
         return []
-    profiles = _profiles(sources)
+    profiles = sources if indexed else _profiles(sources)
     if not profiles:
         return []
     soup = BeautifulSoup(body, 'html.parser')
@@ -301,6 +320,28 @@ def extract(body, page_url, sources):
     # being part of the publisher's article.
     for area in soup.select('[aria-hidden=true], .comments, #comments, [itemprop=comment], .comment-body'):
         area.decompose()
+    # A publisher can embed the original public TikTok byline and caption.
+    # This is an independent observation, never evidence of a profile poll.
+    if 'tiktok-embed' in body:
+        from candidate_feeds import tiktok_target
+        from public_embeds import publisher_tiktok_rows
+        for embed in soup.select('blockquote.tiktok-embed[cite][data-video-id]',limit=12):
+            if (embed.find_parent(['blockquote','template','noscript','aside','footer','nav'])
+                    or embed.find('blockquote') or embed.has_attr('hidden') or embed.find_parent(hidden=True)):
+                continue
+            try:
+                ref=tiktok_target(embed['cite'])
+                profile=profiles.get(('tiktok',ref[1].lower())) if ref and ref[2] else None
+                if not profile:continue
+                for row in publisher_tiktok_rows(profile,str(embed),page._replace(query='',fragment='').geturl()):
+                    key=row['canonical_key']
+                    if row['published_at'] and datetime.fromisoformat(row['published_at'])>now:continue
+                    old=result.get(key)
+                    if old and (old['source_id'],old['text'],old['published_at'])!=(
+                            row['source_id'],row['text'],row['published_at']):conflicts.add(key)
+                    result[key]=row
+            except (ValueError,TypeError,KeyError,OverflowError):
+                continue
     candidates=[]
     for block in soup.select('blockquote.twitter-tweet, blockquote.instagram-media, div.fb-post blockquote.fb-xfbml-parse-ignore', limit=40):
         if (block.find_parent(['blockquote', 'template', 'noscript', 'aside', 'footer', 'nav'])

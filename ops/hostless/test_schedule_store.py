@@ -27,6 +27,32 @@ def acknowledge(store,items):
 
 
 class DurableSchedule(unittest.TestCase):
+    def test_repair_local_defer_only_and_aggregate_holds(self):
+        from source_health import update
+        from schedule_store import social_parser_retry
+        sources=[source('account'+str(i),'instagram') for i in range(5)]
+        history={}
+        for i,row in enumerate(sources):
+            reason=['budget_exhausted','login_required','public_fetch_failed','robots_denied','http_429'][i]
+            record=payload(dict(row,_lease_token='test'),status=reason)['record']
+            record['attempts']=[{'tool':'reader','status':reason}]
+            if i==2:record['attempts'].append({'tool':'origin','status':'access_restricted'})
+            old=update({},record)
+            history[row['id']]=old
+            self.assertEqual(social_parser_retry(row,old) is not None,i==0)
+            self.assertIsNone(social_parser_retry(dict(row,control_interval=3600),old))
+            self.assertIsNone(social_parser_retry(row,dict(old,retry_after=iso(9000))))
+            self.assertIsNone(social_parser_retry(row,dict(old,engines=None)))
+            self.assertIsNone(social_parser_retry(row,dict(old,next_check_at=iso(6000))))
+            new=update({},record,target_seconds=300)
+            self.assertEqual(new['next_check_at']==iso(1300),i==0)
+        self.queue.sync({'sources':sources},{'incremental_polling':history},{'instagram'})
+        self.assertEqual(self.queue.social_holds(1200),{'instagram':{
+            'provider':2,'access':1,'robots':1,'rate':1,'next_seconds':100}})
+        self.assertFalse(self.queue.claim(1299,limit=3))
+        self.assertEqual([r['id'] for r in self.queue.claim(1300,limit=3)],[sources[0]['id']])
+        self.assertEqual(self.queue.social_holds(1300)['instagram']['provider'],1)
+
     def test_editorial_indexes_share_rss_turns_across_restarts(self):
         from syndication_feed import INDEXES
         desks=[dict(source(k),url=url) for k,url in list(INDEXES.items())[:2]]
