@@ -35,3 +35,19 @@ test('an exact post excluded by a saved keyword opens without mutating the filte
   root.panel.children[4].onclick();
   assert.equal(root.panel.isConnected,false);
 });
+
+test('a social notification only renders the canonical publication URL in an isolated tab',()=>{
+  for(const [url,expected] of [['https://twitter.com/desk/status/123?s=42#share','https://x.com/desk/status/123'],
+    ['https://x.com/home',''],['https://x.com/desk','']]){
+    const element=tag=>({tag,children:[],setAttribute(){},replaceChildren(...children){this.children=children;},
+      append(...children){this.children.push(...children);}});
+    const page={hash:'#/feed?notice=x%3A123'};
+    const root={prepend(node){this.panel=node;node.isConnected=true;}};
+    const card=createPushPostCard({createElement:element},page,{replaceState(_a,_b,hash){page.hash=hash;}});
+    assert.equal(card.capture(),true);
+    card.render(root,{items:[{platform:'x',id:'x:123',url,text:'Public'}]},{loading:false,en:false});
+    const a=root.panel.children.find(c=>c.tag==='a');
+    assert.equal(a?.href||'',expected);
+    if(a)assert.deepEqual([a.target,a.rel,a.referrerPolicy],['_blank','noopener noreferrer','no-referrer']);
+  }
+});

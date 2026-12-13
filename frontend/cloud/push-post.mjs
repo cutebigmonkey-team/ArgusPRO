@@ -1,4 +1,4 @@
-import {safeUrl, toPost} from './workspace-data.mjs';
+import {originalPostUrl, toPost} from './workspace-data.mjs';
 
 const POST_ID=/^(?:[a-f0-9]{64}|[a-z][a-z0-9_-]{0,23}:[A-Za-z0-9_-][A-Za-z0-9_./:-]{0,159})$/;
 export function notificationPostId(hash) {
@@ -65,12 +65,13 @@ export function createPushPostCard(document,location,history) {
         read.argusPost=toPost(post);
         panel.append(read);
       }
-      const url=post&&safeUrl(post.url);
+      const url=post&&originalPostUrl(post.platform,post.url);
       if(url){
         const link=document.createElement('a');
         link.href=url;
         link.target='_blank';
         link.rel='noopener noreferrer';
+        link.referrerPolicy='no-referrer';
         link.textContent=en?'Open original':'Відкрити оригінал';
         panel.append(link);
       }

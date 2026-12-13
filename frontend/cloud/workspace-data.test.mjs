@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWorkspaceData, toPost} from './workspace-data.mjs';
+import {createWorkspaceData, originalCommentUrl, originalPostUrl, toPost} from './workspace-data.mjs';
 import {postDetails, readerJournalRow} from './post-reader.mjs';
 const item = (id, extra={}) => ({id, origin:'general', platform:'telegram', text:'Матеріал', url:'https://t.me/channel/1', source_name:'Джерело', published_at:'2026-10-30T12:00:00Z', observed_at:'2026-10-30T13:00:00Z', files:[], ...extra});
 const read = (response, path) => JSON.parse(response(path));
@@ -28,7 +28,9 @@ test('reader expands the exact verified post and retains verified zero counters'
 test('reader excludes metadata, search snippets and longer fragments on every platform',()=>{
   for(const platform of ['facebook','instagram','x','vk','max','ok','rss','telegram','youtube','threads','tiktok','rutube','mailru','yandex']){
     for(const partial of [{capture_mode:'search_preview'},{capture_mode:'public_article_excerpt'},{processing_status:'metadata_only'},{text_may_be_truncated:true}]){
-      const raw=item('chosen',{platform,...partial,title:'Preview',text:'x'.repeat(999)});
+      const url=({facebook:'https://www.facebook.com/desk/posts/123',
+        instagram:'https://www.instagram.com/p/abc/',x:'https://x.com/desk/status/123'})[platform]||'https://t.me/channel/1';
+      const raw=item('chosen',{platform,url,...partial,title:'Preview',text:'x'.repeat(999)});
       const preview=toPost(raw);
       const result=postDetails(preview,[{...raw,text:'x'.repeat(2400)}]);
       assert.equal(result.text,'');
@@ -230,4 +232,57 @@ test('DSNS resources, cursor pages and analytics use the same registry units',()
     assert.deepEqual(api('/api/posts?origin=dsns&unit='+id).posts.map(p=>p.id),[source]);
   }
   assert.equal(api('/api/analytics/summary?origin=general').totalPosts,1);
+});
+
+test('only canonical publication destinations survive in previews and archived originals',()=>{
+  const fixtures=[
+    ['instagram','https://instagram.com/desk/reel/BAb_32-1/?igsh=x#fragment','https://www.instagram.com/reel/BAb_32-1/'],
+    ['instagram','https://www.instagram.com/p/ABC/?utm_source=profile','https://www.instagram.com/p/ABC/'],
+    ['x','https://mobile.twitter.com/Desk/status/456/photo/1?s=20','https://x.com/Desk/status/456'],
+    ['x','https://x.com/i/status/456#share','https://x.com/i/web/status/456'],
+    ['facebook','https://m.facebook.com/newsdesk/posts/pfbidABC123?ref=feed','https://www.facebook.com/newsdesk/posts/pfbidABC123'],
+    ['facebook','https://www.facebook.com/story.php?id=123&story_fbid=456&ref=feed','https://www.facebook.com/permalink.php?story_fbid=456&id=123'],
+    ['facebook','https://facebook.com/groups/desk/permalink/456/','https://www.facebook.com/groups/desk/posts/456/'],
+    ['facebook','https://facebook.com/photo.php?fbid=789&set=other','https://www.facebook.com/photo/?fbid=789'],
+    ['rss','https://news.example/story?id=1','https://news.example/story?id=1']
+  ];
+  for(const [platform,url,expected] of fixtures){
+    const row=item('test',{platform,url});
+    const preview=toPost(row);
+    assert.equal(preview.url,expected);
+    assert.equal(postDetails({...preview,url},[]).url,expected);
+    assert.equal(postDetails({...preview,url:''},[row]).url,expected);
+    assert.equal(originalPostUrl(platform,expected),expected);
+  }
+});
+
+test('profiles, account controls, off-platform URLs and ambiguous IDs never become social originals',()=>{
+  const denied={
+    x:['https://x.com/home','https://x.com/me/status/1','https://x.com/desk','https://x.com/i/flow/login',
+       'https://x.com/intent/tweet','https://x.com/desk/status/42/redirect','https://twitter.com:8443/a/status/123'],
+    instagram:['https://instagram.com/desk/','https://www.instagram.com/accounts/login/',
+       'https://instagram.com/me/p/123/','https://l.instagram.com/','https://instagram.com/p/abc/extra',
+       'https://user@example.org/p/123/','https://example.org/p/123/','https://instagram.com:444/p/abc/'],
+    facebook:['https://www.facebook.com/me','https://facebook.com/profile.php?id=1','https://facebook.com/login',
+       'https://facebook.com/me/posts/123','https://facebook.com/story.php?id=123&id=456&story_fbid=789',
+       'https://facebook.com/l.php','https://facebook.com/share/p/abc']
+  };
+  for(const [platform,urls] of Object.entries(denied)){
+    for(const url of [...urls,'https://example.org/reader','https://user:password@x.com/desk/status/42','',null]){
+      const raw=item('test',{platform,url});
+      assert.equal(toPost(raw).url,'');
+      assert.equal(postDetails({...toPost(raw),url},[raw]).url,'');
+    }
+  }
+});
+
+test('public comment links keep only a validated comment identifier on the direct post',()=>{
+  const fb='https://www.facebook.com/desk/posts/123';
+  assert.equal(originalCommentUrl('facebook',fb+'?ref=feed&comment_id=456&reply_comment_id=789#share'),
+    fb+'?comment_id=456&reply_comment_id=789');
+  assert.equal(originalCommentUrl('facebook',fb+'?comment_id=abc'),'');
+  assert.equal(originalCommentUrl('instagram','https://instagram.com/p/abc/c/123/?igsh=removed'),
+    'https://www.instagram.com/p/abc/c/123/');
+  assert.equal(originalCommentUrl('instagram','https://instagram.com/accounts/login/?comment_id=123'),'');
+  assert.equal(originalCommentUrl('x','https://x.com/desk/status/123?s=42'),'https://x.com/desk/status/123');
 });

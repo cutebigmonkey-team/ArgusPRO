@@ -1,4 +1,4 @@
-import {safeUrl} from './workspace-data.mjs';
+import {originalCommentUrl} from './workspace-data.mjs';
 import {hasDirectMention} from './dsns-mentions.mjs';
 
 // Direct mentions and discussion context are independent.
@@ -72,7 +72,7 @@ const day=v=>v&&Number.isFinite(time(v))?kyivDate.format(new Date(v)):'';
 const publicationTime=row=>{const published=time(row.published_at);return Number.isFinite(published)?published:time(row.collected_at);};
 const newest=(a,b)=>publicationTime(b)-publicationTime(a)||String(a.id).localeCompare(String(b.id));
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;}
-function link(label,url){const n=el('a','comment-link',label);const valid=safeUrl(url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
+function link(label,url,platform){const n=el('a','comment-link',label);const valid=originalCommentUrl(platform,url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
 export function matches(row,f){
   const stamp=publicationTime(row),date=Number.isFinite(stamp)?kyivDate.format(stamp):'';
   return (!f.topic||(f.topic==='staff'?isStaffReaction(row):relevance(row)>=Number(f.topic)))&&(!f.platform||row.platform===f.platform)&&(!f.source||row.source_id===f.source)&&(!f.post||row.post_id===f.post)&&
@@ -187,7 +187,7 @@ export function createComments(drive){
   const disconnectPaging=()=>{pagingObserver?.disconnect();pagingObserver=null;};
   const cache=new Map(),selectedRows=new Map(),visibleLimits=new Map(),loadedPages=new Set(),pendingRefresh=new Set();
   const alive=()=>main?.isConnected&&location.hash==='#/comments';
-  function comment(row,depth){
+  function comment(row,depth,groupPlatform){
     const node=el('div','comment-row'+(depth?' comment-row--reply':''));node.id='comment-'+row.id;
     node.style.marginLeft=(depth*18)+'px';
     const body=el('div','comment-row__body');node.append(body);
@@ -208,7 +208,7 @@ export function createComments(drive){
     if(row.parent_id){const parent=el('a','','↳ Відповідь на коментар');parent.href='#comment-'+row.parent_id;
       parent.onclick=e=>{e.preventDefault();const target=document.getElementById('comment-'+row.parent_id);if(target)target.scrollIntoView({block:'center'});else {visibleLimits.set(row.post_id,Infinity);draw();document.getElementById('comment-'+row.parent_id)?.scrollIntoView({block:'center'});}};body.append(parent);}
     const footer=el('div','comment-post-card__meta');
-    if(row.url)footer.append(link('Оригінал коментаря',row.url));
+    if(row.url)footer.append(link('Оригінал коментаря',row.url,row.platform||groupPlatform));
     if(Number.isInteger(row.likes))footer.append(el('span','','Реакції: '+row.likes));
     body.append(footer);
     return node;
@@ -225,7 +225,7 @@ export function createComments(drive){
     node.append(meta,el('p','comment-row__text',row.post_text));
     const title=el('h2','comment-discussion-title','Коментарі ('+group.comments.length+')');node.append(title);
     const discussion=el('div','comment-discussion'),ordered=threadOrder(group.comments),limit=visibleLimits.get(row.post_id)||100;
-    discussion.append(...ordered.slice(0,limit).map(({row,depth})=>comment(row,depth)));node.append(discussion);
+    discussion.append(...ordered.slice(0,limit).map(({row,depth})=>comment(row,depth,group.post.platform)));node.append(discussion);
     if(ordered.length>limit){const expand=el('button','comments-load-more','Показати ще '+Math.min(100,ordered.length-limit)+' коментарів');
       expand.onclick=()=>{visibleLimits.set(row.post_id,limit+100);node.replaceWith(card(group));};node.append(expand);}
     if(!filters.post){const focus=el('button','comments-load-more','Відкрити все обговорення');focus.onclick=()=>{filters={post:row.post_id};render();};node.append(focus);}
