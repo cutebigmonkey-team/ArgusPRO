@@ -24,7 +24,7 @@ def next_before(source,body,before=None):
     return None,'public_history_exhausted'
 
 
-def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time.sleep,*,max_posts=10000,seconds=85,live=False):
+def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time.sleep,*,max_posts=10000,seconds=85,live=False,native_reader=None):
     from cloud_social import require_cloud,telegram_page
     from run import fetch,error_code,now,telegram_html
     require_cloud()
@@ -79,10 +79,14 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             try:
                 # A custom reader may omit media-only cards. The native reader
                 # already handles both, so avoid a second parse of the same page.
-                native=parser is telegram_html
-                rows=telegram_html(source,page_limit,page_dom) if native else parser(source,body,page_limit)
+                # run.py is also a script. Its __main__ reader and an imported
+                # run.telegram_html have distinct identities in the child.
+                if native_reader is not None:
+                    rows=native_reader(source,page_limit,page_dom)
+                else:
+                    rows=parser(source,body,page_limit)
                 owned={p['canonical_key']:p for p in rows}
-                if not native:
+                if native_reader is None:
                     for row in telegram_html(source,page_limit,page_dom):
                         owned.setdefault(row['canonical_key'],row)
                 rows=list(owned.values())

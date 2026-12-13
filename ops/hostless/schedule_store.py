@@ -328,13 +328,16 @@ class ScheduleStore:
         return f"json_extract({column},'$.platform')" if self.sqlite else f"{column}::jsonb->>'platform'"
 
     def _claim_health_sql(self):
+        if not self.sqlite:
+            # Decode the large health document once per eligible row. The
+            # eight projected values retain their JSON types, including null.
+            columns=','.join(f'{key} jsonb' for key in _CLAIM_HEALTH)
+            return ('(SELECT row_to_json(fields)::text FROM jsonb_to_record(health::jsonb) '
+                    f'AS fields({columns}))')
         values=[]
         for key in _CLAIM_HEALTH:
-            value=f"json_extract(health,'$.{key}')" if self.sqlite else f"health::jsonb->'{key}'"
-            values.extend((f"'{key}'",value))
-        function='json_object' if self.sqlite else 'jsonb_build_object'
-        suffix='' if self.sqlite else '::text'
-        return function+'('+','.join(values)+')'+suffix
+            values.extend((f"'{key}'",f"json_extract(health,'$.{key}')"))
+        return 'json_object('+','.join(values)+')'
 
     def claim(self, now, *, limit=32, lease_seconds=600,classes=None,platforms=None,exclude_platforms=(),pace=False,allowed_sources=None,public_profile=False,telegram_batch=False):
         # Only the exclusive Telegram child can space additional starts inside

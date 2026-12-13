@@ -40,7 +40,8 @@ class PublicReads(unittest.TestCase):
             parse('<input type="password">'+profile(),SOURCE,20)
 
     def test_tiktok_one_free_read_only_after_benign_empty_response(self):
-        env=dict(ENV,ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1')
+        env=dict(ENV,ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1',
+                 ARGUS_TIKTOK_PUBLIC_PROFILE_PROBE='1')
         for outcome in ('no_public_posts','http_429','login_required','budget_exhausted','robots_denied'):
             reply=([],outcome,[{'tool':'crawlee_cloud','status':outcome,'posts':0}])
             with (patch.dict(os.environ,env,clear=True),
@@ -56,6 +57,17 @@ class PublicReads(unittest.TestCase):
                 self.assertEqual(attempts[-1]['tool'],'tiktok_profile_http')
             else:
                 page.assert_not_called()
+
+    def test_tiktok_profile_probe_off_by_default(self):
+        env=dict(ENV,ARGUS_COLLECTOR_RUNTIME='hostless',ARGUS_ANONYMOUS_ONLY='1')
+        reply=([],'no_public_posts',[{'tool':'crawlee_cloud','status':'no_public_posts','posts':0}])
+        with (patch.dict(os.environ,env,clear=True),
+              patch('run.fetch',return_value=(embed((UNDATED,None,'known video')),'')),
+              patch('cloud_provider_chain.collect',new_callable=AsyncMock,return_value=reply),
+              patch('public_embeds.read_tiktok_profile') as reader):
+            posts,status,_=run_live()
+            self.assertEqual((len(posts),status),(1,'partial_results'))
+            reader.assert_not_called()
 
     def test_vk_signed_wall_date_and_reply_isolation(self):
         card="""<article data-post-id="-123456_27"><div data-testid="post-text">Own post</div>
@@ -107,11 +119,19 @@ class PublicReads(unittest.TestCase):
             <div class="tgme_widget_message" data-post="testnews/33"><div class="tgme_widget_message_text">Card</div></div>
             <a class="tme_messages_more" href="/s/testnews?before=32"></a>"""
         pause=Mock()
-        with patch('cloud_social.require_cloud'),patch('run.telegram_html',wraps=run.telegram_html) as native:
-            posts,_,_,state=telegram_history.collect(src,max_pages=1,fetcher=lambda u:(html,u),
-                                                      parser=native,pause=pause)
+        # Exercise a second module, as in the production run.py entrypoint.
+        import runpy
+        script=runpy.run_path(run.__file__,run_name='child_entrypoint')
+        native=Mock(wraps=script['telegram_html'])
+        self.assertIsNot(script['telegram_html'],run.telegram_html)
+        with patch('cloud_social.require_cloud'),patch('run.telegram_html',side_effect=AssertionError('fallback')):
+            posts,status,attempts,state=telegram_history.collect(src,max_pages=1,fetcher=lambda u:(html,u),
+                                                      native_reader=native,pause=pause,live=True)
             native.assert_called_once()
             self.assertIsInstance(native.call_args.args[2],BeautifulSoup)
+        self.assertEqual(status,'ok')
+        self.assertNotIn('fallback',attempts[0]['pages'][0])
+        self.assertEqual(state['head_id'],33)
         pause.assert_not_called()
         self.assertEqual(len(posts),2)
         self.assertEqual(state['before'],32)
