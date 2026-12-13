@@ -93,8 +93,25 @@ def roster_at_end(history,start,end):
 def site_cycle(sql, roster, end, eligible_since=None):
     """One disjoint five-minute interval. Keep raw source IDs in owner-only evidence."""
     start=end-300
-    events=sql('SELECT source_id,status,MAX(checked_at) AS checked_at FROM runtime_check_events WHERE checked_at>? AND checked_at<=? GROUP BY source_id,status',
-               (start,end)).fetchall()
+    # The latest completion before the boundary plus the first completion
+    # after it detect gaps hidden by two adjacent green five-minute windows.
+    # The interval itself is 300s, so no two reads inside it can be farther apart.
+    history=sql('''SELECT source_id,status,MAX(checked_at) AS checked_at,
+                MAX(CASE WHEN completed=1 AND checked_at<=? THEN checked_at END) AS prior_ok,
+                MIN(CASE WHEN completed=1 AND checked_at>? THEN checked_at END) AS first_ok,
+                MAX(CASE WHEN completed=1 AND checked_at>? THEN checked_at END) AS last_ok
+            FROM runtime_check_events WHERE checked_at>? AND checked_at<=?
+            GROUP BY source_id,status''',(start,start,start,start-300,end)).fetchall()
+    events=[row for row in history if row['checked_at']>start]
+    prior={}; first={}; last={}
+    for row in history:
+        target=row['source_id']
+        if row['status'] in LOCAL_ONLY:continue
+        if row['prior_ok'] is not None:
+            prior[target]=max(prior.get(target,0),row['prior_ok'])
+        if row['first_ok'] is not None:
+            first[target]=min(first.get(target,end),row['first_ok'])
+            last[target]=max(last.get(target,0),row['last_ok'])
     seen={r['source_id'] for r in events if r['status'] not in LOCAL_ONLY}
     local={r['source_id'] for r in events}-seen
     # The use of the same publisher receipt for multiple archive labels is
@@ -110,17 +127,30 @@ def site_cycle(sql, roster, end, eligible_since=None):
     entered=eligible_since or {}
     checked=sorted(sid for sid,ids in targets.items() if ids and not expected[sid].get('reason')
                    and all(key in latest and latest[key]>=entered.get(sid,start) for key in ids))
+    completed=[sid for sid in checked if all(key in last and last[key]>=entered.get(sid,start)
+               for key in targets[sid])]
+    continuous=[sid for sid in completed if sid not in entered and all(
+                key in prior and first[key]-prior[key]<=300 for key in targets[sid])]
     missing=sorted(expected.keys()-set(checked))
     local_ids=sorted(sid for sid,ids in targets.items() if ids and ids<=local)
     checked_targets={target for ids in targets.values() for target in ids}
+    registered_counts=Counter(row['platform'] for row in expected.values())
+    def counted(ids):
+        values=Counter(expected[sid]['platform'] for sid in ids)
+        return {platform:values[platform] for platform in registered_counts}
     def digest(ids):
         return hashlib.sha256(json.dumps(sorted(ids),separators=(',',':')).encode()).hexdigest()
     summary={'start_epoch':start,'end_epoch':end,'registered':len(expected),'checked':len(checked),
              'missing':len(missing),'local_only':len(local_ids),
+             'completed':len(completed),'continuous_5m':len(continuous),
+             'registered_by_platform':dict(registered_counts),
+             'completed_by_platform':counted(completed),
+             'continuous_5m_by_platform':counted(continuous),
              'checked_by_platform':dict(Counter(expected[sid]['platform'] for sid in checked)),
              'missing_by_platform':dict(Counter(expected[sid]['platform'] for sid in missing)),
              'roster_sha256':digest(expected),'checked_sha256':digest(checked)}
     return summary,{'start_epoch':start,'end_epoch':end,'checked_ids':checked,'missing_ids':missing,
+                    'completed_sha256':digest(completed),'continuous_5m_sha256':digest(continuous),
                     'local_only_ids':local_ids,'observed_target_ids':sorted(seen & checked_targets),
                     'outside_roster_ids':sorted(seen-checked_targets)}
 

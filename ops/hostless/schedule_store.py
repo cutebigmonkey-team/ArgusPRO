@@ -194,7 +194,9 @@ class ScheduleStore:
         if checked > 0 and row.get('status') not in SKIPPED:
             # A slow child can stage a receipt after its window was published.
             # Invalidations after a rolled-back transaction only trigger a read.
-            self.changed_cycles.add(math.ceil(checked / 300) * 300)
+            end = math.ceil(checked / 300) * 300
+            # The following window also uses this receipt for its leading gap.
+            self.changed_cycles.update((end, end + 300))
 
     def execute(self, sql, args=()):
         return self.db.execute(sql if self.sqlite else sql.replace('?', '%s'), args)
@@ -470,6 +472,14 @@ class ScheduleStore:
                     live_ids={row['id'] for row in live}
                     aged=[row for row in overdue if row['id'] not in live_ids]
             picked=(requested or aged or focus or live or candidates)[0]
+            # Only break ties in a native lane. No new source, lease, earlier
+            # deadline, cloud-provider slot or bootstrap reservation is added.
+            signals = os.getenv('ARGUS_NEXTBROWSER_DIR')
+            if (signals and platform in ('instagram', 'x') and not public_profile
+                    and allowed_sources is None and not (requested or aged or focus or live)
+                    and os.getenv('ARGUS_CLOUD_PROVIDERS') == '0'):
+                from nextbrowser_signals import preferred
+                picked = preferred(signals, platform, now, candidates, sources) or picked
             if platform=='rss' and not requested and allowed_sources is None:
                 # Share the first RSS slot between editorial indexes and feeds.
                 # Look at recent reservations including in-flight work. An index
@@ -865,6 +875,7 @@ class ScheduleStore:
         if removed.rowcount!=len(ids):raise ValueError('ack_lease_mismatch')
         self.execute(f'DELETE FROM runtime_dead_letters WHERE source_id IN ({placeholders})',ids)
         self.changed_cycles.update(cycles)
+        self.changed_cycles.update(end + 300 for end in cycles)
 
     def social_holds(self,now):
         """Bounded diagnostic. No source identifiers, URLs or free-form errors."""
@@ -943,7 +954,9 @@ class ScheduleStore:
         pending=self.execute('''SELECT COUNT(*) AS n,MIN(created_at) AS oldest,
             COALESCE(SUM(bytes),0) AS bytes FROM runtime_results''').fetchone()
         def total(key):return sum(row[key] for row in platforms.values())
-        return {'registered':total('registered'),'active':total('active'),
+        from nextbrowser_signals import health as signal_health
+        return {**signal_health(os.getenv('ARGUS_NEXTBROWSER_DIR'), now),
+                'registered':total('registered'),'active':total('active'),
                 'platform_queues':platforms,
                 'dead_letters':self.execute('SELECT COUNT(*) AS n FROM runtime_dead_letters').fetchone()['n'],
                 'pending_results':pending['n'],'pending_bytes':pending['bytes'],
