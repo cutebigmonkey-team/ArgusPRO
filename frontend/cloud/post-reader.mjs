@@ -1,4 +1,4 @@
-import {safeUrl, toPost} from './workspace-data.mjs';
+import {originalPostUrl, toPost} from './workspace-data.mjs';
 import {captureLabel,platformLabel} from './catalog.mjs';
 import {retainText} from './journal.mjs';
 
@@ -8,13 +8,6 @@ const counters = [
   ['shares','sharesKnown','Поширення','Shares'],
   ['views','viewsKnown','Перегляди','Views']
 ];
-
-function originalUrl(value) {
-  const href = safeUrl(value);
-  if (!href) return '';
-  const u = new URL(href);
-  return u.username || u.password ? '' : href;
-}
 
 function matches(preview, row) {
   return Boolean(preview.id && row && !row.sample && row.id === preview.id && row.platform === preview.platform);
@@ -93,7 +86,7 @@ export function postDetails(preview, items) {
     result.text = '';
     result.title = '';
   }
-  result.url = originalUrl(archived?.url) || originalUrl(preview.url);
+  result.url = originalPostUrl(preview.platform,archived?.url) || originalPostUrl(preview.platform,preview.url);
   return result;
 }
 
@@ -259,6 +252,7 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     const link = element('a','post-reader__source',t('Перейти до джерела','Open original'));
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
+    link.referrerPolicy = 'no-referrer';
     link.append(element('span','','↗'));
     link.lastChild.setAttribute('aria-hidden','true');
     footer.append(button('post-reader__back',t('Назад','Back'),close),link);

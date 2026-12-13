@@ -11,6 +11,77 @@ export const safeUrl = value => {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : ''; }
   catch { return ''; }
 };
+// Social originals are reconstructed from publication identifiers only.
+// Never forward a profile route, redirect destination, query or session.
+const socialDomains = new Map([
+  ['instagram',new Set(['instagram.com','www.instagram.com','m.instagram.com'])],
+  ['x',new Set(['x.com','www.x.com','mobile.x.com','twitter.com','www.twitter.com','mobile.twitter.com'])],
+  ['facebook',new Set(['facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com','web.facebook.com'])]
+]);
+const reserved = /^(?:me|home|login|accounts|settings|profile|profile\.php|redirect|intent|messages|notifications|logout|auth|account|explore|search|share|dialog|oauth|admin|checkpoint)$/i;
+export function originalPostUrl(platform,value) {
+  if(typeof value!=='string'||!value||value.length>8192)return '';
+  let u;
+  try { u=new URL(value); } catch { return ''; }
+  if(u.username||u.password||!['http:','https:'].includes(u.protocol))return '';
+  const name=String(platform||'').toLowerCase();
+  const kind=name==='twitter'?'x':name;
+  const domains=socialDomains.get(kind);
+  if(!domains)return u.href;
+  if(u.port||!domains.has(u.hostname)||/[\s\\\x00-\x1f]/.test(value)||
+      !/^https?:\/\//i.test(value)||/\/\.{1,2}(?:\/|$)|%/i.test(value.split(/[?#]/,1)[0]))return '';
+  const path=u.pathname;
+  if(kind==='instagram'){
+    const post=/^\/(?:([A-Za-z0-9_.]{1,30})\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(path);
+    if(!post||reserved.test(post[1]||''))return '';
+    return 'https://www.instagram.com/'+(post[2]==='reels'?'reel':post[2])+'/'+post[3]+'/';
+  }
+  if(kind==='x'){
+    const post=/^\/(?:([A-Za-z0-9_]{1,15})\/status(?:es)?|i\/web\/status)\/([1-9][0-9]{0,19})(?:\/(?:photo|video)\/[1-4])?\/?$/.exec(path);
+    if(!post||reserved.test(post[1]||''))return '';
+    const handle=post[1]&&post[1].toLowerCase()!=='i'?post[1]:'i/web';
+    return 'https://x.com/'+handle+'/status/'+post[2];
+  }
+  const base='https://www.facebook.com/';
+  const page=/^\/([a-zA-Z0-9.]{1,100})\/(posts|videos)\/([1-9]\d{0,29}|pfbid[A-Za-z0-9]{5,200})\/?$/.exec(path);
+  if(page&&!reserved.test(page[1]))return base+page[1]+'/'+page[2]+'/'+page[3];
+  const group=/^\/groups\/([A-Za-z0-9._-]{1,100})\/(?:posts|permalink)\/([1-9]\d{0,29})\/?$/.exec(path);
+  if(group&&!reserved.test(group[1]))return base+'groups/'+group[1]+'/posts/'+group[2]+'/';
+  const reel=/^\/reel\/([1-9]\d{0,29})\/?$/.exec(path);
+  if(reel)return base+'reel/'+reel[1];
+  const only=key=>u.searchParams.getAll(key).length===1?u.searchParams.get(key):'';
+  const numeric=key=>/^[1-9]\d{0,29}$/.test(only(key));
+  if(/^\/(?:story|permalink)\.php$/.test(path)&&numeric('id')&&
+      /^(?:[1-9]\d{0,29}|pfbid[A-Za-z0-9]{5,200})$/.test(only('story_fbid')))
+    return base+'permalink.php?story_fbid='+only('story_fbid')+'&id='+only('id');
+  if(/^\/photo(?:\.php|\/)?$/.test(path)&&numeric('fbid'))return base+'photo/?fbid='+only('fbid');
+  if(/^\/watch\/?$/.test(path)&&numeric('v'))return base+'watch/?v='+only('v');
+  return '';
+}
+
+// Preserve a comment anchor only when the underlying publication is safe.
+export function originalCommentUrl(platform,value){
+  if(!value)return '';
+  const kind=String(platform||'').toLowerCase();
+  if(!['instagram','facebook'].includes(kind))return originalPostUrl(kind,value);
+  let u;
+  try { u=new URL(value); } catch { return ''; }
+  const comment=kind==='instagram'&&/\/c\/([1-9]\d{0,29})\/?$/.exec(u.pathname);
+  if(comment){
+    const url=originalPostUrl(kind,value.replace(/\/c\/[1-9]\d{0,29}\/?(?=[?#]|$)/,'/'));
+    return url?url+'c/'+comment[1]+'/':'';
+  }
+  const url=originalPostUrl(kind,value);
+  if(!url)return '';
+  const result=new URL(url);
+  for(const key of (kind==='facebook'?['comment_id','reply_comment_id']:['comment_id'])){
+    const values=u.searchParams.getAll(key);
+    if(!values.length)continue;
+    if(values.length!==1||!/^[1-9]\d{0,29}$/.test(values[0]))return '';
+    result.searchParams.set(key,values[0]);
+  }
+  return result.href;
+}
 const string = value => typeof value === 'string' ? value : '';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const known = value => Number.isSafeInteger(value) && value >= 0;
@@ -160,7 +231,7 @@ function projectedPost(item,source){
 export function toPost(item) {
   const views=publisherMetric(item,'views'),likes=publisherMetric(item,'likes'),comments=publisherMetric(item,'comments'),shares=publisherMetric(item,'shares');
   const reach=publisherMetric(item,'reach');
-  const url = safeUrl(item.url), sourceUrl = safeUrl(item.source_url);
+  const url = originalPostUrl(item.platform,item.url), sourceUrl = safeUrl(item.source_url);
   const name = string(item.source_name);
   let text = string(item.text)||string(item.content);
   const capture=captureLabel(item);
