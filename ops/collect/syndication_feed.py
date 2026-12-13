@@ -13,7 +13,7 @@ DESKS = {
     'www.pravda.com.ua': r'/(?:eng/)?news/20[0-9]{2}/[01][0-9]/[0-3][0-9]/[0-9]{6,9}/',
     'www.unian.ua': r'/(?:[a-z0-9_-]+/){1,3}[a-z0-9-]{10,360}-[0-9]{6,9}\.html',
     'kyivindependent.com': r'/[a-z0-9-]{18,280}/',
-    '24tv.ua': r'/[a-z0-9_-]{10,350}_n[0-9]{6,9}/?',
+    '24tv.ua': r'/(?:[a-z0-9][a-z0-9_-]{0,49}/(?:ru/|en/)?)?[a-z0-9_-]{10,350}_n[0-9]{6,9}/?',
     'tsn.ua': r'/(?:[a-z0-9-]+/){1,3}[a-z0-9-]{8,320}-[0-9]{6,9}\.html',
 }
 INDEXES.update({'syndication-ki':'https://kyivindependent.com/',
@@ -28,6 +28,7 @@ def desk_targets(body, home, previous):
     from bs4 import BeautifulSoup, SoupStrainer
     host=urlsplit(home).netloc
     if len(body)>4*1024**2:raise ValueError('response_too_large')
+    if isinstance(body,bytes):body=body.decode('utf-8',errors='replace')
     links=BeautifulSoup(body,'html.parser',parse_only=SoupStrainer('a',href=True))
     hits={}
     known=set(previous)
@@ -40,7 +41,7 @@ def desk_targets(body, home, previous):
                 not re.fullmatch(DESKS[host],page.path)):continue
         if host=='www.pravda.com.ua' and not page.path.startswith(urlsplit(home).path):continue
         url=page.geturl()
-        signal=re.search(r'instagram|facebook|twitter|threads|tiktok|socmerez|інстаграм|фейсбук|твіт|соцмереж|zelensk|dsns|зеленськ|дснс|\bon X\b',
+        signal=re.search(r'instagram|facebook|twitter|threads|tiktok|socmerez|інстаграм|фейсбук|твіт|соцмереж|zelensk|dsns|зеленськ|дснс|\b(?:on|[ув])\s+[XХ]\b',
                          page.path+' '+link.get_text(' ',strip=True),re.I)
         hits[url]=hits.get(url,False) or bool(signal)
     if not hits:raise ValueError('unverified_markup')

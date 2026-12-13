@@ -122,3 +122,45 @@ class DeskTests(unittest.TestCase):
         for author,n in [('news.desk',1),('someone',0)]:
             self.assertEqual(len(extract(PHOTO.replace('.com/p/',f'.com/{author}/p/'),PAGE,[IG])),n)
         self.assertEqual(len(extract(TWEET.replace('May 2, 2022','2022-05-02'),PAGE,[X])),1)
+
+
+class SectionCoverage(unittest.TestCase):
+    def test_section_permalinks_keep_the_existing_origin_and_page_budget(self):
+        home = feed.INDEXES['syndication-24tv']
+        entries = [f'show24/example-public-article_n{3200100+i}' for i in range(7)]
+        entries.extend(('geopolitics/example-public-story_n3200400',
+                        'show24/ru/example-public-story_n3200401'))
+        invalid = ['https://example.net/' + entries[0], 'https://24tv.ua@other.example/' + entries[0],
+                   '/' + entries[0] + '?tracking=x', '/' + entries[0] + '#comments',
+                   '/s/r/t/' + entries[0], '/show24/private', '/show24/%2f/another-story_n3200022']
+        body = ''.join(f'<a href="/{path}">Стаття</a>' for path in entries)
+        body += ''.join(f'<a href="{path}">Інше</a>' for path in invalid)
+        body += f'<a href="/{entries[7]}">Заява в X</a>'
+        body += f'<a href="/{entries[8]}">Допис в інстаграмі</a>'
+        body = body.encode('utf-8')
+        queue = feed.desk_targets(body, home, [])
+        self.assertCountEqual(queue, [home+p for p in entries])
+        self.assertEqual(queue[:2], [home+p for p in entries[7:]])
+        source = dict(DESK, id='syndication-24tv', url=home)
+        active, = feed.attach([source], {'sources':[X, IG]}, {'instagram', 'x'})
+        reads = []
+        def read(url):
+            reads.append(url)
+            return ({home:body, home+entries[7]:TWEET.encode(),
+                     home+entries[8]:PHOTO.encode()}.get(url, b'<article>Other</article>'), url)
+        with patch('socket.getaddrinfo', side_effect=AssertionError('unexpected network')), \
+                patch('crawl_common.CrawlState.read', side_effect=read):
+            rows, status, _, state = feed.collect(active, {}, 25)
+            self.assertEqual(status, 'ok')
+            self.assertEqual([row['source_id'] for row in rows], [X['id'], IG['id']])
+            self.assertEqual([row['publisher_embed_url'] for row in rows], queue[:2])
+            self.assertEqual(reads, [home]+queue[:6])
+            self.assertEqual(feed.collect(active, state, 25)[:2], ([], 'no_new_posts'))
+            self.assertEqual(reads[7:], [home]+queue[6:])
+
+    def test_no_full_text_no_profile_credit(self):
+        from publisher_syndication import extract
+        body = ('<a href="https://x.com/newsdesk/status/1520982411310006272">Story</a>'
+                '<blockquote class="instagram-media" data-instgrm-permalink="https://www.instagram.com/p/AbCDef1/">'
+                '<a href="https://www.instagram.com/p/AbCDef1/">View post</a></blockquote>')
+        self.assertEqual(extract(body, 'https://24tv.ua/show24/example-story_n3200401', [X, IG]), [])
