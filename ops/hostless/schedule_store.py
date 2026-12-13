@@ -399,7 +399,7 @@ class ScheduleStore:
                 source=sources[row['id']]
                 if source.get('resolve_archived_publisher') or (json.loads(row['health']).get('free_probe_until') or 0)>now:
                     continue
-                try:prepare(source,2)
+                try:prepare(source,1)
                 except ValueError:continue
                 eligible.append(row)
             rows=eligible
@@ -534,14 +534,15 @@ class ScheduleStore:
         # A normal live slot can finish a pending snapshot without waiting
         # for the much slower allowance for new submissions. Isolate that
         # profile in its own child. All normal due/lease/circuit gates apply.
-        if classes=={'regular'} and not public_profile and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1':
+        if (classes in ({'regular'},{'browser'}) and not public_profile
+                and os.getenv('ARGUS_CLOUD_PROVIDERS')=='1'):
             key=os.getenv('ARGUS_BRIGHTDATA_KEY','').strip()
             if key:
                 from brightdata_live import PENDING,pending
                 from cloud_provider_chain import applies
                 if PENDING.is_dir():
                     resume={row['id'] for row in rows
-                            if sources[row['id']]['platform'] in ('instagram','x')
+                            if sources[row['id']]['platform'] in ('facebook','instagram','x')
                             and not sources[row['id']].get('resolve_archived_publisher')
                             and not (json.loads(row['health']).get('free_probe_until') or 0)>now
                             and applies(sources[row['id']]) and pending(sources[row['id']],key)}

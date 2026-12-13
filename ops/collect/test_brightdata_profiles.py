@@ -15,9 +15,65 @@ IG = dict(user_posted='Press.News', description='  Перевірена дата
 POST = dict(post_id='901', description='Second post', date_posted='2026-03-05T10:00:00.000Z',
             post_url='https://twitter.com/other/status/901', replies=2, views=3, reposts=0)
 X = dict(id='Other', url='https://x.com/Other', posts=[POST])
+PAGE = dict(id='fb', name='Press', platform='facebook', origin='dsns',
+            url='https://www.facebook.com/Press.News/')
+FB = dict(user_url=PAGE['url'], post_id='1234567', content='  News  ', num_likes=10, num_shares=3,
+          url=PAGE['url']+'posts/pfbid12345678abc', date_posted=POST['date_posted'])
 
 
 class BrightDataProfiles(unittest.TestCase):
+    def test_facebook_posts_belong_to_the_page_and_keep_only_the_post_link(self):
+        api, body=prepare(PAGE,1)
+        params=parse_qs(urlsplit(api).query)
+        self.assertEqual(params['dataset_id'],['gd_lkaxegm826bjpoo9m5'])
+        self.assertNotIn('discover_by',params)
+        self.assertEqual(body,{'input':[{'url':'https://www.facebook.com/press.news',
+                         'num_of_posts':1,'include_profile_data':False}], 'limit_per_input':1})
+        for link,key,clean in (
+            (FB['url'],'pfbid12345678abc',FB['url']+'/'),
+            (PAGE['url']+'posts/1234567','1234567',PAGE['url']+'posts/1234567/'),
+            ('https://www.facebook.com/photo/?fbid=1234567&set=a.456','1234567',
+             'https://www.facebook.com/photo/?fbid=1234567'),
+            ('https://www.facebook.com/reel/1234567','1234567','https://www.facebook.com/reel/1234567/')):
+            row,=normalize(PAGE,dict(FB,url=link),NOW,FLOOR)
+            self.assertEqual((row['canonical_key'],row['post_url']),('facebook:'+key,clean))
+            self.assertEqual((row['origin'],row['provider'],row['text']),('dsns','brightdata','News'))
+            self.assertEqual(row['engagement'],{'shares':3,'likes':10})
+        numeric=dict(PAGE,url='https://www.facebook.com/profile.php?id=98765')
+        post=dict(FB,user_url=numeric['url'],url='https://www.facebook.com/98765/posts/1234567')
+        self.assertFalse(normalize(numeric,post,NOW,FLOOR))
+        self.assertTrue(normalize(numeric,dict(post,profile_id='98765'),NOW,FLOOR))
+
+    def test_video_id_and_story_id_need_separate_evidence(self):
+        media={'type':'Video','id':'9988','url':'https://example.org/ignored'}
+        for url in (PAGE['url']+'videos/9988/', 'https://www.facebook.com/reel/9988/'):
+            video=dict(FB,url=url,shortcode=FB['post_id'],attachments=[media])
+            post,=normalize(PAGE,video,NOW,FLOOR)
+            self.assertEqual(post['canonical_key'],'facebook:9988')
+            self.assertEqual(post['facebook_story_id'],FB['post_id'])
+            self.assertNotIn('ignored',str(post))
+            for change in ({'shortcode':None},{'attachments':[]},{'attachments':[dict(media,id='777')]},
+                           {'attachments':[dict(media,private=True)]},{'profile_handle':'different'},
+                           {'url':PAGE['url']+'posts/9988/'}):
+                self.assertFalse(normalize(PAGE,dict(video,**change),NOW,FLOOR))
+
+    def test_facebook_rejects_private_or_conflicting_owners_and_unsafe_links(self):
+        for suffix in ('groups/abc','me','login.php','profile.php?id=12345&token=bad',
+                       'profile.php','events','redirect.php','share','press.news?session=123'):
+            with self.assertRaises(ValueError):
+                prepare(dict(PAGE,url='https://facebook.com/'+suffix))
+        for change in ({'user_url':None},{'user_url':'https://facebook.com/other'},
+                       {'url':'https://facebook.com/other/posts/1234567'},
+                       {'url':'https://facebook.com/press.news/posts/222'},
+                       {'url':'https://facebook.com/photo/?fbid=222'},
+                       {'url':FB['url']+'?comment_id=77'}, {'url':FB['url']+'?token=test'},
+                       {'page_url':'https://facebook.com/other'}, {'is_private':True},
+                       {'author':{'requires_login':True}}, {'is_pinned':True},
+                       {'post_id':'bad'}, {'content':None}, {'date_posted':None}):
+            with self.subTest(change=change):
+                self.assertFalse(normalize(PAGE,dict(FB,**change),NOW,FLOOR))
+        self.assertFalse(normalize(PAGE,[FB,dict(FB,post_id='222')],NOW,FLOOR))
+
     def test_single_bounded_request(self):
         for src, dataset in ((SOURCE, 'gd_lk5ns7kz21pck8jpis'), (SOURCE_X, 'gd_lwxmeb2u1cniijd7t4')):
             endpoint, body = prepare(src, 100)

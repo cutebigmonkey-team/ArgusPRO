@@ -243,6 +243,20 @@ class DurableSchedule(unittest.TestCase):
                 fetch.assert_not_called()
                 reserve.assert_not_called()
 
+    def test_facebook_snapshot_has_its_own_get_only_browser_lease(self):
+        from unittest.mock import patch
+        import brightdata_live
+        key='fixture-key-for-tests-only'
+        sources=[dict(source(i,'facebook'),url='https://www.facebook.com/press'+str(i)) for i in range(3)]
+        self.queue.sync({'sources':sources},{},{'facebook'})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(brightdata_live,'PENDING',Path(tmp)/'jobs'), \
+             patch.dict('os.environ',{'ARGUS_COLLECTOR_RUNTIME':'hostless','ARGUS_CLOUD_PROVIDERS':'1',
+                                      'ARGUS_BRIGHTDATA_KEY':key},clear=True):
+            brightdata_live._save_ticket(sources[-1],key,'sd_fixture1234')
+            lease,=self.queue.claim(1000,limit=3,classes={'browser'},platforms={'facebook'})
+            self.assertEqual(lease['id'],'2')
+            self.assertTrue(lease.get('_snapshot_only'))
+
     def test_primary_actor_latency_charged_once_per_eligible_live_batch(self):
         from unittest.mock import patch
         flags={'ARGUS_CLOUD_PROVIDERS':'1','ARGUS_APIFY_TOKEN':'fixture',

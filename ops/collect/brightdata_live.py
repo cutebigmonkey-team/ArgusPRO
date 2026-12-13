@@ -20,7 +20,9 @@ from brightdata_profiles import normalize, prepare
 CREDITS_URL = 'https://api.brightdata.com/trials/free_tier'
 API = 'https://api.brightdata.com/datasets/v3/'
 SNAPSHOT = r'sd?_[A-Za-z0-9_-]{8,80}'
-INTERVALS = {'instagram': 1800, 'x': 3600}
+# Preserve the original 120-record daily ceiling (48 x 2 + 24).
+# One latest post per Facebook/Instagram input and one profile per X input.
+INTERVALS = {'instagram': 1800, 'facebook': 1800, 'x': 3600}
 MAX_BYTES = 3 * 1024 * 1024
 # Private Hostless scratch, shared by this worker's short-lived children.
 # A missing cache cannot change the durable provider allowance.
@@ -79,6 +81,23 @@ def free_quota(data):
     return (all(type(v) is int for v in (included, left, used))
             and 100 <= left <= included and 0 <= used <= included
             and abs(included - used - left) <= 2)
+
+
+def allowance_status(key):
+    """The quota credential can only be used for this fixed, read-only request."""
+    if not isinstance(key, str) or not re.fullmatch(r'[!-~]{20,256}', key):
+        return 'quota_unconfigured'
+    try:
+        allowance = fetch(key, CREDITS_URL, None, 5)
+    except HTTPError as error:
+        if error.code in (401,403):
+            return 'quota_unauthorized' if error.code == 401 else 'quota_forbidden'
+        if error.code in (429,503):
+            raise
+        return 'usage_unavailable'
+    except (OSError, ValueError):
+        return 'usage_unavailable'
+    return 'available' if free_quota(allowance) else 'budget_exhausted'
 
 
 def reserve(platform, now):
@@ -160,12 +179,12 @@ def results(key, ticket, deadline, *, resume=False):
     raise ValueError('provider_pending')
 
 
-def read(source, key, deadline, head=None):
-    """A maximum of 48 two-post IG queries and 24 one-profile X queries per day."""
+def read(source, key, deadline, head=None, *, quota_key=None):
+    """Only the regular scraper key can submit or retrieve a snapshot."""
     try:
         if not isinstance(key, str) or not re.fullmatch(r'[!-~]{20,256}', key):
             return [], 'not_configured'
-        url, body = prepare(source, 2)
+        url, body = prepare(source, 1)
         if deadline is None or deadline - time.monotonic() < 15:
             return [], 'deferred_budget'
         floor = datetime.now(timezone.utc) - timedelta(days=3)
@@ -182,9 +201,9 @@ def read(source, key, deadline, head=None):
         else:
             if not reserve(source['platform'], time.time()):
                 return [], 'source_interval'
-            allowance = fetch(key, CREDITS_URL, None, 5)
-            if not free_quota(allowance):
-                return [], 'budget_exhausted'
+            check = allowance_status(key if quota_key is None else quota_key)
+            if check != 'available':
+                return [], check
             seconds = min(12, deadline - time.monotonic() - 3)
             if seconds < 9:
                 return [], 'deferred_budget'
@@ -205,6 +224,10 @@ def read(source, key, deadline, head=None):
         _save_ticket(source,key,None)
         return rows, 'ok' if rows else 'partial_results'
     except HTTPError as error:
+        if error.code in (401,403):
+            phase = ('progress' if error.url.startswith(API+'progress/') else
+                     'download' if error.url.startswith(API+'snapshot/') else 'submit')
+            return [], phase + ('_unauthorized' if error.code == 401 else '_forbidden')
         if error.code in (429,503) and error.headers:
             from source_health import note_retry_after
             note_retry_after(error.headers.get('Retry-After'),datetime.now(timezone.utc))
