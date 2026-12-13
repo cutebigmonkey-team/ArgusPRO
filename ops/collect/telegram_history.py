@@ -7,7 +7,8 @@ from bs4 import BeautifulSoup
 
 def next_before(source,body,before=None):
     channel=urlsplit(source['url']).path.strip('/').removeprefix('s/').split('/')[0]
-    soup=BeautifulSoup(body,'html.parser'); ids=[]
+    soup=body if isinstance(body,BeautifulSoup) else BeautifulSoup(body,'html.parser')
+    ids=[]
     for node in soup.select('.tgme_widget_message[data-post]'):
         match=re.fullmatch(re.escape(channel)+r'/(\d+)',node.get('data-post',''),re.I)
         if match and (before is None or int(match[1])<before): ids.append(int(match[1]))
@@ -72,14 +73,18 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             if urlsplit(final).hostname!='t.me' or urlsplit(final).path.rstrip('/')!='/s/'+channel:
                 raise ValueError('unexpected_telegram_redirect')
             parser_error = None
-            cards=BeautifulSoup(body,'html.parser').select('.tgme_widget_message[data-post]')
+            page_dom=BeautifulSoup(body,'html.parser')
+            cards=page_dom.select('.tgme_widget_message[data-post]')
             page_limit=max(1,len(cards))
             try:
-                rows=parser(source,body,page_limit)
-                # A parser can succeed while omitting media-only cards from the same page.
+                # A custom reader may omit media-only cards. The native reader
+                # already handles both, so avoid a second parse of the same page.
+                native=parser is telegram_html
+                rows=telegram_html(source,page_limit,page_dom) if native else parser(source,body,page_limit)
                 owned={p['canonical_key']:p for p in rows}
-                for row in telegram_html(source,page_limit,body):
-                    owned.setdefault(row['canonical_key'],row)
+                if not native:
+                    for row in telegram_html(source,page_limit,page_dom):
+                        owned.setdefault(row['canonical_key'],row)
                 rows=list(owned.values())
             except Exception as error:
                 parser_error = error_code(error)
@@ -88,7 +93,7 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
                     raise
             if cursor is not None: rows=[p for p in rows if int(p['canonical_key'].rsplit('/',1)[1])<cursor]
             for post in rows: result[post['canonical_key']]=post
-            next_cursor,status=next_before(source,body,cursor)
+            next_cursor,status=next_before(source,page_dom,cursor)
             if not rows and status != 'no_verified_page':
                 status = 'unverified_markup'
             pages.append({'before':cursor,'status':status,'posts':len(rows)})
@@ -156,7 +161,8 @@ def collect(source,previous=None,max_pages=3,fetcher=None,parser=None,pause=time
             if exhausted and not gaps:
                 stop='public_history_exhausted'
                 break
-            pause(1)
+            if index+1<max_pages and not (live and not gaps and head and previous.get('head_id')):
+                pause(1)
         except Exception as error:
             status=error_code(error); pages.append({'before':cursor,'status':status,'posts':0}); break
     status=pages[-1]['status'] if pages else 'no_public_posts'

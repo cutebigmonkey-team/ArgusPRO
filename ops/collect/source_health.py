@@ -14,7 +14,9 @@ DZEN_PARSE_FAILURES = {'unverified_markup','publisher_unverified','parsing_error
 SOCIAL = {'facebook','instagram','threads','tiktok','x','vk','ok','max','rutube'}
 # These are provider admission failures. A public reader retains its normal
 # poll interval. Paid requests still require a separate budget reservation.
-PROVIDER_DEFERRED = {'budget_exhausted','usd_budget_exhausted','usage_unavailable','provider_budget_hold',
+PROVIDER_DEFERRED = {'public_post_markup_not_exposed','public_fetch_failed','no_verified_pages',
+                     'actor_not_configured','not_configured','provider_pending','unsupported_embed',
+                     'budget_exhausted','usd_budget_exhausted','usage_unavailable','provider_budget_hold',
                      'budget_ledger_unavailable','source_interval','batch_not_returned',
                      'provider_auth_rejected','public_access_unconfirmed'}
 TRANSIENT_SOCIAL = {'collection_failed','partial_results','stale_feed_only','extraction_failed',
@@ -179,11 +181,10 @@ def update(previous, record, *, target_seconds=None, headroom_seconds=0):
         if not any(a.get('status') in LIMITED | BLOCKED or str(a.get('status','')).startswith('robots_')
                    for a in record['attempts']):
             interval=min(interval,target_seconds/60)
-    if target_seconds is not None and (platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL:
-        interval=min(interval,target_seconds/60)
-    if target_seconds is not None and platform in SOCIAL and status in PROVIDER_DEFERRED:
+    if target_seconds is not None and (((platform in SOCIAL or resolver) and status in TRANSIENT_SOCIAL)
+                                        or (platform in SOCIAL and status in PROVIDER_DEFERRED)):
         denied=LIMITED | BLOCKED | {'private_account','private_profile','auth_required','forbidden',
-                                    'unexpected_destination','deferred_rate_limit'}
+                                    'unexpected_destination','deferred_rate_limit','access_restricted','source_cooldown'}
         if not any(a.get('status') in denied or str(a.get('status','')).startswith('robots_')
                    for a in record['attempts']):
             interval=min(interval,target_seconds/60)

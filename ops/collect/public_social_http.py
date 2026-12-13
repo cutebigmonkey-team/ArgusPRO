@@ -55,13 +55,16 @@ def _vk(source, soup):
     if not seed:
         return
     owner = vk_wall_id(seed)
-    for card in soup.select('.post, .wall_item', limit=80):
-        if card.parent is None:
+    for card in soup.select('.post, .wall_item, .Post[data-post-id], article[data-post-id]', limit=80):
+        if (card.parent is None or card.has_attr('hidden') or card.find_parent(hidden=True)
+                or card.find_parent(class_=re.compile(
+                    r'^(?:copy_quote|wall_reply|replies|reply|wi_copy|post|wall_item|Post|PostCopy|PostReplies)$'))):
             continue
         candidate_audit.count('raw_input')
         # Strip quotations and replies before looking for the card's own
         # author, date and caption. Never date a card by a nested repost.
-        for nested in card.select('.post, .wall_item, .copy_quote, .wall_reply, .replies, .reply, .wi_copy'):
+        for nested in card.select('.post, .wall_item, .Post[data-post-id], article[data-post-id], '
+                                  '.copy_quote, .wall_reply, .replies, .reply, .wi_copy, .PostCopy, .PostReplies, [hidden]'):
             nested.decompose()
         authors = [target(urljoin(source['url'], a['href'])) for a in card.select(
             '.PostHeaderTitle a[href], .post_author[href], .post_author a[href], '
@@ -76,12 +79,18 @@ def _vk(source, soup):
                     continue
             elif seed not in authors:
                 continue
-        body = card.select_one('.wall_post_text, .pi_text, .wi_body .wi_text, .PostText')
+        if seed[1]=='wall' and any(vk_wall_id(a) and vk_wall_id(a)!=owner for a in authors if a):
+            continue
+        body = card.select_one('.wall_post_text, .pi_text, .wi_body .wi_text, .PostText, '
+                               '[data-testid="post-text"], .wall_text .post_content')
         text = body.get_text(' ', strip=True) if body else ''
         if not text:
             continue
         for anchor in card.select('a.PostHeaderSubtitle__link[href], a.post_link[href], '
-                                  'a.wi_date[href], a.pi_date[href]'):
+                                  'a.wi_date[href], a.pi_date[href], a.post_date[href], '
+                                  '.post_date a[href], .PostHeaderSubtitle a[href], a[data-testid="post-date"][href]'):
+            if body in anchor.parents:
+                continue
             wall = target(urljoin(source['url'], anchor['href']))
             if not wall or wall[1] != 'post':
                 continue
@@ -90,12 +99,12 @@ def _vk(source, soup):
                     or card.get('data-post-id', key) != key):
                 continue
             dates = set()
-            for node in [anchor, *anchor.select('time[datetime], [time], [data-time]')]:
-                raw = node.get('datetime') or node.get('time') or node.get('data-time')
-                if raw:
+            for node in [anchor, *anchor.select('time[datetime], [time], [data-time], [data-timestamp]')]:
+                for attr in ('datetime','time','data-time','data-timestamp'):
+                    raw=node.get(attr)
+                    if not raw:continue
                     stamp = publication(None, int(raw)) if re.fullmatch(r'\d{10}', raw) else publication(raw)
-                    if stamp:
-                        dates.add(stamp)
+                    if stamp:dates.add(stamp)
             if len(dates) != 1:
                 continue
             row = post(source, 'vk:' + key, wall[0], text, dates.pop())
@@ -131,7 +140,16 @@ def collect(source, limit):
     if platform not in ('facebook', 'vk') or not source_valid(source):
         raise ValueError('invalid_source')
     url = (wall_surface(source) or (source['url'],))[0]
-    if urlsplit(url).scheme != 'https' or source.get('enabled') is False or source.get('is_private'):
+    if platform=='vk':
+        from apify_store_vk import target
+        from public_surfaces import vk_wall_id
+        seed=target(source['url'])
+        # Use the same wall endpoint as numeric groups for catalog aliases
+        # with independent signed owner evidence. No retries on a redirect.
+        if seed and seed[1]=='handle' and vk_wall_id(seed):
+            url='https://m.vk.com/wall'+vk_wall_id(seed)
+    if (urlsplit(source['url']).scheme != 'https' or urlsplit(url).scheme != 'https'
+            or source.get('enabled') is False or source.get('is_private')):
         raise ValueError('invalid_source')
     deadline = depth.source_deadline.get()
     if deadline is not None and deadline - time.monotonic() < 5:

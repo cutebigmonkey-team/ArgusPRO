@@ -551,6 +551,10 @@ def run(w):
                                            for label in ('5m','30m','1h','24h')}}
                     shared['runtime']=metrics
                     w.emit('continuous_status',**metrics)
+                    if int(now//300)!=shared.get('holds_period'):
+                        shared['holds_period']=int(now//300)
+                        try:w.emit('social_schedule_holds',platforms=schedule.social_holds(time.time()))
+                        except Exception as error:w.emit('social_schedule_unavailable',error_type=error_type(error))
                     next_metrics=now+30
             time.sleep(.1 if loop.jobs or loop.future is not None else 1)
         w.emit('worker_shutdown',pending_preserved=True)

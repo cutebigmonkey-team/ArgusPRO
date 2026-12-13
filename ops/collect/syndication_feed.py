@@ -53,15 +53,26 @@ def belongs(source):
             and source.get('url')==INDEXES[source['id']])
 
 
+def editorial_feed(source):
+    # Only opted-in public newsrooms already present in the registry.
+    from publisher_syndication import PUBLISHERS
+    if source.get('platform')!='rss' or source.get('is_private') or source.get('enabled',True) is not True:return False
+    try:
+        parts=urlsplit(source['url'])
+        return parts.scheme=='https' and parts.netloc.lower().removeprefix('www.') in PUBLISHERS
+    except (KeyError,ValueError,TypeError):
+        return False
+
+
 def attach(sources, catalog, enabled):
     # The supervisor, not an article, declares the active public account set.
     # Do not transfer credentials, controls or the rest of the archive to readers.
-    if not any(map(belongs,sources)):
+    if not any(map(editorial_feed,sources)):
         return sources
     profiles=[{k:p[k] for k in ('platform','id','name','url','origin') if k in p}
-              for p in catalog['sources'] if p.get('platform') in {'instagram','x','facebook'} & enabled
+              for p in catalog['sources'] if p.get('platform') in {'instagram','x','facebook','tiktok','vk'} & enabled
               and p.get('enabled',True) is True and not p.get('is_private') and not p.get('resolve_archived_publisher')]
-    return [dict(r,_embed_profiles=profiles) if belongs(r) else r for r in sources]
+    return [dict(r,_embed_profiles=profiles) if editorial_feed(r) else r for r in sources]
 
 
 def digest(url):
@@ -116,7 +127,8 @@ def collect(source, previous, seconds):
     from publisher_syndication import extract
     if not belongs(source):
         raise ValueError('invalid_source')
-    profiles=source.get('_embed_profiles',[])
+    from publisher_syndication import _profiles
+    profiles=_profiles(source.get('_embed_profiles',[]))
     if not profiles:
         return [],'not_configured',[],None
     home=source['url']
@@ -154,7 +166,7 @@ def collect(source, previous, seconds):
                 continue
             if final!=url:
                 raise ValueError('unexpected_destination')
-            for row in extract(page,final,profiles):
+            for row in extract(page,final,profiles,indexed=True):
                 items.setdefault(row['canonical_key'],row)
             checked+=1
             seen.append(digest(url))
