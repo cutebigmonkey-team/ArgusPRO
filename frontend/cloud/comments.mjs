@@ -72,7 +72,15 @@ const day=v=>v&&Number.isFinite(time(v))?kyivDate.format(new Date(v)):'';
 const publicationTime=row=>{const published=time(row.published_at);return Number.isFinite(published)?published:time(row.collected_at);};
 const newest=(a,b)=>publicationTime(b)-publicationTime(a)||String(a.id).localeCompare(String(b.id));
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;}
-function link(label,url,platform){const n=el('a','comment-link',label);const valid=originalCommentUrl(platform,url);if(!valid)return el('span','',label);n.href=valid;n.target='_blank';n.rel='noopener noreferrer';return n;}
+let commentClock;
+function commentTime(stamp,prefix){
+  commentClock??=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',
+    day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const when=new Date(stamp),node=el('time','',prefix+commentClock.format(when));
+  node.dateTime=when.toISOString();
+  node.title='Київський час';
+  return node;
+}
 export function matches(row,f){
   const stamp=publicationTime(row),date=Number.isFinite(stamp)?kyivDate.format(stamp):'';
   return (!f.topic||(f.topic==='staff'?isStaffReaction(row):relevance(row)>=Number(f.topic)))&&(!f.platform||row.platform===f.platform)&&(!f.source||row.source_id===f.source)&&(!f.post||row.post_id===f.post)&&
@@ -177,7 +185,49 @@ function commentLoading(){
 }
 function commentSection(){
   const section=el('section','cloud-comments');
-  section.append(el('h1','page-header__title','Коментарі'));
+  section.setAttribute('aria-label','Коментарі');
+  // The style and its selectors belong to this mounted screen only.
+  section.append(el('style','',`
+    #app-root .cloud-comments{padding:0;min-width:0;overflow-wrap:anywhere}
+    #app-root .cloud-comments .filter-row{margin:14px 0;align-items:end;gap:10px}
+    #app-root .cloud-comments .filter-row label{display:grid;gap:4px;min-width:0;flex:1 1 160px;font-size:12px;font-weight:600;color:var(--text-secondary)}
+    #app-root .cloud-comments .filter-row label:has(input){flex-basis:148px}
+    #app-root .cloud-comments .filter-row :is(input,select){min-width:0;width:100%;height:42px;font-size:14px;font-weight:400;padding:8px 10px;text-overflow:ellipsis}
+    #app-root .cloud-comments .filter-row [type=search]{flex:1 0 100%}
+    #app-root .cloud-comments .filter-row input::placeholder{color:var(--text-muted);opacity:1}
+    @media(min-width:801px){
+      #app-root .cloud-comments .filter-row label:has([name=sentiment]){flex-basis:202px}
+    }
+    #app-root .cloud-comments .filter-row button{min-height:42px;width:auto}
+    #app-root .cloud-comments .comments-date-error{flex-basis:100%;color:var(--graphite-warning);font-size:14px}
+    #app-root .cloud-comments :is(.comments-date-error:empty,.comments-close-filters){display:none}
+    #app-root .cloud-comments .query-state__label{margin:10px 0;color:var(--text-secondary);font-size:13px;line-height:1.55}
+    #app-root .cloud-comments .comment-post-card{min-width:0}
+    #app-root .cloud-comments .comment-post-card__meta{gap:5px 12px}
+    #app-root .cloud-comments .comment-post-card__meta time{font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+    #app-root .cloud-comments .comment-post-card>.comment-row__text{color:var(--text-primary);font-size:15px;margin:10px 0}
+    #app-root .cloud-comments .comment-discussion-title{border-color:var(--border-default);font-size:14px;margin:12px 0 0;padding-top:12px}
+    #app-root .cloud-comments .comment-row{padding-block:10px}
+    #app-root .cloud-comments .comment-post-card>.comments-load-more{margin-inline:0}
+    #app-root .cloud-comments .comment-filter-summary{display:none}
+    #app-root .cloud-comments .comment-row:focus{outline:2px solid var(--graphite-focus);outline-offset:-2px}
+    #app-root .cloud-comments .comment-row .comment-row__text{font-size:14px;margin:4px 0}
+    #app-root .cloud-comments .comment-link{display:inline-flex;align-items:center;background:transparent;border:0;padding:0;min-height:26px;color:var(--graphite-link);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+    #app-root .cloud-comments .comments-load-more:hover:not(:disabled){background:var(--graphite-hover)}
+    @media(max-width:800px){
+      #app-root .cloud-comments :is(a,button,input,select){scroll-margin-block:12px calc(var(--argus-tab,64px) + 70px)}
+      #app-root .cloud-comments :is(.filter-row input,.filter-row select,.comment-topic-filter,.comment-link){min-height:44px}
+      #app-root .cloud-comments .filter-row :is(input,select){font-size:16px}
+      #app-root .cloud-comments .filter-row label:has(select){flex-basis:100%}
+      #app-root .cloud-comments .comment-filter-summary:not(:empty){display:block;font-size:13px;color:var(--graphite-link);margin:0 0 10px}
+      #app-root .cloud-comments .comment-topics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+      #app-root .cloud-comments .comment-topic-filter{padding:7px;line-height:1.3}
+      body:not(.argus-filters-open) #app-root .cloud-comments .filter-row>:not([type=search]){display:none}
+      body.argus-filters-open #app-root .cloud-comments .filter-row{margin:0;background:var(--bg-surface);overscroll-behavior:contain}
+      body.argus-filters-open #app-root .cloud-comments .filter-row button{flex:auto}
+      body.argus-filters-open #app-root .cloud-comments .comments-close-filters{display:inline-block}
+    }
+  `),el('h1','page-header__title','Коментарі'));
   return section;
 }
 
@@ -201,14 +251,30 @@ export function createComments(drive){
       node.className+=' comment-row--staff';
       meta.append(el('span','comment-topic-badge','Реакція на слова працівника ДСНС'));
     }
-    meta.append(el('strong','',row.author||'Автор не вказаний'));
+    meta.append(el('strong','',row.author||'Автора не вказано'));
     const published=Number.isFinite(time(row.published_at)),stamp=published?row.published_at:row.collected_at;
-    if(Number.isFinite(time(stamp)))meta.append(el('time','',(published?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: ')+new Date(stamp).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'})));
+    if(Number.isFinite(time(stamp)))meta.append(commentTime(stamp,published?(row.published_at_precision==='approximate'?'Приблизно ':''):'Зібрано: '));
     body.append(meta,el('p','comment-row__text',row.text));
-    if(row.parent_id){const parent=el('a','','↳ Відповідь на коментар');parent.href='#comment-'+row.parent_id;
-      parent.onclick=e=>{e.preventDefault();const target=document.getElementById('comment-'+row.parent_id);if(target)target.scrollIntoView({block:'center'});else {visibleLimits.set(row.post_id,Infinity);draw();document.getElementById('comment-'+row.parent_id)?.scrollIntoView({block:'center'});}};body.append(parent);}
     const footer=el('div','comment-post-card__meta');
-    if(row.url)footer.append(link('Оригінал коментаря',row.url,row.platform||groupPlatform));
+    if(row.parent_id&&row.parent_id!==row.id){
+      if(selectedRows.get(row.parent_id)?.post_id===row.post_id){
+        const parent=el('button','comment-link','До вихідного коментаря');
+        parent.type='button';
+        parent.onclick=()=>{
+          const id='comment-'+row.parent_id;
+          if(!document.getElementById(id)){visibleLimits.set(row.post_id,Infinity);draw();}
+          const target=document.getElementById(id);
+          if(target){target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({block:'center'});}
+        };
+        footer.append(parent);
+      }else footer.append(el('span','','Відповідь на коментар поза вибіркою'));
+    }
+    const url=row.url&&originalCommentUrl(row.platform||groupPlatform,row.url);
+    if(url){
+      const link=el('a','comment-link','Оригінал коментаря');
+      link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+      footer.append(link);
+    }
     if(Number.isInteger(row.likes))footer.append(el('span','','Реакції: '+row.likes));
     body.append(footer);
     return node;
@@ -228,7 +294,11 @@ export function createComments(drive){
     discussion.append(...ordered.slice(0,limit).map(({row,depth})=>comment(row,depth,group.post.platform)));node.append(discussion);
     if(ordered.length>limit){const expand=el('button','comments-load-more','Показати ще '+Math.min(100,ordered.length-limit)+' коментарів');
       expand.onclick=()=>{visibleLimits.set(row.post_id,limit+100);node.replaceWith(card(group));};node.append(expand);}
-    if(!filters.post){const focus=el('button','comments-load-more','Відкрити все обговорення');focus.onclick=()=>{filters={post:row.post_id};render();};node.append(focus);}
+    if(!filters.post){
+      const focus=el('button','comments-load-more','Відкрити все обговорення');
+      focus.onclick=()=>{filters={post:row.post_id};render();main.querySelector?.('.comments-back')?.focus();};
+      node.append(focus);
+    }
     return node;
   }
   function draw(){
@@ -261,7 +331,7 @@ export function createComments(drive){
       (staff?' · Реакцій на висловлювання: '+staff:'')+
       (offset<pages.length?' · Є ще коментарі':'')+(shown>=1500?' · Вікно: до 1500 коментарів':'');
     more.hidden=offset>=pages.length&&!pageFailed;
-    if(!shown&&!more.hidden)summary.textContent='У перевірених сторінках збігів немає. В архіві є ще сторінки.';
+    if(!shown&&!more.hidden)summary.textContent='На завантажених сторінках збігів немає. Можна перевірити наступні.';
     if(!shown&&more.hidden)list.append(el('p','query-state',catalog.metrics?.comments?'Коментарів за цими умовами поки немає.':'Коментарі ще не надійшли.'));
   }
   function armPaging(){
@@ -319,40 +389,111 @@ export function createComments(drive){
         }
       }
       if(!painted||more.hidden!==(offset>=pages.length))paintResults();
-    }catch(e){if(current===epoch&&alive()){
-      pageFailed=true;summary.textContent='Не вдалося завантажити наступні коментарі: '+e.message;more.hidden=false;
+    }catch{if(current===epoch&&alive()){
+      pageFailed=true;summary.textContent='Не вдалося завантажити коментарі. Перевірте з’єднання та повторіть спробу.';more.hidden=false;
     }}
     finally{if(current===epoch){
       loading=false;more.disabled=false;
+      // The shell auto-clicks visible .comments-load-more buttons. Retry
+      // must require an explicit action even when the page is very short.
+      more.className=pageFailed?'btn btn--secondary comments-retry':'comments-load-more';
       more.textContent=pageFailed?'Спробувати ще раз':moreLabel;
       loader.hide();list.setAttribute('aria-busy','false');if(alive())armPaging();
     }}
   }
   function render(){
-    if(!alive())return;disconnectPaging();epoch++;loading=false;refreshing=false;pageFailed=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
-    const section=commentSection();
-    const controls=el('div','filter-row');
-    function input(label,key,type='text'){const n=el('input','form-input');n.type=type;n.value=filters[key]||'';n.placeholder=label;n.setAttribute('aria-label',label);n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
-    function select(label,key,options){const n=el('select','form-select');n.setAttribute('aria-label',label);n.add(new Option(label,''));for(const [v,t] of options)n.add(new Option(t,v));n.value=filters[key]||'';n.onchange=()=>{filters[key]=n.value;render();};controls.append(n);}
-    input('Пошук у коментарях','query','search');select('Усі платформи','platform',Object.entries(names));
-    select('Усі джерела','source',Object.entries(catalog?.sources||{}));input('Від дати','from','date');input('До дати','to','date');
-    select('Будь-яка тональність','sentiment',[['positive','Позитивна'],['neutral','Нейтральна'],['negative','Негативна'],['unknown','Не оцінено']]);
-    const reset=el('button','comments-load-more','Скинути фільтри');reset.onclick=()=>{filters={};render();};controls.append(reset);section.append(controls);
+    if(!alive())return;
+    const section=commentSection(),controls=el('div','filter-row');
+    controls.setAttribute('role','search');controls.setAttribute('aria-label','Фільтри коментарів');
+    const dateError=el('p','comments-date-error');
+    dateError.setAttribute('role','alert');
+    function field(title,key,type,options){
+      const n=options?el('select','form-select'):el('input','form-input');
+      n.name=key;
+      if(options)for(const [value,label] of options)n.add(new Option(label,value));
+      else n.type=type;
+      n.setAttribute('aria-label',options?options[0][1]:title);
+      n.value=filters[key]||'';
+      n.onchange=()=>{
+        const value=type==='search'?n.value.trim():n.value;
+        if(type==='date'){
+          dateError.textContent='';
+          const start=key==='from'?value:filters.from,end=key==='to'?value:filters.to;
+          if(start&&end&&start>end){
+            n.value=filters[key]||'';
+            dateError.textContent='Дату не змінено. Початкова дата має бути не пізнішою за кінцеву.';
+            return;
+          }
+        }
+        if((filters[key]||'')!==value){filters[key]=value;applyFilters();}
+      };
+      if(type==='search'){
+        n.placeholder='Текст, автор або джерело';
+        n.onsearch=n.onchange;
+        controls.append(n);
+      }else{
+        const label=el('label','',title);label.append(n);controls.append(label);
+      }
+    }
+    field('Пошук у коментарях','query','search');
+    field('Платформа','platform','select',[['','Усі платформи'],...Object.entries(names)]);
+    field('Джерело','source','select',[['','Усі джерела'],...Object.entries(catalog?.sources||{})]);
+    field('Від дати','from','date');field('До дати','to','date');
+    field('Тональність','sentiment','select',[['','Будь-яка тональність'],['positive','Позитивна'],['neutral','Нейтральна'],['negative','Негативна'],['unknown','Не оцінено']]);
+    function resetFilters(){
+      filters={};render();
+      main.querySelector?.('input[type=search]')?.focus();
+    }
+    const reset=el('button','comments-load-more','Скинути фільтри');
+    reset.type='button';reset.onclick=resetFilters;
+    const close=el('button','btn btn--primary comments-close-filters','Закрити фільтри');
+    close.type='button';
+    close.onclick=()=>{
+      const toggle=document.querySelector('.argus-filter-fab[aria-expanded=true]');
+      toggle?.click();toggle?.focus();
+    };
+    const active=el('p','comment-filter-summary');
+    function showSelection(){
+      const dates=[filters.from,filters.to].map(day=>day?.split('-').reverse().join('.'));
+      const labels=[...controls.querySelectorAll('select')].filter(n=>n.value).map(n=>n.selectedOptions[0].text);
+      if(dates[0])labels.push('від '+dates[0]);
+      if(dates[1])labels.push('до '+dates[1]);
+      active.textContent=labels.join(' · ');
+    }
+    controls.onchange=showSelection;
+    controls.append(reset,close,dateError);section.append(controls,active);
+    showSelection();
     const topics=el('div','comment-topics');
     topics.setAttribute('role','group');topics.setAttribute('aria-label','Згадки в коментарях');
     for(const [value,label] of [['','Усі коментарі'],['1','ДСНС і керівництво'],['2','Керівництво ДСНС'],['staff','Реакції на слова працівників ДСНС']]){
       const button=el('button','comment-topic-filter',label);
       button.type='button';button.dataset.topic=value;
       button.setAttribute('aria-pressed',String((filters.topic||'')===value));
-      button.onclick=()=>{if((filters.topic||'')!==value){filters.topic=value;render();}};
+      button.onclick=()=>{
+        if((filters.topic||'')===value)return;
+        filters.topic=value;
+        for(const option of topics.children)option.setAttribute('aria-pressed',String(option===button));
+        applyFilters();
+      };
       topics.append(button);
     }
     section.append(topics);
-    if(filters.post)section.append(el('p','','Обговорення вибраного допису'));
+    if(filters.post){
+      const back=el('button','btn btn--secondary comments-back','До всіх обговорень');
+      back.type='button';back.onclick=resetFilters;
+      section.append(el('p','query-state__label','Обговорення вибраного допису'),back);
+    }
     loader=commentLoading();summary=el('p','query-state__label');summary.setAttribute('role','status');list=el('div','cloud-comments__list');more=el('button','comments-load-more',moreLabel);more.type='button';more.hidden=true;more.onclick=()=>next();
     section.append(loader.node,summary,list,more);
-    section.append(el('p','query-state__label','Показано зібрані коментарі. Обговорення може містити більше відповідей.'));
+    section.append(el('p','query-state__label','Час за Києвом. Показано зібрані коментарі. У джерелі може бути більше відповідей.'));
     main.replaceChildren(section);rendered=true;
+    applyFilters();
+  }
+  // Keep the controls mounted during filtering. Replacing them on blur used
+  // to cancel the next click and move keyboard focus back to the document.
+  function applyFilters(){
+    if(!alive())return;disconnectPaging();epoch++;loading=false;refreshing=false;pageFailed=false;offset=0;shown=0;selectedRows.clear();visibleLimits.clear();loadedPages.clear();pendingRefresh.clear();
+    list.replaceChildren();summary.textContent='';more.hidden=true;
     if(!catalog){summary.textContent='Хмарний модуль ще не опублікував індекс коментарів.';more.hidden=true;return;}
     pages=candidatePages(catalog,filters);void next();
   }
@@ -360,10 +501,10 @@ export function createComments(drive){
       const section=commentSection(),initialLoader=commentLoading();
       section.append(initialLoader.node);main.replaceChildren(section);initialLoader.show('Завантажую коментарі…');
       try{const value=await drive.readCommentsCatalog();if(current!==epoch||!alive())return;catalog=value;render();}
-      catch(e){if(current===epoch&&alive()){
+      catch{if(current===epoch&&alive()){
         initialLoader.hide();
-        const error=el('p','query-state','Коментарі тимчасово недоступні: '+e.message);error.setAttribute('role','alert');
-        const retry=el('button','comments-load-more','Спробувати ще раз');retry.type='button';retry.onclick=()=>mount(target);
+        const error=el('p','query-state','Коментарі тимчасово недоступні. Перевірте з’єднання та повторіть спробу.');error.setAttribute('role','alert');
+        const retry=el('button','btn btn--secondary comments-retry','Спробувати ще раз');retry.type='button';retry.onclick=()=>mount(target);
         section.append(error,retry);
       }}
       finally{if(current===epoch)refreshing=false;}}

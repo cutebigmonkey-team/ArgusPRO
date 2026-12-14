@@ -5,7 +5,6 @@
 #include "components/Pagination.h"
 #include "components/QueryState.h"
 #include "components/SearchInput.h"
-#include "components/SelectDropdown.h"
 #include "components/StatusBadge.h"
 #include "core/DateUtil.h"
 #include "core/Dom.h"
@@ -15,7 +14,6 @@
 #include "core/Toast.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -90,6 +88,65 @@ std::string platformLabel(const std::string &id)
 }
 
 void render();
+void renderResults();
+
+// Only link to absolute web addresses without credentials. The anchor
+// used for URL parsing is never attached to the page.
+bool webAddress(const std::string &address)
+{
+    const auto prefix = lower(address.substr(0, 9));
+    if ((!prefix.starts_with("https://") && !prefix.starts_with("http://")) ||
+        address.find_first_of(" \t\r\n\\") != std::string::npos ||
+        prefix.starts_with("http:///") || prefix.starts_with("https:///"))
+        return false;
+    val candidate = dom::createEl("a");
+    candidate.set("href", address);
+    return !dom::val2str(candidate["hostname"]).empty() &&
+           dom::val2str(candidate["username"]).empty() && dom::val2str(candidate["password"]).empty();
+}
+
+std::string displayUrl(const Source &source)
+{
+    if (source.url.empty()) return "Адресу не вказано";
+    return webAddress(source.url) ? source.url : "Адреса недоступна";
+}
+
+void configureDialog(components::ModalHandle modal)
+{
+    const auto overlay = modal.overlay;
+    // The dialog is removed with this route, even on browser Back.
+    dom::appendChild(g_main, overlay);
+    dom::addClass(overlay, "source-dialog");
+    auto card = dom::query(overlay, ".modal-card");
+    auto close = dom::query(card, ".modal-card__close");
+    dom::setAttr(card, "role", "dialog");
+    dom::setAttr(card, "aria-modal", "true");
+    dom::setAttr(dom::query(card, "h2"), "id", "source-dialog-title");
+    dom::setAttr(card, "aria-labelledby", "source-dialog-title");
+    dom::setAttr(close, "aria-label", "Закрити");
+    dom::on(overlay, "keydown", [](val event) {
+        auto dialog = event["currentTarget"];
+        const auto key = dom::val2str(event["key"]);
+        if (key == "Escape")
+        {
+            event.call<void>("preventDefault");
+            components::closeModal(dialog);
+        }
+        else if (key == "Tab")
+        {
+            auto controls = dialog.call<val>("querySelectorAll",
+                std::string("button:enabled,input:enabled,select:enabled"));
+            auto first = controls[0], last = controls[controls["length"].as<int>() - 1];
+            const bool back = event["shiftKey"].as<bool>();
+            if (event["target"].call<bool>("isSameNode", back ? first : last))
+            {
+                event.call<void>("preventDefault");
+                (back ? last : first).call<void>("focus");
+            }
+        }
+    });
+    close.call<void>("focus");
+}
 
 std::vector<const Source *> filteredSorted()
 {
@@ -98,21 +155,18 @@ std::vector<const Source *> filteredSorted()
     for (const auto &s : g_sources)
     {
         if (g_platformFilter != "all" && s.platform != g_platformFilter) continue;
-        if (g_originFilter != "all" && s.origin != g_originFilter) continue;
+        if (g_originFilter == "general" && s.origin != "general" && s.origin != "all") continue;
+        if (g_originFilter == "dsns" && s.origin != "dsns") continue;
         if (g_statusFilter != "all" && s.status != g_statusFilter) continue;
         if (!q.empty() && s.searchText.find(q) == std::string::npos)
             continue;
         out.push_back(&s);
     }
     std::stable_sort(out.begin(), out.end(), [](const Source *a, const Source *b) {
-        auto key = [](const Source *s) {
-            if (g_sortKey == "name") return s->name;
-            if (g_sortKey == "lastPostAt") return s->lastPostAt;
-            char buf[24];
-            std::snprintf(buf, sizeof(buf), "%020ld", s->postCountTotal);
-            return std::string(buf);
-        };
-        return g_sortAsc ? key(a) < key(b) : key(a) > key(b);
+        if (!g_sortAsc) std::swap(a, b);
+        if (g_sortKey == "name") return a->name < b->name;
+        if (g_sortKey == "lastPostAt") return a->lastPostAt < b->lastPostAt;
+        return a->postCountTotal < b->postCountTotal;
     });
     return out;
 }
@@ -151,6 +205,7 @@ void openAddModal(val)
         components::openModal("Додати джерело", "Демонстраційний режим — зміни не зберігаються на сервері", "modal-card--md");
 #endif
 
+    configureDialog(modal);
     auto originValue = std::make_shared<std::string>("all");
     val originRow = dom::createEl("div", "origin-chip-group");
     val originAll = dom::createEl("button", "origin-chip origin-chip--active");
@@ -159,13 +214,19 @@ void openAddModal(val)
     val originDsns = dom::createEl("button", "origin-chip");
     dom::setAttr(originDsns, "type", "button");
     dom::setText(originDsns, "ДСНС ресурси");
+    dom::setAttr(originAll, "aria-pressed", "true");
+    dom::setAttr(originDsns, "aria-pressed", "false");
     dom::on(originAll, "click", [originAll, originDsns, originValue](val) mutable {
         *originValue = "all";
+        dom::setAttr(originAll, "aria-pressed", "true");
+        dom::setAttr(originDsns, "aria-pressed", "false");
         dom::addClass(originAll, "origin-chip--active");
         dom::removeClass(originDsns, "origin-chip--active");
     });
     dom::on(originDsns, "click", [originAll, originDsns, originValue](val) mutable {
         *originValue = "dsns";
+        dom::setAttr(originAll, "aria-pressed", "false");
+        dom::setAttr(originDsns, "aria-pressed", "true");
         dom::addClass(originDsns, "origin-chip--active");
         dom::removeClass(originAll, "origin-chip--active");
     });
@@ -181,7 +242,9 @@ void openAddModal(val)
         dom::appendChild(modal.body, wrap);
     };
 
-    val originField = dom::createEl("label", "form-field");
+    val originField = dom::createEl("div", "form-field");
+    dom::setAttr(originField, "role", "group");
+    dom::setAttr(originField, "aria-label", "Тип джерела");
     val originLabel = dom::createEl("span", "form-field__label");
     dom::setText(originLabel, "Тип джерела");
     dom::appendChild(originField, originLabel);
@@ -194,7 +257,7 @@ void openAddModal(val)
     field("Назва", nameInput);
 
     val urlInput = dom::createEl("input", "form-select");
-    dom::setAttr(urlInput, "type", "text");
+    dom::setAttr(urlInput, "type", "url");
     dom::setAttr(urlInput, "placeholder", "https://...");
     field("URL", urlInput);
 
@@ -230,6 +293,7 @@ void openAddModal(val)
     field("Регіон", regionSelect);
 
     val errorBox = dom::createEl("div", "inline-banner inline-banner--error");
+    dom::setAttr(errorBox, "role", "alert");
     dom::setStyle(errorBox, "display", "none");
     dom::appendChild(modal.body, errorBox);
 
@@ -242,11 +306,12 @@ void openAddModal(val)
     dom::on(submitBtn, "click", [=, overlay = modal.overlay](val) mutable {
         const std::string name = dom::val2str(nameInput["value"]);
         const std::string url = dom::val2str(urlInput["value"]);
-        const bool urlOk = url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+        const bool urlOk = webAddress(url);
         if (name.empty() || !urlOk)
         {
-            dom::setText(errorBox, name.empty() ? "Вкажіть назву джерела" : "URL має починатися з http:// або https://");
+            dom::setText(errorBox, name.empty() ? "Вкажіть назву джерела" : "Вкажіть публічну адресу http:// або https:// без логіна та пароля.");
             dom::setStyle(errorBox, "display", "block");
+            (name.empty() ? nameInput : urlInput).call<void>("focus");
             return;
         }
 #ifdef ARGUS_CLOUD_APP
@@ -282,7 +347,8 @@ void openDetailModal(std::string sourceId)
         if (s.id == sourceId) src = &s;
     if (!src) return;
 
-    components::ModalHandle modal = components::openModal(src->name, src->url, "modal-card--md");
+    components::ModalHandle modal = components::openModal(src->name, displayUrl(*src), "modal-card--md");
+    configureDialog(modal);
 
 #ifndef ARGUS_CLOUD_APP
     if (src->isStatic)
@@ -318,7 +384,7 @@ void openDetailModal(std::string sourceId)
 
     val urlInput = dom::createEl("input", "form-select");
     dom::setAttr(urlInput, "type", "text");
-    dom::setAttr(urlInput, "value", src->url);
+    dom::setAttr(urlInput, "value", src->isStatic ? displayUrl(*src) : src->url);
     if (src->isStatic) dom::setAttr(urlInput, "disabled", "true");
     field("URL", urlInput);
 
@@ -344,7 +410,7 @@ void openDetailModal(std::string sourceId)
     dom::setText(stat1v, std::to_string(src->postCountTotal));
     dom::appendChild(stat1, stat1v);
     val stat1l = dom::createEl("div", "mini-stat__label");
-    dom::setText(stat1l, "Публікацій всього");
+    dom::setText(stat1l, "Усього публікацій");
     dom::appendChild(stat1, stat1l);
     val stat2 = dom::createEl("div", "mini-stat");
     val stat2v = dom::createEl("div", "mini-stat__value");
@@ -398,7 +464,7 @@ void openDetailModal(std::string sourceId)
     dom::setStyle(rightActions, "display", "flex");
     dom::setStyle(rightActions, "gap", "10px");
     val cancelBtn = dom::createEl("button", "btn btn--ghost");
-    dom::setText(cancelBtn, "Скасувати");
+    dom::setText(cancelBtn, src->isStatic ? "Закрити" : "Скасувати");
     dom::on(cancelBtn, "click", [overlay = modal.overlay](val) mutable { components::closeModal(overlay); });
     rightActions.call<void>("appendChild", cancelBtn);
     if (!src->isStatic)
@@ -428,45 +494,67 @@ void openDetailModal(std::string sourceId)
 val buildToolbar()
 {
     val toolbar = dom::createEl("div", "data-table-toolbar");
-    dom::appendChild(toolbar, components::searchInput("Пошук за назвою або URL...", g_search, [](const std::string &q) {
-                          g_search = q;
-                          g_page = 1;
-                          render();
-                      }));
+    dom::setAttr(toolbar, "role", "search");
+    dom::setAttr(toolbar, "aria-label", "Фільтри джерел");
+    const auto epoch = EventBridge::instance().epoch();
+    auto search = components::searchInput("Пошук за назвою або URL...", g_search, [epoch](const std::string &q) {
+        // A pending debounce must not overwrite a reset or another page.
+        if (epoch != EventBridge::instance().epoch()) return;
+        auto input = dom::query(g_main, ".search-input__field");
+        if (input.isNull() || dom::val2str(input["value"]) != q) return;
+        g_search = q;
+        g_page = 1;
+        renderResults();
+    });
+    auto input = dom::query(search, "input");
+    dom::setAttr(input, "type", "search");
+    dom::setAttr(input, "aria-label", "Пошук за назвою або URL");
+    dom::appendChild(toolbar, search);
 
-    std::vector<components::SelectOption> platformOpts = {{"all", "Усі платформи"}};
+    using Options = std::vector<std::pair<std::string, std::string>>;
+    auto select = [&](const std::string &label, std::string &filter, const Options &options) {
+        auto control = dom::createEl("select", "form-select");
+        dom::setAttr(control, "aria-label", label);
+        for (const auto &[value, text] : options)
+        {
+            auto opt = dom::createEl("option");
+            dom::setAttr(opt, "value", value);
+            dom::setText(opt, text);
+            dom::appendChild(control, opt);
+        }
+        control.set("value", filter);
+        dom::on(control, "change", [&filter](val event) {
+            filter = dom::val2str(event["target"]["value"]);
+            g_page = 1;
+            renderResults();
+        });
+        dom::appendChild(toolbar, control);
+    };
+    Options platforms = {{"all", "Усі платформи"}};
     for (const auto &p : g_platforms)
-        if (p.id != "all") platformOpts.push_back({p.id, p.label});
-    dom::appendChild(toolbar, components::selectDropdown(g_platformFilter, platformOpts, [](const std::string &v) {
-                          g_platformFilter = v;
-                          g_page = 1;
-                          render();
-                      }));
+        if (p.id != "all") platforms.emplace_back(p.id, p.label);
+    select("Платформа", g_platformFilter, platforms);
+    select("Тип джерела", g_originFilter, {{"all", "Усі типи"}, {"general", "Усі пости"}, {"dsns", "ДСНС ресурси"}});
+    select("Статус", g_statusFilter, {{"all", "Усі статуси"}, {"active", "Активні"}, {"inactive", "Вимкнені"}});
 
-    std::vector<components::SelectOption> originOpts = {
-        {"all", "Усе походження"}, {"all_posts", "Усі пости"}, {"dsns", "ДСНС ресурси"}};
-    // "all_posts" maps to origin == "all" in our data model; translate below.
-    dom::appendChild(toolbar, components::selectDropdown(g_originFilter == "all" ? "all" : g_originFilter,
-                                                           originOpts, [](const std::string &v) {
-                                                               g_originFilter = v == "all_posts" ? "all" : v;
-                                                               g_page = 1;
-                                                               render();
-                                                           }));
-
-    std::vector<components::SelectOption> statusOpts = {
-        {"all", "Усі статуси"}, {"active", "Активні"}, {"inactive", "Вимкнені"}};
-    dom::appendChild(toolbar, components::selectDropdown(g_statusFilter, statusOpts, [](const std::string &v) {
-                          g_statusFilter = v;
-                          g_page = 1;
-                          render();
-                      }));
-
+    auto reset = dom::createEl("button", "btn btn--secondary");
+    dom::setText(reset, "Скинути фільтри");
+    dom::on(reset, "click", [](val) {
+        g_platformFilter = g_originFilter = g_statusFilter = "all";
+        g_search.clear();
+        g_page = 1;
+        render();
+        dom::query(g_main, ".search-input__field").call<void>("focus");
+    });
+    dom::appendChild(toolbar, reset);
     return toolbar;
 }
 
 val sortableHeader(const std::string &label, const std::string &key)
 {
     val th = dom::createEl("th");
+    dom::setAttr(th, "scope", "col");
+    if (g_sortKey == key) dom::setAttr(th, "aria-sort", g_sortAsc ? "ascending" : "descending");
     val btn = dom::createEl("button", "data-table__sort-btn");
     val text = dom::createEl("span");
     dom::setText(text, label);
@@ -481,9 +569,11 @@ val sortableHeader(const std::string &label, const std::string &key)
         else
         {
             g_sortKey = key;
-            g_sortAsc = false;
+            g_sortAsc = key == "name";
         }
-        render();
+        g_page = 1;
+        renderResults();
+        dom::query(g_main, "th[aria-sort] button").call<void>("focus");
     });
     dom::appendChild(th, btn);
     return th;
@@ -491,8 +581,7 @@ val sortableHeader(const std::string &label, const std::string &key)
 
 val buildTable(const std::vector<const Source *> &filtered)
 {
-    val card = dom::createEl("div", "data-table-card");
-    dom::appendChild(card, buildToolbar());
+    val card = dom::createEl("div", "source-results");
 
     if (filtered.empty())
     {
@@ -510,7 +599,8 @@ val buildTable(const std::vector<const Source *> &filtered)
     const int endIdx = std::min(static_cast<int>(filtered.size()), startIdx + kPageSize);
 
     val scroll = dom::createEl("div", "data-table-scroll");
-    val table = dom::createEl("table", "data-table");
+    val table = dom::createEl("table", "data-table data-table--filled");
+    dom::setAttr(table, "aria-label", "Джерела");
     val thead = dom::createEl("thead");
     val headRow = dom::createEl("tr");
     dom::appendChild(headRow, sortableHeader("Джерело", "name"));
@@ -540,7 +630,7 @@ val buildTable(const std::vector<const Source *> &filtered)
     {
         const Source &s = *filtered[i];
         val tr = dom::createEl("tr");
-        dom::on(tr, "click", [id = s.id](val) { openDetailModal(id); });
+        dom::setAttr(tr, "data-source-id", s.id);
 
         val nameCell = dom::createEl("td");
         val row = dom::createEl("div", "source-row");
@@ -554,32 +644,40 @@ val buildTable(const std::vector<const Source *> &filtered)
         val nameEl = dom::createEl("div", "source-row__name");
         dom::setText(nameEl, s.name);
         dom::appendChild(texts, nameEl);
-        val urlEl = dom::createEl("a", "source-row__url");
-        dom::setAttr(urlEl, "href", s.url);
-        dom::setAttr(urlEl, "target", "_blank");
-        dom::setAttr(urlEl, "rel", "noopener noreferrer");
-        dom::setText(urlEl, s.url);
-        dom::on(urlEl, "click", [](val event) { event.call<void>("stopPropagation"); });
+        const bool linked = webAddress(s.url);
+        val urlEl = dom::createEl(linked ? "a" : "span", "source-row__url");
+        if (linked)
+        {
+            dom::setAttr(urlEl, "href", s.url);
+            dom::setAttr(urlEl, "target", "_blank");
+            dom::setAttr(urlEl, "rel", "noopener noreferrer");
+            dom::setAttr(urlEl, "title", s.url);
+        }
+        dom::setText(urlEl, linked ? s.url : displayUrl(s));
         dom::appendChild(texts, urlEl);
         dom::appendChild(row, texts);
         dom::appendChild(nameCell, row);
         dom::appendChild(tr, nameCell);
 
         val platformCell = dom::createEl("td");
+        dom::setAttr(platformCell, "data-heading", "Платформа");
         dom::appendChild(platformCell, components::statusBadge(platformLabel(s.platform), components::BadgeTone::Slate));
         dom::appendChild(tr, platformCell);
 
         val regionCell = dom::createEl("td");
+        dom::setAttr(regionCell, "data-heading", "Регіон");
         dom::setText(regionCell, s.region.empty() ? "—" : s.region);
         dom::appendChild(tr, regionCell);
 
         val typeCell = dom::createEl("td");
+        dom::setAttr(typeCell, "data-heading", "Тип");
         dom::appendChild(typeCell, components::statusBadge(s.origin == "dsns" ? "ДСНС" : "Усі пости",
                                                              s.origin == "dsns" ? components::BadgeTone::Blue
                                                                                  : components::BadgeTone::Slate));
         dom::appendChild(tr, typeCell);
 
         val statusCell = dom::createEl("td");
+        dom::setAttr(statusCell, "data-heading", "Статус");
         dom::appendChild(statusCell,
                           components::statusBadge(s.status == "active" ? "Активне" : "Вимкнене",
                                                    s.status == "active" ? components::BadgeTone::Emerald
@@ -588,21 +686,22 @@ val buildTable(const std::vector<const Source *> &filtered)
         dom::appendChild(tr, statusCell);
 
         val countCell = dom::createEl("td");
+        dom::setAttr(countCell, "data-heading", "Публікацій");
         dom::setText(countCell, std::to_string(s.postCountTotal));
         dom::appendChild(tr, countCell);
 
         val updatedCell = dom::createEl("td");
+        dom::setAttr(updatedCell, "data-heading", "Оновлено");
         dom::setText(updatedCell, s.lastPostAt.empty() ? "—" : dateutil::relativeFromNow(s.lastPostAt));
         dom::appendChild(tr, updatedCell);
 
         val actionsCell = dom::createEl("td");
         dom::setAttr(actionsCell, "style", "text-align:right");
         val openBtn = dom::createEl("button", "btn btn--ghost btn--sm");
-        dom::appendChild(openBtn, dom::icon("pencil", 14));
-        dom::on(openBtn, "click", [id = s.id](val event) {
-            event.call<void>("stopPropagation");
-            openDetailModal(id);
-        });
+        dom::setAttr(openBtn, "aria-label", "Відомості про джерело «" + s.name + "»");
+        dom::setAttr(openBtn, "aria-haspopup", "dialog");
+        dom::setAttr(openBtn, "title", "Відомості про джерело");
+        dom::appendChild(openBtn, dom::icon(s.isStatic ? "eye" : "pencil", 16));
         dom::appendChild(actionsCell, openBtn);
         dom::appendChild(tr, actionsCell);
 
@@ -614,21 +713,105 @@ val buildTable(const std::vector<const Source *> &filtered)
 
     val footer = dom::createEl("div", "data-table-footer");
     val summary = dom::createEl("div", "data-table-footer__summary");
+    dom::setAttr(summary, "role", "status");
     dom::setText(summary, "Показано " + std::to_string(startIdx + 1) + "–" + std::to_string(endIdx) + " з " +
                                std::to_string(filtered.size()));
     dom::appendChild(footer, summary);
-    dom::appendChild(footer, components::pagination(g_page, totalPages, [](int p) {
-                          g_page = p;
-                          render();
-                      }));
+    auto pager = components::pagination(g_page, totalPages, [](int p) {
+        g_page = p;
+        renderResults();
+        auto current = dom::query(g_main, ".pagination__btn--active");
+        if (!current.isNull()) current.call<void>("focus");
+    });
+    if (totalPages > 1)
+    {
+        dom::setAttr(pager, "role", "navigation");
+        dom::setAttr(pager, "aria-label", "Сторінки джерел");
+        dom::setAttr(pager["firstElementChild"], "aria-label", "Попередня сторінка");
+        dom::setAttr(pager["lastElementChild"], "aria-label", "Наступна сторінка");
+        dom::setAttr(dom::query(pager, ".pagination__btn--active"), "aria-current", "page");
+    }
+    dom::appendChild(footer, pager);
     dom::appendChild(card, footer);
 
     return card;
 }
 
+void renderResults()
+{
+    auto results = dom::query(g_main, ".source-results");
+    if (!results.isNull()) results.call<void>("replaceWith", buildTable(filteredSorted()));
+}
+
 void render()
 {
     dom::empty(g_main);
+    auto view = dom::createEl("section", "sources-view");
+    auto style = dom::createEl("style");
+    style.set("textContent", std::string(R"css(
+      #app-root .sources-view{container:sources / inline-size;max-width:1680px;margin:auto}
+      #app-root .sources-view .sources-header__actions{flex-wrap:wrap;gap:8px}
+      #app-root .sources-view .sources-header__icon{width:44px;height:44px;color:var(--graphite-link);background:var(--graphite-selected)}
+      #app-root .sources-view .kpi-grid{gap:10px;margin-bottom:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
+      #app-root .sources-view .kpi-card{padding:14px;gap:10px;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:12px;transform:none}
+      #app-root .sources-view .kpi-card__value{font-variant-numeric:tabular-nums}
+      #app-root .sources-view .data-table-toolbar{display:grid;grid-template-columns:minmax(225px,1fr) repeat(3,minmax(136px,170px)) auto;padding:14px;gap:10px}
+      #app-root .sources-view .data-table-toolbar :is(button,input,select){height:42px;border-radius:9px}
+      #app-root .sources-view .data-table-toolbar :is(.search-input,select,input){min-width:0;max-width:100%}
+      #app-root .sources-view .data-table :is(td,th){padding:9px 10px}
+      #app-root .sources-view .data-table th{white-space:nowrap;letter-spacing:.015em}
+      #app-root .sources-view .data-table td{overflow-wrap:anywhere}
+      #app-root .sources-view .data-table__sort-btn{min-height:30px}
+      #app-root .sources-view .data-table [aria-sort]{color:var(--graphite-link)}
+      #app-root .sources-view .data-table td:first-child{width:30%}
+      #app-root .sources-view .source-row>div:last-child{min-width:0}
+      #app-root .sources-view .source-row__url{margin-top:3px;max-width:min(22cqi,340px);line-height:1.6}
+      #app-root .sources-view span.source-row__url{color:var(--text-muted)}
+      #app-root .sources-view .data-table td:last-child button{min-width:36px;min-height:36px}
+      #app-root .sources-view .pagination__btn--active{background:var(--graphite-selected);color:var(--graphite-link);border-color:var(--graphite-focus)}
+      #app-root .source-dialog{padding:12px}
+      #app-root .source-dialog .modal-card{max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+      #app-root .source-dialog .modal-card__body-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+      #app-root .source-dialog :is(.modal-card__header,.modal-card__body-grid,.modal-card__footer){padding:16px}
+      #app-root .source-dialog .modal-card__footer{flex-wrap:wrap}
+      #app-root .source-dialog button{min-height:40px}
+      #app-root .source-dialog .origin-chip--active{color:var(--graphite-link);background:var(--graphite-selected)}
+      #app-root .source-dialog :disabled{opacity:1;color:var(--text-secondary)}
+      @container sources (max-width:960px){
+        #app-root .sources-view .data-table-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+        #app-root .sources-view .search-input{grid-column:1/-1}
+        #app-root .sources-view .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+        #app-root .sources-view .source-row__url{max-width:100%}
+        #app-root .sources-view .data-table :is(thead,tbody),#app-root .sources-view .data-table{display:block}
+        #app-root .sources-view .data-table thead tr{display:flex;flex-wrap:wrap;justify-content:space-between;padding:4px 10px}
+        #app-root .sources-view .data-table th:not(:has(button)){display:none}
+        #app-root .sources-view .data-table th{padding:0}
+        #app-root .sources-view .data-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 44px;border-bottom:1px solid var(--border-default);padding:10px;gap:8px}
+        #app-root .sources-view .data-table td{border:none;padding:0;min-width:0}
+        #app-root .sources-view .data-table td:first-child{grid-column:1/-2;width:auto}
+        #app-root .sources-view .data-table td:last-child{grid-column:-2/-1;grid-row:1}
+        #app-root .sources-view .data-table td[data-heading]::before{content:attr(data-heading);display:block;font-size:12px;color:var(--text-muted);margin-bottom:3px}
+        #app-root .sources-view .data-table td:nth-child(4){grid-column:3/-1}
+        #app-root .sources-view .data-table td:nth-child(7){grid-column:3/-1}
+      }
+      @container sources (max-width:560px){
+        #app-root .sources-view .sources-header__actions button{min-height:44px}
+        #app-root .sources-view .kpi-card{padding:10px}
+        #app-root .sources-view .kpi-card__icon{display:none}
+        #app-root .sources-view .data-table-toolbar{padding:10px;gap:8px}
+        #app-root .sources-view .data-table-toolbar :is(input,select,button){height:44px;padding-inline:7px;font-size:14px;white-space:normal}
+        #app-root .sources-view .data-table-toolbar input{padding-left:38px;font-size:16px}
+        #app-root .sources-view .data-table :is(button,td:last-child button){min-height:44px}
+        #app-root .sources-view .data-table__sort-btn{font-size:11px;letter-spacing:0}
+        #app-root .sources-view .data-table-footer{padding:10px}
+        #app-root .sources-view .pagination{gap:2px}
+      }
+      @media(prefers-reduced-motion:reduce){
+        #app-root .source-dialog,#app-root .source-dialog .modal-card{animation:none}
+      }
+    )css"));
+    dom::appendChild(view, style);
+    dom::appendChild(g_main, view);
 
     val header = dom::createEl("div", "sources-header");
     val left = dom::createEl("div", "sources-header__left");
@@ -643,7 +826,7 @@ void render()
     dom::setStyle(subtitleEl, "font-size", "13px");
     dom::setStyle(subtitleEl, "color", "var(--text-muted)");
     dom::setStyle(subtitleEl, "margin-top", "4px");
-    dom::setText(subtitleEl, "Управління та моніторинг усіх джерел даних");
+    dom::setText(subtitleEl, "Пошук, перегляд і додавання джерел");
     dom::appendChild(headerText, subtitleEl);
     dom::appendChild(left, headerText);
     dom::appendChild(header, left);
@@ -654,7 +837,8 @@ void render()
     val refreshText = dom::createEl("span");
     dom::setText(refreshText, " Оновити");
     dom::appendChild(refreshBtn, refreshText);
-    dom::on(refreshBtn, "click", [](val) { render(); });
+    dom::setAttr(refreshBtn, "title", "Оновити відображення поточного списку");
+    dom::on(refreshBtn, "click", [](val) { renderResults(); });
     dom::appendChild(actions, refreshBtn);
 
     val addBtn = dom::createEl("button", "btn btn--primary");
@@ -665,7 +849,7 @@ void render()
     dom::on(addBtn, "click", openAddModal);
     dom::appendChild(actions, addBtn);
     dom::appendChild(header, actions);
-    dom::appendChild(g_main, header);
+    dom::appendChild(view, header);
 
     if (g_loading)
     {
@@ -675,7 +859,7 @@ void render()
     if (g_error)
     {
         dom::appendChild(g_main,
-                          components::errorState("Не вдалося завантажити джерела", "Перевірте, що сервер запущений"));
+                          components::errorState("Не вдалося завантажити джерела", "Перевірте з’єднання та повторіть спробу."));
         return;
     }
 
@@ -712,13 +896,22 @@ void render()
         dom::appendChild(kpiGrid, card);
     };
     const int activePct = total > 0 ? static_cast<int>(active * 100 / total) : 0;
-    addKpi("radio", "blue", "Усі джерела", total, "У базі даних");
+    addKpi("radio", "blue", "Усі джерела", total, "У поточному списку");
     addKpi("leaf", "emerald", "Активні", active, std::to_string(activePct) + "% від усіх");
-    addKpi("arrow-up", "amber", "Постять зараз", postingNow, "За останні 24 год");
-    addKpi("alert-octagon", "rose", "Вимкнені", disabled, "Потребують уваги");
-    dom::appendChild(g_main, kpiGrid);
-
-    dom::appendChild(g_main, buildTable(filteredSorted()));
+    addKpi("arrow-up", "amber", "З публікаціями", postingNow, "За останні 24 год");
+    addKpi("alert-octagon", "rose", "Вимкнені", disabled, "Збір вимкнено");
+    dom::appendChild(view, kpiGrid);
+    auto card = dom::createEl("div", "data-table-card");
+    dom::appendChild(card, buildToolbar());
+    dom::appendChild(card, buildTable(filteredSorted()));
+    // One listener for table rows across searches, sorting and pagination.
+    dom::on(card, "click", [](val event) {
+        auto target = event["target"];
+        if (!target.call<val>("closest", std::string("a")).isNull()) return;
+        auto row = target.call<val>("closest", std::string("tr[data-source-id]"));
+        if (!row.isNull()) openDetailModal(dom::val2str(row["dataset"]["sourceId"]));
+    });
+    dom::appendChild(view, card);
 }
 
 }  // namespace

@@ -209,6 +209,10 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     v.link.hidden = !p.url;
     if (p.url) v.link.href = p.url;
     else v.link.removeAttribute('href');
+    // Never copy the placeholder, loading message or a truncated preview.
+    v.copyText.hidden = !text && !title;
+    v.copyLink.hidden = !p.url;
+    v.actions.hidden = v.copyText.hidden && v.copyLink.hidden;
     v.counts.replaceChildren();
     for (const [key,known,uk,en] of counters) {
       if (p[known] === false || !Number.isSafeInteger(p[key]) || p[key]<0) continue;
@@ -247,7 +251,37 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     const again = button('post-reader__retry',t('Повторити','Retry'),()=>{retry?.();sync();});
     const media = element('div','post-reader__media');
     const counts = element('dl','post-reader__counts');
-    body.append(title,text,note,again,media,counts);
+    const actions = element('div','post-reader__actions');
+    const actionStyle = element('style','',`
+      dialog.post-reader .post-reader__actions:not([hidden]) {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:16px}
+      dialog.post-reader .post-reader__actions button {font-size:13px;color:var(--graphite-link);padding-inline:10px}
+      dialog.post-reader .post-reader__feedback {color:var(--text-secondary);font-size:13px;line-height:1.5}
+      @media (max-width:480px) {
+        dialog.post-reader .post-reader__actions button {flex:1 1 0;min-width:0;padding-inline:6px}
+        dialog.post-reader .post-reader__feedback:not(:empty) {flex-basis:100%}
+        dialog.post-reader .post-reader__panel > footer {flex-wrap:wrap}
+      }`);
+    const feedback = element('span','post-reader__feedback');
+    feedback.setAttribute('role','status');
+    async function copy(kind) {
+      const isText = kind === 'text';
+      if (!dialog.open || (isText ? copyText.hidden : copyLink.hidden)) return;
+      feedback.textContent = '';
+      const value = isText ? [title.textContent,text.textContent].filter(Boolean).join('\n\n')
+        : link.getAttribute('href');
+      if (!value) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        feedback.textContent = isText ? t('Текст скопійовано','Text copied') : t('Посилання скопійовано','Link copied');
+      } catch {
+        feedback.textContent = t('Не вдалося скопіювати. Перевірте дозвіл браузера на доступ до буфера обміну.',
+          'Copy failed. Check your browser’s clipboard permissions.');
+      }
+    }
+    const copyText = button('post-reader__copy-text',t('Копіювати текст','Copy text'),()=>copy('text'));
+    const copyLink = button('post-reader__copy-link',t('Копіювати посилання','Copy link'),()=>copy('link'));
+    actions.append(copyText,copyLink,feedback);
+    body.append(actions,title,text,note,again,media,counts);
     const footer = element('footer');
     const link = element('a','post-reader__source',t('Перейти до джерела','Open original'));
     link.target = '_blank';
@@ -257,9 +291,9 @@ export function createPostReader(root, {drive, control, demandHistory, retry, st
     link.lastChild.setAttribute('aria-hidden','true');
     footer.append(button('post-reader__back',t('Назад','Back'),close),link);
     panel.append(head,body,footer);
-    dialog.append(panel);
+    dialog.append(panel,actionStyle);
     const view = {dialog, opener, preview, hash:location.hash, urls:new Set(), t, en,
-                  source, date, title, text, note, again, media, counts, link};
+                  source, date, title, text, note, again, media, counts, link, actions, copyText, copyLink};
     active = view;
     dialog.oncancel = event => {event.preventDefault(); close();};
     dialog.onclose = () => {if (active === view) close();};

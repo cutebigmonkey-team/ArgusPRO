@@ -8,13 +8,52 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://www.youtube.com https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr https://services.arcgisonline.com https://*.arcgisonline.com; frame-src 'self' about: https://accounts.google.com/gsi/ https://www.youtube.com https://www.youtube-nocookie.com https://news24-live.pages.dev https://dyvy.tv https://live-trk-kyiv.mw-01.cosmonova-broadcast.tv https://deepstatemap.live https://alerts.in.ua https://globalmap.io https://dimap.live https://mapa.ua https://bezsvitla.com.ua; img-src 'self' data: blob: https://i.ytimg.com https://*.googleusercontent.com https://services.arcgisonline.com https://*.arcgisonline.com; media-src blob: https://*.skycdp.com https://*.akamaized.net https://*.bfmtv.bct.nextradiotv.com https://*.cbsivideo.com https://*.medya.trt.com.tr; worker-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Вхід · ARGUS</title><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icons/map.svg"><link rel="apple-touch-icon" href="./pwa-icon-192.png">
 <link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./archive.css"><link rel="stylesheet" href="./workspace.css"><link rel="stylesheet" href="./mobile.css"><link rel="stylesheet" href="./product-skin.css">
+<style id="mobile-feed-actions">
+@media (max-width:800px) {
+  body.cloud-authenticated.argus-has-filters #app-root:has(.feed-heading,.dsns-feed-tools,.cloud-comments) ~ .argus-tabbar {
+    padding-right:calc(84px + env(safe-area-inset-right));
+  }
+  body.cloud-authenticated.argus-has-filters #app-root:has(.feed-heading,.dsns-feed-tools,.cloud-comments) ~ .argus-filter-fab {
+    bottom:calc(4px + env(safe-area-inset-bottom));right:calc(4px + env(safe-area-inset-right));
+    width:76px;height:44px;padding:0 3px;font-size:11px;line-height:1.15;
+    border-radius:9px;box-shadow:none;white-space:normal;overflow-wrap:anywhere;
+  }
+  body.cloud-authenticated.argus-has-filters #app-root:has(.feed-heading) ~ .argus-filter-fab.has-period::before {display:none}
+}
+</style>
+<style id="login-accessibility">
+#cloud-login .login-form {backdrop-filter:none;animation:none}
+#cloud-login .login-skin__globe {animation:none}
+#cloud-login .login-input-wrap {border-color:color-mix(in srgb,var(--login-text) 38%,var(--login-line))}
+#cloud-login .login-input-wrap input {min-width:0}
+#cloud-login .login-toggle {min-height:44px;min-width:82px;font-size:13px;font-weight:600}
+#cloud-login .login-form button:disabled {cursor:wait}
+#cloud-login .login-error:not(:empty) {margin:12px 0 0;line-height:1.5;overflow-wrap:anywhere}
+#cloud-login .login-methods__divider {margin-block:8px}
+#cloud-login .login-skin__account-help button:last-child {text-align:right}
+#cloud-login .account-instructions {font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+#cloud-login .account-stage {text-align:center;color:var(--login-muted);font-size:13px;margin-bottom:8px}
+#cloud-login #account-title {margin-bottom:12px}
+#cloud-login #account-panel {min-width:0}
+#cloud-login #account-panel [aria-invalid=true] {text-decoration:underline;text-decoration-color:var(--login-error)}
+#cloud-login .login-input-wrap:has([aria-invalid=true]) {border-color:var(--login-error)}
+#cloud-login .login-skin__account-help {align-items:center}
+@media(max-width:480px) {
+  #cloud-login .login-skin__account-help {grid-template-columns:1fr 1.12fr;gap:4px}
+  #cloud-login .login-skin__account-help button {font-size:12px;overflow-wrap:anywhere}
+  #cloud-login .login-form {padding:22px 18px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #cloud-login .login-form, #cloud-login .login-skin__globe, #cloud-login .login-form button {animation:none;transition:none}
+}
+</style>
 <script src="./login-theme.js"></script><script src="./config.js"></script><script src="./workspace.mjs" type="module"></script></head>
 <body>
 <main id="cloud-login" class="login-screen login-skin">
-  <img class="login-skin__globe" src="./login-globe.svg" alt="" width="900" height="840" fetchpriority="high">
+  <img class="login-skin__globe" src="./login-globe.svg" alt="" width="900" height="840" decoding="async" fetchpriority="auto">
   <header class="login-skin__mast">
     <a class="login-skin__brand" href="./" aria-label="ARGUS PRO"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></a>
-    <button id="login-theme" class="login-skin__theme login-theme" type="button" aria-label="Перемкнути світлу й темну тему" aria-pressed="false">
+    <button id="login-theme" class="login-skin__theme login-theme" type="button" title="Перемкнути тему" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20.7 14A8.8 8.8 0 0 1 10 3.3 8.8 8.8 0 1 0 20.7 14Z"/></svg><span data-theme-label>Світла тема</span>
     </button>
   </header>
@@ -38,9 +77,9 @@
       <form id="login-password" method="post">
         <fieldset id="password-fields" aria-describedby="password-availability password-login-error">
           <label for="login-username">Електронна пошта</label>
-          <div class="login-input-wrap login-username"><input id="login-username" name="username" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
+          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="Введіть електронну адресу" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
           <label for="login-password-input">Пароль</label>
-          <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
+          <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" aria-pressed="false" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
           <button id="signin-password" disabled type="submit" class="login-submit">Увійти <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
         </fieldset>
         <p id="password-availability" class="login-methods__availability" role="status">Завантаження форми входу…</p>
@@ -51,7 +90,7 @@
         <button type="button" data-account-action="register">Зареєструватися</button>
       </div>
       <div id="login-google">
-        <p class="login-methods__divider">або продовжити з</p>
+        <p class="login-methods__divider">або</p>
         <button id="signin" type="button" class="login-submit login-submit--secondary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285f4" d="M21.6 12.2c0-.75-.07-1.4-.2-2.1H12v4h5.37a4.61 4.61 0 0 1-2 3v2.62h3.25c1.9-1.75 2.98-4.35 2.98-7.52Z"/><path fill="#34a853" d="M12 22c2.7 0 4.96-.9 6.62-2.28l-3.25-2.62c-.9.61-2.05.97-3.37.97-2.61 0-4.82-1.76-5.61-4.13H3.03v2.7A10 10 0 0 0 12 22Z"/><path fill="#fbbc05" d="M6.39 13.94a6 6 0 0 1 0-3.88v-2.7H3.03a10 10 0 0 0 0 9.28Z"/><path fill="#ea4335" d="M12 5.93c1.48 0 2.81.51 3.85 1.51l2.89-2.83A9.64 9.64 0 0 0 12 2a10 10 0 0 0-8.97 5.36l3.36 2.7c.79-2.37 3-4.13 5.61-4.13Z"/></svg>Увійти через Google</button>
         <p id="login-error" class="login-error" role="alert"></p>
       </div>
@@ -61,35 +100,37 @@
       </div>
     </div>
     <section id="account-panel" class="login-form" hidden aria-labelledby="account-title">
+      <p class="account-stage" id="account-stage" aria-live="polite"></p>
       <h2 id="account-title"></h2>
+      <p class="account-instructions" id="account-instructions">Використайте службову адресу в домені @dsns.gov.ua.</p>
       <form id="account-form" method="post">
         <label for="account-email">Електронна пошта</label>
-        <div class="login-input-wrap"><input id="account-email" name="email" type="email" autocomplete="email" maxlength="76" required></div>
+        <div class="login-input-wrap"><input id="account-email" name="email" type="email" aria-describedby="account-instructions account-status" spellcheck="false" autocapitalize="off" autocomplete="email" maxlength="76" required></div>
         <fieldset id="account-confirm" hidden disabled>
           <label for="account-code">Код із листа</label>
-          <div class="login-input-wrap"><input id="account-code" name="code" autocomplete="one-time-code" spellcheck="false" maxlength="32" required></div>
+          <div class="login-input-wrap"><input id="account-code" name="code" autocapitalize="off" aria-describedby="account-status" autocomplete="one-time-code" spellcheck="false" maxlength="32" required></div>
           <fieldset id="account-registration" hidden disabled>
             <label for="account-organization">Організація ДСНС</label>
             <div class="login-input-wrap"><input id="account-organization" name="organization" autocomplete="organization" maxlength="160" required></div>
           </fieldset>
           <label for="account-password">Новий пароль (16–128 символів)</label>
-          <div class="login-input-wrap"><input id="account-password" name="password" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="account-password">Показати</button></div>
+          <div class="login-input-wrap"><input id="account-password" name="password" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" aria-pressed="false" data-toggle="account-password" aria-controls="account-password">Показати</button></div>
         </fieldset>
         <p id="account-status" role="status" aria-live="polite"></p>
         <button id="account-submit" type="submit" class="login-submit">Надіслати код на пошту</button>
       </form>
       <div class="login-skin__account-help">
-        <button id="account-step" type="button">Вже маю код</button>
+        <button id="account-step" type="button">Уже маю код</button>
         <button id="account-back" type="button">Назад до входу</button>
       </div>
     </section>
     <form id="login-change-password" class="login-form" method="post" hidden>
       <h2>Створіть новий пароль</h2>
-      <p>Тимчасовий пароль діє лише до зміни. До зміни доступні лише новий пароль і вихід.</p>
+      <p>Щоб продовжити роботу, замініть тимчасовий пароль. Новий пароль має містити від 16 до 128 символів.</p>
       <label for="change-current">Поточний пароль</label>
       <div class="login-input-wrap login-username"><input id="change-current" type="password" autocomplete="current-password" maxlength="128" required></div>
       <label for="change-new">Новий пароль</label>
-      <div class="login-input-wrap"><input id="change-new" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" data-toggle="change-new">Показати</button></div>
+      <div class="login-input-wrap"><input id="change-new" type="password" autocomplete="new-password" minlength="16" maxlength="128" required><button type="button" class="login-toggle" aria-pressed="false" data-toggle="change-new" aria-controls="change-new">Показати</button></div>
       <button type="submit" class="login-submit">Зберегти пароль</button>
       <button type="button" id="change-password-logout" class="login-submit login-submit--secondary">Вийти</button>
       <p id="change-password-error" class="login-error" role="alert"></p>

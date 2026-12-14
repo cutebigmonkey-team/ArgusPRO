@@ -58,6 +58,14 @@ std::string lower(const std::string &s)
 std::string nowHms()
 {
     val d = val::global("Date").new_();
+    if (deployment::cloud)
+    {
+        const auto prefs = val::global("ArgusCloud")["control"].call<val>("preferences");
+        const auto zone = dom::val2str(prefs["timezone"]);
+        val options = val::object();
+        options.set("timeZone", zone.empty() ? std::string("Europe/Kyiv") : zone);
+        return d.call<std::string>("toLocaleTimeString", std::string("uk-UA"), options);
+    }
     auto pad2 = [](int v) {
         std::string s = std::to_string(v);
         return s.size() < 2 ? "0" + s : s;
@@ -68,7 +76,6 @@ std::string nowHms()
 
 std::vector<Post> filteredPosts()
 {
-    if (g_cursorMode) return g_posts;
     const std::string query = lower(layout::Topbar::currentQuery());
     const std::string from = layout::Topbar::currentDateFrom();
     const std::string to = layout::Topbar::currentDateTo();
@@ -105,6 +112,61 @@ val skeletonRow()
     dom::appendChild(lines, dom::createEl("div", "post-skeleton__line post-skeleton__line--w40"));
     dom::appendChild(row, lines);
     return row;
+}
+
+val loadingList()
+{
+    val list = dom::createEl("div", "post-list");
+    dom::setAttr(list, "role", "status");
+    dom::setAttr(list, "aria-label", "Завантаження…");
+    for (int i = 0; i < 3; ++i) dom::appendChild(list, skeletonRow());
+    return list;
+}
+
+// These rules live with the feed and disappear with it. The header, controls
+// and list stay in normal document flow at narrow widths and large text sizes.
+void styleFeed(val header)
+{
+    dom::addClass(header, "feed-heading");
+    val style = dom::createEl("style");
+    style.set("textContent", std::string(R"css(
+      @media(min-width:1050px) {
+        body.cloud-authenticated #app-root .page-header.feed-heading:has(>label.keyword-tools) {
+          grid-template-columns:minmax(0,1fr) minmax(340px,30rem); align-items:center
+        }
+      }
+      #app-root .feed-heading label.keyword-tools {font-size:13px;color:var(--text-secondary);font-weight:600}
+      #app-root .feed-heading ~ .page-summary {display:flex;gap:6px 16px;align-items:center;flex-wrap:wrap;font-size:13px}
+      #app-root .feed-heading ~ .page-summary strong {color:var(--text-primary)}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill:focus-visible {outline-offset:1px}
+      #app-root .feed-heading ~ .post-list .post-card__source {font-size:14px;line-height:1.4}
+      #app-root .feed-heading ~ .post-list .post-card__provider {border-color:var(--border-default);font-weight:500}
+      #app-root .feed-heading ~ .post-list .post-card__time {margin-inline-start:auto;line-height:1.5}
+      #app-root .feed-heading ~ .post-list .post-card__platform-badge {font-size:12px;padding:3px 8px;border-radius:6px}
+      #app-root .feed-heading ~ .post-list .post-card__stat {font-variant-numeric:tabular-nums}
+      #app-root .feed-heading ~ .post-list .post-card__text {white-space:pre-line;line-height:1.55}
+      #app-root .feed-heading ~ .post-list .post-card:focus-within {border-color:var(--graphite-focus)}
+      #app-root .feed-heading ~ .post-list__footer .feed-retry {padding:8px 14px;min-height:44px;border-radius:8px}
+      @media(max-width:800px) {
+        #app-root .feed-heading ~ .post-list .post-card__time {margin:0;flex-basis:100%}
+        #app-root .feed-heading ~ .post-list .post-reader-open {min-height:44px}
+      }
+      @media(min-width:801px) {
+        html:not([data-density=compact]) #app-root .feed-heading ~ .post-list .post-card__text {-webkit-line-clamp:3}
+      }
+    )css"));
+    dom::appendChild(header, style);
+}
+
+void restoreControlFocus(const char *selector)
+{
+    val control = dom::query(g_main, selector);
+    if (!control.isNull())
+    {
+        val options = val::object();
+        options.set("preventScroll", true);
+        control.call<void>("focus", options);
+    }
 }
 
 void render();
@@ -172,6 +234,7 @@ void onTabChange(const std::string &platformId)
     g_selectedPlatform = platformId;
     g_pageCount = 1;
     fetchPosts();
+    if (deployment::cloud) restoreControlFocus(".source-tabs__pill--active");
 }
 
 void onFiltersChanged()
@@ -185,16 +248,18 @@ val makeFooter(size_t showCount, size_t total)
     val footer = dom::createEl("div", "post-list__footer");
     val shownText = dom::createEl("span", "post-list__shown");
     dom::setAttr(shownText, "role", "status");
-    dom::setText(shownText, "Показано " + std::to_string(showCount) + " з " +
-                                 std::to_string(total) + " постів");
+    dom::setText(shownText, "Показано " + std::to_string(showCount) + " з " + std::to_string(total));
     dom::appendChild(footer, shownText);
     if (!g_moreError.empty()) dom::appendChild(footer, components::errorState("Не вдалося завантажити наступну сторінку", g_moreError));
     if (g_cursorMode ? !g_cursor.empty() : showCount < total)
     {
-        val moreBtn = dom::createEl("button", "btn btn--secondary");
+        // The mobile adapter auto-clicks .btn near the viewport. On failure
+        // leave a manual retry button outside its automatic selector.
+        const bool manualRetry = deployment::cloud && !g_moreError.empty();
+        val moreBtn = dom::createEl("button", manualRetry ? "feed-retry btn--secondary" : "btn btn--secondary");
         dom::setAttr(moreBtn, "type", "button");
         if (g_cursorMode && g_moreError.empty()) dom::setAttr(moreBtn, "data-argus-auto-more", "general");
-        dom::setText(moreBtn, "Завантажити ще");
+        dom::setText(moreBtn, manualRetry ? "Повторити" : "Завантажити ще");
         dom::on(moreBtn, "click", loadMore);
         dom::appendChild(footer, moreBtn);
     }
@@ -213,11 +278,16 @@ void render()
     dom::appendChild(header, headerLeft);
     if (deployment::cloud)
     {
+        styleFeed(header);
         val label = dom::createEl("label", "keyword-tools");
         dom::setText(label, "Ключове слово");
         val select = dom::createEl("select", "form-input");
         val::global("ArgusCloud")["keywords"].call<void>("mountSelect", select);
-        dom::on(select, "change", [](val) { onFiltersChanged(); });
+        dom::on(select, "change", [](val event) {
+            const bool focused = dom::document()["activeElement"].strictlyEquals(event["currentTarget"]);
+            onFiltersChanged();
+            if (focused) restoreControlFocus(".keyword-tools select");
+        });
         dom::appendChild(label, select);
         dom::appendChild(header, label);
     }
@@ -231,9 +301,7 @@ void render()
         const auto phase = archive["phase"].as<std::string>();
         if (phase == "loading" && !g_loading)
         {
-            val list = dom::createEl("div", "post-list");
-            for (int i = 0; i < 3; ++i) dom::appendChild(list, skeletonRow());
-            dom::appendChild(g_main, list);
+            dom::appendChild(g_main, loadingList());
             return;
         }
         if (phase == "error" && g_posts.empty())
@@ -246,23 +314,30 @@ void render()
 
     if (g_loading)
     {
-        val list = dom::createEl("div", "post-list");
-        for (int i = 0; i < 3; ++i) dom::appendChild(list, skeletonRow());
-        dom::appendChild(g_main, list);
+        dom::appendChild(g_main, loadingList());
         return;
     }
 
     if (g_error)
     {
         dom::appendChild(g_main, components::errorState("Не вдалося завантажити пости",
-                                                          "Перевірте, що сервер запущений"));
+                                                          "Перевірте з’єднання та оновіть стрічку."));
         return;
     }
 
-    const std::vector<Post> filtered = filteredPosts();
+    // The cursor page has already been filtered. Avoid cloning all post
+    // strings (including full texts) on each redraw.
+    const auto local = g_cursorMode ? std::vector<Post>{} : filteredPosts();
+    const auto &filtered = g_cursorMode ? g_posts : local;
 
     val summary = dom::createEl("div", "page-summary");
-    dom::setText(summary, std::to_string(g_cursorMode ? g_totalMatched : filtered.size()) + " постів · оновлено о " + g_lastUpdatedAt);
+    const bool english = dom::val2str(dom::document()["documentElement"]["lang"]) == "en";
+    val total = dom::createEl("strong");
+    dom::setText(total, "Публікацій");
+    dom::appendText(total, " · " + std::to_string(g_cursorMode ? g_totalMatched : filtered.size()));
+    dom::appendChild(summary, total);
+    dom::appendText(summary, (english ? "Updated at " : "Оновлено о ") + g_lastUpdatedAt);
+    dom::setAttr(summary, "role", "status");
     dom::appendChild(g_main, summary);
 
     if (filtered.empty())
@@ -275,8 +350,8 @@ void render()
                           components::emptyState(
                               filtersActive ? "Немає постів для обраних фільтрів"
                                             : "Немає постів",
-                              "Спробуйте змінити фільтри або запустити збір даних на сторінці "
-                              "«Джерела»."));
+                              filtersActive ? "Спробуйте змінити фільтри або пошуковий запит."
+                                            : "Перевірте стрічку після наступного оновлення."));
         return;
     }
 
@@ -376,7 +451,9 @@ void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append,
             const val list = dom::query(g_main, ".post-list");
             if (!list.isNull() && !list.isUndefined())
             {
-                const val card = list["children"][static_cast<unsigned>(firstNew)];
+                // Unread section dividers are also list children.
+                const val cards = list.call<val>("querySelectorAll", std::string(":scope > .post-card"));
+                const val card = cards[static_cast<unsigned>(firstNew)];
                 dom::setAttr(card, "tabindex", "-1");
                 card.call<void>("focus");
             }
@@ -432,6 +509,11 @@ void mount(val main)
     g_loadingMore = false;
     g_posts.clear();
     layout::Topbar::setOnChange(onFiltersChanged);
+    if (deployment::cloud)
+    {
+        const val search = dom::query(main["parentElement"], ".topbar__search-input");
+        if (!search.isNull()) dom::setAttr(search, "aria-label", "Пошук");
+    }
     fetchPlatformsThenPosts();
 #ifdef ARGUS_CLOUD_APP
     dom::on(main, "argus-live-feed", [](val) { fetchPlatformsThenPosts(false); });

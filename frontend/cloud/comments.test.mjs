@@ -316,3 +316,63 @@ test('staff filter and badge use full-post hint beyond the stored excerpt',async
   assert.equal(main.querySelectorAll('.comment-row--staff').length,1);
   controller.clear();
 });
+
+test('filter changes keep focusable controls stable and reject reversed Kyiv dates',async t=>{
+  const main=dom(t);
+  const catalog={revision:'1',pages:[descriptor('page')],metrics:{comments:1},sources:{}};
+  const controller=createComments({readCommentsCatalog:async()=>catalog,readCommentsPage:async()=>[row]});
+  await controller.mount(main);await settle();
+  const byLabel=label=>main.descendants().find(n=>n.attrs?.['aria-label']===label);
+  const query=byLabel('Пошук у коментарях'),from=byLabel('Від дати'),to=byLabel('До дати');
+  query.value=' Пожежа ';query.onchange();await settle();
+  assert.equal(byLabel('Пошук у коментарях'),query);
+  from.value='2026-11-05';from.onchange();await settle();
+  to.value='2026-11-04';to.onchange();await settle();
+  assert.equal(to.value,'');
+  assert.match(main.querySelectorAll('.comments-date-error')[0].textContent,/Дату не змінено/);
+  assert.equal(main.querySelectorAll('.comment-row').length,1);
+  to.value='2026-11-05';to.onchange();await settle();
+  assert.equal(main.querySelectorAll('.comments-date-error')[0].textContent,'');
+  const stamp=main.descendants().find(n=>n.tag==='time');
+  assert.match(stamp.textContent,/05\.11\.2026.*01:30:00/);
+  assert.equal(stamp.dateTime,'2026-11-04T23:30:00.000Z');
+});
+
+test('unavailable parents and invalid links do not create broken navigation',async t=>{
+  const main=dom(t);
+  const catalog={revision:'1',pages:[descriptor('page')],sources:{}};
+  const controller=createComments({readCommentsCatalog:async()=>catalog,readCommentsPage:async()=>[
+    {...row,parent_id:'other',url:'invalid',text:'<strong>Відповідь</strong>'},
+    {...row,id:'other',post_id:'p2'}
+  ]});
+  await controller.mount(main);await settle();
+  assert.equal(main.querySelectorAll('.comment-link').length,0);
+  assert.ok(main.descendants().find(n=>n.textContent==='Відповідь на коментар поза вибіркою'));
+  assert.ok(main.descendants().find(n=>n.textContent==='<strong>Відповідь</strong>'));
+  main.descendants().find(n=>n.textContent==='Відкрити все обговорення').onclick();await settle();
+  assert.equal(main.querySelectorAll('.comment-post-card').length,1);
+  main.querySelectorAll('.comments-back')[0].onclick();await settle();
+  assert.equal(main.querySelectorAll('.comment-post-card').length,2);
+});
+
+test('retry actions never opt into shell auto-pagination and do not print raw diagnostics',async t=>{
+  const main=dom(t);
+  const catalog={revision:'1',pages:[descriptor('page')],sources:{}};
+  const fail=async()=>{throw new Error('internal diagnostic detail');};
+  const drive={readCommentsCatalog:fail,readCommentsPage:fail};
+  const controller=createComments(drive);
+  const retry=()=>{
+    const button=main.querySelectorAll('.comments-retry')[0];
+    assert.equal(button.textContent,'Спробувати ще раз');
+    assert.ok(!button.className.split(' ').includes('comments-load-more'));
+    assert.ok(!main.descendants().some(n=>n.textContent?.includes('internal diagnostic detail')));
+    return button.onclick();
+  };
+  await controller.mount(main);
+  drive.readCommentsCatalog=async()=>catalog;
+  await retry();await settle();
+  drive.readCommentsPage=async()=>[row];
+  await retry();await settle();
+  assert.equal(main.querySelectorAll('.comment-row').length,1);
+  assert.equal(main.querySelectorAll('.comments-retry').length,0);
+});

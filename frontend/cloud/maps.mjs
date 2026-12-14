@@ -3,7 +3,7 @@ import {
   isFrameAllowed, mapById,
 } from './maps-catalog.mjs';
 import {
-  catalogGroups, formatCheckedAt, mapModeLabel, openUrlFor, readPrefs, resolveTheme,
+  catalogGroups, mapModeLabel, openUrlFor, readPrefs, resolveTheme,
   statusLabel, writePrefs,
 } from './maps-core.mjs';
 
@@ -45,7 +45,8 @@ export function createMaps() {
   function setStatus(status) {
     if (!statusEl) return;
     statusEl.dataset.status = status;
-    statusEl.textContent = statusLabel(status, lang());
+    // A popup can be blocked, and restoring the selection never opens a tab.
+    statusEl.textContent = status === 'external' ? tr('Зовнішня карта', 'External map') : statusLabel(status, lang());
     if (notice) {
       notice.hidden = status !== 'loading';
       notice.textContent = statusLabel(status, lang());
@@ -53,7 +54,11 @@ export function createMaps() {
   }
   function setChecked(at = checkedAt) {
     if (!checkedEl) return;
-    checkedEl.textContent = (lang() === 'en' ? 'Last check: ' : 'Остання перевірка: ') + formatCheckedAt(at, lang());
+    checkedEl.hidden = !at;
+    if (!at) return;
+    checkedEl.dateTime = at;
+    const local = new Date(at).toLocaleString(tr('uk-UA', 'en-GB'), {timeZone: 'Europe/Kyiv'});
+    checkedEl.textContent = tr('Остання перевірка · ', 'Last check · ') + local + tr(' (Київ)', ' (Kyiv)');
   }
   function destroyFrame() {
     if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
@@ -83,8 +88,8 @@ export function createMaps() {
     const external = map.mode === 'external';
     card.append(el('p', '', reason || (external
       ? (lang() === 'en'
-        ? 'This provider forbids embedding. The original opens in a new tab.'
-        : 'Провайдер забороняє вбудовування. Оригінал відкривається в новій вкладці.')
+        ? 'This map opens on the provider’s website in a new tab.'
+        : 'Карта відкривається на сайті постачальника в новій вкладці.')
       : tr(map.noteUk, map.noteEn))));
     card.append(el('p', 'maps-attr', map.attribution));
     const url = originalUrl(map);
@@ -124,7 +129,7 @@ export function createMaps() {
     if (!isFrameAllowed(url)) {
       showFallback(map, lang() === 'en'
         ? 'This domain is outside the ARGUS frame allowlist.'
-        : 'Цей домен поза allowlist iframe ARGUS.');
+        : 'ARGUS не дозволяє вбудовувати карти з цього сайту.');
       return;
     }
     destroyFrame();
@@ -172,7 +177,6 @@ export function createMaps() {
     const map = mapById(id) || MAPS[0];
     if (!force && prefs.mapId === map.id) return;
     prefs.mapId = map.id;
-    if (persist) save();
     epoch++;
     checkedAt = null;
     setChecked();
@@ -183,6 +187,7 @@ export function createMaps() {
     note.textContent = tr(map.noteUk, map.noteEn);
     if (map.mode === 'external') showFallback(map);
     else mountIframe(map);
+    if (persist) save();
   }
 
   function setCatalog(open) {
@@ -205,8 +210,13 @@ export function createMaps() {
     catalog.setAttribute('aria-label', tr('Каталог карт', 'Map catalog'));
     navItems = new Map();
     for (const group of catalogGroups()) {
-      catalog.append(el('h2', 'maps-group', tr(group.labelUk, group.labelEn)));
+      let lastMode;
       for (const map of group.items) {
+        if (lastMode !== map.mode) {
+          const title = map.mode === 'external' ? tr('У новій вкладці', 'In a new tab') : tr('У застосунку', 'In ARGUS');
+          catalog.append(el('h2', 'maps-group', title));
+          lastMode = map.mode;
+        }
         const b = button('', () => {
           if (map.mode === 'external') window.open(originalUrl(map), '_blank', 'noopener,noreferrer');
           selectMap(map.id);
@@ -215,8 +225,20 @@ export function createMaps() {
             collapse.focus({preventScroll: true});
           }
         }, 'maps-item');
-        b.append(el('strong', '', tr(map.nameUk, map.nameEn)));
-        b.append(el('small', '', mapModeLabel(map, lang())));
+        const title = tr(map.nameUk, map.nameEn);
+        b.append(el('strong', '', title));
+        b.setAttribute('aria-label', title + ' · ' + mapModeLabel(map, lang()));
+        if (map.mode === 'external') {
+          const icon = el('span', 'maps-open-icon');
+          icon.setAttribute('aria-hidden', 'true');
+          b.append(icon);
+        }
+        if (map.disclaimerUk) {
+          const warning = el('small', 'maps-disclaimer', tr('Російське державне медіа', 'Russian state media'));
+          warning.id = 'maps-warning-' + map.id;
+          b.append(warning);
+          b.setAttribute('aria-describedby', warning.id);
+        }
         catalog.append(b);
         navItems.set(map.id, b);
       }
@@ -274,7 +296,12 @@ export function createMaps() {
   }
 
   function onEscape(event) {
-    if (event.key === 'Escape' && stage?.hasAttribute('data-expanded')) closeFullscreen();
+    if (event.key !== 'Escape') return;
+    if (stage?.hasAttribute('data-expanded')) closeFullscreen();
+    else if (mobileLayout.matches && shell.dataset.catalogOpen === 'true' && shell.contains(event.target)) {
+      setCatalog(false);
+      collapse.focus({preventScroll: true});
+    }
   }
 
   function onSystemTheme() { if (prefs.theme === 'system') syncTheme(); }
@@ -307,6 +334,8 @@ export function createMaps() {
       releaseInactive();
       main = shell = aside = stage = note = statusEl = checkedEl = attributionEl = null;
       frameHost = fallbackHost = null;
+      catalog = collapse = options = original = expand = exit = stageTools = mapTitle = navItems = null;
+      mobileLayout = systemTheme = themeBar = notice = null;
     },
     refresh() {
       if (stage) selectMap(entry().id, {persist: false, force: true});
@@ -332,24 +361,22 @@ export function createMaps() {
       const heading = el('div', 'maps-heading');
       heading.append(el('h1', '', tr('Карти', 'Maps')));
       statusEl = el('span', 'maps-status', statusLabel('idle', lang()));
-      checkedEl = el('span', 'maps-checked');
+      statusEl.setAttribute('role', 'status');
+      checkedEl = el('time', 'maps-checked');
 
       const tools = el('div', 'maps-tools');
       expand = button(tr('На весь екран', 'Fullscreen'), () => void openFullscreen(), 'maps-expand');
       expand.setAttribute('aria-pressed', 'false');
-      original = el('a', 'maps-original', tr('Оригінал ↗', 'Original ↗'));
+      original = el('a', 'maps-original', tr('Оригінал', 'Original'));
+      original.setAttribute('aria-label', tr('Оригінал у новій вкладці', 'Original in a new tab'));
       original.target = '_blank';
       original.rel = 'noopener noreferrer';
-      tools.append(expand, original);
+      tools.append(button(tr('Оновити', 'Refresh'), () => this.refresh()), expand, original);
       options = el('details', 'maps-options');
       options.append(el('summary', '', tr('Параметри карти', 'Map options')));
       const optionsBody = el('div', 'maps-options-body');
-      optionsBody.append(
-        statusEl,
-        checkedEl,
-        button(tr('Оновити карту', 'Refresh map'), () => this.refresh()),
-      );
       themeBar = el('div', 'maps-theme');
+      themeBar.setAttribute('role', 'group');
       themeBar.setAttribute('aria-label', lang() === 'en' ? 'Map chrome theme' : 'Тема панелі карт');
       for (const [id, label] of [['system', tr('Як у застосунку', 'Follow app')], ['dark', lang() === 'en' ? 'Dark' : 'Темна'], ['light', lang() === 'en' ? 'Light' : 'Світла']]) {
         const b = button(label, () => {
@@ -365,7 +392,7 @@ export function createMaps() {
       }
       note = el('p', 'maps-note');
       note.setAttribute('role', 'status');
-      optionsBody.append(themeBar, note);
+      optionsBody.append(themeBar, checkedEl, note);
       options.append(optionsBody);
       top.append(heading, tools);
       shell.append(top);
@@ -379,9 +406,12 @@ export function createMaps() {
           save();
         }
         setCatalog(open);
+        if (open) navItems.get(entry().id)?.focus();
       }, 'maps-collapse');
       collapse.setAttribute('aria-controls', 'argus-map-catalog');
-      picker.append(mapTitle, collapse);
+      const selection = el('div', 'maps-selection');
+      selection.append(mapTitle, statusEl);
+      picker.append(selection, collapse);
       shell.append(picker);
 
       const body = el('div', 'maps-body');
@@ -395,7 +425,7 @@ export function createMaps() {
       exit.hidden = true;
       stageTools.append(exit);
       notice = el('p', 'maps-notice');
-      notice.setAttribute('role', 'status');
+      notice.setAttribute('aria-hidden', 'true');
       notice.hidden = true;
       stage.append(stageTools, notice, frameHost, fallbackHost);
       attributionEl = el('p', 'maps-attribution');

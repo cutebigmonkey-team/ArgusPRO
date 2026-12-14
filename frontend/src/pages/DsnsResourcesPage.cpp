@@ -13,6 +13,7 @@
 #include "core/EventBridge.h"
 #include "core/Fetch.h"
 #include "core/Models.h"
+#include "layout/Topbar.h"
 
 #include <algorithm>
 #include <cctype>
@@ -192,6 +193,11 @@ void exportCsv(const std::vector<const Post *> &rows)
 
     auto escapeCsv = [](std::string s) {
         std::string out;
+        // CSV quoting escapes separators, but a spreadsheet may still evaluate
+        // a publisher's text as a formula. Only neutralise the exported field.
+        const auto start = s.find_first_not_of(" \t\n\r\v\f");
+        if (start != std::string::npos && std::string("=+-@").find(s[start]) != std::string::npos)
+            out += '\'';
         for (char c : s)
         {
             if (c == '"') out += "\"\"";
@@ -229,12 +235,18 @@ void exportCsv(const std::vector<const Post *> &rows)
 val buildPlatformRow()
 {
     val row = dom::createEl("div", "pill-filter-row");
+    if (deployment::cloud)
+    {
+        dom::setAttr(row, "role", "group");
+        dom::setAttr(row, "aria-label", "Платформа");
+    }
     for (const auto &entry : kPlatforms)
     {
         const auto &[id, meta] = entry;
         const bool active = g_platform == id;
         val pill = dom::createEl("button", std::string("pill-filter") + (active ? " pill-filter--active" : ""));
         dom::setAttr(pill, "type", "button");
+        if (deployment::cloud) dom::setAttr(pill, "aria-pressed", active ? "true" : "false");
         val icon = dom::icon(meta.icon, 14);
         if (!active) dom::setStyle(icon, "color", meta.color);
         dom::appendChild(pill, icon);
@@ -246,6 +258,11 @@ val buildPlatformRow()
             g_platform = id;
             g_page = 1;
             fetchPosts();
+            if (deployment::cloud)
+            {
+                const auto selected = dom::query(g_main, ".dsns-feed-tools .pill-filter--active");
+                if (!selected.isNull()) selected.call<void>("focus");
+            }
         });
         dom::appendChild(row, pill);
     }
@@ -254,47 +271,75 @@ val buildPlatformRow()
 
 val buildFilterCard()
 {
-    val card = dom::createEl("div", "analytics-card");
+    val card = dom::createEl("div", deployment::cloud ? "dsns-feed-tools" : "analytics-card");
 
     dom::appendChild(card, buildPlatformRow());
 
     val filterRow = dom::createEl("div", "filter-row");
 
-    val searchWrap = dom::createEl("div", "filter-row__search");
-    dom::appendChild(searchWrap,
-                      components::searchInput("Пошук за ключовими словами, джерелом, регіоном...", g_search,
-                                               [](const std::string &q) {
-                                                   g_search = q;
-                                                   onFilterChange();
-                                               }));
-    dom::appendChild(filterRow, searchWrap);
+    if (deployment::cloud)
+    {
+        // Cloud search and date controls are already mounted in the top bar.
+        // A native selector works with touch, keyboard and assistive tools,
+        // and needs one handler instead of a handler for every unit.
+        val unit = dom::createEl("select", "form-input dsns-feed-unit");
+        dom::setAttr(unit, "aria-label", "Підрозділ");
+        for (const auto &choice : g_scopeOptions)
+        {
+            val option = dom::createEl("option");
+            option.set("value", choice.value);
+            dom::setText(option, choice.label);
+            option.set("selected", choice.value == g_scope);
+            dom::appendChild(unit, option);
+        }
+        dom::on(unit, "change", [](val event) {
+            g_scope = dom::val2str(event["currentTarget"]["value"]);
+            onFilterChange();
+            const auto current = dom::query(g_main, ".dsns-feed-unit");
+            if (!current.isNull()) current.call<void>("focus");
+        });
+        dom::appendChild(filterRow, unit);
+    }
+    else
+    {
+        val searchWrap = dom::createEl("div", "filter-row__search");
+        dom::appendChild(searchWrap,
+                          components::searchInput("Пошук за ключовими словами, джерелом, регіоном...", g_search,
+                                                   [](const std::string &q) {
+                                                       g_search = q;
+                                                       onFilterChange();
+                                                   }));
+        dom::appendChild(filterRow, searchWrap);
 
-    dom::appendChild(filterRow, components::dateRangeButton(
-                                     g_dateFrom, g_dateTo,
-                                     [](std::string from, std::string to) {
-                                         g_dateFrom = std::move(from);
-                                         g_dateTo = std::move(to);
-                                         onFilterChange();
-                                     },
-                                     []() {
-                                         g_dateFrom.clear();
-                                         g_dateTo.clear();
-                                         onFilterChange();
-                                     }));
+        dom::appendChild(filterRow, components::dateRangeButton(
+                                         g_dateFrom, g_dateTo,
+                                         [](std::string from, std::string to) {
+                                             g_dateFrom = std::move(from);
+                                             g_dateTo = std::move(to);
+                                             onFilterChange();
+                                         },
+                                         []() {
+                                             g_dateFrom.clear();
+                                             g_dateTo.clear();
+                                             onFilterChange();
+                                         }));
 
-    dom::appendChild(filterRow, components::selectDropdown(g_scope, g_scopeOptions, [](const std::string &v) {
-                          g_scope = v;
-                          onFilterChange();
-                      }));
+        dom::appendChild(filterRow, components::selectDropdown(g_scope, g_scopeOptions, [](const std::string &v) {
+                              g_scope = v;
+                              onFilterChange();
+                          }));
 
-    val spacer = dom::createEl("div");
-    dom::setStyle(spacer, "flex", "1");
-    dom::appendChild(filterRow, spacer);
+        val spacer = dom::createEl("div");
+        dom::setStyle(spacer, "flex", "1");
+        dom::appendChild(filterRow, spacer);
+    }
 
     val exportBtn = dom::createEl("button", "btn btn--secondary");
+    dom::setAttr(exportBtn, "type", "button");
+    dom::setAttr(exportBtn, "title", "Експорт вибраних публікацій у CSV");
     dom::appendChild(exportBtn, dom::icon("file-down", 14));
     val exportText = dom::createEl("span");
-    dom::setText(exportText, g_exporting ? " Експортуємо..." : " Експорт");
+    dom::setText(exportText, g_exporting ? "Експортуємо…" : "Експорт");
     dom::appendChild(exportBtn, exportText);
     if (g_exporting) dom::setAttr(exportBtn, "disabled", "true");
     dom::on(exportBtn, "click", [](val) {
@@ -305,43 +350,74 @@ val buildFilterCard()
             if (g_scope != "all") url += "&unit=" + encodeFilter(g_scope);
             if (g_platform != "all") url += "&platform=" + encodeFilter(g_platform);
             fetch::getJson(url, [](bool ok, nlohmann::json body, int) {
-                if (!ok || !body.contains("posts")) return;
+                if (!ok || !body.contains("posts"))
+                {
+                    const auto error = dom::query(g_main, ".dsns-feed-export-status");
+                    if (!error.isNull()) dom::setText(error, "Не вдалося експортувати публікації. Оновіть стрічку та повторіть спробу.");
+                    return;
+                }
+                const auto error = dom::query(g_main, ".dsns-feed-export-status");
+                if (!error.isNull()) dom::setText(error, "");
                 std::vector<Post> posts;
                 for (const auto &item : body["posts"]) posts.push_back(models::parsePost(item));
                 exportCsv(filteredPosts(posts));
             });
         }
         else exportCsv(filteredPosts());
-        render();
+        if (!deployment::cloud) render();
     });
     dom::appendChild(filterRow, exportBtn);
 
     dom::appendChild(card, filterRow);
+    if (deployment::cloud)
+    {
+        val dismiss = dom::createEl("button", "btn btn--secondary dsns-feed-dismiss");
+        dom::setAttr(dismiss, "type", "button");
+        dom::setText(dismiss, "Закрити");
+        dom::on(dismiss, "click", [](val) {
+            const auto scrim = dom::query(".argus-scrim");
+            if (!scrim.isNull()) scrim.call<void>("click");
+            const auto trigger = dom::query(".argus-filter-fab");
+            if (!trigger.isNull()) trigger.call<void>("focus");
+        });
+        dom::appendChild(filterRow, dismiss);
+        val status = dom::createEl("div", "dsns-feed-export-status");
+        dom::setAttr(status, "role", "alert");
+        dom::appendChild(card, status);
+    }
     return card;
 }
 
 val buildCard(const Post &p)
 {
-    val card = dom::createEl("div", "dsns-res-card");
+    val card = dom::createEl(deployment::cloud ? "article" : "div", "dsns-res-card");
     const PlatformMeta &meta = platformMeta(p.platform);
 
     if (!p.imageUrl.empty())
     {
         val media = dom::createEl("div", "dsns-res-card__media");
         val img = dom::createEl("img");
-        dom::setAttr(img, "src", p.imageUrl);
         dom::setAttr(img, "alt", "");
         dom::setAttr(img, "loading", "lazy");
-        dom::on(img, "error", [media](val) mutable { dom::setStyle(media, "display", "none"); });
+        dom::setAttr(img, "decoding", "async");
+        dom::setAttr(img, "referrerpolicy", "no-referrer");
+        dom::on(img, "error", [](val event) {
+            const auto media = event["currentTarget"]["parentElement"];
+            if (!media.isNull()) dom::setStyle(media, "display", "none");
+        });
+        dom::setAttr(img, "src", p.imageUrl);
         dom::appendChild(media, img);
-        val badge = dom::createEl("span", "dsns-res-card__badge");
-        dom::setStyle(badge, "background-color", meta.color);
-        dom::appendChild(badge, dom::icon(meta.icon, 12));
-        dom::appendText(badge, meta.label);
-        dom::appendChild(media, badge);
+        if (!deployment::cloud)
+        {
+            val badge = dom::createEl("span", "dsns-res-card__badge");
+            dom::setStyle(badge, "background-color", meta.color);
+            dom::appendChild(badge, dom::icon(meta.icon, 12));
+            dom::appendText(badge, meta.label);
+            dom::appendChild(media, badge);
+        }
         dom::appendChild(card, media);
     }
-    else
+    else if (!deployment::cloud)
     {
         val media = dom::createEl("div", "dsns-res-card__media dsns-res-card__media--text");
         dom::setStyle(media, "position", "relative");
@@ -359,17 +435,27 @@ val buildCard(const Post &p)
     val body = dom::createEl("div", "dsns-res-card__body");
 
     val metaRow = dom::createEl("div", "dsns-res-card__meta");
-    val iconCircle = dom::createEl("div", "dsns-res-card__meta-icon");
-    dom::setStyle(iconCircle, "background-color", meta.color);
-    dom::setStyle(iconCircle, "opacity", "0.12");
-    val iconInner = dom::icon(meta.icon, 15);
-    dom::setStyle(iconInner, "color", meta.color);
-    dom::appendChild(iconCircle, iconInner);
-    dom::appendChild(metaRow, iconCircle);
+    if (!deployment::cloud)
+    {
+        val iconCircle = dom::createEl("div", "dsns-res-card__meta-icon");
+        dom::setStyle(iconCircle, "background-color", meta.color);
+        dom::setStyle(iconCircle, "opacity", "0.12");
+        val iconInner = dom::icon(meta.icon, 15);
+        dom::setStyle(iconInner, "color", meta.color);
+        dom::appendChild(iconCircle, iconInner);
+        dom::appendChild(metaRow, iconCircle);
+    }
 
     val metaText = dom::createEl("div", "dsns-res-card__meta-text");
+    if (deployment::cloud)
+    {
+        val badge = dom::createEl("span", "dsns-feed-platform");
+        dom::setText(badge, meta.label);
+        dom::appendChild(metaText, badge);
+    }
     val source = dom::createEl("div", "dsns-res-card__source");
-    dom::setText(source, p.sourceName.empty() ? "Невідоме джерело" : p.sourceName);
+    if (p.sourceName.empty()) dom::setText(source, "Невідоме джерело");
+    else source.set("textContent", p.sourceName);
     dom::appendChild(metaText, source);
     val submeta = dom::createEl("div", "dsns-res-card__submeta");
     val regionSpan = dom::createEl("span");
@@ -388,7 +474,8 @@ val buildCard(const Post &p)
     dom::appendChild(body, metaRow);
 
     val text = dom::createEl("div", "dsns-res-card__text");
-    dom::setText(text, p.text);
+    if (deployment::cloud) dom::setAttr(text, "dir", "auto");
+    text.set("textContent", p.text.empty() && deployment::cloud ? p.title : p.text);
     dom::appendChild(body, text);
 
     val stats = dom::createEl("div", "dsns-res-card__stats");
@@ -398,6 +485,7 @@ val buildCard(const Post &p)
         dom::appendChild(s, dom::icon(icon, 13));
         dom::appendText(s, known ? std::to_string(value) : "—");
         dom::setAttr(s,"title",known ? label + ": " + std::to_string(value) : label + ": джерело не надало лічильник");
+        if (deployment::cloud) dom::setAttr(s, "role", "img");
         dom::appendChild(statsLeft, s);
     };
     addStat("thumbs-up", p.likes, p.likesKnown, "Реакції");
@@ -465,14 +553,58 @@ val makePagination(int startIdx, int endIdx, size_t total, int totalPages)
     return paginationBar;
 }
 
+void styleResources(val header)
+{
+    val style = dom::createEl("style");
+    style.set("textContent", std::string(R"css(
+      #app-root .dsns-feed-tools {border:1px solid var(--border-default);border-radius:12px;padding:14px;background:var(--graphite-raised)}
+      #app-root .dsns-feed-tools .pill-filter {border-radius:8px;min-height:36px;background:var(--graphite-field);color:var(--text-secondary)}
+      #app-root .dsns-feed-tools .pill-filter:is(:hover,[aria-pressed=true]) {background:var(--graphite-selected);color:var(--graphite-link)}
+      #app-root .dsns-feed-tools .pill-filter[aria-pressed=true] {border-color:var(--graphite-link);font-weight:700;box-shadow:none}
+      #app-root .dsns-feed-tools .filter-row {justify-content:space-between}
+      #app-root .dsns-feed-unit {min-width:0;width:min(100%,28rem);text-overflow:ellipsis;min-height:40px}
+      #app-root .dsns-feed-dismiss {display:none}
+      #app-root .dsns-feed-export-status:not(:empty) {margin-top:10px;color:var(--graphite-warning)}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,315px),1fr));gap:12px}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card {min-width:0;content-visibility:auto;contain-intrinsic-size:auto 260px;background:var(--graphite-raised)}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card:is(:hover,:focus-within) {border-color:var(--graphite-focus)}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__meta-text {display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+      #app-root .dsns-feed-platform {background:var(--graphite-selected);color:var(--graphite-link);font-size:12px;font-weight:600;padding:3px 8px;border-radius:6px}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__source {white-space:normal;font-size:14px;font-weight:700;overflow-wrap:anywhere}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__submeta {flex:1 0 100%;flex-wrap:wrap;font-size:12px;line-height:1.5;gap:3px 6px}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__submeta>span:first-child {white-space:normal;max-width:none;overflow-wrap:anywhere}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__text {color:var(--text-primary);overflow-wrap:anywhere;white-space:pre-line;-webkit-line-clamp:5}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__stats {font-variant-numeric:tabular-nums;gap:6px;font-size:12px}
+      @media(max-width:800px) {
+        #app-root .dsns-feed-tools {padding:12px}
+        #app-root .dsns-feed-tools :is(button,select) {min-height:44px}
+        #app-root .dsns-feed-unit {font-size:16px}
+        /* The top bar is a flex item. Its regular z-index would keep the
+           date button beneath the backdrop, even with position:fixed. */
+        body.argus-filters-open #app-root .dsns-feed-topbar {z-index:auto}
+        body.argus-filters-open #app-root .dsns-feed-topbar #feed-period {
+          display:flex;top:max(12px,env(safe-area-inset-top));bottom:auto;min-height:44px
+        }
+        body.argus-filters-open #app-root .dsns-feed-tools {
+          position:fixed;z-index:96;inset:max(72px,calc(env(safe-area-inset-top) + 60px)) 12px auto;
+          max-height:calc(100dvh - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+          overflow:auto;overscroll-behavior:contain
+        }
+        body.argus-filters-open #app-root .dsns-feed-dismiss {display:inline-flex}
+      }
+    )css"));
+    dom::appendChild(header, style);
+}
+
 void render()
 {
     dom::empty(g_main);
 
     val header = dom::createEl("div", "dsns-res-header");
+    if (deployment::cloud) styleResources(header);
     val emblem = dom::createEl("div", "analytics-emblem");
     val emblemImg = dom::createEl("img");
-        dom::setAttr(emblemImg, "src", deployment::assetUrl("/icons/dsns-emblem.svg"));
+    dom::setAttr(emblemImg, "src", deployment::assetUrl("/icons/dsns-emblem.svg"));
     dom::setAttr(emblemImg, "alt", "ДСНС");
     dom::appendChild(emblem, emblemImg);
     dom::appendChild(header, emblem);
@@ -484,7 +616,15 @@ void render()
     dom::setStyle(subtitleEl, "font-size", "13px");
     dom::setStyle(subtitleEl, "color", "var(--text-muted)");
     dom::setStyle(subtitleEl, "margin-top", "4px");
-    dom::setText(subtitleEl, "Спарсені пости з офіційних сторінок ДСНС");
+    dom::setText(subtitleEl, "Тільки офіційні ресурси ДСНС");
+    if (deployment::cloud && !g_dateFrom.empty())
+    {
+        const auto formatDay = [](const std::string &iso) {
+            return iso.size() == 10 ? iso.substr(8, 2) + "." + iso.substr(5, 2) + "." + iso.substr(0, 4) : iso;
+        };
+        dom::appendText(subtitleEl, " · " + formatDay(g_dateFrom));
+        if (!g_dateTo.empty() && g_dateTo != g_dateFrom) dom::appendText(subtitleEl, " – " + formatDay(g_dateTo));
+    }
     dom::appendChild(headerText, subtitleEl);
     dom::appendChild(header, headerText);
     dom::appendChild(g_main, header);
@@ -496,7 +636,7 @@ void render()
     }
     if (g_error)
     {
-        dom::appendChild(g_main, components::errorState("Помилка завантаження постів", "Перевірте, що сервер запущений"));
+        dom::appendChild(g_main, components::errorState("Не вдалося завантажити пости", "Перевірте з’єднання та оновіть стрічку."));
         return;
     }
 
@@ -514,7 +654,7 @@ void render()
         dom::appendChild(body, components::emptyState(
                                     anyFilter ? "Нічого не знайдено за вибраними фільтрами" : "Постів ще немає",
                                     anyFilter ? "Спробуйте змінити або скинути фільтри"
-                                              : "Дані з'являться після наступного оновлення фікстур"));
+                                              : "Перевірте стрічку після наступного оновлення."));
         dom::appendChild(g_main, body);
         return;
     }
@@ -640,6 +780,27 @@ void mount(val main)
 
     g_main = main;
     if (deployment::cloud) {
+        const auto bar = dom::query(main["parentElement"], ".topbar");
+        if (!bar.isNull())
+        {
+            dom::addClass(bar, "dsns-feed-topbar");
+            const auto search = dom::query(bar, ".topbar__search-input");
+            dom::setAttr(search, "aria-label", "Пошук");
+            const bool english = dom::val2str(dom::document()["documentElement"]["lang"]) == "en";
+            dom::setAttr(search, "placeholder", english ? "Text, source, region…" : "Текст, джерело, регіон…");
+            dom::setAttr(dom::query(bar, ".topbar__date-btn"), "id", "feed-period");
+            layout::Topbar::setOnChange([search]() {
+                const auto query = layout::Topbar::currentQuery();
+                const auto from = layout::Topbar::currentDateFrom();
+                const auto to = layout::Topbar::currentDateTo();
+                if (query != dom::val2str(search["value"]) ||
+                    (g_search == query && g_dateFrom == from && g_dateTo == to)) return;
+                g_search = query;
+                g_dateFrom = from;
+                g_dateTo = to;
+                onFilterChange();
+            });
+        }
         dom::on(main, "argus-dsns-units", [](val event) {
             const auto metadata = nlohmann::json::parse(event["detail"].as<std::string>(), nullptr, false);
             if (metadata.is_object()) g_scopeOptions = components::dsnsFilterOptions(metadata, "Всі області");

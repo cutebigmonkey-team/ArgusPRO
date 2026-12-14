@@ -389,18 +389,35 @@ function createRagChat(request,settings={}) {
   const json=async(path,options={})=>{const response=await request(path,options);if(!response.ok)throw new Error('Запит не виконано. Спробуйте ще раз.');return response.json();};
   const mutation=data=>json('/api/ai/conversations',{method:'POST',body:JSON.stringify(data)});
   const status=text=>{if(notice)notice.textContent=text;};
+  let activeDialog=null;
   const unmount=()=>{
+    activeDialog?.close();
+    activeDialog=null;
     if(field)draft=field.value;
     if(pendingHosted){messages=pendingHosted.previous;draft=pendingHosted.question;pendingHosted=null;}
     if(busy&&conversation&&requestId)void mutation({id:conversation,action:'cancel',request_id:requestId}).catch(()=>{});
     life++;historySeq++;contextSeq++;connection?.abort();stream?.abort();clearTimeout(searchTimer);host=null;busy=false;ready=false;
   };
-  const clear=()=>{unmount();draft='';conversation=null;messages=[];snapshot=null;};
+  const clear=()=>{
+    unmount();
+    draft='';conversation=null;messages=[];snapshot=null;
+    historyRows=[];nextOffset=null;title='Нова розмова';contextMessage=null;
+    editing=null;loading=false;stopPending=false;
+    revision=requestId=connection=stream=searchTimer=configureAI=null;
+    // Detaching just the transcript leaves the same conversation reachable
+    // through sibling controls in the previous account's DOM.
+    transcript=notice=history=search=archive=mode=field=form=send=stop=null;
+    newChat=heading=context=sourceCount=connectionBadge=from=to=null;
+    platform=origin=retry=more=download=null;
+  };
   function update(value){snapshot=value;if(platform&&host?.isConnected){const selected=platform.value;fillPlatforms();platform.value=selected;}}
   function fillPlatforms(){platform.replaceChildren(new Option('Усі платформи',''));for(const value of [...new Set((snapshot?.items||[]).map(r=>r.platform).filter(Boolean))].sort())platform.add(new Option(value,value));}
   function controls(){
-    send.disabled=(!ready&&!settings.configure&&!settings.openSettings)||busy||loading;newChat.disabled=(!ready&&!settings.hosted?.())||busy;mode.disabled=busy||loading;stop.hidden=!busy;stop.disabled=stopPending;
-    archive.disabled=busy;download.disabled=!conversation||busy;field.readOnly=busy;
+    send.disabled=(!ready&&!settings.configure&&!settings.openSettings)||busy||loading;newChat.disabled=(!ready&&!settings.hosted?.())||busy;mode.disabled=busy||loading;stop.hidden=!busy;stop.disabled=stopPending&&!pendingHosted;
+    archive.disabled=busy||!ready;search.disabled=!ready;
+    search.title=archive.title=ready?'':'Для пошуку потрібна підключена історія розмов.';
+    download.disabled=!conversation||busy;field.readOnly=busy;
+    transcript.setAttribute('aria-busy',String(loading||busy));
     for(const node of transcript.querySelectorAll?.('button[data-mutate]')||[])node.disabled=busy;
     for(const node of history.querySelectorAll?.('button')||[])node.disabled=busy||loading;
   }
@@ -415,7 +432,7 @@ function createRagChat(request,settings={}) {
   function renderHistory(){
     history.replaceChildren();let group='';
     for(const row of historyRows){
-      const name=historyGroup(row.updated);if(group!==name){history.append(el('h3',name,'rag-history-date'));group=name;}
+      const name=historyGroup(row.updated);if(group!==name){history.append(el('h2',name,'rag-history-date'));group=name;}
       const entry=el('div','','rag-history-row'+(conversation===row.id?' is-current':''));
       const open=button(row.title,()=>void loadConversation(row.id),'rag-history-open');open.title=row.title;open.disabled=busy;
       open.setAttribute('aria-current',String(conversation===row.id));entry.append(open);
@@ -426,8 +443,12 @@ function createRagChat(request,settings={}) {
     more.hidden=nextOffset==null;controls();
   }
   function dialog(titleText,build){
-    const d=el('dialog','','rag-dialog');d.append(el('h2',titleText));build(d,()=>{d.close();d.remove();});
-    d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();return d;
+    const d=el('dialog','','rag-dialog');
+    activeDialog=d;
+    d.setAttribute('aria-label',titleText);
+    d.append(el('h2',titleText));build(d,()=>{d.close();d.remove();});
+    d.addEventListener('close',()=>{if(activeDialog===d)activeDialog=null;d.remove();},{once:true});
+    document.body.append(d);d.showModal();return d;
   }
   function rename(row){dialog('Назва розмови',(d,close)=>{
     const f=el('form'),input=el('input');input.value=row.title;input.maxLength=120;input.required=true;input.setAttribute('aria-label','Назва розмови');
@@ -448,7 +469,7 @@ function createRagChat(request,settings={}) {
   function welcome(){
     const empty=el('section','','rag-empty');
     const hero=el('div','','rag-hero');
-    hero.append(el('div','A','rag-emblem'),el('p','ARGUS INTELLIGENCE','rag-eyebrow'),el('h2','Від запитання —\nдо перевірених джерел.'),el('p','Досліджуйте публікації, порівнюйте платформи та аналізуйте реакції в одному просторі.','rag-intro'));
+    hero.append(el('h2','Що хочете дослідити?'),el('p','Виберіть приклад і доповніть запит або напишіть власний.','rag-intro'));
     empty.append(hero);
     const prompts=el('div','','rag-prompts');
     for(const [label,detail,value,kind] of [
@@ -456,7 +477,7 @@ function createRagChat(request,settings={}) {
       ['Порівняти платформи','Зіставлення публікацій','Порівняй статистику публікацій на платформах за останній тиждень.','archive'],
       ['Реакція аудиторії','Пошук у коментарях','Знайди коментарі про ДСНС за останній тиждень.','comments'],
       ['Допомога аналітику','Пояснення й робота з текстом','Поясни, як перевіряти достовірність новини за кількома джерелами.','general']]){
-      const b=button('',()=>{mode.value=kind;mode.onchange?.();field.value=value;field.focus();});b.append(el('strong',label+' ↗'),el('span',detail));prompts.append(b);
+      const b=button('',()=>{mode.value=kind;mode.onchange?.();field.value=value;field.focus();});b.append(el('strong',label),el('span',detail));prompts.append(b);
     }empty.append(prompts);transcript.replaceChildren(empty);
   }
   function reset(){
@@ -465,7 +486,7 @@ function createRagChat(request,settings={}) {
   }
   function showContext(row){
     contextSeq++;contextMessage=row;const sources=row?.sources||[];sourceCount.textContent=String(sources.length);context.replaceChildren();
-    if(!row){const empty=el('div','','rag-context-empty');empty.append(el('p','Докази поруч із відповіддю','rag-context-title'),el('p','Використані джерела, публікації та коментарі з’являться тут після пошуку.','rag-muted'));context.append(empty);return;}
+    if(!row){const empty=el('div','','rag-context-empty');empty.append(el('p','Джерела відповіді','rag-context-title'),el('p','Після пошуку тут з’являться публікації та коментарі. Звіряйте висновки з оригіналами.','rag-muted'));context.append(empty);return;}
     const stats=row.statistics;
     if(stats){const metrics=el('div','','rag-context-metrics');metrics.append(el('strong',String(row.matched_count??stats.total??0)),el('span','збігів у вибірці'));context.append(metrics);}
     if(row.basis==='general'){context.append(el('p','Загальна розмова','rag-context-title'),el('p','Відповідь моделі поза архівом. Вебпошук у цьому режимі не виконується.','rag-muted'));return;}
@@ -512,7 +533,7 @@ function createRagChat(request,settings={}) {
       if(index>0&&messages[index-1]?.role==='user'){
         const regenerate=button('Повторити',()=>{if(busy)return;const user=messages[index-1];void generate(user.content,index-1,user.filters,user.ai_mode||'auto');});regenerate.setAttribute('data-mutate','');actions.append(regenerate);
       }
-      if(row.sources?.length)actions.append(button(`${row.sources.length} джерел ↗`,()=>{showContext(row);context.parentElement?.scrollIntoView({block:'nearest',behavior:'smooth'});}));
+      if(row.sources?.length)actions.append(button(`${row.sources.length} джерел ↗`,()=>{showContext(row);context.parentElement?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}));
     }
     card.append(actions);transcript.append(card);return {card,body,actions,meta};
   }
@@ -592,7 +613,14 @@ function createRagChat(request,settings={}) {
     }finally{if(alive(epoch)){busy=false;stream=null;controls();await refreshHistory();}}
   }
   async function stopGeneration(){
-    if(!busy)return;stopPending=true;stop.disabled=true;status('Зупиняю генерацію…');if(!conversation)return;
+    if(!busy)return;
+    if(pendingHosted){
+      stop.disabled=true;
+      stream?.abort();
+      status('Очікування зупинено. Запит повернуто в поле введення.');
+      return;
+    }
+    stopPending=true;stop.disabled=true;status('Зупиняю генерацію…');if(!conversation)return;
     const epoch=life;
     try{await mutation({id:conversation,action:'cancel',request_id:requestId});}
     catch(error){if(alive(epoch)){stopPending=false;stop.disabled=false;status(error.message);}}
@@ -616,13 +644,71 @@ function createRagChat(request,settings={}) {
   async function mount(main){
     if(host)unmount();life++;host=main;connection=new AbortController();busy=false;ready=false;main.replaceChildren();
     const layout=el('section','','rag-chat');layout.setAttribute('aria-label','ARGUS AI — аналітичний простір');
+    // Mount the screen rules with the chat so no overrides remain on other pages.
+    layout.append(el('style',`
+      body.cloud-authenticated #app-root .rag-chat .rag-top{min-height:56px;flex-shrink:0}
+      body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty){padding-block:0 16px;justify-content:flex-start}
+      body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-transcript{flex:1 1 auto;min-height:80px;overflow:auto;padding:18px 4px}
+      body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-empty{margin:auto;padding:0}
+      body.cloud-authenticated #app-root .rag-chat .rag-empty h2{font-size:clamp(23px,2vw,31px);margin:0 0 8px;letter-spacing:-.03em}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts{margin-top:20px;gap:10px}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts button{padding:12px 14px;min-height:72px;overflow-wrap:anywhere}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts span{margin-top:4px}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts strong{color:var(--ai-accent)}
+      #app-root .rag-chat .rag-center{overflow:auto}
+      #app-root .rag-chat .rag-sidebar{overflow:auto}
+      #app-root .rag-chat .rag-sidebar>*{min-width:0}
+      #app-root .rag-chat .rag-status{font-size:13px;min-height:0;flex-shrink:0}
+      #app-root .rag-chat .rag-status:empty{display:none}
+      #app-root .rag-chat .rag-compose{flex-shrink:0}
+      #app-root .rag-chat .rag-compose:focus-within{outline:2px solid var(--graphite-focus);outline-offset:2px}
+      #app-root .rag-chat .rag-compose textarea:focus-visible{outline:0}
+      #app-root .rag-chat .rag-compose-hint{font-size:12px;line-height:1.4;color:var(--ai-muted);margin-top:6px}
+      #app-root .rag-chat :is(.rag-new,.rag-primary){background:var(--ai-accent);color:var(--ai-panel);border-color:var(--ai-accent)}
+      #app-root .rag-chat :is(.rag-new,.rag-primary):hover:not(:disabled){background:var(--graphite-selected);color:var(--ai-text)}
+      #app-root .rag-chat :is(.rag-history-open,.rag-history-menu button,.rag-source-actions button,.rag-related):hover:not(:disabled){background:var(--graphite-hover);color:var(--ai-text)}
+      #app-root .rag-chat .rag-history-search::placeholder{color:var(--ai-muted);opacity:1}
+      #app-root .rag-chat .rag-mode-label{font-size:12px;letter-spacing:0}
+      #app-root .rag-chat .rag-mode-label select{min-width:0}
+      #app-root .rag-chat .rag-search-options{margin-top:10px}
+      #app-root .rag-chat .rag-search-options summary{font-size:14px;padding:8px 12px}
+      #app-root .rag-chat .rag-filters{grid-template-columns:repeat(auto-fit,minmax(min(100%,156px),1fr));padding:12px;gap:10px}
+      #app-root .rag-chat :is(.rag-filters label,.rag-filter-reset,.rag-search-options small,.rag-source time,.rag-footnote){font-size:12px}
+      #app-root .rag-chat .rag-filter-reset{min-height:32px}
+      #app-root .rag-chat .rag-history-date{color:var(--ai-muted)}
+      #app-root .rag-chat .rag-danger{color:var(--graphite-warning)}
+      #app-root .rag-chat .rag-context-body{overflow-wrap:anywhere}
+      #app-root .rag-chat :is(.rag-source blockquote,.rag-related span,.rag-comment,.rag-source-actions button){color:var(--ai-text);font-size:13px}
+      #app-root .rag-chat :is(.rag-comment,.rag-related){background:var(--graphite-raised)}
+      #app-root .rag-chat .rag-source-actions a{font-size:13px}
+      @media(min-width:801px){
+        body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-search-options[open]{max-height:min(37vh,310px);overflow:auto}
+        #app-root .rag-chat .rag-transcript{min-height:80px}
+      }
+      @media(max-width:800px){
+        body.cloud-authenticated #app-root .rag-chat .rag-sidebar{grid-template-columns:repeat(2,minmax(0,1fr))}
+        body.cloud-authenticated #app-root .rag-chat .rag-sidebar .rag-brand{grid-column:auto;margin:0}
+        body.cloud-authenticated #app-root .rag-chat .rag-sidebar .rag-new{padding:6px 10px;min-height:44px}
+        body.cloud-authenticated #app-root .rag-chat .rag-mode-label{grid-template-columns:auto minmax(0,1fr);font-size:13px}
+        body.cloud-authenticated #app-root .rag-chat .rag-center{min-height:0;overflow:visible}
+        body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-transcript{overflow:visible;padding:16px 2px}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose textarea{font-size:16px}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose .rag-primary{min-height:44px}
+        body.cloud-authenticated #app-root .rag-chat .rag-hero .rag-intro{font-size:14px;line-height:1.4}
+        body.cloud-authenticated #app-root .rag-chat .rag-prompts{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px;gap:8px}
+        body.cloud-authenticated #app-root .rag-chat .rag-prompts button{padding:10px;min-height:64px}
+        #app-root .rag-chat :is(.rag-sidebar input,.rag-sidebar select,.rag-filters input,.rag-filters select){font-size:16px!important;min-height:44px}
+        #app-root .rag-chat :is(.rag-filter-reset,.rag-history-open,.rag-history-menu button,.rag-source-actions button){min-height:44px}
+        #app-root .rag-chat .rag-compose-hint{display:none}
+      }
+    `));
     const left=el('aside','','rag-sidebar');left.setAttribute('aria-label','Історія та режими');
     const brand=el('div','','rag-brand');brand.append(el('b','A','rag-brand-mark'),el('strong','ARGUS'),el('span','AI'));left.append(brand);
     newChat=button('Нова розмова',reset,'rag-new');left.append(newChat);
     search=el('input','','rag-history-search');search.type='search';search.placeholder='Пошук розмов…';search.maxLength=200;search.setAttribute('aria-label','Пошук розмов');search.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>void refreshHistory(),250);};left.append(search);
     archive=el('select');archive.setAttribute('aria-label','Розділ історії');archive.add(new Option('Усі розмови','0'));archive.add(new Option('Архів','1'));archive.onchange=()=>void refreshHistory();left.append(archive);
     history=el('nav','','rag-history');history.setAttribute('aria-label','Розмови');more=button('Більше розмов',()=>void refreshHistory(true));more.hidden=true;left.append(history,more);
-    const modeLabel=el('label','РЕЖИМ AI','rag-mode-label');mode=el('select');mode.setAttribute('aria-label','Режим AI');for(const [value,text] of modes)mode.add(new Option(text,value));modeLabel.append(mode);left.append(modeLabel);
+    const modeLabel=el('label','Режим AI','rag-mode-label');mode=el('select');mode.setAttribute('aria-label','Режим AI');for(const [value,text] of modes)mode.add(new Option(text,value));modeLabel.append(mode);left.append(modeLabel);
     connectionBadge=el('div','Перевірка підключення','rag-connection');if(!settings.openSettings)left.append(connectionBadge);
     configureAI=resume=>{
       if(busy){status('Спочатку зупиніть генерацію.');return;}
@@ -640,18 +726,28 @@ function createRagChat(request,settings={}) {
     download=el('select');download.setAttribute('aria-label','Експорт розмови');for(const [text,value] of [['Експорт',''],['Markdown (.md)','md'],['Текст (.txt)','txt'],['PDF / Друк','pdf']])download.add(new Option(text,value));download.onchange=()=>{const value=download.value;download.value='';if(value)void exportConversation(value);};top.append(download);center.append(top);
     const searchOptions=el('details','','rag-search-options'),filterSummary=el('summary'),filterHint=el('small','Усі матеріали');filterSummary.append(el('span','Фільтри новин'),filterHint);searchOptions.append(filterSummary);const filterRow=el('div','','rag-filters');
     for(const [label,make] of [['Від',()=>{from=el('input');from.type='date';return from;}],['До',()=>{to=el('input');to.type='date';return to;}],['Платформа',()=>{platform=el('select');fillPlatforms();return platform;}],['Потік',()=>{origin=el('select');for(const [t,v] of [['Усі доступні',''],['Загальний','general'],['ДСНС','dsns']])origin.add(new Option(t,v));return origin;}]]){const wrapper=el('label',label);const input=make();input.setAttribute('aria-label',label);wrapper.append(input);filterRow.append(wrapper);}
-    const resetFilters=button('Скинути фільтри',()=>{for(const n of [from,to,platform,origin])n.value='';updateFilters();},'rag-filter-reset');
-    function updateFilters(){const count=[from,to,platform,origin].filter(n=>n.value).length;filterHint.textContent=count?'Застосовано: '+count:'Усі матеріали';resetFilters.hidden=!count;searchOptions.hidden=mode.value==='general';}
+    const resetFilters=button('Скинути фільтри',()=>{for(const n of [from,to,platform,origin])n.value='';updateFilters();filterSummary.focus();},'rag-filter-reset');
+    function updateFilters(){
+      const count=[from,to,platform,origin].filter(n=>n.value).length;
+      filterHint.textContent=count?'Вибрано фільтрів — '+count:'Усі матеріали';
+      resetFilters.hidden=!count;
+      searchOptions.hidden=mode.value==='general';
+      from.max=to.value;
+      to.min=from.value;
+    }
     for(const n of [from,to,platform,origin])n.onchange=updateFilters;mode.onchange=updateFilters;updateFilters();
+    filterHint.setAttribute('aria-live','polite');
     filterRow.append(resetFilters);searchOptions.append(filterRow);center.append(searchOptions);
-    transcript=el('div','','rag-transcript');transcript.setAttribute('aria-label','Повідомлення розмови');center.append(transcript);
+    transcript=el('section','','rag-transcript');transcript.setAttribute('aria-label','Повідомлення розмови');center.append(transcript);
     notice=el('p','Перевіряю підключення…','rag-status');notice.setAttribute('role','status');center.append(notice);
     retry=button('Перевірити підключення',()=>void connect(),'rag-retry');retry.hidden=true;center.append(retry);
     form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=2;field.required=true;field.placeholder='Запитайте ARGUS. Що досліджуємо?';field.setAttribute('aria-label','Запит до ARGUS AI');
     field.value=draft;
+    const hint=el('p','Enter — надіслати · Shift + Enter — новий рядок','rag-compose-hint');
+    hint.id='rag-shortcuts';field.setAttribute('aria-describedby',hint.id);
     field.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if((ready||settings.configure||settings.openSettings)&&!busy&&field.value.trim())form.requestSubmit();}if(event.key==='Escape'&&editing!=null){editing=null;field.value='';status('Редагування скасовано.');}};
     send=el('button','Надіслати','rag-primary');send.type='submit';stop=button('Зупинити',()=>void stopGeneration(),'rag-stop');stop.hidden=true;
-    form.append(field,stop,send);form.onsubmit=e=>{e.preventDefault();return generate(field.value.trim(),editing);};center.append(form);
+    form.append(field,stop,send);form.onsubmit=e=>{e.preventDefault();return generate(field.value.trim(),editing);};center.append(form,hint);
     const right=el('aside','','rag-context');right.setAttribute('aria-label','Джерела та контекст');const contextHead=el('header');sourceCount=el('span','0');contextHead.append(el('h2','Контекст'),sourceCount);context=el('div','','rag-context-body');right.append(contextHead,context);
     layout.append(left,center,right);main.append(layout);welcome();showContext(null);controls();
     async function connect(){const epoch=life;retry.disabled=true;status('Перевіряю підключення…');

@@ -68,11 +68,13 @@
   border-radius: 10px;
   background: var(--maps-panel);
 }
-.maps-selected { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.argus-maps .maps-selection { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.argus-maps .maps-selected { font-size: 15px; }
+.argus-maps .maps-selection .maps-status { border-radius: 6px; padding: 4px 7px; background: var(--maps-bg); font-weight: 550; }
 .maps-body {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(156px, 214px) minmax(0, 1fr);
+  grid-template-columns: clamp(204px, 18vw, 280px) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -88,10 +90,40 @@
   background: var(--maps-panel);
   max-block-size: min(70dvh, 840px);
 }
-.maps-nav { display: grid; gap: 5px; }
-.maps-group { color: var(--maps-muted); margin: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
-.maps-item { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; overflow-wrap: anywhere; }
-.maps-item small { color: var(--maps-muted); font-size: 11px; }
+.argus-maps .maps-nav { display: grid; gap: 3px; grid-template-columns: minmax(0, 1fr); }
+.argus-maps .maps-group { color: var(--maps-muted); margin: 5px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.argus-maps .maps-item + .maps-group { padding-top: 12px; border-top: 1px solid var(--maps-border); }
+.argus-maps .maps-item {
+  min-height: 40px;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-color: transparent;
+  font-size: 14px;
+}
+.argus-maps .maps-item strong { font-weight: 570; }
+.argus-maps .maps-item[aria-pressed=true] strong { font-weight: 750; }
+.argus-maps .maps-item small { grid-column: 1 / -1; color: var(--maps-warn); font-size: 12px; }
+.argus-maps .maps-open-icon,
+.argus-maps .maps-original::after {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-inline-start: 5px;
+  background: currentColor;
+  clip-path: polygon(16% 0, 100% 0, 100% 84%, 86% 84%, 86% 24%, 10% 100%, 0 90%, 76% 14%, 16% 14%);
+}
+@media (hover: hover) {
+  .argus-maps .maps-item:hover { background: color-mix(in srgb, var(--maps-accent) 9%, var(--maps-panel)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .argus-maps .maps-item { transition: border-color .12s; }
+}
 .maps-stage {
   position: relative;
   isolation: isolate;
@@ -155,7 +187,9 @@ body.argus-map-expanded { overflow: hidden; }
 .maps-note { flex-basis: 100%; }
 @media (max-width: 800px) {
   .argus-maps { gap: 8px; }
-  .maps-tools { gap: 5px; }
+  .argus-maps .maps-tools { gap: 5px; }
+  .argus-maps .maps-tools :is(button, a) { padding-inline: 8px; }
+  .argus-maps .maps-item { min-height: 44px; }
   .maps-picker { padding-block: 4px; }
   .argus-maps .maps-body { display: flex; flex-direction: column; gap: 8px; }
   .maps-aside,
