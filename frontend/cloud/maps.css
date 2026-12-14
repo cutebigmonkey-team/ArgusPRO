@@ -6,6 +6,8 @@
   --maps-text: #eff5f9;
   --maps-muted: #bbc8d3;
   --maps-accent: #9bc3e9;
+  --maps-active: #a3ccf6;
+  --maps-on-active: #152c45;
   --maps-warn: #f6bd81;
   --maps-danger: #ff8b9f;
   display: grid;
@@ -21,6 +23,8 @@
   --maps-text: #131a21;
   --maps-muted: #414e59;
   --maps-accent: #285681;
+  --maps-active: #155597;
+  --maps-on-active: #fff;
   --maps-warn: #825018;
   --maps-danger: #b11e36;
   color-scheme: light;
@@ -62,17 +66,31 @@
 .maps-picker { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .maps-heading h1 { margin: 0; font-size: clamp(22px, 4vw, 32px); line-height: 1.2; }
 .maps-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.argus-maps .maps-symbol {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.argus-maps .maps-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .maps-picker {
   padding: 6px 8px 6px 12px;
   border: 1px solid var(--maps-border);
   border-radius: 10px;
   background: var(--maps-panel);
 }
-.maps-selected { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.argus-maps .maps-selection { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.argus-maps .maps-selected { font-size: 16px; }
+.argus-maps .maps-collapse { color: var(--maps-accent); }
+.argus-maps .maps-collapse[aria-expanded=false] { background: var(--maps-active); color: var(--maps-on-active); }
+.argus-maps .maps-selection .maps-status { border-radius: 6px; padding: 4px 7px; background: var(--maps-bg); font-weight: 550; }
 .maps-body {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(156px, 214px) minmax(0, 1fr);
+  grid-template-columns: clamp(204px, 18vw, 280px) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
@@ -88,10 +106,47 @@
   background: var(--maps-panel);
   max-block-size: min(70dvh, 840px);
 }
-.maps-nav { display: grid; gap: 5px; }
-.maps-group { color: var(--maps-muted); margin: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
-.maps-item { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; overflow-wrap: anywhere; }
-.maps-item small { color: var(--maps-muted); font-size: 11px; }
+.argus-maps .maps-nav { display: grid; gap: 3px; grid-template-columns: minmax(0, 1fr); }
+.argus-maps .maps-group { color: var(--maps-muted); margin: 5px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.argus-maps .maps-item + .maps-group { padding-top: 12px; border-top: 1px solid var(--maps-border); }
+.argus-maps .maps-item {
+  min-height: 40px;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-color: transparent;
+  font-size: 14px;
+}
+.argus-maps .maps-item:has(.maps-symbol) { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+.argus-maps .maps-item strong { font-weight: 570; }
+.argus-maps .maps-item[aria-pressed=true] {
+  background: var(--maps-active);
+  border-color: var(--maps-active);
+  color: var(--maps-on-active);
+}
+.argus-maps .maps-item[aria-pressed=true] strong { font-weight: 750; }
+.argus-maps .maps-item small { grid-column: 1 / -1; color: var(--maps-warn); font-size: 12px; }
+.argus-maps .maps-open-icon,
+.argus-maps .maps-original::after {
+  content: '';
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-inline-start: 5px;
+  background: currentColor;
+  clip-path: polygon(16% 0, 100% 0, 100% 84%, 86% 84%, 86% 24%, 10% 100%, 0 90%, 76% 14%, 16% 14%);
+}
+@media (hover: hover) {
+  .argus-maps .maps-item[aria-pressed=false]:hover { background: color-mix(in srgb, var(--maps-accent) 9%, var(--maps-panel)); }
+}
+.argus-maps .maps-item[aria-pressed=true] .maps-disclaimer { color: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .argus-maps .maps-item { transition: border-color .12s; }
+}
 .maps-stage {
   position: relative;
   isolation: isolate;
@@ -106,13 +161,16 @@
 }
 .maps-stage-tools {
   display: none;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   flex: 0 0 auto;
   padding: 6px;
   padding-top: max(6px, env(safe-area-inset-top));
   border-bottom: 1px solid var(--maps-border);
   background: var(--maps-panel);
 }
+.argus-maps .maps-stage-name { font-size: 14px; padding-inline-start: 8px; overflow-wrap: anywhere; }
 .maps-stage:is([data-expanded], :fullscreen) .maps-stage-tools { display: flex; }
 .maps-exit { min-height: 44px; }
 .maps-stage:fullscreen,
@@ -155,7 +213,9 @@ body.argus-map-expanded { overflow: hidden; }
 .maps-note { flex-basis: 100%; }
 @media (max-width: 800px) {
   .argus-maps { gap: 8px; }
-  .maps-tools { gap: 5px; }
+  .argus-maps .maps-tools { gap: 5px; }
+  .argus-maps .maps-tools :is(button, a) { padding-inline: 8px; }
+  .argus-maps .maps-item { min-height: 44px; }
   .maps-picker { padding-block: 4px; }
   .argus-maps .maps-body { display: flex; flex-direction: column; gap: 8px; }
   .maps-aside,
@@ -169,6 +229,15 @@ body.argus-map-expanded { overflow: hidden; }
   .maps-options summary,
   .maps-collapse { min-height: 44px; }
   .maps-options summary { line-height: 26px; }
+}
+@media (max-width: 520px) {
+  .argus-maps .maps-tools { width: 100%; }
+  .argus-maps .maps-tools :is(button, a) { flex: 1 0 auto; justify-content: center; }
+  .argus-maps .maps-tools .maps-symbol { display: none; }
+  .argus-maps .maps-picker { padding-inline: 10px 5px; }
+  .argus-maps .maps-selection { row-gap: 2px; }
+  .argus-maps .maps-selection .maps-status { padding: 0; background: transparent; }
+  .argus-maps .maps-options summary { width: 100%; }
 }
 /* The host must not disable the provider's touch gestures with touch-action:none. */
 .maps-fallback-actions { display: flex; flex-wrap: wrap; gap: 8px; }

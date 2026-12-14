@@ -42,6 +42,19 @@ bool postsGroupActive(const std::string &current)
 
 void rebuildContents();
 
+// This menu is also used by protected screens. Limit workspace-only actions
+// to an explicit set of rendered pages, including when a dialog is open.
+bool onOperatorPage()
+{
+    if (!deployment::cloud) return false;
+    const bool allowed = g_path == routes::kHome || g_path == routes::kDsns ||
+        g_path == routes::kFilters || g_path == routes::kComments || g_path == routes::kMaps || g_path == routes::kTv ||
+        g_path == routes::kKeywords || g_path == routes::kSources ||
+        g_path == routes::kArgusAi || g_path == routes::kNotifications ||
+        g_path == "/profile" || g_path == "/personalization" || g_path == "/help";
+    return allowed && val::global("location")["hash"].as<std::string>() == "#" + g_path;
+}
+
 val navRow(const std::string &label, const std::string &path, const std::string &iconName,
            bool useEmblem, bool active, bool indented)
 {
@@ -83,12 +96,16 @@ void togglePostsGroup(val)
 {
     g_postsGroupOpen = !g_postsGroupOpen;
     rebuildContents();
+    if (onOperatorPage())
+        g_aside.call<val>("querySelector", std::string(".sidebar__item--group")).call<void>("focus");
 }
 
 void toggleUserMenu(val)
 {
     g_userMenuOpen = !g_userMenuOpen;
     rebuildContents();
+    if (onOperatorPage())
+        g_aside.call<val>("querySelector", std::string(g_userMenuOpen ? ".sidebar__user-panel-item" : ".sidebar__user-button")).call<void>("focus");
 }
 
 void openLogoutModal(val)
@@ -102,6 +119,20 @@ void openLogoutModal(val)
         [] {
             if (deployment::cloud)
             {
+                // Settings also hosts read-only protected panels. Only the three
+                // personal forms opt in to the explicit end-session action.
+                const bool personalSettings = g_path == routes::kSettings &&
+                    val::global("location")["hash"].as<std::string>() == "#/settings" &&
+                    !val::global("document").call<val>("querySelector", std::string(
+                        ".control-settings-content > form.control-personal,"
+                        ".control-settings-content > .control-notifications > form.control-notifications-card")).isNull();
+                if (onOperatorPage() || personalSettings)
+                {
+                    val options = val::object();
+                    options.set("revoke", true);
+                    val::global("ArgusCloud").call<void>("logout", std::string{}, options);
+                    return;
+                }
                 val::global("ArgusCloud").call<void>("logout");
                 return;
             }
@@ -204,6 +235,7 @@ void rebuildContents()
 
     // Nav
     val nav = dom::createEl("nav", "sidebar__nav");
+    if (onOperatorPage()) dom::setAttr(nav, "aria-label", "Головне меню");
     if (deployment::archiveShell)
     {
         dom::appendChild(nav, navRow("Отримані матеріали", routes::kArchive, "file-bar-chart", false, true, false));
@@ -228,6 +260,7 @@ void rebuildContents()
     dom::appendChild(groupHeader, groupLabel);
     dom::appendChild(groupHeader,
                       dom::icon("chevron-down", 16, g_postsGroupOpen ? "" : "icon-rotate-neg90"));
+    if (onOperatorPage()) dom::setAttr(groupHeader, "aria-expanded", g_postsGroupOpen ? "true" : "false");
     dom::on(groupHeader, "click", togglePostsGroup);
     dom::appendChild(nav, groupHeader);
 
