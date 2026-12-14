@@ -26,6 +26,8 @@ val sourceTabs(const std::vector<models::Platform> &platforms, const std::string
         if (deployment::cloud)
         {
             dom::setAttr(tab, "type", "button");
+            dom::setAttr(tab, "data-platform", p.id);
+            if (p.id == "all") dom::appendChild(tab, dom::icon("globe", 14));
             dom::setAttr(tab, "aria-pressed", p.id == active ? "true" : "false");
         }
         if (p.id == "yandex")

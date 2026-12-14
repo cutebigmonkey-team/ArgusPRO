@@ -19,11 +19,31 @@ const assets = new Set([
   'maps.css', 'maps.mjs', 'maps-catalog.mjs', 'maps-core.mjs',
   'television.css', 'television.mjs', 'tv-core.mjs', 'tv-player.mjs', 'tv-catalog.json',
 ]);
-const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_PATH ?
-  {executablePath: process.env.CHROME_PATH} : {});
+const browser = await playwright[engine].launch({
+  executablePath: engine === 'chromium' ? process.env.CHROME_PATH : undefined,
+  // Keep even background browser services behind the local discard port.
+  proxy: {server: 'http://127.0.0.1:9'},
+  ...(engine === 'firefox' ? {firefoxUserPrefs: {
+    'app.update.enabled': false,
+    'app.update.auto': false,
+    'app.update.url': '',
+    'app.normandy.enabled': false,
+    'extensions.update.enabled': false,
+    'extensions.systemAddon.update.enabled': false,
+    'extensions.systemAddon.update.url': '',
+    'media.gmp-manager.updateEnabled': false,
+    'media.gmp-manager.url': '',
+    'services.settings.server': '',
+    'toolkit.telemetry.enabled': false,
+    'network.captive-portal-service.enabled': false,
+    'network.connectivity-service.enabled': false,
+  }} : {}),
+});
 const errors = [];
-const origin = 'https://argus.test';
-const context = await browser.newContext({timezoneId: 'UTC', serviceWorkers: 'block'});
+const origin = 'http://127.0.0.1:47831';
+// Firefox and WebKit reject local navigation before interception in offline mode.
+// Send any unhandled request to the discard port on loopback, never a provider.
+const context = await browser.newContext({timezoneId: 'UTC', serviceWorkers: 'block', offline: engine === 'chromium'});
 let failOnce = false;
 await context.route('**/*', async route => {
   const req = route.request(), url = new URL(req.url()), file = url.pathname.slice(1);
@@ -108,6 +128,14 @@ async function checkAccessibility(page, screen) {
 async function checkMaps(page) {
   const items = page.locator('.maps-item');
   assert.equal(await items.count(), 9);
+  await items.first().focus();
+  await page.keyboard.press('End');
+  assert(await items.last().evaluate(node => document.activeElement === node));
+  await page.keyboard.press('ArrowUp');
+  assert(await items.nth(7).evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Home');
+  assert(await items.first().evaluate(node => document.activeElement === node));
+  assert.equal(await page.evaluate(() => window.opened.length), 0);
   for (let i = 0; i < 9; i++) {
     await items.nth(i).click();
     assert.equal(await items.nth(i).getAttribute('aria-pressed'), 'true');
@@ -133,6 +161,7 @@ async function checkMaps(page) {
   await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', {value: false}));
   await page.locator('.maps-expand').click();
   assert(await page.locator('.maps-stage[aria-modal="true"]').isVisible());
+  assert.equal(await page.locator('.maps-stage-name').innerText(), await page.locator('.maps-selected').innerText());
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.maps-stage[aria-modal="true"]').count(), 0);
   await page.setViewportSize({width: 360, height: 800});
@@ -153,6 +182,13 @@ async function checkTV(page) {
   await page.setViewportSize({width: 360, height: 800});
   await page.locator('.tv-catalog-toggle').click();
   await checkLayout(page, 'mobile TV catalog');
+  await page.keyboard.press('ArrowDown');
+  assert(await page.locator('.tv-channel-select:visible').first().evaluate(node => document.activeElement === node));
+  await page.keyboard.press('ArrowUp');
+  assert(await search.evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Escape');
+  assert(!await search.isVisible());
+  await page.locator('.tv-catalog-toggle').click();
   await page.locator('.tv-channel-select').first().click();
   assert(!await search.isVisible());
   await page.setViewportSize({width: 1366, height: 768});

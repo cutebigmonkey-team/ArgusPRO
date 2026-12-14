@@ -44,6 +44,7 @@ size_t g_totalMatched = 0;
 bool g_cursorMode = false, g_loadingMore = false;
 std::string g_lastUpdatedAt;
 bool g_loading = true;
+bool g_grid = false;
 bool g_error = false;
 unsigned long g_fetchGeneration = 0;
 unsigned long g_autoRefreshGeneration = 0;
@@ -130,43 +131,104 @@ void styleFeed(val header)
     dom::addClass(header, "feed-heading");
     val style = dom::createEl("style");
     style.set("textContent", std::string(R"css(
-      @media(min-width:1050px) {
-        body.cloud-authenticated #app-root .page-header.feed-heading:has(>label.keyword-tools) {
-          grid-template-columns:minmax(0,1fr) minmax(340px,30rem); align-items:center
-        }
-      }
+      #app-root .page-header.feed-heading {margin-bottom:12px}
+      #app-root .feed-heading .feed-title {display:flex;align-items:center;gap:12px}
+      #app-root .feed-heading .feed-mark {display:grid;place-items:center;width:42px;height:42px;flex:none;border-radius:12px;background:var(--graphite-link);color:var(--graphite-raised)}
+      #app-root .feed-heading .page-header__title {font-size:clamp(24px,2.2vw,32px);letter-spacing:-.035em}
       #app-root .feed-heading label.keyword-tools {font-size:13px;color:var(--text-secondary);font-weight:600}
-      #app-root .feed-heading ~ .page-summary {display:flex;gap:6px 16px;align-items:center;flex-wrap:wrap;font-size:13px}
-      #app-root .feed-heading ~ .page-summary strong {color:var(--text-primary)}
+      #app-root .feed-heading label.keyword-tools select {border-radius:9px}
+      #app-root .feed-heading ~ .feed-sync-notice--background {margin:0 0 10px;border:0;border-left:3px solid var(--graphite-link);border-radius:3px 9px 9px 3px;padding:4px 10px 4px 12px;background:var(--graphite-selected);color:var(--text-secondary);font-size:13px}
+      #app-root .feed-heading ~ .feed-sync-notice--background button:not(:hover) {background:transparent;border-color:transparent;color:var(--graphite-link);font-size:13px;font-weight:650}
+      #app-root .feed-heading ~ .source-tabs {gap:6px;padding:0 0 12px}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill {display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--graphite-raised);border-radius:8px;font-weight:550;min-height:36px}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill .argus-icon {order:-1}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill:hover {border-color:var(--graphite-focus);color:var(--graphite-link)}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill--active {background:var(--graphite-link);color:var(--graphite-raised);border-color:var(--graphite-link);font-weight:700}
+      #app-root .feed-heading ~ .source-tabs .source-tabs__pill--active:hover {color:var(--graphite-raised)}
       #app-root .feed-heading ~ .source-tabs .source-tabs__pill:focus-visible {outline-offset:1px}
-      #app-root .feed-heading ~ .post-list .post-card__source {font-size:14px;line-height:1.4}
-      #app-root .feed-heading ~ .post-list .post-card__provider {border-color:var(--border-default);font-weight:500}
+      #app-root .feed-heading ~ .feed-results {display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap;margin-block:8px}
+      #app-root .feed-results .page-summary {display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;margin:0;font-size:13px}
+      #app-root .feed-results .page-summary strong {color:var(--text-primary);font-size:14px}
+      #app-root .feed-view {display:flex;align-items:center;gap:2px;margin-inline-start:auto;border:1px solid var(--border-default);border-radius:9px;background:var(--graphite-raised);padding:3px}
+      #app-root .feed-view label {display:flex;align-items:center;justify-content:center;gap:6px;position:relative;cursor:pointer;border-radius:6px;color:var(--text-secondary);font-size:13px;font-weight:600;min-height:32px;padding:4px 11px}
+      #app-root .feed-view input {position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:pointer}
+      #app-root .feed-view label:hover {background:var(--graphite-hover)}
+      #app-root .feed-view label:has(:checked) {background:var(--graphite-selected);color:var(--graphite-link)}
+      #app-root .feed-view label:has(:focus-visible) {outline:2px solid var(--graphite-focus);outline-offset:1px}
+      #app-root .feed-heading ~ .post-list .post-card {border-radius:12px;padding:13px 16px 10px;box-shadow:0 1px 2px rgb(20 42 64 / .04);gap:12px}
+      #app-root .feed-heading ~ .post-list .post-card__body {gap:7px}
+      #app-root .feed-heading ~ .post-list .post-card__source {font-size:15px;line-height:1.4;letter-spacing:-.01em}
+      #app-root .feed-heading ~ .post-list .post-card__provider {font-size:12px;text-transform:none;letter-spacing:0;border:0;padding:0;font-weight:450;overflow-wrap:anywhere}
       #app-root .feed-heading ~ .post-list .post-card__time {margin-inline-start:auto;line-height:1.5}
-      #app-root .feed-heading ~ .post-list .post-card__platform-badge {font-size:12px;padding:3px 8px;border-radius:6px}
+      #app-root .feed-heading ~ .post-list .post-card__platform-badge {display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 8px;border-radius:6px;font-weight:700;line-height:1.3}
+      #app-root .feed-heading ~ .post-list .post-card__platform-badge::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--feed-channel,currentColor)}
+      #app-root .feed-heading ~ .post-list .post-card__stats {margin-top:auto;gap:6px 15px}
       #app-root .feed-heading ~ .post-list .post-card__stat {font-variant-numeric:tabular-nums}
-      #app-root .feed-heading ~ .post-list .post-card__text {white-space:pre-line;line-height:1.55}
-      #app-root .feed-heading ~ .post-list .post-card:focus-within {border-color:var(--graphite-focus)}
+      #app-root .feed-heading ~ .post-list .post-card__text {white-space:pre-line;line-height:1.55;max-width:112ch}
+      #app-root .feed-heading ~ .post-list .post-card:is(:hover,:focus-within) {border-color:var(--graphite-focus)}
+      #app-root .feed-heading ~ .post-list .post-reader-open {background:var(--graphite-field);padding-inline:10px}
+      #app-root .feed-heading ~ .post-list .post-reader-open:is(:hover,:focus-visible) {background:var(--graphite-selected)}
       #app-root .feed-heading ~ .post-list__footer .feed-retry {padding:8px 14px;min-height:44px;border-radius:8px}
-      @media(max-width:800px) {
-        #app-root .feed-heading ~ .post-list .post-card__time {margin:0;flex-basis:100%}
-        #app-root .feed-heading ~ .post-list .post-reader-open {min-height:44px}
+      @media(min-width:1000px) {
+        body.cloud-authenticated #app-root .page-header.feed-heading:has(>label.keyword-tools) {grid-template-columns:minmax(0,1fr) minmax(300px,28rem);align-items:center}
+        #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
+        #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list .feed-read-divider {grid-column:1 / -1}
+        #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list .post-card {flex-direction:column;min-width:0;contain-intrinsic-size:auto 220px}
+        #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list .post-card__thumb {width:100%;height:156px}
+        #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list .post-card__time {margin:0}
+        html:not([data-density=compact]) #app-root .feed-results:has(.feed-grid-choice:checked) + .post-list .post-card__text {-webkit-line-clamp:5}
+      }
+      @media(max-width:999px) {
+        #app-root .feed-view {display:none}
+        #app-root .feed-heading ~ .feed-results {margin-block:12px}
       }
       @media(min-width:801px) {
+        #app-root .feed-heading ~ .feed-sync-notice--background button {min-height:32px;padding-block:4px}
         html:not([data-density=compact]) #app-root .feed-heading ~ .post-list .post-card__text {-webkit-line-clamp:3}
+      }
+      @media(max-width:800px) {
+        body.cloud-authenticated #app-root .page-header.feed-heading:has(>label.keyword-tools) {gap:8px;margin-bottom:8px}
+        #app-root .feed-heading .feed-mark {width:34px;height:34px;border-radius:9px}
+        #app-root .feed-heading .feed-title {gap:9px}
+        body.cloud-authenticated #app-root .feed-heading label.keyword-tools {grid-template-columns:max-content minmax(0,1fr);gap:8px;font-size:12px}
+        #app-root .feed-heading ~ .feed-sync-notice--background {gap:2px 6px;font-size:12px;padding:4px 8px}
+        #app-root .feed-heading ~ .feed-sync-notice--background .feed-sync-copy {flex:1 1 125px}
+        #app-root .feed-heading ~ .feed-sync-notice--background button {flex:0 1 145px;min-height:44px;white-space:normal;line-height:1.25;padding:4px}
+        #app-root .feed-heading ~ .source-tabs .source-tabs__pill {min-height:44px;padding-inline:9px}
+        #app-root .feed-heading ~ .post-list .post-card {padding:12px 13px 9px}
+        #app-root .feed-heading ~ .post-list .post-card__time {margin:0}
+        #app-root .feed-heading ~ .post-list .post-card__stats {gap:5px 10px}
+        #app-root .feed-heading ~ .post-list .post-reader-open {min-height:44px}
+      }
+      @media(forced-colors:active) {
+        #app-root .feed-view label:has(:checked) {outline:2px solid Highlight}
+        #app-root .feed-view label:has(:focus-visible) {outline:2px dashed CanvasText}
       }
     )css"));
     dom::appendChild(header, style);
 }
 
-void restoreControlFocus(const char *selector)
+// Native radios change only the layout. Keep the same nodes, order and scroll
+// position while switching views, without another request or a stored preference.
+val viewChoice(bool grid)
 {
-    val control = dom::query(g_main, selector);
-    if (!control.isNull())
+    const bool english = dom::val2str(dom::document()["documentElement"]["lang"]) == "en";
+    val choice = dom::createEl("div", "feed-view");
+    dom::setAttr(choice, "role", "radiogroup");
+    dom::setAttr(choice, "aria-label", english ? "Feed layout" : "Вигляд стрічки");
+    for (bool cards : {false, true})
     {
-        val options = val::object();
-        options.set("preventScroll", true);
-        control.call<void>("focus", options);
+        val label = dom::createEl("label");
+        val input = dom::createEl("input", cards ? "feed-grid-choice" : "feed-list-choice");
+        dom::setAttr(input, "name", "feed-layout");
+        dom::setAttr(input, "type", "radio");
+        input.set("checked", cards == grid);
+        dom::appendChild(label, input);
+        dom::appendChild(label, dom::icon(cards ? "layout-grid" : "list", 16));
+        dom::appendText(label, cards ? (english ? "Cards" : "Картки") : (english ? "List" : "Список"));
+        dom::appendChild(choice, label);
     }
+    return choice;
 }
 
 void render();
@@ -234,7 +296,6 @@ void onTabChange(const std::string &platformId)
     g_selectedPlatform = platformId;
     g_pageCount = 1;
     fetchPosts();
-    if (deployment::cloud) restoreControlFocus(".source-tabs__pill--active");
 }
 
 void onFiltersChanged()
@@ -266,7 +327,7 @@ val makeFooter(size_t showCount, size_t total)
     return footer;
 }
 
-void render()
+void renderControls()
 {
     dom::empty(g_main);
 
@@ -274,6 +335,14 @@ void render()
     val headerLeft = dom::createEl("div");
     val titleEl = dom::createEl("h1", "page-header__title");
     dom::setText(titleEl, "Усі пости");
+    if (deployment::cloud)
+    {
+        dom::addClass(headerLeft, "feed-title");
+        val mark = dom::createEl("span", "feed-mark");
+        dom::setAttr(mark, "aria-hidden", "true");
+        dom::appendChild(mark, dom::icon("list", 22));
+        dom::appendChild(headerLeft, mark);
+    }
     dom::appendChild(headerLeft, titleEl);
     dom::appendChild(header, headerLeft);
     if (deployment::cloud)
@@ -283,17 +352,36 @@ void render()
         dom::setText(label, "Ключове слово");
         val select = dom::createEl("select", "form-input");
         val::global("ArgusCloud")["keywords"].call<void>("mountSelect", select);
-        dom::on(select, "change", [](val event) {
-            const bool focused = dom::document()["activeElement"].strictlyEquals(event["currentTarget"]);
-            onFiltersChanged();
-            if (focused) restoreControlFocus(".keyword-tools select");
-        });
+        dom::on(select, "change", [](val) { onFiltersChanged(); });
         dom::appendChild(label, select);
         dom::appendChild(header, label);
     }
     dom::appendChild(g_main, header);
 
     dom::appendChild(g_main, components::sourceTabs(g_platforms, g_selectedPlatform, onTabChange));
+}
+
+// Filtering can render twice (loading and result). Keep controls mounted
+// across both passes, including the focused keyword selector or platform.
+void render()
+{
+    const val choice = dom::query(g_main, ".feed-grid-choice");
+    if (!choice.isNull()) g_grid = choice["checked"].as<bool>();
+    val tabs = dom::query(g_main, ".source-tabs");
+    if (!deployment::cloud || tabs.isNull()) renderControls();
+    else
+    {
+        for (auto row = tabs["nextElementSibling"]; !row.isNull(); row = tabs["nextElementSibling"])
+            dom::removeEl(row);
+        const auto buttons = tabs["children"];
+        for (unsigned i = 0; i < buttons["length"].as<unsigned>(); ++i)
+        {
+            auto button = buttons[i];
+            const bool selected = dom::val2str(button["dataset"]["platform"]) == g_selectedPlatform;
+            dom::toggleClass(button, "source-tabs__pill--active", selected);
+            dom::setAttr(button, "aria-pressed", selected ? "true" : "false");
+        }
+    }
 
     if (deployment::cloud)
     {
@@ -338,7 +426,14 @@ void render()
     dom::appendChild(summary, total);
     dom::appendText(summary, (english ? "Updated at " : "Оновлено о ") + g_lastUpdatedAt);
     dom::setAttr(summary, "role", "status");
-    dom::appendChild(g_main, summary);
+    if (deployment::cloud)
+    {
+        auto results = dom::createEl("div", "feed-results");
+        dom::appendChild(results, summary);
+        dom::appendChild(results, viewChoice(g_grid));
+        dom::appendChild(g_main, results);
+    }
+    else dom::appendChild(g_main, summary);
 
     if (filtered.empty())
     {
@@ -473,10 +568,15 @@ void fetchPlatformsThenPosts(bool showLoading = true)
         if (EventBridge::instance().epoch() != myEpoch) return;
         if (ok && body.contains("platforms"))
         {
-            g_platforms.clear();
-            for (const auto &item : body["platforms"])
+            std::vector<Platform> next;
+            for (const auto &item : body["platforms"]) next.push_back(models::parsePlatform(item));
+            const bool changed = !std::equal(next.begin(), next.end(), g_platforms.begin(), g_platforms.end(),
+                [](const Platform &a, const Platform &b) { return a.id == b.id && a.label == b.label; });
+            g_platforms = std::move(next);
+            if (deployment::cloud && changed)
             {
-                g_platforms.push_back(models::parsePlatform(item));
+                auto tabs = dom::query(g_main, ".source-tabs");
+                if (!tabs.isNull()) tabs.call<void>("replaceWith", components::sourceTabs(g_platforms, g_selectedPlatform, onTabChange));
             }
         }
         fetchPosts(showLoading);
@@ -501,6 +601,7 @@ void mount(val main)
     });
 
     g_main = main;
+    g_grid = false;
     g_selectedPlatform = "all";
     g_pageCount = 1;
     g_cursorMode = false;

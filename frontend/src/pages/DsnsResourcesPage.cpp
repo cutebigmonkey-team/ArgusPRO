@@ -88,6 +88,7 @@ std::string g_cursor, g_moreError;
 size_t g_totalMatched = 0;
 bool g_cursorMode = false, g_loadingMore = false;
 bool g_exporting = false;
+bool g_unitsChanged = true;
 
 void render();
 void fetchPosts(bool showLoading = true, std::function<void()> onFinished = {}, bool append = false, bool keyboard = false);
@@ -248,7 +249,7 @@ val buildPlatformRow()
         dom::setAttr(pill, "type", "button");
         if (deployment::cloud) dom::setAttr(pill, "aria-pressed", active ? "true" : "false");
         val icon = dom::icon(meta.icon, 14);
-        if (!active) dom::setStyle(icon, "color", meta.color);
+        if (!deployment::cloud && !active) dom::setStyle(icon, "color", meta.color);
         dom::appendChild(pill, icon);
         val label = dom::createEl("span");
         dom::setText(label, meta.label);
@@ -258,15 +259,24 @@ val buildPlatformRow()
             g_platform = id;
             g_page = 1;
             fetchPosts();
-            if (deployment::cloud)
-            {
-                const auto selected = dom::query(g_main, ".dsns-feed-tools .pill-filter--active");
-                if (!selected.isNull()) selected.call<void>("focus");
-            }
         });
         dom::appendChild(row, pill);
     }
     return row;
+}
+
+void fillUnits(val unit)
+{
+    dom::empty(unit);
+    for (const auto &choice : g_scopeOptions)
+    {
+        val option = dom::createEl("option");
+        option.set("value", choice.value);
+        dom::setText(option, choice.label);
+        option.set("selected", choice.value == g_scope);
+        dom::appendChild(unit, option);
+    }
+    g_unitsChanged = false;
 }
 
 val buildFilterCard()
@@ -284,19 +294,10 @@ val buildFilterCard()
         // and needs one handler instead of a handler for every unit.
         val unit = dom::createEl("select", "form-input dsns-feed-unit");
         dom::setAttr(unit, "aria-label", "Підрозділ");
-        for (const auto &choice : g_scopeOptions)
-        {
-            val option = dom::createEl("option");
-            option.set("value", choice.value);
-            dom::setText(option, choice.label);
-            option.set("selected", choice.value == g_scope);
-            dom::appendChild(unit, option);
-        }
+        fillUnits(unit);
         dom::on(unit, "change", [](val event) {
             g_scope = dom::val2str(event["currentTarget"]["value"]);
             onFilterChange();
-            const auto current = dom::query(g_main, ".dsns-feed-unit");
-            if (!current.isNull()) current.call<void>("focus");
         });
         dom::appendChild(filterRow, unit);
     }
@@ -450,6 +451,7 @@ val buildCard(const Post &p)
     if (deployment::cloud)
     {
         val badge = dom::createEl("span", "dsns-feed-platform");
+        dom::setStyle(badge, "--dsns-channel", meta.color);
         dom::setText(badge, meta.label);
         dom::appendChild(metaText, badge);
     }
@@ -557,10 +559,29 @@ void styleResources(val header)
 {
     val style = dom::createEl("style");
     style.set("textContent", std::string(R"css(
+      #app-root .dsns-res-header {gap:12px}
+      #app-root .dsns-res-header .analytics-emblem {height:46px;width:46px;border-radius:12px;flex:none}
+      #app-root .dsns-res-header .page-header__title {font-size:clamp(24px,2.2vw,32px);letter-spacing:-.035em}
+      #app-root .dsns-res-header ~ .feed-sync-notice--background {margin:12px 0 0;border:0;border-left:3px solid var(--graphite-link);border-radius:3px 9px 9px 3px;padding:4px 10px 4px 12px;background:var(--graphite-selected);color:var(--text-secondary);font-size:13px}
+      #app-root .dsns-res-header ~ .feed-sync-notice--background button:not(:hover) {background:transparent;color:var(--graphite-link);border-color:transparent;font-size:13px;font-weight:650}
+      #app-root .dsns-feed-tools .pill-filter-row {gap:6px;margin-bottom:10px}
       #app-root .dsns-feed-tools {border:1px solid var(--border-default);border-radius:12px;padding:14px;background:var(--graphite-raised)}
       #app-root .dsns-feed-tools .pill-filter {border-radius:8px;min-height:36px;background:var(--graphite-field);color:var(--text-secondary)}
       #app-root .dsns-feed-tools .pill-filter:is(:hover,[aria-pressed=true]) {background:var(--graphite-selected);color:var(--graphite-link)}
-      #app-root .dsns-feed-tools .pill-filter[aria-pressed=true] {border-color:var(--graphite-link);font-weight:700;box-shadow:none}
+      #app-root .dsns-feed-tools .pill-filter[aria-pressed=true] {background:var(--graphite-link);color:var(--graphite-raised);border-color:var(--graphite-link);font-weight:700;box-shadow:none}
+      #app-root .dsns-feed-tools .pill-filter:not([aria-pressed=true]) .argus-icon {color:var(--graphite-link)}
+      #app-root .dsns-feed-tools .filter-row .btn {min-height:40px;border-radius:9px;color:var(--graphite-link);font-weight:650}
+      #app-root .dsns-feed-tools .filter-row select {border-radius:9px}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .post-reader-open {background:var(--graphite-field)}
+      #app-root .dsns-feed-tools ~ .dsns-res-grid .post-reader-open:is(:hover,:focus-visible) {background:var(--graphite-selected)}
+      #app-root .dsns-feed-platform {display:inline-flex;align-items:center;gap:5px}
+      #app-root .dsns-feed-platform::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--dsns-channel,currentColor)}
+      #app-root .dsns-res-card__submeta>span:last-child {display:inline-flex;align-items:center;gap:5px}
+      #app-root .dsns-res-header .dsns-feed-count {margin-inline-start:auto;text-align:end;line-height:1.4;font-weight:600;color:var(--text-secondary);font-size:13px}
+      #app-root .dsns-res-header .dsns-feed-count strong {display:block;color:var(--graphite-link);font-size:22px;font-variant-numeric:tabular-nums}
+      @media(min-width:801px) {
+        #app-root .dsns-res-header ~ .feed-sync-notice--background button {min-height:32px;padding-block:4px}
+      }
       #app-root .dsns-feed-tools .filter-row {justify-content:space-between}
       #app-root .dsns-feed-unit {min-width:0;width:min(100%,28rem);text-overflow:ellipsis;min-height:40px}
       #app-root .dsns-feed-dismiss {display:none}
@@ -576,7 +597,17 @@ void styleResources(val header)
       #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__text {color:var(--text-primary);overflow-wrap:anywhere;white-space:pre-line;-webkit-line-clamp:5}
       #app-root .dsns-feed-tools ~ .dsns-res-grid .dsns-res-card__stats {font-variant-numeric:tabular-nums;gap:6px;font-size:12px}
       @media(max-width:800px) {
-        #app-root .dsns-feed-tools {padding:12px}
+        #app-root .dsns-res-header .dsns-feed-count {display:none}
+        #app-root .dsns-res-header ~ .feed-sync-notice--background {margin-top:8px;gap:2px 6px;font-size:12px;padding:4px 8px}
+        #app-root .dsns-res-header ~ .feed-sync-notice--background .feed-sync-copy {flex:1 1 125px}
+        #app-root .dsns-res-header ~ .feed-sync-notice--background button {flex:0 1 145px;min-height:44px;white-space:normal;line-height:1.25;padding:4px}
+        #app-root .dsns-feed-tools {padding:9px}
+        #app-root .dsns-feed-tools .pill-filter-row {margin-bottom:8px;gap:5px}
+        #app-root .dsns-feed-tools .pill-filter {min-height:44px;padding-inline:8px;flex:1 1 auto}
+        #app-root .dsns-feed-tools .filter-row {gap:6px}
+        #app-root .dsns-feed-tools .filter-row .btn {min-height:44px;padding-inline:10px}
+        #app-root .dsns-feed-tools .filter-row .dsns-feed-unit {flex:1 1 155px;width:auto}
+        #app-root .dsns-feed-tools ~ .dsns-res-grid .post-reader-open {min-height:44px}
         #app-root .dsns-feed-tools :is(button,select) {min-height:44px}
         #app-root .dsns-feed-unit {font-size:16px}
         /* The top bar is a flex item. Its regular z-index would keep the
@@ -596,9 +627,29 @@ void styleResources(val header)
     dom::appendChild(header, style);
 }
 
+// Keep the focused controls (and an open mobile panel) in place while a
+// new result set is loading. Update the options only when the catalog changes.
+void syncFilters(val tools)
+{
+    val row = dom::query(tools, ".pill-filter-row");
+    val pills = row["children"];
+    for (unsigned i = 0; i < kPlatforms.size(); ++i)
+    {
+        auto pill = pills[i];
+        const bool selected = g_platform == kPlatforms[i].first;
+        dom::toggleClass(pill, "pill-filter--active", selected);
+        dom::setAttr(pill, "aria-pressed", selected ? "true" : "false");
+    }
+    if (g_unitsChanged) fillUnits(dom::query(tools, ".dsns-feed-unit"));
+    dom::query(tools, ".filter-row > .btn").set("disabled", g_loading || g_error || g_exporting);
+    dom::setText(dom::query(tools, ".dsns-feed-export-status"), "");
+}
+
 void render()
 {
-    dom::empty(g_main);
+    const val tools = dom::query(g_main, ".dsns-feed-tools");
+    const bool keepFilters = deployment::cloud && !tools.isNull();
+    if (!keepFilters) dom::empty(g_main);
 
     val header = dom::createEl("div", "dsns-res-header");
     if (deployment::cloud) styleResources(header);
@@ -627,27 +678,50 @@ void render()
     }
     dom::appendChild(headerText, subtitleEl);
     dom::appendChild(header, headerText);
-    dom::appendChild(g_main, header);
+    if (keepFilters)
+    {
+        dom::query(g_main, ".dsns-res-header").call<void>("replaceWith", header);
+        syncFilters(tools);
+        for (auto row = tools["nextElementSibling"]; !row.isNull(); row = tools["nextElementSibling"])
+            dom::removeEl(row);
+    }
+    else dom::appendChild(g_main, header);
 
+    val container = keepFilters ? tools["parentElement"] : g_main;
     if (g_loading)
     {
-        dom::appendChild(g_main, components::loadingState("Завантаження постів..."));
+        dom::appendChild(container, components::loadingState("Завантаження постів…"));
         return;
     }
     if (g_error)
     {
-        dom::appendChild(g_main, components::errorState("Не вдалося завантажити пости", "Перевірте з’єднання та оновіть стрічку."));
+        dom::appendChild(container, components::errorState("Не вдалося завантажити пости", "Перевірте з’єднання та оновіть стрічку."));
         return;
     }
 
-    val body = dom::createEl("div");
-    dom::setStyle(body, "display", "flex");
-    dom::setStyle(body, "flex-direction", "column");
-    dom::setStyle(body, "gap", "20px");
-    dom::setStyle(body, "margin-top", "20px");
-    dom::appendChild(body, buildFilterCard());
+    val body = keepFilters ? container : dom::createEl("div");
+    if (!keepFilters)
+    {
+        dom::setStyle(body, "display", "flex");
+        dom::setStyle(body, "flex-direction", "column");
+        dom::setStyle(body, "gap", deployment::cloud ? "12px" : "20px");
+        dom::setStyle(body, "margin-top", deployment::cloud ? "12px" : "20px");
+        dom::appendChild(body, buildFilterCard());
+        dom::appendChild(g_main, body);
+    }
 
     const auto filtered = filteredPosts(g_posts, g_cursorMode);
+    if (deployment::cloud)
+    {
+        auto count = dom::createEl("span", "dsns-feed-count");
+        dom::setAttr(count, "role", "status");
+        const bool english = dom::val2str(dom::document()["documentElement"]["lang"]) == "en";
+        dom::setText(count, english ? "Posts" : "Публікацій");
+        auto amount = dom::createEl("strong");
+        dom::setText(amount, std::to_string(g_cursorMode ? g_totalMatched : filtered.size()));
+        dom::appendChild(count, amount);
+        dom::appendChild(header, count);
+    }
     if (filtered.empty())
     {
         const bool anyFilter = !g_search.empty() || !g_dateFrom.empty() || g_platform != "all" || g_scope != "all";
@@ -655,7 +729,6 @@ void render()
                                     anyFilter ? "Нічого не знайдено за вибраними фільтрами" : "Постів ще немає",
                                     anyFilter ? "Спробуйте змінити або скинути фільтри"
                                               : "Перевірте стрічку після наступного оновлення."));
-        dom::appendChild(g_main, body);
         return;
     }
 
@@ -670,7 +743,6 @@ void render()
 
     dom::appendChild(body, makePagination(startIdx, endIdx, g_cursorMode ? g_totalMatched : filtered.size(), totalPages));
 
-    dom::appendChild(g_main, body);
 }
 
 void fetchPosts(bool showLoading, std::function<void()> onFinished, bool append, bool keyboard)
@@ -803,7 +875,11 @@ void mount(val main)
         }
         dom::on(main, "argus-dsns-units", [](val event) {
             const auto metadata = nlohmann::json::parse(event["detail"].as<std::string>(), nullptr, false);
-            if (metadata.is_object()) g_scopeOptions = components::dsnsFilterOptions(metadata, "Всі області");
+            if (metadata.is_object())
+            {
+                g_scopeOptions = components::dsnsFilterOptions(metadata, "Всі області");
+                g_unitsChanged = true;
+            }
         });
     }
     g_loading = true;
@@ -825,6 +901,7 @@ void mount(val main)
     const int myEpoch = EventBridge::instance().epoch();
     fetch::getJson("/fixtures/regions.json", [myEpoch](bool ok, nlohmann::json body, int) {
         if (EventBridge::instance().epoch() != myEpoch) return;
+        g_unitsChanged = true;
         g_scopeOptions = components::dsnsFilterOptions(ok ? body : nlohmann::json{}, "Всі області");
         fetchPosts();
     });

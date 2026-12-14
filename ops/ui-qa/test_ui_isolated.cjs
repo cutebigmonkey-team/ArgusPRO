@@ -162,7 +162,11 @@ async function suite(browser){
   });
   await test('feed.keyword','#/',async p=>{
     const selection=p.locator('.keyword-tools select');
+    await p.locator('.feed-grid-choice').check();
+    await selection.focus();
     await selection.selectOption('w1');
+    assert(await selection.evaluate(node=>node===document.activeElement));
+    assert(await p.locator('.feed-grid-choice').isChecked());
     const text=await p.locator('.post-card__text').allTextContents();
     assert(text.length>0 && text.every(row=>row.includes('Тренування')));
     await selection.selectOption('');

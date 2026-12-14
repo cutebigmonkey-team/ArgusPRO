@@ -157,7 +157,11 @@ std::vector<const Source *> filteredSorted()
         if (g_platformFilter != "all" && s.platform != g_platformFilter) continue;
         if (g_originFilter == "general" && s.origin != "general" && s.origin != "all") continue;
         if (g_originFilter == "dsns" && s.origin != "dsns") continue;
-        if (g_statusFilter != "all" && s.status != g_statusFilter) continue;
+        if (g_statusFilter == "posting")
+        {
+            if (s.postCount24h <= 0) continue;
+        }
+        else if (g_statusFilter != "all" && s.status != g_statusFilter) continue;
         if (!q.empty() && s.searchText.find(q) == std::string::npos)
             continue;
         out.push_back(&s);
@@ -514,6 +518,7 @@ val buildToolbar()
     using Options = std::vector<std::pair<std::string, std::string>>;
     auto select = [&](const std::string &label, std::string &filter, const Options &options) {
         auto control = dom::createEl("select", "form-select");
+        if (&filter == &g_statusFilter) dom::addClass(control, "sources-status");
         dom::setAttr(control, "aria-label", label);
         for (const auto &[value, text] : options)
         {
@@ -535,7 +540,8 @@ val buildToolbar()
         if (p.id != "all") platforms.emplace_back(p.id, p.label);
     select("Платформа", g_platformFilter, platforms);
     select("Тип джерела", g_originFilter, {{"all", "Усі типи"}, {"general", "Усі пости"}, {"dsns", "ДСНС ресурси"}});
-    select("Статус", g_statusFilter, {{"all", "Усі статуси"}, {"active", "Активні"}, {"inactive", "Вимкнені"}});
+    select("Статус", g_statusFilter, {{"all", "Усі статуси"}, {"active", "Активні"},
+                                      {"posting", "Пости за 24 год"}, {"inactive", "Вимкнені"}});
 
     auto reset = dom::createEl("button", "btn btn--secondary");
     dom::setText(reset, "Скинути фільтри");
@@ -582,6 +588,17 @@ val sortableHeader(const std::string &label, const std::string &key)
 val buildTable(const std::vector<const Source *> &filtered)
 {
     val card = dom::createEl("div", "source-results");
+    auto count = dom::query(g_main, ".sources-count");
+    dom::setText(count, "У списку " + std::to_string(filtered.size()) + " із " + std::to_string(g_sources.size()));
+    // These shortcuts and the select are two views of the same local filter.
+    auto shortcuts = g_main.call<val>("querySelectorAll", std::string(".sources-view [data-source-filter]"));
+    const int n = shortcuts["length"].as<int>();
+    for (int i = 0; i < n; ++i)
+    {
+        auto shortcut = shortcuts[i];
+        const bool selected = dom::val2str(shortcut["dataset"]["sourceFilter"]) == g_statusFilter;
+        dom::setAttr(shortcut, "aria-pressed", selected ? "true" : "false");
+    }
 
     if (filtered.empty())
     {
@@ -749,23 +766,41 @@ void render()
     auto view = dom::createEl("section", "sources-view");
     auto style = dom::createEl("style");
     style.set("textContent", std::string(R"css(
-      #app-root .sources-view{container:sources / inline-size;max-width:1680px;margin:auto}
+      #app-root .sources-view{container:sources / inline-size;max-width:1680px;margin:auto;--sources-ink:#152c45;--sources-accent:#155597;--sources-live:#0f706b}
+      html.dark #app-root .sources-view{--sources-ink:var(--text-primary);--sources-accent:#a1caff;--sources-live:#74dfcc}
+      #app-root .sources-view .sources-header{gap:10px;margin-bottom:14px}
+      #app-root .sources-view .page-header__title{color:var(--sources-ink)}
+      #app-root .sources-view .sources-count{font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
       #app-root .sources-view .sources-header__actions{flex-wrap:wrap;gap:8px}
-      #app-root .sources-view .sources-header__icon{width:44px;height:44px;color:var(--graphite-link);background:var(--graphite-selected)}
-      #app-root .sources-view .kpi-grid{gap:10px;margin-bottom:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
-      #app-root .sources-view .kpi-card{padding:14px;gap:10px;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:12px;transform:none}
-      #app-root .sources-view .kpi-card__value{font-variant-numeric:tabular-nums}
-      #app-root .sources-view .data-table-toolbar{display:grid;grid-template-columns:minmax(225px,1fr) repeat(3,minmax(136px,170px)) auto;padding:14px;gap:10px}
+      #app-root .sources-view .sources-header__actions .btn--primary{background:#155597;color:white;border-color:#155597}
+      #app-root .sources-view .sources-header__actions .btn--primary:hover{background:#12457a}
+      #app-root .sources-view .sources-header__icon{width:44px;height:44px;border-radius:11px;color:var(--sources-accent);background:var(--graphite-selected)}
+      #app-root .sources-view .kpi-grid{gap:8px;margin-bottom:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+      #app-root .sources-view .kpi-card{align-items:center;min-width:0;padding:12px 14px;gap:10px;text-align:left;background:var(--graphite-raised);border:1px solid var(--border-default);border-radius:10px;color:var(--sources-ink)}
+      #app-root .sources-view .kpi-card:hover{border-color:var(--sources-accent)}
+      #app-root .sources-view .kpi-card[data-source-filter=active]{color:var(--sources-live)}
+      #app-root .sources-view .kpi-card[aria-pressed=true]{background:var(--graphite-selected);border-color:var(--sources-accent);box-shadow:inset 3px 0 var(--sources-accent)}
+      #app-root .sources-view .kpi-card__value{margin:0;letter-spacing:-.035em;font-size:23px;color:inherit;font-variant-numeric:tabular-nums}
+      #app-root .sources-view .kpi-card__label{display:block;font-weight:650;color:var(--sources-ink)}
+      #app-root .sources-view .kpi-card__sub{display:block}
+      #app-root .sources-view .data-table-toolbar{display:grid;grid-template-columns:minmax(225px,1fr) repeat(3,minmax(136px,170px)) auto;padding:12px;gap:8px;background:var(--graphite-raised)}
       #app-root .sources-view .data-table-toolbar :is(button,input,select){height:42px;border-radius:9px}
       #app-root .sources-view .data-table-toolbar :is(.search-input,select,input){min-width:0;max-width:100%}
-      #app-root .sources-view .data-table :is(td,th){padding:9px 10px}
-      #app-root .sources-view .data-table th{white-space:nowrap;letter-spacing:.015em}
+      #app-root .sources-view .data-table :is(td,th){padding:6px 10px}
+      #app-root .sources-view .data-table th{white-space:nowrap;letter-spacing:0;text-transform:none;font-size:12.5px;font-weight:650}
+      #app-root .sources-view .data-table :is(th,td):nth-child(6){text-align:right;font-weight:700;padding-right:16px}
+      #app-root .sources-view .data-table td:nth-child(7){font-size:12.5px;color:var(--text-secondary)}
+      #app-root .sources-view .data-table .badge--slate{color:var(--text-secondary);background:var(--graphite-field)}
+      #app-root .sources-view .data-table .badge--emerald{color:var(--sources-live);background:color-mix(in srgb,var(--sources-live) 8%,var(--graphite-raised))}
+      #app-root .sources-view .data-table .badge--blue{color:var(--sources-accent);background:var(--graphite-selected)}
+      #app-root .sources-view .data-table tbody tr:focus-within{background:var(--graphite-hover)}
       #app-root .sources-view .data-table td{overflow-wrap:anywhere}
       #app-root .sources-view .data-table__sort-btn{min-height:30px}
       #app-root .sources-view .data-table [aria-sort]{color:var(--graphite-link)}
       #app-root .sources-view .data-table td:first-child{width:30%}
       #app-root .sources-view .source-row>div:last-child{min-width:0}
-      #app-root .sources-view .source-row__url{margin-top:3px;max-width:min(22cqi,340px);line-height:1.6}
+      #app-root .sources-view .source-row .platform-icon{width:34px;height:34px;border-radius:9px}
+      #app-root .sources-view .source-row__url{margin-top:1px;max-width:min(22cqi,340px);line-height:1.6}
       #app-root .sources-view span.source-row__url{color:var(--text-muted)}
       #app-root .sources-view .data-table td:last-child button{min-width:36px;min-height:36px}
       #app-root .sources-view .pagination__btn--active{background:var(--graphite-selected);color:var(--graphite-link);border-color:var(--graphite-focus)}
@@ -780,6 +815,7 @@ void render()
       @container sources (max-width:960px){
         #app-root .sources-view .data-table-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
         #app-root .sources-view .search-input{grid-column:1/-1}
+        #app-root .sources-view .kpi-card{padding:10px}
         #app-root .sources-view .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
         #app-root .sources-view .source-row__url{max-width:100%}
         #app-root .sources-view .data-table :is(thead,tbody),#app-root .sources-view .data-table{display:block}
@@ -788,6 +824,8 @@ void render()
         #app-root .sources-view .data-table th{padding:0}
         #app-root .sources-view .data-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 44px;border-bottom:1px solid var(--border-default);padding:10px;gap:8px}
         #app-root .sources-view .data-table td{border:none;padding:0;min-width:0}
+        #app-root .sources-view .data-table :is(th,td):nth-child(6){padding:0;text-align:left}
+        #app-root .sources-view .data-table td:nth-child(6)::before{font-weight:400}
         #app-root .sources-view .data-table td:first-child{grid-column:1/-2;width:auto}
         #app-root .sources-view .data-table td:last-child{grid-column:-2/-1;grid-row:1}
         #app-root .sources-view .data-table td[data-heading]::before{content:attr(data-heading);display:block;font-size:12px;color:var(--text-muted);margin-bottom:3px}
@@ -796,13 +834,15 @@ void render()
       }
       @container sources (max-width:560px){
         #app-root .sources-view .sources-header__actions button{min-height:44px}
-        #app-root .sources-view .kpi-card{padding:10px}
-        #app-root .sources-view .kpi-card__icon{display:none}
+        #app-root .sources-view .kpi-card{gap:6px;padding:9px 8px;flex-wrap:wrap}
+        #app-root .sources-view .kpi-card__label{font-size:12px}
+        #app-root .sources-view .kpi-card__value{font-size:18px}
+        #app-root .sources-view .kpi-card__body{flex:1 1 82px}
         #app-root .sources-view .data-table-toolbar{padding:10px;gap:8px}
         #app-root .sources-view .data-table-toolbar :is(input,select,button){height:44px;padding-inline:7px;font-size:14px;white-space:normal}
         #app-root .sources-view .data-table-toolbar input{padding-left:38px;font-size:16px}
         #app-root .sources-view .data-table :is(button,td:last-child button){min-height:44px}
-        #app-root .sources-view .data-table__sort-btn{font-size:11px;letter-spacing:0}
+        #app-root .sources-view .data-table__sort-btn{font-size:12px;letter-spacing:0}
         #app-root .sources-view .data-table-footer{padding:10px}
         #app-root .sources-view .pagination{gap:2px}
       }
@@ -822,11 +862,8 @@ void render()
     val titleEl = dom::createEl("h1", "page-header__title");
     dom::setText(titleEl, "Джерела");
     dom::appendChild(headerText, titleEl);
-    val subtitleEl = dom::createEl("p");
-    dom::setStyle(subtitleEl, "font-size", "13px");
-    dom::setStyle(subtitleEl, "color", "var(--text-muted)");
-    dom::setStyle(subtitleEl, "margin-top", "4px");
-    dom::setText(subtitleEl, "Пошук, перегляд і додавання джерел");
+    val subtitleEl = dom::createEl("p", "sources-count");
+    dom::setAttr(subtitleEl, "role", "status");
     dom::appendChild(headerText, subtitleEl);
     dom::appendChild(left, headerText);
     dom::appendChild(header, left);
@@ -873,33 +910,36 @@ void render()
     }
 
     val kpiGrid = dom::createEl("div", "kpi-grid");
-    auto addKpi = [&](const std::string &icon, const std::string &tone, const std::string &label,
-                       long value, const std::string &sub) {
-        val card = dom::createEl("div", std::string("kpi-card kpi-card--lift kpi-card--tint-") + tone);
-        val iconBox = dom::createEl("div", std::string("kpi-card__icon kpi-card__icon--") + tone);
-        dom::appendChild(iconBox, dom::icon(icon, 18));
-        dom::appendChild(card, iconBox);
-        val body = dom::createEl("div", "kpi-card__body");
-        val labelEl = dom::createEl("div", "kpi-card__label");
+    dom::setAttr(kpiGrid, "role", "group");
+    dom::setAttr(kpiGrid, "aria-label", "Швидкі фільтри. Кількість джерел у всьому каталозі");
+    auto addKpi = [&](const std::string &key, const std::string &label, long value, const std::string &sub) {
+        val card = dom::createEl("button", "kpi-card");
+        dom::setAttr(card, "type", "button");
+        dom::setAttr(card, "data-source-filter", key);
+        dom::on(card, "click", [key](val) {
+            g_statusFilter = g_statusFilter == key ? "all" : key;
+            dom::query(g_main, ".sources-status").set("value", g_statusFilter);
+            g_page = 1;
+            renderResults();
+        });
+        val valueEl = dom::createEl("span", "kpi-card__value");
+        dom::setText(valueEl, std::to_string(value));
+        dom::appendChild(card, valueEl);
+        val body = dom::createEl("span", "kpi-card__body");
+        val labelEl = dom::createEl("span", "kpi-card__label");
         dom::setText(labelEl, label);
         dom::appendChild(body, labelEl);
-        val valueEl = dom::createEl("div", "kpi-card__value");
-        dom::setText(valueEl, std::to_string(value));
-        dom::appendChild(body, valueEl);
-        if (!sub.empty())
-        {
-            val subEl = dom::createEl("div", "kpi-card__sub");
-            dom::setText(subEl, sub);
-            dom::appendChild(body, subEl);
-        }
+        val subEl = dom::createEl("span", "kpi-card__sub");
+        dom::setText(subEl, sub);
+        dom::appendChild(body, subEl);
         dom::appendChild(card, body);
         dom::appendChild(kpiGrid, card);
     };
     const int activePct = total > 0 ? static_cast<int>(active * 100 / total) : 0;
-    addKpi("radio", "blue", "Усі джерела", total, "У поточному списку");
-    addKpi("leaf", "emerald", "Активні", active, std::to_string(activePct) + "% від усіх");
-    addKpi("arrow-up", "amber", "З публікаціями", postingNow, "За останні 24 год");
-    addKpi("alert-octagon", "rose", "Вимкнені", disabled, "Збір вимкнено");
+    addKpi("all", "Усі джерела", total, "Усі статуси");
+    addKpi("active", "Активні", active, std::to_string(activePct) + "% від усіх");
+    addKpi("posting", "З дописами", postingNow, "За 24 год");
+    addKpi("inactive", "Вимкнені", disabled, "Збір вимкнено");
     dom::appendChild(view, kpiGrid);
     auto card = dom::createEl("div", "data-table-card");
     dom::appendChild(card, buildToolbar());

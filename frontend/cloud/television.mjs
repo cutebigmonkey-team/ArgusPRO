@@ -36,7 +36,12 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
       tile.classList.toggle('is-selected', i === slot);
       tile.querySelector('[data-select]').setAttribute('aria-pressed', String(i === slot));
     }
-    if (note) note.textContent = `Комірка ${slot + 1} · Виберіть канал у каталозі.`;
+    if (note) {
+      const channel = channels.find(c => c.id === prefs.slots[slot]);
+      note.textContent = channel
+        ? `Вибрано комірку ${slot + 1} · ${channel.name}`
+        : `Комірка ${slot + 1} · Виберіть канал у каталозі.`;
+    }
     for (const [id, {choose}] of rows) choose.setAttribute('aria-pressed', String(prefs.slots[slot] === id));
   }
   function chooseSlot(slot) {
@@ -77,7 +82,7 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     const channel=channels.find(c=>c.id===prefs.slots[slot]),source=channel?.sources.find(s=>s.id===value.sourceId);
     if(source){const audio=tile.querySelector('[data-audio]');if(audio)audio.hidden=source.type==='iframe';
       const q=tile.querySelector('.tv-quality');if(q)q.hidden=['youtube','iframe'].includes(source.type);
-      const meta=tile.querySelector('.tv-meta');if(meta)meta.textContent=`${channel.country} · ${channel.language}`+(source.type==='iframe'?' · Звук і якість: у плеєрі мовника':source.type==='youtube'?' · Якість: ⚙ у плеєрі':'');}
+      const meta=tile.querySelector('.tv-meta');if(meta)meta.textContent=`${channel.country} · ${channel.language}`+(source.type==='iframe'?' · Звук і якість у плеєрі мовника':source.type==='youtube'?' · Якість у плеєрі YouTube':'');}
     const reason = String(value.reason || '');
     tile.querySelector('.tv-connection').textContent = /https?:\/\/|bearer\s|token=|signature=/i.test(reason)
       ? 'Перевірте підключення або відкрийте офіційний ефір.' : reason;
@@ -137,8 +142,8 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     const star=button(prefs.favorites.includes(channel.id)?'★':'☆',()=>favorite(channel.id));star.dataset.favorite='';star.setAttribute('aria-label','В обране');star.setAttribute('aria-pressed',String(prefs.favorites.includes(channel.id)));
     controls.append(audio,refresh,full,star);
     const quality=el('select','tv-quality');quality.setAttribute('aria-label','Якість відео');quality.add(new Option('Якість: авто','-1'));quality.onchange=()=>players.get(slot)?.quality(quality.value);controls.append(quality);
-    if(channel.sources.length && channel.sources.every(s=>s.type==='youtube')){quality.hidden=true;meta.append(' · Якість: ⚙ у плеєрі');}
-    if(channel.sources[0]?.type==='iframe'){audio.hidden=true;quality.hidden=true;meta.append(' · Звук і якість: у плеєрі мовника');}
+    if(channel.sources.length && channel.sources.every(s=>s.type==='youtube')){quality.hidden=true;meta.append(' · Якість у плеєрі YouTube');}
+    if(channel.sources[0]?.type==='iframe'){audio.hidden=true;quality.hidden=true;meta.append(' · Звук і якість у плеєрі мовника');}
     if(channel.sources.length>1){const sourceSelect=el('select','tv-source');sourceSelect.setAttribute('aria-label','Джерело трансляції');
       for(const s of channel.sources)sourceSelect.add(new Option(s.type==='iframe'?'Плеєр мовника':s.candidateVideoId?'Прямий ефір YouTube':s.type==='youtube'?'Актуальний ефір каналу':'Офіційний '+s.type.toUpperCase(),s.id));
       sourceSelect.onchange=()=>{players.get(slot)?.selectSource(sourceSelect.value);};controls.append(sourceSelect);}
@@ -200,6 +205,25 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     reset.disabled = !query && region === REGIONS[0];
     for (const b of regionNav.children) b.setAttribute('aria-pressed', String(b.textContent === region));
   }
+  function navigateCatalog(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (event.key === 'Escape' && toggleCatalog.offsetWidth && toggleCatalog.getAttribute('aria-expanded') === 'true') {
+      // Preserve native Escape-to-clear in the search field.
+      if (event.target === search && search.value) return;
+      event.preventDefault();
+      toggleCatalog.setAttribute('aria-expanded', 'false');
+      toggleCatalog.focus();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.target !== search && !event.target.matches('.tv-channel-select')) return;
+    const visible = [...list.querySelectorAll('.tv-channel:not([hidden]) .tv-channel-select')];
+    const index = visible.indexOf(event.target);
+    const next = event.key === 'ArrowDown' ? visible[index + 1] : index === 0 ? search : visible[index - 1];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  }
   function presets(){presetSelect.replaceChildren(new Option('Збережені стіни…',''));prefs.presets.forEach((p,i)=>presetSelect.add(new Option(p.name,String(i))));}
   async function refreshHealth(){const current=epoch;if(!drive?.readTvHealth)return;
     try {const snapshot=await drive.readTvHealth();if(current!==epoch||!alive())return;channels=mergeHealth(channels,snapshot);
@@ -251,6 +275,7 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
         toggleCatalog.setAttribute('aria-expanded', 'false');
         aside.id = 'argus-tv-catalog';
         aside.setAttribute('aria-label', 'Каталог телеканалів');
+        aside.onkeydown = navigateCatalog;
         search=el('input','tv-search');search.type='search';search.placeholder='Канал, країна, мова';search.setAttribute('aria-label','Пошук телеканалів');search.oninput=()=>{query=search.value;renderCatalog();};aside.append(search);
         regionNav=el('nav','tv-regions');regionNav.setAttribute('aria-label','Регіони телебачення');for(const name of REGIONS)regionNav.append(button(name,()=>{region=name;renderCatalog();}));aside.append(regionNav);
         const filterBar = el('div', 'tv-filter-bar');

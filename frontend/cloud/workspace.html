@@ -22,26 +22,56 @@
 }
 </style>
 <style id="login-accessibility">
-#cloud-login .login-form {backdrop-filter:none;animation:none}
+#cloud-login .login-form {backdrop-filter:none;animation:none;background:var(--login-card);border-radius:20px}
 #cloud-login .login-skin__globe {animation:none}
+#cloud-login .login-skin__brand svg, #cloud-login .login-product span,
+#cloud-login .login-skin__features svg, #cloud-login .login-skin__account-help button,
+#cloud-login .login-toggle, #cloud-login .account-stage {color:var(--login-focus)}
+#cloud-login .login-intro h1 {letter-spacing:-.065em}
+#cloud-login .login-product {font-weight:inherit}
+#cloud-login .login-intro h1 .login-skin__tagline {display:block;margin:16px 0 0;font-size:clamp(20px,2.1vw,32px);font-weight:450;line-height:1.25;color:var(--login-text);letter-spacing:-.035em;text-wrap:balance}
+#cloud-login .login-form h2 {text-align:left;letter-spacing:-.02em}
+#cloud-login .login-form .login-submit:not(.login-submit--secondary) {background:var(--login-focus)}
+#cloud-login .login-input-wrap:focus-within {border-color:var(--login-focus);outline-offset:2px}
+#cloud-login .login-input-wrap input {min-width:0;scroll-margin-block:56px}
+#cloud-login .login-form button {scroll-margin-block:14px}
 #cloud-login .login-input-wrap {border-color:color-mix(in srgb,var(--login-text) 38%,var(--login-line))}
-#cloud-login .login-input-wrap input {min-width:0}
 #cloud-login .login-toggle {min-height:44px;min-width:82px;font-size:13px;font-weight:600}
 #cloud-login .login-form button:disabled {cursor:wait}
 #cloud-login .login-error:not(:empty) {margin:12px 0 0;line-height:1.5;overflow-wrap:anywhere}
 #cloud-login .login-methods__divider {margin-block:8px}
 #cloud-login .login-skin__account-help button:last-child {text-align:right}
 #cloud-login .account-instructions {font-size:14px;line-height:1.5;overflow-wrap:anywhere}
-#cloud-login .account-stage {text-align:center;color:var(--login-muted);font-size:13px;margin-bottom:8px}
+#cloud-login .account-stage {text-align:left;font-size:13px;font-weight:650;margin-bottom:8px}
 #cloud-login #account-title {margin-bottom:12px}
 #cloud-login #account-panel {min-width:0}
 #cloud-login #account-panel [aria-invalid=true] {text-decoration:underline;text-decoration-color:var(--login-error)}
 #cloud-login .login-input-wrap:has([aria-invalid=true]) {border-color:var(--login-error)}
 #cloud-login .login-skin__account-help {align-items:center}
+@media(min-width:901px) {
+  #cloud-login {padding-inline:max(clamp(24px,6vw,100px),50vw - 720px)}
+  #cloud-login .login-skin__globe {width:min(82vw,1260px);left:max(0px,50vw - 830px);top:50%;transform:translateY(-50%)}
+}
+@media(max-width:900px) {
+  #cloud-login .login-skin__globe {display:none}
+  #cloud-login .login-intro {text-align:left}
+  #cloud-login .login-intro h1 {font-size:clamp(24px,6.6vw,34px);line-height:1.16;letter-spacing:-.035em;margin:0;text-wrap:balance}
+  #cloud-login .login-product {display:none}
+  #cloud-login .login-intro h1 .login-skin__tagline {font:inherit;letter-spacing:inherit;margin:0}
+  #cloud-login .login-skin__mast, #cloud-login .login-story {width:100%;max-width:510px;justify-self:center}
+  #cloud-login .login-skin__brand::after {content:"PRO";font-size:10px;color:var(--login-focus);letter-spacing:.12em;margin-left:-9px;align-self:flex-start;margin-top:3px}
+  #cloud-login:has(#login-methods[hidden]) .login-intro h1 {font-size:16px}
+  #cloud-login:has(#login-methods[hidden]) {row-gap:12px}
+}
 @media(max-width:480px) {
   #cloud-login .login-skin__account-help {grid-template-columns:1fr 1.12fr;gap:4px}
-  #cloud-login .login-skin__account-help button {font-size:12px;overflow-wrap:anywhere}
+  #cloud-login .login-skin__account-help button {overflow-wrap:anywhere}
   #cloud-login .login-form {padding:22px 18px}
+}
+@media(max-width:900px) and (max-height:560px) {
+  #cloud-login {row-gap:10px;padding-block:8px 18px}
+  #cloud-login .login-intro h1 {font-size:16px}
+  #cloud-login .login-form {padding-block:14px}
 }
 @media(prefers-reduced-motion:reduce) {
   #cloud-login .login-form, #cloud-login .login-skin__globe, #cloud-login .login-form button {animation:none;transition:none}
@@ -50,7 +80,7 @@
 <script src="./login-theme.js"></script><script src="./config.js"></script><script src="./workspace.mjs" type="module"></script></head>
 <body>
 <main id="cloud-login" class="login-screen login-skin">
-  <img class="login-skin__globe" src="./login-globe.svg" alt="" width="900" height="840" decoding="async" fetchpriority="auto">
+  <img class="login-skin__globe" src="./login-globe.svg" alt="" width="900" height="840" decoding="async" loading="lazy" fetchpriority="high">
   <header class="login-skin__mast">
     <a class="login-skin__brand" href="./" aria-label="ARGUS PRO"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></a>
     <button id="login-theme" class="login-skin__theme login-theme" type="button" title="Перемкнути тему" aria-pressed="false">
@@ -59,9 +89,7 @@
   </header>
   <section class="login-story">
     <div class="login-intro">
-      <p class="login-kicker">МЕДІАМОНІТОРИНГ · АНАЛІТИКА</p>
-      <h1>ARGUS<span> PRO</span></h1>
-      <p class="login-skin__tagline">Платформа медіамоніторингу<br class="login-skin__break"> та аналітики</p>
+      <h1><strong class="login-product">ARGUS<span> PRO</span></strong><span class="login-skin__tagline">Медіамоніторинг та аналітика</span></h1>
       <ul class="login-skin__features">
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 8 10-5 10 5-10 5Z M2 12l10 5 10-5 M2 16l10 5 10-5"/></svg>Збір публікацій</li>
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20h20M5 17v-5h3v5m3 0V8h3v9m3 0V4h3v13"/></svg>Аналітика і тренди</li>
@@ -72,14 +100,13 @@
   </section>
   <section class="login-panel" aria-label="Вхід до робочого простору">
     <div id="login-methods" class="login-form login-methods">
-      <div class="login-skin__card-brand" aria-hidden="true"><svg viewBox="0 0 36 28" aria-hidden="true"><path fill="currentColor" d="M0 28 15 0h7l14 28h-8L18.5 8 8 28Z"/><path fill="currentColor" opacity=".52" d="m18.5 8 4.1 8.6L13 28H8Z"/></svg><span>ARGUS</span></div>
       <h2>Вхід до робочого простору</h2>
       <form id="login-password" method="post">
         <fieldset id="password-fields" aria-describedby="password-availability password-login-error">
           <label for="login-username">Електронна пошта</label>
-          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="Введіть електронну адресу" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
+          <div class="login-input-wrap login-username"><input id="login-username" name="username" placeholder="Введіть електронну адресу" enterkeyhint="next" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="76" required></div>
           <label for="login-password-input">Пароль</label>
-          <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" maxlength="128" required><button type="button" class="login-toggle" aria-pressed="false" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
+          <div class="login-input-wrap"><input id="login-password-input" name="password" placeholder="Введіть пароль" type="password" autocomplete="current-password" enterkeyhint="go" maxlength="128" required><button type="button" class="login-toggle" aria-pressed="false" data-toggle="login-password-input" aria-controls="login-password-input">Показати</button></div>
           <button id="signin-password" disabled type="submit" class="login-submit">Увійти <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
         </fieldset>
         <p id="password-availability" class="login-methods__availability" role="status">Завантаження форми входу…</p>

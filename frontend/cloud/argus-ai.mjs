@@ -469,15 +469,28 @@ function createRagChat(request,settings={}) {
   function welcome(){
     const empty=el('section','','rag-empty');
     const hero=el('div','','rag-hero');
-    hero.append(el('h2','Що хочете дослідити?'),el('p','Виберіть приклад і доповніть запит або напишіть власний.','rag-intro'));
+    hero.append(el('h2','Що хочете дослідити?'),el('p','Виберіть шаблон або напишіть власний запит.','rag-intro'));
     empty.append(hero);
     const prompts=el('div','','rag-prompts');
-    for(const [label,detail,value,kind] of [
-      ['Огляд новин','Події та публікації за добу','Підготуй огляд головних новин за останні 24 години.','archive'],
-      ['Порівняти платформи','Зіставлення публікацій','Порівняй статистику публікацій на платформах за останній тиждень.','archive'],
-      ['Реакція аудиторії','Пошук у коментарях','Знайди коментарі про ДСНС за останній тиждень.','comments'],
-      ['Допомога аналітику','Пояснення й робота з текстом','Поясни, як перевіряти достовірність новини за кількома джерелами.','general']]){
-      const b=button('',()=>{mode.value=kind;mode.onchange?.();field.value=value;field.focus();});b.append(el('strong',label),el('span',detail));prompts.append(b);
+    for(const [label,detail,value,kind,path] of [
+      ['Огляд новин','Головні події за добу','Підготуй огляд головних новин за останні 24 години.','archive',
+        'M5 5h16v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8h2v11M9 9h8M9 13h8M9 17h4'],
+      ['Порівняти платформи','Статистика за тиждень','Порівняй статистику публікацій на платформах за останній тиждень.','archive',
+        'M3 3v18h18M8 16V9m5 7V4m5 12v-5'],
+      ['Реакція аудиторії','Коментарі про ДСНС','Знайди коментарі про ДСНС за останній тиждень.','comments',
+        'M3 20V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7zM7 8h10M7 12h6'],
+      ['Перевірка новини','Як зіставляти джерела','Поясни, як перевіряти достовірність новини за кількома джерелами.','general',
+        'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l5 5M6 10l3 3 5-6']]){
+      const b=button('',()=>{mode.value=kind;mode.onchange?.();field.value=value;field.focus();});
+      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      icon.setAttribute('viewBox','0 0 24 24');
+      icon.setAttribute('aria-hidden','true');
+      const shape=document.createElementNS(icon.namespaceURI,'path');
+      shape.setAttribute('d',path);
+      icon.append(shape);
+      b.title=value;
+      b.append(icon,el('strong',label),el('span',detail));
+      prompts.append(b);
     }empty.append(prompts);transcript.replaceChildren(empty);
   }
   function reset(){
@@ -652,9 +665,21 @@ function createRagChat(request,settings={}) {
       body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-empty{margin:auto;padding:0}
       body.cloud-authenticated #app-root .rag-chat .rag-empty h2{font-size:clamp(23px,2vw,31px);margin:0 0 8px;letter-spacing:-.03em}
       body.cloud-authenticated #app-root .rag-chat .rag-prompts{margin-top:20px;gap:10px}
-      body.cloud-authenticated #app-root .rag-chat .rag-prompts button{padding:12px 14px;min-height:72px;overflow-wrap:anywhere}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts button{
+        display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:10px;align-content:center;
+        padding:12px;min-height:76px;overflow-wrap:anywhere
+      }
+      #app-root .rag-chat .rag-prompts svg{
+        width:32px;height:32px;grid-row:1/3;align-self:center;padding:6px;border-radius:8px;
+        stroke:var(--ai-accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;
+        background:var(--graphite-selected)
+      }
+      #app-root .rag-chat .rag-prompts button:is(:hover,:focus-visible) svg{stroke:var(--ai-panel);background:var(--ai-accent)}
       body.cloud-authenticated #app-root .rag-chat .rag-prompts span{margin-top:4px}
-      body.cloud-authenticated #app-root .rag-chat .rag-prompts strong{color:var(--ai-accent)}
+      body.cloud-authenticated #app-root .rag-chat .rag-prompts strong{font-size:14px;color:var(--ai-text);line-height:1.35}
+      #app-root .rag-chat .rag-brand-mark{background:var(--ai-accent);border:0;border-radius:8px}
+      #app-root .rag-chat .rag-brand-mark::before{content:"";display:block;width:17px;height:15px;background:var(--ai-panel);clip-path:polygon(0 100%,42% 1%,60% 1%,100% 100%,78% 100%,51% 30%,22% 100%)}
+      #app-root .rag-chat .rag-context>header span{color:var(--ai-accent);background:var(--graphite-selected);border:0;font-size:13px;font-weight:600;padding:3px 8px}
       #app-root .rag-chat .rag-center{overflow:auto}
       #app-root .rag-chat .rag-sidebar{overflow:auto}
       #app-root .rag-chat .rag-sidebar>*{min-width:0}
@@ -671,7 +696,9 @@ function createRagChat(request,settings={}) {
       #app-root .rag-chat .rag-mode-label{font-size:12px;letter-spacing:0}
       #app-root .rag-chat .rag-mode-label select{min-width:0}
       #app-root .rag-chat .rag-search-options{margin-top:10px}
-      #app-root .rag-chat .rag-search-options summary{font-size:14px;padding:8px 12px}
+      #app-root .rag-chat .rag-search-options summary{font-size:14px;font-weight:600;padding:8px 12px}
+      #app-root .rag-chat .rag-search-options small{font-weight:400}
+      #app-root .rag-chat .rag-search-options:has(.rag-filter-reset:not([hidden])) small{color:var(--ai-accent);font-weight:650}
       #app-root .rag-chat .rag-filters{grid-template-columns:repeat(auto-fit,minmax(min(100%,156px),1fr));padding:12px;gap:10px}
       #app-root .rag-chat :is(.rag-filters label,.rag-filter-reset,.rag-search-options small,.rag-source time,.rag-footnote){font-size:12px}
       #app-root .rag-chat .rag-filter-reset{min-height:32px}
@@ -692,8 +719,10 @@ function createRagChat(request,settings={}) {
         body.cloud-authenticated #app-root .rag-chat .rag-mode-label{grid-template-columns:auto minmax(0,1fr);font-size:13px}
         body.cloud-authenticated #app-root .rag-chat .rag-center{min-height:0;overflow:visible}
         body.cloud-authenticated #app-root .rag-chat .rag-center:has(.rag-empty) .rag-transcript{overflow:visible;padding:16px 2px}
-        body.cloud-authenticated #app-root .rag-chat .rag-compose textarea{font-size:16px}
-        body.cloud-authenticated #app-root .rag-chat .rag-compose .rag-primary{min-height:44px}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose{padding:9px 10px;gap:8px;align-items:center}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose textarea{font-size:16px;flex:1 1 9rem}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose .rag-primary{min-height:44px;padding:9px 12px}
+        body.cloud-authenticated #app-root .rag-chat .rag-compose:has(.rag-stop:not([hidden])) textarea{flex-basis:100%}
         body.cloud-authenticated #app-root .rag-chat .rag-hero .rag-intro{font-size:14px;line-height:1.4}
         body.cloud-authenticated #app-root .rag-chat .rag-prompts{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px;gap:8px}
         body.cloud-authenticated #app-root .rag-chat .rag-prompts button{padding:10px;min-height:64px}
@@ -701,9 +730,14 @@ function createRagChat(request,settings={}) {
         #app-root .rag-chat :is(.rag-filter-reset,.rag-history-open,.rag-history-menu button,.rag-source-actions button){min-height:44px}
         #app-root .rag-chat .rag-compose-hint{display:none}
       }
+      @media(max-width:540px){
+        body.cloud-authenticated #app-root .rag-chat .rag-prompts button{grid-template-columns:1fr;align-content:start}
+        body.cloud-authenticated #app-root .rag-chat .rag-prompts strong{font-size:13px}
+        #app-root .rag-chat .rag-prompts svg{grid-row:auto;width:24px;height:24px;padding:3px;margin-bottom:6px;border-radius:6px}
+      }
     `));
     const left=el('aside','','rag-sidebar');left.setAttribute('aria-label','Історія та режими');
-    const brand=el('div','','rag-brand');brand.append(el('b','A','rag-brand-mark'),el('strong','ARGUS'),el('span','AI'));left.append(brand);
+    const brand=el('div','','rag-brand');brand.append(el('b','','rag-brand-mark'),el('strong','ARGUS'),el('span','AI'));left.append(brand);
     newChat=button('Нова розмова',reset,'rag-new');left.append(newChat);
     search=el('input','','rag-history-search');search.type='search';search.placeholder='Пошук розмов…';search.maxLength=200;search.setAttribute('aria-label','Пошук розмов');search.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>void refreshHistory(),250);};left.append(search);
     archive=el('select');archive.setAttribute('aria-label','Розділ історії');archive.add(new Option('Усі розмови','0'));archive.add(new Option('Архів','1'));archive.onchange=()=>void refreshHistory();left.append(archive);
@@ -741,7 +775,7 @@ function createRagChat(request,settings={}) {
     transcript=el('section','','rag-transcript');transcript.setAttribute('aria-label','Повідомлення розмови');center.append(transcript);
     notice=el('p','Перевіряю підключення…','rag-status');notice.setAttribute('role','status');center.append(notice);
     retry=button('Перевірити підключення',()=>void connect(),'rag-retry');retry.hidden=true;center.append(retry);
-    form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=2;field.required=true;field.placeholder='Запитайте ARGUS. Що досліджуємо?';field.setAttribute('aria-label','Запит до ARGUS AI');
+    form=el('form','','rag-compose');field=el('textarea');field.maxLength=4000;field.rows=2;field.required=true;field.placeholder='Запитайте ARGUS…';field.setAttribute('aria-label','Запит до ARGUS AI');
     field.value=draft;
     const hint=el('p','Enter — надіслати · Shift + Enter — новий рядок','rag-compose-hint');
     hint.id='rag-shortcuts';field.setAttribute('aria-describedby',hint.id);

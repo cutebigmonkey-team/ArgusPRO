@@ -20,6 +20,29 @@ const button = (label, action, cls = '') => {
   return n;
 };
 
+// Small line symbols keep the catalog readable without loading an icon font.
+const symbols = {
+  dimap: 'M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5',
+  alerts: 'M5 14V9a7 7 0 0 1 14 0v5l2 3H3l2-3ZM10 20a2.3 2.3 0 0 0 4 0',
+  'mapa-ua': 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16M15 5v16',
+  deepstate: 'M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  globalmap: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z',
+  bezsvitla: 'M14 2 4 14h7l-1 8 10-12h-7Z',
+  expand: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  reload: 'M20 9A8.5 8.5 0 1 0 20 15M20 4v5h-5',
+};
+function symbol(key) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(ns, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.setAttribute('class', 'maps-symbol');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', symbols[key] || symbols['mapa-ua']);
+  icon.append(path);
+  return icon;
+}
+
 export function createMaps() {
   let main, prefs = readPrefs(), shell, aside, stage, note, statusEl, checkedEl, attributionEl;
   let frameHost, fallbackHost, activeFrame = null, themeObserver = null;
@@ -201,6 +224,7 @@ export function createMaps() {
   function syncNav() {
     const map = entry();
     mapTitle.textContent = tr(map.nameUk, map.nameEn);
+    stageTools.querySelector('.maps-stage-name').textContent = mapTitle.textContent;
     for (const [id, item] of navItems) item.setAttribute('aria-pressed', String(id === map.id));
   }
 
@@ -209,6 +233,21 @@ export function createMaps() {
     catalog.id = 'argus-map-catalog';
     catalog.setAttribute('aria-label', tr('Каталог карт', 'Map catalog'));
     navItems = new Map();
+    // Browsing with the arrow keys must not open provider tabs.
+    catalog.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const items = [...navItems.values()];
+      const index = items.indexOf(event.target);
+      if (index < 0) return;
+      const destinations = {
+        ArrowDown: Math.min(index + 1, items.length - 1),
+        ArrowUp: Math.max(index - 1, 0),
+        Home: 0, End: items.length - 1,
+      };
+      if (!Object.hasOwn(destinations, event.key)) return;
+      event.preventDefault();
+      items[destinations[event.key]].focus();
+    };
     for (const group of catalogGroups()) {
       let lastMode;
       for (const map of group.items) {
@@ -226,6 +265,7 @@ export function createMaps() {
           }
         }, 'maps-item');
         const title = tr(map.nameUk, map.nameEn);
+        if (map.mode === 'iframe') b.append(symbol(map.id));
         b.append(el('strong', '', title));
         b.setAttribute('aria-label', title + ' · ' + mapModeLabel(map, lang()));
         if (map.mode === 'external') {
@@ -366,12 +406,15 @@ export function createMaps() {
 
       const tools = el('div', 'maps-tools');
       expand = button(tr('На весь екран', 'Fullscreen'), () => void openFullscreen(), 'maps-expand');
+      expand.prepend(symbol('expand'));
       expand.setAttribute('aria-pressed', 'false');
       original = el('a', 'maps-original', tr('Оригінал', 'Original'));
       original.setAttribute('aria-label', tr('Оригінал у новій вкладці', 'Original in a new tab'));
       original.target = '_blank';
       original.rel = 'noopener noreferrer';
-      tools.append(button(tr('Оновити', 'Refresh'), () => this.refresh()), expand, original);
+      const reload = button(tr('Оновити', 'Refresh'), () => this.refresh());
+      reload.prepend(symbol('reload'));
+      tools.append(reload, expand, original);
       options = el('details', 'maps-options');
       options.append(el('summary', '', tr('Параметри карти', 'Map options')));
       const optionsBody = el('div', 'maps-options-body');
@@ -423,7 +466,7 @@ export function createMaps() {
       stageTools = el('div', 'maps-stage-tools');
       exit = button(tr('Вийти з повного екрана', 'Exit fullscreen'), () => closeFullscreen(), 'maps-exit');
       exit.hidden = true;
-      stageTools.append(exit);
+      stageTools.append(el('strong', 'maps-stage-name'), exit);
       notice = el('p', 'maps-notice');
       notice.setAttribute('aria-hidden', 'true');
       notice.hidden = true;

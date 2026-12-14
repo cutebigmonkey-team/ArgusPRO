@@ -8,6 +8,8 @@
   --tv-accent: #9cdbc4;
   --tv-link: var(--graphite-link, #9bc3e9);
   --tv-selected: var(--graphite-selected, #213749);
+  --tv-active: #155597;
+  --tv-on-active: #fff;
   container: television / inline-size;
   min-width: 0;
   color: var(--tv-text);
@@ -15,6 +17,7 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+html.dark .argus-tv { --tv-active: #a3ccf6; --tv-on-active: #152c45; }
 .argus-tv * { box-sizing: border-box; min-width: 0; }
 .argus-tv [hidden] { display: none !important; }
 .argus-tv :is(button, input, select, summary) {
@@ -43,6 +46,17 @@
   gap: 8px;
 }
 .argus-tv .tv-top { justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.argus-tv .tv-layouts { padding: 3px; gap: 3px; background: var(--tv-bg); border: 1px solid var(--tv-border); border-radius: 11px; }
+.argus-tv .tv-layouts button { font-variant-numeric: tabular-nums; background: transparent; border-color: transparent; }
+#app-root .argus-tv .tv-layouts button[aria-pressed=true],
+#app-root .argus-tv .tv-regions button[aria-pressed=true],
+#app-root .argus-tv .tv-channel-select[aria-pressed=true] .tv-monogram,
+.argus-tv .tv-slot-number[aria-pressed=true] {
+  background: var(--tv-active);
+  border-color: var(--tv-active);
+  color: var(--tv-on-active);
+  font-weight: 720;
+}
 .argus-tv .tv-top h1 {
   color: var(--tv-text);
   font-size: clamp(23px, 4vw, 32px);
@@ -66,7 +80,7 @@
 .argus-tv .tv-presets summary { width: fit-content; }
 .argus-tv .tv-actions { margin-top: 8px; }
 .argus-tv .tv-actions :is(input, select) { width: min(100%, 220px); }
-.argus-tv .tv-note { margin: 9px 0 12px; min-height: 19px; }
+.argus-tv .tv-note { margin: 9px 0 12px; min-height: 19px; border-inline-start: 3px solid var(--tv-link); padding-inline-start: 9px; }
 .argus-tv .tv-body {
   display: grid;
   grid-template-columns: clamp(254px, 23cqi, 320px) minmax(0, 1fr);
@@ -75,10 +89,10 @@
 }
 .argus-tv .tv-catalog-toggle { display: none; }
 .argus-tv .tv-sidebar { padding: 10px; }
-.argus-tv .tv-search { width: 100%; margin-bottom: 10px; }
+.argus-tv .tv-search { width: 100%; margin-bottom: 10px; background: var(--graphite-field, var(--tv-panel)); }
 .argus-tv input::placeholder { color: var(--tv-muted); opacity: 1; }
 .argus-tv .tv-regions { display: flex; gap: 5px; flex-wrap: wrap; }
-.argus-tv .tv-regions button { min-height: 32px; font-size: 12px; padding: 5px 8px; }
+.argus-tv .tv-regions button { flex-grow: 1; min-height: 32px; font-size: 12px; padding: 5px 7px; }
 .argus-tv .tv-filter-bar { justify-content: space-between; padding: 8px 0 6px; }
 .argus-tv .tv-reset { min-height: 32px; background: transparent; border-color: transparent; color: var(--tv-link); padding: 5px 7px; }
 .argus-tv .tv-catalog {
@@ -101,8 +115,9 @@
   border-color: transparent;
   padding: 8px 6px;
 }
-.argus-tv .tv-channel-select strong { display: block; font-size: 13px; }
+.argus-tv .tv-channel-select strong { display: block; font-size: 14px; line-height: 1.3; }
 .argus-tv .tv-channel-select small { display: block; font-size: 12px; color: var(--tv-muted); margin-top: 2px; font-weight: 430; }
+.argus-tv .tv-channel-select .tv-catalog-state { color: var(--graphite-warning, #f6bd81); font-weight: 600; }
 .argus-tv .tv-monogram {
   display: grid;
   place-items: center;
@@ -129,10 +144,12 @@
 .argus-tv .tv-wall[data-layout="9"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .argus-tv .tv-wall[data-layout="16"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .argus-tv .tv-tile.is-selected { border-color: var(--tv-link); }
+.argus-tv .tv-tile.is-selected .tv-tile-header { background: var(--tv-selected); border-radius: 11px 11px 0 0; }
 .argus-tv .tv-tile-header { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; padding: 8px; cursor: grab; font-size: 14px; }
 .argus-tv .tv-tile-header strong { flex: 1 1 115px; }
 .argus-tv .tv-slot-number { font-variant-numeric: tabular-nums; font-size: 13px; }
 .argus-tv .tv-status { font-size: 12px; font-weight: 620; color: var(--tv-muted); }
+.argus-tv .tv-status:not(:empty) { padding: 3px 7px; background: var(--tv-panel); border-radius: 6px; }
 .argus-tv .tv-status[data-status=LIVE] { color: var(--tv-accent); }
 .argus-tv .tv-status[data-status=LIVE]::before { content: '● '; color: #ef4e68; }
 .argus-tv .tv-status:is([data-status=RESTRICTED],[data-status=OFFLINE]) { color: var(--graphite-warning, #f6bd81); }
@@ -148,10 +165,14 @@
   width: 100%;
 }
 .argus-tv .tv-screen :is(video, iframe) { position: absolute; inset: 0; border: 0; width: 100%; height: 100%; }
+@container television (min-width: 826px) {
+  .argus-tv .tv-wall[data-layout="1"] .tv-tile:not(:fullscreen) .tv-screen { max-height: max(240px, 100dvh - 326px); }
+}
 .argus-tv .tv-empty { padding: 16px; text-align: center; font-size: 13px; }
 .argus-tv .tv-controls { gap: 6px; padding: 10px; }
 .argus-tv .tv-controls :is(button, select) { padding: 6px 9px; }
 .argus-tv .tv-controls button { min-width: 36px; }
+.argus-tv .tv-controls :is([data-favorite], button[title]) { font-size: 17px; line-height: 1; }
 .argus-tv :is(.tv-meta, .tv-connection, .tv-last-success) { font-size: 12px; padding: 0 10px; margin: 4px 0; color: var(--tv-muted); }
 .argus-tv .tv-link { display: inline-block; font-size: 13px; color: var(--tv-link); padding: 8px 10px; text-decoration: none; }
 .argus-tv .tv-link:hover { text-decoration: underline; }
@@ -178,7 +199,7 @@
 @container television (max-width: 825px) {
   .argus-tv .tv-wall[data-layout] { grid-template-columns: minmax(0, 1fr); }
   .argus-tv .tv-body { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .argus-tv .tv-catalog-toggle { display: block; width: 100%; color: var(--tv-link); }
+  .argus-tv .tv-catalog-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; color: var(--tv-link); background: var(--tv-selected); }
   .argus-tv .tv-catalog-toggle[aria-expanded=false] + .tv-sidebar { display: none; }
   .argus-tv .tv-catalog-toggle::after { content: ' ▾'; }
   .argus-tv .tv-catalog-toggle[aria-expanded=true]::after { content: ' ▴'; }
@@ -191,6 +212,11 @@
 @container television (max-width: 560px) {
   .argus-tv .tv-layouts { display: grid; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .argus-tv .tv-layouts button { padding-inline: 4px; }
+  .argus-tv .tv-top { gap: 8px; margin-bottom: 8px; }
+  .argus-tv .tv-controls select { flex: 1 1 200px; }
+  .argus-tv .tv-controls [data-audio] { flex-grow: 1; }
+  .argus-tv .tv-tile-header { gap: 6px; padding: 6px; }
+  .argus-tv .tv-status:not(:empty) { padding-inline: 4px; }
   .argus-tv .tv-volume { flex: 1 1 125px; }
   .argus-tv .tv-toolbar { gap: 6px; }
   .argus-tv .tv-presets, .argus-tv .tv-presets summary { width: 100%; }

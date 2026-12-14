@@ -47,6 +47,15 @@ std::string formatCount(long n)
     if (n >= 1000)
     {
         char buf[16];
+        if (deployment::cloud && dom::val2str(dom::document()["documentElement"]["lang"]) != "en")
+        {
+            const bool million = n >= 1000000;
+            std::snprintf(buf, sizeof(buf), "%.1f", n / (million ? 1000000.0 : 1000.0));
+            std::string formatted(buf);
+            const auto dot = formatted.find('.');
+            if (dot != std::string::npos) formatted[dot] = ',';
+            return formatted + (million ? " млн" : " тис.");
+        }
         std::snprintf(buf, sizeof(buf), "%.1fK", n / 1000.0);
         return std::string(buf);
     }
@@ -122,7 +131,7 @@ val postCard(const models::Post &post)
     val meta = dom::createEl("div", "post-card__meta");
     const PlatformMeta &pm = platformMeta(post.platform);
     val badge = dom::createEl("span", "post-card__platform-badge");
-    dom::setStyle(badge, "background-color", pm.color);
+    dom::setStyle(badge, deployment::cloud ? "--feed-channel" : "background-color", pm.color);
     dom::setText(badge, pm.label);
     dom::appendChild(meta, badge);
 
@@ -147,6 +156,14 @@ val postCard(const models::Post &post)
         if (post.provider == "apify") label = "apify";
         else if (post.provider == "oracle" || post.provider == "crawlee_cloud") label = "oracle";
         else if (!post.provider.empty()) label = post.provider;
+        if (deployment::cloud)
+        {
+            const bool english = dom::val2str(dom::document()["documentElement"]["lang"]) == "en";
+            if (label == "native") label = english ? "Direct" : "Прямий збір";
+            else if (label == "apify") label = "Apify";
+            else if (post.provider == "crawlee_cloud") label = "Crawlee Cloud";
+            else if (label == "oracle") label = "Oracle";
+        }
         dom::setText(provider, label);
         dom::setAttr(provider, "title", "Провайдер збору: " + label);
     }

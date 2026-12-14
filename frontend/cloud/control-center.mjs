@@ -111,6 +111,8 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     finally{saving=false;submit.disabled=false;}
   }
   function personal(main,profile=false) {
+    const nav=main.previousElementSibling;
+    if(nav?.matches('nav'))nav.classList.add('control-personal-nav');
     const p=structuredClone(preferences),form=el('form','','settings-card'),grid=el('div','','control-grid');form.append(grid);main.append(form);
     const fields={};
     form.classList.add('control-personal');
@@ -133,10 +135,17 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       fields.name.placeholder=profileDisplayName(identity,{},'');
       const upload=field(grid,t('Аватар: PNG, JPEG або WebP до 8 КБ','Avatar: PNG, JPEG or WebP up to 8 KB'),'',null,'file');
       upload.accept='image/png,image/jpeg,image/webp';
+      const choose=t('Вибрати зображення','Choose image');
+      const filename=el('span',choose,'control-personal-filename');
+      upload.setAttribute('aria-label',choose+' · '+upload.getAttribute('aria-label'));
+      filename.setAttribute('aria-hidden','true');
+      upload.parentElement.classList.add('control-personal-upload');
+      upload.parentElement.append(filename);
       let imageRevision=0;
       const clearImage=button(t('Прибрати власний аватар','Remove custom avatar'),()=>{
         ++imageRevision;
-        p.avatar='';upload.value='';imagePending=false;
+        p.avatar='';upload.value='';filename.textContent=choose;imagePending=false;
+        status.removeAttribute('role');
         showAvatar();
         status.textContent=t('Щоб прибрати аватар, збережіть зміни.','Save to remove the avatar.');
         upload.focus();
@@ -152,11 +161,12 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
         const file=upload.files[0];if(!file)return;
         const revision=++imageRevision;
         const fail=()=>{
-          imagePending=false;upload.value='';showAvatar();
+          imagePending=false;upload.value='';filename.textContent=choose;showAvatar();
+          status.role='alert';
           status.textContent=t('Завеликий або непідтримуваний файл.','File too large or unsupported.');
         };
         if(file.size>8000||!['image/png','image/jpeg','image/webp'].includes(file.type))return fail();
-        imagePending=true;clearImage.disabled=false;
+        imagePending=true;clearImage.disabled=false;status.removeAttribute('role');
         status.textContent=t('Перевіряємо зображення…','Checking image…');
         const reader=new FileReader();
         reader.onerror=()=>{if(revision===imageRevision)fail();};
@@ -166,7 +176,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
           try{await preview.decode();}
           catch{if(revision===imageRevision)fail();return;}
           if(revision!==imageRevision||!form.isConnected)return;
-          imagePending=false;p.avatar=preview.src;showAvatar();
+          imagePending=false;p.avatar=preview.src;filename.textContent=file.name;showAvatar();
           status.textContent=t('Перегляньте аватар і збережіть зміни.','Check the preview and save your changes.');
         };
         reader.readAsDataURL(file);
@@ -190,18 +200,26 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       const region=group(t('Дата й навігація','Date and navigation'),t('Часова зона та сторінка, з якої починається робота.','Time zone and the first page you open.'));
       fields.theme=field(appearance,t('Тема','Theme'),p.theme,[['system',t('Системна','System')],['light',t('Світла','Light')],['dark',t('Темна','Dark')]]);
       fields.accent=field(appearance,t('Акцентний колір','Accent colour'),p.accent,null,'color');
+      const code=el('span',p.accent.toUpperCase(),'control-personal-hex');
+      fields.accent.parentElement.append(code);
+      fields.accent.oninput=()=>{code.textContent=fields.accent.value.toUpperCase();};
       fields.language=field(appearance,t('Мова','Language'),p.language,[['uk','Українська'],['en','English']]);
       fields.fontSize=field(appearance,t('Розмір шрифту','Font size'),p.fontSize,[12,14,16,18]);
       fields.density=field(feed,t('Щільність стрічки','Feed density'),p.density,[['standard',t('Стандартна','Standard')],['compact',t('Компактна','Compact')]]);
       fields.pageSize=field(feed,t('Публікацій на сторінці','Posts per page'),p.pageSize,[10,20,50,100]);
       fields.refreshSeconds=field(feed,t('Оновлення стрічки, секунд','Feed refresh, seconds'),p.refreshSeconds,[7,15,30,60]);
-      fields.feedKeyword=field(feed,t('Постійний фільтр стрічки (порожньо — всі)','Persistent feed keyword (empty means all)'),p.feedKeyword);fields.feedKeyword.maxLength=200;
-      for(const [key,uk,en] of [['images','Зображення','Images'],['videos','Відео','Video'],['previews','Текстові прев’ю','Text previews']])fields[key]=field(feed,t(uk,en),p[key],null,'checkbox');
+      fields.feedKeyword=field(feed,t('Постійний фільтр стрічки','Persistent feed keyword'),p.feedKeyword);fields.feedKeyword.maxLength=200;
+      fields.feedKeyword.placeholder=t('Усі публікації','All publications');
+      const media=el('div','','control-personal-media');
+      feed.append(media);
+      for(const [key,uk,en] of [['images','Зображення','Images'],['videos','Відео','Video'],['previews','Текстові прев’ю','Text previews']])fields[key]=field(media,t(uk,en),p[key],null,'checkbox');
       fields.startPage=field(region,t('Стартова сторінка','Start page'),p.startPage,tabs.map((v,i)=>[v,t(labels[i],english[i])]));
       fields.timezone=field(region,t('Часова зона IANA','IANA time zone'),p.timezone);fields.timezone.setAttribute('list','argus-timezones');
       const zones=el('datalist');zones.id='argus-timezones';for(const z of ['Europe/Kyiv','Europe/London','UTC','America/New_York','Asia/Tokyo'])zones.append(new Option(z,z));region.append(zones);
       fields.dateFormat=field(region,t('Формат дати','Date format'),p.dateFormat,[['short',t('Короткий','Short')],['long',t('Повний','Long')],['iso','ISO']]);
-      const zonePreview=el('p','','control-muted');
+      const zonePreview=el('p','','control-muted control-personal-preview');
+      zonePreview.id='personal-time-preview';
+      fields.timezone.setAttribute('aria-describedby',zonePreview.id);
       zonePreview.setAttribute('role','status');
       const previewDate=()=>{
         const timezone=fields.timezone.value.trim();
@@ -279,7 +297,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     main.append(cards);
     const background=el('section','','settings-card control-notifications-card');
     const title=el('h2',t('Сповіщення на пристрої','Device notifications'));
-    const description=el('p',t('Отримуйте сповіщення, навіть коли ARGUS закрито. Текст публікації залишається прихованим на екрані блокування.','Receive notifications even when ARGUS is closed. Post content stays off the lock screen.'));
+    const description=el('p',t('Після підключення сповіщення надходитимуть, навіть коли ARGUS закрито. На екрані блокування текст публікацій приховано.','Connected devices receive notifications even when ARGUS is closed. Post content stays off the lock screen.'));
     const status=el('p','','control-push-status');
     status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const action=button('',async()=>{
@@ -320,7 +338,7 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
 
     const form=el('form','','settings-card control-notifications-card'),grid=el('div','','control-grid');
     const switches=el('div','','control-grid notification-switches');
-    const hint=el('p',t('Збіг має відповідати обом спискам. Порожнє поле не обмежує пошук. У кожному списку може бути до 50 значень по 200 символів.','Both lists must match. Empty fields are unrestricted. Each list can contain up to 50 entries of 200 characters each.'),'notification-hint');
+    const hint=el('p',t('Якщо заповнено обидва списки, потрібен збіг у кожному. Можна вказати до 50 значень по 200 символів у кожному списку.','When both lists are filled, each must have a match. Each list allows 50 entries of up to 200 characters.'),'notification-hint');
     hint.id='notification-filters-hint';
     form.append(el('h2',t('У відкритому ARGUS','While ARGUS is open')),
       el('p',t('Ці правила діють лише у відкритій стрічці. Фонові сповіщення налаштовуються окремо.','These rules only apply to the open feed. Background notifications are independent.')),switches,
@@ -330,9 +348,23 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     for(const [key,uk,en] of [['enabled','Нові публікації','New publications'],['errors','Помилки колекторів','Collector errors'],['sound','Звуковий сигнал','Sound'],['push','Сповіщення браузера','Browser notifications']])fields[key]=field(switches,t(uk,en),n[key],null,'checkbox');
     fields.keywords=field(grid,t('Ключові слова через кому','Keywords separated by commas'),n.keywords.join(', '));
     fields.sources=field(grid,t('ID джерел через кому','Source IDs separated by commas'),n.sources.join(', '));
+    fields.keywords.placeholder=t('Без обмежень','No restrictions');
+    fields.sources.placeholder=t('Усі джерела','All sources');
+    const entries=f=>f.value.split(',').map(v=>v.trim()).filter(Boolean);
+    const invalid=values=>values.length>50||values.some(v=>v.length>200);
     for (const f of [fields.keywords,fields.sources]) {
-      f.setAttribute('aria-describedby',hint.id);
-      f.oninput=()=>f.removeAttribute('aria-invalid');
+      const count=el('span','','notification-count');
+      count.id=f===fields.keywords?'notification-keyword-count':'notification-source-count';
+      f.parentElement.classList.add('notification-filter');
+      f.parentElement.append(count);
+      f.setAttribute('aria-describedby',hint.id+' '+count.id);
+      f.oninput=()=>{
+        const values=entries(f);
+        if(invalid(values))f.setAttribute('aria-invalid','true');
+        else f.removeAttribute('aria-invalid');
+        count.textContent=values.length+' / 50';
+      };
+      f.oninput();
     }
     fields.frequency=field(grid,t('Мінімальний інтервал','Minimum interval'),n.frequency,
       [[0,t('Одразу','Immediately')],[30,t('30 секунд','30 seconds')],[60,t('1 хвилина','1 minute')],[300,t('5 хвилин','5 minutes')],[900,t('15 хвилин','15 minutes')]]);
@@ -364,8 +396,8 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
       const next={};
       for(const [key,f] of Object.entries(fields)) {
         if(key==='keywords'||key==='sources'){
-          const values=f.value.split(',').map(v=>v.trim()).filter(Boolean);
-          if(values.length>50||values.some(v=>v.length>200)){
+          const values=entries(f);
+          if(invalid(values)){
             f.setAttribute('aria-invalid','true');
             saveStatus.role='alert';
             saveStatus.textContent=t('Укажіть до 50 значень, кожне до 200 символів.','Use up to 50 entries of at most 200 characters each.');
@@ -489,6 +521,8 @@ export function createControlCenter(drive,{onChange=()=>{},getSnapshot=()=>null}
     }catch(e){if(current===pageEpoch){message.role='alert';message.textContent=e.message;if(!message.isConnected)main.append(message);main.append(button(t('Повторити','Retry'),()=>{main.replaceChildren();void admin(main,current,section);}));}}
   }
   function help(main) {
+    const nav=main.previousElementSibling;
+    if(nav?.matches('nav'))nav.classList.add('control-personal-nav');
     const section=el('section','','control-help');
     const tools=el('div','','control-help-search');
     const search=el('input');search.type='search';
