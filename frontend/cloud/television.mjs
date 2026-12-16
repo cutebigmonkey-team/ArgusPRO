@@ -23,7 +23,7 @@ function nativePanel(channel,source,start,back){
   // The outer document can load even while its nested media frame is blank.
   // Keep recovery actions above the screen, outside the broadcaster's frame.
   const recovery=el('div','tv-controls');
-  recovery.append(el('span','tv-meta','Немає відео?'),button('Варіанти перегляду',back));
+  recovery.append(el('small','tv-view-hint','Немає відео?'),button('Варіанти перегляду',back));
   if(channel.newsUrl==='https://rutube.ru/feeds/rentv/news/'){
     const archive=el('div','tv-view-archive');
     archive.append(link('Записи новин РЕН ТВ',channel.newsUrl));content.append(archive);
