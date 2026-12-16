@@ -43,3 +43,38 @@ test('stale and cross-channel metadata never selects a video',()=>{
  assert.equal(mergeHealth(channels,snapshot,now)[0].sources[0].videoId,undefined);
  snapshot.checkedAt=new Date(now).toISOString();assert.equal(mergeHealth(channels,snapshot,now)[0].sources[0].videoId,'abcdefghijk');
 });
+
+test('Russian TV entries use reviewed player URLs or a watch link when embedding is restricted',()=>{
+ const group=validateCatalog(catalog).filter(c=>c.region==='Росія');
+ assert.equal(group.length,8);
+ const urls=new Set();
+ for(const c of group){
+  assert.equal(c.processingAllowed,false);assert.notEqual(c.status,'LIVE');
+  if(c.id==='1tv'){
+   assert.equal(c.status,'RESTRICTED');assert.equal(c.sources.length,0);
+   assert.match(c.watchUrl,/^https:\/\/rutube\.ru\/live\/video\/[a-f0-9]{32}\/$/);
+   continue;
+  }
+  assert.equal(c.sources.length,1);const [s]=c.sources;
+  assert.equal(s.type,'iframe');assert.ok(Number.isFinite(Date.parse(s.reviewedAt)));
+  const url=new URL(s.url);urls.add(url.pathname);
+  if(c.id==='rt'){
+   assert.equal(url.origin,'https://rumble.com');assert.equal(url.pathname,'/embed/v33aw1a/');
+   assert.equal(c.languageCode,'en');continue;
+  }
+  assert.equal(url.origin,'https://rutube.ru');assert.match(url.pathname,/^\/play\/embed\/[a-f0-9]{32}$/);
+  assert.equal(s.evidenceUrl,'https://rutube.ru/live/video/'+url.pathname.split('/')[3]+'/');
+  assert.equal(url.searchParams.get('autostartmute'),'true');
+  if(c.id==='rentv')assert.equal(s.nativeControls,true);
+  else assert.match(url.searchParams.get('getPlayOptions'),/is_livestream/);
+ }
+ assert.equal(urls.size,7);
+});
+test('TV embeds grant only player paths in frame-src',()=>{
+ const html=fs.readFileSync(new URL('./workspace.html',import.meta.url),'utf8');
+ const csp=html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+ const providers=csp.split(';').filter(d=>/rutube\.ru|rumble\.com/.test(d));
+ assert.equal(providers.length,1);assert.match(providers[0].trim(),/^frame-src /);
+ assert.deepEqual(providers[0].split(/\s+/).filter(s=>/rutube\.ru|rumble\.com/.test(s)),
+  ['https://rutube.ru/play/embed/','https://rumble.com/embed/']);
+});

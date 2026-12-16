@@ -89,3 +89,63 @@ test('HLS VOD is rejected even if the manifest is valid',async t=>{
  const {states}=player(t,{channel:{...channel,sources:[{id:'hls',type:'hls',url:'https://publisher.example/live.m3u8'}]}});await flush();
  hls.events.level(null,{details:{live:false}});assert.equal(hls.destroyed,true);assert.equal(states.at(-1).status,'RECONNECTING');
 });
+
+const rutube={id:'test-rutube',type:'iframe',url:'https://rutube.ru/play/embed/'+'a'.repeat(32)};
+function frameHarness(t,source=rutube){
+ environment(t);
+ const listeners=new Set(),posts=[],successes=[];
+ window.addEventListener=(type,fn)=>{if(type==='message')listeners.add(fn);};
+ window.removeEventListener=(type,fn)=>{if(type==='message')listeners.delete(fn);};
+ const {p,states}=player(t,{channel:{...channel,sources:[source]},onSuccess:id=>successes.push(id)});
+ const frame=p.host.children[0];
+ frame.contentWindow={postMessage:(data,origin)=>posts.push({...JSON.parse(data),origin})};
+ const send=(data,overrides={})=>{for(const fn of listeners)fn({origin:'https://rutube.ru',source:frame.contentWindow,data,...overrides});};
+ return {p,states,frame,send,posts,listeners,successes};
+}
+test('RUTUBE accepts only current frame messages and needs both live metadata and playback',t=>{
+ const {p,states,frame,send,posts,listeners,successes}=frameHarness(t);
+ assert.match(frame.allow,/autoplay/);assert.equal(listeners.size,1);
+ send('bad JSON');send('null');send({type:'player:ready'},{origin:'https://rutube.ru.example.com'});
+ send({type:'player:ready'},{source:{}});assert.deepEqual(posts,[]);
+ send(JSON.stringify({type:'player:ready'}));
+ assert.deepEqual(posts.map(x=>x.type),['player:mute','player:play']);
+ assert.equal(states.at(-1).status,'WAITING');
+ send({type:'player:changeState',data:{state:'playing'}});
+ const metadata={type:'player:playOptionsLoaded',data:{is_livestream:true}};
+ send(metadata,{source:{}});send(metadata,{origin:'https://elsewhere.example'});assert.equal(successes.length,0);
+ send(metadata);send(metadata);assert.deepEqual(successes,[rutube.id]);
+ assert.equal(states.at(-1).status,'LIVE');
+ p.setAudio(false,32);assert.equal(posts.at(-2).data.volume,0.32);assert.equal(posts.at(-1).type,'player:unMute');
+ assert.ok(posts.every(m=>m.origin==='https://rutube.ru'));
+ t.mock.timers.tick(90000);assert.equal(states.at(-1).status,'LIVE');
+ send({type:'player:changeState',data:{state:'paused'}});assert.equal(states.at(-1).status,'PAUSED');
+ send({type:'player:playComplete'});assert.equal(states.at(-1).status,'OFFLINE');assert.equal(listeners.size,0);
+});
+test('RUTUBE does not count a recording or a different channel as live',t=>{
+ const {states,send,successes}=frameHarness(t);
+ send({type:'player:changeState',data:{state:'playing'}});
+ send({type:'player:playOptionLoaded',data:{is_live:false}});
+ assert.equal(states.at(-1).status,'RESTRICTED');assert.equal(successes.length,0);
+});
+test('mismatched RUTUBE video is stopped even from the right window',t=>{
+ const {states,send,successes}=frameHarness(t);
+ send({type:'player:ready',data:{videoId:'b'.repeat(32)}});
+ assert.equal(states.at(-1).status,'RESTRICTED');assert.equal(successes.length,0);
+});
+test('RUTUBE timeout is actionable, manual retry ignores old frames, and destroy clears listeners',t=>{
+ const {p,states,frame,send,listeners}=frameHarness(t);
+ t.mock.timers.tick(26000);assert.equal(states.at(-1).status,'OFFLINE');assert.match(p.host.children[0].textContent,/Оновити/);
+ assert.equal(listeners.size,0);p.retry();assert.equal(listeners.size,1);assert.notEqual(frame,p.host.children[0]);
+ send({type:'player:ready'});assert.equal(states.at(-1).status,'CONNECTING');
+ p.destroy();const n=states.length;t.mock.timers.tick(90000);assert.equal(states.length,n);assert.equal(listeners.size,0);
+});
+test('native broadcaster frames stay usable without a message API or an assumed LIVE status',t=>{
+ const {p,states,frame,listeners}=frameHarness(t,{...rutube,nativeControls:true});
+ t.mock.timers.tick(90000);assert.equal(p.host.children[0],frame);assert.equal(listeners.size,0);
+ assert.equal(states.at(-1).status,'EXTERNAL');assert.doesNotMatch(frame.allow,/autoplay/);
+});
+test('Rumble offers user-initiated playback without asserting LIVE',t=>{
+ const {p,frame,states,successes}=frameHarness(t,{id:'rumble',type:'iframe',url:'https://rumble.com/embed/v33aw1a/?pub=4'});
+ t.mock.timers.tick(90000);assert.equal(p.host.children[0],frame);assert.equal(successes.length,0);
+ assert.equal(states.at(-1).status,'EXTERNAL');assert.match(states.at(-1).reason,/Rumble/);
+});
