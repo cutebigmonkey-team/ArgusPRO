@@ -154,10 +154,40 @@ test('a transient RUTUBE error preserves provider controls and accepts recovery 
  send({type:'player:playOptionsLoaded',data:{is_livestream:true}});
  assert.equal(states.at(-1).status,'LIVE');assert.deepEqual(successes,[rutube.id]);
 });
-test('native broadcaster frames stay usable without a message API or an assumed LIVE status',t=>{
- const {p,states,frame,listeners}=frameHarness(t,{...rutube,nativeControls:true});
- t.mock.timers.tick(90000);assert.equal(p.host.children[0],frame);assert.equal(listeners.size,0);
- assert.equal(states.at(-1).status,'EXTERNAL');assert.doesNotMatch(frame.allow,/autoplay/);
+function nativePlayer(t){
+ environment(t);
+ const successes=[];
+ const native={...rutube,nativeControls:true};
+ return {...player(t,{channel:{...channel,sources:[native]},onSuccess:s=>successes.push(s)}),successes};
+}
+test('native TV opens on demand and frame load cannot count as LIVE',t=>{
+ const {p,states,successes}=nativePlayer(t);
+ assert.equal(p.host.children.length,0);assert.equal(states.at(-1).status,'CHOICE');
+ p.launchNative();const [frame]=p.host.children;
+ assert.equal(states.at(-1).status,'CONNECTING');assert.doesNotMatch(frame.allow,/autoplay/);
+ frame.onload();t.mock.timers.tick(90000);
+ assert.equal(p.host.children[0],frame);assert.equal(states.at(-1).status,'EXTERNAL');
+ assert.deepEqual(successes,[]);assert.equal(p.health.lastSuccess,null);
+ p.retry();assert.equal(states.at(-1).status,'CHOICE');assert.equal(p.host.children.length,0);
+});
+test('a stalled nested player returns to alternatives, with a working retry and no retry loop',t=>{
+ const {p,states,successes}=nativePlayer(t);
+ p.launchNative();const oldLoad=p.host.children[0].onload;
+ t.mock.timers.tick(14999);assert.equal(states.at(-1).status,'CONNECTING');
+ t.mock.timers.tick(1);assert.equal(states.at(-1).status,'OFFLINE');assert.equal(p.host.children.length,0);
+ oldLoad();t.mock.timers.tick(90000);assert.equal(states.at(-1).status,'OFFLINE');
+ p.launchNative();const [next]=p.host.children;
+ next.onerror();assert.equal(p.host.children.length,0);assert.equal(states.at(-1).status,'OFFLINE');
+ p.launchNative();p.host.children[0].onload();assert.equal(states.at(-1).status,'EXTERNAL');
+ assert.deepEqual(successes,[]);
+});
+test('cancelling or switching a native frame discards its delayed callbacks and timers',t=>{
+ const {p,states}=nativePlayer(t);
+ p.launchNative();const load=p.host.children[0].onload;
+ p.retry();load();t.mock.timers.tick(20000);assert.equal(states.at(-1).status,'CHOICE');
+ p.launchNative();const error=p.host.children[0].onerror;
+ p.destroy();const count=states.length;error();p.launchNative();t.mock.timers.tick(90000);
+ assert.equal(states.length,count);assert.equal(p.host.children.length,0);
 });
 test('Rumble offers user-initiated playback without asserting LIVE',t=>{
  const {p,frame,states,successes}=frameHarness(t,{id:'rumble',type:'iframe',url:'https://rumble.com/embed/v33aw1a/?pub=4'});

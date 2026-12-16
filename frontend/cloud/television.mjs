@@ -1,5 +1,5 @@
 import {LAYOUTS,REGIONS,normalizePreferences,matchesChannel,validateCatalog,mergeHealth} from './tv-core.mjs';
-import {TVPlayer,isRutube,hasFrameAudio} from './tv-player.mjs';
+import {TVPlayer,isRutube,hasFrameAudio,usesNativeRutube} from './tv-player.mjs';
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n;};
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))||fallback;}catch{return fallback;}};
 const store=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
@@ -9,8 +9,31 @@ const statusNames = {
   LIVE: 'У прямому ефірі', UNKNOWN: 'Не підтверджено', CONNECTING: 'Підключення…',
   RECONNECTING: 'Повторне підключення…', RESTRICTED: 'Обмежено', OFFLINE: 'Немає зв’язку',
   BUFFERING: 'Буферизація…', PAUSED: 'Пауза', WAITING: 'Очікування',
-  EXTERNAL: 'Плеєр мовника', PLAYING: 'Відтворюється',
+  EXTERNAL: 'Плеєр мовника', PLAYING: 'Відтворюється', CHOICE: 'Вибір перегляду',
 };
+function nativePanel(channel,source,start,back){
+  const panel=el('div','tv-view-options');
+  const title=el('strong','','Прямий ефір');
+  const explanation=el('p');explanation.setAttribute('role','status');
+  const actions=el('div','tv-view-actions');
+  const launch=button('Спробувати в ARGUS',start,'tv-view-launch');
+  const cancel=button('Скасувати',back);
+  actions.append(launch,cancel,link('Ефір на RUTUBE',source.evidenceUrl),link('Сайт мовника',channel.officialUrl));
+  const content=el('div','tv-view-content');content.append(title,explanation,actions);
+  if(channel.newsUrl==='https://rutube.ru/feeds/rentv/news/'){
+    const archive=el('div','tv-view-archive');
+    archive.append(link('Записи новин РЕН ТВ',channel.newsUrl));content.append(archive);
+  }
+  panel.append(content);
+  return {panel,update(status,reason){
+    const waiting=status==='CONNECTING';
+    panel.hidden=status==='EXTERNAL';
+    title.textContent=waiting?'Завантажуємо плеєр…':status==='OFFLINE'?'Ефір не завантажився':'Прямий ефір';
+    explanation.textContent=waiting?'Чекаємо на відповідь мовника до 15 секунд.':reason;
+    cancel.hidden=!waiting;launch.hidden=waiting;
+    launch.textContent=status==='OFFLINE'?'Повторити в ARGUS':'Спробувати в ARGUS';
+  }};
+}
 const frameInfo=source=>hasFrameAudio(source)?' · Якість у плеєрі RUTUBE':' · Звук і якість у плеєрі мовника';
 const watchOnRutube=channel=>/^https:\/\/rutube\.ru\/live\/video\/[a-f0-9]{32}\/$/.test(channel.watchUrl);
 const formatKyiv = new Intl.DateTimeFormat('uk-UA', {dateStyle: 'short', timeStyle: 'medium', timeZone: 'Europe/Kyiv'});
@@ -91,8 +114,14 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
       const q=tile.querySelector('.tv-quality');if(q)q.hidden=['youtube','iframe'].includes(source.type);
       const meta=tile.querySelector('.tv-meta');if(meta)meta.textContent=`${channel.country} · ${channel.language}`+(source.type==='iframe'?frameInfo(source):source.type==='youtube'?' · Якість у плеєрі YouTube':'');}
     const reason = String(value.reason || '');
-    tile.querySelector('.tv-connection').textContent = /https?:\/\/|bearer\s|token=|signature=/i.test(reason)
+    const connection=tile.querySelector('.tv-connection');
+    connection.textContent = /https?:\/\/|bearer\s|token=|signature=/i.test(reason)
       ? 'Перевірте підключення або відкрийте офіційний ефір.' : reason;
+    if(tile.viewOptions){
+      tile.viewOptions.update(value.status,connection.textContent);
+      connection.hidden=!tile.viewOptions.panel.hidden;
+      tile.querySelector('.tv-view-back').hidden=!tile.viewOptions.panel.hidden;
+    }
     tile.querySelector('.tv-last-success').textContent=value.lastSuccess?'Останнє підключення: '+kyivTime(value.lastSuccess):source?.type==='iframe'||!channel?.sources.length?'':'У цій сесії ще не підключено';
     const quality=tile.querySelector('.tv-quality');const options=players.get(slot)?.qualities()||[];
     if (quality) {
@@ -163,9 +192,20 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     for(let i=0;i<prefs.layout;i++)if(i!==slot)move.add(new Option('Комірка '+(i+1),String(i)));
     move.onchange=()=>{if(move.value==='')return;swapSlots(slot,Number(move.value));};
     if(prefs.layout>1)controls.append(move);
+    const connection=el('p','tv-connection'),last=el('p','tv-last-success');
+    tile.append(connection,last);
+    if(channel.sources.length===1&&usesNativeRutube(channel.sources[0])){
+      const mount=el('div');
+      const back=()=>players.get(slot)?.retry();
+      const options=nativePanel(channel,channel.sources[0],()=>players.get(slot)?.launchNative(),back);
+      tile.viewOptions=options;
+      refresh.className='tv-view-back';refresh.textContent='Варіанти перегляду';
+      host.append(mount,options.panel);
+      startPlayer(slot,mount,channel);observer?.observe(tile);return;
+    }
     const original = link('Офіційний ефір', channel.officialUrl);
     original.setAttribute('aria-label', 'Офіційний ефір у новій вкладці · ' + channel.name);
-    tile.append(el('p','tv-connection'),el('p','tv-last-success'),original);
+    tile.append(original);
     for(const s of channel.sources){
       const provider=isRutube(s)?'RUTUBE':s.type==='iframe'&&s.url.startsWith('https://rumble.com/embed/')?'Rumble':null;
       if(provider)tile.append(link('Відкрити на '+provider,s.evidenceUrl));

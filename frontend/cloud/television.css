@@ -169,6 +169,23 @@ html.dark .argus-tv { --tv-active: #a3ccf6; --tv-on-active: #152c45; }
   .argus-tv .tv-wall[data-layout="1"] .tv-tile:not(:fullscreen) .tv-screen { max-height: max(240px, 100dvh - 326px); }
 }
 .argus-tv .tv-empty { padding: 16px; text-align: center; font-size: 13px; }
+.argus-tv .tv-view-options {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  overflow: auto;
+  background: var(--tv-bg);
+  padding: 14px;
+  text-align: center;
+}
+.argus-tv .tv-view-content { width: min(100%, 510px); margin: auto; }
+.argus-tv .tv-view-content strong { color: var(--tv-text); font-size: clamp(16px, 1.5cqw, 22px); }
+.argus-tv .tv-view-content p { font-size: 14px; color: var(--tv-muted); margin: 8px auto 16px; }
+.argus-tv .tv-view-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.argus-tv .tv-view-actions .tv-view-launch { background: var(--tv-active); color: var(--tv-on-active); padding-inline: 16px; }
+.argus-tv .tv-view-archive { margin-top: 14px; border-top: 1px solid var(--tv-border); padding-top: 8px; }
+.argus-tv .tv-screen:has(.tv-view-options:not([hidden])) { min-height: 246px; }
 .argus-tv .tv-controls { gap: 6px; padding: 10px; }
 .argus-tv .tv-controls :is(button, select) { padding: 6px 9px; }
 .argus-tv .tv-controls button { min-width: 36px; }
