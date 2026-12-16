@@ -65,7 +65,11 @@ test('Russian TV entries use reviewed player URLs or a watch link when embedding
   assert.equal(url.origin,'https://rutube.ru');assert.match(url.pathname,/^\/play\/embed\/[a-f0-9]{32}$/);
   assert.equal(s.evidenceUrl,'https://rutube.ru/live/video/'+url.pathname.split('/')[3]+'/');
   assert.equal(url.searchParams.get('autostartmute'),'true');
-  if(c.id==='rentv')assert.equal(s.nativeControls,true);
+  if(c.id==='rentv'){
+   assert.equal(s.nativeControls,true);
+   assert.equal(c.newsUrl,'https://rutube.ru/feeds/rentv/news/');
+   assert.ok(!c.sources.some(src=>src.url===c.newsUrl||src.evidenceUrl===c.newsUrl));
+  }
   else assert.match(url.searchParams.get('getPlayOptions'),/is_livestream/);
  }
  assert.equal(urls.size,7);

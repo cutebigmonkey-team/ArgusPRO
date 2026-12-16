@@ -17,6 +17,28 @@ const dashReady=()=>loadScript(new URL('./tv-shaka.js',import.meta.url).href,()=
 const rutubeOrigin='https://rutube.ru';
 export const isRutube=source=>source?.type==='iframe'&&/^https:\/\/rutube\.ru\/play\/embed\/[a-f0-9]{32}\/?(?:\?|$)/.test(source.url);
 export const hasFrameAudio=source=>isRutube(source)&&!source.nativeControls;
+export const usesNativeRutube=source=>isRutube(source)&&source.nativeControls===true;
+
+// This embed hosts another broadcaster frame. Its load event cannot prove video playback.
+function launchNativeFrame(player,frame,active){
+  let pending=true;
+  const finish=loaded=>{
+    if(!active()||!pending)return;
+    pending=false;
+    clearTimeout(timer);
+    frame.onload=frame.onerror=null;
+    if(loaded){
+      player.health.state('EXTERNAL','Якщо відео не з’явилося, натисніть «Варіанти перегляду».');
+    } else {
+      player.host.replaceChildren();
+      player.health.state('OFFLINE','Плеєр не відповів. Повторіть спробу або відкрийте ефір у новій вкладці.');
+    }
+  };
+  const timer=setTimeout(()=>finish(false),15000);
+  frame.onload=()=>finish(true);
+  frame.onerror=()=>finish(false);
+  player.cleanups.push(()=>{clearTimeout(timer);frame.onload=frame.onerror=null;});
+}
 
 // Only the current wall slot's frame may report its state. A loaded iframe is not proof of a live stream.
 function bindRutube(player,frame,active,success,lowQuality) {
@@ -156,10 +178,14 @@ export class TVPlayer {
     this.cleanups=[];void this.connect();
   }
   cleanup(){this.epoch++;for(const fn of this.cleanups.splice(0)){try{fn();}catch{}}this.media=null;this.youtube=null;this.hls=null;this.shaka=null;this.host.replaceChildren();}
-  async connect({lowQuality=false}={}) {
+  async connect({lowQuality=false,launchNative=false}={}) {
     this.cleanup();if(this.destroyed)return;const epoch=this.epoch;
     const source=this.sources[this.sourceIndex];
     if(!source){this.health.state(this.channel.status==='RESTRICTED'?'RESTRICTED':'UNKNOWN',this.channel.reason||'Дозволене вбудоване джерело не підтверджено');return;}
+    if(usesNativeRutube(source)&&!launchNative){
+      this.health.state('CHOICE',this.channel.reason);
+      return;
+    }
     if(lowQuality)this.health.state('RECONNECTING','Повторне підключення до RUTUBE у 360p…');
     else this.health.state('CONNECTING','З’єднання з офіційним джерелом');
     const active=()=>!this.destroyed&&epoch===this.epoch;
@@ -219,8 +245,8 @@ export class TVPlayer {
             const url=new URL(source.url);url.searchParams.set('q','360');iframe.src=url.href;
           }
           bindRutube(this,iframe,active,success,lowQuality);
-        } else if(isRutube(source)){
-          this.health.state('EXTERNAL','Керуйте відео у плеєрі мовника. Якщо він не відповідає, відкрийте офіційний ефір.');
+        } else if(usesNativeRutube(source)){
+          launchNativeFrame(this,iframe,active);
         } else if(new URL(source.url).origin==='https://rumble.com'){
           this.health.state('EXTERNAL','Натисніть ▶ у плеєрі Rumble. Звук регулюється у відео.');
         } else this.health.state('UNKNOWN','Офіційний плеєр: статус і звук контролює мовник');
@@ -279,6 +305,10 @@ export class TVPlayer {
   quality(value){if(this.hls)this.hls.currentLevel=Number(value);
     if(this.shaka){this.shaka.configure({abr:{enabled:value==='-1'}});const track=this.shaka.getVariantTracks().find(t=>String(t.id)===value);if(track)this.shaka.selectVariantTrack(track,true);}}
   retry(){this.health.manual();}
+  launchNative(){
+    if(!this.destroyed&&usesNativeRutube(this.sources[this.sourceIndex]))
+      this.health.manual(()=>void this.connect({launchNative:true}));
+  }
   retryLowQuality(){
     if(hasFrameAudio(this.sources[this.sourceIndex]))this.health.manual(()=>void this.connect({lowQuality:true}));
   }
