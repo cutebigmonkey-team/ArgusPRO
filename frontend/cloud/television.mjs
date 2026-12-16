@@ -20,14 +20,20 @@ function nativePanel(channel,source,start,back){
   const cancel=button('Скасувати',back);
   actions.append(launch,cancel,link('Ефір на RUTUBE',source.evidenceUrl),link('Сайт мовника',channel.officialUrl));
   const content=el('div','tv-view-content');content.append(title,explanation,actions);
+  // The outer document can load even while its nested media frame is blank.
+  // Keep recovery actions above the screen, outside the broadcaster's frame.
+  const recovery=el('div','tv-controls');
+  recovery.append(el('span','tv-meta','Немає відео?'),button('Варіанти перегляду',back));
   if(channel.newsUrl==='https://rutube.ru/feeds/rentv/news/'){
     const archive=el('div','tv-view-archive');
     archive.append(link('Записи новин РЕН ТВ',channel.newsUrl));content.append(archive);
+    recovery.append(link('Записи новин РЕН ТВ',channel.newsUrl));
   }
   panel.append(content);
-  return {panel,update(status,reason){
+  return {panel,recovery,update(status,reason){
     const waiting=status==='CONNECTING';
     panel.hidden=status==='EXTERNAL';
+    recovery.hidden=!panel.hidden;
     title.textContent=waiting?'Завантажуємо плеєр…':status==='OFFLINE'?'Ефір не завантажився':'Прямий ефір';
     explanation.textContent=waiting?'Чекаємо на відповідь мовника до 15 секунд.':reason;
     cancel.hidden=!waiting;launch.hidden=waiting;
@@ -119,8 +125,8 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
       ? 'Перевірте підключення або відкрийте офіційний ефір.' : reason;
     if(tile.viewOptions){
       tile.viewOptions.update(value.status,connection.textContent);
-      connection.hidden=!tile.viewOptions.panel.hidden;
-      tile.querySelector('.tv-view-back').hidden=!tile.viewOptions.panel.hidden;
+      connection.hidden=true;
+      if(value.status==='EXTERNAL')badge.textContent='Ефір не підтверджено';
     }
     tile.querySelector('.tv-last-success').textContent=value.lastSuccess?'Останнє підключення: '+kyivTime(value.lastSuccess):source?.type==='iframe'||!channel?.sources.length?'':'У цій сесії ще не підключено';
     const quality=tile.querySelector('.tv-quality');const options=players.get(slot)?.qualities()||[];
@@ -199,7 +205,8 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
       const back=()=>players.get(slot)?.retry();
       const options=nativePanel(channel,channel.sources[0],()=>players.get(slot)?.launchNative(),back);
       tile.viewOptions=options;
-      refresh.className='tv-view-back';refresh.textContent='Варіанти перегляду';
+      refresh.remove();
+      host.before(options.recovery);
       host.append(mount,options.panel);
       startPlayer(slot,mount,channel);observer?.observe(tile);return;
     }
