@@ -86,6 +86,8 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     const sourceSelect=tile.querySelector('.tv-source');if(sourceSelect&&value.sourceId)sourceSelect.value=value.sourceId;
     const channel=channels.find(c=>c.id===prefs.slots[slot]),source=channel?.sources.find(s=>s.id===value.sourceId);
     if(source){const audio=tile.querySelector('[data-audio]');if(audio)audio.hidden=source.type==='iframe'&&!hasFrameAudio(source);
+      const low=tile.querySelector('[data-low-quality]');
+      if(low)low.hidden=!hasFrameAudio(source)||['RESTRICTED','OFFLINE'].includes(value.status);
       const q=tile.querySelector('.tv-quality');if(q)q.hidden=['youtube','iframe'].includes(source.type);
       const meta=tile.querySelector('.tv-meta');if(meta)meta.textContent=`${channel.country} · ${channel.language}`+(source.type==='iframe'?frameInfo(source):source.type==='youtube'?' · Якість у плеєрі YouTube':'');}
     const reason = String(value.reason || '');
@@ -146,6 +148,11 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     labelFullscreen();
     const star=button(prefs.favorites.includes(channel.id)?'★':'☆',()=>favorite(channel.id));star.dataset.favorite='';star.setAttribute('aria-label','В обране');star.setAttribute('aria-pressed',String(prefs.favorites.includes(channel.id)));
     controls.append(audio,refresh,full,star);
+    if(channel.sources.some(hasFrameAudio)){
+      const low=button('Спробувати 360p',()=>players.get(slot)?.retryLowQuality());
+      low.dataset.lowQuality='';low.title='Перезапустити відео зі зниженою початковою якістю';
+      controls.append(low);
+    }
     const quality=el('select','tv-quality');quality.setAttribute('aria-label','Якість відео');quality.add(new Option('Якість: авто','-1'));quality.onchange=()=>players.get(slot)?.quality(quality.value);controls.append(quality);
     if(channel.sources.length && channel.sources.every(s=>s.type==='youtube')){quality.hidden=true;meta.append(' · Якість у плеєрі YouTube');}
     if(channel.sources[0]?.type==='iframe'){audio.hidden=!hasFrameAudio(channel.sources[0]);quality.hidden=true;meta.append(frameInfo(channel.sources[0]));}
@@ -162,7 +169,8 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     for(const s of channel.sources){
       const provider=isRutube(s)?'RUTUBE':s.type==='iframe'&&s.url.startsWith('https://rumble.com/embed/')?'Rumble':null;
       if(provider)tile.append(link('Відкрити на '+provider,s.evidenceUrl));
-      if(hasFrameAudio(s))tile.append(link('Плеєр в окремій вкладці',s.url));
+      if(hasFrameAudio(s))controls.append(link('Плеєр в окремій вкладці',s.url));
+      else if(isRutube(s))controls.append(original);
     }
     startPlayer(slot,host,channel);
     if(!channel.sources.length){

@@ -109,7 +109,7 @@ test('RUTUBE accepts only current frame messages and needs both live metadata an
  send({type:'player:ready'},{source:{}});assert.deepEqual(posts,[]);
  send(JSON.stringify({type:'player:ready'}));
  assert.deepEqual(posts.map(x=>x.type),['player:mute']);
- assert.equal(states.at(-1).status,'WAITING');
+ assert.equal(states.at(-1).status,'BUFFERING');
  send({type:'player:changeState',data:{state:'playing'}});
  const metadata={type:'player:playOptionsLoaded',data:{is_livestream:true}};
  send(metadata,{source:{}});send(metadata,{origin:'https://elsewhere.example'});assert.equal(successes.length,0);
@@ -134,8 +134,12 @@ test('mismatched RUTUBE video is stopped even from the right window',t=>{
 });
 test('RUTUBE timeout is actionable, manual retry ignores old frames, and destroy clears listeners',t=>{
  const {p,states,frame,send,listeners}=frameHarness(t);
- t.mock.timers.tick(26000);assert.equal(states.at(-1).status,'OFFLINE');assert.match(states.at(-1).reason,/Оновити/);
- assert.equal(p.host.children[0],frame);p.retry();assert.equal(listeners.size,1);assert.notEqual(frame,p.host.children[0]);
+ t.mock.timers.tick(25000);const fallback=p.host.children[0];
+ assert.notEqual(frame,fallback);assert.equal(states.at(-1).status,'RECONNECTING');
+ assert.equal(new URL(fallback.src).searchParams.get('q'),'360');
+ t.mock.timers.tick(25000);assert.equal(states.at(-1).status,'OFFLINE');assert.match(states.at(-1).reason,/Оновити/);
+ assert.equal(p.host.children[0],fallback);p.retry();assert.equal(listeners.size,1);assert.notEqual(fallback,p.host.children[0]);
+ assert.equal(p.host.children[0].src,rutube.url);
  send({type:'player:ready'});assert.equal(states.at(-1).status,'CONNECTING');
  p.destroy();const n=states.length;t.mock.timers.tick(90000);assert.equal(states.length,n);assert.equal(listeners.size,0);
 });
@@ -159,4 +163,67 @@ test('Rumble offers user-initiated playback without asserting LIVE',t=>{
  const {p,frame,states,successes}=frameHarness(t,{id:'rumble',type:'iframe',url:'https://rumble.com/embed/v33aw1a/?pub=4'});
  t.mock.timers.tick(90000);assert.equal(p.host.children[0],frame);assert.equal(successes.length,0);
  assert.equal(states.at(-1).status,'EXTERNAL');assert.match(states.at(-1).reason,/Rumble/);
+});
+
+test('ready without video triggers one play request then one 360p retry and a finite timeout',t=>{
+ const {p,states,frame,send,posts,listeners}=frameHarness(t);
+ send({type:'player:ready'});t.mock.timers.tick(3900);
+ assert.deepEqual(posts.map(m=>m.type),['player:mute']);
+ send({type:'player:ready'});t.mock.timers.tick(200);
+ assert.deepEqual(posts.map(m=>m.type),['player:mute','player:mute','player:play']);
+ t.mock.timers.tick(20900);
+ const next=p.host.children[0];assert.notEqual(next,frame);assert.equal(listeners.size,1);
+ const url=new URL(next.src);assert.equal(url.searchParams.get('q'),'360');assert.equal(url.origin,'https://rutube.ru');
+ next.contentWindow={postMessage(){}};
+ send({type:'player:ready'},{source:next.contentWindow});
+ send({type:'player:changeState',data:{state:'playing'}}); // old frame
+ assert.equal(states.at(-1).status,'BUFFERING');
+ t.mock.timers.tick(25000);assert.equal(states.at(-1).status,'OFFLINE');
+ t.mock.timers.tick(300000);assert.equal(p.host.children[0],next);
+ send({type:'player:changeState',data:{state:'playing'}},{source:next.contentWindow});
+ assert.equal(states.at(-1).status,'PLAYING');
+});
+test('clock progress can confirm playback without a state event, frozen timestamps cannot extend playback',t=>{
+ const {p,frame,send,states,posts,successes}=frameHarness(t);
+ send({type:'player:ready'});
+ const time=time=>send({type:'player:currentTime',data:{time}});
+ time(0);time(0);time(null);time(-1);assert.equal(states.at(-1).status,'BUFFERING');
+ time(0.5);assert.equal(states.at(-1).status,'PLAYING');assert.equal(successes.length,0);
+ for(let i=1;i<=5;i++){t.mock.timers.tick(20000);time(i);}
+ assert.equal(frame,p.host.children[0]);assert.deepEqual(posts.map(m=>m.type),['player:mute']);
+ t.mock.timers.tick(27000);time(5);send({type:'player:changeState',data:{state:'playing'}});
+ t.mock.timers.tick(8000);assert.notEqual(frame,p.host.children[0]);assert.equal(states.at(-1).status,'RECONNECTING');
+});
+test('native pause cancels startup and stall timers and never forces play',t=>{
+ const {p,frame,send,states,posts}=frameHarness(t);
+ send({type:'player:ready'});send({type:'player:changeState',data:{state:'paused'}});
+ send({type:'player:currentTime',data:{time:2}});send({type:'player:currentTime',data:{time:3}});
+ t.mock.timers.tick(300000);assert.equal(p.host.children[0],frame);
+ assert.equal(states.at(-1).status,'PAUSED');assert.deepEqual(posts.map(m=>m.type),['player:mute']);
+});
+test('no retries or automatic play over a provider error',t=>{
+ const {p,frame,send,states,posts}=frameHarness(t);
+ send({type:'player:ready'});send({type:'player:error'});send({type:'player:changeState',data:{state:'stopped'}});
+ t.mock.timers.tick(300000);assert.equal(p.host.children[0],frame);assert.equal(states.at(-1).status,'OFFLINE');
+ assert.deepEqual(posts.map(m=>m.type),['player:mute']);
+});
+test('a pre-roll is never attributed to the broadcast or interrupted by recovery',t=>{
+ const {p,frame,send,states,successes,posts}=frameHarness(t);
+ send({type:'player:ready'});send({type:'player:playOptionsLoaded',data:{is_live:true}});
+ send({type:'player:adStart'});send({type:'player:changeState',data:{state:'playing'}});
+ for(const time of [1,2])send({type:'player:currentTime',data:{time}});
+ t.mock.timers.tick(50000);assert.equal(p.host.children[0],frame);assert.equal(successes.length,0);
+ assert.deepEqual(posts.map(m=>m.type),['player:mute']);
+ send({type:'player:adEnd'});send({type:'player:changeState',data:{state:'playing'}});
+ assert.equal(states.at(-1).status,'LIVE');assert.equal(successes.length,1);
+});
+test('manual 360p starts once on the same URL, retaining all original playback options',t=>{
+ const src={...rutube,url:rutube.url+'?autoplay=true&autostartmute=true&getPlayOptions=is_live,video_id'};
+ const {p,frame,send,posts}=frameHarness(t,src);
+ send({type:'player:ready'});p.retryLowQuality();
+ const next=p.host.children[0];const url=new URL(next.src);
+ assert.notEqual(frame,next);assert.equal(url.searchParams.get('q'),'360');
+ assert.equal(url.pathname,new URL(src.url).pathname);
+ for(const [k,v] of new URL(src.url).searchParams)assert.equal(url.searchParams.get(k),v);
+ t.mock.timers.tick(100000);assert.equal(p.host.children[0],next);assert.deepEqual(posts.map(m=>m.type),['player:mute']);
 });

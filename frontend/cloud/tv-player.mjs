@@ -19,9 +19,12 @@ export const isRutube=source=>source?.type==='iframe'&&/^https:\/\/rutube\.ru\/p
 export const hasFrameAudio=source=>isRutube(source)&&!source.nativeControls;
 
 // Only the current wall slot's frame may report its state. A loaded iframe is not proof of a live stream.
-function bindRutube(player,frame,active,success) {
+function bindRutube(player,frame,active,success,lowQuality) {
   const videoId=new URL(frame.src).pathname.split('/')[3];
   let ready=false,playing=false,live=false;
+  let paused=false,advert=false,failed=false,previousTime=null;
+  let deadline,nudge;
+  const clearTimers=()=>{clearTimeout(deadline);clearTimeout(nudge);};
   const post=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type:'player:'+type,data}),rutubeOrigin);
   player.frameAudio=(muted,volume)=>{
     if(!ready)return;
@@ -39,14 +42,45 @@ function bindRutube(player,frame,active,success) {
   // Keep the frame and its own controls intact until a definitive end, VOD or channel change.
   const unavailable=message=>{
     if(!active())return;
-    playing=false;
+    clearTimers();
+    playing=false;failed=true;previousTime=null;
     player.health.state('OFFLINE',message);
   };
-  const timeout=setTimeout(()=>unavailable('RUTUBE не відповідає. Натисніть «Оновити» або відкрийте офіційний ефір.'),25000);
+  // One fresh, lower-quality frame per connection. Never reload a native error or a paused player.
+  const stalled=()=>{
+    if(!active()||paused||failed)return;
+    if(advert||lowQuality){
+      unavailable('RUTUBE не підтвердив відтворення. Натисніть «Оновити» або відкрийте плеєр в окремій вкладці.');
+      return;
+    }
+    void player.connect({lowQuality:true});
+  };
+  const arm=ms=>{clearTimeout(deadline);deadline=setTimeout(stalled,ms);};
+  const start=()=>{
+    player.health.state('BUFFERING',lowQuality?'Повторне завантаження відео у 360p…':'Завантаження відео. Якщо воно не почнеться, спробуємо 360p.');
+    // Give native muted autoplay the first chance. Ready alone never cancels the start deadline.
+    clearTimeout(nudge);
+    nudge=setTimeout(()=>{
+      if(!active()||playing||paused||failed||advert)return;
+      player.frameAudio(player.muted,player.volume);
+      post('play');
+    },4000);
+  };
+  arm(25000);
   const checkPlayback=()=>{
-    if(!playing||player.health.status==='LIVE')return;
+    if(!playing||advert||player.health.status==='LIVE')return;
     if(live)success();
-    else player.health.state('PLAYING','Статус прямого ефіру дивіться у плеєрі RUTUBE.');
+    else if(player.health.status!=='PLAYING')player.health.state('PLAYING','Статус прямого ефіру дивіться у плеєрі RUTUBE.');
+  };
+  const started=()=>{
+    if(advert)return;
+    if(!playing){
+      clearTimers();
+      playing=true;paused=false;failed=false;
+      // Some native live players don't publish a clock. Monitor only a clock we've observed.
+      if(previousTime!==null)arm(35000);
+    }
+    checkPlayback();
   };
   function receive(event) {
     if(!active()||event.origin!==rutubeOrigin||!event.source||event.source!==frame.contentWindow)return;
@@ -58,8 +92,9 @@ function bindRutube(player,frame,active,success) {
     if(/^[a-f0-9]{32}$/.test(id)&&id!==videoId)return stop('RESTRICTED','Плеєр змінив канал. Відкрийте офіційний ефір.');
     switch(message.type){
       case 'player:ready':
-        clearTimeout(timeout);ready=true;player.frameAudio(player.muted,player.volume);
-        if(!playing)player.health.state('WAITING','Якщо ефір не почався, натисніть ▶ у плеєрі RUTUBE.');
+        if(ready)break;
+        ready=true;player.frameAudio(player.muted,player.volume);
+        if(!playing&&!paused&&!failed&&!advert)start();
         break;
       case 'player:playOptionLoaded':
       case 'player:playOptionsLoaded': {
@@ -69,16 +104,38 @@ function bindRutube(player,frame,active,success) {
         break;
       }
       case 'player:changeState':
-        if(!['playing','paused','stopped'].includes(data.state))return;
-        clearTimeout(timeout);playing=data.state==='playing';
-        if(playing)checkPlayback();
-        else player.health.state('PAUSED',data.state==='paused'?'На паузі':'Відтворення зупинено');
+        if(advert)break;
+        if(data.state==='playing')started();
+        else if(['paused','stopped'].includes(data.state)&&!failed){
+          clearTimers();paused=true;playing=false;previousTime=null;
+          player.health.state('PAUSED',data.state==='paused'?'На паузі':'Відтворення зупинено');
+        }
         break;
+      case 'player:currentTime': {
+        if(advert||paused||failed||!Number.isFinite(data.time)||data.time<0)break;
+        const advanced=previousTime!==null&&data.time>previousTime;
+        const first=previousTime===null;
+        previousTime=data.time;
+        if(advanced&&!playing)started();
+        if(playing&&(advanced||first))arm(35000);
+        break;
+      }
+      case 'player:rollState':
+      case 'player:adStart':
+      case 'player:adEnd': {
+        if(paused||failed)break;
+        if(message.type==='player:rollState'&&!['play','complete'].includes(data.state))break;
+        const inAd=message.type==='player:adStart'||data.state==='play';
+        if(inAd===advert)break;
+        advert=inAd;playing=false;previousTime=null;clearTimers();
+        if(advert){arm(120000);player.health.state('BUFFERING','Реклама у плеєрі RUTUBE');}
+        else {arm(25000);if(ready)start();}
+        break;
+      }
       case 'player:volumeChange':
         if(ready&&player.muted&&data.muted===false)player.onAudioIntent?.();
         break;
       case 'player:error':
-        clearTimeout(timeout);
         unavailable('Помилка RUTUBE. Якщо відео не запустилось, натисніть «Оновити» або відкрийте ефір у новій вкладці.');
         break;
       case 'player:playComplete':
@@ -87,7 +144,7 @@ function bindRutube(player,frame,active,success) {
     }
   }
   window.addEventListener('message',receive);
-  player.cleanups.push(()=>{clearTimeout(timeout);window.removeEventListener('message',receive);player.frameAudio=null;});
+  player.cleanups.push(()=>{clearTimers();window.removeEventListener('message',receive);player.frameAudio=null;});
 }
 export class TVPlayer {
   constructor({host,channel,onState,onSuccess,onAudioIntent,preferredSource,lastSuccess,volume=50}) {
@@ -99,11 +156,12 @@ export class TVPlayer {
     this.cleanups=[];void this.connect();
   }
   cleanup(){this.epoch++;for(const fn of this.cleanups.splice(0)){try{fn();}catch{}}this.media=null;this.youtube=null;this.hls=null;this.shaka=null;this.host.replaceChildren();}
-  async connect() {
+  async connect({lowQuality=false}={}) {
     this.cleanup();if(this.destroyed)return;const epoch=this.epoch;
     const source=this.sources[this.sourceIndex];
     if(!source){this.health.state(this.channel.status==='RESTRICTED'?'RESTRICTED':'UNKNOWN',this.channel.reason||'Дозволене вбудоване джерело не підтверджено');return;}
-    this.health.state('CONNECTING','З’єднання з офіційним джерелом');
+    if(lowQuality)this.health.state('RECONNECTING','Повторне підключення до RUTUBE у 360p…');
+    else this.health.state('CONNECTING','З’єднання з офіційним джерелом');
     const active=()=>!this.destroyed&&epoch===this.epoch;
     const fail=(message,restricted=false)=>{if(!active())return;
       if(restricted&&this.sourceIndex+1<this.sources.length){this.sourceIndex++;void this.connect();return;}
@@ -157,7 +215,10 @@ export class TVPlayer {
         clearInterval(watchdog);clearInterval(audioWatch);
         if(hasFrameAudio(source)){
           iframe.allow+='; autoplay';
-          bindRutube(this,iframe,active,success);
+          if(lowQuality){
+            const url=new URL(source.url);url.searchParams.set('q','360');iframe.src=url.href;
+          }
+          bindRutube(this,iframe,active,success,lowQuality);
         } else if(isRutube(source)){
           this.health.state('EXTERNAL','Керуйте відео у плеєрі мовника. Якщо він не відповідає, відкрийте офіційний ефір.');
         } else if(new URL(source.url).origin==='https://rumble.com'){
@@ -218,6 +279,9 @@ export class TVPlayer {
   quality(value){if(this.hls)this.hls.currentLevel=Number(value);
     if(this.shaka){this.shaka.configure({abr:{enabled:value==='-1'}});const track=this.shaka.getVariantTracks().find(t=>String(t.id)===value);if(track)this.shaka.selectVariantTrack(track,true);}}
   retry(){this.health.manual();}
+  retryLowQuality(){
+    if(hasFrameAudio(this.sources[this.sourceIndex]))this.health.manual(()=>void this.connect({lowQuality:true}));
+  }
   selectSource(id){const index=this.sources.findIndex(s=>s.id===id);if(index<0)return;this.sourceIndex=index;this.health.manual(()=>void this.connect());}
   suspend(){this.cleanup();this.health.dispose();this.onState({status:'PAUSED',reason:'Призупинено поза видимою областю'});}
   destroy(){this.destroyed=true;this.health.dispose();this.cleanup();}
