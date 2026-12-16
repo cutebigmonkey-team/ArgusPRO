@@ -9,12 +9,61 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import zlib
 from unittest.mock import Mock, patch
 from archive_index import (ArchiveIndex, CAPACITY_ENV, DEFAULT_MAX_BYTES, PROFILE_ENV,
                            SCRATCH_RESERVE_BYTES, configured_capacity, disk_backed, verify_scratch)
 
 
 class ArchiveIndexCapacityTests(unittest.TestCase):
+    def test_compact_index_keeps_alias_precedence_and_prior_revisions(self):
+        index=ArchiveIndex(':memory:')
+        self.addCleanup(index.close)
+        a={'id':'facebook:1','platform':'facebook','facebook_story_id':'2',
+           'identity_aliases':['facebook:3'],'text':'Перша публікація'}
+        b={'id':'facebook:2','platform':'facebook','facebook_story_id':'1'}
+        with index.db:
+            index.put(a)
+            self.assertEqual(index.get('facebook:2'),a)
+            index.put(b)
+            current={**a,'identity_aliases':[],'text':'Оновлена публікація'}
+            index.put(current)
+        self.assertEqual(index.get('facebook:1'),current)
+        self.assertEqual(index.get('facebook:2'),b)
+        self.assertEqual(index.get('facebook:3'),current)
+        self.assertIsNone(index.get('facebook:4'))
+        self.assertEqual(index.db.execute('SELECT COUNT(*) FROM aliases WHERE key=id').fetchone(),(0,))
+
+    def test_scratch_row_codec_is_lossless_and_rejects_damage(self):
+        from archive_index import _encode_payload,decode_payload
+        from drive_store import encoded
+        item={'id':'telegram:1','platform':'telegram','origin':'general','files':[],
+              'published_at':'2026-12-16T05:00:00Z','source_url':'https://t.me/example',
+              'source_name':'Джерело','text':'Текст 📰','comments':None,'likes':0}
+        old=zlib.compress(encoded(item),level=1)
+        packed=_encode_payload(item)
+        self.assertLess(len(packed),len(old))
+        for payload in (old,packed):
+            self.assertEqual(decode_payload(payload),item)
+            for damaged in (payload[:-1],payload+b'junk'):
+                with self.assertRaises(zlib.error):decode_payload(damaged)
+
+    def test_compact_monitor_preserves_absent_null_false_and_discovery_order(self):
+        from archive_source_roster import _MONITOR_FIELDS,_pack_monitor,_unpack_monitor
+        for mask in range(1<<len(_MONITOR_FIELDS)):
+            fields={name:(None,False,0,'видання')[i%4]
+                    for i,name in enumerate(_MONITOR_FIELDS) if mask & (1<<i)}
+            self.assertEqual(_unpack_monitor(_pack_monitor(fields)),fields)
+        index=ArchiveIndex(':memory:',track_sources=True)
+        self.addCleanup(index.close)
+        fields={'platform':'telegram','source_id':'feed','published_at':None,
+                'published_at_is_estimated':False,'observed_at':'2026-12-15T21:59:00Z'}
+        newer={**fields,'discovered_at':'2026-12-15T22:01:00Z'}
+        with index.db:
+            for i,row in enumerate((newer,fields)):
+                index.put({**row,'id':str(i),'text':'full text','url':'https://t.me/example/'+str(i)})
+        self.assertEqual(list(index.source_index.monitor_items()),[newer,fields])
+
     def test_two_gib_profile_requires_exact_caps_and_quota_reserve(self):
         from indexed_journal import IndexedFeedJournal
         from test_publish import MemoryStore

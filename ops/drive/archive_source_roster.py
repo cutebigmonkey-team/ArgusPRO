@@ -125,6 +125,28 @@ def supplemental_feed_time(item):
         return None
 
 
+_MONITOR_FIELDS=('platform','source_id','published_at','published_at_is_estimated',
+                 'discovered_at','observed_at','discovery_is_upper_bound','first_archived_at')
+
+
+def _pack_monitor(item):
+    # The TEMP projection is rebuilt on each startup. Store field positions
+    # once per process and preserve the distinction between absent and null.
+    values=[]
+    mask=0
+    for i,key in enumerate(_MONITOR_FIELDS):
+        if key in item:
+            mask |= 1 << i
+            values.append(item[key])
+    return json.dumps([mask,*values],ensure_ascii=False,separators=(',',':'))
+
+
+def _unpack_monitor(raw):
+    mask,*values=json.loads(raw)
+    fields=(key for i,key in enumerate(_MONITOR_FIELDS) if mask & (1 << i))
+    return dict(zip(fields,values,strict=True))
+
+
 class ArchiveSourceIndex:
     """Connection-local metadata. The verified archive and warm-cache format stay intact."""
     def __init__(self,db):
@@ -140,9 +162,7 @@ class ArchiveSourceIndex:
         if row:
             # Both monitor summaries only consume these fields. Keep their scans off
             # full article bodies, attachments and comments in the sole Drive lane.
-            fields=('platform','source_id','published_at','published_at_is_estimated',
-                    'discovered_at','observed_at','discovery_is_upper_bound','first_archived_at')
-            monitor=json.dumps({key:item[key] for key in fields if key in item},separators=(',',':'))
+            monitor=_pack_monitor(item)
             # Only an owner-bearing original can supply a priority preview.
             platform,_,_,address,origin,owner,_=row
             priority_us=None
@@ -172,7 +192,7 @@ class ArchiveSourceIndex:
         # Match archive discovery order on equal timestamps and on legacy rows.
         cursor=self.db.execute('SELECT s.monitor FROM posts p JOIN archive_source_posts s ON s.post_id=p.id '
                                'ORDER BY p.discovered DESC,p.id DESC')
-        return (json.loads(row[0]) for row in cursor)
+        return (_unpack_monitor(row[0]) for row in cursor)
 
     def groups(self):
         return self.db.execute("SELECT platform,identity,MIN(label),address,MIN(origin),MAX(origin),owner,MIN(NULLIF(sample,'')) "
