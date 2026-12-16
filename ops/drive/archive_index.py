@@ -113,8 +113,33 @@ def verify_scratch(directory, max_bytes, observe):
         observe('index_storage_configuration', **info)
 
 
+# Immutable dictionary for the disposable SQLite rows only. Every row is
+# independently compressed, so share the recurring JSON keys across rows.
+# Change the schema fingerprint too if replacing this dictionary in future.
+_ROW_DICTIONARY = (
+    b'{"attachments":[],"author":"","canonical_key":"","capture_mode":"","category":"",'
+    b'"comments":null,"discovered_at":"","discovery_is_upper_bound":false,"files":[],'
+    b'"first_archived_at":"","id":"","identity_aliases":[],"language":"uk",'
+    b'"likes":null,"media":[],"observed_at":"","origin":"general","platform":"telegram",'
+    b'"post_url":"https://","processing_status":"","provider":"","published_at":"",'
+    b'"published_at_is_estimated":false,"published_at_precision":"source","reactions":null,'
+    b'"region":"","shares":null,"source_id":"","source_match":"","source_name":"",'
+    b'"source_url":"https://t.me/","text":"","title":"","url":"https://t.me/","views":null}'
+)
+
+
+def _encode_payload(item):
+    encoder=zlib.compressobj(level=3,zdict=_ROW_DICTIONARY)
+    return encoder.compress(encoded(item))+encoder.flush()
+
+
 def decode_payload(payload):
-    return json.loads(zlib.decompress(payload))
+    # The zlib header also accepts older rows without a dictionary.
+    decoder=zlib.decompressobj(zdict=_ROW_DICTIONARY)
+    raw=decoder.decompress(payload)
+    if not decoder.eof or decoder.unused_data:
+        raise zlib.error('invalid_archive_index_payload')
+    return json.loads(raw)
 
 
 class Rows(list):
@@ -157,7 +182,7 @@ class ArchiveIndex:
                     for item in self.rows():self.source_index.put(item,initial=True)
             return
         self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL,feed_origin TEXT,feed_us INTEGER)')
-        self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL) WITHOUT ROWID')
         self.db.execute('CREATE INDEX recent_publications ON posts(published)')
         self.db.execute('CREATE INDEX compact_feed_order ON posts(feed_origin,feed_us DESC,id DESC) WHERE feed_origin IS NOT NULL')
         self.db.execute('CREATE INDEX discovery_order ON posts(discovered DESC,id DESC)')
@@ -173,15 +198,16 @@ class ArchiveIndex:
         sql='INSERT INTO posts VALUES(?,?,?,?,?,?)'
         if not initial:
             sql+=' ON CONFLICT(id) DO UPDATE SET discovered=excluded.discovered,published=excluded.published,payload=excluded.payload,feed_origin=excluded.feed_origin,feed_us=excluded.feed_us'
-        db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),zlib.compress(encoded(item),level=1),origin,micros))
+        db.execute(sql,(sid,item.get('discovered_at') or item.get('observed_at') or '',item.get('published_at'),_encode_payload(item),origin,micros))
         ArchiveIndex.put_aliases(db,item)
 
     @staticmethod
     def put_aliases(db,item):
-        # Exact legacy IDs take precedence over aliases, independent of load order.
+        # The posts primary key already indexes every exact ID. Keep only
+        # alternative keys, including keys from superseded revisions.
         sid=item['id']
-        db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO UPDATE SET id=excluded.id',(sid,sid))
         for key in identity_keys(item):
+            if key==sid:continue
             db.execute('INSERT INTO aliases VALUES(?,?) ON CONFLICT(key) DO NOTHING',(key,sid))
 
     def after(self,cursor=None,limit=128):
@@ -191,7 +217,9 @@ class ArchiveIndex:
 
     def __contains__(self,key): return self.resolve(key) is not None
     def resolve(self,key):
-        row=self.db.execute('SELECT id FROM aliases WHERE key=?',(key,)).fetchone()
+        # Preserve exact-ID precedence regardless of insertion order.
+        row=self.db.execute('SELECT COALESCE((SELECT id FROM posts WHERE id=?1),'
+                            '(SELECT id FROM aliases WHERE key=?1))',(key,)).fetchone()
         return row[0] if row else None
     def get(self,key):
         sid=self.resolve(key)

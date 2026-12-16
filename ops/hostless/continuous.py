@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import random
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,19 @@ import uuid
 from schedule_store import MAX_RESULT,MAX_SPOOL,ResultSpoolChanged
 from retry_after import retry_after
 from provider_outcomes import ProviderOutcomes
+from startup import archive_index_code
+
+
+def _index_storage(pending):
+    """Only numeric allocation counters may leave the disposable index."""
+    try:
+        stats=pending.feed.index.storage_stats()
+        keys=('main_bytes','main_limit_bytes','main_free_bytes',
+              'temp_bytes','temp_limit_bytes','temp_free_bytes','scratch_available_bytes')
+        return {key:stats[key] for key in keys if type(stats.get(key)) is int}
+    except Exception:
+        # The index may itself be unavailable after SQLITE_FULL or IOERR.
+        return {}
 
 
 class DeferredPackage(ValueError):
@@ -213,6 +227,16 @@ class Loop:
         self.extra_drain_used=False
         self.can_admit=can_admit
         self.on_cleanup=on_cleanup
+        self._next_storage_report=None
+        self._report_storage('after_bootstrap')
+
+    def _report_storage(self,phase):
+        # Sample only while the sole Drive executor is idle. Never publish
+        # these local diagnostics in monitor.json or affect acknowledgement.
+        stats=_index_storage(self.pending)
+        if stats:
+            try:self.emit('index_storage_status',phase=phase,**stats)
+            except Exception:pass
 
     def stop(self):
         if not self.stopping:self.stopping=True;self.stopped_at=self.clock()
@@ -252,8 +276,14 @@ class Loop:
                     self.failures+=1
                     delay=max(retry_after(error),min(300,2**min(self.failures,8)))
                     self.retry_at=now+delay+random.uniform(0,1)
+                    diagnostics={}
+                    if isinstance(error,sqlite3.Error):
+                        diagnostics=_index_storage(self.pending)
+                        sqlite_code=getattr(error,'sqlite_errorcode',None)
+                        if type(sqlite_code) is int:diagnostics['sqlite_errorcode']=sqlite_code
                     self.emit('delivery_retry',error_type=type(error).__name__,
-                              error_code=code,retry_seconds=self.retry_at-now)
+                              error_code=archive_index_code(error) or code,
+                              retry_seconds=self.retry_at-now,**diagnostics)
                 else:
                     self.emit('maintenance_retry',error_type=type(error).__name__,
                               error_code=code,retry_seconds=0)
@@ -261,6 +291,9 @@ class Loop:
                 if kind=='delivery':
                     self.pending.acknowledge(self.item)
                     self.on_delivery()
+                    if self._next_storage_report is None or now>=self._next_storage_report:
+                        self._next_storage_report=now+900
+                        self._report_storage('after_verified_delivery')
                     delivered=True
                     self.failures=0;self.retry_at=0
             if kind=='maintenance':

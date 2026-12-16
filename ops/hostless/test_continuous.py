@@ -362,6 +362,61 @@ class FairDriveExecutorTests(unittest.TestCase):
         self.operations.append((fn,args,future))
         return future
 
+    def test_sqlite_failure_has_safe_counters_and_preserves_delivery(self):
+        stats=self.pending.feed.index.storage_stats
+        stats.return_value={'main_bytes':91,'main_limit_bytes':100,'temp_bytes':20,
+                            'temp_free_bytes':True,'scratch_available_bytes':'private',
+                            'unexpected':123,'path':'private'}
+        self.loop.tick()
+        error=sqlite3.OperationalError('private')
+        error.sqlite_errorcode=sqlite3.SQLITE_FULL
+        self.operations[-1][2].set_exception(error)
+        with patch('continuous.random.uniform',return_value=0):
+            self.loop.tick()
+        self.loop.emit.assert_any_call('delivery_retry',error_type='OperationalError',
+            error_code='archive_index_storage_full',sqlite_errorcode=sqlite3.SQLITE_FULL,
+            main_bytes=91,main_limit_bytes=100,temp_bytes=20,retry_seconds=2)
+        self.assertNotIn('private',str(self.loop.emit.call_args_list))
+        self.pending.acknowledge.assert_not_called()
+        self.now=2
+        self.loop.tick()
+        self.assertEqual(self.operations[-1][1],(self.item,))
+        stats.side_effect=OSError('private')
+        error=sqlite3.OperationalError('private')
+        error.sqlite_errorcode=sqlite3.SQLITE_IOERR_WRITE
+        self.operations[-1][2].set_exception(error)
+        with patch('continuous.random.uniform',return_value=0):
+            self.loop.tick()
+        self.loop.emit.assert_any_call('delivery_retry',error_type='OperationalError',
+            error_code='archive_index_storage_io',sqlite_errorcode=sqlite3.SQLITE_IOERR_WRITE,
+            retry_seconds=4)
+        self.pending.acknowledge.assert_not_called()
+
+    def test_storage_sample_follows_bootstrap_first_ack_and_throttled_acks(self):
+        emit=Mock()
+        stats=self.pending.feed.index.storage_stats
+        stats.return_value={'main_bytes':42,'temp_limit_bytes':60,'other':123}
+        loop=Loop(schedule=self.loop.schedule,pending=self.pending,start=Mock(),deliver=Mock(),
+                  assemble=Mock(),guard=Mock(),emit=emit,limits=Limits(maintenance_seconds=3600),
+                  clock=lambda:self.now,can_admit=lambda *args:False)
+        self.addCleanup(loop.close)
+        loop.executor.shutdown()
+        loop.executor=self.loop.executor
+        emit.assert_called_once_with('index_storage_status',phase='after_bootstrap',
+                                     main_bytes=42,temp_limit_bytes=60)
+        emit.reset_mock()
+        stats.reset_mock()
+        loop.tick()
+        for instant in (0,1,899,900):
+            self.now=instant
+            self.operations[-1][2].set_result(None)
+            loop.tick()
+        self.assertEqual(self.pending.acknowledge.call_count,4)
+        self.assertEqual(stats.call_count,2)
+        self.assertEqual(sum(c.args==('index_storage_status',) for c in emit.call_args_list),2)
+        emit.assert_any_call('index_storage_status',phase='after_verified_delivery',
+                             main_bytes=42,temp_limit_bytes=60)
+
     def test_spool_identity_fault_defers_delivery_and_keeps_the_live_loop(self):
         self.pending.prepare.side_effect=[None,None,self.item]
         self.loop.assemble.side_effect=[ResultSpoolChanged('result_spool_changed_during_assembly'),None]
