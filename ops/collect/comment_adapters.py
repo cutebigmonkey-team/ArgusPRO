@@ -296,7 +296,40 @@ def social_public(post,cursor):
 
 from comment_public import remaining_public
 from comment_official import facebook,instagram,tiktok,threads,x,vk,ok
-ADAPTERS.update(facebook=facebook,instagram=instagram,tiktok=tiktok,threads=threads,x=x,vk=vk,ok=ok,max=remaining_public)
+
+
+def restricted(post,cursor):
+    """Explicit public-access limits; never invent empty successful collections."""
+    from comment_cloud import RESTRICTED_PLATFORMS
+    status,reason=RESTRICTED_PLATFORMS[post['platform']]
+    return result(status=status,reason=reason)
+
+
+def mailru_public(post,cursor):
+    """Mail.ru / news sites: Schema.org or WordPress only when publicly exposed."""
+    from comment_cloud import with_native_provider
+    from comment_public import fetch_page, payloads, structured_comments, answer as public_answer
+    u=urlsplit(post['url'])
+    host=(u.hostname or '').lower()
+    if u.scheme!='https' or not (host=='mail.ru' or host.endswith('.mail.ru')):
+        return result(status='unsupported',reason='invalid_mailru_url')
+    try:
+        wp=wordpress(post,cursor)
+        if wp.get('rows') or wp.get('status') in ('success','partial','forbidden','auth_required','rate_limited'):
+            return with_native_provider(wp)
+    except Exception:
+        pass
+    body,final,error=fetch_page(post['url'],{host,'mail.ru','www.mail.ru','news.mail.ru'})
+    if error:return with_native_provider(error)
+    rows=structured_comments(post,list(payloads(body)))
+    if rows:return with_native_provider(public_answer(rows,reason='mailru_public_schema'))
+    return with_native_provider(public_answer(status='partial',reason='mailru_public_comments_not_exposed'))
+
+
+ADAPTERS.update(
+    facebook=facebook,instagram=instagram,tiktok=tiktok,threads=threads,x=x,vk=vk,ok=ok,
+    max=remaining_public,whatsapp=restricted,rutube=restricted,mailru=mailru_public,
+)
 
 
 def collect(post,cursor=None):
@@ -310,7 +343,14 @@ def collect(post,cursor=None):
             u=urlsplit(post['url'])
             if u.scheme!='https' or u.hostname not in HOSTS[platform] or u.username or u.password or u.port:
                 return result(status='unsupported',reason='invalid_social_url')
-        return adapter(post,cursor)
+        native=adapter(post,cursor)
+        # Continuations stay on the native/official path; cloud escalation is for
+        # first-page public evidence only so Apify budget is not burned on paging.
+        if cursor:
+            from comment_cloud import with_native_provider
+            return with_native_provider(native)
+        from comment_cloud import collect_with_cloud
+        return collect_with_cloud(post,native)
     except urllib.error.HTTPError as e:
         retry=0
         headers=e.headers or {}

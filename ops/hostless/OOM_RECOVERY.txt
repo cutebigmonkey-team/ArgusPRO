@@ -1,0 +1,160 @@
+ARGUS Hostless OOM recovery candidate — 2026-11-10
+
+Status: local candidate only. No production resources changed, no deploy attempted,
+no source pushed. Dedicated branch recovery/hostless-oom-bounded-comments is
+prepared in /tmp/argus-oom-recovery-review. Original changes remain in the existing
+checkout. Existing checkout incident/hostless-recovery tracks the GitHub
+codex/hostless-production branch at 1b84bf744c56cd70aaec6ce88c76feb384202f3d.
+Active Hostless deployment is 6aed975964c49357d1a160bb / 4e0e00c44226aac6fbaba3e9d4baeb4e5d1b38ca.
+The worker.py, comments_store.py and feed_journal.py baseline implementations are
+identical between those two revisions. This patch does not include the existing
+branch's unrelated social-adapter changes.
+
+Evidence and scope
+------------------
+Kubernetes OOMKilled/137 is verified. Prior retained logs place repeated recent
+deaths after preflight and before scheduling. They cannot distinguish pending
+recovery, feed initialization/indexing, or comment synchronization. No production
+archive payload or production SQL session was available to the local profiler.
+Do not label the exact production allocation as proven.
+
+Measured local contributor: Comments.sync reads all comment_jobs post payloads,
+then retains all serialized upsert tuples and embedded comments until one bulk
+write. A synthetic 50,924-post / 1,317-source workload using real AnalyticsIndex
+and Comments code measured process peak 703660032 bytes (671.1 MiB) before,
+470482944 bytes (448.7 MiB) after. Savings: 222.4 MiB. First and restart sync both
+complete. The workload deliberately includes long unique Unicode/emoji text;
+production payload sizes are unknown. These are process measurements on Python
+3.15 and SQLite, not a Python 3.12 production container or total cgroup budget.
+The 319 MiB remaining process-budget margin is not proof of browser headroom.
+
+Patch
+-----
+Bound comment reads and serialized writes to 128 jobs. Keep the same transaction
+around the complete sync and update the fingerprint cache only after commit.
+Existing cursors/check times/status remain intact; URL changes use the original
+reset logic. Embedded comments are processed inside the same transaction.
+Reclaim temporary allocations before launching collection/comment children.
+Add payload-free RSS, process peak, cgroup current/peak/limit events around archive
+load, PostgreSQL connect/recovery, feed load, analytics, comments, collection,
+batch assembly and publication. Collection samples every 15 seconds include
+container child memory. Boundary samples can miss short transient peaks.
+
+Other paths inspected
+---------------------
+ScheduleStore.pending defaults to 16 MiB serialized results and loads payloads
+individually; each result is capped at 8 MiB, total spool at 48 MiB. Decoded JSON
+can consume more than serialized size; this patch adds assembly measurements
+rather than changing checkpoint semantics without evidence.
+runtime_pending is one package, capped at 32 MiB; deletion follows verified
+publication and schedule acknowledgement in one transaction. Startup recovery
+precedes FeedJournal construction. No deletion/reset/reformat is introduced.
+FeedJournal reloads the verified archive and builds AnalyticsIndex; feed replay
+retains decoded pages (up to 512), a remaining potential peak to profile.
+Collection uses six tasks and one LazyBrowser context gate. Contexts close in
+finally blocks; worker timeout kills/reaps the collection process group. Comment
+adapter subprocesses can overlap collection, so total child memory still needs
+a representative container measurement. No concurrency reduction is asserted as
+necessary without those measurements.
+
+Validation
+----------
+Updated validation: all 75 focused tests passed after isolating feedparser 6.0.12
+and sgmllib3k 1.0.0 in /tmp/argus-validation-deps. No production dependency was
+changed. Feedparser source was fetched from its upstream v6.0.12 Git tree and
+all 32 files verified against their Git blob SHA-1s; SGML source was obtained
+from the Deepin distribution source mirror and verified as blob
+88a02a307f4013abccb867cac97075e22acf06a5 (17,788 bytes).
+79 total tests attempted: 75 passed and four PostgreSQL tests skipped because
+no disposable PostgreSQL/psycopg environment exists here. Two new PostgreSQL
+checks exercise later-chunk rollback/cache integrity and restart cursor retention.
+The previous missing-feedparser failures are resolved.
+48-test focused persistence/index/publication subset passed separately.
+Existing tests cover durable pending results across restart, retained leases,
+archive idempotence, lost publication acknowledgement, cursor ordering, corrupt
+readback refusal and feed compaction. New tests cover rollback on chunk two,
+cache rollback, restart cursor preservation and changed URL behavior.
+Disposable PostgreSQL integration, real browser collection, full worker startup,
+and production-data memory tests remain required; SQLite is not their substitute.
+No new posts or production collection cycles are claimed from these tests.
+
+Additional bounded-process validation completed under prlimit --as=805306368:
+50,924 synthetic posts, 1,317 sources, process peak 470454272 bytes (448.7 MiB),
+remaining process-budget margin 319.3 MiB. RLIMIT_AS caps virtual address space
+per process; it is not an aggregate cgroup limit. No container-memory pass is
+claimed. Podman exists but cannot initialize its read-only runtime directory;
+cgroup controls are read-only and no network-enabled test runner was found.
+validate_oom_container.sh prepares the reproducible Python 3.12/disposable
+PostgreSQL checks and a Chromium-plus-profile run at 768 MiB, swap disabled,
+0.25 CPU and network disabled at runtime. It builds an existing test target
+locally, never exports/pushes an image, and requires 96 MiB total cgroup margin.
+This script has passed shell syntax validation only; its container runs have NOT
+been executed here. It does not substitute for an end-to-end worker cycle.
+
+Persistence review: no archive publisher, source cursor, scheduler acknowledgement,
+schema or pending-result deletion logic changed. Chunk reads/writes share one
+transaction; a failure rolls back earlier chunks and leaves the fingerprint
+cache untouched. Per-batch cursors now close even on executemany failure.
+PostgreSQL concurrency continues to rely on the existing archive-wide session
+lock and single worker replica. Archive/feed idempotence, corruption refusal,
+lost-ack recovery and checkpoint-after-readback tests passed in the local suite.
+
+Reproduce memory comparison (from repository root, dependencies installed):
+  git show 4e0e00c:ops/hostless/comments_store.py > /tmp/comments-baseline.py
+  python ops/hostless/profile_comments_memory.py --implementation /tmp/comments-baseline.py
+  python ops/hostless/profile_comments_memory.py
+Run each implementation in a fresh process. Use the production Python 3.12 image
+and an isolated, disposable PostgreSQL database before approving deployment.
+ARGUS_COMMENTS_TEST_DSN must point to database argus_comments_test; never production.
+
+Registry blocker
+----------------
+The three newer builds reach image export and layer push, then registry PUT
+upload commit returns 404. On November 6 the errors occur at 13:04:24,
+13:15:29, and 13:33:51 UTC. The last build exports layers in 2.3 seconds and
+fails about 1.1 seconds into pushing. Both layer and config upload commits have
+failed across the attempts. This proves the image-publication failure location,
+not why the registry rejects its upload session. Deployment metadata says only
+failureReason=Error. Current MCP offers no registry configuration/backend logs,
+image manifest sizes or digest inspection. No Docker executable is available
+locally. Do not claim image size, quota, expiry or repository configuration as
+the established cause. Provider investigation must correlate the deployment IDs
+and upload UUIDs with registry ingress/backend logs, project repository mapping,
+upload storage/session persistence and proxy routing. Inspect manifest/layer size
+there. No repeated deployment or paid resource is proposed.
+
+Procedure — only after explicit deployment approval
+--------------------------------------------------
+1. Complete missing Python 3.12, disposable PostgreSQL and browser tests. Profile
+   an isolated representative full worker cycle under a 768 MiB cgroup, including
+   restart recovery. Require substantial total-container headroom, not RSS alone.
+2. Obtain registry root-cause evidence and correction from Hostless before a
+   deployment retry. Do not change registry settings by guesswork.
+3. Review this patch and choose the exact GitHub production-branch commit. Review
+   the existing difference between active 4e0e00c and branch head 1b84bf7 separately.
+   Preserve one replica, existing database, Drive folder, environment and secrets.
+   Preserve the acknowledged archive and pending queues; no cursor reset/migration.
+4. Record restart baseline, active deployment/image, latest feed sequence and
+   archive pointer, pending counts and deployment configuration. Retain access to
+   the previous immutable image and archive objects; no data deletion is needed.
+5. After user approval, deploy exactly once on existing Hostless infrastructure.
+   GitHub remains source control; GitHub Actions is not the collection runtime.
+6. Inspect phase events to prove every startup phase completes. If another OOM
+   occurs, stop retries and investigate the last phase and cgroup measurements.
+7. Observe at least three complete publication cycles and a sustained window:
+   stable restart count, verified archive delivery, increasing feed sequence,
+   new canonical post IDs visible in ARGUS, falling overdue/pending counts, and
+   memory headroom including browser children. Check timestamps and IDs, not just
+   RUNNING/Ready or an unchanged archive count. The 300-second target alone is
+   not sufficient: earlier successful cycles took 504–567 seconds.
+
+Rollback — also requires production approval
+-------------------------------------------
+Stop a failing candidate through Hostless's deployment controls; ensure it no
+longer holds the writer session before starting another instance. Restore the
+previous retained deployment/image 6aed975964c49357d1a160bb if necessary. That image
+has a known OOM problem, so rollback restores code compatibility, not collection
+health. Never restore old database/Drive state, move feed heads backward, reset
+cursors or delete pending results. The candidate changes no schemas or archive
+formats; committed chunks remain part of the original all-or-nothing transaction.
+Retry from acknowledged state and inspect pending recovery after any interruption.

@@ -14,6 +14,7 @@ std::unique_ptr<PlatformAdapter> makeOkAdapter()
     spec.scrollPauseMs = 1500;
     spec.extractionExpression = R"JS((()=>{
   const rows = [];
+  const groupFromPath = (location.pathname.match(/\/group\/(\d+)/) || [])[1] || '';
   for (const card of document.querySelectorAll('[data-feed-id],.feed-w,.group-feed_w,article')) {
     if (!card.hasAttribute('data-feed-id') && (card.closest('[data-feed-id]') || card.querySelector('[data-feed-id]'))) continue;
     let ctx = {};
@@ -25,9 +26,11 @@ std::unique_ptr<PlatformAdapter> makeOkAdapter()
     const text = card.querySelector('.media-text_cnt,.media-text,.topic-text_content,.media-text-i,.feed-text');
     const author = card.querySelector('.feed-header a[href],.feed_author a[href],.feed_ava a[href]');
     const images = card.querySelectorAll('.media-block img[src],.photo-collage img[src],.media-photos img[src],a[href*="/topic/"] img[src]');
+    const owner = String(ctx.ownerContentId || groupFromPath || '');
+    const friendsOnly = ctx.isFriendsOnly === true;
     rows.push({url:link?.href || '',ownerUrl:author?.href || '', pageUrl:location.href,
-      groupId:ctx.feedLocation==='GROUP' && ctx.feedId===card.dataset.feedId && topic && ctx.isFriendsOnly===false ? String(ctx.ownerContentId||'') : '',
-      privateCard:ctx.isFriendsOnly===true, text:(text?.innerText||'').trim(),
+      groupId:friendsOnly ? '' : owner,
+      privateCard:friendsOnly, text:(text?.innerText||'').trim(),
       publishedAt:stamp?.getAttribute('datetime')||stamp?.dataset.ts||stamp?.dataset.time||stamp?.dataset.date||'',
       images:Array.from(images,n=>n.src), videos:Array.from(card.querySelectorAll('video[src],video[poster]'),n=>n.currentSrc||n.src||n.poster)});
   }

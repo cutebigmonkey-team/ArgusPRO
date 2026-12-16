@@ -1,0 +1,61 @@
+{
+  "at": "2026-11-13T14:39:23.796318+00:00",
+  "release_status": "NO_GO",
+  "production_modified": false,
+  "hostless": {
+    "total": 114,
+    "passed": 107,
+    "skipped": 7,
+    "status": "TESTED",
+    "log_sha256": "2b961e8d102b6de5847e82c890e0070e89a2a317d8ceb9900cfcbe3453e3b8b1"
+  },
+  "drive_available": {
+    "total": 91,
+    "passed": 91,
+    "skipped": 0,
+    "status": "TESTED",
+    "log_sha256": "044b447fa0ea13661ec8fcafa53ea0e9857e982308314f73c17a7ac20e1b68ba"
+  },
+  "collector_focused": {
+    "total": 32,
+    "skipped": 1,
+    "status": "TESTED",
+    "log_sha256": "f067be8facc70e0d4668a83d093580c13be8b509294a5d71212aeae6b3a84991"
+  },
+  "frontend": {
+    "test_cases": 30,
+    "status": "TESTED",
+    "wasm_build": "BLOCKED",
+    "real_browser_rendering": "NOT_VERIFIED",
+    "log_sha256": "eebe82edde2bc2e7d56ea97c7e28999db6f76cd1b41a2ba94e1581ac542135c9"
+  },
+  "full_drive_suite": "UNPASSED: test_x_delivery requires unavailable Playwright",
+  "full_collector_suite": "UNPASSED: unavailable dependencies and bounded async test timeouts; see collector-suite.json from earlier session pass",
+  "postgresql_integration": "BLOCKED: seven skipped cases, not passed",
+  "container_resources": "BLOCKED: newuidmap: write to uid_map failed: Operation not permitted",
+  "archive_scale": {
+    "seed_posts": 50924,
+    "new_posts": 200,
+    "all_seed_records_preserved": true,
+    "peak_sampled_rss_bytes": 77750272,
+    "process_peak_bytes": 77524992,
+    "scope": "OFFLINE synthetic archive with real normalization/journal/compaction; file-backed Drive fixture",
+    "container_gate": "NOT_VERIFIED"
+  },
+  "live_platforms": "NOT_VERIFIED",
+  "real_google_drive_persistence": "NOT_VERIFIED",
+  "fixture_sql_drive_api_trace": "TESTED",
+  "remaining_limits": [
+    "8 MiB source transport: oversized results explicitly rejected without cursor advancement; arbitrary payload preservation is not implemented",
+    "existing snapshot format supports 16 x 8 MiB parts",
+    "actual Hostless image/limits and source registry unavailable",
+    "C++/WASM and pinned image must be rebuilt and verified",
+    "Immutable cursor metadata pages are compacted but not garbage-collected; real Drive quota/retention gate required",
+    "Insertion ledger records observed durable readback; first-ever visibility time after lost SQL acknowledgement is not recoverable without provider evidence"
+  ],
+  "versions": {
+    "python_local": "3.15.0",
+    "python_image": "3.12",
+    "node": "24.22.3"
+  }
+}

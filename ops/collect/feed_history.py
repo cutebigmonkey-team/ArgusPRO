@@ -1,13 +1,94 @@
 """Refresh the head and resume same-site RSS/Atom continuations after archive acknowledgement."""
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import feedparser
+import re
 import time
 
 from crawl_common import CrawlState
 from run import error_code, feed_entries, now
 from source_health import instant
+
+
+_FINANCE_HOME='https://finance.mail.ru/'
+_FINANCE_NEWS='https://finance.mail.ru/news/'
+_FINANCE_DISCOVERY_TTL=timedelta(minutes=30)
+_FINANCE_ARTICLE=re.compile(r'/article/[a-z0-9_-]+-\d{6,12}/?\Z')
+
+
+def _finance_dated_cards(soup, page_url, now_utc, items, conflicts):
+    for t in soup.select('time[datetime]'):
+        try:published=datetime.fromisoformat(t['datetime'].replace('Z','+00:00'))
+        except (ValueError,OverflowError):continue
+        if published.utcoffset() is None or published>now_utc:continue
+        # Time and link must belong to the same smallest unambiguous card.
+        # Never bind a listing timestamp to an adjacent or recommended link.
+        for count,node in enumerate(t.parents):
+            if count>=6 or node.name in ('main','html','body') or len(node.select('time[datetime]'))!=1:break
+            links={}
+            for a in node.select('a[href]'):
+                headline=a.get_text(' ',strip=True)
+                try:url=urlsplit(urljoin(page_url,a['href']))
+                except ValueError:continue
+                if (url.scheme,url.netloc)!=('https','finance.mail.ru') or not _FINANCE_ARTICLE.fullmatch(url.path):continue
+                permalink=_FINANCE_HOME.rstrip('/')+url.path.rstrip('/')+'/'
+                links.setdefault(permalink,'')
+                if len(headline)>len(links[permalink]):links[permalink]=headline
+            if not links:continue
+            if len(links)!=1:break
+            permalink,headline=next(iter(links.items()))
+            if not headline:continue
+            prior=items.get(permalink)
+            if prior and prior[0]!=published:conflicts.add(permalink)
+            else:items[permalink]=(published,headline)
+            break
+
+
+def finance_mail_head(crawl, previous, cutoff, deadline):
+    """Use publisher-dated article cards, not a pinned or undated homepage link."""
+    from bs4 import BeautifulSoup
+    from article_enrichment import row_post
+    from candidate_audit import publisher_candidate,sample_candidates
+    # Cache only the fixed, same-source link after a successful listing poll
+    # has reached its durable cursor. This is not a cache of articles or policy.
+    discovered=previous.get('finance_news_link_verified_at') if previous.get('url')==_FINANCE_HOME else None
+    reuse=False
+    try:
+        if isinstance(discovered,str):
+            age=datetime.now(timezone.utc)-datetime.fromisoformat(discovered.replace('Z','+00:00'))
+            reuse=timedelta(0)<=age<_FINANCE_DISCOVERY_TTL
+    except (ValueError,TypeError,OverflowError):
+        pass
+    home_soup=None
+    if not reuse:
+        home,final=crawl.read(_FINANCE_HOME)
+        if final!=_FINANCE_HOME or time.monotonic()>=deadline:return None
+        home_soup=BeautifulSoup(home,'html.parser')
+        if not any(urljoin(final,a['href'])==_FINANCE_NEWS for a in home_soup.select('a[href]')):
+            return None
+        discovered=now()
+    if time.monotonic()>=deadline:return None
+    body,final=crawl.read(_FINANCE_NEWS)
+    if final!=_FINANCE_NEWS:return None
+    now_utc=datetime.now(timezone.utc)
+    items={};conflicts=set();soup=BeautifulSoup(body,'html.parser')
+    if home_soup is not None:
+        _finance_dated_cards(home_soup,_FINANCE_HOME,now_utc,items,conflicts)
+    _finance_dated_cards(soup,final,now_utc,items,conflicts)
+    for url in conflicts:items.pop(url,None)
+    if not items:return None
+    ordered=sorted(items.items(),key=lambda r:(r[1][0],r[0]),reverse=True)
+    fresh=[row_post(crawl.source,{'url':url,'text':headline,'published_at':stamp.isoformat(),
+                'capture_mode':'public_article_excerpt'})
+           for url,(stamp,headline) in ordered if stamp>=cutoff][:crawl.limit]
+    status='ok' if fresh else 'no_new_posts'
+    evidence=sample_candidates([publisher_candidate('mailru',url,stamp.isoformat())
+               for url,(stamp,_headline) in ordered])
+    update={**previous,'url':_FINANCE_HOME,'updated_at':now(),
+            'finance_news_link_verified_at':discovered}
+    return fresh,status,[{'tool':'publisher_dated_headlines','status':status,'posts':len(fresh),
+                         'publisher_sample':evidence,'discovered_links':len(items)}],update
 
 
 def backfill_article(source):
@@ -109,10 +190,18 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     crawl = CrawlState(source, max_posts, max_pages)
     deadline=time.monotonic()+seconds
     pending = list(previous.get('pending', []))
+    deferred = []
+    gone = 0
     visited = set()
     items = {}
     pages = []
     samples = []
+    observations={}
+    embeds={}
+    if source.get('_embed_profiles'):
+        from syndication_feed import editorial_feed
+        from publisher_syndication import _profiles,extract
+        if editorial_feed(source):embeds=_profiles(source['_embed_profiles'])
     cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours) if window_hours else datetime.min.replace(tzinfo=timezone.utc)
     status = 'ok'
     head = source['url']
@@ -124,6 +213,17 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
     if conditional:crawl.conditional[head]=conditional
     from news_sitemap import declared,collect as sitemap_posts
     crawl.robots_allowed(head)
+    if source['platform']=='mailru' and head==_FINANCE_HOME and window_hours and max_pages>=2:
+        try:
+            finance_result=finance_mail_head(crawl,previous,cutoff,deadline)
+            if finance_result is not None:return finance_result
+        except Exception as exc:
+            code=error_code(exc)
+            if not isinstance(exc,(ValueError,TimeoutError)) and not hasattr(exc,'reason'):raise
+            if crawl.stopped:
+                return [],code,[{'tool':'publisher_dated_headlines','status':code,'posts':0}],None
+        # Ordinary origin-checked feed/sitemap recovery remains available for
+        # a missing or changed listing, within this same request budget.
     explicit_feed = any(ref.get('kind') == 'discovered_public_feed' for ref in source.get('references', []))
     from import_sheet import is_operator_source
     from urllib.parse import urlsplit
@@ -187,6 +287,29 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                         if link.get('rel') == 'next' and link.get('href')][:1]
             fresh = [p for p in rows if not p.get('published_at') or instant(p['published_at']) >= cutoff]
             items.update((p['canonical_key'], p) for p in fresh)
+            # Reuse only the signed-off public newsroom response. No social
+            # request or extra lease, no independent profile check credited.
+            if embeds and len(items)<max_posts and time.monotonic()<deadline:
+                pages_to_read=[(body,final)] if not parsed.version else []
+                if parsed.version:
+                    for entry in parsed.entries[:30]:
+                        link=urljoin(final,entry.get('link') or '')
+                        if not entry.get('link') or not crawl.allowed(link):continue
+                        content=entry.get('content')
+                        blocks=[c.get('value') for c in content[:2] if isinstance(c,dict)] if isinstance(content,list) else []
+                        for block in blocks[:2]+[entry.get('summary')]:
+                            if isinstance(block,str) and 0<len(block)<=200000 and '<' in block:
+                                pages_to_read.append((block,link))
+                for raw,link in pages_to_read:
+                    if time.monotonic()>=deadline or len(observations)>=max_posts:break
+                    try:
+                        extra=extract(raw,link,embeds,indexed=True)
+                    except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
+                        continue
+                    for p in extra:
+                        if len(observations)>=max_posts:break
+                        if p.get('published_at') and instant(p['published_at'])<cutoff:continue
+                        observations.setdefault(p['canonical_key'],p)
             from candidate_audit import reject
             for row in rows:
                 if row.get('published_at') and instant(row['published_at'])<cutoff:
@@ -202,7 +325,7 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 if crawl.allowed(link) and link not in visited and link not in queued:
                     pending.append(link)
                     queued.add(link)
-            if len(pending) > 2048:
+            if len(pending)+len(deferred) > 2048:
                 # Keep the last committed frontier and retry. Never truncate unseen work.
                 return list(items.values()), 'feed_continuation_overflow', [
                     {'tool':'public_feed_history','status':'feed_continuation_overflow','posts':len(items)}], None
@@ -211,8 +334,20 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                 if index: pending.append(url)
                 break
         except Exception as error:
-            status = error_code(error)
+            code = error_code(error)
+            # A missing continuation is not a failure of the live feed.
+            # Retain a 404 for another pass, retire only an explicit Gone.
+            if (index and code in ('http_404','http_410') and not crawl.stopped
+                    and not (getattr(error,'headers',None) or {}).get('Retry-After')
+                    and pending and pending[0]==url):
+                pending.pop(0)
+                visited.add(url)
+                if code=='http_404':deferred.append(url)
+                else:gone+=1
+                continue
+            status = code
             break
+    pending.extend(deferred)
     if status == 'ok' and not items:
         status = 'no_new_posts'
     checkpoint = {'url':head, 'pending':pending, 'updated_at':now()} if pages else None
@@ -223,4 +358,14 @@ def collect(source, previous, *, window_hours=48, max_pages=3, max_posts=1000, s
                'raw_rows':crawl.exclusions['raw_input'],'publisher_sample':samples,
                'rejected_rows':{k:v for k,v in crawl.exclusions.items() if k!='raw_input' and v},
                'remaining_pages':len(pending)}
-    return list(items.values()), status, [attempt], checkpoint
+    if deferred or gone:
+        attempt.update(deferred_missing_pages=len(deferred),gone_pages=gone)
+    # Only the feed owns its checkpoint and page budget. Prefer all of its
+    # articles over observations, including on later continuation pages.
+    output=list(items.values())
+    if observations and len(output)<max_posts:
+        extra=list(observations.values())[:max_posts-len(output)]
+        output.extend(extra)
+        return output,status,[attempt,{'tool':'publisher_embed','status':'ok','posts':len(extra),
+                                      'keys':[p['canonical_key'] for p in extra]}],checkpoint
+    return output, status, [attempt], checkpoint

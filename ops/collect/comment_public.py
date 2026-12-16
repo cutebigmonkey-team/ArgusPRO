@@ -70,6 +70,24 @@ def init_json(body,name):
     except ValueError:return {}
 
 
+def telegram_discussion_count(soup, target):
+    """Bind the widget initialization to the exact public discussion, never user text."""
+    headers = soup.select('.tgme_post_discussion_header a[href]', limit=2)
+    if len(headers) != 1 or telegram_target(headers[0]['href']) != target:
+        return None
+    counts = set()
+    for script in soup.select('script:not([src])', limit=24):
+        value = script.string
+        if not value or len(value) > 120000 or 'TWidgetDiscussion.init' not in value:
+            continue
+        if script.find_parent(class_='tgme_widget_message'):
+            continue
+        count = init_json(value, 'TWidgetDiscussion').get('comments_cnt')
+        if type(count) is int and 0 <= count <= 9007199254740991:
+            counts.add(count)
+    return counts.pop() if len(counts) == 1 else None
+
+
 def telegram_html(body,target,*,fragment=False):
     soup=BeautifulSoup(body,'html.parser')
     if not fragment:
@@ -99,7 +117,12 @@ def telegram_html(body,target,*,fragment=False):
     more=soup.select_one('.js-messages_more[data-before]')
     before=more.get('data-before') if more else None
     if before and not re.fullmatch(r'\d+',before):before=None
-    if rows:return answer(rows.values(),reason='telegram_public_discussion',cursor={'before':before} if before else None)
+    if rows:
+        count = None if fragment else telegram_discussion_count(soup, target)
+        if count is not None and count >= len(rows):
+            for row in rows.values():
+                row['post_comments_count'] = count
+        return answer(rows.values(),reason='telegram_public_discussion',cursor={'before':before} if before else None)
     empty=soup.select_one('.tme_no_messages_found,.tgme_widget_message_error')
     message=empty.get_text(' ',strip=True).lower() if empty else ''
     if any(v in message for v in ('open telegram','not available','violated','not found')):
@@ -150,29 +173,46 @@ def telegram_public(post,cursor):
 
 
 def threads_code(url):
-    u=urlsplit(url)
-    if u.scheme!='https' or u.hostname not in THREAD_HOSTS:return None
+    if not isinstance(url,str):return None
+    try:u=urlsplit(url)
+    except ValueError:return None
+    if u.scheme!='https' or u.netloc.lower() not in THREAD_HOSTS:return None
     match=re.fullmatch(r'/@([\w.]{1,64})/post/([\w-]{1,64})(?:/media)?/?',u.path,re.ASCII)
     return match if match else None
+
+
+def _threads_id(code):
+    result=0
+    for ch in code:result=result*64+'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.index(ch)
+    return str(result)
 
 
 def threads_payloads(post,documents):
     match=threads_code(post['url'])
     if not match:return answer(status='unsupported',reason='invalid_threads_url')
-    code=match[2];root_id=0
-    for ch in code:root_id=root_id*64+'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.index(ch)
-    root_id=str(root_id)
+    code=match[2];root_id=_threads_id(code)
     nodes=[n for doc in documents for n in walk(doc)]
     def identity(node):return str(node.get('pk') or node.get('id') or '').split('_')[0]
-    roots=[n for n in nodes if n.get('code')==code or identity(n)==root_id]
+    def public(node):
+        return (isinstance(node,dict) and node.get('public') is not False and not node.get('isPrivate')
+                and not node.get('is_private') and not node.get('is_removed'))
+    def is_root(node):
+        if not public(node):return False
+        owner=(node.get('user') or {}).get('username') if isinstance(node.get('user'),dict) else None
+        if owner and str(owner).lower()!=match[1].lower():return False
+        return ((node.get('code')==code or identity(node)==root_id)
+                and identity(node) in ('',root_id) and node.get('code') in (None,code))
     # Cross-check shortcode and numeric identity, then only descend into replies.
-    roots=[n for n in roots if not n.get('code') or n['code']==code]
-    if not roots:return answer(status='failed',reason='threads_post_not_verified')
+    roots=[n for n in nodes if is_root(n)]
     rows={};verified=False;more=False;unavailable=False;reported=[]
     def add(node,parent=None):
-        ident=identity(node);short=node.get('code');user=node.get('user') or {};owner=user.get('username')
-        text=(node.get('caption') or {}).get('text')
-        if ident==root_id or not re.fullmatch(r'\d+',ident) or not isinstance(text,str) or not text.strip():return
+        if not public(node) or len(rows)>=200:return
+        ident=identity(node);short=node.get('code');user=node.get('user');caption=node.get('caption')
+        if not isinstance(user,dict) or not isinstance(caption,dict):return
+        owner=user.get('username');text=caption.get('text')
+        if ident==root_id or short==code or not re.fullmatch(r'\d+',ident) or not isinstance(text,str) or not text.strip():return
+        info=node.get('text_post_app_info')
+        if isinstance(info,dict) and info.get('reply_to_id') is not None and str(info['reply_to_id']).split('_')[0]!=parent:return
         if not isinstance(short,str) or not re.fullmatch(r'[\w-]+',short,re.ASCII) or not isinstance(owner,str) or not re.fullmatch(r'[\w.]+',owner,re.ASCII):return
         rows[ident]=dict(id=ident,parent_id=parent if parent and parent!=root_id else None,text=text,author=owner,
             published_at=node.get('taken_at'),likes=node.get('like_count'),url='https://www.threads.com/@'+owner+'/post/'+short)
@@ -182,17 +222,20 @@ def threads_payloads(post,documents):
         if (value.get('page_info') or {}).get('has_next_page'):more=True
         for edge in value.get('edges') or []:
             node=edge.get('node',{}) if isinstance(edge,dict) else {}
+            if not public(node):continue
             candidate=node.get('post',node)
-            if isinstance(candidate,dict):
+            if public(candidate):
                 add(candidate,parent)
                 info=candidate.get('text_post_app_info') or {}
-                connection(info.get('direct_replies'),identity(candidate),depth+1)
+                if identity(candidate) in rows and isinstance(info,dict):
+                    connection(info.get('direct_replies'),identity(candidate),depth+1)
                 # Newer SSR connections wrap each reply chain in posts.edges.
                 connection(node.get('posts'),parent,depth+1)
                 if isinstance(node.get('thread'),dict):connection(node['thread'].get('posts'),parent,depth+1)
             if len(rows)>=200:more=True;break
     for root in roots:
         info=root.get('text_post_app_info') or {}
+        if not isinstance(info,dict):continue
         if type(info.get('direct_reply_count')) is int:reported.append(info['direct_reply_count'])
         unavailable|=bool(info.get('has_unavailable_replies'))
         for field in ('direct_replies','pinned_replies'):
@@ -203,13 +246,34 @@ def threads_payloads(post,documents):
         items=node.get('thread_items')
         if not isinstance(items,list):continue
         chain=[i.get('post',{}) for i in items if isinstance(i,dict)]
-        start=next((i for i,p in enumerate(chain) if p.get('code')==code or identity(p)==root_id),None)
+        start=next((i for i,p in enumerate(chain) if is_root(p)),None)
         if start is None:continue
         parent=root_id
         for p in chain[start+1:]:
-            if (p.get('text_post_app_info') or {}).get('reply_to_author'):
-                add(p,parent);parent=identity(p)
+            if not public(p) or not isinstance(p.get('text_post_app_info'),dict):break
+            if not p['text_post_app_info'].get('reply_to_author'):break
+            add(p,parent)
+            if identity(p) not in rows:break
+            parent=identity(p)
+    # Some responses carry separate reply records. Never infer a relationship
+    # from the author's name, the order of records or a nearby recommendation.
+    for node in nodes:
+        if len(rows)>=200:break
+        if not public(node):continue
+        info=node.get('text_post_app_info')
+        if roots and isinstance(info,dict) and str(info.get('reply_to_id','')).split('_')[0]==root_id:
+            add(node,root_id)
+        if node.get('@type')!='Comment':continue
+        linked=node.get('parentItem')
+        parent=threads_code(linked.get('url') if isinstance(linked,dict) else linked)
+        own=threads_code(node.get('url'));body=node.get('text')
+        if (not parent or parent[1].lower()!=match[1].lower() or parent[2]!=code or not own
+                or not isinstance(body,str) or not body.strip() or _threads_id(own[2])==root_id):continue
+        ident=_threads_id(own[2])
+        rows.setdefault(ident,dict(id=ident,parent_id=None,text=body.strip(),author=own[1],
+            published_at=node.get('datePublished'),url='https://www.threads.com/@'+own[1]+'/post/'+own[2]))
     if rows:return answer(list(rows.values())[:200],reason='threads_public_replies')
+    if not roots:return answer(status='failed',reason='threads_post_not_verified')
     if verified and reported and max(reported)==0 and not more and not unavailable:return answer(status='success',reason='no_comments')
     return answer(status='partial' if verified else 'failed',reason='threads_replies_not_exposed')
 
@@ -221,7 +285,7 @@ def threads_public(post,cursor):
     body,final,error=fetch_page(url,THREAD_HOSTS,crawler=True)
     if error:return error
     target=threads_code(final)
-    if not target or target[2]!=match[2]:return answer(status='failed',reason='discussion_post_mismatch')
+    if not target or target[1].lower()!=match[1].lower() or target[2]!=match[2]:return answer(status='failed',reason='discussion_post_mismatch')
     return threads_payloads(post,payloads(body))
 
 

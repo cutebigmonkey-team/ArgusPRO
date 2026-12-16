@@ -1,0 +1,213 @@
+ARGUS archive-scale recovery — 2026-11-10
+
+OVERALL: NO-GO FOR PRODUCTION DEPLOYMENT.
+Code/integration gates 1–7 PASS in isolated full-scale synthetic tests.
+Gate 8 FAILS: Hostless registry upload-commit HTTP 404 is unresolved.
+No merge, production deployment, restart, source/cursor reset, archive deletion,
+paid resource increase or legacy collector activation was performed.
+
+Review code commit: b980eef (parent 9598259, original PR #60 recovery patch).
+Branch: recovery/hostless-oom-bounded-comments; PR #60 targets
+codex/hostless-production. This is source for review, not rollout approval.
+
+Measured accepted runs
+----------------------
+Both use Python 3.12.16, at least 50,924 initial archive posts, 1,317 synthetic
+configured sources, real PostgreSQL and Chromium, 768 MiB aggregate cgroup limit,
+zero swap, CPU 25000/100000 (0.25 CPU), runtime networking disabled and no
+production credentials/data. Both contain the exact same application bytes.
+
+Case                Peak bytes    Peak MiB  Headroom bytes  Headroom MiB
+Large content       652263424     622.05    153042944       145.95
+Large publication   614752256     586.27    190554112       181.73
+Required ceiling:   704643072     672.00; minimum headroom 100663296 (96 MiB).
+
+Large content: five repetitions of unique Unicode/emoji article text per seeded
+post, plus the real 200-post collection/publication cycle. Journal page: 8,521,908
+bytes. Large publication: two actual parsed RSS results totaling approximately
+11.6 MB; normalized journal pages are 20,860,966 and 2,207,478 bytes. Each is below
+the unchanged 20,971,520-byte (20 MiB) storage cap; no limit was raised.
+
+Both runs end with 51,124 unique archive IDs, 200 new posts, feed sequence 200,
+two acknowledged source checkpoints and zero SQL pending packages/results.
+Both exit 0 with OOMKilled=false. memory.events max/oom/oom_kill remain zero;
+no live browser processes remain and context cleanup records closed=true,
+contexts=0. The successful 5,000-post and original component suites were reused,
+not unnecessarily rerun.
+
+Acceptance criteria
+--------------------
+1. Full-scale archive startup under 768 MiB: PASS, both accepted cases.
+2. Scheduler and collectors: PASS, two enabled fixture RSS sources out of the
+   1,317 registered synthetic catalog; 100 real parsed posts per source. This is
+   not a claim of live platform coverage or collection from 1,317 enabled feeds.
+3. Large publication persistence: PASS, actual PostgreSQL source results and one
+   pending ZIP package persist across immediate process exits/reconnections.
+4. Journal output cap: PASS, actual normalized serialized byte-size batching,
+   verified multi-page publication with one final head transition.
+5. Interrupted persistence/checkpoints: PASS, lost durable head acknowledgement
+   preserves SQL pending work without advancing checkpoints; failure after SQL
+   acknowledgement writes but before commit rolls back source completion and
+   pending deletion. Later-page upload failure is also covered by a focused
+   publication test: no visible head/cursor, followed by successful retry.
+6. Restart and duplicate-free replay: PASS, startup recovery before feed loading,
+   replay without added IDs/sequence change or cursor regression, compaction and
+   a genuinely fresh post-compaction process all verify the complete archive.
+7. No OOM: PASS, both complete accepted runs, including all children, PostgreSQL,
+   application scratch space, remaining file cache/shared memory; >=96 MiB margin.
+8. Hostless registry blocker resolved: FAIL. Supported read-only provider
+   diagnostics reconfirm upload-commit 404; no confirmed configuration repair.
+
+Implementation and allocation analysis
+---------------------------------------
+- Partitioned loading formerly retained an archive-sized bytearray, a whole JSON
+  Unicode document and decoded objects together. read_parts now checks each
+  immutable part and the complete digest into disposable disk, then streams
+  decoding one array item at a time. Legacy single-object snapshots also decode
+  incrementally. Duplicate JSON keys/trailing data are rejected.
+- Identical text/content values share one immutable Python string, preserving
+  both existing wire fields. Field keys and repeated metadata are shared through
+  bounded caches. No historical values, identities or source cursors are removed.
+- Analytics keeps a compact immutable contribution tuple per ID rather than a
+  dictionary/full body. Repeated source/day dimensions share bounded cached
+  strings. Existing aggregates no longer allocate/discard five new Counter
+  objects on every contribution, and normalization is performed once.
+- Recovery releases discarded allocation arenas before feed/index reconstruction.
+  Existing bounded 128-job comments reads/writes remain intact. There is no new
+  database schema, migration, cursor rule or acknowledgement deletion condition.
+- Journal replay keeps verified reverse-chain pages on disposable disk and
+  reconstructs one page at a time, rather than retaining up to 512 decoded pages.
+- Compaction writes canonical UTF-8 JSON to a temporary file and uploads existing
+  bounded immutable parts. It compares independent readback one row at a time,
+  without constructing a second archive. Existing part/count/hash checks remain.
+- Normalization carries both text and content plus archive metadata; raw spool
+  size therefore did not bound final journal size. The writer now accounts for
+  each normalized row's exact encoded bytes, commas, metadata and previous-head
+  envelope. Every bounded immutable page is independently read back before one
+  atomic final HEAD publication. No intermediate head is exposed; a partial
+  upload can be retried from pending data, with unused objects harmlessly retained.
+  A single object/envelope that cannot fit is rejected without acknowledging it.
+- The cache takes its acknowledged values only after remote row equality, SHA,
+  sequence and head readback checks. Package identity and insertion deltas are
+  available across every page; lost final acknowledgement replays the entire
+  verified chain, so scheduler checkpoints never precede complete persistence.
+
+Storage constraints and architecture
+--------------------------------------
+The existing Drive archive/page formats, 20 MiB JSON cap, 8 MiB parts and 16-part
+archive bound remain. One decoded serving archive working set and lightweight
+identity/analytics indexes still scale with archive cardinality. This is bounded
+transient processing at the tested scale, not a claim of constant-memory operation
+for unlimited future history. Future archive growth beyond existing limits needs
+its own disk-index/sharding design and review; no historical deletion is proposed.
+No frontend protocol, production PostgreSQL identity, source registry, checkpoints,
+pending schema or writer ownership setting changes. Rollback keeps current data.
+
+Test model and transparent failed attempts
+------------------------------------------
+The remote Drive test store is disk-backed for durability across test processes.
+A normal local file store accumulated every simulated remote archive version in
+its page cache and late runs exceeded the margin despite no OOM kills. Those
+attempts remain in the evidence directory; they are not presented as passes.
+
+The accepted store fsyncs and advises POSIX_FADV_DONTNEED only for its own object
+files after reads/writes. Bytes remain available; no global cache drop or host
+setting is used. This models remote Drive rather than an additional local
+archive-storage service. Seed input files are scratch and are removed after
+archival, as real worker TemporaryDirectory files are. All actual cgroup memory,
+including PostgreSQL, scratch buffers and remaining file cache, is still measured.
+For example the accepted content run records 305 MB of file cache at a resource
+boundary, rather than excluding file memory from its reported peak.
+
+Earlier fixture issues are retained: a wall-clock due-time assertion was made
+deterministic; restart checks now use separate processes rather than hold both
+worker caches; an async render/close race failed the first large-publication
+cleanup check. A render-ready event fixes that test-only race, and collector
+subprocess exit codes are now checked explicitly. The large-content run passed
+with a clean collector log and its valid browser cleanup record; it was not
+repeated. The corrected large-publication run passed independently.
+
+Final regression checks: 76 Drive tests and 11 worker tests PASS in Python 3.12;
+39 focused checks PASS locally. The broad host-side suite initially lacked
+Playwright and the new analytics test initially had an indentation error; both
+are corrected/covered by the final dependency-complete container run. No failing
+run is silently counted as successful. PostgreSQL is disposable localhost-only;
+these are client/worker process interruption tests, not database power-loss tests.
+The infinite supervisor, real platform/OAuth availability, final production image
+push, sustained cloud operation and actual future production payloads are not
+proven by offline fixtures. Review final-image required build stages at rollout.
+
+Hostless investigation and smallest supported next step
+--------------------------------------------------------
+Read-only MCP diagnostics show the existing FREE worker argus-collectors-v2 still
+uses Docker, ops/hostless/Dockerfile, root context, one replica, maxMemory=768,
+maxCpu=0.25, autoDeployOnPush=false, active deployment 6aed975964c49357d1a160bb
+(commit 4e0e00c44226aac6fbaba3e9d4baeb4e5d1b38ca). No provider setting changed.
+At 16:00:42 UTC: not Ready, 90 restarts, last Error/137 at 15:52:45 UTC. Earlier
+retained evidence explicitly identifies OOMKilled. Fresh publication is unverified.
+
+Latest failed deployment 6aedd679971e8d22b0ffb598 completes Docker stages/export,
+then fails committing a layer upload with HTTP 404 at 2026-11-06 13:33:51 UTC:
+upload UUID d79d4090-f89a-4d21-8a08-fa4a945628c3, digest
+7b523b5a63241bee0ac926b0a35fdda18b21601fe6993fb9c7194bd20ec3c20e.
+Previous attempts also failed config/layer commits. Signed upload state is omitted.
+
+Available MCP tools provide deployment metadata, build/runtime logs and lifecycle
+health, not registry ingress/backend/session configuration or repair operations.
+Official documented Dockerfile/context/build-size settings do not expose a
+registry upload-session override. No evidence supports changing build commands,
+image size, resources or builder as a fix. No repeated deployment was attempted.
+
+The smallest supported correction remains provider confirmation/repair of the
+existing registry upload path. Correlate the UUID/time with registry/ingress
+responses, upload Location handling, repository mapping, routing, shared upload
+storage and signing/session continuity. Those are investigation targets, not
+established causes. No provider message was sent. Do not migrate registry, delete
+registry storage, bypass required build checks or provision paid resources.
+References:
+https://docs.hostless.cloud/app/configurations
+https://docs.hostless.cloud/app/buildconfig
+https://docs.hostless.cloud/app/hostlessfile
+https://docs.hostless.cloud/app/deployments
+
+Exact controlled production procedure — requires separate owner approval
+--------------------------------------------------------------------------
+1. Hostless confirms its narrow supported registry correction. No speculative
+   deploy retries. Code may be reviewed now; merging still requires approval.
+2. Review the entire release difference from active 4e0e00c, including current
+   target-branch changes, and select an exact immutable release SHA. Confirm the
+   final production target's required stages without skipping them. Keep auto
+   deploy off, old worker scaled down, legacy GitHub Actions collectors disabled,
+   existing FREE 768 MiB/0.25 CPU allocation and one writer replica.
+3. Read and record current configuration/secret REFERENCES, immutable rollback
+   image availability, database identity/schema, source-registry checksum,
+   checkpoint/feed/archive heads, pending/lease counts and restart baseline.
+   Preserve all current data and archives. Do not expose secret values.
+4. Obtain owner's specific approval for the exact SHA, provider repair, one
+   Hostless deployment, observation window and explicit stop/rollback actions.
+   Merge approval and deployment approval are separate. Confirm supported
+   deployment/stop controls; current MCP connection exposes diagnostics only.
+5. Select that commit in Hostless Deployments > Trigger new deployment. Verify
+   push/manifest availability, actual active image SHA and single-writer advisory
+   session handoff. Do not silently apply saved pending configuration.
+6. Verify startup/pending recovery, then at least three fresh canonical-ID
+   publications over >=30 minutes plus controlled restart: independent Drive and
+   ARGUS visibility, increasing feed sequence, checkpoints after readback,
+   pending work draining subject to Retry-After, no new OOM/restarts and >=96 MiB
+   total headroom. Continue a sustained observation window before claiming 24/7
+   health; Ready alone is insufficient. Cloud execution then needs no Bazzite PC.
+7. Stop on OOM/137, writer overlap/session loss, checksum/readback failure, bad
+   checkpoint progression, duplicate/missing IDs, inadequate margin, or failure
+   to complete the agreed publication window. Investigate; do not loop retries.
+8. Approved rollback: release candidate writer session before restoring retained
+   immutable deployment 6aed975964c49357d1a160bb, after confirming image availability.
+   Hostless rollback also restores saved environment/schedule configuration, so
+   compare it first and preserve current database/Drive/registry references,
+   ownership, FREE limits and disabled legacy schedules. Never roll back data,
+   rewind heads/cursors or delete pending results. Prior image has known OOM risk;
+   keep the collector stopped if it resumes failing, rather than retry repeatedly.
+
+Cleanup remains deferred: production is not confirmed healthy with fresh
+publications. Retain exact labeled test containers, images, logs and temporary
+validation directories until evidence is archived and the health condition is
+met. Never delete original ARGUS repositories or use broad resource pruning.

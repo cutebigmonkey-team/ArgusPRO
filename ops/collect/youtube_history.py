@@ -87,6 +87,8 @@ def watch(source, channel, video):
     from engagement_metrics import retain_counters
     retain_counters(result,youtube_metrics(body,video))
     result.update(capture_mode='youtube_public_watch',text_may_be_truncated=False)
+    from record_quality import attest_social_observation
+    attest_social_observation(result, text)
     return result
 
 

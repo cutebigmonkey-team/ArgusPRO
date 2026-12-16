@@ -1,0 +1,36 @@
+Oracle Always Free Ampere A1 — exact create steps (no paid upgrade)
+
+Verified limits (Always Free tenancy, home region only):
+  - VM.Standard.A1.Flex: 2 OCPU + 12 GB total
+  - Block volume: 200 GB Always Free (use 50–100 GB boot)
+  - Not available in South Korea North (Chuncheon) home regions
+  - Idle VMs (<20% p95 CPU/net/mem for 7 days) may be reclaimed
+
+Console:
+  1. cloud.oracle.com → Compute → Instances → Create instance
+  2. Name: argus-crawlee-a1
+  3. Placement: home region, any AD except if capacity errors then retry other AD
+  4. Image: Canonical Ubuntu 24.04 Minimal aarch64
+  5. Shape: Change shape → Ampere → VM.Standard.A1.Flex → 2 OCPU, 12 GB RAM
+  6. Networking: public subnet, assign public IPv4
+  7. SSH keys: paste your public key
+  8. Boot volume: 50–100 GB (from Always Free block storage)
+  9. Create. Wait for RUNNING. Copy public IP.
+
+DNS:
+  10. Create A records: api.<your-domain> and dashboard.<your-domain> → public IP
+
+On the VM (from any always-on machine / this agent once SSH works):
+  11. ssh ubuntu@PUBLIC_IP
+  12. sudo git clone https://github.com/cutebigmonkey-team/ArgusPRO.git /opt/arguspro
+  13. cd /opt/arguspro && sudo git checkout recovery/hostless-minimal-oom
+  14. sudo DOMAIN=api.<your-domain> bash ops/crawlee-cloud/deploy/oracle/bootstrap.sh
+  15. Open https://dashboard.<your-domain>, login with ADMIN_EMAIL/ADMIN_PASSWORD from bootstrap output
+  16. Create API token
+  17. From /opt/arguspro: export ARGUS_CRAWLEE_CLOUD_BASE_URL=https://api.<your-domain>/v2
+     export ARGUS_CRAWLEE_CLOUD_TOKEN=<token>
+     bash ops/crawlee-cloud/deploy/push_actors.sh
+  18. Optional Apify secondary: export ARGUS_SOURCE_ACTOR_TOKEN=<apify>; bash ops/apify-actors/push_all.sh
+  19. Add the same env vars to Hostless/Render; keep ARGUS_CLOUD_PROVIDERS=0 until live validation
+
+If capacity error "out of host capacity": retry other AD later — do not buy paid shapes without approval.

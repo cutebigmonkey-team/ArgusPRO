@@ -1,0 +1,98 @@
+{
+  "scope": "OFFLINE synthetic archive with real normalization/journal/compaction; file-backed Drive fixture",
+  "seed_posts": 50924,
+  "registered_fixture_sources": 1317,
+  "enabled_fixture_sources": 2,
+  "new_posts": 200,
+  "delivery_batches": 20,
+  "duplicates": 0,
+  "old_record_preserved": true,
+  "all_seed_records_preserved": true,
+  "seed_records_sha256": "589003133d74b2baac00ee365120c22d1d2667315c4ee66eafd6a22d95ad1fcc",
+  "restart_count_verified": true,
+  "samples": [
+    {
+      "phase": "before_seed",
+      "rss_bytes": 26062848,
+      "process_peak_bytes": 25812992,
+      "process_tree_bytes": 26066944,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "seed_streamed",
+      "rss_bytes": 28717056,
+      "process_peak_bytes": 45080576,
+      "process_tree_bytes": 28717056,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "index_bootstrapped",
+      "rss_bytes": 50278400,
+      "process_peak_bytes": 49688576,
+      "process_tree_bytes": 50278400,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "delivery_0",
+      "rss_bytes": 59256832,
+      "process_peak_bytes": 58654720,
+      "process_tree_bytes": 59256832,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "delivery_19",
+      "rss_bytes": 59604992,
+      "process_peak_bytes": 59047936,
+      "process_tree_bytes": 59604992,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "compacted",
+      "rss_bytes": 57782272,
+      "process_peak_bytes": 73920512,
+      "process_tree_bytes": 57782272,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    },
+    {
+      "phase": "restarted",
+      "rss_bytes": 73916416,
+      "process_peak_bytes": 73920512,
+      "process_tree_bytes": 73916416,
+      "child_processes": 0,
+      "container_bytes": null,
+      "container_peak_bytes": null,
+      "container_limit_bytes": null
+    }
+  ],
+  "file_fixture_posts_per_second": 267.46998245542744,
+  "file_fixture_delivery_seconds": {
+    "min": 0.032051082991529256,
+    "max": 0.09899459600273985,
+    "mean": 0.03738737299863715
+  },
+  "wall_seconds": 18.840379517991096,
+  "live_platform_throughput": null,
+  "google_drive_latency": null,
+  "actual_hostless_memory_limit": null,
+  "container_gate": "NOT_VERIFIED",
+  "chromium_gate": "NOT_VERIFIED",
+  "process_virtual_memory_limit_mib": 768
+}

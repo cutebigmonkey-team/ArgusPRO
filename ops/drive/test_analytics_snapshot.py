@@ -59,4 +59,16 @@ class AnalyticsTests(unittest.TestCase):
         index=AnalyticsIndex([self.item], [{'id':'test','platform':'rss','category':'media','region':'Kyiv'}])
         self.assertEqual(index.summaries()['["general","rss","Kyiv","media"]']['totalPosts'],1)
 
+    def test_incremental_projection_preserves_source_dimensions_and_reverts_edits(self):
+        sources=[{'platform':'rss','id':'test','name':'Publisher','category':'media','region':'Kyiv'}]
+        index=AnalyticsIndex([self.item],sources)
+        key='["general","rss","Kyiv","media"]'
+        self.assertEqual(index.summaries()[key]['totalPosts'],1)
+        initial=index.summaries()
+        self.assertEqual(index.update([self.item,self.item]),0)
+        index.update([{**self.item,'region':'Odesa','views':12}])
+        self.assertNotIn(key,index.summaries())
+        index.update([self.item])
+        self.assertEqual(index.summaries(),initial)
+
 if __name__=='__main__':unittest.main()

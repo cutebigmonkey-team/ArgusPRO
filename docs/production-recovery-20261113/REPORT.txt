@@ -1,0 +1,148 @@
+ARGUS PRO — continuous production recovery candidate, 13.11.2026
+Release status: NO_GO / NOT_FULLY_VALIDATED. Production success is NOT_VERIFIED.
+No production mutation, deployment, restart, scaling, archive writes or GitHub push.
+
+BASELINE
+The latest supplied worktree is clean ef14d34 before this work, with the existing
+87248fc streaming implementation and 10b39d7/c3d153b/ef14d34 startup fixes.
+The current private production branch could not be independently fetched (404).
+git ls-remote cannot resolve github.com. Hostless CLI exists and its deploy syntax
+was checked, but read-only auth status/worker info cannot connect to the provider.
+Current immutable image, actual DATABASE_URL pooling mode, exact failing SQLSTATE,
+registry counts, queue age, CPU/RAM and platform freshness remain NOT_VERIFIED.
+User-supplied facts: intermittent PostgreSQL initialization/session failures,
+7–10 minute archive bootstrap, later runtime-state failure/restarts, no verified
+fresh production receipts since streaming cutover. These are not replaced with zeros.
+
+IMPLEMENTED ROOT-CAUSE CORRECTIONS
+1. Pinned PostgresJournal.check_session proved only backend PID, not that the
+   session still owns the advisory lock. Same PID can continue after its lock is
+   gone. Hostless OwnedJournal now proves PID AND its exact granted advisory lock
+   in a single pg_locks query. Same schema/hash/key and pinned TLS defaults remain.
+   No unlock, session termination, lock stealing or reconnect occurs in checks.
+   Evidence: real PostgreSQL 15.19 single-user backend returned owned=true then
+   owned=false at the SAME PID after releasing only this disposable test's own lock.
+   This proves a code weakness; it does not attribute the provider incident to it.
+2. Startup used a single connection attempt; known transient connect/connection-limit
+   failures discarded the entire startup. open_session now retries at most four
+   attempts with exponential backoff/jitter, interruptible by the actual entrypoint
+   shutdown event. Writer contention, connection failure and 53300 connection limit
+   are distinct. Session change/lost lock, TLS and authentication errors are terminal.
+   No TLS downgrade or guessed host/port rewrite. An explicitly configured existing
+   direct/session endpoint can use ARGUS_DATABASE_SESSION_URL; otherwise DATABASE_URL
+   is unchanged. No production env value was added or changed. A transaction-pooled
+   endpoint remains unsupported; code cannot turn it into a session endpoint.
+3. Archive/cursor bootstrap fetched each journal page twice (walk, then replay).
+   VerifiedReplay fetches once through the existing checksum reader, spools it on
+   private temporary disk and checks scratch hashes during chronological replay.
+   Limits: 512 pages / 256 MiB spool; overflow/corruption fails closed. No pages are
+   skipped. Snapshot parts and remote HEAD/checkpoint validation remain mandatory.
+4. Any delivery exception forced a full archive reconstruction, including a lost
+   upload acknowledgement. IndexedFeedJournal now tracks the coherent local index
+   checkpoint and reconciles the verified journal tail. No whole-base download for
+   ordinary upload/readback retries. A genuinely changed compacted base still
+   requires full verification. Cold restart always reconstructs from Drive; local
+   files are never treated as durable. No new checkpoint protocol/infrastructure.
+5. Runtime admission depended on full-archive comments sync and comments DDL.
+   Comments initialization/sync is now bounded, retryable maintenance after admission.
+   Failed comment SQL rolls back its own transaction, exposes degraded state and
+   does not stop verified publication delivery. Existing jobs/cursors/versions are
+   retained. Keyset sweep: 128 rows per step; recent-ID hints: <=1024; overflow or
+   restart is recovered from the verified archive. No unbounded publication queue.
+   Source-setting changes trigger another sweep. Empty checks do not manufacture
+   incomplete comment-sync status. Actual SQL operation causing the production
+   runtime_state_initialization_failed cannot be named without its phase/SQLSTATE.
+6. Registry reconciliation performed one source SELECT and one pending SELECT per
+   existing source. It now prefetches 128-source chunks and pipelines bound upserts.
+   1000-existing-source fixture: 2000 SELECTs -> 16. Existing leases, pending results,
+   source identity, disabled flags, cursor health and server cooldowns are preserved.
+7. SQL acknowledgement did not verify that DELETE matched the pending digest.
+   A mismatch now rolls back source-result/health acknowledgement and retains pending.
+   Added drive_delivery_verified -> pending_acknowledged -> temporary_package_cleaned
+   receipts, with cleanup only after verified persistence. Queue age uses a real
+   pending_staged_at for new packages; historical unknown age remains null.
+8. Transient legacy Drive-pending recovery used to tear down the initialized index.
+   It now retries in place with capped exponential delay, jitter and Retry-After.
+   Session loss and corruption are not retried as transient. Shutdown preserves
+   pending. No collection/second delivery writer is admitted ahead of this recovery.
+
+EXECUTION AND HEALTH
+Startup phases now separate scheduler_initialization, cursor_restoration,
+source_registry_reconciliation, journal_verification and pipeline_initialization.
+Pending recovery and first pipeline_admission have measured phases; comments
+initialization/synchronization run as measured maintenance. Fixed allowlisted
+codes distinguish writer contention, changed session, lost lock, connection limit,
+connection failure, TLS, authentication, initialization and cancellation.
+No raw exception text, env values, DSN, credentials, Drive IDs or token URLs are
+printed. SQLSTATE is restricted to an enum. startup_completed attests initialization,
+not healthy collection. Only durable receipts and consumer evidence attest delivery.
+comments_synchronization_status does not claim comment collection is complete.
+
+Telegram-protected fast lanes, YouTube/RSS paths, fair regular/browser scheduling,
+bounded SQL queues and source leases remain. No public-access strategy was replaced.
+Anonymous restrictions, unsupported MAX/WhatsApp, rate limits and Instagram pacing
+remain. No social accounts, paid API, proxy, laptop runtime dependency, old Actions
+collector, new worker or archive-worker activation was introduced.
+
+VALIDATION
+Exact current counts, hashes and commands: test-results.json and code-manifest.json.
+Final local Hostless run: 159 tests, 146 passed, 13 PostgreSQL cases skipped.
+Available archive subset: 97 passed. Full regression is NOT green.
+Runtime validation uses genuine cached Python 3.12.16 / psycopg 3.3.8 dependencies.
+The installed postgres.py blob is ec0a0073c8d2f0afad7a189120227acdcf3b2975, exactly
+matching pinned ARGUS-Collectors 54af59c52e5da9d64069dd31eabab3a2ff198fe9.
+No fake SDK/driver modules replaced dependencies to obtain passing results.
+
+Real PostgreSQL 15.19 could run in standalone mode: 38 scheduler/comments/control
+startup SQL statements succeeded; same-PID lost-lock proof succeeded. This is NOT
+multi-client/session pooling/TLS integration. Starting the disposable server failed:
+Unix-socket bind returns EPERM. Sandbox also rejects socketpair.send with errno 1,
+preventing async thread-completion wakeups. Full collector and X-delivery suites
+hang at such async boundaries; they are not declared passed or removed from code.
+The collector run also exposed unavailable optional upstream toolchain fixtures and
+enhanced-engine failures. These are unresolved full-regression gates, not coverage.
+Chromium launches from the real cached browser fail at sandbox socket shutdown,
+EPERM/SIGTRAP. Exact Docker production build was attempted and failed before build:
+Podman cannot chmod its read-only /run directory. No security bypass was attempted.
+
+The existing Docker build now runs strict full Hostless, Drive and collector suites
+via release_tests.py. Missing disposable PostgreSQL or ANY skipped test makes the
+release gate fail. Existing tests were not disabled. Updated startup assertions
+reflect finer phases and deferred comments; new tests preserve rollback assertions.
+Additional actual-PostgreSQL tests cover same-PID lost lock, real backend switch,
+connection-limit discrimination and contention. They are not counted as passed here.
+
+Offline archive benchmark: 50924 seed posts including comment metadata, 1317 fixture
+registered sources (2 enabled), 200 new posts / 20 deliveries. All seed checksums
+preserved, no duplicates, compaction and cold restart verified. Wall time ~18.84 s;
+maximum sampled RSS 73916416 bytes (~70.5 MiB). ~267 FileStore posts/s is NOT live
+platform throughput or Google Drive speed. RLIMIT_AS 768 MiB is not a Hostless cgroup
+memory/0.25 CPU gate. Chromium/resource soak, actual quotas and 5-minute coverage
+remain unverified. Historical 1317 active sources require 263.4 checks/min; this
+candidate does not claim to achieve it, especially under Instagram's public pacing.
+
+Frontend/API synthetic trace passed using existing companion frontend commit
+43ffbc0285adee3115b4d5b7bde615dff2979e6d: SQL pending -> verified archive -> SQL ack
+and cleanup -> actual journal/API modules. Unknown publication time/origin remains
+visible in discovery mode; DSNS partition is preserved. 30 Node cases pass there.
+The existing Docker validation UI snapshot (3a524df) also passes its manifest and
+15 file-level tests. Neither result proves the deployed JS/WASM matches either
+snapshot. C++/WASM, real DOM, actual API and production post receipts are NOT_VERIFIED.
+No new production publications or 5/30/60-minute totals are fabricated.
+
+RELEASE BLOCKERS / HANDOFF
+Existing limits remain: source transport 8 MiB and snapshot format 16 x 8 MiB.
+Oversized transport is explicitly rejected without cursor advancement; arbitrary
+payload segmentation/preservation is not implemented. Real payload sizes and
+archive growth must be verified before claiming complete data-loss prevention.
+
+NO_GO: exact production branch/image and failing SQLSTATE unavailable; disposable
+multi-client PostgreSQL/TLS/pool tests, exact Docker/Chromium/cgroup gates unavailable;
+full collector/Drive regression not complete; optional toolchain tests unresolved;
+actual frontend build/deployment compatibility and live acceptance unverified.
+
+This is one local integration candidate atop latest available ef14d34, not a claim
+of an independently verified current production parent. Do not overwrite unseen
+production commits. GitHub publication is deliberately withheld because the user
+requires every mandatory validation gate to pass first. No production authorization
+has been granted. See DEPLOYMENT.txt for the checked CLI syntax and acceptance plan.

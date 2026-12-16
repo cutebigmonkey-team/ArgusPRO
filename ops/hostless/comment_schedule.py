@@ -11,10 +11,11 @@ def retry_seconds(value):
 
 
 def interval(age, last_new, quiet_scans, now):
+    # Priority active publications: target ~300s between comment checks.
     if age < 3600:
-        return 120
+        return 300
     if last_new and now - last_new < 3600:
-        return 180
+        return 300
     if age < 86400:
         return 600
     if age < 604800:

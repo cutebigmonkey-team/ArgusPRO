@@ -81,10 +81,12 @@ times are not end-to-end delivery guarantees.
 Newly verified publications are enqueued before archive compaction/analytics.
 Four persisted scheduling turns per platform alternate newest unchecked posts,
 continuations, recently active discussions and oldest overdue work. Platform
-rotation remains in place. Eligibility targets are 120 seconds in the first
-hour, 180 seconds after new comment IDs arrive, 600 seconds for other posts
-under 24 hours, 1,800 seconds for posts under seven days and 6–24 hours for old
-quiet posts. Edits and duplicate replay do not inflate new-comment activity.
+rotation remains in place. Eligibility targets are 300 seconds for priority active publications (first
+hour and discussions with new comment IDs in the last hour), 600 seconds for
+other posts under 24 hours, 1,800 seconds for posts under seven days and
+6–24 hours for old quiet posts. Oracle/Apify escalation for public comment
+evidence shares the Hostless Apify ledger (≤48 runs/day, ≤$4.50/month) with
+post collection. Instagram never spends Apify credits. Edits and duplicate replay do not inflate new-comment activity.
 Continuations target 30 seconds; Retry-After and platform pauses always win.
 An unchanged continuation is recorded as `failed/pagination_stalled` with
 backoff and its checkpoint retained. Stale results after a source is disabled or

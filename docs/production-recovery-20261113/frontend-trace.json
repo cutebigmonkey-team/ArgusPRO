@@ -1,0 +1,22 @@
+{
+  "scope": "SYNTHETIC SQL/Drive fixture; actual frontend journal/API modules, no browser",
+  "archive_ids": [
+    "rss:fixture-unknown",
+    "rss:fixture-general",
+    "rss:fixture-dsns"
+  ],
+  "pending_after_ack": 0,
+  "drive_head_verified": true,
+  "client": {
+    "api_visible_ids": [
+      "rss:fixture-general",
+      "rss:fixture-dsns",
+      "rss:fixture-unknown"
+    ],
+    "unknown_publication_preserved": true,
+    "dsns_partition_correct": true,
+    "rendered_ids": null,
+    "rendering_status": "NOT_VERIFIED"
+  },
+  "production_verified": false
+}

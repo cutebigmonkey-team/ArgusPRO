@@ -3,6 +3,240 @@
   "workbook_sha256": "1629015ead804c8b52e7e4b8742e18a2a2bf3f4c3cd0479de198353315ab5db0",
   "sources": [
     {
+      "id": "public-max-mchs_crimea",
+      "name": "ГУ МЧС России по Республике Крым",
+      "url": "https://max.ru/mchs_crimea",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/mchs_crimea",
+          "telegram_url": "https://t.me/crimea_mchs",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/crimea_mchs"
+        }
+      ]
+    },
+    {
+      "id": "public-max-kprf",
+      "name": "КПРФ",
+      "url": "https://max.ru/kprf",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/kprf",
+          "telegram_url": "https://t.me/kompartya",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/kompartya?before=9305"
+        }
+      ]
+    },
+    {
+      "id": "public-max-ksbchk",
+      "name": "СОБЧАК",
+      "url": "https://max.ru/ksbchk",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/ksbchk",
+          "telegram_url": "https://t.me/ksbchk",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/ksbchk"
+        }
+      ]
+    },
+    {
+      "id": "public-max-mash",
+      "name": "Mash",
+      "url": "https://max.ru/mash",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/mash",
+          "telegram_url": "https://t.me/mash",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/mash"
+        }
+      ]
+    },
+    {
+      "id": "public-max-mchs_official",
+      "name": "МЧС России",
+      "url": "https://max.ru/mchs_official",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/mchs_official",
+          "telegram_url": "https://t.me/mchs_official",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/mchs_official"
+        }
+      ]
+    },
+    {
+      "id": "public-max-medvedev_max",
+      "name": "Дмитрий Медведев",
+      "url": "https://max.ru/medvedev_max",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/medvedev_max",
+          "telegram_url": "https://t.me/medvedev_telegram",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/medvedev_telegram/625"
+        }
+      ]
+    },
+    {
+      "id": "public-max-morf",
+      "name": "Минобороны России",
+      "url": "https://max.ru/morf",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/morf",
+          "telegram_url": "https://t.me/mod_russia",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/mod_russia"
+        }
+      ]
+    },
+    {
+      "id": "public-max-shot",
+      "name": "SHOT",
+      "url": "https://max.ru/shot",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/shot",
+          "telegram_url": "https://t.me/shot_shot",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/shot_shot"
+        }
+      ]
+    },
+    {
+      "id": "public-max-solovievlive",
+      "name": "СОЛОВЬЁВ",
+      "url": "https://max.ru/SolovievLive",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/SolovievLive",
+          "telegram_url": "https://t.me/solovievlive",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://t.me/s/solovievlive"
+        }
+      ]
+    },
+    {
+      "id": "public-max-ldpr",
+      "name": "ЛДПР",
+      "url": "https://max.ru/ldpr",
+      "platform": "max",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://max.ru/ldpr",
+          "telegram_url": "https://t.me/zhirinovskylive",
+          "checked_on": "2026-12-10",
+          "publisher_link": "https://ldpr.ru/"
+        }
+      ]
+    },
+    {
+      "id": "public-rutube-24141691",
+      "name": "РБК",
+      "url": "https://rutube.ru/channel/24141691",
+      "platform": "rutube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://rutube.ru/channel/24141691",
+          "publisher_link": "https://rutube.ru/live/video/88f6485ee28d56daf13302ac6fe3d931",
+          "checked_on": "2026-12-10"
+        }
+      ]
+    },
+    {
+      "id": "public-rutube-23460655",
+      "name": "Первый канал",
+      "url": "https://rutube.ru/channel/23460655",
+      "platform": "rutube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://rutube.ru/channel/23460655",
+          "publisher_link": "https://rutube.ru/live/video/c58f502c7bb34a8fcdd976b221fca292",
+          "checked_on": "2026-12-10"
+        }
+      ]
+    },
+    {
+      "id": "public-rutube-23484660",
+      "name": "Соловьёв LIVE",
+      "url": "https://rutube.ru/channel/23484660",
+      "platform": "rutube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://rutube.ru/channel/23484660",
+          "publisher_link": "https://rutube.ru/live/video/c9b87c0b00cfff9b37f95b9c8e4eed42",
+          "checked_on": "2026-12-10"
+        }
+      ]
+    },
+    {
+      "id": "public-rutube-24309939",
+      "name": "Москва 24",
+      "url": "https://rutube.ru/channel/24309939",
+      "platform": "rutube",
+      "origin": "general",
+      "enabled": true,
+      "references": [
+        {
+          "kind": "verified_public_profile",
+          "url": "https://rutube.ru/channel/24309939",
+          "publisher_link": "https://rutube.ru/live/video/ca70d39eba2e8771358bbcb4bfbad860",
+          "checked_on": "2026-12-10"
+        }
+      ]
+    },
+    {
       "id": "public-ok-tass-51773151707254",
       "name": "ТАСС",
       "url": "https://ok.ru/group/51773151707254",
@@ -13107,7 +13341,7 @@
     {
       "id": "sheet-2ee07aff1d7a6cb7fecbde0e",
       "name": "mail.ru",
-      "url": "https://mail.ru/",
+      "url": "https://news.mail.ru/rss/",
       "platform": "mailru",
       "origin": "general",
       "enabled": true,
@@ -13119,6 +13353,11 @@
         {
           "sheet": "MailRU",
           "cell": "A1"
+        },
+        {
+          "kind": "discovered_public_feed",
+          "url": "https://news.mail.ru/",
+          "verified_at": "2026-12-05T07:24:04Z"
         }
       ]
     },

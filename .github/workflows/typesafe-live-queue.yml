@@ -1,0 +1,36 @@
+name: TypeSafe live admission, queue and budget (offline fixtures)
+on:
+  pull_request:
+    paths:
+      - 'ops/ai/live_*.py'
+      - 'ops/ai/test_live_*.py'
+      - 'ops/ai/test_live_permit.sql'
+      - 'ops/drive/feed_journal.py'
+      - 'ops/drive/push_provenance.py'
+      - 'ops/drive/drive_store.py'
+      - 'migrations/0041_typesafe_live_queue.sql'
+      - 'migrations/0042_typesafe_atomic_permit.sql'
+      - '.github/workflows/typesafe-live-queue.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+          python -m pip install 'psycopg[binary]==3.2.10'
+      - name: Test journal admission, queue and atomic TypeSafe permit contention
+        env:
+          ARGUS_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+        run: python -m unittest discover -s ops/ai -p 'test_live_*.py' -v

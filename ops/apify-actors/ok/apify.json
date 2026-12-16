@@ -1,0 +1,8 @@
+{
+  "name": "argus-ok-public",
+  "version": "1.0",
+  "buildTag": "latest",
+  "dockerfile": "./Dockerfile",
+  "readme": "./README.md",
+  "inputSchema": "./input_schema.json"
+}
