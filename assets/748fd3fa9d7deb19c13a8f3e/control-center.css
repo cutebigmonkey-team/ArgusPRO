@@ -1,0 +1,352 @@
+.control-center{max-width:1100px;margin:auto;display:grid;gap:20px}.control-center nav{display:flex;gap:8px;flex-wrap:wrap}.control-center h1{font-size:24px}.control-center h2{font-size:18px;margin-bottom:12px}.control-center p{line-height:1.6}.control-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.control-field{display:flex;flex-direction:column;gap:6px;font-size:14px}.control-field input,.control-field select,.control-center input[type=search],.control-field textarea{background:var(--bg-page);color:var(--text-primary);border:1px solid var(--border-default);border-radius:8px;padding:10px;min-width:0;width:100%}.control-field input[type=checkbox]{width:20px;height:20px}.control-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}.control-status{white-space:pre-wrap;overflow-wrap:anywhere}.control-center details{padding:16px;border:1px solid var(--border-default);border-radius:12px}.control-center summary{cursor:pointer;font-weight:600}.control-center details p{padding:12px 0}.control-center :focus-visible{outline:3px solid var(--blue-500);outline-offset:3px}.control-center pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.control-table{overflow-x:auto}.control-table table{border-collapse:collapse;width:100%;font-size:13px}.control-table td,.control-table th{padding:8px;border-bottom:1px solid var(--border-default);text-align:left}.control-avatar{width:64px;height:64px;border-radius:50%;object-fit:cover}.control-order{display:flex;align-items:center;gap:8px;padding:6px}.control-order span{flex:1}.control-center [role=alert]{color:var(--red-600)}
+html[data-density=compact] .post-card{padding:10px!important;margin-bottom:8px!important}html[data-density=compact] .post-card__text{-webkit-line-clamp:3}html[data-images=false] .post-card__thumb,html[data-images=false] .dsns-res-card__media{display:none!important}html[data-videos=false] main video,html[data-videos=false] main iframe:not(.maps-frame){display:none!important}html[data-previews=false] .post-card__text,html[data-previews=false] .dsns-res-card__text{display:none!important}.sidebar__nav{display:flex;flex-direction:column}.sidebar__group-children{display:flex;flex-direction:column}
+@media(max-width:640px){.control-grid{grid-template-columns:1fr}.control-center{gap:12px}.control-center .settings-card{padding:14px}.control-center h1{font-size:21px}}
+
+.post-card__text,.post-card__title,.dsns-res-card__text,.control-field,.sidebar__item-label{font-size:var(--argus-font-size,14px)!important}
+
+.control-center{font-family:ui-sans-serif,system-ui,sans-serif}.control-field input[type=color]{height:44px;padding:4px}.control-center h1:focus:not(:focus-visible){outline:none}
+.control-center{width:100%;align-content:start}.control-center nav{align-items:center}.control-grid{align-items:start}.control-center nav[aria-label] {margin-bottom:12px}
+
+/* Settings is a workspace, not a second global navigation bar. */
+.control-center--settings {
+  --control-surface:var(--graphite-raised,var(--bg-surface));
+  --control-field:var(--graphite-field,var(--bg-page));
+  --control-edge:var(--border-default);
+  --control-active:color-mix(in srgb,var(--text-primary) 8%,var(--control-surface));
+  max-width:1160px;
+  min-width:0;
+  gap:clamp(14px,2.4vw,26px);
+}
+.control-center--settings .control-settings-head {
+  display:grid;
+  gap:5px;
+}
+.control-center--settings h1,
+.control-center--settings h2,
+.control-center--settings p {margin:0}
+.control-center--settings h1 {
+  font-size:clamp(1.5rem,2.6vw,2.05rem);
+  font-weight:720;
+  line-height:1.16;
+  letter-spacing:-.025em;
+}
+.control-center--settings .control-muted {color:var(--text-secondary);font-size:.875rem}
+.control-settings-layout {
+  display:grid;
+  grid-template-columns:minmax(0,12rem) minmax(0,1fr);
+  gap:clamp(14px,2.5vw,30px);
+}
+.control-settings-layout > *, .control-settings-panel *, .control-personal > * {min-width:0}
+.control-settings-menu {
+  align-self:start;
+  border:1px solid var(--control-edge);
+  background:var(--control-surface);
+  border-radius:14px;
+  padding:7px;
+}
+.control-center--settings .control-settings-nav {
+  margin:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:stretch;
+  gap:3px;
+}
+#app-root .control-settings-nav button {
+  width:100%;
+  min-height:44px;
+  height:auto;
+  justify-content:flex-start;
+  text-align:start;
+  white-space:normal;
+  line-height:1.25;
+  padding:8px 11px;
+  border:1px solid transparent;
+  border-radius:8px;
+  color:var(--text-secondary);
+  background:transparent;
+  font-size:.875rem;
+}
+#app-root .control-settings-nav button[aria-pressed=true] {
+  color:var(--text-primary);
+  font-weight:680;
+  background:var(--control-active);
+  border-color:var(--control-edge);
+}
+@media (hover:hover) {
+  #app-root .control-settings-nav button:hover {color:var(--text-primary);background:var(--control-active)}
+}
+.control-settings-panel-head {margin-bottom:16px}
+.control-settings-panel-head h2 {font-size:1.25rem;margin-bottom:4px}
+.control-settings-content {display:grid;gap:12px;overflow-wrap:anywhere}
+.control-center--settings .settings-card {
+  background:var(--control-surface);
+  border:1px solid var(--control-edge);
+  padding:clamp(14px,2.2vw,24px);
+  border-radius:14px;
+}
+.control-settings-content .settings-card > h2 {margin-bottom:8px}
+.control-settings-content .settings-card > :is(p,.control-grid,.control-field,details,.control-table) + :is(p,.control-grid,.control-field,details,.control-table,.btn) {margin-top:12px}
+.control-personal {display:grid;gap:18px}
+.control-preference-group + .control-preference-group {
+  padding-top:18px;
+  border-top:1px solid var(--control-edge,var(--border-default));
+}
+.control-preference-group h2 {font-size:1rem;margin-bottom:4px}
+.control-preference-group .control-grid {margin-top:12px}
+.control-settings-panel .control-grid,
+.control-personal .control-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.control-settings-panel .control-field :is(input,select,textarea),
+.control-personal .control-field :is(input,select,textarea) {
+  background:var(--control-field,var(--bg-page));
+  min-height:44px;
+  font-size:max(16px,var(--argus-font-size,14px));
+}
+.control-center .control-field--check {
+  min-height:44px;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.control-center .control-field--check input[type=checkbox] {
+  width:20px;
+  height:20px;
+  min-height:0;
+  flex:none;
+}
+.control-center .control-order .btn {min-width:44px;min-height:44px;padding:6px}
+.control-center .control-actions .btn {min-height:44px;text-align:center;white-space:normal}
+.control-personal .control-actions {margin-top:0}
+.control-center .control-status:empty {display:none}
+.control-center p.control-status:not(:empty) {padding-block:4px}
+#app-root .control-center .control-save {
+  color:var(--control-surface,var(--bg-surface));
+  background:var(--text-primary);
+  border-color:var(--text-primary);
+  font-weight:680;
+}
+#app-root .control-center .control-save:disabled {opacity:.7}
+@media (max-width:840px) {
+  .control-settings-layout {grid-template-columns:minmax(0,1fr)}
+  .control-center--settings .control-settings-nav {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #app-root .control-settings-nav button {justify-content:center;text-align:center}
+}
+@media (max-width:560px) {
+  .control-center--settings .control-settings-nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .control-settings-panel .control-grid,
+  .control-personal .control-grid {grid-template-columns:minmax(0,1fr)}
+  .control-settings-panel-head {margin-bottom:12px}
+  .control-personal .control-actions .btn {width:100%}
+}
+.control-settings-menu .control-settings-picker {display:none}
+@media (max-width:560px) {
+  .control-settings-menu {padding:10px 12px}
+  .control-settings-menu .control-settings-picker {display:flex}
+  .control-settings-menu .control-settings-picker select {min-height:44px;font-size:16px}
+  .control-center--settings .control-settings-nav {display:none}
+}
+/* Dedicated workspace page; shared notification form still works under Settings. */
+.control-center--notifications {
+  width:100%;min-width:0;max-width:940px;align-content:start;
+}
+.control-notifications-head {display:grid;gap:5px}
+.control-notifications-head > h1 {margin:0;font-size:clamp(1.5rem,2.6vw,2.05rem);line-height:1.16}
+.control-notifications-head > p {margin:0;color:var(--text-secondary)}
+.control-center--notifications .settings-card {
+  min-width:0;background:var(--graphite-raised,var(--bg-surface));overflow-wrap:anywhere;
+}
+.control-center--notifications .control-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.control-center--notifications .control-field {min-width:0}
+.control-center--notifications .control-field :is(input:not([type=checkbox]),select) {min-height:44px;font-size:max(16px,var(--argus-font-size,14px))}
+@media (max-width:560px) {
+  .control-center--notifications .control-grid {grid-template-columns:minmax(0,1fr)}
+  .control-center--notifications .control-actions .btn {width:100%}
+}
+
+.control-facts {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  margin-block:14px;
+}
+.control-facts > div {
+  background:var(--control-field,var(--bg-page));
+  border:1px solid var(--control-edge,var(--border-default));
+  border-radius:8px;
+  padding:10px;
+}
+.control-facts dt {font-size:.8rem;color:var(--text-secondary)}
+.control-facts dd {margin:3px 0 0;font-weight:620;overflow-wrap:anywhere}
+.control-settings-content .settings-card > :is(.btn,details) + details {margin-top:12px}
+@media (max-width:560px) {
+  .control-facts {grid-template-columns:minmax(0,1fr)}
+}
+
+/* Use the same workspace surfaces as Settings, without another global bar. */
+.control-notifications{display:grid;gap:14px;min-width:0}
+.control-notifications-card{min-width:0;display:grid;gap:10px;background:var(--graphite-raised,var(--bg-surface));border:1px solid var(--border-default);border-radius:14px;padding:clamp(14px,2.5vw,24px)}
+.control-notifications-card :is(h2,p){margin:0}
+.control-notifications-card>p{color:var(--text-secondary);font-size:.9rem;line-height:1.45}
+.control-notifications-card .control-actions{margin-top:2px}
+.control-push-status{font-weight:650}
+.control-push-status[data-state=active]{color:var(--text-primary)}
+.control-notifications-card .btn[hidden]{display:none}
+.control-notifications-card h3{margin:6px 0 0;font-size:1rem;line-height:1.3}
+.control-notifications-card .control-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:12px}
+.control-notifications-card .notification-switches{gap:8px;align-items:stretch}
+.control-personal .control-personal-media label,
+.control-notifications-card .notification-switches label{
+  flex-direction:row-reverse;align-items:center;justify-content:flex-end;gap:10px;
+  padding:9px 12px;min-height:46px;border-radius:9px;border:1px solid var(--border-default);
+  cursor:pointer;overflow-wrap:anywhere;line-height:1.35
+}
+.control-personal .control-personal-media input,
+.control-notifications-card .notification-switches input{flex:none;accent-color:var(--graphite-link,var(--blue-600));cursor:pointer}
+.control-personal .control-personal-media label:has(:checked),
+.control-notifications-card .notification-switches label:has(:checked){
+  background:var(--graphite-selected,var(--bg-page));color:var(--graphite-link);
+  border-color:color-mix(in srgb,var(--graphite-link) 42%,var(--border-default))
+}
+.control-personal .control-personal-media label:hover,
+.control-notifications-card .notification-switches label:hover{border-color:var(--graphite-focus,var(--blue-600))}
+.control-notifications-card .notification-hint{font-size:.875rem;line-height:1.45}
+.control-notifications-card .notification-filter{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:10px
+}
+.control-notifications-card .notification-filter input {grid-column:1/-1;grid-row:2}
+.control-notifications-card .notification-count {
+  grid-column:2;grid-row:1;font-size:.825rem;font-weight:500;color:var(--text-secondary);
+  font-variant-numeric:tabular-nums
+}
+.control-notifications-card input[aria-invalid=true] + .notification-count {color:var(--graphite-warning)}
+.control-notifications-card .control-actions{gap:8px}
+.control-notifications-card .control-actions:has(>.btn:only-child[hidden]){display:none}
+.control-notifications-card .btn{min-height:44px;height:auto;max-width:100%;white-space:normal;line-height:1.35;overflow-wrap:anywhere}
+.control-notifications-card .btn[type=submit]{margin-inline-start:auto}
+.control-notifications-card .control-status:empty{display:none}
+.control-notifications-card :is([role=alert],[aria-invalid=true]){color:var(--graphite-warning,var(--text-primary))}
+.control-notifications-card [aria-invalid=true]{border-color:currentColor}
+.control-notifications-card .control-push-status{font-weight:550;border-inline-start:3px solid var(--graphite-link);padding:9px 12px;border-radius:0 7px 7px 0;
+  background:color-mix(in srgb,currentColor 6%,var(--bg-surface))}
+.control-notifications-card .control-push-status[data-state=active]{color:var(--graphite-status);border-color:currentColor}
+.control-notifications-card .control-push-status:is([data-state=denied],[data-state=error],[data-state=revoke_error]){color:var(--graphite-warning);border-color:currentColor}
+@media(max-width:560px){
+  .control-notifications-card .control-actions .btn{width:100%;min-height:44px}
+  .control-notifications-card .control-grid{grid-template-columns:minmax(0,1fr)}
+  .control-notifications-card :is(input:not([type=checkbox]),select){font-size:16px;min-height:44px}
+}
+
+/* The profile form can also appear inside the settings panel. */
+.control-personal .control-personal-identity {
+  display:flex;gap:16px;align-items:center;padding-bottom:18px;
+  border-bottom:1px solid var(--border-default);overflow-wrap:anywhere
+}
+.control-personal .control-personal-identity p {font-size:1.1rem;font-weight:650;margin:0}
+.control-personal .control-avatar,.control-personal .control-personal-initial {
+  flex:0 0 60px;height:60px;width:60px;object-fit:cover;border-radius:50%
+}
+.control-personal .control-personal-initial:not([hidden]) {
+  display:grid;place-items:center;background:var(--graphite-selected);color:var(--graphite-link);
+  font-size:1.35rem;font-weight:650
+}
+.control-personal .control-personal-options {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.control-personal .control-personal-options p {flex:1 1 18rem}
+.control-personal .control-personal-options .btn {min-height:44px;white-space:normal}
+.control-personal .control-muted,.control-help .control-muted {font-size:.9rem;color:var(--text-secondary);margin:0}
+.control-personal .control-personal-upload {position:relative;justify-content:end;min-width:0}
+.control-personal .control-personal-upload input[type=file] {
+  position:absolute;bottom:0;left:0;opacity:0;width:100%;height:44px;cursor:pointer
+}
+.control-personal .control-personal-filename {
+  padding:0 14px;border:1px dashed var(--graphite-link);border-radius:8px;color:var(--graphite-link);
+  background:var(--graphite-selected);font-weight:600;line-height:42px;text-align:center;
+  text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer
+}
+.control-personal .control-personal-upload:focus-within .control-personal-filename {
+  outline:2px solid var(--graphite-focus);outline-offset:3px
+}
+.control-personal .control-personal-upload:hover .control-personal-filename {border-style:solid}
+#app-root .control-personal .control-field input[aria-invalid=true],
+#app-root .control-notifications-card .control-field input[aria-invalid=true] {border-color:var(--graphite-warning)}
+.control-personal .control-field:has(input[aria-invalid=true]) ~ .control-personal-preview,
+.control-personal .control-status[role=alert] {color:var(--graphite-warning)}
+.control-personal .control-tab-order .control-order span {overflow-wrap:anywhere}
+.control-personal .control-actions {border-top:1px solid var(--border-default);padding-top:16px}
+.control-help {display:grid;gap:12px}
+.control-help .control-help-search {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+.control-help .control-help-search input {font-size:16px;min-height:44px;background:var(--graphite-raised)}
+.control-help .control-help-results {display:grid;gap:8px}
+.control-help .control-help-results details {background:var(--bg-surface);padding:4px 16px}
+.control-help .control-help-results summary {display:flex;align-items:center;gap:14px;justify-content:space-between;line-height:1.5;padding:11px 0;list-style:none}
+.control-help .control-help-results summary::-webkit-details-marker {display:none}
+.control-help .control-help-results summary::after {
+  content:"";flex:none;width:8px;height:8px;border:solid var(--graphite-link);border-width:0 2px 2px 0;
+  transform:rotate(45deg);margin:0 4px 4px
+}
+.control-help .control-help-results details[open] summary::after {transform:rotate(225deg);margin:4px 4px 0}
+.control-help .control-help-results summary:hover,
+.control-help .control-help-results details[open] summary {color:var(--graphite-link)}
+#app-root .control-help .control-help-results details[open] {border-color:var(--graphite-link)}
+.control-help .control-help-results details[open] {padding-bottom:16px}
+.control-help .control-help-results details p {max-width:78ch;padding:0 0 14px}
+.control-help .control-help-results .btn {min-height:44px}
+@media(max-width:560px) {
+  .control-personal .control-personal-options .btn {width:100%}
+  .control-personal .control-personal-identity p {font-size:1rem}
+  .control-personal .control-personal-identity {gap:10px}
+}
+
+/* Size according to the actual panel, including when nested inside Settings. */
+.control-personal,.control-notifications,.control-help {container-type:inline-size;min-width:0}
+.control-personal .control-grid {align-items:end}
+.control-personal .control-field,.control-notifications-card .control-field {font-weight:550;min-width:0}
+.control-personal .control-field :is(select,input),.control-notifications-card .control-field :is(select,input) {font-weight:400}
+.control-personal input::placeholder,.control-notifications-card input::placeholder,.control-help input::placeholder {
+  color:var(--text-muted);opacity:1
+}
+.control-personal .control-preference-group h2,.control-notifications-card h2 {color:var(--graphite-link)}
+.control-personal .control-personal-media {
+  display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:8px
+}
+.control-personal .control-personal-preview {grid-column:1/-1;color:var(--graphite-status);font-variant-numeric:tabular-nums}
+.control-personal .control-field:has([type=color]) {
+  display:grid;grid-template-columns:54px 1fr;align-items:center;column-gap:12px;cursor:pointer
+}
+.control-personal .control-field:has([type=color]) > span:first-child {grid-column:1/-1}
+.control-personal .control-field input[type=color] {cursor:pointer}
+.control-personal .control-personal-hex {font:500 .95rem ui-monospace,monospace}
+.control-personal .control-order + .control-order {border-top:1px solid var(--border-default)}
+.control-personal .control-order .btn:disabled,.control-personal .control-personal-options .btn:disabled,
+.control-help .control-help-search .btn:disabled {opacity:.6;cursor:not-allowed}
+#app-root .control-personal-nav .btn {min-height:44px}
+#app-root .control-personal-nav .btn[aria-current=page] {
+  background:var(--graphite-selected);color:var(--graphite-link);border-color:var(--graphite-link);font-weight:650
+}
+#app-root .control-personal .control-actions .control-save,
+#app-root .control-notifications-card .btn[type=submit] {
+  color:#fff;background:#155597;border-color:#155597;font-weight:650;min-width:8rem
+}
+#app-root .control-personal .control-actions .control-save:hover,
+#app-root .control-notifications-card .btn[type=submit]:hover {background:#114678}
+@container (min-width: 770px) {
+  .control-personal .control-preference-group {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);grid-template-rows:auto 1fr;
+    column-gap:24px;align-items:start
+  }
+  .control-personal .control-preference-group .control-grid {grid-column:2;grid-row:1/3;margin-top:0}
+  .control-personal .control-preference-group .control-muted {line-height:1.45}
+  .control-notifications section.control-notifications-card {
+    grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:18px
+  }
+  .control-notifications section.control-notifications-card > .control-actions {grid-column:2;grid-row:1/4}
+  .control-notifications section.control-notifications-card > :is(h2,p) {grid-column:1}
+  .control-notifications section.control-notifications-card .btn {max-width:15rem}
+  .control-help .control-help-results {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .control-help .control-help-results details:only-child {grid-column:1/-1}
+}
+@container (max-width: 500px) {
+  .control-personal .control-grid,.control-notifications-card .control-grid {grid-template-columns:minmax(0,1fr)}
+  .control-personal .control-personal-media {grid-template-columns:minmax(0,1fr)}
+}

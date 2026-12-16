@@ -14,6 +14,73 @@ function loadScript(url,ready) {
 const ytReady=()=>loadScript('https://www.youtube.com/iframe_api',()=>!!window.YT?.Player);
 const hlsReady=()=>loadScript(new URL('./tv-hls.js',import.meta.url).href,()=>!!window.Hls);
 const dashReady=()=>loadScript(new URL('./tv-shaka.js',import.meta.url).href,()=>!!window.shaka?.Player);
+const rutubeOrigin='https://rutube.ru';
+export const isRutube=source=>source?.type==='iframe'&&/^https:\/\/rutube\.ru\/play\/embed\/[a-f0-9]{32}\/?(?:\?|$)/.test(source.url);
+export const hasFrameAudio=source=>isRutube(source)&&!source.nativeControls;
+
+// Only the current wall slot's frame may report its state. A loaded iframe is not proof of a live stream.
+function bindRutube(player,frame,active,success) {
+  const videoId=new URL(frame.src).pathname.split('/')[3];
+  let ready=false,playing=false,live=false;
+  const post=(type,data={})=>frame.contentWindow?.postMessage(JSON.stringify({type:'player:'+type,data}),rutubeOrigin);
+  player.frameAudio=(muted,volume)=>{
+    if(!ready)return;
+    if(muted)post('mute');
+    else {post('setVolume',{volume:volume/100});post('unMute');}
+  };
+  const stop=(status,message)=>{
+    if(!active())return;
+    player.cleanup();
+    player.health.state(status,message);
+    const hint=document.createElement('div');hint.className='tv-empty';hint.textContent=message;
+    player.host.append(hint);
+  };
+  const timeout=setTimeout(()=>stop('OFFLINE','RUTUBE не відповідає. Натисніть «Оновити» або відкрийте офіційний ефір.'),25000);
+  const checkPlayback=()=>{
+    if(!playing||player.health.status==='LIVE')return;
+    if(live)success();
+    else player.health.state('EXTERNAL','Відео відтворюється. Статус прямого ефіру не підтверджено.');
+  };
+  function receive(event) {
+    if(!active()||event.origin!==rutubeOrigin||!event.source||event.source!==frame.contentWindow)return;
+    let message=event.data;
+    if(typeof message==='string'){try{message=JSON.parse(message);}catch{return;}}
+    if(!message||typeof message.type!=='string')return;
+    const data=message.data||{};
+    const id=data.videoId??data.video_id;
+    if(/^[a-f0-9]{32}$/.test(id)&&id!==videoId)return stop('RESTRICTED','Плеєр змінив канал. Відкрийте офіційний ефір.');
+    switch(message.type){
+      case 'player:ready':
+        clearTimeout(timeout);ready=true;player.frameAudio(player.muted,player.volume);
+        if(!playing){player.health.state('WAITING','Якщо ефір не почався, натисніть ▶ у плеєрі RUTUBE.');post('play');}
+        break;
+      case 'player:playOptionLoaded':
+      case 'player:playOptionsLoaded': {
+        const flag=data.is_livestream??data.is_live;
+        if(flag===false)return stop('RESTRICTED','Замість прямого ефіру доступний запис. Відкрийте офіційний ефір.');
+        if(flag===true){live=true;checkPlayback();}
+        break;
+      }
+      case 'player:changeState':
+        if(!['playing','paused','stopped'].includes(data.state))return;
+        clearTimeout(timeout);playing=data.state==='playing';
+        if(playing)checkPlayback();
+        else player.health.state('PAUSED',data.state==='paused'?'На паузі':'Відтворення зупинено');
+        break;
+      case 'player:volumeChange':
+        if(ready&&player.muted&&data.muted===false)player.onAudioIntent?.();
+        break;
+      case 'player:error':
+        stop('OFFLINE','RUTUBE не зміг відкрити відео. Спробуйте «Оновити» або відкрийте ефір на сайті мовника.');
+        break;
+      case 'player:playComplete':
+        stop('OFFLINE','Трансляцію завершено. Натисніть «Оновити», щоб перевірити ефір.');
+        break;
+    }
+  }
+  window.addEventListener('message',receive);
+  player.cleanups.push(()=>{clearTimeout(timeout);window.removeEventListener('message',receive);player.frameAudio=null;});
+}
 export class TVPlayer {
   constructor({host,channel,onState,onSuccess,onAudioIntent,preferredSource,lastSuccess,volume=50}) {
     Object.assign(this,{host,channel,onState,onSuccess,onAudioIntent,volume});this.muted=true;this.epoch=0;this.destroyed=false;this.sourceIndex=0;
@@ -78,8 +145,17 @@ export class TVPlayer {
       } else if(source.type==='iframe') {
         const iframe=document.createElement('iframe');iframe.src=source.url;iframe.title=this.channel.name;
         iframe.allow='fullscreen; encrypted-media; picture-in-picture';iframe.allowFullscreen=true;
-        iframe.referrerPolicy='strict-origin-when-cross-origin';this.host.append(iframe);
-        clearInterval(watchdog);this.health.state('UNKNOWN','Офіційний плеєр: статус і звук контролює мовник');
+        iframe.referrerPolicy='strict-origin-when-cross-origin';
+        clearInterval(watchdog);clearInterval(audioWatch);
+        if(hasFrameAudio(source)){
+          iframe.allow+='; autoplay';
+          bindRutube(this,iframe,active,success);
+        } else if(isRutube(source)){
+          this.health.state('EXTERNAL','Керуйте відео у плеєрі мовника. Якщо він не відповідає, відкрийте офіційний ефір.');
+        } else if(new URL(source.url).origin==='https://rumble.com'){
+          this.health.state('EXTERNAL','Натисніть ▶ у плеєрі Rumble. Звук регулюється у відео.');
+        } else this.health.state('UNKNOWN','Офіційний плеєр: статус і звук контролює мовник');
+        this.host.append(iframe);
       } else {
         const video=document.createElement('video');video.controls=true;video.autoplay=true;video.muted=true;video.playsInline=true;
         video.preload='metadata';video.setAttribute('aria-label',this.channel.name);this.media=video;this.host.append(video);
@@ -126,6 +202,7 @@ export class TVPlayer {
     } catch(error){if(active())fail(error.message);}
   }
   setAudio(muted,volume=this.volume){this.muted=muted;this.volume=volume;
+    this.frameAudio?.(muted,volume);
     if(this.media){this.media.muted=muted;this.media.volume=volume/100;}
     if(this.youtube){this.youtube.setVolume?.(volume);if(muted)this.youtube.mute?.();else this.youtube.unMute?.();}}
   qualities(){return this.hls?this.hls.levels.map((l,i)=>({value:String(i),label:l.height+'p'})):

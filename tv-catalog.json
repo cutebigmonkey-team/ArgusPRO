@@ -289,11 +289,20 @@
       "languageCode": "ru",
       "officialUrl": "https://smotrim.ru/channel/21",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "russia24-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/ad6ba2e9e587406b29978b861b7b7dd1?autoplay=true&autostartmute=true&getPlayOptions=is_livestream,is_live,video_id",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/ad6ba2e9e587406b29978b861b7b7dd1/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Прямий ефір у плеєрі RUTUBE перевіряється під час підключення.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749486+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "russia1",
@@ -304,11 +313,20 @@
       "languageCode": "ru",
       "officialUrl": "https://smotrim.ru/channel/1",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "russia1-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/2742a3c42be661ea732705f80adb7bdd?autoplay=true&autostartmute=true&getPlayOptions=is_livestream,is_live,video_id",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/2742a3c42be661ea732705f80adb7bdd/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Прямий ефір у плеєрі RUTUBE перевіряється під час підключення.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749499+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "1tv",
@@ -320,10 +338,11 @@
       "officialUrl": "https://www.1tv.ru/live",
       "candidateHandle": "",
       "sources": [],
-      "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "status": "RESTRICTED",
+      "reason": "RUTUBE дозволяє перегляд цього ефіру лише на своєму сайті. Виберіть RUTUBE або сайт мовника.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749502+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z",
+      "watchUrl": "https://rutube.ru/live/video/c58f502c7bb34a8fcdd976b221fca292/"
     },
     {
       "id": "ntv",
@@ -334,11 +353,20 @@
       "languageCode": "ru",
       "officialUrl": "https://www.ntv.ru/air/",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "ntv-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/c37cd74192c6bc3d6cd6077c0c4fd686?autoplay=true&autostartmute=true&getPlayOptions=is_livestream,is_live,video_id",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/c37cd74192c6bc3d6cd6077c0c4fd686/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Прямий ефір у плеєрі RUTUBE перевіряється під час підключення.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749506+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "rentv",
@@ -349,11 +377,21 @@
       "languageCode": "ru",
       "officialUrl": "https://ren.tv/live",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "rentv-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/54395b96ad1a7b49966f46a6eee370a4?autostartmute=true",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/54395b96ad1a7b49966f46a6eee370a4/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z",
+          "nativeControls": true
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Ефір відкривається у власному плеєрі мовника на RUTUBE.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749509+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "rbc",
@@ -364,11 +402,20 @@
       "languageCode": "ru",
       "officialUrl": "https://tv.rbc.ru/",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "rbc-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/88f6485ee28d56daf13302ac6fe3d931?autoplay=true&autostartmute=true&getPlayOptions=is_livestream,is_live,video_id",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/88f6485ee28d56daf13302ac6fe3d931/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Прямий ефір у плеєрі RUTUBE перевіряється під час підключення.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749512+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "moscow24",
@@ -379,26 +426,44 @@
       "languageCode": "ru",
       "officialUrl": "https://www.m24.ru/live",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "moscow24-rutube",
+          "type": "iframe",
+          "url": "https://rutube.ru/play/embed/ca70d39eba2e8771358bbcb4bfbad860?autoplay=true&autostartmute=true&getPlayOptions=is_livestream,is_live,video_id",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rutube.ru/live/video/ca70d39eba2e8771358bbcb4bfbad860/",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Прямий ефір у плеєрі RUTUBE перевіряється під час підключення.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749514+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "rt",
       "name": "RT",
       "region": "Росія",
       "country": "Росія",
-      "language": "Російська",
-      "languageCode": "ru",
+      "language": "Англійська",
+      "languageCode": "en",
       "officialUrl": "https://www.rt.com/on-air/",
       "candidateHandle": "",
-      "sources": [],
+      "sources": [
+        {
+          "id": "rt-rumble",
+          "type": "iframe",
+          "url": "https://rumble.com/embed/v33aw1a/?pub=4",
+          "permission": "official-embed",
+          "evidenceUrl": "https://rumble.com/v35waq4-rt-news-livestream-247.html",
+          "reviewedAt": "2026-12-16T16:28:04.903Z"
+        }
+      ],
       "status": "UNKNOWN",
-      "reason": "Дозволений вбудований LIVE не підтверджено; доступна офіційна сторінка",
+      "reason": "Плеєр RT News на Rumble. Натисніть кнопку відтворення у відео.",
       "processingAllowed": false,
-      "checkedAt": "2026-11-05T14:01:53.749517+00:00"
+      "checkedAt": "2026-12-16T16:28:04.903Z"
     },
     {
       "id": "bbc",
