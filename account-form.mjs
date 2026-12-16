@@ -24,9 +24,11 @@ export function mountAccountForm(document, send) {
     email.readOnly = false;
     if (!verifying) clearVerification();
     byId('account-stage').textContent = verifying ? 'Крок 2 із 2 · Підтвердження' : 'Крок 1 із 2 · Електронна пошта';
-    byId('account-instructions').textContent = verifying
+    const instructions = byId('account-instructions');
+    instructions.textContent = verifying
       ? 'Перевірте адресу, введіть код із листа та створіть новий пароль.'
-      : 'Використайте службову адресу в домені @dsns.gov.ua.';
+      : purpose === 'reset' ? 'Використайте службову адресу в домені @dsns.gov.ua.' : '';
+    instructions.hidden = !instructions.textContent;
     confirm.hidden = confirm.disabled = !verifying;
     register.hidden = register.disabled = !verifying || purpose !== 'register';
     submit.textContent = verifying ? (purpose === 'register' ? 'Створити обліковий запис' : 'Зберегти новий пароль') : 'Надіслати код на пошту';
