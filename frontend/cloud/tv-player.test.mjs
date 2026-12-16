@@ -108,7 +108,7 @@ test('RUTUBE accepts only current frame messages and needs both live metadata an
  send('bad JSON');send('null');send({type:'player:ready'},{origin:'https://rutube.ru.example.com'});
  send({type:'player:ready'},{source:{}});assert.deepEqual(posts,[]);
  send(JSON.stringify({type:'player:ready'}));
- assert.deepEqual(posts.map(x=>x.type),['player:mute','player:play']);
+ assert.deepEqual(posts.map(x=>x.type),['player:mute']);
  assert.equal(states.at(-1).status,'WAITING');
  send({type:'player:changeState',data:{state:'playing'}});
  const metadata={type:'player:playOptionsLoaded',data:{is_livestream:true}};
@@ -134,10 +134,21 @@ test('mismatched RUTUBE video is stopped even from the right window',t=>{
 });
 test('RUTUBE timeout is actionable, manual retry ignores old frames, and destroy clears listeners',t=>{
  const {p,states,frame,send,listeners}=frameHarness(t);
- t.mock.timers.tick(26000);assert.equal(states.at(-1).status,'OFFLINE');assert.match(p.host.children[0].textContent,/Оновити/);
- assert.equal(listeners.size,0);p.retry();assert.equal(listeners.size,1);assert.notEqual(frame,p.host.children[0]);
+ t.mock.timers.tick(26000);assert.equal(states.at(-1).status,'OFFLINE');assert.match(states.at(-1).reason,/Оновити/);
+ assert.equal(p.host.children[0],frame);p.retry();assert.equal(listeners.size,1);assert.notEqual(frame,p.host.children[0]);
  send({type:'player:ready'});assert.equal(states.at(-1).status,'CONNECTING');
  p.destroy();const n=states.length;t.mock.timers.tick(90000);assert.equal(states.length,n);assert.equal(listeners.size,0);
+});
+test('a transient RUTUBE error preserves provider controls and accepts recovery in the same frame',t=>{
+ const {p,states,frame,send,successes}=frameHarness(t);
+ send({type:'player:ready'});
+ send({type:'player:error',data:{message:'untrusted provider detail'}});
+ assert.equal(states.at(-1).status,'OFFLINE');assert.doesNotMatch(states.at(-1).reason,/untrusted/);
+ assert.equal(p.host.children[0],frame);assert.equal(p.health.attempt,0);
+ send({type:'player:changeState',data:{state:'playing'}});
+ assert.equal(states.at(-1).status,'PLAYING');assert.equal(successes.length,0);
+ send({type:'player:playOptionsLoaded',data:{is_livestream:true}});
+ assert.equal(states.at(-1).status,'LIVE');assert.deepEqual(successes,[rutube.id]);
 });
 test('native broadcaster frames stay usable without a message API or an assumed LIVE status',t=>{
  const {p,states,frame,listeners}=frameHarness(t,{...rutube,nativeControls:true});
