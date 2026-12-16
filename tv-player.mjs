@@ -35,11 +35,18 @@ function bindRutube(player,frame,active,success) {
     const hint=document.createElement('div');hint.className='tv-empty';hint.textContent=message;
     player.host.append(hint);
   };
-  const timeout=setTimeout(()=>stop('OFFLINE','RUTUBE не відповідає. Натисніть «Оновити» або відкрийте офіційний ефір.'),25000);
+  // A provider error may precede a successful retry or a native viewing restriction.
+  // Keep the frame and its own controls intact until a definitive end, VOD or channel change.
+  const unavailable=message=>{
+    if(!active())return;
+    playing=false;
+    player.health.state('OFFLINE',message);
+  };
+  const timeout=setTimeout(()=>unavailable('RUTUBE не відповідає. Натисніть «Оновити» або відкрийте офіційний ефір.'),25000);
   const checkPlayback=()=>{
     if(!playing||player.health.status==='LIVE')return;
     if(live)success();
-    else player.health.state('EXTERNAL','Відео відтворюється. Статус прямого ефіру не підтверджено.');
+    else player.health.state('PLAYING','Статус прямого ефіру дивіться у плеєрі RUTUBE.');
   };
   function receive(event) {
     if(!active()||event.origin!==rutubeOrigin||!event.source||event.source!==frame.contentWindow)return;
@@ -52,7 +59,7 @@ function bindRutube(player,frame,active,success) {
     switch(message.type){
       case 'player:ready':
         clearTimeout(timeout);ready=true;player.frameAudio(player.muted,player.volume);
-        if(!playing){player.health.state('WAITING','Якщо ефір не почався, натисніть ▶ у плеєрі RUTUBE.');post('play');}
+        if(!playing)player.health.state('WAITING','Якщо ефір не почався, натисніть ▶ у плеєрі RUTUBE.');
         break;
       case 'player:playOptionLoaded':
       case 'player:playOptionsLoaded': {
@@ -71,7 +78,8 @@ function bindRutube(player,frame,active,success) {
         if(ready&&player.muted&&data.muted===false)player.onAudioIntent?.();
         break;
       case 'player:error':
-        stop('OFFLINE','RUTUBE не зміг відкрити відео. Спробуйте «Оновити» або відкрийте ефір на сайті мовника.');
+        clearTimeout(timeout);
+        unavailable('Помилка RUTUBE. Якщо відео не запустилось, натисніть «Оновити» або відкрийте ефір у новій вкладці.');
         break;
       case 'player:playComplete':
         stop('OFFLINE','Трансляцію завершено. Натисніть «Оновити», щоб перевірити ефір.');
