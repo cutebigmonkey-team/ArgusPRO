@@ -376,6 +376,7 @@
       "language": "Російська",
       "languageCode": "ru",
       "officialUrl": "https://ren.tv/live",
+      "newsUrl": "https://rutube.ru/feeds/rentv/news/",
       "candidateHandle": "",
       "sources": [
         {
@@ -389,7 +390,7 @@
         }
       ],
       "status": "UNKNOWN",
-      "reason": "Ефір відкривається у власному плеєрі мовника на RUTUBE.",
+      "reason": "Доступність прямого ефіру залежить від регіону та плеєра мовника.",
       "processingAllowed": false,
       "checkedAt": "2026-12-16T16:28:04.903Z"
     },
