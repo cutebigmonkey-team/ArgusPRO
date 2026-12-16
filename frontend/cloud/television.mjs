@@ -9,7 +9,7 @@ const statusNames = {
   LIVE: 'У прямому ефірі', UNKNOWN: 'Не підтверджено', CONNECTING: 'Підключення…',
   RECONNECTING: 'Повторне підключення…', RESTRICTED: 'Обмежено', OFFLINE: 'Немає зв’язку',
   BUFFERING: 'Буферизація…', PAUSED: 'Пауза', WAITING: 'Очікування',
-  EXTERNAL: 'Плеєр мовника',
+  EXTERNAL: 'Плеєр мовника', PLAYING: 'Відтворюється',
 };
 const frameInfo=source=>hasFrameAudio(source)?' · Якість у плеєрі RUTUBE':' · Звук і якість у плеєрі мовника';
 const watchOnRutube=channel=>/^https:\/\/rutube\.ru\/live\/video\/[a-f0-9]{32}\/$/.test(channel.watchUrl);
@@ -78,7 +78,9 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
   function favorite(id){prefs.favorites=prefs.favorites.includes(id)?prefs.favorites.filter(x=>x!==id):[...prefs.favorites,id];save();renderCatalog();
     for(const [slot,tile] of tiles){if(prefs.slots[slot]===id){const b=tile.querySelector('[data-favorite]');b.textContent=prefs.favorites.includes(id)?'★':'☆';b.setAttribute('aria-pressed',String(prefs.favorites.includes(id)));}}}
   function updateCounts(){if(!count)return;const live=[...states.values()].filter(s=>s.status==='LIVE').length;
-    count.textContent=`Каналів:\u00a0${channels.length} · Вбудовано:\u00a0${channels.filter(c=>c.sources.length).length} · В ефірі:\u00a0${live}`;}
+    const playing=[...states.values()].filter(s=>s.status==='PLAYING').length;
+    const activity=playing?'Відтворюється:\u00a0'+(live+playing):'В ефірі:\u00a0'+live;
+    count.textContent=`Каналів:\u00a0${channels.length} · Вбудовано:\u00a0${channels.filter(c=>c.sources.length).length} · ${activity}`;}
   function state(slot,value){states.set(slot,value);const tile=tiles.get(slot);if(!tile)return;
     const badge=tile.querySelector('.tv-status');badge.textContent=statusNames[value.status] || statusNames.UNKNOWN;badge.dataset.status=value.status;
     const sourceSelect=tile.querySelector('.tv-source');if(sourceSelect&&value.sourceId)sourceSelect.value=value.sourceId;
@@ -160,6 +162,7 @@ export function createTelevision(drive,{Player=TVPlayer,storageKey='argus-tv-v1'
     for(const s of channel.sources){
       const provider=isRutube(s)?'RUTUBE':s.type==='iframe'&&s.url.startsWith('https://rumble.com/embed/')?'Rumble':null;
       if(provider)tile.append(link('Відкрити на '+provider,s.evidenceUrl));
+      if(hasFrameAudio(s))tile.append(link('Плеєр в окремій вкладці',s.url));
     }
     startPlayer(slot,host,channel);
     if(!channel.sources.length){
