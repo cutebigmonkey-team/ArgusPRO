@@ -154,9 +154,9 @@ class ArchiveSourceIndex:
         # Repeated publisher addresses used to occupy both the per-post row
         # and its grouping index. Intern the exact GROUP BY key in SQLite so
         # replacements and rollbacks never leave stale IDs in memory.
-        db.execute('CREATE TEMP TABLE archive_publishers (publisher INTEGER PRIMARY KEY, '
-                   'platform TEXT, identity TEXT, address TEXT, owner TEXT, UNIQUE(platform,identity,address,owner))')
-        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, publisher INTEGER NOT NULL, label TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL, priority_us INTEGER) WITHOUT ROWID')
+        db.execute('CREATE TEMP TABLE archive_publishers (publisher BLOB PRIMARY KEY, '
+                   'platform TEXT, identity TEXT, address TEXT, owner TEXT, UNIQUE(platform,identity,address,owner)) WITHOUT ROWID')
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, publisher BLOB NOT NULL, label TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL, priority_us INTEGER) WITHOUT ROWID')
         db.execute('CREATE INDEX temp.priority_publications ON archive_source_posts(owner,priority_us DESC,post_id DESC) WHERE priority_us IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
@@ -183,8 +183,16 @@ class ArchiveSourceIndex:
             key=(platform,identity,address,owner)
             existing=self.db.execute('SELECT publisher FROM archive_publishers WHERE '
                                      'platform=? AND identity=? AND address=? AND owner=?',key).fetchone()
-            publisher=existing[0] if existing else self.db.execute(
-                'INSERT INTO archive_publishers(platform,identity,address,owner) VALUES(?,?,?,?)',key).lastrowid
+            if existing:
+                publisher=existing[0]
+            else:
+                # Full and optimized replay can encounter different obsolete
+                # revisions. Derive the same compact ID regardless of order.
+                # Reuse requires exact tuple equality above. A conflicting ID
+                # fails the transaction instead of joining unrelated publishers.
+                raw=json.dumps(key,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+                publisher=hashlib.sha256(raw).digest()[:16]
+                self.db.execute('INSERT INTO archive_publishers VALUES(?,?,?,?,?)',(publisher,*key))
             self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?)',
                             (item['id'],platform,publisher,label,origin,owner if priority_us is not None else None,
                              sample,supplemental_feed_time(item),monitor,priority_us))
