@@ -64,6 +64,57 @@ class ArchiveIndexCapacityTests(unittest.TestCase):
                 index.put({**row,'id':str(i),'text':'full text','url':'https://t.me/example/'+str(i)})
         self.assertEqual(list(index.source_index.monitor_items()),[newer,fields])
 
+    def test_normalized_rows_use_less_space_and_read_previous_dictionary(self):
+        from archive_index import _LEGACY_DICTIONARY,_encode_payload,decode_payload
+        from drive_store import encoded
+        stamp='2026-12-18T12:00:00+00:00'
+        item=dict(id='telegram:example:5',platform='telegram',provider='native',origin='general',
+                  text='Новина',content='Новина',url='https://t.me/example/5',source_id='sheet-1234',
+                  source_url='https://t.me/example',files=[],sample=False,quality_flags=[],keywords=[],
+                  outbound_profile_links=[],outbound_social_links=[],media_urls=[],published_at=stamp,
+                  observed_at=stamp,discovered_at=stamp,imported_at=stamp,collected_at=stamp,
+                  first_archived_at=stamp,updated_at=stamp,text_may_be_truncated=False,undated=False,
+                  engagement=dict(comments=None,likes=None,shares=None,views=None))
+        encoder=zlib.compressobj(level=3,zdict=_LEGACY_DICTIONARY)
+        legacy=encoder.compress(encoded(item))+encoder.flush()
+        packed=_encode_payload(item)
+        self.assertLess(len(packed),len(legacy))
+        for payload in (legacy,packed):
+            self.assertEqual(decode_payload(payload),item)
+            with self.assertRaises(zlib.error):decode_payload(payload[:-1])
+            with self.assertRaises(zlib.error):decode_payload(payload+b'trailing')
+
+    def test_publisher_storage_shares_only_equal_keys_and_rolls_back(self):
+        index=ArchiveIndex(':memory:',track_sources=True)
+        self.addCleanup(index.close)
+        sources=index.source_index
+        owner='https://t.me/example'
+        row=dict(platform='telegram',source_id='shared',source_name='B',origin='general',
+                 source_url=owner,observed_at='2026-12-18T10:10:10Z',url=owner+'/1')
+        def publishers():
+            return index.db.execute('SELECT count(*) FROM archive_publishers').fetchone()[0]
+        with index.db:
+            for i in range(100):
+                index.put({**row,'id':str(i),'url':owner+'/'+str(i)},initial=True)
+            index.put({**row,'id':'1','origin':'dsns','source_name':'A'})
+        self.assertEqual(publishers(),1)
+        self.assertEqual(list(sources.groups()),[('telegram','shared','A',owner,'dsns','general',owner,None)])
+        self.assertEqual([r['id'] for r in index.rows()],sorted(map(str,range(100)),reverse=True))
+        changed={**row,'id':'1','url':'https://t.me/another/8'}
+        with self.assertRaisesRegex(ValueError,'rollback'):
+            with index.db:
+                index.put(changed)
+                self.assertEqual(publishers(),2)
+                raise ValueError('rollback')
+        self.assertEqual(publishers(),1)
+        with index.db:
+            index.put(changed)
+            self.assertEqual({group[6] for group in sources.groups()},{owner,'https://t.me/another'})
+            index.put({**changed,'sample':True})
+        self.assertEqual(publishers(),1)
+        self.assertEqual(list(sources.groups()),[('telegram','shared','B',owner,'general','general',owner,None)])
+        self.assertEqual(len(list(sources.monitor_items())),99)
+
     def test_two_gib_profile_requires_exact_caps_and_quota_reserve(self):
         from indexed_journal import IndexedFeedJournal
         from test_publish import MemoryStore

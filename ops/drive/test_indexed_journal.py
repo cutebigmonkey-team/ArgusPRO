@@ -351,6 +351,28 @@ class IndexedJournalTests(unittest.TestCase):
                 IndexedFeedJournal(self.store,restore_cursors=False)
         self.assertEqual(self.store.read_json(HEAD),previous)
 
+    def test_long_verified_chain_preserves_every_package_and_last_eight_deltas(self):
+        import hashlib
+        from drive_store import encoded
+        row=next(self.feed.index.rows())
+        previous=None
+        original=list(self.feed.snapshot['packages'])
+        keys=[]
+        for n in range(1,4101):
+            package=str((n+1)//2)
+            if n%2:keys.append(package)
+            raw=encoded({'items':[dict(row,text=str(n))],'previous':previous,
+                         'package_id':package,'new_keys':[str(n)]})
+            digest=hashlib.sha256(raw).hexdigest()
+            previous={'id':self.store.put('live-'+digest+'.json',raw),'sha':digest,'first':n,'last':n}
+        self.store.json(HEAD,previous,mutable=True)
+        self.feed.close()
+        self.feed=IndexedFeedJournal(self.store,restore_cursors=False)
+        self.assertEqual(self.feed.index.get(row['id'])['text'],'4100')
+        self.assertEqual(self.feed._inherited_pages,4100)
+        self.assertEqual(self.feed.snapshot['packages'],original+keys)
+        self.assertEqual(self.feed.snapshot['collection_deltas'],{k:[str(2*int(k))] for k in keys[-8:]})
+
     def test_over_online_limit_preserves_latest_edits_and_metadata(self):
         from verified_replay import VerifiedReplay
         for n in range(1, 11):
@@ -477,6 +499,75 @@ class IndexedJournalTests(unittest.TestCase):
         with patch.object(self.feed.cursor,'compact',side_effect=EncodedSizeLimit(1,2)):
             with self.assertRaises(EncodedSizeLimit):
                 self.feed.maintenance(self.report())
+
+    def test_oversize_at_mandatory_gate_keeps_verified_delivery_and_recovery(self):
+        from feed_journal import MAX_REPLAY_PAGES
+        base=self.store.read_json('catalog.json')
+        self.feed.pages=MAX_REPLAY_PAGES-4
+        with patch('drive_store.PART_BYTES',8),patch('drive_store.MAX_PARTS',1), \
+                patch.object(self.feed,'compact',wraps=self.feed.compact) as compact:
+            for n in range(1,8):
+                package=self.package(n)
+                report=self.report()
+                self.feed.deliver(package,report)
+                self.assertEqual(report['new_to_archive'],1)
+                self.assertEqual(self.store.read_json(HEAD),self.feed.index_head)
+            compact.assert_called_once_with(force=True)
+        self.assertEqual(self.feed.pages,MAX_REPLAY_PAGES+3)
+        self.assertEqual(self.store.read_json('catalog.json'),base)
+        head=self.feed.head
+        self.feed.close()
+        self.feed=IndexedFeedJournal(self.store)
+        self.assertEqual(self.feed._inherited_pages,7)
+        self.assertEqual(self.feed.index.count(),8)
+        self.feed.deliver(package,self.report())
+        self.assertEqual(self.feed.head,head)
+        self.assertTrue(self.feed.compact(force=True))
+        self.assertEqual((self.feed._inherited_pages,self.feed.pages,self.feed._compact_retry_at),(0,0,0))
+
+    def test_cold_page_budget_includes_inherited_and_lost_ack_pages(self):
+        from cursor_journal import HEAD as cursor_head
+        self.feed.deliver(self.package(1),self.report())
+        self.feed.close()
+        self.feed=IndexedFeedJournal(self.store)
+        write=self.store.json
+        def lose(name,value,mutable=False):
+            result=write(name,value,mutable)
+            if name==HEAD:raise TimeoutError('lost head acknowledgement')
+            return result
+        with patch('indexed_journal.MAX_BOOTSTRAP_PAGES',2), \
+                patch('drive_store.PART_BYTES',8),patch('drive_store.MAX_PARTS',1):
+            package=self.package(2)
+            with patch.object(self.store,'json',side_effect=lose):
+                with self.assertRaises(TimeoutError):self.feed.deliver(package,self.report())
+            self.feed.deliver(package,self.report())
+            self.assertEqual((self.feed._inherited_pages,self.feed.pages),(1,1))
+            before=[self.store.read_json(k) for k in (HEAD,cursor_head,'catalog.json')]
+            with self.assertRaisesRegex(ValueError,'feed_compaction_required'):
+                self.feed.deliver(self.package(3),self.report())
+            self.assertEqual([self.store.read_json(k) for k in (HEAD,cursor_head,'catalog.json')],before)
+            self.feed.close()
+            self.feed=IndexedFeedJournal(self.store)
+            self.assertEqual(self.feed._inherited_pages,2)
+            self.assertEqual(self.feed.index.count(),3)
+
+    def test_forced_compaction_io_failure_and_feed_conflict_cannot_ack(self):
+        from feed_journal import MAX_REPLAY_PAGES
+        from drive_store import EncodedSizeLimit
+        from cursor_journal import HEAD as cursor_head
+        self.feed.pages=MAX_REPLAY_PAGES-4
+        with patch.object(self.feed,'compact',side_effect=OSError('write failed')):
+            with self.assertRaises(OSError):self.feed.deliver(self.package(1),self.report())
+        self.assertEqual(self.feed._compact_retry_at,0)
+        self.assertIsNone(self.store.read_json(HEAD))
+        def conflict(**kwargs):
+            self.store.json(HEAD,{'other':True},mutable=True)
+            raise EncodedSizeLimit(8,9)
+        with patch.object(self.feed,'compact',side_effect=conflict):
+            with self.assertRaisesRegex(ValueError,'feed_writer_conflict'):
+                self.feed.deliver(self.package(1),self.report())
+        self.assertIsNone(self.store.read_json(cursor_head))
+        self.assertEqual(self.store.read_json(HEAD),{'other':True})
 
     def test_ambiguous_head_retry_never_reloads_full_archive(self):
         from analytics_view import AnalyticsView

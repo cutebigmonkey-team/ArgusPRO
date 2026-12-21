@@ -102,6 +102,9 @@ class FeedJournal:
         if self.store.read_json(HEAD)!=self.head:raise ValueError('feed_writer_conflict')
         if self.store.read_json('catalog.json')!=self.base:raise ValueError('archive_writer_conflict')
 
+    def _page_limit(self):
+        return MAX_REPLAY_PAGES
+
     def commit(self,snapshot,previous,base,*,push_receipt=None,assessment=None,reobservation=None):
         """Only remotely read-back bytes enter the cached acknowledged snapshot."""
         started=time.monotonic()
@@ -191,7 +194,7 @@ class FeedJournal:
             batch.append(item);batch_bytes+=item_bytes
         if batch:
             previous_head,size=upload(batch,previous_head);written+=size;count+=1
-        if self.pages+count>MAX_REPLAY_PAGES:
+        if self.pages+count>self._page_limit():
             raise ValueError('feed_compaction_required')
         # No intermediate HEAD is exposed: all bounded immutable pages have
         # independent readback before one atomic visibility/acknowledgement point.
