@@ -44,6 +44,10 @@ def structured_rows(body,url):
         if not content and not images:continue
         rows.append({'url':identity,'text':content,'published_at':stamp,'media':images,
                      'capture_mode':'structured_article' if doc.get('articleBody') else 'public_article_excerpt'})
+        if doc.get('url') or doc.get('mainEntityOfPage') or len(docs) == 1:
+            from engagement_metrics import article_counters
+            if metrics := article_counters(doc):
+                rows[-1]['engagement'] = metrics
     if rows:return rows
     # Many news sites expose OpenGraph/article metadata instead of JSON-LD.
     # The article type and its permalink establish identity independently of its date.

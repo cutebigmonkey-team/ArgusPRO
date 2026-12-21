@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'drive'))
 from typesafe import ApiError, QUESTIONS, MODEL, request_body, validate, retry_seconds
-from worker import Worker, LEDGER, approved_text, content_hash
+from worker import Worker, LEDGER, approved_text, content_hash, archive_digest, sha
 from reporting import build_reports
 from privacy import verified_public
 
@@ -48,6 +48,23 @@ class Client:
         return response()
 
 class ContractTests(unittest.TestCase):
+    def test_lazy_archive_checksum_matches_canonical_digest_without_archive_sized_buffer(self):
+        import tracemalloc
+        class Rows(list):
+            def __len__(self): return 384
+            def __iter__(self):
+                for n in range(len(self)):
+                    yield dict(POST,id='test:'+str(n),text=('Дані😀'*4000)+str(n))
+        snapshot={**SNAPSHOT,'items':Rows()}
+        expected=sha(snapshot)
+        tracemalloc.start()
+        try:
+            self.assertEqual(archive_digest(snapshot),expected)
+            _,peak=tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak,2*1024*1024)
+
     def test_explicit_official_consent_checks_identity_not_name(self):
         p={**POST,'platform':'telegram','url':'https://t.me/dsns_telegram/123','text':'Публічно повідомляється про допомогу. Ім’я: Олена.'}
         channels=frozenset({'dsns_telegram'})

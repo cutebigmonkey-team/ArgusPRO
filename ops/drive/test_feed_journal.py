@@ -101,3 +101,57 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.journal.monitor,self.store.read_json('monitor.json'))
         self.assertEqual(self.journal.monitor['coverage']['registered'],1)
 
+
+    def large_batch(self):
+        posts=[]
+        for n in range(1,8):
+            posts.append({'canonical_key':'rss:https://example.com/'+str(n),'platform':'rss',
+                'post_url':'https://example.com/'+str(n),'text':str(n)+' Публікація 🔥 '*45,
+                'published_at':'2026-11-05T10:00:00Z','observed_at':'2026-11-05T10:00:01Z',
+                'source_id':'feed','source_url':self.source['url'],'media':[]})
+        source=self.root/'large.jsonl';source.write_text(''.join(json.dumps(p)+'\n' for p in posts))
+        package=self.root/'large.zip';pack(source,self.root/'media',package)
+        self.record={'source_id':'feed','platform':'rss','url':self.source['url'],
+            'canonical_keys':[p['canonical_key'] for p in posts],'status':'ok',
+            'checked_at':'2026-11-05T10:00:02Z','attempts':[]}
+        return package
+
+    def test_size_bounded_pages_atomic_head_restart_and_replay(self):
+        package=self.large_batch()
+        with patch('feed_journal.MAX_JSON',6000):
+            self.journal.deliver(package,self.report())
+            pages=[raw for name,raw in self.store.files.items() if name.startswith('live-') and name!=HEAD]
+            self.assertGreater(len(pages),1)
+            self.assertTrue(all(len(raw)<=6000 for raw in pages))
+            head=self.store.read_json(HEAD)
+            recovered=FeedJournal(self.store)
+            self.assertEqual(len(recovered.snapshot['items']),8)
+            report=self.report();recovered.deliver(package,report)
+            self.assertEqual(report['new_to_archive'],7)
+            self.assertEqual(self.store.read_json(HEAD),head)
+            self.assertEqual(len({p['id'] for p in recovered.snapshot['items']}),8)
+
+    def test_failed_later_page_leaves_head_and_checkpoint_then_retries(self):
+        package=self.large_batch();put=self.store.put;writes=0
+        def fail(name,data,mutable=False):
+            nonlocal writes
+            if name.startswith('live-') and name!=HEAD:
+                writes+=1
+                if writes==2:raise OSError('interrupted page upload')
+            return put(name,data,mutable)
+        with patch('feed_journal.MAX_JSON',6000):
+            with patch.object(self.store,'put',side_effect=fail):
+                with self.assertRaises(OSError):self.journal.deliver(package,self.report())
+            self.assertIsNone(self.store.read_json(HEAD))
+            self.assertIsNone(self.store.read_json('collection-cursors.json'))
+            self.assertEqual(len(FeedJournal(self.store).snapshot['items']),1)
+            self.journal.deliver(package,self.report())
+            self.assertEqual(len(FeedJournal(self.store).snapshot['items']),8)
+
+    def test_single_oversized_item_never_advances_checkpoint(self):
+        package=self.large_batch()
+        with patch('feed_journal.MAX_JSON',1000):
+            with self.assertRaisesRegex(ValueError,'feed_item_too_large'):
+                self.journal.deliver(package,self.report())
+        self.assertIsNone(self.store.read_json(HEAD))
+        self.assertIsNone(self.store.read_json('collection-cursors.json'))

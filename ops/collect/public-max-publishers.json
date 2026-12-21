@@ -1,0 +1,50 @@
+[
+  {
+    "id": "public-max-id2466154948_gos",
+    "name": "МЧС Красноярского края",
+    "url": "https://max.ru/id2466154948_gos",
+    "platform": "max",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://max.ru/id2466154948_gos",
+        "sample_permalink": "https://max.ru/id2466154948_gos/AaJfllc6UYQ",
+        "checked_on": "2026-12-10"
+      }
+    ]
+  },
+  {
+    "id": "public-max-id6450604733_gos",
+    "name": "МЧС Саратовской области",
+    "url": "https://max.ru/id6450604733_gos",
+    "platform": "max",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://max.ru/id6450604733_gos",
+        "sample_permalink": "https://max.ru/id6450604733_gos/AaJfjT7zKtI",
+        "checked_on": "2026-12-10"
+      }
+    ]
+  },
+  {
+    "id": "public-max-id6315800812_gos",
+    "name": "МЧС Самарской области",
+    "url": "https://max.ru/id6315800812_gos",
+    "platform": "max",
+    "origin": "general",
+    "enabled": true,
+    "references": [
+      {
+        "kind": "verified_public_profile",
+        "url": "https://max.ru/id6315800812_gos",
+        "sample_permalink": "https://max.ru/id6315800812_gos/AaJQPTzob7s",
+        "checked_on": "2026-12-10"
+      }
+    ]
+  }
+]

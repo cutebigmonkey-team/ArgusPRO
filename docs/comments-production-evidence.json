@@ -1,0 +1,216 @@
+{
+  "generated_at": "2026-12-02T16:34:02Z",
+  "apify_budget": {
+    "daily_runs": 48,
+    "monthly_usd": 4.5,
+    "shared_with_posts": true
+  },
+  "probes": {
+    "youtube": {
+      "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "status": "partial",
+      "reason": "youtube_public_bounded_200",
+      "comments": 200,
+      "replies": 180,
+      "providers": [
+        "native"
+      ],
+      "seconds": 4.13,
+      "sample_authors": [
+        "@SanDiegoZoo",
+        "@AnkitPrasad-s3q"
+      ],
+      "sample_published": [
+        1606926829.364682,
+        1796229169.367811
+      ],
+      "cloud_reason": null
+    },
+    "telegram": {
+      "url": "https://t.me/bbcrussian/50000",
+      "status": "forbidden",
+      "reason": "telegram_discussion_unavailable",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.17,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "reddit": {
+      "url": "https://www.reddit.com/r/Python/comments/1bx0example/test/",
+      "status": "forbidden",
+      "reason": "robots_denied",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.16,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "whatsapp": {
+      "url": "https://www.whatsapp.com/channel/0029Va",
+      "status": "unsupported",
+      "reason": "whatsapp_public_comments_unavailable",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.0,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "rutube": {
+      "url": "https://rutube.ru/video/88f6485ee28d56daf13302ac6fe3d931/",
+      "status": "unsupported",
+      "reason": "rutube_public_comments_unavailable",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.0,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "mailru": {
+      "url": "https://news.mail.ru/",
+      "status": "unsupported",
+      "reason": "invalid_social_url",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.0,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "rss": {
+      "url": "https://wordpress.org/news/2024/04/regina/",
+      "status": "auth_required",
+      "reason": "http_401",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 2.38,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "threads": {
+      "url": "https://www.threads.com/@zuck/post/C-example",
+      "status": "failed",
+      "reason": "discussion_post_mismatch",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 1.27,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": "cloud_providers_disabled"
+    },
+    "facebook": {
+      "url": "https://www.facebook.com/zuck/posts/101",
+      "status": "failed",
+      "reason": "http_500",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.24,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "instagram": {
+      "url": "https://www.instagram.com/p/ABCDEFGHIJK/",
+      "status": "auth_required",
+      "reason": "public_comments_not_exposed",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.43,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": "cloud_providers_disabled"
+    },
+    "tiktok": {
+      "url": "https://www.tiktok.com/@tiktok/video/1",
+      "status": "auth_required",
+      "reason": "public_comments_not_exposed",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.83,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": "cloud_providers_disabled"
+    },
+    "x": {
+      "url": "https://x.com/elonmusk/status/1",
+      "status": "failed",
+      "reason": "http_404",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 1.24,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "vk": {
+      "url": "https://vk.com/wall-1_1",
+      "status": "failed",
+      "reason": "gaierror",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.0,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    },
+    "ok": {
+      "url": "https://ok.ru/topic/1",
+      "status": "failed",
+      "reason": "gaierror",
+      "comments": 0,
+      "replies": 0,
+      "providers": [],
+      "seconds": 0.0,
+      "sample_authors": [],
+      "sample_published": [],
+      "cloud_reason": null
+    }
+  },
+  "drive_simulation": {
+    "changed": 200,
+    "dedup_second_pass": 0,
+    "published": true,
+    "catalog": true,
+    "pages": [
+      "comments-212aa40c4dc09a259add2c700ebdd91ac1f6cf1122bb76ec1142eefd6a637601.json",
+      "comments-97368e4cf647f508deef123972bd73623d7fd923cdd8fa2530986015c16d6f39.json",
+      "comments-0016b5bca8812b1dfe89c6ad4d985366b1f8f0bb7de6af2ba0dc0bd0af1a0ae0.json",
+      "comments-94c694160e5b7d9fadb6bc86219aa96de3ed9caf2c2c11fa1eb212c7a16e2971.json",
+      "comments-b0a9bfcd24dfc98213f1e571b33421f40a51f42d616eaa66771d693611498547.json",
+      "comments-682cc53fd435da605e8f68dbd16a722e2a651c7a29bdfdd1f565cb099546eff7.json",
+      "comments-10cd0a376a8f0dcd4b5a8a1de6280b3daa164443c0fac74c548ded44effdcc8f.json",
+      "comments-083110af428273c1e691a84793185334606b042cc9a54e2c4f1c427c71e5da78.json",
+      "comments-38623073777915fad986634ab0c9f4859698eea9dc359dd4e0db4e2e3ecb595d.json",
+      "comments-5957149582ae3ec48087074711e8622e805236a22e9b2927a7c3bb1d5f0fc3a7.json",
+      "comments-81c4ababac892f6fc61f75781c33024a15f5ca01e6fc8c46f92a4884f0617e0a.json",
+      "comments-8f2b42941ed2dbc5ad999c732680079c980b7bd6fb10899b0a7d88e19b650127.json",
+      "comments-cc30b6616a6dc23b48d1ac476c8a3db27ceae04cfab5696e3ef6356007f0602a.json",
+      "comments-d8c3cc4bfc381f819348822eb9c3ec0ec0f345241a8f6655c72024014a603ca4.json",
+      "comments-e3ef4c1ce700351126bbbbb2d7d71ef83a47a9d0c7c8fbc63f7f07c5dbc8a467.json",
+      "comments-6615ab6537405e97db080a63d14f4cc4b7d313c106248c93980ec82ad3997589.json"
+    ],
+    "total_comments": 200
+  },
+  "restricted_platforms": [
+    "whatsapp",
+    "rutube"
+  ],
+  "instagram_apify": "blocked"
+}

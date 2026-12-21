@@ -1,0 +1,11 @@
+{
+  "base": "87248fcff7b419a13ce13579b5e9e030034db8b1",
+  "files": {
+    "ops/hostless/startup.py": "378360bfde03e3eed51513fd1ec8ef2d54756065922e14210d9e3c1a620fc3c2",
+    "ops/hostless/continuous_runtime.py": "cfe1970584ddf09be69faf659d207809095647b84e8eafeb8f43fa528a039652",
+    "ops/hostless/worker.py": "484ff0b12340facdd8f932cde414084ffc63096f3c880811ab6cb33e881aff2f",
+    "ops/hostless/test_startup.py": "f99fe43901a5d1809e4982c29cd34d8b3f7351913302dbb331b160b56314a063",
+    "ops/hostless/test_startup_postgres.py": "b8a746604bcb2fba74b0747109cd552c5822ede19ba416f8db04dc4e7c3c29b7",
+    "ops/hostless/check_comments_build.sh": "4ca41f1bb07b851c347bd4e0eed5965b68f7570a5f6a32de85f83ccf8a9d8cbb"
+  }
+}

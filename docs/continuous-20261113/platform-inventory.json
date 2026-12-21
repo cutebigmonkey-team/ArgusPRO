@@ -1,0 +1,397 @@
+{
+  "scope": "candidate shipped source inventory; NOT the current private registry",
+  "observed_at_kyiv": "2026-11-13T16:05:03.146590+02:00",
+  "total_shipped_sources": 1195,
+  "source_catalog_modified": false,
+  "news_websites_scope": "included under rss, not a second source count",
+  "platforms": [
+    {
+      "platform": "telegram",
+      "shipped_sources": 57,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://t.me/astrapress",
+        "https://t.me/chernihivchm",
+        "https://t.me/crimea_mchs"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "facebook",
+      "shipped_sources": 269,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://www.facebook.com/101obuhiv",
+        "https://www.facebook.com/102dprch",
+        "https://www.facebook.com/16dprch"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "instagram",
+      "shipped_sources": 628,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://www.instagram.com/24tvua",
+        "https://www.instagram.com/_aleksandrkuznetsov",
+        "https://www.instagram.com/_drones4ua.org_"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "threads",
+      "shipped_sources": 9,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://www.threads.com/@dsns_kyiv",
+        "https://www.threads.com/@dsns_zakarpattya",
+        "https://www.threads.com/@hromadske.ua"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "x",
+      "shipped_sources": 31,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://x.com/24tvua",
+        "https://x.com/babelukr",
+        "https://x.com/detectormedia"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "tiktok",
+      "shipped_sources": 35,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://vt.tiktok.com/ZSCdLGtvB",
+        "https://www.tiktok.com/@24tv.ua",
+        "https://www.tiktok.com/@babel.ua"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "youtube",
+      "shipped_sources": 74,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://www.youtube.com/@%D0%A1%D0%BF%D0%B5%D1%86%D1%96%D0%B0%D0%BB%D1%8C%D0%BD%D0%B8%D0%B9%D0%B0%D0%B2%D1%96%D0%B0%D1%86%D1%96%D0%B9%D0%BD%D0%B8%D0%B9%D0%B7%D0%B0%D0%B3%D1%96%D0%BD%D0%9E%D0%A0%D0%A1%D0%A6",
+        "https://www.youtube.com/@%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D1%81%D1%8C%D0%BA%D0%B0%D0%9F%D1%80%D0%B0%D0%B2%D0%B4%D0%B0",
+        "https://www.youtube.com/@DSNSCV"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "vk",
+      "shipped_sources": 12,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://vk.com/club30854744",
+        "https://vk.com/club31568893",
+        "https://vk.com/club31681960"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "ok",
+      "shipped_sources": 4,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://ok.ru/group/51773151707254",
+        "https://ok.ru/group/53584201908342",
+        "https://ok.ru/group/54420884160512"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "reddit",
+      "shipped_sources": 0,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "max",
+      "shipped_sources": 0,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "UNSUPPORTED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "rss",
+      "shipped_sources": 66,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://aif.ru/",
+        "https://avia.dsns.gov.ua/",
+        "https://aviales.ru/"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "gdelt",
+      "shipped_sources": 0,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "rutube",
+      "shipped_sources": 4,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://rutube.ru/live/video/88f6485ee28d56daf13302ac6fe3d931",
+        "https://rutube.ru/live/video/c58f502c7bb34a8fcdd976b221fca292",
+        "https://rutube.ru/live/video/c9b87c0b00cfff9b37f95b9c8e4eed42"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "mailru",
+      "shipped_sources": 3,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "IMPLEMENTED_NOT_LIVE_VERIFIED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://finance.mail.ru/",
+        "https://finance.mail.ru/article/siluanov-gotovyasheesya-povyshenie-nalogov-yavlyaetsya-fejkom-69208520",
+        "https://mail.ru/"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    },
+    {
+      "platform": "whatsapp",
+      "shipped_sources": 3,
+      "current_configured_sources": null,
+      "current_enabled_sources": null,
+      "anonymous_support": "UNSUPPORTED",
+      "production_status": "NOT_VERIFIED",
+      "selected_sources_only": [
+        "https://www.whatsapp.com/channel/0029VamWIMoDTkK2VDF2sB0R",
+        "https://www.whatsapp.com/channel/0029VamtppD1t90YYwNDjG1D",
+        "https://www.whatsapp.com/channel/0029VbBbi3R5vKA89fpKoV37"
+      ],
+      "verified_publication_urls": null,
+      "last_attempt": null,
+      "last_success": null,
+      "new_posts": {
+        "5m": null,
+        "30m": null,
+        "1h": null,
+        "24h": null
+      },
+      "drive_confirmation": null,
+      "api_visibility": null,
+      "frontend_rendering": null
+    }
+  ]
+}

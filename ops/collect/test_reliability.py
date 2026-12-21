@@ -1,7 +1,16 @@
 import asyncio
 import datetime as dt
+import sys
 import unittest
+from types import ModuleType
 from unittest.mock import AsyncMock, patch
+
+if 'playwright.async_api' not in sys.modules:
+    playwright = ModuleType('playwright')
+    async_api = ModuleType('playwright.async_api')
+    async_api.async_playwright = None
+    sys.modules['playwright'] = playwright
+    sys.modules['playwright.async_api'] = async_api
 
 import run
 from cloud_social import worker_env

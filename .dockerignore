@@ -48,6 +48,8 @@ uploads/
 secrets/
 *.pem
 *.crt
+# Public Supabase database CA (not a secret). Required by ops/hostless/Dockerfile.
+!ops/hostless/certs/supabase-prod-ca-2021.pem
 *.cer
 *.key
 *.token

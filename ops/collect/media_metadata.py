@@ -84,6 +84,9 @@ def normalize(source,info,limit):
         from engagement_metrics import retain_counters
         retain_counters(item,row)
         item['capture_mode']='yt_dlp_metadata';item['text_may_be_truncated']=not bool(row.get('description'))
+        if platform=='rutube' and row.get('availability')=='public':
+            from record_quality import attest_social_observation
+            attest_social_observation(item,text)
         # Language names only; signed subtitle/media URLs and request headers are not exported.
         item['subtitle_languages']=sorted(set((row.get('subtitles') or {}).keys()))[:100]
         item['automatic_caption_languages']=sorted(set((row.get('automatic_captions') or {}).keys()))[:100]

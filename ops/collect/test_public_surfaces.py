@@ -5,9 +5,16 @@ from browser_public import normalize_rows
 
 class PublicSurfacesTests(unittest.TestCase):
     def test_reject_foreign_hosts_query_redirects_and_disallowed_widgets(self):
-        for platform,url in (('vk','https://vk.ru/club123'),('ok','https://evil.test/group/123'),
-                    ('ok','https://ok.ru/group/123?next=other'),('ok','https://user@ok.ru/group/123')):
+        for platform,url in (('ok','https://evil.test/group/123'),
+                    ('ok','https://ok.ru/group/123?next=other'),('ok','https://user@ok.ru/group/123'),
+                    ('vk','https://vk.com/club123?w=wall')):
             self.assertIsNone(wall_surface({'platform':platform,'url':url}))
+
+    def test_vk_club_uses_public_numeric_wall(self):
+        source={'platform':'vk','url':'https://vk.com/club30854744'}
+        self.assertEqual(wall_surface(source),('https://m.vk.com/wall-30854744',source))
+        self.assertEqual(wall_surface({'platform':'vk','url':'https://m.vk.ru/club1'}),
+                         ('https://m.vk.com/wall-1',{'platform':'vk','url':'https://m.vk.ru/club1'}))
 
     def test_ok_topics_does_not_change_catalogue_identity(self):
         source={'id':'tass','platform':'ok','url':'https://ok.ru/group/51773151707254'}

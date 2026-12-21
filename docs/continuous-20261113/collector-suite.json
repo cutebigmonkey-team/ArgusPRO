@@ -1,0 +1,217 @@
+[
+  {
+    "file": "ops/collect/test_browser_pool.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_candidate_parsing.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_cloud_social.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_collect.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_comment_official.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_comment_public.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_depth_order.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_discovery.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_embed.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_engagement_metrics.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_enhanced.py",
+    "exit_code": 1,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_facebook_continue.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_facebook_older.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_facebook_public.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_facebook_x.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_feed_formats.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_full_collection.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_gdelt_public.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_health_completeness.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_http_pool.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_incremental.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_media.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_platform_reliability.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_platform_workers.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_post_metrics.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_public.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_public_cloud_adapters.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_public_surfaces.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_registry.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_reliability.py",
+    "exit_code": 1,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_remaining.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_rss_gateway.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_rss_probe.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_sheet.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_short_posts.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_source_adapters.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_source_admission.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_source_discovery.py",
+    "exit_code": 0,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_stream_results.py",
+    "exit_code": 1,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_tinyfish_fetch.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_website_repairs.py",
+    "exit_code": 1,
+    "timeout": false
+  },
+  {
+    "file": "ops/collect/test_x_api.py",
+    "exit_code": 124,
+    "timeout": true
+  },
+  {
+    "file": "ops/collect/test_youtube_feed.py",
+    "exit_code": 0,
+    "timeout": false
+  }
+]

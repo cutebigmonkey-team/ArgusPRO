@@ -44,9 +44,13 @@ def row_post(source,row):
     from run import post,plain
     from url_identity import clean_permalink
     url=clean_permalink(row['url'])
+    text=plain(row['text'])
     item=post(source,source['platform']+':'+hashlib.sha256(url.encode()).hexdigest(),
-              url,plain(row['text']),row['published_at'],row.get('media',[]))
+              url,text,row['published_at'],row.get('media',[]))
     item['capture_mode']=row['capture_mode']
+    if row.get('engagement'):
+        from engagement_metrics import retain_counters
+        retain_counters(item, row)
     if row.get('published_at') and not item['published_at']:
         try:
             stamp=dt.datetime.fromisoformat(str(row['published_at']))
@@ -55,6 +59,8 @@ def row_post(source,row):
                 item['publication_timezone_unknown']=True
         except ValueError:pass
     item['text_may_be_truncated']=row['capture_mode']=='public_article_excerpt'
+    from record_quality import attest_social_observation
+    attest_social_observation(item,text)
     for key in ('markdown','extraction_tools','extraction_warning','markdown_warning','outbound_social_links','outbound_profile_links'):
         if key in row:item[key]=row[key]
     return item

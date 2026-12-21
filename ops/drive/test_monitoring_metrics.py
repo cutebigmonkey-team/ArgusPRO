@@ -31,3 +31,32 @@ class CoverageTests(unittest.TestCase):
         for age in (-1,301):
             state={'incremental_polling':{'1':{'url':'https://example.com','last_success_at':(now-timedelta(seconds=age)).isoformat()}}}
             self.assertEqual(summarize(catalog,state,[],now)['successful_sources_5m'],0)
+
+    def test_platform_windows_distinguish_archive_time_from_publication_and_edits(self):
+        now=datetime(2026,11,5,tzinfo=timezone.utc)
+        items=[{'platform':'rss','first_archived_at':(now-timedelta(seconds=age)).isoformat(),
+                'published_at':(now-timedelta(days=2)).isoformat()} for age in (60,600,1800,4000,-1)]
+        result=summarize({'sources':[]},{},items,now)
+        p=result['platforms']['rss']
+        self.assertEqual([p['new_posts_'+w] for w in ('5m','15m','1h')],[1,2,3])
+        self.assertEqual(result['new_posts']['15m'],2)
+        self.assertEqual(p['last_archive_insert_at'],items[0]['first_archived_at'])
+        self.assertEqual(p['collector_availability'],'unknown')
+
+    def test_disabled_sources_do_not_inflate_operational_coverage(self):
+        now=datetime(2026,11,5,tzinfo=timezone.utc);stamp=now.isoformat()
+        catalog={'sources':[{'id':str(i),'url':f'https://example.com/{i}',
+                            'platform':'rss','enabled':i!=2} for i in range(3)]}
+        state={'incremental_polling':{str(i):{'url':f'https://example.com/{i}',
+            'last_checked_at':stamp,'collector_status':status,'remaining_ranges':2,
+            'recent_checks':[{'at':stamp,'status':status}]}
+            for i,status in enumerate(('ok','timeout','ok'))}}
+        p=summarize(catalog,state,[],now)['platforms']['rss']
+        self.assertEqual(p['active'],2)
+        self.assertEqual(p['checked_sources_5m'],2)
+        self.assertEqual(p['failed_sources_5m'],1)
+        self.assertEqual(p['attempts_1h'],2)
+        self.assertEqual(p['successful_sources_1h'],1)
+        self.assertEqual(p['overdue'],2)
+        self.assertEqual(p['pending_history_sources'],2)
+        self.assertEqual(p['error_categories_1h'],{'timeout':1})

@@ -33,6 +33,15 @@ stops before scraping and leaves the existing Drive archive intact. Source
 access failures remain per-source results in Drive and are not hidden by a
 successful registry connection.
 
+## Hostless registry without JSONBin
+
+There is no committed private JSONBin snapshot and no Drive document that is a
+full `argus-collector-registry-v1` payload. Hostless can set
+`ARGUS_REGISTRY_SOURCE=builtin` to use the schema-locked `default_registry()`
+from `ops/collect/registry.py`, or `ARGUS_REGISTRY_SOURCE=file` with
+`ARGUS_REGISTRY_PATH` to a validated local registry JSON. The reviewed source
+list stays in `ops/collect/sources.json` (merged with Drive `sources.json`).
+
 ## Verified integration run
 
 Run [40898086484](https://github.com/cutebigmonkey-team/ArgusPRO/actions/runs/40898086484)

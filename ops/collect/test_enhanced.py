@@ -45,6 +45,10 @@ class EnhancedTests(unittest.TestCase):
         self.assertEqual(row['media'],['https://news.example/media/photo.jpg'])
 
     def test_real_trafilatura_recovers_text_without_known_article_selector(self):
+        try:
+            import trafilatura  # noqa: F401
+        except ImportError:
+            self.skipTest('trafilatura installed in collector image/CI')
         rows=article_rows(ARTICLE,'https://news.example/story/42')
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]['capture_mode'],'trafilatura_article')
@@ -55,6 +59,11 @@ class EnhancedTests(unittest.TestCase):
         self.assertIsNone(article_rows(ARTICLE.replace('article:published_time','missing'),'https://news.example/story/42')[0]['published_at'])
 
     def test_real_crawl4ai_markdown_is_offline_and_article_only(self):
+        try:
+            # Match production import path in article_enrichment.py.
+            from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator  # noqa: F401
+        except ImportError:
+            self.skipTest('crawl4ai installed in collector image/CI')
         with patch.dict(os.environ,{'ARGUS_ENHANCED_COLLECTION':'1','LITELLM_LOCAL_MODEL_COST_MAP':'True'}):
             row=article_rows(ARTICLE,'https://news.example/story/42')[0]
         self.assertIn('crawl4ai_markdown',row['extraction_tools'])
@@ -89,6 +98,10 @@ class EnhancedTests(unittest.TestCase):
         self.assertTrue(state.stopped);self.assertEqual(state.result()['status'],'http_429')
 
     def test_feed_excerpt_is_enriched_with_same_key_even_at_post_limit(self):
+        try:
+            import trafilatura  # noqa: F401
+        except ImportError:
+            self.skipTest('trafilatura installed in collector image/CI')
         state=CrawlState(SOURCE,1,3)
         rss='<rss version="2.0"><channel><item><title>Rescue update</title><link>https://news.example/story/42</link><description>Short excerpt</description></item></channel></rss>'
         links=state.consume(rss,SOURCE['url'])
@@ -127,6 +140,10 @@ class EnhancedTests(unittest.TestCase):
                 self.assertEqual(status,code);browser.assert_not_called()
 
     def test_both_real_engines_follow_queue_and_keep_identical_identity(self):
+        try:
+            import crawlee  # noqa: F401
+        except ImportError:
+            self.skipTest('crawlee installed in collector image/CI')
         with tempfile.TemporaryDirectory() as temp:
             results=[]
             for engine in ('crawlee','scrapy'):

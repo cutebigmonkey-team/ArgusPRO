@@ -34,6 +34,8 @@ collector-cookies/
 *.cookies.json
 *.pem
 *.crt
+# Public Supabase database CA (not a secret); required by Hostless image builds.
+!ops/hostless/certs/supabase-prod-ca-2021.pem
 *.cer
 *.key
 *.token

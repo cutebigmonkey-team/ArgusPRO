@@ -33,6 +33,37 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(gateway.parse(feed(entry(url=gateway.GATEWAY)),SOURCE,5),[])
         self.assertEqual(gateway.parse(feed(entry(url='https://www.instagram.com:444/p/Ab_C/')),SOURCE,5),[])
 
+    def test_owner_prefixed_gateway_entry(self):
+        rows=gateway.parse(feed(entry(url='https://www.instagram.com/example/p/Dgkc24piFo7/')+
+                                entry(url='https://www.instagram.com/other/p/Foreign/')),SOURCE,5)
+        self.assertEqual([r['canonical_key'] for r in rows],['instagram:Dgkc24piFo7'])
+
+    def test_live_limit_uses_the_newest_owned_entry_in_a_single_atom_response(self):
+        import depth
+        older = entry('P1111')
+        newer = entry('P2222').replace('2026-10-21', '2026-10-23')
+        foreign = entry('P3333', author='other').replace('2026-10-21', '2026-10-24')
+        atom = feed(older + foreign + newer)
+        token = depth.bounded_poll.set(True)
+        try:
+            self.assertEqual([r['canonical_key'] for r in gateway.parse(atom,SOURCE,1)], ['instagram:P2222'])
+        finally:
+            depth.bounded_poll.reset(token)
+        self.assertEqual([r['canonical_key'] for r in gateway.parse(atom,SOURCE,1)], ['instagram:P1111'])
+
+    def test_spent_wait_budget_starts_no_gateway_request(self):
+        from unittest.mock import Mock
+        lock = Mock()
+        lock.acquire.return_value = True
+        with patch.object(gateway, '_lock', lock), patch.object(gateway, '_limited', False), \
+             patch.object(gateway, '_last_finished', 10.0), patch('rss_gateway.time.monotonic', return_value=12.0), \
+             patch('rss_gateway.time.sleep') as sleep, patch('run.fetch') as fetch:
+            with self.assertRaises(TimeoutError):
+                gateway.collect(SOURCE, 1, deadline=14.0)
+        fetch.assert_not_called()
+        sleep.assert_not_called()
+        lock.release.assert_called_once()
+
     def test_missing_date_is_not_observation_time(self):
         rows=gateway.parse(feed(entry().replace('<published>2026-10-21T05:04:15Z</published>','')),SOURCE,5)
         self.assertIsNone(rows[0]['published_at'])
@@ -56,7 +87,7 @@ class GatewayTests(unittest.TestCase):
             items,status,attempts=asyncio.run(run.collect_source(None,SOURCE,5))
         browser.assert_not_called()
         self.assertEqual((status,attempts[0]['tool']),('ok','rss_bridge'))
-        with patch.object(gateway,'collect',return_value=[]),patch('run.social',browser):
+        with patch.object(gateway,'collect',return_value=[]),patch('public_embeds.collect',return_value=[]),patch('run.social',browser):
             items,status,attempts=asyncio.run(run.collect_source(None,SOURCE,5))
         browser.assert_awaited_once()
         self.assertEqual(status,'no_public_posts')

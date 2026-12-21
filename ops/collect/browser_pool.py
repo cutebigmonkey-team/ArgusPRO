@@ -2,6 +2,24 @@
 import asyncio
 
 
+class LazyRuntime:
+    """Public feeds do not start a Playwright Node driver on every microbatch."""
+    def __init__(self,factory):
+        self.factory=factory;self.manager=None;self.runtime=None;self.lock=asyncio.Lock()
+        self.chromium=self
+    async def __aenter__(self):return self
+    async def launch(self,**kwargs):
+        async with self.lock:
+            if self.runtime is None:
+                self.manager=self.factory()
+                self.runtime=await self.manager.__aenter__()
+        return await self.runtime.chromium.launch(**kwargs)
+    async def __aexit__(self,*args):
+        if self.runtime is not None:
+            await self.manager.__aexit__(*args)
+            self.runtime=None
+
+
 class LazyBrowser:
     def __init__(self, chromium, *, executable_path=None, contexts=1):
         self.chromium=chromium
@@ -23,7 +41,14 @@ class LazyBrowser:
             raise
 
     async def close(self):
-        if self.browser is not None: await self.browser.close()
+        # Drop the shared Chromium process so Hostless Free cannot accumulate
+        # orphaned browser RSS across collector microbatches.
+        browser, self.browser = self.browser, None
+        if browser is not None:
+            try:
+                await browser.close()
+            except Exception:
+                pass
 
 
 class _Context:

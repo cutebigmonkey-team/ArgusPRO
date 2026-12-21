@@ -1,0 +1,248 @@
+ARGUS PRO — кандидат безперервного збору, 13.11.2026
+Статус релізу: NO_GO. Production не змінено. Це реалізований локальний кандидат,
+а не підтвердження роботи всіх платформ або дозвіл на deployment.
+
+1. Production baseline — NOT_VERIFIED
+
+Повторний GitHub get_repo повернув 404. Git ls-remote не зміг розв'язати
+github.com. Вебінструмент не відкрив argusnews.online. Підключення Hostless,
+чинний immutable image, приватний registry, SQL/Drive і авторизований frontend
+недоступні. Поточні SHA, ресурси, enabled counts, last success, частота перевірок,
+нові публікації, API/render latency мають значення null / NOT_VERIFIED.
+
+Історичний експорт 10 листопада є доказом OOMKilled/137, 66 restarts,
+1317 активних джерел, 1301 due і 18 source results, але не сьогоднішнім виміром.
+Хеші worker/scheduler у ньому відповідали 4e0e00c. Робоча база backend-кандидата
+6b4ae96 включає вже підготовлене обмеження comment memory та потокове читання.
+Frontend-кандидат базується на кешованому a4ab7c0. Обидві бази треба звірити
+з актуальними GitHub/Hostless/Pages перед інтеграцією; невідомі зміни не перезаписувати.
+
+2. IMPLEMENTED — шлях виконання
+
+worker.run -> continuous_runtime.run -> Loop:
+  source leases -> обмежені source subprocesses -> атомарні spool-файли ->
+  runtime_results -> малий runtime_pending ZIP -> IndexedFeedJournal ->
+  існуючі immutable Drive pages -> перевірений HEAD -> Drive cursor readback ->
+  атомарний SQL acknowledgement + видалення підтверджених temporary rows.
+
+Collector lane продовжує працювати під час Drive delivery. Немає очікування
+завершення всього каталогу. SQL leases/pending-ack належать coordinator.
+Один executor обслуговує Drive delivery і maintenance; необмеженої черги futures
+немає. Допоміжні comments/control SQL використовують той самий session connection
+через mutex, який охоплює всю транзакцію, тому не можуть випадково підтвердити
+SQL-транзакцію coordinator. Логічний archive writer залишається один.
+
+За замовчуванням зарезервовано два незалежні Telegram process slots, один slot
+для решти fast feeds/API та один для regular/browser. Повільне RSS-джерело не
+займає Telegram slots. Класи можна задавати scheduling_class=fast|regular|browser
+в наявному source object; заблоковані/rate-limited адреси залишаються за deadline
+і circuit gates, не переходять у здоровий клас. Default: до чотирьох collector
+процесів; конфігурований максимум — п'ять процесів / шість source operations.
+Pacing між subprocesses збережено в SQL; Instagram зберігає також п'ятисекундну
+паузу після завершення читання. Retry-After і owner source settings збережені.
+
+Playwright Node driver тепер запускається ліниво: public-feed-only процес його
+не створює. Browser contexts та process groups закриваються; SIGTERM/SIGINT
+зупиняють admission, дають джерелам обмежений час і залишають SQL pending.
+Writer session не закривається, поки delivery thread ще може записувати HEAD.
+Примусовий provider kill відновлюється через незмінний pending package.
+
+3. IMPLEMENTED — пам'ять і архів
+
+IndexedFeedJournal повторно використовує publisher, normalization, identity aliases,
+FeedJournal.commit/compact, page checksums і cursor commit. Повний архів не
+матеріалізується в RAM при звичайній доставці. При запуску він потоково читається
+у disposable SQLite index; звичайна доставка читає лише зачеплені identities.
+Цей індекс не є permanent archive або джерелом acknowledgements. Втрата /tmp
+не втрачає підтверджені дані: Drive та PostgreSQL pending залишаються авторитетними.
+Compaction періодично потоково переписує snapshot у чинному форматі.
+CursorJournal додає малі перевірені immutable cursor deltas та live-cursors.json;
+повний collection-cursors.json не читається/перезаписується на кожну доставку.
+Періодичний verified checkpoint зберігає legacy snapshot. Максимум 512 replay pages,
+compaction після 120 pages / 1 MiB / 300 s. Source subprocess отримує тільки свої
+cursor rows. Автоматичне видалення старих immutable Drive pages не додано: потрібна
+окрема quota/retention перевірка; видалення архівних даних не авторизовано.
+
+Ліміти:
+  source result: 8 MiB; durable source spool: 48 MiB;
+  типовий delivery batch: 2 MiB; старий pending ZIP: до 32 MiB;
+  Drive page: незмінні 20 MiB; replay chain: не більше 512 pages;
+  disposable index: до 384 MiB, SQLite cache 2 MiB;
+  memory admission reserve: 160 MiB; fallback budget 768 MiB, якщо provider limit
+  недоступний. Якщо cgroup limit відомий, використовується менший ліміт.
+
+Місткість найгіршого source result резервується ДО admission. При заповненні
+SQL spool застосовується backpressure; upload failure не видаляє pending.
+Нормалізаційний timestamp першої спроби зберігається в runtime_pending до upload:
+повторний multipart upload використовує ті самі immutable names. Це timestamp
+спроби архівації, а не вигадана дата оригінальної публікації. Час readback
+вимірюється окремо: archive_verified_at та SQL insertion windows використовують
+фактичне readback, а не старий timestamp спроби. При recovery після втраченої
+SQL acknowledgement це час повторного підтвердження; точний перший момент
+видимості в Drive без provider audit log не відновлюється.
+
+Comments.sync читає/записує chunks по 128. Fingerprint cache обмежено 4096
+записами. Comments publication читає keyset-сторінки по 100; newest platform
+statuses обчислює SQL, без fetchall усіх serialized post bodies. Page cache
+залишає лише поточні partitions. Старі comments, versions і checkpoints не
+видаляються. Нова collection loop не запускає AI inference; попередні оцінки
+та конфігурація не видаляються, платних викликів не додається.
+
+Після verified acknowledgement temporary payloads звільняються, вимірюються RSS,
+process-tree RSS і cgroup memory.current/peak/max, якщо вони доступні. Відсутні
+provider restart/cgroup values залишаються null. GC не зараховується як memory gate.
+
+4. IMPLEMENTED — правдиві статуси
+
+Виправлено platform_status для deferred siblings та last_success_at для empty
+incomplete results. Збережено continuation і actual_interval_seconds між checks.
+Fairness використовує durable platform reservation history і обмежену перевагу
+priority. Наявні leases, source deadlines, circuits і owner requests не обходяться.
+
+Додані compact SQL ledgers для durable checks та унікальних archive insertions.
+5m/30m/1h/24h windows мають complete_window і measurement start. Старі/усічені
+вікна не видаються за повні totals. Retention обмежено добою і 100000 записів;
+при обмеженні вікно явно стає неповним. Source insertion memberships відрізняються
+від унікальних archived IDs. API visibility і render visibility не вигадуються
+writer-ом. Client ledger окремо рахує реально повернені API IDs та видимі viewport
+cards через IntersectionObserver, лише в цій сесії; нічого нікуди не надсилає.
+
+5. IMPLEMENTED — платформні зміни та межі
+
+Telegram/YouTube/RSS: збережені існуючі public readers, ownership і continuation;
+Telegram має власні slots. Facebook: внутрішній extraction deadline враховує
+час запуску браузера/попередніх читачів і залишає час повернути картки.
+Instagram: bridge не паралелізовано всупереч його pacing; паузи переносяться між
+новими процесами. Threads/X/TikTok/VK/OK/RuTube/Mail.ru: робочі реалізації
+збережені, відсутність доступу не маскується новим scraping service.
+
+Reddit: чинний RSS шлях доступний Hostless; додана robots перевірка в anonymous
+режимі. GDELT: доданий account-free JSON route з hostname/endpoint/query validation,
+robots, dedup і explicit partial status при насиченні ліміту. seendate не записується
+в published_at. Registry extension зворотно сумісний і потребує явного ввімкнення
+в чинному registry; жодного source або production setting не додано.
+
+MAX/WhatsApp: explicit unsupported в anonymous mode. Platform bearer/bot/session
+credentials не передаються collection/comment subprocesses. Cookies, authenticated
+browser sessions, proxies, paid actors, OmniRoute та laptop services не додаються.
+
+Усі live platform outcomes: NOT_VERIFIED. Sources для наступної перевірки взято
+з shipped catalog у platform-inventory.json, але це не виконані A–E тести і не
+доказ свіжості. Поточний private registry не прочитано. Публічні пости, їхні дати,
+live Drive/API/render latency не вигадано.
+
+6. IMPLEMENTED / TESTED — frontend
+
+Нові надходження використовують discovered_at; publication view зберігає published_at.
+All Posts включає unknown origin; DSNS залишається окремим строгим фільтром.
+Publication-time analytics не підмінюється discovery-time.
+Journal reader розуміє compacted checkpoint, не перечитує старі pages при старті,
+не змінює локальний cursor до успішної перевірки всього chain і звільняє overlay
+після compaction. Звичайний refresh читає metadata/new journal pages, а не snapshot
+щоразу. Interval configurable 1–60 s, default 7 s; приховані вкладки не опитуються.
+SSE/WebSocket або нового backend service немає.
+
+Cross-language fixture реально пройшов SQL pending -> normalizer -> Drive fixture
+readback -> SQL ack/cleanup -> frontend journal -> /api/posts contract. Unknown
+date та origin збережені; DSNS/general partition assertions пройшли. Це не Google
+Drive production і не виконання C++/WASM у браузері. Actual rendered IDs: NOT_VERIFIED.
+
+7. TESTED — перевірки та виміри
+
+Точні результати й logs/checksums: test-summary.json, archive-benchmark.json,
+frontend-trace.json та локальні *.log. Синтетичні дані не потрапляли у production.
+Archive benchmark: 50924 seed records, 1317 synthetic configured sources (два
+enabled fixtures), 200 нових IDs у 20 deliveries; checksum усіх seed records
+разом зі збереженими embedded comments незмінний,
+compaction і cold restart перевірені. RLIMIT_AS 768 MiB — лише virtual address
+limit процесу. Це НЕ Hostless cgroup 768 MiB / 0.25 CPU і НЕ Chromium workload.
+Час FileStore не є Google Drive latency або platform throughput.
+
+Перевірені failure fixtures: overlap collection/delivery, малий batch fairness,
+restart до/після Drive HEAD, lost acknowledgement, duplicate replay, checksum/
+upload failures, oversized item, backpressure, lease expiry, sibling lease isolation,
+Retry-After, incomplete pagination, unknown dates/origin, source/health reporting,
+archive preservation, pending recovery, process-group cleanup contracts.
+
+Повний колекторний regression НЕ green у цьому середовищі: немає Playwright,
+psycopg, Crawlee/Crawl4AI/Trafilatura залежностей; частина async тестів не
+завершилася в обмеженому часі. Локально Python 3.15, image pin — Python 3.12.
+Не підмінено залежності fake modules і не видалено невдалі тести задля green.
+PostgreSQL integration cases пропущені, не зараховані як пройдені.
+
+8. BLOCKED — release gates і залишкові обмеження
+
+Podman не може створити user namespace: newuidmap: Operation not permitted.
+Тому точний production image, actual PostgreSQL/fencing, Chromium/cgroup gate
+та C++/WASM browser rendering тут не підтверджені. validate_continuous.sh додає
+нові PostgreSQL і archive/browser workload gates до існуючого image build.
+Їх треба виконати на дозволеному ізольованому build runner, не на production DB.
+
+Результати >8 MiB отримують явний dead-letter і не просувають cursor; siblings
+продовжують роботу. Довільно великі source-result payloads не сегментуються:
+після такого rejection потрібне повторне читання з останнього checkpoint.
+Не заявляється гарантоване збереження відхиленого oversized payload.
+Це залишкова межа, а не успішна доставка. Чинний snapshot формат також має
+існуючу межу 16 x 8 MiB parts; довільно великий permanent archive не доведений.
+Непідтверджені SQL pending при writer/page/capacity errors залишаються для recovery.
+
+9. П'ятихвилинна ціль
+
+За історичними 1317 active потрібно 263.4 checks/min. Поточний знаменник і live
+throughput: NOT_MEASURABLE. Усунення blocking cycle не доводить цей SLA.
+Для 628 Instagram profiles лише 5 s spacing вимагає приблизно 52 хв, без мережі.
+Цей bottleneck не прибрано незаконним паралелізмом. No-login restrictions також
+залишаються. Публікувати universal five-minute coverage не можна.
+
+10. Безпечний rollout — лише після окремого дозволу
+
+Спершу відновити read-only GitHub/Hostless/Drive доступ, звірити поточні SHA,
+immutable images, registry, owner flags, free quotas, worker resources, restarts,
+pending age, archive heads та останні checkpoints. Старі GitHub collectors не
+вмикати. Перевірити, що жоден legacy writer не працює поза PostgreSQL lock.
+Звірити й перебазувати обидва кандидати на актуальні production гілки без force push.
+Пройти pinned image, PostgreSQL, resource, frontend build і browser gates.
+Checkpoint-aware frontend треба опублікувати атомарно разом із відповідним JS/WASM
+перед прискореним worker; старий клієнт без checkpoint support не є rollback target.
+Після цього представити точні SHA/digests і baseline для дозволу на один deployment.
+
+Після дозволу: зупинити старого writer, підтвердити release його session lock,
+запустити одного наступника з тими самими DB/Drive/registry; відновити pending.
+Спостерігати щонайменше 30 хв і три реальні publication cycles. Для 3–5 джерел
+кожної доступної платформи зіставити незалежні public URLs/часи, canonical IDs,
+archive readback, API та фактичні rendered cards. За відсутності нової публікації
+в observation window — insufficient freshness evidence.
+
+Перед rollback до legacy cursor reader: припинити admission, завершити поточну
+доставку, виконати CursorJournal.compact(force=True) під чинним writer fence та
+перевірити collection-cursors.json. Інакше старий reader не бачить cursor deltas.
+При недоступному Drive rollback writer заблокований до безпечного checkpoint.
+
+Rollback: зупинити кандидата й підтвердити втрату права writer; повернути лише
+перевірений сумісний образ. Не відкотити DB або Drive до старого snapshot,
+не очистити pending, cursors, source settings, comments або journal heads.
+Додаткові telemetry tables старий код може ігнорувати; не видаляти їх при rollback.
+Відомий OOM-образ не є здоровим rollback target. Якщо сумісного healthy образу
+немає, залишити дані й pending недоторканими та зупинити admission.
+
+Жодного merge, push, deployment, restart, production configuration/data change,
+нового cloud service або платного ресурсу в цій роботі не виконано.
+
+11. Черга завершення кандидата
+
+P0: виконати pinned-image PostgreSQL crash/recovery та single-writer tests;
+acceptance — жоден SQL pending не зникає без перевірених Drive heads/cursors.
+P0: зібрати сумісний JS/WASM і перевірити actual browser rendering; acceptance —
+невідома дата/origin не ховає discovery card, DSNS не змішується з general.
+P0: перевірити поточні production image і registry read-only та 3–5 свіжих
+публікацій на платформу; acceptance — IDs зіставлені public → Drive → API → DOM.
+P1: сегментувати >8 MiB source results без втрати canonical identities та continuation;
+acceptance — crash на межі сегмента не втрачає payload і не просуває cursor завчасно.
+P1: виміряти Chromium + SQL + Drive при реальних cgroup/CPU; acceptance — стабільні
+RSS/queue/latency протягом довгого soak, graceful shutdown та рестарт без дублів.
+P1: перевірити Drive API quota, вартість RPC, cursor/page compaction та retention
+за реального потоку; FileStore benchmark цього не доводить.
+P2: перевірити saturated GDELT time-window continuation і платформні parser fixtures
+за дозволеними public endpoints; blocked access не замінювати login bypass.
+Для кожного виправлення rollback — сумісний попередній код зі збереженням pending,
+archive, comments і source checkpoints, без rollback даних.

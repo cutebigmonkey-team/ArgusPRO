@@ -31,9 +31,14 @@ def facebook_command(source, limit):
 
 
 def facebook_rows(source, rows, limit):
+    import depth
+    from record_quality import attest_social_observation, latest_publications, merge_observations
+    live = depth.live_polling()
     requested = identity(source['url'])
     result = {}
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         found = identity(row.get('url'))
         if not found or found['platform'] != 'facebook' or row.get('tier') != 0:
             continue
@@ -42,24 +47,36 @@ def facebook_rows(source, rows, limit):
         if link_id.isdigit() and story_id != link_id:
             continue
         author = row.get('author') or {}
+        message = row.get('message') or {}
+        if not isinstance(author, dict) or not isinstance(message, dict):
+            continue
+        text = message.get('text') or ''
+        if not isinstance(text, str):
+            continue
         if requested:
             if requested['canonical_key'] not in (found['canonical_key'], 'facebook:' + story_id):
                 continue
         elif not facebook_owned(source, {'ownerId': author.get('id'), 'ownerUrl': author.get('url')}, found['url']):
             continue
-        media = [(a.get('image') or {}).get('uri') for a in row.get('attachments', [])]
-        item = post(source, found['canonical_key'], found['url'], (row.get('message') or {}).get('text') or '',
+        attachments = row.get('attachments')
+        media = [a['image'].get('uri') for a in attachments
+                 if isinstance(a, dict) and isinstance(a.get('image'), dict)] if isinstance(attachments, list) else []
+        item = post(source, found['canonical_key'], found['url'], text,
                     row.get('created_at'), media)
         if item['text'].strip() or item['media_urls']:
             item['text_may_be_truncated'] = (not item['text'] or
-                item['text'].rstrip().endswith(('…', '...')) or (row.get('message') or {}).get('is_truncated') is not False)
+                item['text'].rstrip().endswith(('…', '...')) or message.get('is_truncated') is not False)
             if item['published_at']:
                 item['facebook_date_source'] = 'facebook_cli_created_at'
             if story_id.isdigit():
                 item['facebook_story_id'] = story_id
-            result[item['canonical_key']] = item
-        if len(result) >= limit:
+            attest_social_observation(item, text)
+            key = item['canonical_key']
+            result[key] = merge_observations(result[key], item) if live and key in result else item
+        if not live and len(result) >= limit:
             break
+    if live:
+        return latest_publications(result.values(), limit)
     return list(result.values())
 
 
