@@ -151,20 +151,28 @@ class ArchiveSourceIndex:
     """Connection-local metadata. The verified archive and warm-cache format stay intact."""
     def __init__(self,db):
         self.db=db
-        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, identity TEXT, label TEXT, address TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL, priority_us INTEGER) WITHOUT ROWID')
+        # Repeated publisher addresses used to occupy both the per-post row
+        # and its grouping index. Intern the exact GROUP BY key in SQLite so
+        # replacements and rollbacks never leave stale IDs in memory.
+        db.execute('CREATE TEMP TABLE archive_publishers (publisher INTEGER PRIMARY KEY, '
+                   'platform TEXT, identity TEXT, address TEXT, owner TEXT, UNIQUE(platform,identity,address,owner))')
+        db.execute('CREATE TEMP TABLE archive_source_posts (post_id TEXT PRIMARY KEY, platform TEXT, publisher INTEGER NOT NULL, label TEXT, origin TEXT, owner TEXT, sample TEXT, feed_time INTEGER, monitor TEXT NOT NULL, priority_us INTEGER) WITHOUT ROWID')
         db.execute('CREATE INDEX temp.priority_publications ON archive_source_posts(owner,priority_us DESC,post_id DESC) WHERE priority_us IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_origin ON archive_source_posts(origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
         db.execute('CREATE INDEX temp.undated_platform ON archive_source_posts(platform,origin,feed_time DESC,post_id DESC) WHERE feed_time IS NOT NULL')
-        db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(platform,identity,address)')
+        db.execute('CREATE INDEX temp.archive_source_groups ON archive_source_posts(publisher)')
 
     def put(self,item,initial=False):
         row=projection(item)
+        publisher=None
+        prior=None if initial else self.db.execute(
+            'SELECT publisher FROM archive_source_posts WHERE post_id=?',(item['id'],)).fetchone()
         if row:
             # Both monitor summaries only consume these fields. Keep their scans off
             # full article bodies, attachments and comments in the sole Drive lane.
             monitor=_pack_monitor(item)
             # Only an owner-bearing original can supply a priority preview.
-            platform,_,_,address,origin,owner,_=row
+            platform,identity,label,address,origin,owner,sample=row
             priority_us=None
             if (platform=='telegram' and origin=='general' and owner in PRIORITY_OWNERS
                     and address==owner and not item.get('internal') and not item.get('confidential')
@@ -172,10 +180,19 @@ class ArchiveSourceIndex:
                     and re.fullmatch(r'https://(?:t\.me|telegram\.me)/(?:s/)?[a-z0-9_]+/\d+/?',item['url'],re.I|re.ASCII)):
                 from recent_feed import precise_publication
                 _,priority_us=precise_publication(item)
-            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                            (item['id'],*row,supplemental_feed_time(item),monitor,priority_us))
+            key=(platform,identity,address,owner)
+            existing=self.db.execute('SELECT publisher FROM archive_publishers WHERE '
+                                     'platform=? AND identity=? AND address=? AND owner=?',key).fetchone()
+            publisher=existing[0] if existing else self.db.execute(
+                'INSERT INTO archive_publishers(platform,identity,address,owner) VALUES(?,?,?,?)',key).lastrowid
+            self.db.execute('INSERT OR REPLACE INTO archive_source_posts VALUES(?,?,?,?,?,?,?,?,?,?)',
+                            (item['id'],platform,publisher,label,origin,owner if priority_us is not None else None,
+                             sample,supplemental_feed_time(item),monitor,priority_us))
         elif not initial:
             self.db.execute('DELETE FROM archive_source_posts WHERE post_id=?',(item['id'],))
+        if prior and prior[0]!=publisher:
+            self.db.execute('DELETE FROM archive_publishers WHERE publisher=?1 AND NOT EXISTS '
+                            '(SELECT 1 FROM archive_source_posts WHERE publisher=?1)',prior)
 
     def priority_ids(self, at):
         for owner in PRIORITY_OWNERS:
@@ -195,8 +212,10 @@ class ArchiveSourceIndex:
         return (_unpack_monitor(row[0]) for row in cursor)
 
     def groups(self):
-        return self.db.execute("SELECT platform,identity,MIN(label),address,MIN(origin),MAX(origin),owner,MIN(NULLIF(sample,'')) "
-                               'FROM archive_source_posts GROUP BY platform,identity,address,owner')
+        return self.db.execute("SELECT p.platform,p.identity,MIN(s.label),p.address,MIN(s.origin),MAX(s.origin),"
+                               "p.owner,MIN(NULLIF(s.sample,'')) FROM archive_source_posts s "
+                               "JOIN archive_publishers p USING(publisher) GROUP BY s.publisher "
+                               "ORDER BY p.platform,p.identity,p.address,p.owner")
 
 
 def _key(platform,url):

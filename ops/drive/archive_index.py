@@ -116,7 +116,7 @@ def verify_scratch(directory, max_bytes, observe):
 # Immutable dictionary for the disposable SQLite rows only. Every row is
 # independently compressed, so share the recurring JSON keys across rows.
 # Change the schema fingerprint too if replacing this dictionary in future.
-_ROW_DICTIONARY = (
+_LEGACY_DICTIONARY = (
     b'{"attachments":[],"author":"","canonical_key":"","capture_mode":"","category":"",'
     b'"comments":null,"discovered_at":"","discovery_is_upper_bound":false,"files":[],'
     b'"first_archived_at":"","id":"","identity_aliases":[],"language":"uk",'
@@ -127,15 +127,34 @@ _ROW_DICTIONARY = (
     b'"source_url":"https://t.me/","text":"","title":"","url":"https://t.me/","views":null}'
 )
 
+# Mirror the sorted keys and common empty values of normalized archive rows.
+# Keep row data out of the dictionary. Versioned SQLite caches cannot be
+# opened by an older worker whose decoder only knows the original dictionary.
+_ROW_DICTIONARY = _LEGACY_DICTIONARY + (
+    b'{"capture_mode":"","category":"","collected_at":"","comments_count":null,'
+    b'"content":"","discovered_at":"","engagement":{"comments":null,"likes":null,'
+    b'"shares":null,"views":null},"files":[],"first_archived_at":"","id":"",'
+    b'"imported_at":"","keywords":[],"language":"","media_urls":[],"observed_at":"",'
+    b'"origin":"general","outbound_profile_links":[],"outbound_social_links":[],'
+    b'"platform":"telegram","processing_status":"full_text","provider":"native",'
+    b'"published_at":"","quality_flags":[],"region":"","sample":false,"source_id":"sheet-",'
+    b'"source_match":"source_url","source_name":"","source_url":"https://t.me/",'
+    b'"text":"","text_may_be_truncated":false,"title":"","tool":"","undated":false,'
+    b'"updated_at":"","url":"https://t.me/"}'
+)
+_LEGACY_DICT_ID = zlib.adler32(_LEGACY_DICTIONARY).to_bytes(4,'big')
+
 
 def _encode_payload(item):
-    encoder=zlib.compressobj(level=3,zdict=_ROW_DICTIONARY)
+    encoder=zlib.compressobj(level=6,zdict=_ROW_DICTIONARY)
     return encoder.compress(encoded(item))+encoder.flush()
 
 
 def decode_payload(payload):
-    # The zlib header also accepts older rows without a dictionary.
-    decoder=zlib.decompressobj(zdict=_ROW_DICTIONARY)
+    # RFC 1950 stores a four-byte DICTID after the header when FDICT is set.
+    # A legacy row with no dictionary is also accepted by zlib.
+    legacy=len(payload)>=6 and payload[1]&0x20 and payload[2:6]==_LEGACY_DICT_ID
+    decoder=zlib.decompressobj(zdict=_LEGACY_DICTIONARY if legacy else _ROW_DICTIONARY)
     raw=decoder.decompress(payload)
     if not decoder.eof or decoder.unused_data:
         raise zlib.error('invalid_archive_index_payload')
@@ -181,11 +200,14 @@ class ArchiveIndex:
                 with self.db:
                     for item in self.rows():self.source_index.put(item,initial=True)
             return
+        self.db.execute('PRAGMA user_version=2')
         self.db.execute('CREATE TABLE posts(id TEXT PRIMARY KEY,discovered TEXT,published TEXT,payload BLOB NOT NULL,feed_origin TEXT,feed_us INTEGER)')
         self.db.execute('CREATE TABLE aliases(key TEXT PRIMARY KEY,id TEXT NOT NULL) WITHOUT ROWID')
         self.db.execute('CREATE INDEX recent_publications ON posts(published)')
-        self.db.execute('CREATE INDEX compact_feed_order ON posts(feed_origin,feed_us DESC,id DESC) WHERE feed_origin IS NOT NULL')
-        self.db.execute('CREATE INDEX discovery_order ON posts(discovered DESC,id DESC)')
+        # Replay appends chronological rows. SQLite can scan these indexes
+        # backwards for newest-first queries without splitting the left edge.
+        self.db.execute('CREATE INDEX compact_feed_order ON posts(feed_origin,feed_us,id) WHERE feed_origin IS NOT NULL')
+        self.db.execute('CREATE INDEX discovery_order ON posts(discovered,id)')
 
     def put(self,item,*,initial=False):
         self.put_on(self.db,item,initial=initial)

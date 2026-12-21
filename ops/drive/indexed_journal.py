@@ -22,10 +22,9 @@ from verified_replay import VerifiedReplay, RevisionWindow
 from recent_feed import NAME as RECENT_FEED, MAX_BYTES as MAX_RECENT_BYTES, candidate as recent_candidate, feed_digest
 from recent_feed import HOT_NAME as HOT_FEED, HOT_MAX_BYTES, hot_candidate
 
-# The online write/compaction budget is not a startup limit. Previous
-# runtimes did not count inherited pages toward their write budget. Keep a
-# separate bound for cold recovery while preserving the same scratch cap.
-MAX_BOOTSTRAP_PAGES=4096
+# Cold replay keeps at most 256 MiB in scratch and refetches older immutable
+# pages by verified reference. The same bound governs extending a large base.
+MAX_BOOTSTRAP_PAGES=32768
 
 
 class IndexedFeedJournal(FeedJournal):
@@ -98,6 +97,13 @@ class IndexedFeedJournal(FeedJournal):
                     last_beat=now
             restored=self._restore_warm(path,observe) if warm_read else None
             if restored is not None:
+                # A cache only counts its own suffix. One row per page is a
+                # safe upper bound. Fall back to an exact count for long tails.
+                upper=sequence(self.head)-sequence(restored.base_checkpoint)
+                if upper>MAX_BOOTSTRAP_PAGES-MAX_REPLAY_PAGES:
+                    path.unlink()
+                    restored=None
+            if restored is not None:
                 self.index=ArchiveIndex(str(path),max_bytes=max_bytes,
                     max_temp_bytes=temporary_capacity(max_bytes) if guarded_capacity else None,restored=True,track_sources=True)
                 meta=restored.meta;checkpoint=restored.base_checkpoint
@@ -118,12 +124,23 @@ class IndexedFeedJournal(FeedJournal):
                     boot_pages=0
                     older=[]
                     revisions=RevisionWindow()
+                    known_packages=set(meta['packages'])
+                    deltas=meta.setdefault('collection_deltas',{})
+                    seen_deltas=set(deltas)
+                    meta['collection_deltas']=deltas=dict(list(deltas.items())[-8:])
                     def apply_page(page):
                         for row,stale in revisions.next_page(page['items']):
                             consume(row,overwritten=stale)
                         package=page.get('package_id')
-                        if package and package not in meta['packages']:meta['packages'].append(package)
-                        if package:meta.setdefault('collection_deltas',{})[package]=page.get('new_keys',[])
+                        if package and package not in known_packages:
+                            known_packages.add(package)
+                            meta['packages'].append(package)
+                        # Preserve the last eight distinct receipts in original
+                        # insertion order without pinning all historical keys.
+                        if package and (package in deltas or package not in seen_deltas):
+                            seen_deltas.add(package)
+                            deltas[package]=page.get('new_keys',[])
+                            if len(deltas)>8:del deltas[next(iter(deltas))]
                         meta['updated_at']=page.get('updated_at',meta.get('updated_at'))
                     directory=getattr(store,'prefetch_live_pages',nullcontext) if sequence(cursor)-floor>256 else nullcontext
                     with directory() as prefetched, VerifiedReplay(MAX_BOOTSTRAP_PAGES) as pages:
@@ -160,6 +177,7 @@ class IndexedFeedJournal(FeedJournal):
             # compacted base. Diagnostics count from the verified base, not the
             # cache manifest head or from this worker's startup head.
             self.compaction_base_sequence=sequence(checkpoint)
+            self._inherited_pages=boot_pages if restored is None else upper
             meta['collection_deltas']=dict(list(meta.get('collection_deltas',{}).items())[-8:])
             self.snapshot={**meta,'items':Rows(self.index),CHECKPOINT:self.head}
             self.index_head=self.head;self.index_snapshot=dict(self.snapshot)
@@ -378,9 +396,30 @@ class IndexedFeedJournal(FeedJournal):
         self._analytics_sources=(self.catalog or self.store.read_json('sources.json') or {}).get('sources',[])
         self.changed=[];self.verify_head();self.invalid=False;self.reconciled=True
 
+    def _page_limit(self):
+        # Never expose a HEAD that the indexed cold reader cannot replay.
+        # The extra room is available only after the encoder hit its own cap
+        # before uploading anything. Generic writers keep their original cap.
+        available=MAX_BOOTSTRAP_PAGES-self._inherited_pages
+        return available if self._compact_retry_at else min(MAX_REPLAY_PAGES,available)
+
+    def compact(self,force=False):
+        if not super().compact(force=force):return False
+        # Only a new, independently read-back catalog retires inherited pages.
+        self._inherited_pages=0
+        self._compact_retry_at=0
+        self.compaction_base_sequence=sequence(self.head)
+        return True
+
     def _deliver(self,package,report):
         from collection_state import commit
-        if self.pages>=MAX_REPLAY_PAGES-4:self.compact(force=True)
+        if (self.pages>=min(MAX_REPLAY_PAGES,MAX_BOOTSTRAP_PAGES-self._inherited_pages)-4
+                and time.monotonic()>=self._compact_retry_at):
+            try:self.compact(force=True)
+            except EncodedSizeLimit:
+                # The catalog and all existing pages remain authoritative.
+                # Never turn an upload, readback or writer conflict into ACK.
+                self._compact_retry_at=time.monotonic()+3600
         self.verify_head();self.changed=[]
         report.setdefault('archive_attempt_at',now())
         push_receipt=None
@@ -617,7 +656,7 @@ class IndexedFeedJournal(FeedJournal):
                 # Encoding stopped before any upload. Keep the verified base,
                 # journal and replay counters. Retry this optional snapshot at
                 # most hourly so cursor, monitor and source sync can proceed.
-                # Mandatory compaction in _deliver still enforces the page cap.
+                # The indexed writer still enforces the cold replay bound.
                 self._compact_retry_at=time.monotonic()+3600
                 skipped.append('feed_compaction_size_limit')
             except ValueError as error:
